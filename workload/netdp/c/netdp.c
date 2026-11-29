@@ -1,19 +1,20 @@
-// kscale workload datapath: steer VIP:<port> TCP into pod-network containers
+// kscale workload datapath: steer VIP:<port> TCP/UDP into pod-network containers
 // and send their replies straight back (DSR). Loaded and fed by workloadagent
 // (workload/netdp); see notes/ai/2026_09_25_workload_pod_netns_ebpf_design.md.
 //
 //   netdp_ingress  (tcx ingress on the node's bound NIC)
-//     IPIP from a known l4lb front, inner TCP to VIP:<port in ports_in>
+//     IPIP from a known l4lb front, inner TCP/UDP to VIP:<(proto, port) in ports_in>
 //       -> strip the outer IPv4, DNAT VIP -> pod IP, set pod/host-veth MACs,
 //          bpf_redirect_peer into the pod.
 //     anything else -> TC_ACT_OK (popcache's kernel IPIP decap still handles it).
 //
 //   netdp_egress   (tcx ingress on each pod's host-side veth = what the pod sends)
-//     TCP from <pod IP, sport in ports_out>
+//     TCP/UDP from <pod IP, proto, sport in ports_out>
 //       -> SNAT pod IP -> VIP, bpf_redirect_neigh out of the bound NIC.
 //     anything else -> TC_ACT_OK (host stack; forwarding is off, so it goes nowhere).
 //
 // The NAT is stateless: (proto, port) maps 1:1 to one pod, so no conntrack.
+// A UDP checksum of 0 means "not computed" and stays 0 (BPF_F_MARK_MANGLED_0).
 #include <linux/bpf.h>
 #include <linux/if_ether.h>
 #include <linux/in.h>
@@ -21,6 +22,7 @@
 #include <linux/pkt_cls.h>
 #include <linux/tcp.h>
 #include <linux/types.h>
+#include <linux/udp.h>
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 
@@ -111,15 +113,48 @@ static __always_inline struct config *get_config(void) {
   return bpf_map_lookup_elem(&netdp_config, &zero);
 }
 
-// Offsets within an Ethernet + option-less IPv4 + TCP frame.
+// Offsets within an Ethernet + option-less IPv4 + TCP/UDP frame.
 #define ETH_OFF_DST 0
 #define ETH_OFF_SRC ETH_ALEN
 #define IP_OFF (sizeof(struct ethhdr))
 #define IP_OFF_CSUM (IP_OFF + __builtin_offsetof(struct iphdr, check))
 #define IP_OFF_SADDR (IP_OFF + __builtin_offsetof(struct iphdr, saddr))
 #define IP_OFF_DADDR (IP_OFF + __builtin_offsetof(struct iphdr, daddr))
-#define TCP_OFF (IP_OFF + sizeof(struct iphdr))
-#define TCP_OFF_CSUM (TCP_OFF + __builtin_offsetof(struct tcphdr, check))
+#define L4_OFF (IP_OFF + sizeof(struct iphdr))
+#define TCP_OFF_CSUM (L4_OFF + __builtin_offsetof(struct tcphdr, check))
+#define UDP_OFF_CSUM (L4_OFF + __builtin_offsetof(struct udphdr, check))
+
+// TCP and UDP both start with the source and destination ports.
+struct l4_ports {
+  __u16 source;
+  __u16 dest;
+};
+
+// How to fix the L4 checksum after rewriting one IPv4 address of the
+// pseudo-header, for the frame once it is Ethernet + IPv4 + L4.
+struct l4_csum {
+  __u32 off;
+  __u64 flags;
+};
+
+// l4_header returns the ports of the TCP or UDP header at l4 (with the whole
+// header, not just the ports, inside the packet) and its checksum fix-up, or
+// NULL for any other protocol or a truncated header.
+static __always_inline struct l4_ports *l4_header(void *l4, void *data_end, __u8 proto, struct l4_csum *c) {
+  if (proto == IPPROTO_TCP) {
+    if (l4 + sizeof(struct tcphdr) > data_end) return NULL;
+    c->off = TCP_OFF_CSUM;
+    c->flags = BPF_F_PSEUDO_HDR | sizeof(__u32);
+    return l4;
+  }
+  if (proto == IPPROTO_UDP) {
+    if (l4 + sizeof(struct udphdr) > data_end) return NULL;
+    c->off = UDP_OFF_CSUM;
+    c->flags = BPF_F_PSEUDO_HDR | BPF_F_MARK_MANGLED_0 | sizeof(__u32);
+    return l4;
+  }
+  return NULL;
+}
 
 static __always_inline int plain_ipv4(struct iphdr *ip) {
   return ip->version == 4 && ip->ihl == 5 && (ip->frag_off & bpf_htons(IP_MF | IP_OFFSET)) == 0;
@@ -133,8 +168,7 @@ int netdp_ingress(struct __sk_buff *skb) {
   struct ethhdr *eth = data;
   struct iphdr *outer = (void *)(eth + 1);
   struct iphdr *inner = (void *)(outer + 1);
-  struct tcphdr *tcp = (void *)(inner + 1);
-  if ((void *)(tcp + 1) > data_end) return TC_ACT_OK;
+  if ((void *)(inner + 1) > data_end) return TC_ACT_OK;
   if (eth->h_proto != bpf_htons(ETH_P_IP)) return TC_ACT_OK;
   if (!plain_ipv4(outer) || outer->protocol != IPPROTO_IPIP) return TC_ACT_OK;
 
@@ -144,9 +178,13 @@ int netdp_ingress(struct __sk_buff *skb) {
   }
   struct config *cfg = get_config();
   if (!cfg || cfg->vip == 0) return TC_ACT_OK;
-  if (!plain_ipv4(inner) || inner->protocol != IPPROTO_TCP || inner->daddr != cfg->vip) return TC_ACT_OK;
+  if (!plain_ipv4(inner) || inner->daddr != cfg->vip) return TC_ACT_OK;
+  __u8 proto = inner->protocol;
+  struct l4_csum l4c;
+  struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
+  if (!l4) return TC_ACT_OK;
 
-  struct port_key key = {.proto = IPPROTO_TCP, .port = tcp->dest};
+  struct port_key key = {.proto = proto, .port = l4->dest};
   struct pod_dest *dst = bpf_map_lookup_elem(&netdp_ports_in, &key);
   if (!dst) {
     count(C_IN_NO_PORT);
@@ -161,9 +199,9 @@ int netdp_ingress(struct __sk_buff *skb) {
 
   // Strip the outer IPv4 header (the Ethernet header stays in front).
   if (bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_DECAP_L3_IPV4)) goto err;
-  // DNAT VIP -> pod IP, fixing the IPv4 and the TCP (pseudo-header) checksums.
+  // DNAT VIP -> pod IP, fixing the IPv4 and the L4 (pseudo-header) checksums.
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, vip, pod_ip, sizeof(pod_ip))) goto err;
-  if (bpf_l4_csum_replace(skb, TCP_OFF_CSUM, vip, pod_ip, BPF_F_PSEUDO_HDR | sizeof(pod_ip))) goto err;
+  if (bpf_l4_csum_replace(skb, l4c.off, vip, pod_ip, l4c.flags)) goto err;
   if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &pod_ip, sizeof(pod_ip), 0)) goto err;
   if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
 
@@ -181,12 +219,15 @@ int netdp_egress(struct __sk_buff *skb) {
 
   struct ethhdr *eth = data;
   struct iphdr *ip = (void *)(eth + 1);
-  struct tcphdr *tcp = (void *)(ip + 1);
-  if ((void *)(tcp + 1) > data_end) return TC_ACT_OK;
+  if ((void *)(ip + 1) > data_end) return TC_ACT_OK;
   if (eth->h_proto != bpf_htons(ETH_P_IP)) return TC_ACT_OK;
-  if (!plain_ipv4(ip) || ip->protocol != IPPROTO_TCP) return TC_ACT_OK;
+  if (!plain_ipv4(ip)) return TC_ACT_OK;
+  __u8 proto = ip->protocol;
+  struct l4_csum l4c;
+  struct l4_ports *l4 = l4_header(ip + 1, data_end, proto, &l4c);
+  if (!l4) return TC_ACT_OK;
 
-  struct out_key key = {.pod_ip = ip->saddr, .proto = IPPROTO_TCP, .port = tcp->source};
+  struct out_key key = {.pod_ip = ip->saddr, .proto = proto, .port = l4->source};
   if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) return TC_ACT_OK;
   struct config *cfg = get_config();
   if (!cfg || cfg->vip == 0 || cfg->nic_ifindex == 0) return TC_ACT_OK;
@@ -197,7 +238,7 @@ int netdp_egress(struct __sk_buff *skb) {
   // SNAT pod IP -> VIP so the client sees the reply come from the address it
   // dialled (DSR: the reply does not go back through l4lb).
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, pod_ip, vip, sizeof(vip))) goto err;
-  if (bpf_l4_csum_replace(skb, TCP_OFF_CSUM, pod_ip, vip, BPF_F_PSEUDO_HDR | sizeof(vip))) goto err;
+  if (bpf_l4_csum_replace(skb, l4c.off, pod_ip, vip, l4c.flags)) goto err;
   if (bpf_skb_store_bytes(skb, IP_OFF_SADDR, &vip, sizeof(vip), 0)) goto err;
 
   count(C_OUT_SNAT);

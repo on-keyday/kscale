@@ -49,8 +49,14 @@ func loadForTest(t *testing.T) *Datapath {
 	dest := podDest{Ifindex: 7, PodIP: podIP.As4()}
 	copy(dest.PodMAC[:], podMAC)
 	copy(dest.HostMAC[:], hostMAC)
-	d.in = map[portKey]podDest{{Proto: ipprotoTCP, Port: be16(8080)}: dest}
-	d.out = map[outKey]bool{{PodIP: podIP.As4(), Proto: ipprotoTCP, Port: be16(8080)}: true}
+	d.in = map[portKey]podDest{
+		{Proto: ipprotoTCP, Port: be16(8080)}: dest,
+		{Proto: ipprotoUDP, Port: be16(4433)}: dest,
+	}
+	d.out = map[outKey]bool{
+		{PodIP: podIP.As4(), Proto: ipprotoTCP, Port: be16(8080)}: true,
+		{PodIP: podIP.As4(), Proto: ipprotoUDP, Port: be16(4433)}: true,
+	}
 	if err := d.LoadObject(objPath); err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			t.Skipf("needs CAP_BPF: %v", err)
@@ -89,12 +95,34 @@ func ipHeader(src, dst netip.Addr, proto byte, payloadLen int) []byte {
 }
 
 func pseudoSum(src, dst netip.Addr, l4len int) uint32 {
+	return pseudoSumProto(src, dst, 6, l4len)
+}
+
+func pseudoSumProto(src, dst netip.Addr, proto byte, l4len int) uint32 {
 	s, d := src.As4(), dst.As4()
 	var sum uint32
 	for _, b := range [][]byte{s[:], d[:]} {
 		sum += uint32(binary.BigEndian.Uint16(b[0:])) + uint32(binary.BigEndian.Uint16(b[2:]))
 	}
-	return sum + 6 + uint32(l4len)
+	return sum + uint32(proto) + uint32(l4len)
+}
+
+// udpDatagram builds a UDP header + payload. zeroCsum leaves the checksum 0
+// ("not computed", legal for UDP over IPv4).
+func udpDatagram(src, dst netip.Addr, sport, dport uint16, payload []byte, zeroCsum bool) []byte {
+	u := make([]byte, 8+len(payload))
+	binary.BigEndian.PutUint16(u[0:], sport)
+	binary.BigEndian.PutUint16(u[2:], dport)
+	binary.BigEndian.PutUint16(u[4:], uint16(len(u)))
+	copy(u[8:], payload)
+	if !zeroCsum {
+		c := csum(u, pseudoSumProto(src, dst, 17, len(u)))
+		if c == 0 {
+			c = 0xffff
+		}
+		binary.BigEndian.PutUint16(u[6:], c)
+	}
+	return u
 }
 
 func tcpSegment(src, dst netip.Addr, sport, dport uint16, payload []byte) []byte {
@@ -127,6 +155,14 @@ func ipipFrame(outerSrc netip.Addr, dport uint16) []byte {
 	return append(eth(nicMAC, hostMAC), outer...)
 }
 
+// ipipUDPFrame is ipipFrame with the client's UDP datagram to VIP:dport inside.
+func ipipUDPFrame(outerSrc netip.Addr, dport uint16, zeroCsum bool) []byte {
+	dg := udpDatagram(clientIP, vip, 40000, dport, []byte("hello"), zeroCsum)
+	inner := append(ipHeader(clientIP, vip, 17, len(dg)), dg...)
+	outer := append(ipHeader(outerSrc, nodeIP, 4, len(inner)), inner...)
+	return append(eth(nicMAC, hostMAC), outer...)
+}
+
 func run(t *testing.T, prog *ebpf.Program, in []byte) (uint32, []byte) {
 	t.Helper()
 	out := make([]byte, len(in)+64)
@@ -153,6 +189,41 @@ func verifyIPv4AndTCP(t *testing.T, pkt []byte, wantSrc, wantDst netip.Addr) {
 	seg := pkt[34 : 14+totalLen]
 	if c := csum(seg, pseudoSum(wantSrc, wantDst, len(seg))); c != 0 {
 		t.Errorf("tcp checksum invalid (residue %#x)", c)
+	}
+}
+
+func verifyIPv4AndUDP(t *testing.T, pkt []byte, wantSrc, wantDst netip.Addr, wantZeroCsum bool) {
+	t.Helper()
+	ip := pkt[14:34]
+	if ip[9] != 17 {
+		t.Fatalf("ip protocol = %d, want 17", ip[9])
+	}
+	if got := netip.AddrFrom4([4]byte(ip[12:16])); got != wantSrc {
+		t.Errorf("ip src = %v, want %v", got, wantSrc)
+	}
+	if got := netip.AddrFrom4([4]byte(ip[16:20])); got != wantDst {
+		t.Errorf("ip dst = %v, want %v", got, wantDst)
+	}
+	if c := csum(ip, 0); c != 0 {
+		t.Errorf("ipv4 checksum invalid (residue %#x)", c)
+	}
+	totalLen := int(binary.BigEndian.Uint16(ip[2:]))
+	dg := pkt[34 : 14+totalLen]
+	if got := int(binary.BigEndian.Uint16(dg[4:])); got != len(dg) {
+		t.Errorf("udp length = %d, want %d", got, len(dg))
+	}
+	field := binary.BigEndian.Uint16(dg[6:])
+	if wantZeroCsum {
+		if field != 0 {
+			t.Errorf("udp checksum = %#x, want 0 (left uncomputed)", field)
+		}
+		return
+	}
+	if field == 0 {
+		t.Error("udp checksum became 0 (would mean uncomputed)")
+	}
+	if c := csum(dg, pseudoSumProto(wantSrc, wantDst, 17, len(dg))); c != 0 {
+		t.Errorf("udp checksum invalid (residue %#x)", c)
 	}
 }
 
@@ -327,5 +398,87 @@ func TestClaimPortsKeysByProto(t *testing.T) {
 	ports, _ := d.Ports()
 	if len(ports) != 2 || ports[0] != "tcp:8080->10.200.0.2" || ports[1] != "udp:8080->10.200.0.3" {
 		t.Fatalf("Ports() = %q", ports)
+	}
+}
+
+func TestIngressSteersUDP(t *testing.T) {
+	d := loadForTest(t)
+	in := ipipUDPFrame(lbIP, 4433, false)
+	ret, out := run(t, d.coll.Programs["netdp_ingress"], in)
+	if ret != tcActRedirect {
+		t.Fatalf("verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	pkt := out[:len(in)-20]
+	if got := net.HardwareAddr(pkt[0:6]); got.String() != podMAC.String() {
+		t.Errorf("eth dst = %v, want pod MAC %v", got, podMAC)
+	}
+	if got := net.HardwareAddr(pkt[6:12]); got.String() != hostMAC.String() {
+		t.Errorf("eth src = %v, want host veth MAC %v", got, hostMAC)
+	}
+	verifyIPv4AndUDP(t, pkt, clientIP, podIP, false)
+	if string(pkt[len(pkt)-5:]) != "hello" {
+		t.Errorf("payload corrupted: %q", pkt[len(pkt)-5:])
+	}
+	if n := counter(t, d, "in_steered"); n != 1 {
+		t.Errorf("in_steered = %d", n)
+	}
+}
+
+func TestIngressUDPZeroChecksumStaysZero(t *testing.T) {
+	d := loadForTest(t)
+	in := ipipUDPFrame(lbIP, 4433, true)
+	ret, out := run(t, d.coll.Programs["netdp_ingress"], in)
+	if ret != tcActRedirect {
+		t.Fatalf("verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	verifyIPv4AndUDP(t, out[:len(in)-20], clientIP, podIP, true)
+}
+
+func TestIngressUDPNotMatchedByTCPEntry(t *testing.T) {
+	d := loadForTest(t)
+	in := ipipUDPFrame(lbIP, 8080, false) // 8080 is owned as tcp only
+	ret, out := run(t, d.coll.Programs["netdp_ingress"], in)
+	if ret != tcActOK {
+		t.Fatalf("verdict %d, want TC_ACT_OK", ret)
+	}
+	if string(out[:len(in)]) != string(in) {
+		t.Error("packet modified although it was passed through")
+	}
+	if n := counter(t, d, "in_no_port"); n != 1 {
+		t.Errorf("in_no_port = %d", n)
+	}
+}
+
+func TestEgressSNATsUDPReply(t *testing.T) {
+	d := loadForTest(t)
+	dg := udpDatagram(podIP, clientIP, 4433, 40000, []byte("world"), false)
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 17, len(dg)), dg...)...)
+	ret, out := run(t, d.coll.Programs["netdp_egress"], in)
+	if ret != tcActRedirect {
+		t.Fatalf("verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	verifyIPv4AndUDP(t, out[:len(in)], vip, clientIP, false)
+	if n := counter(t, d, "out_snat"); n != 1 {
+		t.Errorf("out_snat = %d", n)
+	}
+}
+
+func TestEgressUDPZeroChecksumStaysZero(t *testing.T) {
+	d := loadForTest(t)
+	dg := udpDatagram(podIP, clientIP, 4433, 40000, []byte("world"), true)
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 17, len(dg)), dg...)...)
+	ret, out := run(t, d.coll.Programs["netdp_egress"], in)
+	if ret != tcActRedirect {
+		t.Fatalf("verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	verifyIPv4AndUDP(t, out[:len(in)], vip, clientIP, true)
+}
+
+func TestEgressUDPOtherPortPasses(t *testing.T) {
+	d := loadForTest(t)
+	dg := udpDatagram(podIP, clientIP, 5555, 40000, nil, false)
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 17, len(dg)), dg...)...)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActOK {
+		t.Fatalf("verdict %d, want TC_ACT_OK", ret)
 	}
 }
