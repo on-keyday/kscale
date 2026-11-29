@@ -69,20 +69,21 @@ type Spec struct {
 	Mounts  []string // raw "hostPath:containerPath" — always rejected (see volume.go)
 	Restart string   // "always" | "never"
 	Network string   // "" / "host" (node netns) | "pod" (own netns via the kscale CNI)
-	Ports   []string // "tcp:8080"; only for Network "pod"
+	Ports   []string // "tcp:8080" / "udp:4433"; only for Network "pod"
 	Volumes []string // "name:/containerPath[:ro]" — agent-managed dirs (volume.go)
 	Devices []string // CDI names "vendor/class=name", e.g. "nvidia.com/gpu=all" (device.go)
 }
 
 // Port is one parsed Spec.Ports entry.
 type Port struct {
-	Proto string // "tcp" (the only protocol the datapath steers so far)
+	Proto string // "tcp" | "udp"
 	Port  uint16
 }
 
-// ParsePorts parses "proto:port" entries. Only tcp is accepted: the eBPF
-// datapath does not steer UDP yet, and accepting it would declare a port that
-// silently never receives traffic.
+// ParsePorts parses "proto:port" entries. Only tcp and udp are accepted: those
+// are what the eBPF datapath steers, and accepting anything else would declare
+// a port that silently never receives traffic. tcp:P and udp:P are distinct
+// ports.
 func ParsePorts(ports []string) ([]Port, error) {
 	out := make([]Port, 0, len(ports))
 	for _, s := range ports {
@@ -90,8 +91,8 @@ func ParsePorts(ports []string) ([]Port, error) {
 		if !ok {
 			return nil, fmt.Errorf("port %q: want proto:port", s)
 		}
-		if proto != "tcp" {
-			return nil, fmt.Errorf("port %q: only tcp is supported", s)
+		if proto != "tcp" && proto != "udp" {
+			return nil, fmt.Errorf("port %q: only tcp and udp are supported", s)
 		}
 		n, err := strconv.ParseUint(num, 10, 16)
 		if err != nil || n == 0 {

@@ -59,7 +59,22 @@ type outKey struct {
 	Port  [2]byte
 }
 
-const ipprotoTCP = 6
+const (
+	ipprotoTCP = 6
+	ipprotoUDP = 17
+)
+
+// protoNumber maps a workload.Port protocol to its IP protocol number, the
+// value the map keys carry.
+func protoNumber(p string) (uint8, error) {
+	switch p {
+	case "tcp":
+		return ipprotoTCP, nil
+	case "udp":
+		return ipprotoUDP, nil
+	}
+	return 0, fmt.Errorf("unsupported protocol %q", p)
+}
 
 // Counter names, in the C enum's order.
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err"}
@@ -339,16 +354,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		copy(dest.PodMAC[:], podMAC)
 		copy(dest.HostMAC[:], l.Attrs().HardwareAddr)
 		veths[name] = l.Attrs().Index
-		for _, p := range ep.Ports {
-			k := portKey{Proto: ipprotoTCP, Port: be16(p.Port)}
-			if prev, taken := owner[k]; taken {
-				errs = append(errs, fmt.Errorf("%s: %s:%d already owned by %s", ep.Name, p.Proto, p.Port, prev))
-				continue
-			}
-			owner[k] = ep.Name
-			in[k] = dest
-			out[outKey{PodIP: ep.PodIP.As4(), Proto: ipprotoTCP, Port: be16(p.Port)}] = true
-		}
+		errs = append(errs, claimPorts(in, out, owner, ep.Name, dest, ep.Ports)...)
 	}
 	d.in, d.out, d.veths = in, out, veths
 	if d.coll == nil {
@@ -366,6 +372,28 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// claimPorts adds one endpoint's ports to the desired maps. A (proto, port)
+// already in owner stays with its first claimant and the claim is reported.
+func claimPorts(in map[portKey]podDest, out map[outKey]bool, owner map[portKey]string, name string, dest podDest, ports []workload.Port) []error {
+	var errs []error
+	for _, p := range ports {
+		proto, err := protoNumber(p.Proto)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s:%d: %w", name, p.Proto, p.Port, err))
+			continue
+		}
+		k := portKey{Proto: proto, Port: be16(p.Port)}
+		if prev, taken := owner[k]; taken {
+			errs = append(errs, fmt.Errorf("%s: %s:%d already owned by %s", name, p.Proto, p.Port, prev))
+			continue
+		}
+		owner[k] = name
+		in[k] = dest
+		out[outKey{PodIP: dest.PodIP, Proto: proto, Port: be16(p.Port)}] = true
+	}
+	return errs
 }
 
 // attachVethsLocked makes the egress attachments match d.veths.
@@ -447,7 +475,11 @@ func (d *Datapath) Ports() ([]string, error) {
 	defer d.mu.Unlock()
 	out := make([]string, 0, len(d.in))
 	for k, v := range d.in {
-		out = append(out, fmt.Sprintf("tcp:%d->%v", uint16(k.Port[0])<<8|uint16(k.Port[1]), net.IP(v.PodIP[:])))
+		proto := "tcp"
+		if k.Proto == ipprotoUDP {
+			proto = "udp"
+		}
+		out = append(out, fmt.Sprintf("%s:%d->%v", proto, uint16(k.Port[0])<<8|uint16(k.Port[1]), net.IP(v.PodIP[:])))
 	}
 	sort.Strings(out)
 	return out, nil

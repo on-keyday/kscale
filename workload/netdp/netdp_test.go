@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/cilium/ebpf"
+
+	"github.com/on-keyday/kscale/workload"
 )
 
 // These tests drive the real programs through BPF_PROG_TEST_RUN: craft a frame,
@@ -281,5 +283,49 @@ func TestStateBeforeLoadIsKept(t *testing.T) {
 	}
 	if d.cfg.VIP != vip.As4() || !d.lbSrcs[lbIP.As4()] {
 		t.Fatal("state set before load was not recorded")
+	}
+}
+
+func TestProtoNumber(t *testing.T) {
+	for p, want := range map[string]uint8{"tcp": 6, "udp": 17} {
+		if got, err := protoNumber(p); err != nil || got != want {
+			t.Errorf("protoNumber(%q) = %d, %v; want %d", p, got, err, want)
+		}
+	}
+	if _, err := protoNumber("sctp"); err == nil {
+		t.Error("protoNumber(sctp) accepted")
+	}
+}
+
+// Same number, different protocol: two ports, so two pods may own them.
+// Same number and protocol twice: the second claim is refused.
+func TestClaimPortsKeysByProto(t *testing.T) {
+	podA, podB := netip.MustParseAddr("10.200.0.2"), netip.MustParseAddr("10.200.0.3")
+	in := map[portKey]podDest{}
+	out := map[outKey]bool{}
+	owner := map[portKey]string{}
+	if errs := claimPorts(in, out, owner, "a", podDest{PodIP: podA.As4()}, []workload.Port{{Proto: "tcp", Port: 8080}}); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if errs := claimPorts(in, out, owner, "b", podDest{PodIP: podB.As4()}, []workload.Port{{Proto: "udp", Port: 8080}}); len(errs) != 0 {
+		t.Fatalf("udp:8080 refused while tcp:8080 is owned: %v", errs)
+	}
+	if errs := claimPorts(in, out, owner, "c", podDest{PodIP: podB.As4()}, []workload.Port{{Proto: "tcp", Port: 8080}}); len(errs) != 1 {
+		t.Fatalf("second tcp:8080 claim: errs %v, want 1", errs)
+	}
+	if in[portKey{Proto: ipprotoTCP, Port: be16(8080)}].PodIP != podA.As4() ||
+		in[portKey{Proto: ipprotoUDP, Port: be16(8080)}].PodIP != podB.As4() {
+		t.Fatalf("in = %+v", in)
+	}
+	if !out[outKey{PodIP: podA.As4(), Proto: ipprotoTCP, Port: be16(8080)}] ||
+		!out[outKey{PodIP: podB.As4(), Proto: ipprotoUDP, Port: be16(8080)}] || len(out) != 2 {
+		t.Fatalf("out = %+v", out)
+	}
+
+	d := New(nil)
+	d.in = in
+	ports, _ := d.Ports()
+	if len(ports) != 2 || ports[0] != "tcp:8080->10.200.0.2" || ports[1] != "udp:8080->10.200.0.3" {
+		t.Fatalf("Ports() = %q", ports)
 	}
 }

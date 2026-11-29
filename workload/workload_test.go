@@ -455,7 +455,8 @@ func TestInvalidNetworkSpecRejected(t *testing.T) {
 	for _, s := range []Spec{
 		{Name: "a", Image: "a:1", Network: "bridge"},
 		{Name: "b", Image: "a:1", Ports: []string{"tcp:80"}}, // ports without pod network
-		{Name: "c", Image: "a:1", Network: NetworkPod, Ports: []string{"udp:53"}},
+		{Name: "c", Image: "a:1", Network: NetworkPod, Ports: []string{"sctp:53"}},
+		{Name: "f", Image: "a:1", Ports: []string{"udp:4433"}}, // udp ports without pod network
 		{Name: "d", Image: "a:1", Network: NetworkPod, Ports: []string{"tcp:0"}},
 		{Name: "e", Image: "a:1", Network: NetworkPod, Ports: []string{"8080"}},
 	} {
@@ -466,6 +467,19 @@ func TestInvalidNetworkSpecRejected(t *testing.T) {
 		if len(f.pods) != 0 {
 			t.Errorf("%+v: rejected spec still created a sandbox", s)
 		}
+	}
+}
+
+func TestParsePortsAcceptsTCPAndUDP(t *testing.T) {
+	got, err := ParsePorts([]string{"tcp:8080", "udp:4433"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != (Port{"tcp", 8080}) || got[1] != (Port{"udp", 4433}) {
+		t.Fatalf("ParsePorts = %+v", got)
+	}
+	if _, err := ParsePorts([]string{"sctp:1"}); err == nil {
+		t.Fatal("sctp accepted")
 	}
 }
 
