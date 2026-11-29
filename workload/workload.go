@@ -83,7 +83,9 @@ type Port struct {
 // ParsePorts parses "proto:port" entries. Only tcp and udp are accepted: those
 // are what the eBPF datapath steers, and accepting anything else would declare
 // a port that silently never receives traffic. tcp:P and udp:P are distinct
-// ports.
+// ports. l4lb routes VIP UDP as QUIC: across several l4lb destinations a udp
+// port stays on one node only if the workload issues QUIC-LB connection IDs or
+// an l4_route pins (VIP, udp, port) to that node.
 func ParsePorts(ports []string) ([]Port, error) {
 	out := make([]Port, 0, len(ports))
 	for _, s := range ports {

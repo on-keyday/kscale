@@ -1,15 +1,24 @@
 #!/bin/sh
 # Phase 10: QUIC (UDP) from the client to VIP:4433 reaches a CRI workload in its
-# own netns (network "pod"), through l4lb (VIP UDP is QUIC-routed: a non-17-byte
-# DCID hashes the client's address, so quic-go's default CIDs land on one node)
-# and the workload eBPF datapath (decap + DNAT in, SNAT out).
+# own netns (network "pod"), through l4lb and the workload eBPF datapath (decap +
+# DNAT in, SNAT out).
+#
+# l4lb routes VIP UDP as QUIC. A workload that does not issue QUIC-LB connection
+# IDs (quicecho uses quic-go's default 4-byte CIDs) is NOT kept on one node by
+# that routing: the Initial is hashed with the first DCID byte, later packets
+# carry the server's CID and go elsewhere. It works here only because the l4lb
+# has a single destination. On a multi-node fleet such a workload needs an
+# l4_route pinning (VIP, udp, port) to its node.
 #
 # Checks:
-#   - 3/3 quicecho runs of 64 KiB to VIP:4433 come back intact. The pod's echo
-#     is large enough for quic-go to batch datagrams with UDP GSO, so the SNAT
-#     on the pod's host veth sees GSO skbs;
-#   - udp :4433 is NOT open in the node netns (the pod has its own netns);
-#   - the datapath counters in_steered and out_snat grew.
+#   - 3/3 quicecho runs of 64 KiB to VIP:4433 come back intact;
+#   - the pod's replies leave as UDP GSO skbs (out_snat grows by far fewer than
+#     the datagrams a 64 KiB echo needs), and with tx checksum offload off on
+#     the node's eth0 those skbs are segmented and checksummed in software from
+#     the pseudo-header seed the SNAT rewrote, so the client's Udp InCsumErrors
+#     must not grow (QUIC's AEAD would hide a bad UDP checksum otherwise);
+#   - in_err and out_err stay 0;
+#   - udp :4433 is NOT open in the node netns (the pod has its own netns).
 # Then reruns phase 6 so the TCP path is checked on the same build.
 # SYSTEM docker only; needs registry access (busybox, pause).
 set -e
@@ -76,21 +85,33 @@ echo "ok: no udp :4433 in the node netns"
 
 echo "=== client -> VIP:4433 over QUIC, 64 KiB echo (expect quic-ok) ==="
 docker cp stage/quicecho "$($DC ps -q client)":/usr/local/bin/quicecho
-steered0=$(counter 0); snat0=$(counter 4)
+# Software checksums for what leaves the node (see the header).
+ex workloadnode "ethtool -K eth0 tx off >/dev/null && ethtool -k eth0 | grep -E '^tx-checksumming'"
+csumerr() { ex client "awk '/^Udp:/ { if (!h) { for (i = 1; i <= NF; i++) if (\$i == \"InCsumErrors\") c = i; h = 1 } else print \$c }' /proc/net/snmp"; }
+steered0=$(counter 0); snat0=$(counter 4); inerr0=$(counter 3); outerr0=$(counter 5); csum0=$(csumerr)
 ok=0
 for i in 1 2 3; do
 	res=$(ex client "quicecho -dial $VIP:4433 -bytes 65536 -timeout 10s 2>&1" || true)
 	echo "try $i: ${res:-<no output>}"
 	[ "$res" = "quic-ok" ] && ok=$((ok+1))
 done
-steered1=$(counter 0); snat1=$(counter 4)
-echo "in_steered: $steered0 -> $steered1, out_snat: $snat0 -> $snat1"
+steered1=$(counter 0); snat1=$(counter 4); inerr1=$(counter 3); outerr1=$(counter 5); csum1=$(csumerr)
+echo "in_steered: $steered0 -> $steered1, out_snat: $snat0 -> $snat1, in_err: $inerr0 -> $inerr1, out_err: $outerr0 -> $outerr1"
+echo "client Udp InCsumErrors: $csum0 -> $csum1"
 cnt_ok=0; [ "$steered1" -gt "$steered0" ] && [ "$snat1" -gt "$snat0" ] && cnt_ok=1
+err_ok=0; [ "$inerr1" -eq "$inerr0" ] && [ "$outerr1" -eq "$outerr0" ] && err_ok=1
+# 3 x 64 KiB needs >= 135 datagrams of <= 1452 bytes; without GSO out_snat would
+# count at least that many.
+gso_ok=0; [ $((snat1 - snat0)) -lt 100 ] && gso_ok=1
+csum_ok=0; [ -n "$csum0" ] && [ "$csum1" -eq "$csum0" ] && csum_ok=1
 
 echo "=== result (phase 10) ==="
 fail=0
 [ "$ok" -eq 3 ] && echo "PASS: 3/3 QUIC 64 KiB echoes via VIP:4433 to the pod" || { echo "FAIL: $ok/3 QUIC echoes"; fail=1; }
 [ "$cnt_ok" -eq 1 ] && echo "PASS: in_steered and out_snat grew" || { echo "FAIL: netdp counters did not grow"; fail=1; }
+[ "$err_ok" -eq 1 ] && echo "PASS: in_err/out_err stayed 0" || { echo "FAIL: netdp dropped packets (in_err/out_err grew)"; fail=1; }
+[ "$gso_ok" -eq 1 ] && echo "PASS: replies left as GSO skbs (out_snat +$((snat1 - snat0)) < 100)" || { echo "FAIL: out_snat +$((snat1 - snat0)): replies were not GSO-batched, the GSO path went untested"; fail=1; }
+[ "$csum_ok" -eq 1 ] && echo "PASS: no UDP checksum errors at the client" || { echo "FAIL: client Udp InCsumErrors $csum0 -> $csum1"; fail=1; }
 [ $fail -eq 0 ] || exit 1
 
 echo "=== phase 6 again: the TCP path on this build ==="

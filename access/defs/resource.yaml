@@ -603,8 +603,11 @@ resources:
     # sandbox). network picks the sandbox netns: "" / "host" = the node's netns
     # (NamespaceMode_NODE, no CNI); "pod" = its own netns wired by the kscale CNI
     # plugin, with VIP:<ports> steered into it by the workload eBPF datapath
-    # (notes/ai/2026_09_25_workload_pod_netns_ebpf_design.md). ports ("tcp:8080")
-    # only take effect for network "pod". volumes ("name:/containerPath[:ro]") are
+    # (notes/ai/2026_09_25_workload_pod_netns_ebpf_design.md). ports ("tcp:8080",
+    # "udp:4433") only take effect for network "pod". l4lb routes VIP UDP as QUIC,
+    # so with more than one l4lb destination a udp port stays on its node only if
+    # the workload issues QUIC-LB connection IDs or an l4_route pins (VIP, udp,
+    # port) to the node (notes/ai/2026_11_27_netdp_udp.md). volumes ("name:/containerPath[:ro]") are
     # agent-managed directories under the node's volume root; mounts (raw hostPath)
     # are REJECTED — a root container with an arbitrary hostPath owns the whole node
     # (notes/ai/2026_10_14_container_hostpath_root.md). The field stays only so the
