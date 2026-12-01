@@ -35,17 +35,20 @@ func Container(ctx context.Context, store ContainerDesired, broker *dpbroker.Bro
 		for _, item := range store.Desired() {
 			if broker.MatchSpecificity(item.Node, "workload", p) > 0 {
 				req.Containers = append(req.Containers, &pb.WorkloadServiceContainerSpec{
-					Name:    item.Name,
-					Image:   item.Image,
-					Command: item.Command,
-					Args:    item.Args,
-					Env:     item.Env,
-					Mounts:  item.Mounts,
-					Restart: item.Restart,
-					Network: item.Network,
-					Ports:   item.Ports,
-					Volumes: item.Volumes,
-					Devices: item.Devices,
+					Name:         item.Name,
+					Image:        item.Image,
+					Command:      item.Command,
+					Args:         item.Args,
+					Env:          item.Env,
+					Mounts:       item.Mounts,
+					Restart:      item.Restart,
+					Network:      item.Network,
+					Ports:        item.Ports,
+					Volumes:      item.Volumes,
+					Devices:      item.Devices,
+					Capabilities: item.Capabilities,
+					EnvFiles:     item.EnvFiles,
+					StopTimeout:  item.StopTimeout,
 				})
 			}
 		}

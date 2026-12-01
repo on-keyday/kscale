@@ -14,17 +14,20 @@ import (
 )
 
 type WorkloadServiceContainerSpec struct {
-	Name    string   `json:"name,omitempty"`
-	Image   string   `json:"image,omitempty"`
-	Command []string `json:"command,omitempty"`
-	Args    []string `json:"args,omitempty"`
-	Env     []string `json:"env,omitempty"`
-	Mounts  []string `json:"mounts,omitempty"`
-	Restart string   `json:"restart,omitempty"`
-	Network string   `json:"network,omitempty"`
-	Ports   []string `json:"ports,omitempty"`
-	Volumes []string `json:"volumes,omitempty"`
-	Devices []string `json:"devices,omitempty"`
+	Name         string   `json:"name,omitempty"`
+	Image        string   `json:"image,omitempty"`
+	Command      []string `json:"command,omitempty"`
+	Args         []string `json:"args,omitempty"`
+	Env          []string `json:"env,omitempty"`
+	Mounts       []string `json:"mounts,omitempty"`
+	Restart      string   `json:"restart,omitempty"`
+	Network      string   `json:"network,omitempty"`
+	Ports        []string `json:"ports,omitempty"`
+	Volumes      []string `json:"volumes,omitempty"`
+	Devices      []string `json:"devices,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	EnvFiles     []string `json:"env_files,omitempty"`
+	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -132,6 +135,32 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Devices = append(p.Devices, tmp)
 			}
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Capabilities unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Capabilities = append(p.Capabilities, tmp)
+			}
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field EnvFiles unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.EnvFiles = append(p.EnvFiles, tmp)
+			}
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.StopTimeout = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -243,6 +272,32 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Devices = append(p.Devices, tmp)
 			}
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Capabilities unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Capabilities = append(p.Capabilities, tmp)
+			}
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field EnvFiles unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.EnvFiles = append(p.EnvFiles, tmp)
+			}
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.StopTimeout = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -351,6 +406,32 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Devices = append(p.Devices, tmp)
 			}
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Capabilities unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Capabilities = append(p.Capabilities, tmp)
+			}
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field EnvFiles unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.EnvFiles = append(p.EnvFiles, tmp)
+			}
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.StopTimeout = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -460,6 +541,32 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(12)
+	for _, v := range p.Capabilities {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	for _, v := range p.EnvFiles {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.StopTimeout != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -559,6 +666,32 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	for _, v := range p.Capabilities {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	for _, v := range p.EnvFiles {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.StopTimeout != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -682,6 +815,38 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	for _, v := range p.Capabilities {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	for _, v := range p.EnvFiles {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.StopTimeout != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

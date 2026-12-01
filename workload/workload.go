@@ -72,6 +72,13 @@ type Spec struct {
 	Ports   []string // "tcp:8080" / "udp:4433"; only for Network "pod"
 	Volumes []string // "name:/containerPath[:ro]" — agent-managed dirs (volume.go)
 	Devices []string // CDI names "vendor/class=name", e.g. "nvidia.com/gpu=all" (device.go)
+	// Capabilities are Linux capabilities to add, from an allowlist (security.go).
+	Capabilities []string
+	// EnvFiles are "KEY=volume/path": KEY gets the file's content, read on the node
+	// when the container is created, so the secret is never in the declaration.
+	EnvFiles []string
+	// StopTimeout is the SIGTERM grace in seconds (0 = DefaultStopTimeout).
+	StopTimeout uint32
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -116,6 +123,12 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := ValidateDevices(s.Devices); err != nil {
+		return err
+	}
+	if err := ValidateCapabilities(s.Capabilities); err != nil {
+		return err
+	}
+	if _, err := ParseEnvFiles(s.EnvFiles); err != nil {
 		return err
 	}
 	switch s.Network {
@@ -269,7 +282,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 	// 1. Remove anything managed but no longer desired.
 	for name, c := range ctrs {
 		if _, ok := e.desired[name]; !ok {
-			if err := e.teardownContainer(ctx, c.Id); err != nil {
+			if err := e.teardownContainer(ctx, c.Id, DefaultStopTimeout); err != nil {
 				errs = append(errs, fmt.Errorf("remove container %q: %w", name, err))
 			}
 		}
@@ -327,10 +340,15 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if err != nil {
 		return err
 	}
+	envRefs, _ := ParseEnvFiles(spec.EnvFiles) // validated above
+	fileEnv, err := e.readEnvFiles(envRefs)
+	if err != nil {
+		return err // before teardown: a missing secret must not take down the running container
+	}
 
 	// Recreate: tear down the stale container and sandbox for this name.
 	if ctr != nil {
-		if err := e.teardownContainer(ctx, ctr.Id); err != nil {
+		if err := e.teardownContainer(ctx, ctr.Id, stopTimeout(spec)); err != nil {
 			return err
 		}
 	}
@@ -348,7 +366,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 
 	created, err := e.rt.CreateContainer(ctx, &criapi.CreateContainerRequest{
 		PodSandboxId:  run.PodSandboxId,
-		Config:        e.containerConfig(spec, hash, mounts),
+		Config:        e.containerConfig(spec, hash, mounts, fileEnv),
 		SandboxConfig: sandboxConfig,
 	})
 	if err != nil {
@@ -383,21 +401,34 @@ func (e *Engine) sandboxConfig(spec Spec) *criapi.PodSandboxConfig {
 	}
 }
 
-func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount) *criapi.ContainerConfig {
+func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount, fileEnv []*criapi.KeyValue) *criapi.ContainerConfig {
+	envs := parseEnv(spec.Env)
+	if len(fileEnv) > 0 {
+		envs = append(envs, fileEnv...)
+	}
 	return &criapi.ContainerConfig{
 		Metadata:   &criapi.ContainerMetadata{Name: spec.Name},
 		Image:      &criapi.ImageSpec{Image: spec.Image},
 		Command:    spec.Command,
 		Args:       spec.Args,
-		Envs:       parseEnv(spec.Env),
+		Envs:       envs,
 		Mounts:     mounts,
 		CDIDevices: cdiDevices(spec.Devices),
+		Linux:      linuxConfig(spec.Capabilities),
 		Labels:     map[string]string{labelManaged: "true", labelSpecHash: hash},
 	}
 }
 
-func (e *Engine) teardownContainer(ctx context.Context, id string) error {
-	if _, err := e.rt.StopContainer(ctx, &criapi.StopContainerRequest{ContainerId: id}); err != nil {
+// stopTimeout is the SIGTERM grace for spec's container, in seconds.
+func stopTimeout(spec Spec) int64 {
+	if spec.StopTimeout == 0 {
+		return DefaultStopTimeout
+	}
+	return int64(spec.StopTimeout)
+}
+
+func (e *Engine) teardownContainer(ctx context.Context, id string, timeout int64) error {
+	if _, err := e.rt.StopContainer(ctx, &criapi.StopContainerRequest{ContainerId: id, Timeout: timeout}); err != nil {
 		return fmt.Errorf("stop: %w", err)
 	}
 	if _, err := e.rt.RemoveContainer(ctx, &criapi.RemoveContainerRequest{ContainerId: id}); err != nil {
@@ -546,6 +577,18 @@ func specHash(s Spec) string {
 		write("devices")
 		write(s.Devices...)
 	}
+	if len(s.Capabilities) > 0 {
+		write("capabilities")
+		write(s.Capabilities...)
+	}
+	if len(s.EnvFiles) > 0 {
+		// The reference, not the content: a rotated secret does not recreate the
+		// container by itself.
+		write("env_files")
+		write(s.EnvFiles...)
+	}
+	// StopTimeout is deliberately absent: it changes how the container is stopped,
+	// not how it runs.
 	// 32 hex chars (128 bit) — collision-safe and within CRI's 63-char label limit.
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }

@@ -95,6 +95,9 @@ message ResourceContainerActionApplyArgsDTO {
     repeated string ports = 10;
     repeated string volumes = 11;
     repeated string devices = 12;
+    repeated string capabilities = 13;
+    repeated string env_files = 14;
+    uint32 stop_timeout = 15;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -640,6 +643,9 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string ports = 10;
     repeated string volumes = 11;
     repeated string devices = 12;
+    repeated string capabilities = 13;
+    repeated string env_files = 14;
+    uint32 stop_timeout = 15;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -663,6 +669,9 @@ message ResourceContainerActionGetResponseDTO {
     repeated string ports = 10;
     repeated string volumes = 11;
     repeated string devices = 12;
+    repeated string capabilities = 13;
+    repeated string env_files = 14;
+    uint32 stop_timeout = 15;
 }
 
 message ResourceContainerActionListResponseDTO {

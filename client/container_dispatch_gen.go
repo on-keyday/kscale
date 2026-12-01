@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -71,6 +72,27 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 				return "", fmt.Errorf("arg devices: %w", err)
 			}
 			dto.Devices = l
+		}
+		if v, ok := args["capabilities"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg capabilities: %w", err)
+			}
+			dto.Capabilities = l
+		}
+		if v, ok := args["env_files"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg env_files: %w", err)
+			}
+			dto.EnvFiles = l
+		}
+		if v, ok := args["stop_timeout"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg stop_timeout: %w", err)
+			}
+			dto.StopTimeout = uint32(n)
 		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {

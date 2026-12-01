@@ -658,6 +658,18 @@ resources:
                 type: "[]string"
               - name: devices
                 type: "[]string"
+              # capabilities: Linux capabilities to add, allowlist only (IPC_LOCK,
+              # SYS_RESOURCE): containers run as root without a user namespace.
+              - name: capabilities
+                type: "[]string"
+              # env_files: "KEY=volume/path" — KEY gets the content of a file inside
+              # a volume on the node, read when the container is created, so a secret
+              # never sits in the declaration (which admin and monitor can list).
+              - name: env_files
+                type: "[]string"
+              # stop_timeout: SIGTERM grace in seconds before the kill (0 = 10).
+              - name: stop_timeout
+                type: uint32
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

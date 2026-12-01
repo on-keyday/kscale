@@ -31,18 +31,22 @@ type fakeRuntime struct {
 	pullErr  error         // if set, PullImage fails with it
 	creates  int
 	removes  int
-	startErr error                           // if set, StartContainer fails once
-	modes    map[string]criapi.NamespaceMode // sandbox id -> requested network mode
-	mounts   map[string][]*criapi.Mount      // container id -> requested mounts
-	cdi      map[string][]*criapi.CDIDevice  // container id -> requested CDI devices
-	podIPs   map[string]string               // sandbox id -> IP PodSandboxStatus reports
-	cgroups  map[string]string               // sandbox or container id -> CgroupParent its request carried
+	startErr error                                   // if set, StartContainer fails once
+	modes    map[string]criapi.NamespaceMode         // sandbox id -> requested network mode
+	mounts   map[string][]*criapi.Mount              // container id -> requested mounts
+	cdi      map[string][]*criapi.CDIDevice          // container id -> requested CDI devices
+	podIPs   map[string]string                       // sandbox id -> IP PodSandboxStatus reports
+	cgroups  map[string]string                       // sandbox or container id -> CgroupParent its request carried
+	linux    map[string]*criapi.LinuxContainerConfig // container id -> requested Linux config
+	envs     map[string][]*criapi.KeyValue           // container id -> requested env
+	stops    []int64                                 // StopContainer timeouts, in call order
 }
 
 func newFake() *fakeRuntime {
 	return &fakeRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{},
 		images: map[string]bool{}, modes: map[string]criapi.NamespaceMode{}, podIPs: map[string]string{},
-		mounts: map[string][]*criapi.Mount{}, cdi: map[string][]*criapi.CDIDevice{}, cgroups: map[string]string{}}
+		mounts: map[string][]*criapi.Mount{}, cdi: map[string][]*criapi.CDIDevice{}, cgroups: map[string]string{},
+		linux: map[string]*criapi.LinuxContainerConfig{}, envs: map[string][]*criapi.KeyValue{}}
 }
 
 func (f *fakeRuntime) id(prefix string) string {
@@ -168,6 +172,8 @@ func (f *fakeRuntime) CreateContainer(_ context.Context, r *criapi.CreateContain
 	id := f.id("ctr")
 	f.mounts[id] = r.Config.Mounts
 	f.cdi[id] = r.Config.CDIDevices
+	f.linux[id] = r.Config.Linux
+	f.envs[id] = r.Config.Envs
 	f.cgroups[id] = r.SandboxConfig.Linux.CgroupParent
 	f.ctrs[id] = &criapi.Container{
 		Id:           id,
@@ -193,6 +199,7 @@ func (f *fakeRuntime) StartContainer(_ context.Context, r *criapi.StartContainer
 }
 
 func (f *fakeRuntime) StopContainer(_ context.Context, r *criapi.StopContainerRequest) (*criapi.StopContainerResponse, error) {
+	f.stops = append(f.stops, r.Timeout)
 	if c, ok := f.ctrs[r.ContainerId]; ok {
 		c.State = criapi.ContainerState_CONTAINER_EXITED
 	}

@@ -240,17 +240,20 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 	specs := make([]workload.Spec, 0, len(req.Containers))
 	for _, c := range req.Containers {
 		specs = append(specs, workload.Spec{
-			Name:    c.Name,
-			Image:   c.Image,
-			Command: c.Command,
-			Args:    c.Args,
-			Env:     c.Env,
-			Mounts:  c.Mounts,
-			Restart: c.Restart,
-			Network: c.Network,
-			Ports:   c.Ports,
-			Volumes: c.Volumes,
-			Devices: c.Devices,
+			Name:         c.Name,
+			Image:        c.Image,
+			Command:      c.Command,
+			Args:         c.Args,
+			Env:          c.Env,
+			Mounts:       c.Mounts,
+			Restart:      c.Restart,
+			Network:      c.Network,
+			Ports:        c.Ports,
+			Volumes:      c.Volumes,
+			Devices:      c.Devices,
+			Capabilities: c.Capabilities,
+			EnvFiles:     c.EnvFiles,
+			StopTimeout:  c.StopTimeout,
 		})
 	}
 	err := s.engine.Apply(ctx, specs)

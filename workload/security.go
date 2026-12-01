@@ -1,0 +1,125 @@
+package workload
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
+)
+
+// DefaultStopTimeout is the SIGTERM grace, in seconds, for a container whose spec
+// sets none (and for one being removed, which has no spec left). CRI's zero means
+// "kill now", which is what every container used to get.
+const DefaultStopTimeout = 10
+
+// allowedCapabilities are the only Linux capabilities a spec may add. Containers
+// run as root without a user namespace, so a capability like SYS_ADMIN, NET_ADMIN
+// or SYS_PTRACE hands out the node; these two only let a process lock memory and
+// lift its own resource limits (an inference server pinning model weights).
+var allowedCapabilities = map[string]bool{"IPC_LOCK": true, "SYS_RESOURCE": true}
+
+// ValidateCapabilities accepts bare upper-case names from the allowlist only
+// ("IPC_LOCK", not "CAP_IPC_LOCK"): CRI takes them in that form.
+func ValidateCapabilities(caps []string) error {
+	for _, c := range caps {
+		if !allowedCapabilities[c] {
+			return fmt.Errorf("capability %q not allowed (allowed: IPC_LOCK, SYS_RESOURCE)", c)
+		}
+	}
+	return nil
+}
+
+func linuxConfig(caps []string) *criapi.LinuxContainerConfig {
+	if len(caps) == 0 {
+		return nil
+	}
+	return &criapi.LinuxContainerConfig{SecurityContext: &criapi.LinuxContainerSecurityContext{
+		Capabilities: &criapi.Capability{AddCapabilities: append([]string(nil), caps...)},
+	}}
+}
+
+// maxEnvFileBytes caps one env file: these hold a key or a token, not data.
+const maxEnvFileBytes = 64 << 10
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// EnvFile is one parsed Spec.EnvFiles entry: the env var Key gets the content of
+// Path inside volume Volume. It keeps secrets out of the declaration (which admin
+// and monitor can list); only the reference is declared.
+type EnvFile struct {
+	Key    string
+	Volume string
+	Path   string // relative to the volume directory
+}
+
+// ParseEnvFiles parses "KEY=volume/path" entries.
+func ParseEnvFiles(refs []string) ([]EnvFile, error) {
+	out := make([]EnvFile, 0, len(refs))
+	for _, r := range refs {
+		key, ref, ok := strings.Cut(r, "=")
+		if !ok || !envName.MatchString(key) {
+			return nil, fmt.Errorf("env file %q: want KEY=volume/path with KEY a valid env name", r)
+		}
+		vol, p, ok := strings.Cut(ref, "/")
+		if !ok || !volumeName.MatchString(vol) || strings.Contains(vol, "..") {
+			return nil, fmt.Errorf("env file %q: want KEY=volume/path with volume matching %s", r, volumeName)
+		}
+		if p == "" || path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+			return nil, fmt.Errorf("env file %q: path inside the volume must be clean and relative", r)
+		}
+		out = append(out, EnvFile{Key: key, Volume: vol, Path: p})
+	}
+	return out, nil
+}
+
+// readEnvFiles resolves each env file inside its volume directory. The volume may
+// be shared with a container that can plant symlinks in it, so each file is opened
+// through os.Root, which refuses any path resolving outside the volume. One
+// trailing newline is dropped (files written by echo / editors).
+func (e *Engine) readEnvFiles(refs []EnvFile) ([]*criapi.KeyValue, error) {
+	out := make([]*criapi.KeyValue, 0, len(refs))
+	for _, r := range refs {
+		dir := filepath.Join(e.volumeRoot, r.Volume)
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("env file %s: volume %s is not a plain directory under %s", r.Key, r.Volume, e.volumeRoot)
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, fmt.Errorf("env file %s: %w", r.Key, err)
+		}
+		v, err := readCapped(root, r.Path)
+		root.Close()
+		if err != nil {
+			return nil, fmt.Errorf("env file %s (%s/%s): %w", r.Key, r.Volume, r.Path, err)
+		}
+		v = strings.TrimSuffix(strings.TrimSuffix(v, "\n"), "\r")
+		out = append(out, &criapi.KeyValue{Key: r.Key, Value: v})
+	}
+	return out, nil
+}
+
+func readCapped(root *os.Root, name string) (string, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return "", err
+	} else if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("not a regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxEnvFileBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxEnvFileBytes {
+		return "", fmt.Errorf("larger than %d bytes", maxEnvFileBytes)
+	}
+	return string(b), nil
+}

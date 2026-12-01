@@ -31,6 +31,9 @@ message WorkloadServiceContainerSpec {
     repeated string ports = 9; // "tcp:8080"; only for network "pod"
     repeated string volumes = 10; // "name:/containerPath[:ro]"
     repeated string devices = 11; // CDI names "vendor/class=name"
+    repeated string capabilities = 12; // added Linux capabilities (allowlist: IPC_LOCK, SYS_RESOURCE)
+    repeated string env_files = 13; // "KEY=volume/path", read on the node at create time
+    uint32 stop_timeout = 14; // SIGTERM grace in seconds (0 = the agent's default)
 }
 
 // ApplyContainers hands the agent the FULL desired set for this node. The agent
