@@ -58,6 +58,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	toolsCSV := fs.String("tools", "", "comma-separated tool allowlist (empty = curated DefaultMonitorTools)")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
+	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag
 
@@ -109,9 +110,16 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 
 	// Tools: every read-only resource op (ABAC gates what the role may actually call)
 	// plus the notify sink. The kscale read tools are (re)pointed at the live
-	// connection by maintainConnection below; notify is connection-free.
+	// connection by maintainConnection below; notify is connection-free. The model's
+	// notify call only feeds the alerter: rules decide whether a human is alerted.
+	alerter := nodewatch.NewAlerter()
 	registry := nodewatch.NewRegistry()
-	registry.Add(nodewatch.NotifyTool(logger))
+	registry.Add(nodewatch.RecordingNotifyTool(logger, func(severity, message string) {
+		alerter.RecordLLM(time.Now(), severity, message)
+	}))
+	// The deterministic rules read their own fixed tool set (RuleTools), independent
+	// of the model's allowlist.
+	ruleRegistry := nodewatch.NewRegistry()
 
 	agent, err := nodewatch.NewLLMAgent(cfg, registry, logger)
 	if err != nil {
@@ -142,7 +150,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	firstUp := make(chan struct{})
 	var once sync.Once
 	go maintainConnection(ctx, ep, cid, cfg, holder, logger,
-		[]*nodewatch.Registry{registry, chatRegistry}, chatServer,
+		[]*nodewatch.Registry{registry, chatRegistry}, ruleRegistry, chatServer,
 		func() { once.Do(func() { close(firstUp) }) })
 
 	// Don't start observing before the first connection: the read tools aren't
@@ -153,12 +161,25 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return ctx.Err()
 	}
 
+	var sink nodewatch.NoticeSink = nodewatch.LogSink{Logger: logger}
+	if *notifyCmd != "" {
+		sink = nodewatch.CommandSink{Path: *notifyCmd}
+		// Once per start: proves the channel works end to end. Restarts are rare, so
+		// this is not noise.
+		hello := nodewatch.Notice{Level: "info", Title: "nodewatch started",
+			Text: "model " + cfg.Model + " (" + cfg.API + "), every " + cfg.Interval.String()}
+		if err := sink.Send(ctx, hello); err != nil {
+			logger.Error("nodewatch: startup notice not delivered", "error", err)
+		}
+	}
+	monitor := &nodewatch.Monitor{Agent: agent, Rules: ruleRegistry.Caller(), Alerter: alerter, Sink: sink, Logger: logger}
+
 	if cfg.Interval <= 0 {
 		logger.Info("nodewatch: single monitoring pass", "model", cfg.Model, "api", cfg.API, "llm", cfg.LLMHost)
-		return agent.Run(ctx)
+		return monitor.RunPass(ctx)
 	}
 	logger.Info("nodewatch: periodic monitoring", "interval", cfg.Interval, "model", cfg.Model, "api", cfg.API, "llm", cfg.LLMHost)
-	return runPeriodic(ctx, agent, cfg.Interval, logger)
+	return runPeriodic(ctx, monitor, cfg.Interval, logger)
 }
 
 // maintainConnection owns the control-plane connection for the process lifetime:
@@ -168,7 +189,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 // dial again. Connect failures retry every 5s (the CP may be mid-restart).
 func maintainConnection(ctx context.Context, ep objproto.Endpoint, template objproto.ConnectionID,
 	cfg nodewatch.Config, holder *client.BootHolder, logger *slog.Logger,
-	toolRegistries []*nodewatch.Registry, chatServer *nodewatch.ChatServer, onUp func()) {
+	toolRegistries []*nodewatch.Registry, ruleRegistry *nodewatch.Registry, chatServer *nodewatch.ChatServer, onUp func()) {
 	for {
 		cid, err := objproto.NewRandomConnectionID(template.Transport, template.Addr)
 		if err != nil {
@@ -192,6 +213,7 @@ func maintainConnection(ctx context.Context, ep objproto.Endpoint, template objp
 		for _, reg := range toolRegistries {
 			reg.AddAll(nodewatch.ReadTools(src, cfg.AllowedTools))
 		}
+		ruleRegistry.AddAll(nodewatch.ReadTools(src, nodewatch.RuleTools))
 		logger.Info("nodewatch: connected to control plane", "cp", cfg.CPAddr)
 		onUp()
 		// Serve our own logs (relayed via `logs stream monitor`) and the monitor chat
@@ -221,11 +243,11 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 // runPeriodic runs an immediate pass then one every interval until ctx is cancelled.
-func runPeriodic(ctx context.Context, agent *nodewatch.Agent, interval time.Duration, logger *slog.Logger) error {
+func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval time.Duration, logger *slog.Logger) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if err := agent.Run(ctx); err != nil {
+		if err := monitor.RunPass(ctx); err != nil {
 			logger.Error("nodewatch pass failed", "error", err)
 		}
 		select {

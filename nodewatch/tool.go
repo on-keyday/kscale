@@ -101,6 +101,28 @@ func (r *Registry) exec(ctx context.Context, tc toolCall) string {
 	return safeExec(ctx, t, tc.Function.Arguments)
 }
 
+// Caller returns a ToolCaller over this registry for the deterministic rules:
+// unlike exec (which folds failures into a string for the model), an unknown tool,
+// an Exec error or a panic is returned as an error.
+func (r *Registry) Caller() ToolCaller {
+	return func(ctx context.Context, name string) (out string, err error) {
+		r.mu.RLock()
+		t, ok := r.tools[name]
+		r.mu.RUnlock()
+		if !ok {
+			return "", fmt.Errorf("tool %q not available", name)
+		}
+		ctx, cancel := context.WithTimeout(ctx, r.timeout)
+		defer cancel()
+		defer func() {
+			if rec := recover(); rec != nil {
+				err = fmt.Errorf("tool %q panicked: %v", name, rec)
+			}
+		}()
+		return t.Exec(ctx, json.RawMessage(`{}`))
+	}
+}
+
 func safeExec(ctx context.Context, t Tool, args json.RawMessage) (result string) {
 	defer func() {
 		if rec := recover(); rec != nil {

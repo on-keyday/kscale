@@ -1,0 +1,151 @@
+package nodewatch
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// fakeCaller answers rule tool calls from a map; a missing tool returns "{}", an
+// entry in errs fails the call.
+func fakeCaller(results map[string]string, errs map[string]error) ToolCaller {
+	return func(ctx context.Context, tool string) (string, error) {
+		if err, ok := errs[tool]; ok {
+			return "", err
+		}
+		if r, ok := results[tool]; ok {
+			return r, nil
+		}
+		return "{}", nil
+	}
+}
+
+func findingKeys(fs []Finding) []string {
+	var ks []string
+	for _, f := range fs {
+		ks = append(ks, f.Key)
+	}
+	return ks
+}
+
+func findByKey(fs []Finding, key string) (Finding, bool) {
+	for _, f := range fs {
+		if f.Key == key {
+			return f, true
+		}
+	}
+	return Finding{}, false
+}
+
+func TestRulesAllHealthyHasNoFindings(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"node_list": `{"items":[{"common_name":"s1.popcache","app_status":"Running"}]}`,
+		"vip_list":  `{"items":[{"vip":"192.0.2.10","applied_on":["s3.l4lb"]}]}`,
+	}, nil))
+	if len(got) != 0 {
+		t.Fatalf("want no findings, got %v", got)
+	}
+}
+
+func TestRulesNodeNotConnectedOrError(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"node_list": `{"items":[
+			{"common_name":"s1.popcache","app_status":"Running"},
+			{"common_name":"s2.popcache","app_status":"NotConnected"},
+			{"common_name":"s3.l4lb","app_status":"Error"}]}`,
+	}, nil))
+	want := []string{"node:s2.popcache", "node:s3.l4lb"}
+	if strings.Join(findingKeys(got), ",") != strings.Join(want, ",") {
+		t.Fatalf("keys = %v, want %v", findingKeys(got), want)
+	}
+	f, _ := findByKey(got, "node:s2.popcache")
+	if !strings.Contains(f.Text, "NotConnected") {
+		t.Fatalf("text %q should name the status", f.Text)
+	}
+}
+
+// A connected node that is Stopped is an anomaly only when its declared run-state is
+// "running"; an unmanaged ("") or desired-stopped node is stopped on purpose.
+func TestRulesStoppedNodeOnlyWhenDesiredRunning(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"node_list": `{"items":[
+			{"common_name":"a","app_status":"Stopped"},
+			{"common_name":"b","app_status":"Stopped"},
+			{"common_name":"c","app_status":"Stopped"}]}`,
+		"expected_node_list": `{"items":[
+			{"common_name":"a","desired_run":"running"},
+			{"common_name":"b","desired_run":"stopped"},
+			{"common_name":"c"}]}`,
+	}, nil))
+	if strings.Join(findingKeys(got), ",") != "node:a" {
+		t.Fatalf("keys = %v, want [node:a]", findingKeys(got))
+	}
+}
+
+// Diff lines are "<subject>: <detail>"; the key is the subject only, because the
+// detail carries values that change every pass (e.g. "retry in 12s").
+func TestRulesDiffEntriesKeyedBySubject(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"container_diff": `{"entries":["s1.workload web: +missing (desired, not present; pull of x failed: boom, retry in 12s)"]}`,
+		"wasm_diff":      `{"entries":["s1.popcache module 1: -extra (attached, not desired)"]}`,
+		"open_port_diff": `{"entries":["s3.router open_port: add=[443/tcp]"]}`,
+	}, nil))
+	want := []string{"container:s1.workload web", "open_port:s3.router open_port", "wasm:s1.popcache module 1"}
+	if strings.Join(findingKeys(got), ",") != strings.Join(want, ",") {
+		t.Fatalf("keys = %v, want %v", findingKeys(got), want)
+	}
+	f, _ := findByKey(got, "container:s1.workload web")
+	if !strings.Contains(f.Text, "retry in 12s") {
+		t.Fatalf("text %q should carry the detail", f.Text)
+	}
+}
+
+func TestRulesDiffEntryWithoutSeparatorUsesWholeLine(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"container_diff": `{"entries":["something odd"]}`,
+	}, nil))
+	if strings.Join(findingKeys(got), ",") != "container:something odd" {
+		t.Fatalf("keys = %v", findingKeys(got))
+	}
+}
+
+func TestRulesVIPAppliedNowhere(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"vip_list": `{"items":[{"vip":"192.0.2.10","applied_on":["s3.l4lb"]},{"vip":"192.0.2.11"}]}`,
+	}, nil))
+	if strings.Join(findingKeys(got), ",") != "vip:192.0.2.11" {
+		t.Fatalf("keys = %v, want [vip:192.0.2.11]", findingKeys(got))
+	}
+}
+
+// A check that cannot run is itself a finding: silently treating it as healthy
+// would hide exactly the outages (CP unreachable, policy change) that matter.
+func TestRulesFailedOrUnparseableCheckIsFinding(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"vip_list": `not json`,
+	}, map[string]error{
+		"node_list": errors.New("permission denied"),
+	}))
+	want := []string{"check:node_list", "check:vip_list"}
+	if strings.Join(findingKeys(got), ",") != strings.Join(want, ",") {
+		t.Fatalf("keys = %v, want %v", findingKeys(got), want)
+	}
+	f, _ := findByKey(got, "check:node_list")
+	if !strings.Contains(f.Text, "permission denied") {
+		t.Fatalf("text %q should carry the error", f.Text)
+	}
+}
+
+// expected_node_list failing must not hide node findings that need no declaration.
+func TestRulesExpectedNodeFailureKeepsNodeRule(t *testing.T) {
+	got := CheckRules(context.Background(), fakeCaller(map[string]string{
+		"node_list": `{"items":[{"common_name":"s2","app_status":"NotConnected"}]}`,
+	}, map[string]error{
+		"expected_node_list": errors.New("timeout"),
+	}))
+	want := []string{"check:expected_node_list", "node:s2"}
+	if strings.Join(findingKeys(got), ",") != strings.Join(want, ",") {
+		t.Fatalf("keys = %v, want %v", findingKeys(got), want)
+	}
+}

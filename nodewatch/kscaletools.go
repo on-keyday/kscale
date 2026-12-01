@@ -116,10 +116,19 @@ func ReadTools(src *wire.StreamSource, allow []string) []Tool {
 }
 
 // notifyTool is the read-only sink: the agent's judgement/alerts land here.
-type notifyTool struct{ logger *slog.Logger }
+type notifyTool struct {
+	logger *slog.Logger
+	record func(severity, message string) // nil = log only
+}
 
-// NotifyTool builds the notify sink tool.
+// NotifyTool builds the notify sink tool (log only).
 func NotifyTool(logger *slog.Logger) Tool { return &notifyTool{logger: logger} }
+
+// RecordingNotifyTool is NotifyTool that also hands each judgement to record (the
+// Alerter, which decides whether it reaches a human).
+func RecordingNotifyTool(logger *slog.Logger, record func(severity, message string)) Tool {
+	return &notifyTool{logger: logger, record: record}
+}
 
 func (n *notifyTool) Name() string { return "notify" }
 func (n *notifyTool) Description() string {
@@ -148,6 +157,9 @@ func (n *notifyTool) Exec(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	n.logger.Info("nodewatch notify", "severity", p.Severity, "message", p.Message)
 	fmt.Printf("[nodewatch %s] %s\n", p.Severity, p.Message)
+	if n.record != nil {
+		n.record(p.Severity, p.Message)
+	}
 	return "notification sent", nil
 }
 
