@@ -24,6 +24,12 @@ type ActionArg struct {
 	// is not evaluated by — or logged in — the access policy audit. Access to the
 	// resource is still gated (by authority/role); only the value is kept out.
 	Sensitive bool `json:"sensitive,omitempty"`
+	// PolicyValue names a package-qualified Go func (e.g. "openport.PolicyPorts",
+	// the package listed in gatePolicyValueImports) that the generated gate runs
+	// on the request value before exposing it as $env.args.<name>:
+	// func(T) (T, error). It lets policies compare a canonical form instead of
+	// whatever the caller spelled; an error refuses the request.
+	PolicyValue string `json:"policy_value,omitempty"`
 }
 
 type StringOrArray []string

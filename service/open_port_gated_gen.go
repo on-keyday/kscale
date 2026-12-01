@@ -10,6 +10,7 @@ import (
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service/openport"
 )
 
 // OpenPortGated is the generated ABAC gate for OpenPortService. It implements the full
@@ -51,7 +52,12 @@ func (s *OpenPortGated) authorize(ctx context.Context, action string, args []acc
 }
 
 func (s *OpenPortGated) Apply(ctx context.Context, req *pbaccess.ResourceOpenPortActionApplyArgsDTO) (*pbaccess.ResourceOpenPortActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("acl_name", req.AclName), access.NewAttribute("ports", req.Ports)}); err != nil {
+	pvPorts, err := openport.PolicyPorts(req.Ports)
+	if err != nil {
+		err = fmt.Errorf("permission denied: %s: %w", "ports", err)
+		return nil, err
+	}
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("acl_name", req.AclName), access.NewAttribute("ports", pvPorts)}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)

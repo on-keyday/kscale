@@ -18,6 +18,7 @@ import (
 type PortInfo struct {
 	Port     uint16 `json:"port,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
+	Source   string `json:"source,omitempty"`
 }
 
 func (p *PortInfo) Read(data io.Reader) error {
@@ -43,6 +44,12 @@ func (p *PortInfo) Read(data io.Reader) error {
 				return fmt.Errorf("field Protocol unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Protocol = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Source unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Source = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -72,6 +79,12 @@ func (p *PortInfo) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Protocol unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Protocol = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Source unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Source = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -98,6 +111,12 @@ func (p *PortInfo) Decode(data []byte) error {
 				return fmt.Errorf("field Protocol unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Protocol = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Source unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Source = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -125,6 +144,15 @@ func (p *PortInfo) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if len(p.Source) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Source))})
+		field.SetValueData([]byte(p.Source))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PortInfo) EncodeBuffer(w *bytes.Buffer) error {
@@ -142,6 +170,15 @@ func (p *PortInfo) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Protocol))})
 		field.SetValueData([]byte(p.Protocol))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Source) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Source))})
+		field.SetValueData([]byte(p.Source))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -165,6 +202,17 @@ func (p *PortInfo) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Protocol))})
 		field.SetValueData([]byte(p.Protocol))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Source) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Source))})
+		field.SetValueData([]byte(p.Source))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

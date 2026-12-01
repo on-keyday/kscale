@@ -530,7 +530,8 @@ resources:
     # open_port: carved from the router_management facade as a declarative
     # resource. Its spec carries a list-valued `ports` field ([]string, each
     # "proto:port" — tcp:80 / udp:443 / icmp:echo, the last permitting ICMP echo
-    # to the VIP for l4lb's vip.icmp_echo), exercising JSON-valued --arg binding and a list attribute the
+    # to the VIP for l4lb's vip.icmp_echo; "proto:port@<ipv4>" limits it to one
+    # source), exercising JSON-valued --arg binding and a list attribute the
     # deny policies match on (list_contains_any). The node selector (the facade's
     # `address`) and the desired-vs-actual diff response are reconcile concerns,
     # deferred; the typed PortInfo form is the dataplane's representation.
@@ -559,6 +560,10 @@ resources:
                 type: string
               - name: ports
                 type: "[]string"
+                # The gate shows policies each entry's canonical "proto:port"
+                # (source dropped, non-canonical spellings refused), so the deny
+                # policies' exact-match lists hold for "tcp:22@<ip>" and "tcp:022" too.
+                policy_value: openport.PolicyPorts
       # diff: observed-status / drift on demand. For each desired ACL, ask every router
       # what it would change to converge (DesireOpenPort dryRun -> ACLDiff), and return
       # the human-readable add/remove lines. Read-only (dry run); hand-written handler

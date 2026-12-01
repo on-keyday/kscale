@@ -25,6 +25,12 @@ var gatedAdapterUseImports = map[string]string{
 	"pbstat": "github.com/on-keyday/kscale/protobuf/proto/stat",
 }
 
+// gatePolicyValueImports maps the package of an ActionArg.PolicyValue func to its
+// import path.
+var gatePolicyValueImports = map[string]string{
+	"openport": "github.com/on-keyday/kscale/service/openport",
+}
+
 // GenerateGatedAdapters emits, for every resource with rpc_service: true, the
 // generated ABAC gate {Resource}Gated. It is a decorator over the full
 // pb.{Resource}ServiceServer interface: it holds the real business as an
@@ -78,6 +84,19 @@ func emitGatedAdapter(w *Writer, r *ResourceTemplate) {
 			imp, known := gatedAdapterUseImports[prefix]
 			if !known {
 				panic(fmt.Errorf("emitGatedAdapter: resource %q action %q use type %q has no import mapping (add it to gatedAdapterUseImports)", r.Name, a.Name, *a.Response.Use))
+			}
+			extraUseImports[prefix] = imp
+		}
+	}
+	for _, a := range r.rpcActions() {
+		for _, arg := range a.Args {
+			if arg.PolicyValue == "" {
+				continue
+			}
+			prefix, _, ok := strings.Cut(arg.PolicyValue, ".")
+			imp, known := gatePolicyValueImports[prefix]
+			if !ok || !known {
+				panic(fmt.Errorf("emitGatedAdapter: resource %q action %q arg %q policy_value %q has no import mapping (add it to gatePolicyValueImports)", r.Name, a.Name, arg.Name, arg.PolicyValue))
 			}
 			extraUseImports[prefix] = imp
 		}
@@ -165,8 +184,29 @@ func emitGatedAdapter(w *Writer, r *ResourceTemplate) {
 	}
 }
 
+// gatedPolicyValues writes, before the authorize call, one statement per arg with
+// a PolicyValue: run the func on the request value into pv<Name>, and refuse the
+// request if it fails. errRet is the method's error return ("nil, err" / "err").
+func gatedPolicyValues(w *Writer, a *Action, errRet string) {
+	for i := range a.Args {
+		arg := &a.Args[i]
+		if arg.PolicyValue == "" || arg.Sensitive || !isAttributable(arg.Type) {
+			continue
+		}
+		v := "pv" + toCamelCase(arg.Name)
+		w.Printf("%s, err := %s(req.%s)\n", v, arg.PolicyValue, toCamelCase(arg.Name))
+		w.Printf("if err != nil {\n")
+		w.Indented(func(w *Writer) {
+			w.Printf("err = fmt.Errorf(%q, %q, err)\n", "permission denied: %s: %w", arg.Name)
+			w.Printf("return %s\n", errRet)
+		})
+		w.Printf("}\n")
+	}
+}
+
 // emitGatedArgs writes the []access.Attribute literal (or `nil`) that exposes the
-// action's request fields as $env.args, mirroring the request DTO field names.
+// action's request fields as $env.args, mirroring the request DTO field names
+// (a PolicyValue arg exposes the pv<Name> that gatedPolicyValues computed).
 func gatedArgsExpr(a *Action) string {
 	var parts []string
 	for i := range a.Args {
@@ -181,7 +221,11 @@ func gatedArgsExpr(a *Action) string {
 			// policy attribute; they are simply not exposed as $env.args.
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("access.NewAttribute(%q, %s)", arg.Name, attrValueExpr(arg)))
+		value := attrValueExpr(arg)
+		if arg.PolicyValue != "" {
+			value = "pv" + toCamelCase(arg.Name)
+		}
+		parts = append(parts, fmt.Sprintf("access.NewAttribute(%q, %s)", arg.Name, value))
 	}
 	if len(parts) == 0 {
 		return "nil"
@@ -225,6 +269,7 @@ func emitGatedMethod(w *Writer, svc, gated string, a *Action) {
 		streamType := fmt.Sprintf("pb.%sService%sServerStream", svc, method)
 		w.Printf("func (s *%s) %s(ctx context.Context, req *%s, stream *%s) error {\n", gated, method, reqProto, streamType)
 		w.Indented(func(w *Writer) {
+			gatedPolicyValues(w, a, "err")
 			w.Printf("if err := s.authorize(ctx, %q, %s); err != nil {\n", a.Name, args)
 			w.Indented(func(w *Writer) { w.Printf("return err\n") })
 			w.Printf("}\n")
@@ -246,6 +291,7 @@ func emitGatedMethod(w *Writer, svc, gated string, a *Action) {
 
 	w.Printf("func (s *%s) %s(ctx context.Context, req *%s) (*%s, error) {\n", gated, method, reqProto, retType)
 	w.Indented(func(w *Writer) {
+		gatedPolicyValues(w, a, "nil, err")
 		w.Printf("if err := s.authorize(ctx, %q, %s); err != nil {\n", a.Name, args)
 		w.Indented(func(w *Writer) { w.Printf("return nil, err\n") })
 		w.Printf("}\n")

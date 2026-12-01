@@ -212,55 +212,87 @@ func (c *Client) getCurrentAclPorts(d *network.Driver, aclName string, logger *s
 // 内部メソッド: ACLレスポンス解析
 func (c *Client) parseCurrentAclResponse(resp string, logger *slog.Logger) ([]*pb.AddrPortInfo, error) {
 	var ports []*pb.AddrPortInfo
-	re := regexp.MustCompile(`permit (tcp|udp) any host ([^\s]+) eq\s+(\w+)`)
+	// 送信元は any か host <ip> (open_port の "proto:port@<ip>")。
+	re := regexp.MustCompile(`permit (tcp|udp) (any|host [^\s]+) host ([^\s]+) eq\s+(\w+)`)
 	// icmp echo permits (VIP ping 用) は eq <port> を持たない別形式。parse できない行は
 	// diff から見えず「消せない・毎 sync 再 add」になるので、管理対象の形は必ず拾う。
-	reIcmp := regexp.MustCompile(`permit (icmp) any host ([^\s]+) echo(\s|$)`)
+	reIcmp := regexp.MustCompile(`permit (icmp) (any|host [^\s]+) host ([^\s]+) echo(\s|$)`)
 
-	add := func(addr netip.Addr, proto string, portNum uint16) {
+	// source parses the "any" / "host <ip>" group; ok=false for a source this client
+	// never renders (such a line is left alone, as before).
+	source := func(s string) (string, bool) {
+		if s == "any" {
+			return "", true
+		}
+		a, err := netip.ParseAddr(strings.TrimPrefix(s, "host "))
+		if err != nil || !a.Is4() {
+			return "", false
+		}
+		return a.String(), true
+	}
+
+	add := func(addr netip.Addr, proto string, portNum uint16, src string) {
 		for p := range ports {
 			if ports[p].Addr == addr {
-				ports[p].Ports = append(ports[p].Ports, &pb.PortInfo{Port: portNum, Protocol: proto})
+				ports[p].Ports = append(ports[p].Ports, &pb.PortInfo{Port: portNum, Protocol: proto, Source: src})
 				return
 			}
 		}
 		ports = append(ports, &pb.AddrPortInfo{
 			Addr:  addr,
-			Ports: []*pb.PortInfo{{Port: portNum, Protocol: proto}},
+			Ports: []*pb.PortInfo{{Port: portNum, Protocol: proto, Source: src}},
 		})
 	}
 
 	lines := strings.Split(resp, "\n")
 	for _, line := range lines {
 		//logger.Info("[Router] ACL Line", "line", line) // デバッグ用ログ
-		if matches := re.FindStringSubmatch(line); len(matches) > 3 {
-			addr, err := netip.ParseAddr(matches[2])
-			if err != nil {
-				continue
-			}
-			portNum, ok := c.portNameToNum(matches[3])
+		if matches := re.FindStringSubmatch(line); len(matches) > 4 {
+			src, ok := source(matches[2])
 			if !ok {
 				continue
 			}
-			add(addr, matches[1], uint16(portNum))
-		} else if matches := reIcmp.FindStringSubmatch(line); len(matches) > 2 {
-			addr, err := netip.ParseAddr(matches[2])
+			addr, err := netip.ParseAddr(matches[3])
 			if err != nil {
 				continue
 			}
-			add(addr, "icmp", 0)
+			portNum, ok := c.portNameToNum(matches[4])
+			if !ok {
+				continue
+			}
+			add(addr, matches[1], uint16(portNum), src)
+		} else if matches := reIcmp.FindStringSubmatch(line); len(matches) > 3 {
+			src, ok := source(matches[2])
+			if !ok {
+				continue
+			}
+			addr, err := netip.ParseAddr(matches[3])
+			if err != nil {
+				continue
+			}
+			add(addr, "icmp", 0, src)
 		}
 	}
 	return ports, nil
 }
 
 // aclEntry renders one permit line for a PortInfo: icmp (Port-0 sentinel) has no
-// port and permits echo requests only; tcp/udp use the eq <port> form.
+// port and permits echo requests only; tcp/udp use the eq <port> form. The source
+// is "any", or "host <ip>" when the PortInfo names one.
 func aclEntry(addr string, p *pb.PortInfo) string {
-	if p.Protocol == "icmp" {
-		return fmt.Sprintf("permit icmp any host %s echo", addr)
+	src := "any"
+	if p.Source != "" {
+		src = "host " + p.Source
 	}
-	return fmt.Sprintf("permit %s any host %s eq %d", p.Protocol, addr, p.Port)
+	if p.Protocol == "icmp" {
+		return fmt.Sprintf("permit icmp %s host %s echo", src, addr)
+	}
+	return fmt.Sprintf("permit %s %s host %s eq %d", p.Protocol, src, addr, p.Port)
+}
+
+// samePort: one ACL entry per (protocol, port, source).
+func samePort(a, b *pb.PortInfo) bool {
+	return a.Port == b.Port && a.Protocol == b.Protocol && a.Source == b.Source
 }
 
 // 内部メソッド: 差分計算
@@ -276,7 +308,7 @@ func (c *Client) calculateDiff(current []*pb.AddrPortInfo, desired []*pb.AddrPor
 			for _, curPort := range cur.Ports {
 				exists := false
 				for _, desPort := range des.Ports {
-					if curPort.Port == desPort.Port && curPort.Protocol == desPort.Protocol {
+					if samePort(curPort, desPort) {
 						exists = true
 						break
 					}
@@ -303,7 +335,7 @@ func (c *Client) calculateDiff(current []*pb.AddrPortInfo, desired []*pb.AddrPor
 				for _, desPort := range des.Ports {
 					portExists := false
 					for _, curPort := range cur.Ports {
-						if desPort.Port == curPort.Port && desPort.Protocol == curPort.Protocol {
+						if samePort(desPort, curPort) {
 							portExists = true
 							break
 						}

@@ -10,6 +10,8 @@ import "proto/ksdkpb/ksdk_options.proto";
 message PortInfo {
     uint32 port = 1 [(ksdk.hold) = "uint16", (ksdk.cli_format) = true];
     string protocol = 2;
+    // IPv4 source the permit is limited to ("" = any). open_port value "proto:port@<ip>".
+    string source = 3;
 }
 
 message AddrPortInfo {

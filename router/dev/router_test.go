@@ -174,6 +174,61 @@ func TestRouterDiff(t *testing.T) {
 			removes: []string{},
 		},
 		{
+			// a source-limited permit is a different entry from the any-source one
+			description: "source added to an open port",
+			current: []*pb.AddrPortInfo{
+				{
+					Addr:  netip.AddrFrom4([4]byte{192, 168, 0, 1}),
+					Ports: []*pb.PortInfo{{Port: 8539, Protocol: "tcp"}},
+				},
+			},
+			desired: []*pb.AddrPortInfo{
+				{
+					Addr:  netip.AddrFrom4([4]byte{192, 168, 0, 1}),
+					Ports: []*pb.PortInfo{{Port: 8539, Protocol: "tcp", Source: "203.0.113.5"}, {Port: 0, Protocol: "icmp", Source: "203.0.113.5"}},
+				},
+			},
+			adds: []string{
+				"permit tcp host 203.0.113.5 host 192.168.0.1 eq 8539",
+				"permit icmp host 203.0.113.5 host 192.168.0.1 echo",
+			},
+			removes: []string{"no permit tcp any host 192.168.0.1 eq 8539"},
+		},
+		{
+			description: "source changed",
+			current: []*pb.AddrPortInfo{
+				{
+					Addr:  netip.AddrFrom4([4]byte{192, 168, 0, 1}),
+					Ports: []*pb.PortInfo{{Port: 8539, Protocol: "tcp", Source: "203.0.113.5"}},
+				},
+			},
+			desired: []*pb.AddrPortInfo{
+				{
+					Addr:  netip.AddrFrom4([4]byte{192, 168, 0, 1}),
+					Ports: []*pb.PortInfo{{Port: 8539, Protocol: "tcp", Source: "198.51.100.7"}},
+				},
+			},
+			adds:    []string{"permit tcp host 198.51.100.7 host 192.168.0.1 eq 8539"},
+			removes: []string{"no permit tcp host 203.0.113.5 host 192.168.0.1 eq 8539"},
+		},
+		{
+			description: "source unchanged",
+			current: []*pb.AddrPortInfo{
+				{
+					Addr:  netip.AddrFrom4([4]byte{192, 168, 0, 1}),
+					Ports: []*pb.PortInfo{{Port: 8539, Protocol: "tcp", Source: "203.0.113.5"}},
+				},
+			},
+			desired: []*pb.AddrPortInfo{
+				{
+					Addr:  netip.AddrFrom4([4]byte{192, 168, 0, 1}),
+					Ports: []*pb.PortInfo{{Port: 8539, Protocol: "tcp", Source: "203.0.113.5"}},
+				},
+			},
+			adds:    []string{},
+			removes: []string{},
+		},
+		{
 			description: "multiple addresses and ports",
 			current: []*pb.AddrPortInfo{
 				{
@@ -237,6 +292,8 @@ func TestParseACLResponse(t *testing.T) {
 permit udp any host 192.168.0.2 eq 53
 permit tcp any host 192.168.0.3 eq 22
 permit icmp any host 192.168.0.4 echo (5 matches)
+    60 permit tcp host 203.0.113.5 host 192.168.0.5 eq 8539 (12 matches)
+    70 permit icmp host 203.0.113.5 host 192.168.0.5 echo
 `
 	ports, err := client.parseCurrentAclResponse(response, slog.Default())
 	if err != nil {
@@ -267,6 +324,14 @@ permit icmp any host 192.168.0.4 echo (5 matches)
 				{Port: 0, Protocol: "icmp"},
 			},
 		},
+		{
+			// source-limited lines, as IOS prints them (sequence number, "host <src>")
+			Addr: netip.AddrFrom4([4]byte{192, 168, 0, 5}),
+			Ports: []*pb.PortInfo{
+				{Port: 8539, Protocol: "tcp", Source: "203.0.113.5"},
+				{Port: 0, Protocol: "icmp", Source: "203.0.113.5"},
+			},
+		},
 	}
 	if len(ports) != len(expected) {
 		t.Fatalf("expected %d entries, got %d", len(expected), len(ports))
@@ -279,7 +344,7 @@ permit icmp any host 192.168.0.4 echo (5 matches)
 			t.Fatalf("expected %d ports for addr %s, got %d", len(expected[i].Ports), portInfo.Addr, len(portInfo.Ports))
 		}
 		for j, port := range portInfo.Ports {
-			if *port != *expected[i].Ports[j] {
+			if port.Port != expected[i].Ports[j].Port || port.Protocol != expected[i].Ports[j].Protocol || port.Source != expected[i].Ports[j].Source {
 				t.Errorf("expected port %+v, got %+v", expected[i].Ports[j], port)
 			}
 		}
