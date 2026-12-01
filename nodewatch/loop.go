@@ -47,6 +47,9 @@ meant to be present, do not treat its absence as a problem.`
 
 const userPrompt = `Check the current kscale node state and notify of any anomalies (or an all-clear).`
 
+// MaxRetrySteps bounds the extra steps a turn gets for retryable tool refusals.
+const MaxRetrySteps = 2
+
 // Agent runs one observe -> judge -> notify loop against the model + tool registry.
 type Agent struct {
 	model    chatModel
@@ -176,7 +179,7 @@ func (a *Agent) resumeTurn(ctx context.Context, msgs []chatMessage, pending []to
 		return msgs, nil, nil, errors.New("resume with no pending tool call")
 	}
 	msgs = append(msgs, chatMessage{Role: "tool", ToolName: pending[0].Function.Name, Content: stampToolResult(truncate(result, a.maxToolResult))})
-	rest, np, err := a.processTools(ctx, msgs, pending[1:], emit)
+	rest, np, _, err := a.processTools(ctx, msgs, pending[1:], emit)
 	if err != nil {
 		return rest, nil, nil, err
 	}
@@ -189,7 +192,8 @@ func (a *Agent) resumeTurn(ctx context.Context, msgs []chatMessage, pending []to
 // modelLoop runs model call → process its tool calls → repeat, up to maxSteps.
 func (a *Agent) modelLoop(ctx context.Context, msgs []chatMessage, emit emitFunc, onDelta deltaFunc) ([]chatMessage, *chatMessage, []toolCall, error) {
 	specs := a.registry.specs()
-	for step := 0; step < a.maxSteps; step++ {
+	limit, granted := a.maxSteps, 0
+	for step := 0; step < limit; step++ {
 		// Announce the model call before it starts: proves the relay chain reached
 		// the agent and it is now waiting on the LLM (not stuck / failing to call
 		// it) — the gap before the first token is model latency, not a lost request.
@@ -216,9 +220,15 @@ func (a *Agent) modelLoop(ctx context.Context, msgs []chatMessage, emit emitFunc
 			}
 			return msgs, &msgs[len(msgs)-1], nil, nil
 		}
-		updated, pending, err := a.processTools(ctx, msgs, resp.ToolCalls, emit)
+		updated, pending, retries, err := a.processTools(ctx, msgs, resp.ToolCalls, emit)
 		if err != nil {
 			return updated, nil, nil, err
+		}
+		// A retryable refusal (e.g. notify over budget) earns steps to rewrite, up to
+		// MaxRetrySteps per turn, so one on the last regular step is not lost.
+		if add := min(retries, MaxRetrySteps-granted); add > 0 {
+			granted += add
+			limit += add
 		}
 		msgs = updated
 		if pending != nil {
@@ -233,26 +243,30 @@ func (a *Agent) modelLoop(ctx context.Context, msgs []chatMessage, emit emitFunc
 // (result appended); the first client-side tool stops processing and is returned as
 // pending[0] (with the rest of the calls as pending[1:]) after emitting tool_request
 // so the frontend can run it. pending == nil means every call was handled.
-func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []toolCall, emit emitFunc) (updated []chatMessage, pending []toolCall, err error) {
+func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []toolCall, emit emitFunc) (updated []chatMessage, pending []toolCall, retries int, err error) {
 	for i, tc := range tcs {
 		if a.registry.isClientSide(tc.Function.Name) {
 			// Hand off to the frontend: announce the request and suspend with this
 			// call plus the message's remaining calls still to process.
 			if err := emit("tool_request", "", tc.Function.Name, string(tc.Function.Arguments)); err != nil {
-				return msgs, nil, err
+				return msgs, nil, retries, err
 			}
-			return msgs, tcs[i:], nil
+			return msgs, tcs[i:], retries, nil
 		}
 		if err := emit("tool_call", "", tc.Function.Name, string(tc.Function.Arguments)); err != nil {
-			return msgs, nil, err
+			return msgs, nil, retries, err
 		}
-		result := truncate(a.registry.exec(ctx, tc), a.maxToolResult)
+		raw, retryable := a.registry.exec(ctx, tc)
+		if retryable {
+			retries++
+		}
+		result := truncate(raw, a.maxToolResult)
 		a.logger.Info("nodewatch tool call", "tool", tc.Function.Name,
 			"args", string(tc.Function.Arguments), "result_len", len(result))
 		if err := emit("tool_result", result, tc.Function.Name, ""); err != nil {
-			return msgs, nil, err
+			return msgs, nil, retries, err
 		}
 		msgs = append(msgs, chatMessage{Role: "tool", ToolName: tc.Function.Name, Content: stampToolResult(result)})
 	}
-	return msgs, nil, nil
+	return msgs, nil, retries, nil
 }

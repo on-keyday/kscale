@@ -117,8 +117,9 @@ func ReadTools(src *wire.StreamSource, allow []string) []Tool {
 
 // notifyTool is the read-only sink: the agent's judgement/alerts land here.
 type notifyTool struct {
-	logger *slog.Logger
-	record func(severity, message string) // nil = log only
+	logger   *slog.Logger
+	record   func(severity, message string) // nil = log only
+	maxBytes int                            // 0 = no limit
 }
 
 // NotifyTool builds the notify sink tool (log only).
@@ -130,9 +131,20 @@ func RecordingNotifyTool(logger *slog.Logger, record func(severity, message stri
 	return &notifyTool{logger: logger, record: record}
 }
 
+// LimitedNotifyTool is RecordingNotifyTool with a size budget: a longer message is
+// refused with a retryable error naming both sizes, so the model rewrites it to fit
+// (and gets extra steps to do so) instead of the channel cutting it blindly.
+func LimitedNotifyTool(logger *slog.Logger, maxBytes int, record func(severity, message string)) Tool {
+	return &notifyTool{logger: logger, record: record, maxBytes: maxBytes}
+}
+
 func (n *notifyTool) Name() string { return "notify" }
 func (n *notifyTool) Description() string {
-	return "Report your monitoring judgement: anomalies found, or an all-clear. Call this once you have gathered enough state. severity is info|warning|critical."
+	d := "Report your monitoring judgement: anomalies found, or an all-clear. Call this once you have gathered enough state. severity is info|warning|critical."
+	if n.maxBytes > 0 {
+		d += fmt.Sprintf(" The message must be at most %d bytes: lead with the anomalies and your judgement; healthy-state inventory can be left out.", n.maxBytes)
+	}
+	return d
 }
 
 func (n *notifyTool) Schema() map[string]any {
@@ -154,6 +166,12 @@ func (n *notifyTool) Exec(ctx context.Context, raw json.RawMessage) (string, err
 	_ = json.Unmarshal(raw, &p)
 	if p.Severity == "" {
 		p.Severity = "info"
+	}
+	if n.maxBytes > 0 && len(p.Message) > n.maxBytes {
+		n.logger.Info("nodewatch notify refused: over budget", "bytes", len(p.Message), "limit", n.maxBytes)
+		return "", &RetryableError{Msg: fmt.Sprintf(
+			"message is %d bytes; the limit is %d bytes. Shorten it (keep the anomalies and the judgement, drop the inventory of healthy state) and call notify again.",
+			len(p.Message), n.maxBytes)}
 	}
 	n.logger.Info("nodewatch notify", "severity", p.Severity, "message", p.Message)
 	fmt.Printf("[nodewatch %s] %s\n", p.Severity, p.Message)

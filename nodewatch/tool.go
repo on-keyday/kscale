@@ -3,6 +3,7 @@ package nodewatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -89,17 +90,25 @@ func (r *Registry) specs() []toolSpec {
 
 // exec runs the named tool with a timeout + panic recovery. An unknown tool or an
 // Exec error/panic is returned as a string for the model to observe — never fatal.
-func (r *Registry) exec(ctx context.Context, tc toolCall) string {
+// The bool reports a RetryableError.
+func (r *Registry) exec(ctx context.Context, tc toolCall) (string, bool) {
 	r.mu.RLock()
 	t, ok := r.tools[tc.Function.Name]
 	r.mu.RUnlock()
 	if !ok {
-		return fmt.Sprintf("error: unknown tool %q", tc.Function.Name)
+		return fmt.Sprintf("error: unknown tool %q", tc.Function.Name), false
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	return safeExec(ctx, t, tc.Function.Arguments)
 }
+
+// RetryableError is a tool error the model can fix by calling the tool again with
+// different arguments (e.g. a message over its size budget). The agent grants
+// extra steps for it, so a refusal on the last step still gets its rewrite.
+type RetryableError struct{ Msg string }
+
+func (e *RetryableError) Error() string { return e.Msg }
 
 // Caller returns a ToolCaller over this registry for the deterministic rules:
 // unlike exec (which folds failures into a string for the model), an unknown tool,
@@ -123,15 +132,16 @@ func (r *Registry) Caller() ToolCaller {
 	}
 }
 
-func safeExec(ctx context.Context, t Tool, args json.RawMessage) (result string) {
+func safeExec(ctx context.Context, t Tool, args json.RawMessage) (result string, retryable bool) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			result = fmt.Sprintf("error: tool %q panicked: %v", t.Name(), rec)
+			result, retryable = fmt.Sprintf("error: tool %q panicked: %v", t.Name(), rec), false
 		}
 	}()
 	out, err := t.Exec(ctx, args)
 	if err != nil {
-		return "error: " + err.Error()
+		var re *RetryableError
+		return "error: " + err.Error(), errors.As(err, &re)
 	}
-	return out
+	return out, false
 }

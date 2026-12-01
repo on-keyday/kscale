@@ -46,7 +46,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	fs.StringVar(&llmHost, "ollama-host", "http://localhost:11434", "deprecated alias of --llm-host")
 	apiKeyFile := fs.String("llm-api-key-file", "", "file holding the LLM server's API key, sent as a bearer token (--llm-api openai; Strata requires one). A file, not a flag value, so the key stays out of the process list and the unit file")
 	model := fs.String("model", "qwen2.5", "model name (tool-calling capable)")
-	maxSteps := fs.Int("max-steps", 8, "max tool-calling steps per monitoring pass")
+	maxSteps := fs.Int("max-steps", 12, "max tool-calling steps per monitoring pass (a refused notify earns up to 2 more for its rewrite)")
 	think := fs.Bool("think", false, "enable reasoning on thinking-capable models (qwen3, gemma4, …); Ollama rejects it on others. --llm-api ollama only (openai: a server setting)")
 	reqTimeout := fs.Duration("request-timeout", 5*time.Minute, "per-chat-call IDLE timeout — max gap with no stream progress, not total duration (a healthy CPU generation streams for minutes; only a real stall trips it)")
 	numCtx := fs.Int("num-ctx", 8192, "Ollama context window (num_ctx); raise on GPU hosts so long histories / big tool results fit. --llm-api ollama only (openai: the server's window, e.g. llama-server -c)")
@@ -58,6 +58,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	toolsCSV := fs.String("tools", "", "comma-separated tool allowlist (empty = curated DefaultMonitorTools)")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
+	noticeMax := fs.Int("notice-max-bytes", nodewatch.MaxNoticeBytes, "cap on a notice body; keep it under what the --notify-cmd channel accepts. The model's message gets 3/4 of it (notify refuses longer and the model rewrites)")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag
@@ -113,8 +114,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// connection by maintainConnection below; notify is connection-free. The model's
 	// notify call only feeds the alerter: rules decide whether a human is alerted.
 	alerter := nodewatch.NewAlerter()
+	alerter.MaxBytes = *noticeMax
 	registry := nodewatch.NewRegistry()
-	registry.Add(nodewatch.RecordingNotifyTool(logger, func(severity, message string) {
+	registry.Add(nodewatch.LimitedNotifyTool(logger, alerter.LLMBudget(), func(severity, message string) {
 		alerter.RecordLLM(time.Now(), severity, message)
 	}))
 	// The deterministic rules read their own fixed tool set (RuleTools), independent

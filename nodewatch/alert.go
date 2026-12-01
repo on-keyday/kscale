@@ -8,10 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-// MaxNoticeBytes caps a notice body: notification channels carry short messages
-// (some are bounded by one transport datagram), and details stay readable through
-// logs tail / monitor chat.
+// MaxNoticeBytes is the default cap on a notice body (Alerter.MaxBytes): channels
+// carry bounded messages and may refuse longer ones, and details stay readable
+// through logs tail / monitor chat.
 const MaxNoticeBytes = 800
+
+// truncatedMark ends a notice body cut as a last resort.
+const truncatedMark = "…(truncated)"
 
 // Notice is one notification to send. Level is info|warn|error.
 type Notice struct {
@@ -36,6 +39,10 @@ type Notice struct {
 type Alerter struct {
 	RemindAfter time.Duration
 	DigestEvery time.Duration
+	// MaxBytes caps a notice body. The model's text gets LLMBudget of it (the notify
+	// tool refuses longer, so the model rewrites); rule lines fill the rest and fold
+	// into "…and N more".
+	MaxBytes int
 
 	sent     map[string]Finding // finding set as of the last delivered change notice
 	lastSent time.Time          // last delivered change/reminder notice
@@ -48,8 +55,12 @@ type Alerter struct {
 
 // NewAlerter returns an Alerter with the daily reminder / digest cadence.
 func NewAlerter() *Alerter {
-	return &Alerter{RemindAfter: 24 * time.Hour, DigestEvery: 24 * time.Hour, sent: map[string]Finding{}}
+	return &Alerter{RemindAfter: 24 * time.Hour, DigestEvery: 24 * time.Hour, MaxBytes: MaxNoticeBytes, sent: map[string]Finding{}}
 }
+
+// LLMBudget is how many bytes of a notice the model's message may take: three
+// quarters of MaxBytes, the rest kept for rule lines and labels.
+func (a *Alerter) LLMBudget() int { return a.MaxBytes * 3 / 4 }
 
 // RecordLLM records the model's judgement (its notify call) for the current pass.
 func (a *Alerter) RecordLLM(now time.Time, severity, message string) {
@@ -109,30 +120,66 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 		if still := len(cur) - len(added); still > 0 {
 			lines = append(lines, fmt.Sprintf("(%d still open)", still))
 		}
-		return []Notice{{Level: level, Title: title, Text: noticeText(lines, llm), commit: commitChange}}
+		return []Notice{{Level: level, Title: title, Text: a.noticeText(lines, llm), commit: commitChange}}
 
 	case len(cur) > 0 && now.Sub(a.lastSent) >= a.RemindAfter:
 		for _, f := range findings {
 			lines = append(lines, "- "+f.Text)
 		}
 		return []Notice{{Level: "warn", Title: fmt.Sprintf("nodewatch: %d anomaly(s) still open", len(cur)),
-			Text: noticeText(lines, llm), commit: func() { a.lastSent = now }}}
+			Text: a.noticeText(lines, llm), commit: func() { a.lastSent = now }}}
 
 	case len(cur) == 0 && a.lastWarn != "" && now.Sub(a.lastWarnAt) < a.DigestEvery &&
 		(a.lastDigest.IsZero() || now.Sub(a.lastDigest) >= a.DigestEvery):
 		return []Notice{{Level: "warn", Title: "nodewatch: daily LLM digest",
-			Text: noticeText(nil, a.lastWarn), commit: func() { a.lastDigest = now }}}
+			Text: a.noticeText(nil, a.lastWarn), commit: func() { a.lastDigest = now }}}
 	}
 	return nil
 }
 
-// noticeText joins the rule lines and the labelled model judgement, capped at
-// MaxNoticeBytes on a rune boundary.
-func noticeText(lines []string, llm string) string {
+// noticeText builds a body within MaxBytes: the labelled model text is kept whole
+// (the notify tool held it to LLMBudget); rule lines take what is left, the ones
+// that do not fit folded into "…and N more". Only if the text still overflows (a
+// model text that bypassed the budget) is it cut, with an explicit mark.
+func (a *Alerter) noticeText(lines []string, llm string) string {
+	tail := ""
 	if llm != "" {
-		lines = append(lines, "LLM (may be wrong): "+llm)
+		tail = "LLM (may be wrong): " + llm
 	}
-	return capRunes(strings.Join(lines, "\n"), MaxNoticeBytes)
+	room := a.MaxBytes - len(tail)
+	if tail != "" {
+		room-- // the newline before it
+	}
+	var kept []string
+	used := 0
+	for i, l := range lines {
+		need := len(l)
+		if len(kept) > 0 {
+			need++
+		}
+		more := ""
+		if rest := len(lines) - i - 1; rest > 0 {
+			more = fmt.Sprintf("\n…and %d more", rest)
+		}
+		if used+need+len(more) > room {
+			kept = append(kept, fmt.Sprintf("…and %d more", len(lines)-i))
+			break
+		}
+		kept = append(kept, l)
+		used += need
+	}
+	if tail != "" {
+		kept = append(kept, tail)
+	}
+	s := strings.Join(kept, "\n")
+	if len(s) <= a.MaxBytes {
+		return s
+	}
+	n := a.MaxBytes - len(truncatedMark)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + truncatedMark
 }
 
 // capRunes truncates s to at most max bytes without splitting a rune, marking the cut.
