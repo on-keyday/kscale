@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -25,6 +26,7 @@ import (
 	lbconnid "github.com/on-keyday/kscale/popcache/connid"
 	"github.com/on-keyday/kscale/popcache/edge"
 	"github.com/on-keyday/kscale/popcache/popmetrics"
+	"github.com/on-keyday/kscale/popcache/reqlog"
 	"github.com/on-keyday/kscale/popcache/types"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
@@ -95,6 +97,35 @@ type Server struct {
 
 	// customPacketListener optionally overrides the HTTP/3 UDP listener path.
 	customPacketListener PacketConnListener
+
+	// requestLog, if set before Start, records every request (popcache/reqlog);
+	// geo resolves its source address.
+	requestLog     reqlog.Sink
+	requestLogNode string
+	geo            edge.GeoLocator
+}
+
+// SetRequestLog makes the server record every request it receives to sink,
+// labelled with node (notes/ai/2026_12_03_request_log.md). Call before Start;
+// nil = off.
+func (s *Server) SetRequestLog(sink reqlog.Sink, node string) {
+	s.requestLog, s.requestLogNode = sink, node
+}
+
+// reqlogGeo adapts the server's geo locator for reqlog.
+func (s *Server) reqlogGeo(ip string) *reqlog.Geo {
+	if s.geo == nil {
+		return nil
+	}
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return nil
+	}
+	g, err := s.geo.Lookup(a)
+	if err != nil || g == nil {
+		return nil
+	}
+	return &reqlog.Geo{ASN: g.ASN, Org: g.ASNOrg, Country: g.Country, City: g.City}
 }
 
 type wasmService struct {
@@ -247,6 +278,7 @@ func NewServer(config Config, logger *slog.Logger) (*Server, error) {
 		sharedSecret: lbconnid.NewQUICLBConnIDGenerator(config.ServerID, []byte{}, 17),
 		logger:       logger,
 		promMetrics:  &stat.PromMetrics{},
+		geo:          geo,
 	}
 	s.originURL.Store(originURL)
 	// Seed the cert/key path atomics so Set*/Reload*/startServer never observe an
@@ -415,10 +447,12 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	handleRequest(r)
 	if routing == edge.Routing_Abort {
+		reqlog.SetHandler(r.Context(), "wasm-abort")
 		doAbort()
 		return
 	}
 	if routing == edge.Routing_Deny {
+		reqlog.SetHandler(r.Context(), "wasm-deny")
 		respHdr := w.Header()
 		respHdr.Set("Content-Type", "text/plain; charset=utf-8")
 		resp := &http.Response{
@@ -440,6 +474,7 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		routing == edge.Routing_SkipCache) {
 		key, resp, found := s.cache.HasCache(r)
 		if found {
+			reqlog.SetHandler(r.Context(), "cache")
 			s.logger.Info("Cache hit", "key", key)
 			s.connStat.IncrementCacheHitsTotal()
 			if routing == edge.Routing_SkipResponseExecIfCached {
@@ -454,6 +489,7 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		cacheKey = key
 	}
+	reqlog.SetHandler(r.Context(), "origin")
 	s.logger.Info("Fetching from origin", "url", originURL.String()+r.URL.RequestURI())
 	// Handle GET and HEAD requests
 	reverseProxy := &httputil.ReverseProxy{
@@ -465,6 +501,7 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		ModifyResponse: func(resp *http.Response) error {
 			handleResponse(resp)
 			if routing == edge.Routing_Abort {
+				reqlog.SetHandler(r.Context(), "wasm-abort")
 				doAbort()
 				return nil
 			}
@@ -487,7 +524,7 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) setHandlers() http.Handler {
 	logger := s.logger
 	mux := http.NewServeMux()
-	rps := httprps.NewMiddleware(mux, func(r *http.Request) {
+	rps := httprps.NewMiddleware(s.withRequestLog(mux), func(r *http.Request) {
 		s.connStat.IncrementRequestsTotal()
 		// currently collect version only
 		switch r.ProtoMajor {
@@ -609,6 +646,16 @@ func (s *Server) setHandlers() http.Handler {
 	mux.HandleFunc("/", s.mainHandler)
 
 	return rps
+}
+
+// withRequestLog wraps h so every request is recorded, when a request log is set.
+// popcache's own endpoints (/statusz, /ipz, ...) are recorded too, with no handler
+// name: whoever reaches them from outside is part of what arrives.
+func (s *Server) withRequestLog(h http.Handler) http.Handler {
+	if s.requestLog == nil {
+		return h
+	}
+	return reqlog.Middleware(h, reqlog.Options{Node: s.requestLogNode, Sink: s.requestLog, Geo: s.reqlogGeo})
 }
 
 func (s *Server) getConnStateLogger() func(conn net.Conn, state http.ConnState) {

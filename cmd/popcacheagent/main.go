@@ -24,6 +24,7 @@ import (
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/popcache/control"
+	"github.com/on-keyday/kscale/popcache/reqlog"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
@@ -138,6 +139,8 @@ func main() {
 	autoStart := fs.Bool("auto-start", false, "start the HTTP cache server on connect; default off — wait for an explicit StartDataplane (node start)")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
+	reqLogDir := fs.String("request-log-dir", "", "record every received request as JSON lines here (default <data>/reqlog; \"off\" = don't record)")
+	reqLogMax := fs.Int64("request-log-max-bytes", 100<<20, "disk cap of the request log (two rotated files together)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 	ctx, stop := sigctx.Context()
@@ -157,6 +160,22 @@ func main() {
 	if err != nil {
 		logger.Error("controller", "error", err)
 		os.Exit(1)
+	}
+	// Request log (notes/ai/2026_12_03_request_log.md): every request this node
+	// receives, as JSON lines on local disk.
+	if *reqLogDir != "off" {
+		dir := *reqLogDir
+		if dir == "" {
+			dir = filepath.Join(*dataDir, "reqlog")
+		}
+		sink, err := reqlog.NewFileSink(dir, *reqLogMax)
+		if err != nil {
+			logger.Error("request log", "error", err)
+			os.Exit(1)
+		}
+		defer sink.Close()
+		ctrl.Server().SetRequestLog(sink, *node)
+		logger.Info("request log enabled", "dir", dir, "max_bytes", *reqLogMax)
 	}
 	if *httpPort != 0 {
 		ctrl.SetHttpPort(uint16(*httpPort))
