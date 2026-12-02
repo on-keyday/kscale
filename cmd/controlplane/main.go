@@ -811,7 +811,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		if err != nil {
 			return nil, false, err
 		}
-		if res.App == "bootstrap" {
+		if res.OneShot() {
 			return nil, false, nil
 		}
 		authority, err := commonNameToAuthority(res.CommonName, root)

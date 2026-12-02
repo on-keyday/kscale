@@ -831,6 +831,14 @@ type HandshakeResult struct {
 	AdditionalData *pbca.HandshakeRequest
 }
 
+// OneShot reports whether the connection's purpose ended with the handshake: a
+// bootstrap enrollment or a cert renewal got its certificate and has nothing more
+// to serve, so the server closes it instead of keeping a peer (pings, liveness) for
+// a client that has already let go.
+func (r *HandshakeResult) OneShot() bool {
+	return r.App == "bootstrap" || r.App == "update_cert"
+}
+
 func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objproto.Connection, role string, validateApp func(certApp, candidateApp string) error, validateCommonName func(cn string) error) (_ *HandshakeResult, err error) {
 	timeout, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

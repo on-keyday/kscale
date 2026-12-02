@@ -223,7 +223,7 @@ func maintainConnection(ctx context.Context, ep objproto.Endpoint, template objp
 		agentserve.Serve(ctx, p, logger, func(reg rpc.Registry) {
 			pb.RegisterMonitorChatServiceServer(reg, chatServer)
 		})
-		p.Connection().Close()
+		p.Close()
 		if ctx.Err() != nil {
 			return
 		}

@@ -84,6 +84,18 @@ func (p *Peer) livenessLoop(ctx context.Context, pingInterval time.Duration, log
 
 func (p *Peer) Connection() objproto.Connection { return p.client.Connection() }
 
+// Close tells the other side we are going away (trsf close: its AutoReceive ends
+// and it tears its peer down at once, instead of pinging a gone connection until
+// livenessTimeout), then closes this side and cancels its context. objproto's
+// Close is local only; the close message belongs to the trsf layer above it.
+func (p *Peer) Close() {
+	_ = trsf.SendClose(p.Connection())
+	p.Connection().Close()
+	if p.cancel != nil {
+		p.cancel()
+	}
+}
+
 func (p *Peer) Streams() trsf.Multiplexer { return p.client.Streams() }
 
 // Policy returns the per-connection ABAC context collector (carries the

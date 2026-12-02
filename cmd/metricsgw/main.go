@@ -172,7 +172,7 @@ func (g *gateway) clients() (pb.StatsServiceClient, pb.DataplaneNodeServiceClien
 func (g *gateway) reset() {
 	g.mu.Lock()
 	if g.p != nil {
-		g.p.Connection().Close()
+		g.p.Close()
 	}
 	g.p, g.stats, g.nodes = nil, nil, nil
 	g.mu.Unlock()

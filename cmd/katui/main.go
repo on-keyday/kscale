@@ -842,7 +842,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.redialCmd()
 	case reconnectedMsg:
 		if m.p != nil { // release the dead connection's endpoint state
-			_ = m.p.Connection().Close()
+			m.p.Close()
 		}
 		m.p, m.src = msg.p, msg.src
 		m.reconnecting, m.reconnAttempt, m.reconnErr = false, 0, ""
@@ -1832,7 +1832,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "connect:", err)
 		os.Exit(1)
 	}
-	defer p.Connection().Close()
+	defer p.Close()
 
 	// dialShell opens a fresh admin connection for a Monitor remote shell, reusing the
 	// already-enrolled bootstrap (boot) so it never re-enrolls — only a new handshake,

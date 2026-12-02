@@ -140,7 +140,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer p.Connection().Close()
+	defer p.Close()
 
 	// --dump: render the live desired state of every declarative resource as a
 	// yaml-apply config (the inverse of --apply). Sensitive fields are blanked.

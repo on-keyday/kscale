@@ -73,7 +73,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "connect:", err)
 		os.Exit(1)
 	}
-	defer p.Connection().Close()
+	defer p.Close()
 
 	stream := p.Streams().CreateBidirectionalStream()
 	if err := remoteexec.WriteMagic(stream); err != nil {
