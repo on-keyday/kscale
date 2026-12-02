@@ -1,0 +1,252 @@
+package nodewatch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeMemoryStore is an in-memory agent_memory that, like the CP's policy, refuses
+// writes and deletes outside agent/ when agentOnly is set (the monitor role).
+type fakeMemoryStore struct {
+	mu        sync.Mutex
+	entries   map[string]MemoryEntry
+	agentOnly bool
+}
+
+func newFakeMemory(es ...MemoryEntry) *fakeMemoryStore {
+	s := &fakeMemoryStore{entries: map[string]MemoryEntry{}, agentOnly: true}
+	for _, e := range es {
+		s.entries[e.Name] = e
+	}
+	return s
+}
+
+func (s *fakeMemoryStore) List(ctx context.Context) ([]MemoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []MemoryEntry
+	for _, e := range s.entries {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *fakeMemoryStore) Put(ctx context.Context, e MemoryEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agentOnly && !strings.HasPrefix(e.Name, "agent/") {
+		return errors.New("permission denied")
+	}
+	s.entries[e.Name] = e
+	return nil
+}
+
+func (s *fakeMemoryStore) Delete(ctx context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agentOnly && !strings.HasPrefix(name, "agent/") {
+		return errors.New("permission denied")
+	}
+	if _, ok := s.entries[name]; !ok {
+		return fmt.Errorf("%q not found", name)
+	}
+	delete(s.entries, name)
+	return nil
+}
+
+func (s *fakeMemoryStore) get(name string) (MemoryEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[name]
+	return e, ok
+}
+
+var memNow = time.Date(2026, 12, 2, 23, 0, 0, 0, time.UTC)
+
+func newTestMemory(store MemoryStore) *Memory {
+	m := NewMemory(store, "nodewatch")
+	m.Now = func() time.Time { return memNow }
+	return m
+}
+
+func execTool(t *testing.T, tools []Tool, name string, args map[string]string) (string, error) {
+	t.Helper()
+	raw, _ := json.Marshal(args)
+	for _, tl := range tools {
+		if tl.Name() == name {
+			return tl.Exec(context.Background(), raw)
+		}
+	}
+	t.Fatalf("no tool %q", name)
+	return "", nil
+}
+
+// The prompt block carries the operator's notes first, then the agents' findings,
+// newest-verified first, labelled so the model can tell the operator's word from an
+// earlier (possibly wrong) finding; it stays within its byte budget.
+func TestMemoryPromptBlock(t *testing.T) {
+	store := newFakeMemory(
+		MemoryEntry{Name: "agent/old", Text: "old finding", Writer: "edge", VerifiedAt: "2026-11-01T00:00:00Z"},
+		MemoryEntry{Name: "op/dns", Text: "SyncObjects errors on s3.dns are harmless"},
+		MemoryEntry{Name: "agent/new", Text: "new finding", Writer: "nodewatch", VerifiedAt: "2026-12-02T00:00:00Z"},
+	)
+	m := newTestMemory(store)
+	block := m.PromptBlock(context.Background())
+	iOp, iNew, iOld := strings.Index(block, "op/dns"), strings.Index(block, "agent/new"), strings.Index(block, "agent/old")
+	if iOp < 0 || iNew < 0 || iOld < 0 || !(iOp < iNew && iNew < iOld) {
+		t.Fatalf("order op, newest agent, older agent not kept:\n%s", block)
+	}
+	if !strings.Contains(block, "SyncObjects errors on s3.dns are harmless") || !strings.Contains(block, "operator") {
+		t.Fatalf("operator note not labelled:\n%s", block)
+	}
+
+	m.PromptBytes = len(block) - 5
+	short := m.PromptBlock(context.Background())
+	if len(short) > m.PromptBytes {
+		t.Fatalf("block %d bytes over budget %d", len(short), m.PromptBytes)
+	}
+	if !strings.Contains(short, "op/dns") || strings.Contains(short, "agent/old") || !strings.Contains(short, "omitted") {
+		t.Fatalf("budget should drop the oldest agent finding first and say so:\n%s", short)
+	}
+}
+
+// remember writes agent/<name> stamped with the writer and time; it cannot touch
+// op/, and an over-long note is a retryable refusal. forget removes agent/ only.
+// Both record what changed for the pass's notice.
+func TestRememberAndForget(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "op/keep", Text: "operator note"})
+	m := newTestMemory(store)
+	tools := m.Tools()
+
+	if _, err := execTool(t, tools, "remember", map[string]string{"name": "s2-renewal", "text": "renewal WARNs are fixed"}); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := store.get("agent/s2-renewal")
+	if !ok || e.Writer != "nodewatch" || e.VerifiedAt != memNow.Format(time.RFC3339) || e.Text != "renewal WARNs are fixed" {
+		t.Fatalf("stored %+v, %v", e, ok)
+	}
+	if _, err := execTool(t, tools, "remember", map[string]string{"name": "agent/dup", "text": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.get("agent/dup"); !ok {
+		t.Fatal("an agent/ prefix given by the model is not doubled")
+	}
+	if _, err := execTool(t, tools, "remember", map[string]string{"name": "op/keep", "text": "overwritten"}); err == nil {
+		t.Fatal("remember wrote an op/ entry")
+	}
+	_, err := execTool(t, tools, "remember", map[string]string{"name": "long", "text": strings.Repeat("x", m.MaxText+1)})
+	var re *RetryableError
+	if !errors.As(err, &re) {
+		t.Fatalf("over-long note: %v, want a RetryableError", err)
+	}
+	if _, err := execTool(t, tools, "forget", map[string]string{"name": "op/keep"}); err == nil {
+		t.Fatal("forget removed an op/ entry")
+	}
+	if _, err := execTool(t, tools, "forget", map[string]string{"name": "dup"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.get("op/keep"); !ok {
+		t.Fatal("op/ entry lost")
+	}
+
+	changes := m.TakeChanges()
+	if len(changes) != 3 || !strings.Contains(changes[0], "agent/s2-renewal") || !strings.Contains(changes[2], "forgot agent/dup") {
+		t.Fatalf("changes %q", changes)
+	}
+	if len(m.TakeChanges()) != 0 {
+		t.Fatal("TakeChanges did not drain")
+	}
+}
+
+// capModel records the system prompt of every chat call, then plays turns.
+type capModel struct {
+	mockModel
+	systems []string
+}
+
+func (c *capModel) chat(ctx context.Context, msgs []chatMessage, tools []toolSpec, onDelta deltaFunc) (chatMessage, error) {
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		c.systems = append(c.systems, msgs[0].Content)
+	}
+	return c.mockModel.chat(ctx, msgs, tools, onDelta)
+}
+
+func toolTurn(name string, args map[string]string) chatMessage {
+	raw, _ := json.Marshal(args)
+	return chatMessage{Role: "assistant", ToolCalls: []toolCall{{Function: toolCallFunc{Name: name, Arguments: raw}}}}
+}
+
+// A pass shows the model the memory, and what it remembers reaches the operator
+// as one notice.
+func TestMonitorPassUsesAndReportsMemory(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "op/dns", Text: "SyncObjects errors on s3.dns are harmless"})
+	mem := newTestMemory(store)
+	model := &capModel{mockModel: mockModel{turns: []chatMessage{
+		toolTurn("remember", map[string]string{"name": "s2-renewal", "text": "cert renewal WARNs were fixed in 6979bb8"}),
+		{Role: "assistant", Content: "done"},
+	}}}
+	reg := NewRegistry()
+	reg.AddAll(mem.Tools())
+	agent := NewAgent(model, reg, 5, testLogger())
+	agent.Preamble = mem.PromptBlock
+	sink := &recordSink{}
+	m := &Monitor{Agent: agent, Rules: fakeCaller(nil, nil), Alerter: NewAlerter(), Sink: sink, Logger: testLogger(),
+		Now: func() time.Time { return t0 }, Memory: mem}
+
+	if err := m.RunPass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.systems) == 0 || !strings.Contains(model.systems[0], "SyncObjects errors on s3.dns are harmless") {
+		t.Fatalf("memory not in the system prompt: %q", model.systems)
+	}
+	if len(sink.got) != 1 || !strings.Contains(sink.got[0].Title, "memory") || !strings.Contains(sink.got[0].Text, "agent/s2-renewal") {
+		t.Fatalf("want one memory notice, got %+v", sink.got)
+	}
+}
+
+// The consolidation run tidies agent/ findings with its own prompt and reports
+// what it changed; the operator's notes survive it whatever the model tries.
+func TestConsolidateKeepsOperatorNotes(t *testing.T) {
+	store := newFakeMemory(
+		MemoryEntry{Name: "op/dns", Text: "SyncObjects errors on s3.dns are harmless"},
+		MemoryEntry{Name: "agent/a", Text: "s2 renewal noise", Writer: "nodewatch"},
+		MemoryEntry{Name: "agent/b", Text: "s2 renewal noise again", Writer: "edge"},
+	)
+	mem := newTestMemory(store)
+	model := &capModel{mockModel: mockModel{turns: []chatMessage{
+		toolTurn("forget", map[string]string{"name": "op/dns"}),
+		toolTurn("forget", map[string]string{"name": "b"}),
+		toolTurn("remember", map[string]string{"name": "stale/op/dns", "text": "op/dns may be outdated: s3.dns was redeployed"}),
+		{Role: "assistant", Content: "done"},
+	}}}
+	reg := NewRegistry()
+	reg.AddAll(mem.Tools())
+	consolidator := NewAgent(model, reg, 6, testLogger())
+	consolidator.Preamble = mem.PromptBlock
+	sink := &recordSink{}
+	m := &Monitor{Alerter: NewAlerter(), Sink: sink, Logger: testLogger(), Memory: mem, Consolidator: consolidator}
+
+	if err := m.Consolidate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.get("op/dns"); !ok {
+		t.Fatal("consolidation removed an operator note")
+	}
+	if _, ok := store.get("agent/b"); ok {
+		t.Fatal("duplicate agent finding not removed")
+	}
+	if len(model.systems) == 0 || model.systems[0] == systemPrompt || !strings.Contains(model.systems[0], "consolidat") {
+		t.Fatalf("consolidation did not run with its own prompt: %q", model.systems)
+	}
+	if len(sink.got) != 1 || !strings.Contains(sink.got[0].Text, "forgot agent/b") || !strings.Contains(sink.got[0].Text, "agent/stale/op/dns") {
+		t.Fatalf("want one consolidation notice, got %+v", sink.got)
+	}
+}

@@ -59,6 +59,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
 	noticeMax := fs.Int("notice-max-bytes", nodewatch.MaxNoticeBytes, "cap on a notice body; keep it under what the --notify-cmd channel accepts. The model's message gets 3/4 of it (notify refuses longer and the model rewrites)")
+	memoryOn := fs.Bool("memory", true, "use the shared agent memory (CP agent_memory): its notes go into every pass's prompt, the model may remember/forget agent/ notes, and what changed is sent as a notice")
+	consolidateEvery := fs.Duration("consolidate-every", 24*time.Hour, "run the memory consolidation (tidy agent/ notes against the live state) this often; 0 = never. --memory only")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag
@@ -128,6 +130,25 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return err
 	}
 
+	// Shared agent memory (notes/ai/2026_12_02_agent_memory.md): its notes open every
+	// pass's prompt and the model may remember/forget agent/ notes. The consolidation
+	// run gets its own agent (own prompt, read tools + memory tools, no notify).
+	memStore := &nodewatch.KscaleMemoryStore{}
+	var mem *nodewatch.Memory
+	var consolidator *nodewatch.Agent
+	consolidateRegistry := nodewatch.NewRegistry()
+	if *memoryOn {
+		mem = nodewatch.NewMemory(memStore, "nodewatch")
+		registry.AddAll(mem.Tools())
+		agent.Preamble = mem.PromptBlock
+		consolidateRegistry.AddAll(mem.Tools())
+		consolidator, err = nodewatch.NewLLMAgent(cfg, consolidateRegistry, logger)
+		if err != nil {
+			return err
+		}
+		consolidator.Preamble = mem.PromptBlock
+	}
+
 	// Interactive chat gets its own agent over the same read tools but without the
 	// notify sink — a chat answer goes to the admin on the stream, not the alert path.
 	// The ChatServer (and its in-memory sessions) survives reconnects; only the tool
@@ -152,7 +173,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	firstUp := make(chan struct{})
 	var once sync.Once
 	go maintainConnection(ctx, ep, cid, cfg, holder, logger,
-		[]*nodewatch.Registry{registry, chatRegistry}, ruleRegistry, chatServer,
+		[]*nodewatch.Registry{registry, chatRegistry, consolidateRegistry}, ruleRegistry, memStore, chatServer,
 		func() { once.Do(func() { close(firstUp) }) })
 
 	// Don't start observing before the first connection: the read tools aren't
@@ -174,14 +195,18 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			logger.Error("nodewatch: startup notice not delivered", "error", err)
 		}
 	}
-	monitor := &nodewatch.Monitor{Agent: agent, Rules: ruleRegistry.Caller(), Alerter: alerter, Sink: sink, Logger: logger}
+	monitor := &nodewatch.Monitor{Agent: agent, Rules: ruleRegistry.Caller(), Alerter: alerter, Sink: sink, Logger: logger,
+		Memory: mem, Consolidator: consolidator}
+	if mem == nil {
+		*consolidateEvery = 0
+	}
 
 	if cfg.Interval <= 0 {
 		logger.Info("nodewatch: single monitoring pass", "model", cfg.Model, "api", cfg.API, "llm", cfg.LLMHost)
 		return monitor.RunPass(ctx)
 	}
 	logger.Info("nodewatch: periodic monitoring", "interval", cfg.Interval, "model", cfg.Model, "api", cfg.API, "llm", cfg.LLMHost)
-	return runPeriodic(ctx, monitor, cfg.Interval, logger)
+	return runPeriodic(ctx, monitor, cfg.Interval, *consolidateEvery, logger)
 }
 
 // maintainConnection owns the control-plane connection for the process lifetime:
@@ -191,7 +216,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 // dial again. Connect failures retry every 5s (the CP may be mid-restart).
 func maintainConnection(ctx context.Context, ep objproto.Endpoint, template objproto.ConnectionID,
 	cfg nodewatch.Config, holder *client.BootHolder, logger *slog.Logger,
-	toolRegistries []*nodewatch.Registry, ruleRegistry *nodewatch.Registry, chatServer *nodewatch.ChatServer, onUp func()) {
+	toolRegistries []*nodewatch.Registry, ruleRegistry *nodewatch.Registry, memStore *nodewatch.KscaleMemoryStore,
+	chatServer *nodewatch.ChatServer, onUp func()) {
 	for {
 		cid, err := objproto.NewRandomConnectionID(template.Transport, template.Addr)
 		if err != nil {
@@ -216,6 +242,7 @@ func maintainConnection(ctx context.Context, ep objproto.Endpoint, template objp
 			reg.AddAll(nodewatch.ReadTools(src, cfg.AllowedTools))
 		}
 		ruleRegistry.AddAll(nodewatch.ReadTools(src, nodewatch.RuleTools))
+		memStore.SetSource(src)
 		logger.Info("nodewatch: connected to control plane", "cp", cfg.CPAddr)
 		onUp()
 		// Serve our own logs (relayed via `logs stream monitor`) and the monitor chat
@@ -245,12 +272,22 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 // runPeriodic runs an immediate pass then one every interval until ctx is cancelled.
-func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval time.Duration, logger *slog.Logger) error {
+// Every consolidateEvery (0 = never), counted from start, the memory consolidation
+// runs right after a pass, never alongside one.
+func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval, consolidateEvery time.Duration, logger *slog.Logger) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	lastConsolidation := time.Now()
 	for {
 		if err := monitor.RunPass(ctx); err != nil {
 			logger.Error("nodewatch pass failed", "error", err)
+		}
+		if consolidateEvery > 0 && time.Since(lastConsolidation) >= consolidateEvery {
+			lastConsolidation = time.Now()
+			logger.Info("nodewatch: memory consolidation")
+			if err := monitor.Consolidate(ctx); err != nil {
+				logger.Error("nodewatch memory consolidation failed", "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

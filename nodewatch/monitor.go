@@ -31,6 +31,11 @@ type Monitor struct {
 	Logger  *slog.Logger
 	Now     func() time.Time // nil = time.Now
 
+	// Memory, if set, is the shared agent memory: what a pass remembered or forgot
+	// goes to the operator as one notice. Consolidator is the agent Consolidate runs.
+	Memory       *Memory
+	Consolidator *Agent
+
 	// sources are the open_port source addresses redacted from notices, from the
 	// last pass that could read open_port_list (kept when a read fails).
 	sources []string
@@ -58,5 +63,53 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 		m.Alerter.Delivered(n)
 		m.Logger.Info("nodewatch: notice delivered", "level", n.Level, "title", n.Title)
 	}
+	m.sendMemoryChanges(ctx, "nodewatch: memory updated")
 	return agentErr
+}
+
+const consolidatePrompt = `You are nodewatch, consolidating the shared memory of the kscale monitoring
+agents (you and the edge agent). This run does not monitor: it only tidies the
+memory shown below, so later runs start from notes that are few, current and right.
+- Merge agent notes that say the same thing: remember one, forget the others.
+- Check agent notes against the current state with the read-only tools; rewrite
+  (remember under the same name) or forget the ones it contradicts. Remembering a
+  note again marks it verified now, so do that for the ones you confirmed.
+- Operator notes (op/) are not yours to change. If one looks outdated, remember a
+  note named stale/<its name> saying why; the operator decides.
+Finish with a one-line summary of what you changed.`
+
+const consolidateUser = `Consolidate the shared memory now.`
+
+// Consolidate runs the memory consolidation (Consolidator, with its own prompt) and
+// sends what it changed as one notice. Like a pass, it must not run concurrently.
+func (m *Monitor) Consolidate(ctx context.Context) error {
+	if m.Memory == nil || m.Consolidator == nil {
+		return nil
+	}
+	err := m.Consolidator.RunWith(ctx, consolidatePrompt, consolidateUser)
+	m.sendMemoryChanges(ctx, "nodewatch: memory consolidated")
+	return err
+}
+
+// sendMemoryChanges sends what the memory gained or lost since the last notice;
+// undelivered changes are kept for the next one.
+func (m *Monitor) sendMemoryChanges(ctx context.Context, title string) {
+	if m.Memory == nil {
+		return
+	}
+	changes := m.Memory.TakeChanges()
+	if len(changes) == 0 {
+		return
+	}
+	lines := make([]string, len(changes))
+	for i, c := range changes {
+		lines[i] = "- " + c
+	}
+	n := Notice{Level: "info", Title: title, Text: m.Alerter.noticeText(lines, "")}
+	if err := m.Sink.Send(ctx, redactSources(n, m.sources)); err != nil {
+		m.Logger.Error("nodewatch: memory notice not delivered; retrying next pass", "error", err)
+		m.Memory.putBack(changes)
+		return
+	}
+	m.Logger.Info("nodewatch: memory notice delivered", "title", title, "changes", len(changes))
 }

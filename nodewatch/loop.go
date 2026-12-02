@@ -66,6 +66,9 @@ type Agent struct {
 	modelName string
 	think     bool
 	servedVia string
+	// Preamble, if set, is appended to the system prompt at the start of every run
+	// (the shared memory block, Memory.PromptBlock).
+	Preamble func(ctx context.Context) string
 }
 
 // NewAgent wires an agent. maxSteps bounds the tool-calling loop per run.
@@ -122,9 +125,19 @@ func (a *Agent) systemContent(base string) string {
 // terminates on the first turn with no tool calls (the model's final answer) or when
 // maxSteps is reached. Tool errors are fed back to the model, never fatal.
 func (a *Agent) Run(ctx context.Context) error {
+	return a.RunWith(ctx, systemPrompt, userPrompt)
+}
+
+// RunWith is Run with another system and user prompt (the memory consolidation
+// run). The Preamble, if any, follows the system prompt.
+func (a *Agent) RunWith(ctx context.Context, system, user string) error {
+	content := a.systemContent(system)
+	if a.Preamble != nil {
+		content += "\n" + a.Preamble(ctx)
+	}
 	msgs := []chatMessage{
-		{Role: "system", Content: a.systemContent(systemPrompt)},
-		{Role: "user", Content: userPrompt},
+		{Role: "system", Content: content},
+		{Role: "user", Content: user},
 	}
 	_, _, _, err := a.runTurn(ctx, msgs, nil)
 	return err
