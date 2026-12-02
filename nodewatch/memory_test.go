@@ -250,3 +250,34 @@ func TestConsolidateKeepsOperatorNotes(t *testing.T) {
 		t.Fatalf("want one consolidation notice, got %+v", sink.got)
 	}
 }
+
+// The notice tells a new note from a replaced one (with what it replaced), and a
+// note remembered again unchanged only refreshes verified_at, without a notice line.
+func TestRememberReportsUpdates(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: "old baseline", Writer: "nodewatch", VerifiedAt: "2026-12-01T00:00:00Z"})
+	m := newTestMemory(store)
+	tools := m.Tools()
+
+	for _, a := range []map[string]string{
+		{"name": "fresh", "text": "a new finding"},
+		{"name": "base", "text": "new baseline"},
+		{"name": "fresh", "text": "a new finding"},
+	} {
+		if _, err := execTool(t, tools, "remember", a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changes := m.TakeChanges()
+	if len(changes) != 2 {
+		t.Fatalf("want 2 change lines (the unchanged re-remember adds none), got %q", changes)
+	}
+	if !strings.HasPrefix(changes[0], "remembered agent/fresh") {
+		t.Errorf("new note: %q", changes[0])
+	}
+	if !strings.HasPrefix(changes[1], "updated agent/base: new baseline") || !strings.Contains(changes[1], "was: old baseline") {
+		t.Errorf("replaced note: %q", changes[1])
+	}
+	if e, _ := store.get("agent/fresh"); e.VerifiedAt != memNow.Format(time.RFC3339) {
+		t.Errorf("re-remember did not refresh verified_at: %+v", e)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -214,12 +215,49 @@ func (t *rememberTool) Exec(ctx context.Context, raw json.RawMessage) (string, e
 	if len(text) > t.m.MaxText {
 		return "", &RetryableError{Msg: fmt.Sprintf("note is %d bytes; keep it under %d", len(text), t.m.MaxText)}
 	}
+	prev, had := t.m.lookup(ctx, name)
 	e := MemoryEntry{Name: name, Text: text, Writer: t.m.Writer, VerifiedAt: t.m.now().UTC().Format(time.RFC3339)}
 	if err := t.m.Store.Put(ctx, e); err != nil {
 		return "", err
 	}
-	t.m.record(fmt.Sprintf("remembered %s: %s", name, text))
-	return "remembered " + name, nil
+	switch {
+	case !had:
+		t.m.record(fmt.Sprintf("remembered %s: %s", name, text))
+		return "remembered " + name, nil
+	case prev.Text != text:
+		t.m.record(fmt.Sprintf("updated %s: %s (was: %s)", name, text, clip(prev.Text, 120)))
+		return "updated " + name, nil
+	default:
+		// Same note again: only verified_at moves. Not a change worth a notice — a
+		// model re-remembering its baseline every pass would otherwise notify each pass.
+		return "re-verified " + name, nil
+	}
+}
+
+// lookup finds the current entry for name; a listing failure reads as "absent"
+// (the note is still written; only the notice wording is affected).
+func (m *Memory) lookup(ctx context.Context, name string) (MemoryEntry, bool) {
+	entries, err := m.Store.List(ctx)
+	if err != nil {
+		return MemoryEntry{}, false
+	}
+	for _, e := range entries {
+		if e.Name == name {
+			return e, true
+		}
+	}
+	return MemoryEntry{}, false
+}
+
+// clip shortens s to n bytes (on a rune boundary) with an ellipsis.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 type forgetTool struct{ m *Memory }
