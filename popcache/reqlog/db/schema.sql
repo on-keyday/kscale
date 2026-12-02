@@ -33,6 +33,37 @@ CREATE TABLE IF NOT EXISTS reqlog.requests (
     duration_ms    double precision
 );
 
+-- Added 2026-12-03 with connection records (safe to re-apply: every statement here
+-- is idempotent, so a live database is migrated by running this file again).
+ALTER TABLE reqlog.requests ADD COLUMN IF NOT EXISTS conn_id text;
+
+-- One row per TCP or QUIC connection, including the ones that never got to a
+-- request (failed TLS handshake, nothing sent, not HTTP).
+CREATE TABLE IF NOT EXISTS reqlog.connections (
+    id                text PRIMARY KEY,
+    ts                timestamptz NOT NULL,
+    node              text NOT NULL,
+    src_ip            inet,
+    src_port          integer,
+    local_addr        text,
+    transport         text,          -- tcp | quic
+    tls               boolean,
+    handshake_ok      boolean,
+    handshake_err     text,
+    version           text,          -- negotiated TLS version
+    alpn              text,          -- negotiated protocol
+    close_reason      text,
+    requests          integer,
+    duration_ms       double precision,
+    hello_sni         text,
+    hello_fingerprint text,          -- groups clients offering the same sets
+    hello             jsonb          -- the whole ClientHello as offered
+);
+CREATE INDEX IF NOT EXISTS connections_ts ON reqlog.connections (ts);
+CREATE INDEX IF NOT EXISTS connections_src_ts ON reqlog.connections (src_ip, ts);
+CREATE INDEX IF NOT EXISTS connections_fp ON reqlog.connections (hello_fingerprint);
+CREATE INDEX IF NOT EXISTS requests_conn ON reqlog.requests (conn_id);
+
 CREATE INDEX IF NOT EXISTS requests_ts ON reqlog.requests (ts);
 CREATE INDEX IF NOT EXISTS requests_src_ts ON reqlog.requests (src_ip, ts);
 CREATE INDEX IF NOT EXISTS requests_path ON reqlog.requests (path);
@@ -40,10 +71,13 @@ CREATE INDEX IF NOT EXISTS requests_path ON reqlog.requests (path);
 -- Retention: popcache's writer may delete only records older than keep_days.
 CREATE OR REPLACE FUNCTION reqlog.prune(keep_days integer) RETURNS bigint
     LANGUAGE sql SECURITY DEFINER SET search_path = reqlog, pg_temp AS $$
-    WITH gone AS (
+    WITH gone_r AS (
         DELETE FROM reqlog.requests WHERE ts < now() - make_interval(days => greatest(keep_days, 1))
         RETURNING 1
-    ) SELECT count(*) FROM gone
+    ), gone_c AS (
+        DELETE FROM reqlog.connections WHERE ts < now() - make_interval(days => greatest(keep_days, 1))
+        RETURNING 1
+    ) SELECT (SELECT count(*) FROM gone_r) + (SELECT count(*) FROM gone_c)
 $$;
 REVOKE ALL ON FUNCTION reqlog.prune(integer) FROM PUBLIC;
 
@@ -54,3 +88,6 @@ GRANT INSERT ON reqlog.requests TO reqlog_writer;
 GRANT SELECT (id) ON reqlog.requests TO reqlog_writer;
 GRANT EXECUTE ON FUNCTION reqlog.prune(integer) TO reqlog_writer;
 GRANT SELECT ON reqlog.requests TO reqlog_reader;
+GRANT INSERT ON reqlog.connections TO reqlog_writer;
+GRANT SELECT (id) ON reqlog.connections TO reqlog_writer;
+GRANT SELECT ON reqlog.connections TO reqlog_reader;

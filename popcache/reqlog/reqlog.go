@@ -28,7 +28,9 @@ const DefaultMaxBody = 64 << 10
 
 // Record is one request and its answer.
 type Record struct {
+	Kind          string              `json:"kind,omitempty"` // "" = a request, KindConn = a connection
 	ID            string              `json:"id"`
+	ConnID        string              `json:"conn_id,omitempty"` // a request's connection record
 	TS            time.Time           `json:"ts"`
 	Node          string              `json:"node"`
 	SrcIP         string              `json:"src_ip"`
@@ -48,6 +50,7 @@ type Record struct {
 	Handler       string              `json:"handler,omitempty"` // who answered: origin, cache, wasm-deny, abort, ...
 	RespBytes     int64               `json:"resp_bytes"`
 	DurationMs    float64             `json:"duration_ms"`
+	Conn          *ConnInfo           `json:"conn,omitempty"` // KindConn only
 }
 
 // Geo is the source address's geo-location.
@@ -140,6 +143,10 @@ func Middleware(next http.Handler, o Options) http.Handler {
 			}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
 		}
 
+		if e := connFrom(r.Context()); e != nil {
+			e.requests.Add(1)
+			rec.ConnID = e.id
+		}
 		var handler atomic.Pointer[string]
 		r = r.WithContext(context.WithValue(r.Context(), handlerKey{}, &handler))
 		rw := &recordingWriter{ResponseWriter: w}

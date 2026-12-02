@@ -102,6 +102,7 @@ type Server struct {
 	// geo resolves its source address.
 	requestLog     reqlog.Sink
 	requestLogNode string
+	connTracker    *reqlog.ConnTracker
 	geo            edge.GeoLocator
 }
 
@@ -110,6 +111,27 @@ type Server struct {
 // nil = off.
 func (s *Server) SetRequestLog(sink reqlog.Sink, node string) {
 	s.requestLog, s.requestLogNode = sink, node
+	if sink != nil {
+		s.connTracker = reqlog.NewConnTracker(node, sink, s.logger.With("component", "reqlog"))
+	}
+}
+
+// trackConns wires the request log's connection records into an HTTP server: every
+// connection, also one that never gets to a request (a failed TLS handshake, nothing
+// sent, not HTTP), becomes a record. No-op without a request log.
+func (s *Server) trackConns(srv *http.Server) {
+	if s.connTracker == nil {
+		return
+	}
+	srv.ConnContext = s.connTracker.ConnContext
+	logState := srv.ConnState
+	srv.ConnState = func(c net.Conn, st http.ConnState) {
+		if logState != nil {
+			logState(c, st)
+		}
+		s.connTracker.ConnState(c, st)
+	}
+	srv.ErrorLog = s.connTracker.ErrorLog()
 }
 
 // reqlogGeo adapts the server's geo locator for reqlog.
@@ -702,6 +724,7 @@ func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errg
 		ConnState: s.getConnStateLogger(),
 	}
 	s.setTimeout(httpServ)
+	s.trackConns(httpServ)
 	gr.Go(func() error {
 		defer cancel()
 		if err := httpServ.ListenAndServe(); err != nil {
@@ -808,6 +831,9 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		Handler: mux,
 		Logger:  s.logger,
 	}
+	if s.connTracker != nil {
+		srv.ConnContext = s.connTracker.QUICConnContext
+	}
 	var pkt net.PacketConn
 	var err error
 	if s.customPacketListener != nil {
@@ -835,6 +861,16 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		}
 		conf.Tracer = func(ctx context.Context, isClient bool, connID quic.ConnectionID) qlogwriter.Trace {
 			return qlog.DefaultConnectionTracer(ctx, isClient, connID)
+		}
+	}
+	if s.connTracker != nil {
+		qlogTracer := conf.Tracer
+		conf.Tracer = func(ctx context.Context, isClient bool, connID quic.ConnectionID) qlogwriter.Trace {
+			var q qlogwriter.Trace
+			if qlogTracer != nil {
+				q = qlogTracer(ctx, isClient, connID)
+			}
+			return reqlog.TeeTrace(s.connTracker.QUICTracer(ctx, isClient, connID), q)
 		}
 	}
 
@@ -874,6 +910,7 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 		ConnState: s.getConnStateLogger(),
 		Handler:   mux,
 	}
+	s.trackConns(tlsServ)
 
 	lis, err := net.Listen("tcp", s.SecureListenAddr)
 	if err != nil {
@@ -989,6 +1026,11 @@ func (s *Server) startServer(ctx context.Context) (err error) {
 		},
 	}
 
+	if s.connTracker != nil {
+		// Keep every ClientHello (TCP, and QUIC, which hands over the addresses) on its
+		// connection's record; returns nil, so tlsConf itself is used.
+		tlsConf.GetConfigForClient = s.connTracker.ClientHello
+	}
 	if err := s.setupHTTP3Server(cancelCtx, mux, gr, tlsConf, cancel); err != nil {
 		return err
 	}

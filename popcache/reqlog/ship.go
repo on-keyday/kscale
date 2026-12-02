@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -255,6 +256,21 @@ func (r Record) sanitized() Record {
 	fix := func(s string) string { return strings.ReplaceAll(s, "\x00", "␀") }
 	r.ID, r.Node, r.SrcIP, r.Proto, r.LocalAddr = fix(r.ID), fix(r.Node), fix(r.SrcIP), fix(r.Proto), fix(r.LocalAddr)
 	r.Method, r.Host, r.Path, r.Query, r.Handler = fix(r.Method), fix(r.Host), fix(r.Path), fix(r.Query), fix(r.Handler)
+	r.Kind, r.ConnID = fix(r.Kind), fix(r.ConnID)
+	if r.Conn != nil {
+		c := *r.Conn
+		c.HandshakeErr, c.Version, c.ALPN, c.CloseReason = fix(c.HandshakeErr), fix(c.Version), fix(c.ALPN), fix(c.CloseReason)
+		if c.Hello != nil {
+			h := *c.Hello
+			h.SNI = fix(h.SNI)
+			h.ALPN = slices.Clone(h.ALPN)
+			for i := range h.ALPN {
+				h.ALPN[i] = fix(h.ALPN[i])
+			}
+			c.Hello = &h
+		}
+		r.Conn = &c
+	}
 	if r.Headers != nil {
 		h := make(map[string][]string, len(r.Headers))
 		for k, vs := range r.Headers {

@@ -35,8 +35,14 @@ func (p *PgInserter) Close() { p.pool.Close() }
 
 const insertSQL = `INSERT INTO reqlog.requests (id, ts, node, src_ip, src_port, geo_asn, geo_org,
  geo_country, geo_city, proto, tls_sni, tls_alpn, tls_version, local_addr, method, host, path,
- query, headers, body, body_truncated, status, handler, resp_bytes, duration_ms)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+ query, headers, body, body_truncated, status, handler, resp_bytes, duration_ms, conn_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+ ON CONFLICT (id) DO NOTHING`
+
+const insertConnSQL = `INSERT INTO reqlog.connections (id, ts, node, src_ip, src_port, local_addr,
+ transport, tls, handshake_ok, handshake_err, version, alpn, close_reason, requests, duration_ms,
+ hello_sni, hello_fingerprint, hello)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
  ON CONFLICT (id) DO NOTHING`
 
 func nullable(s string) any {
@@ -50,6 +56,12 @@ func nullable(s string) any {
 func (p *PgInserter) Insert(ctx context.Context, rs []Record) error {
 	b := &pgx.Batch{}
 	for _, r := range rs {
+		if r.Kind == KindConn {
+			if err := queueConn(b, r); err != nil {
+				return err
+			}
+			continue
+		}
 		var src any
 		if a, err := netip.ParseAddr(r.SrcIP); err == nil {
 			src = a
@@ -72,7 +84,7 @@ func (p *PgInserter) Insert(ctx context.Context, rs []Record) error {
 		b.Queue(insertSQL, r.ID, r.TS, r.Node, src, r.SrcPort, asn, org, country, city,
 			r.Proto, sni, alpn, ver, nullable(r.LocalAddr), r.Method, r.Host, r.Path,
 			nullable(r.Query), headers, r.Body, r.BodyTruncated, r.Status, nullable(r.Handler),
-			r.RespBytes, r.DurationMs)
+			r.RespBytes, r.DurationMs, nullable(r.ConnID))
 	}
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		return tx.SendBatch(ctx, b).Close()
@@ -86,4 +98,27 @@ func (p *PgInserter) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 func (p *PgInserter) Prune(ctx context.Context, keepDays int) error {
 	_, err := p.pool.Exec(ctx, `SELECT reqlog.prune($1)`, keepDays)
 	return err
+}
+
+func queueConn(b *pgx.Batch, r Record) error {
+	c := r.Conn
+	if c == nil {
+		c = &ConnInfo{}
+	}
+	var src any
+	if a, err := netip.ParseAddr(r.SrcIP); err == nil {
+		src = a
+	}
+	var sni, fp, hello any
+	if c.Hello != nil {
+		raw, err := json.Marshal(c.Hello)
+		if err != nil {
+			return err
+		}
+		sni, fp, hello = nullable(c.Hello.SNI), nullable(c.Hello.Fingerprint), raw
+	}
+	b.Queue(insertConnSQL, r.ID, r.TS, r.Node, src, r.SrcPort, nullable(r.LocalAddr),
+		c.Transport, c.TLS, c.HandshakeOK, nullable(c.HandshakeErr), nullable(c.Version),
+		nullable(c.ALPN), nullable(c.CloseReason), c.Requests, r.DurationMs, sni, fp, hello)
+	return nil
 }

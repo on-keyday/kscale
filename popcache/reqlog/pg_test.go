@@ -118,3 +118,42 @@ func TestShipperIntoPostgres(t *testing.T) {
 		t.Fatalf("%d rows in Postgres, want 5", c)
 	}
 }
+
+// Connection records go to reqlog.connections; a request links to its connection.
+func TestPgInserterConnections(t *testing.T) {
+	wdsn, rdsn := os.Getenv("REQLOG_TEST_WRITER_DSN"), os.Getenv("REQLOG_TEST_READER_DSN")
+	if wdsn == "" || rdsn == "" {
+		t.Skip("REQLOG_TEST_WRITER_DSN / REQLOG_TEST_READER_DSN not set")
+	}
+	ctx := context.Background()
+	ins, err := NewPgInserter(ctx, wdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ins.Close()
+	id := "conntest-" + time.Now().Format("150405.000000000")
+	recs := []Record{
+		{Kind: KindConn, ID: id + "-c", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", SrcPort: 5000,
+			Conn: &ConnInfo{Transport: "tcp", TLS: true, HandshakeErr: "tls: client offered only unsupported versions: [301]",
+				Hello: &ClientHello{SNI: "probe", Versions: []string{"TLS1.0"}, Ciphers: []uint16{0x2f}, Fingerprint: "abc"}}},
+		{ID: id + "-r", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", Method: "GET", Path: "/", ConnID: id + "-c"},
+	}
+	if err := ins.Insert(ctx, recs); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	rd, err := pgx.Connect(ctx, rdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close(ctx)
+	var ok bool
+	var herr, fp, sni string
+	if err := rd.QueryRow(ctx, `SELECT c.handshake_ok, c.handshake_err, c.hello_fingerprint, c.hello->>'sni'
+		FROM reqlog.requests r JOIN reqlog.connections c ON c.id = r.conn_id WHERE r.id=$1`, id+"-r").
+		Scan(&ok, &herr, &fp, &sni); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	if ok || herr == "" || fp != "abc" || sni != "probe" {
+		t.Fatalf("connection row: ok=%v err=%q fp=%q sni=%q", ok, herr, fp, sni)
+	}
+}
