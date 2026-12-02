@@ -903,6 +903,17 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 	return nil
 }
 
+// tcpTLSConfig is the TLS config of the TCP (HTTPS) listener: the shared one plus
+// ALPN h2 and http/1.1. Serving a hand-made tls.NewListener, net/http never adds
+// h2 itself (http2.ConfigureServer no longer touches NextProtos either), so
+// without it every HTTPS client fell back to HTTP/1.1. A clone: the shared config
+// is also HTTP/3's.
+func tcpTLSConfig(base *tls.Config) *tls.Config {
+	c := base.Clone()
+	c.NextProtos = []string{"h2", "http/1.1"}
+	return c
+}
+
 func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *errgroup.Group, tlsConf *tls.Config, cancel context.CancelFunc) error {
 	tlsServ := &http.Server{
 		Addr:      s.SecureListenAddr,
@@ -918,7 +929,9 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 		return err
 	}
 
-	lis = tls.NewListener(lis, tlsConf)
+	tcpConf := tcpTLSConfig(tlsConf)
+	tlsServ.TLSConfig = tcpConf
+	lis = tls.NewListener(lis, tcpConf)
 
 	err = http2.ConfigureServer(tlsServ, &http2.Server{})
 	if err != nil {
