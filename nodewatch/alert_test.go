@@ -164,3 +164,19 @@ func TestAlertTextCappedOnRuneBoundary(t *testing.T) {
 		t.Fatal("text cut inside a rune")
 	}
 }
+
+// DigestEvery 0 turns the LLM-only daily digest off: the model's own findings reach
+// the operator through memory notices instead, and rule alerts are unaffected.
+func TestAlertDigestOff(t *testing.T) {
+	a := NewAlerter()
+	a.DigestEvery = 0
+	a.RecordLLM(t0, "warning", "something no rule covers")
+	if ns := a.Plan(t0, nil); len(ns) != 0 {
+		t.Fatalf("digest sent with DigestEvery=0: %+v", ns)
+	}
+	a.RecordLLM(t0, "warning", "s2 looks down")
+	ns := a.Plan(t0, []Finding{{Key: "node:s2", Text: "node s2 is NotConnected"}})
+	if len(ns) != 1 || !strings.Contains(ns[0].Text, "s2 looks down") {
+		t.Fatalf("rule alert lost its LLM text: %+v", ns)
+	}
+}

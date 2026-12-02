@@ -61,6 +61,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	noticeMax := fs.Int("notice-max-bytes", nodewatch.MaxNoticeBytes, "cap on a notice body; keep it under what the --notify-cmd channel accepts. The model's message gets 3/4 of it (notify refuses longer and the model rewrites)")
 	memoryOn := fs.Bool("memory", true, "use the shared agent memory (CP agent_memory): its notes go into every pass's prompt, the model may remember/forget agent/ notes, and what changed is sent as a notice")
 	consolidateEvery := fs.Duration("consolidate-every", 24*time.Hour, "run the memory consolidation (tidy agent/ notes against the live state) this often; 0 = never. --memory only")
+	digestEvery := fs.Duration("digest-every", 0, "send the model's own warnings (no rule alert) as a digest this often; 0 = never — they reach the operator as memory notices instead")
 	metricsURL := fs.String("metrics-url", "", "metricsgw's /metrics (what Prometheus scrapes); when set, a rule checks it parses and holds every Running node. Empty = no check")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
@@ -118,6 +119,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// notify call only feeds the alerter: rules decide whether a human is alerted.
 	alerter := nodewatch.NewAlerter()
 	alerter.MaxBytes = *noticeMax
+	alerter.DigestEvery = *digestEvery
 	registry := nodewatch.NewRegistry()
 	registry.Add(nodewatch.LimitedNotifyTool(logger, alerter.LLMBudget(), func(severity, message string) {
 		alerter.RecordLLM(time.Now(), severity, message)
