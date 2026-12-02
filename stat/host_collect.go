@@ -101,7 +101,25 @@ func GetHostPhysicalStat() (*HostPhysicalStat, error) {
 		out.TemperatureCelsiusHigh = append(out.TemperatureCelsiusHigh, t.High)
 		out.TemperatureCelsiusCritical = append(out.TemperatureCelsiusCritical, t.Critical)
 	}
+	out.TemperatureSensorKeys = uniqueSensorKeys(out.TemperatureSensorKeys)
 	return out, nil
+}
+
+// uniqueSensorKeys suffixes repeated keys with #2, #3, ... in order. Several
+// identical chips report the same key — each DDR5 DIMM's "spd5118", on gpu1 — and
+// the key is the metric's label: a repeat makes the node's whole exposition fail.
+func uniqueSensorKeys(keys []string) []string {
+	seen := make(map[string]int, len(keys))
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		seen[k]++
+		if n := seen[k]; n > 1 {
+			out[i] = fmt.Sprintf("%s#%d", k, n)
+		} else {
+			out[i] = k
+		}
+	}
+	return out
 }
 
 // GetNetworkRealtimeStat collects per-interface byte/packet/error/drop counters. Ported

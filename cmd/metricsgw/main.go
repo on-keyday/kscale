@@ -34,6 +34,9 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/objtrsf/objproto"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
 )
 
 // selfMetricsTarget mirrors service/stats.SelfMetricsTarget: the ScrapeMetrics
@@ -195,7 +198,7 @@ func (g *gateway) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "node list: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	var parts []string
+	var parts []scrapedPart
 	// CP's own metrics (drift etc.) first, then every dataplane node.
 	targets := []string{selfMetricsTarget}
 	for _, n := range nl.Items {
@@ -208,11 +211,44 @@ func (g *gateway) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if resp.Metrics != "" {
-			parts = append(parts, resp.Metrics)
+			parts = append(parts, scrapedPart{target: cn, text: resp.Metrics})
 		}
 	}
+	out, dropped := mergeValidExposition(parts)
+	for _, cn := range dropped {
+		g.logger.Warn("metricsgw: target's metrics do not parse; left out of this scrape", "target", cn)
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	io.WriteString(w, mergeExposition(parts))
+	io.WriteString(w, out)
+}
+
+// scrapedPart is one target's exposition text.
+type scrapedPart struct {
+	target string
+	text   string
+}
+
+// parseExposition parses Prometheus text exposition.
+func parseExposition(text string) (map[string]*dto.MetricFamily, error) {
+	p := expfmt.NewTextParser(model.UTF8Validation)
+	return p.TextToMetricFamilies(strings.NewReader(text))
+}
+
+// mergeValidExposition merges the targets whose text parses and returns the
+// targets it left out. A node whose metrics handler failed writes its error
+// message into the body; merged in, that one line made Prometheus reject the whole
+// scrape — every node's metrics — for as long as the node kept failing.
+func mergeValidExposition(parts []scrapedPart) (string, []string) {
+	var ok []string
+	var dropped []string
+	for _, p := range parts {
+		if _, err := parseExposition(p.text); err != nil {
+			dropped = append(dropped, p.target)
+			continue
+		}
+		ok = append(ok, p.text)
+	}
+	return mergeExposition(ok), dropped
 }
 
 // mergeExposition concatenates per-target exposition text, keeping each metric's

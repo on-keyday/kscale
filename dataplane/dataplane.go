@@ -421,7 +421,13 @@ func serveMetricsOverTransport(ctx context.Context, m *stat.PromMetrics, cn stri
 		}
 	})
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	// ContinueOnError: a metric that fails to collect (a duplicate label set, say)
+	// is logged and left out. The default wrote the error message into the body,
+	// which made the scraper reject every metric of the node.
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{
+		ErrorHandling: promhttp.ContinueOnError,
+		ErrorLog:      slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}))
 	lis := proxy.NewTransferProxyListener(ctx)
 	safe.Go(logger, "dp-metrics", func() {
 		if err := (&http.Server{Handler: mux}).Serve(lis); err != nil && err != http.ErrServerClosed {
