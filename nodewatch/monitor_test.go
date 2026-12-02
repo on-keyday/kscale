@@ -64,7 +64,7 @@ func TestMonitorPassSendsRuleFindingWithModelJudgement(t *testing.T) {
 		t.Fatalf("want 1 notice, got %+v", sink.got)
 	}
 	txt := sink.got[0].Text
-	if !strings.Contains(txt, "node s2 is NotConnected") || !strings.Contains(txt, "LLM (may be wrong): s2 is gone") {
+	if !strings.Contains(txt, "node s2 is NotConnected") || !strings.Contains(txt, "s2 is gone") {
 		t.Fatalf("notice text %q", txt)
 	}
 }

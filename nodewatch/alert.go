@@ -27,7 +27,7 @@ type Notice struct {
 }
 
 // Alerter decides which notices a monitoring pass sends. Rule findings decide
-// whether to alert; the model's judgement is attached as a labelled supplement, or
+// whether to alert; the model's judgement follows the rule lines unlabelled, or
 // sent alone at most once a day when it warns about something no rule covers.
 //
 //   - the set of finding keys changed since the last sent notice -> warn (something
@@ -137,15 +137,12 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 	return nil
 }
 
-// noticeText builds a body within MaxBytes: the labelled model text is kept whole
+// noticeText builds a body within MaxBytes: the model text is kept whole
 // (the notify tool held it to LLMBudget); rule lines take what is left, the ones
 // that do not fit folded into "…and N more". Only if the text still overflows (a
 // model text that bypassed the budget) is it cut, with an explicit mark.
 func (a *Alerter) noticeText(lines []string, llm string) string {
-	tail := ""
-	if llm != "" {
-		tail = "LLM (may be wrong): " + llm
-	}
+	tail := llm
 	room := a.MaxBytes - len(tail)
 	if tail != "" {
 		room-- // the newline before it

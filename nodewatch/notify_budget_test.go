@@ -97,7 +97,7 @@ func TestAlertFoldsRuleLinesToFit(t *testing.T) {
 	if len(txt) > 200 {
 		t.Fatalf("text is %d bytes, cap 200:\n%s", len(txt), txt)
 	}
-	if !strings.Contains(txt, "LLM (may be wrong): two nodes down") {
+	if !strings.Contains(txt, "two nodes down") {
 		t.Fatalf("model text not kept whole:\n%s", txt)
 	}
 	if !strings.Contains(txt, "node na is NotConnected") || !strings.Contains(txt, "more") {

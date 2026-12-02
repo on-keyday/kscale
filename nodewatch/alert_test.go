@@ -32,7 +32,7 @@ func TestAlertQuietWhenHealthy(t *testing.T) {
 	}
 }
 
-func TestAlertNewFindingIsWarnWithLabelledLLMSummary(t *testing.T) {
+func TestAlertNewFindingIsWarnWithLLMSummary(t *testing.T) {
 	a := NewAlerter()
 	a.RecordLLM(t0, "warning", "s2 looks down")
 	ns := a.Plan(t0, fs("node:s2", "node s2 is NotConnected"))
@@ -46,8 +46,11 @@ func TestAlertNewFindingIsWarnWithLabelledLLMSummary(t *testing.T) {
 	if !strings.Contains(n.Text, "node s2 is NotConnected") {
 		t.Fatalf("text %q lacks the finding", n.Text)
 	}
-	if !strings.Contains(n.Text, "LLM (may be wrong): s2 looks down") {
-		t.Fatalf("text %q lacks the labelled LLM summary", n.Text)
+	if !strings.Contains(n.Text, "s2 looks down") {
+		t.Fatalf("text %q lacks the LLM summary", n.Text)
+	}
+	if strings.Contains(n.Text, "may be wrong") {
+		t.Fatalf("text %q still carries the LLM disclaimer", n.Text)
 	}
 }
 
