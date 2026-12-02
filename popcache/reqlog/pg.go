@@ -62,6 +62,10 @@ func (p *PgInserter) Insert(ctx context.Context, rs []Record) error {
 			}
 			continue
 		}
+		if r.Kind == KindPackets {
+			queuePackets(b, r)
+			continue
+		}
 		var src any
 		if a, err := netip.ParseAddr(r.SrcIP); err == nil {
 			src = a
@@ -121,4 +125,19 @@ func queueConn(b *pgx.Batch, r Record) error {
 		c.Transport, c.TLS, c.HandshakeOK, nullable(c.HandshakeErr), nullable(c.Version),
 		nullable(c.ALPN), nullable(c.CloseReason), c.Requests, r.DurationMs, sni, fp, hello)
 	return nil
+}
+
+const insertPacketsSQL = `INSERT INTO reqlog.packet_counts (id, ts, node, src_ip, protocol, port, packets)
+ VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`
+
+func queuePackets(b *pgx.Batch, r Record) {
+	c := r.Packets
+	if c == nil {
+		c = &PacketCount{}
+	}
+	var src any
+	if a, err := netip.ParseAddr(r.SrcIP); err == nil {
+		src = a
+	}
+	b.Queue(insertPacketsSQL, r.ID, r.TS, r.Node, src, c.Protocol, c.Port, int64(c.Packets))
 }

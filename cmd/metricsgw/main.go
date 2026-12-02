@@ -31,6 +31,7 @@ import (
 	"github.com/on-keyday/kscale/internal/demo"
 	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/peer"
+	"github.com/on-keyday/kscale/popcache/reqlog"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/objtrsf/objproto"
@@ -52,6 +53,8 @@ func main() {
 	listen := fs.String("listen", ":9091", "plain HTTP /metrics listen address (for prometheus)")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
+	packetDB := fs.String("packet-log-db-file", "", "file holding the request log database DSN (insert-only role); when set, each l4lb node's per-source packet counters are written there as per-interval deltas. Empty = off")
+	packetEvery := fs.Duration("packet-log-every", time.Minute, "packet log interval")
 	renewInterval := fs.Duration("renew-interval", client.DefaultCertRenewInterval, "how often to renew the enrolled cert (update-cert; the bootstrap token is single-use, so without renewal the cert eventually expires and can't be re-enrolled)")
 	_ = fs.Parse(os.Args[1:])
 	demo.Domain = *domainFlag
@@ -92,6 +95,18 @@ func main() {
 		}
 		logger.Info("metrics gateway connected to control plane", "cp", *addr, "attempts", attempt)
 		break
+	}
+
+	// Packet log: never fatal — without it metricsgw still serves /metrics.
+	if *packetDB != "" {
+		if raw, err := os.ReadFile(*packetDB); err != nil {
+			logger.Error("metricsgw: packet log off, DSN file unreadable", "error", err)
+		} else if ins, err := reqlog.NewPgInserter(context.Background(), strings.TrimSpace(string(raw))); err != nil {
+			logger.Error("metricsgw: packet log off, bad DSN", "error", err)
+		} else {
+			go gw.packetLoop(context.Background(), ins, *packetEvery)
+			logger.Info("metricsgw: packet log on", "every", *packetEvery)
+		}
 	}
 
 	mux := http.NewServeMux()

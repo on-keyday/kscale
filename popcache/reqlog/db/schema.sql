@@ -64,6 +64,21 @@ CREATE INDEX IF NOT EXISTS connections_src_ts ON reqlog.connections (src_ip, ts)
 CREATE INDEX IF NOT EXISTS connections_fp ON reqlog.connections (hello_fingerprint);
 CREATE INDEX IF NOT EXISTS requests_conn ON reqlog.requests (conn_id);
 
+-- Added 2026-12-03: packets per public source / protocol / port per interval, as
+-- the l4lb's XDP program counted them (written by metricsgw from its cumulative
+-- counters) — the layer below connections, where SYN-only scanners show.
+CREATE TABLE IF NOT EXISTS reqlog.packet_counts (
+    id       text PRIMARY KEY,
+    ts       timestamptz NOT NULL,
+    node     text NOT NULL,
+    src_ip   inet,
+    protocol text,
+    port     integer,
+    packets  bigint
+);
+CREATE INDEX IF NOT EXISTS packet_counts_ts ON reqlog.packet_counts (ts);
+CREATE INDEX IF NOT EXISTS packet_counts_src_ts ON reqlog.packet_counts (src_ip, ts);
+
 CREATE INDEX IF NOT EXISTS requests_ts ON reqlog.requests (ts);
 CREATE INDEX IF NOT EXISTS requests_src_ts ON reqlog.requests (src_ip, ts);
 CREATE INDEX IF NOT EXISTS requests_path ON reqlog.requests (path);
@@ -77,7 +92,10 @@ CREATE OR REPLACE FUNCTION reqlog.prune(keep_days integer) RETURNS bigint
     ), gone_c AS (
         DELETE FROM reqlog.connections WHERE ts < now() - make_interval(days => greatest(keep_days, 1))
         RETURNING 1
-    ) SELECT (SELECT count(*) FROM gone_r) + (SELECT count(*) FROM gone_c)
+    ), gone_p AS (
+        DELETE FROM reqlog.packet_counts WHERE ts < now() - make_interval(days => greatest(keep_days, 1))
+        RETURNING 1
+    ) SELECT (SELECT count(*) FROM gone_r) + (SELECT count(*) FROM gone_c) + (SELECT count(*) FROM gone_p)
 $$;
 REVOKE ALL ON FUNCTION reqlog.prune(integer) FROM PUBLIC;
 
@@ -91,3 +109,6 @@ GRANT SELECT ON reqlog.requests TO reqlog_reader;
 GRANT INSERT ON reqlog.connections TO reqlog_writer;
 GRANT SELECT (id) ON reqlog.connections TO reqlog_writer;
 GRANT SELECT ON reqlog.connections TO reqlog_reader;
+GRANT INSERT ON reqlog.packet_counts TO reqlog_writer;
+GRANT SELECT (id) ON reqlog.packet_counts TO reqlog_writer;
+GRANT SELECT ON reqlog.packet_counts TO reqlog_reader;

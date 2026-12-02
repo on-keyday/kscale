@@ -50,7 +50,9 @@ func ReqlogTools(ctx context.Context, dsn string) ([]Tool, func(), error) {
 			"src_ip": map[string]any{"type": "string", "description": "the source address (required)"},
 			"hours":  map[string]any{"type": "integer", "description": "window, default 24, max 168"},
 		}),
-			desc: "Request log: everything one source did, in time order — its connections (TLS/QUIC handshake ok or why it failed, ClientHello SNI/fingerprint) and its requests. Use it to follow one attacker."},
+			desc: "Request log: everything one source did, in time order — the packets the l4lb counted from it, its connections (TLS/QUIC handshake ok or why it failed, ClientHello SNI/fingerprint) and its requests. Use it to follow one attacker."},
+		&reqlogTool{name: "edge_packet_sources", run: q.packetSources, schema: props(hoursProp),
+			desc: "Packet log: per public source over the last N hours (default 24), the packets the l4lb's XDP program counted (by protocol/port) next to the connections and requests the edge recorded from it. Sources with packets but no connection are the ones that never completed a handshake (SYN scanners and the like)."},
 		&reqlogTool{name: "edge_connections_summary", run: q.connSummary, schema: props(hoursProp),
 			desc: "Request log: connections over the last N hours (default 24) by outcome (plain, TLS ok, TLS failed, no request), the sources and errors of failed handshakes, and the most common ClientHello fingerprints (one fingerprint = one client tool)."},
 	}
@@ -231,6 +233,9 @@ func (q *reqlogQueries) timeline(ctx context.Context, args map[string]any) (map[
 			coalesce(hello_sni, '') || CASE WHEN hello_fingerprint IS NULL THEN '' ELSE ' fp=' || hello_fingerprint END AS detail
 		FROM reqlog.connections WHERE src_ip = $2::inet AND `+since+`
 		UNION ALL
+		SELECT ts, 'packets', node, protocol || '/' || port, packets || ' packets', ''
+		FROM reqlog.packet_counts WHERE src_ip = $2::inet AND `+since+`
+		UNION ALL
 		SELECT ts, 'request', node, method || ' ' || path || CASE WHEN query IS NULL THEN '' ELSE '?' || query END,
 			status || ' by ' || coalesce(handler, 'popcache'),
 			coalesce(headers->'User-Agent'->>0, '')
@@ -258,5 +263,24 @@ func (q *reqlogQueries) connSummary(ctx context.Context, args map[string]any) (m
 			sum(CASE WHEN handshake_ok THEN 1 ELSE 0 END) AS handshakes_ok
 			FROM reqlog.connections WHERE ` + since + ` AND hello_fingerprint IS NOT NULL
 			GROUP BY 1 ORDER BY connections DESC LIMIT 20`},
+	}, h)
+}
+
+func (q *reqlogQueries) packetSources(ctx context.Context, args map[string]any) (map[string]any, error) {
+	h := clampInt(intArg(args, "hours"), 24, 1, 168)
+	return q.sections(ctx, map[string]any{"window_hours": h}, [][2]string{
+		{"sources", `WITH p AS (
+				SELECT src_ip, sum(packets) AS packets, string_agg(DISTINCT protocol || '/' || port, ',') AS ports,
+					min(ts) AS first_seen, max(ts) AS last_seen
+				FROM reqlog.packet_counts WHERE ` + since + ` GROUP BY src_ip),
+			c AS (SELECT src_ip, count(*) AS connections,
+					sum(CASE WHEN tls AND NOT handshake_ok THEN 1 ELSE 0 END) AS failed_handshakes
+				FROM reqlog.connections WHERE ` + since + ` GROUP BY src_ip),
+			r AS (SELECT src_ip, count(*) AS requests FROM reqlog.requests WHERE ` + since + ` GROUP BY src_ip)
+			SELECT host(p.src_ip) AS source, p.packets, p.ports, coalesce(c.connections, 0) AS connections,
+				coalesce(c.failed_handshakes, 0) AS failed_handshakes, coalesce(r.requests, 0) AS requests,
+				p.first_seen, p.last_seen
+			FROM p LEFT JOIN c USING (src_ip) LEFT JOIN r USING (src_ip)
+			ORDER BY p.packets DESC LIMIT 30`},
 	}, h)
 }
