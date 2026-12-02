@@ -281,3 +281,17 @@ func TestRememberReportsUpdates(t *testing.T) {
 		t.Errorf("re-remember did not refresh verified_at: %+v", e)
 	}
 }
+
+// The replaced text is shown whole, so the operator can compare old and new.
+func TestRememberShowsWholePreviousText(t *testing.T) {
+	old := strings.Repeat("previous baseline detail; ", 15) // ~390 bytes
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: old, Writer: "nodewatch"})
+	m := newTestMemory(store)
+	if _, err := execTool(t, m.Tools(), "remember", map[string]string{"name": "base", "text": "new baseline"}); err != nil {
+		t.Fatal(err)
+	}
+	changes := m.TakeChanges()
+	if len(changes) != 1 || !strings.Contains(changes[0], "(was: "+old+")") {
+		t.Fatalf("previous text not shown whole: %q", changes)
+	}
+}

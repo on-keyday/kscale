@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -225,7 +224,7 @@ func (t *rememberTool) Exec(ctx context.Context, raw json.RawMessage) (string, e
 		t.m.record(fmt.Sprintf("remembered %s: %s", name, text))
 		return "remembered " + name, nil
 	case prev.Text != text:
-		t.m.record(fmt.Sprintf("updated %s: %s (was: %s)", name, text, clip(prev.Text, 120)))
+		t.m.record(fmt.Sprintf("updated %s: %s (was: %s)", name, text, prev.Text))
 		return "updated " + name, nil
 	default:
 		// Same note again: only verified_at moves. Not a change worth a notice — a
@@ -247,17 +246,6 @@ func (m *Memory) lookup(ctx context.Context, name string) (MemoryEntry, bool) {
 		}
 	}
 	return MemoryEntry{}, false
-}
-
-// clip shortens s to n bytes (on a rune boundary) with an ellipsis.
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…"
 }
 
 type forgetTool struct{ m *Memory }
