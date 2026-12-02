@@ -48,7 +48,7 @@ func TestRunUnknown(t *testing.T) {
 // TestValidHost: the shell-probe target sanitizer rejects shell metacharacters,
 // spaces, and leading hyphens (flag injection), accepts names/IPs.
 func TestValidHost(t *testing.T) {
-	for _, ok := range []string{"edge.example.com", "10.3.10.4", "a", "host-1.lab", "2001:db8::1"} {
+	for _, ok := range []string{"edge.example.com", "10.0.0.4", "a", "host-1.lab", "2001:db8::1"} {
 		if _, err := validHost(ok); err != nil {
 			t.Errorf("validHost(%q) rejected: %v", ok, err)
 		}

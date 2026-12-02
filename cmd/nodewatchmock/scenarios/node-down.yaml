@@ -15,11 +15,11 @@ tools:
     - result: |
         {
           "items": [
-            {"common_name": "s1.popcache.dp.system.kscale.local", "dp_type": "popcache", "connection_id": "conn-8f21aa", "remote_address": "10.3.10.2:39441", "app_status": "Running"},
-            {"common_name": "s3.l4lb.dp.system.kscale.local", "dp_type": "l4lb", "connection_id": "conn-e044d7", "remote_address": "10.3.10.4:52801", "app_status": "Running"},
-            {"common_name": "s3.dns.dp.system.kscale.local", "dp_type": "dns", "connection_id": "conn-77a3f0", "remote_address": "10.3.10.4:58122", "app_status": "Running"},
-            {"common_name": "s3.router.dp.system.kscale.local", "dp_type": "router", "connection_id": "conn-b5d219", "remote_address": "10.3.10.4:41977", "app_status": "Running"},
-            {"common_name": "s1.workload.dp.system.kscale.local", "dp_type": "workload", "connection_id": "conn-3aa8c4", "remote_address": "10.3.10.2:36514", "app_status": "Running"},
+            {"common_name": "s1.popcache.dp.system.kscale.local", "dp_type": "popcache", "connection_id": "conn-8f21aa", "remote_address": "10.0.0.2:39441", "app_status": "Running"},
+            {"common_name": "s3.l4lb.dp.system.kscale.local", "dp_type": "l4lb", "connection_id": "conn-e044d7", "remote_address": "10.0.0.4:52801", "app_status": "Running"},
+            {"common_name": "s3.dns.dp.system.kscale.local", "dp_type": "dns", "connection_id": "conn-77a3f0", "remote_address": "10.0.0.4:58122", "app_status": "Running"},
+            {"common_name": "s3.router.dp.system.kscale.local", "dp_type": "router", "connection_id": "conn-b5d219", "remote_address": "10.0.0.4:41977", "app_status": "Running"},
+            {"common_name": "s1.workload.dp.system.kscale.local", "dp_type": "workload", "connection_id": "conn-3aa8c4", "remote_address": "10.0.0.2:36514", "app_status": "Running"},
             {"common_name": "s2.popcache.dp.system.kscale.local", "dp_type": "popcache", "app_status": "NotConnected"}
           ]
         }
@@ -27,11 +27,11 @@ tools:
     - result: |
         {
           "items": [
-            {"connection_id": "conn-8f21aa", "remote_address": "10.3.10.2:39441", "common_name": "s1.popcache.dp.system.kscale.local", "age": "26h12m", "active": true},
-            {"connection_id": "conn-e044d7", "remote_address": "10.3.10.4:52801", "common_name": "s3.l4lb.dp.system.kscale.local", "age": "26h12m", "active": true},
-            {"connection_id": "conn-77a3f0", "remote_address": "10.3.10.4:58122", "common_name": "s3.dns.dp.system.kscale.local", "age": "26h10m", "active": true},
-            {"connection_id": "conn-b5d219", "remote_address": "10.3.10.4:41977", "common_name": "s3.router.dp.system.kscale.local", "age": "26h12m", "active": true},
-            {"connection_id": "conn-3aa8c4", "remote_address": "10.3.10.2:36514", "common_name": "s1.workload.dp.system.kscale.local", "age": "25h58m", "active": true}
+            {"connection_id": "conn-8f21aa", "remote_address": "10.0.0.2:39441", "common_name": "s1.popcache.dp.system.kscale.local", "age": "26h12m", "active": true},
+            {"connection_id": "conn-e044d7", "remote_address": "10.0.0.4:52801", "common_name": "s3.l4lb.dp.system.kscale.local", "age": "26h12m", "active": true},
+            {"connection_id": "conn-77a3f0", "remote_address": "10.0.0.4:58122", "common_name": "s3.dns.dp.system.kscale.local", "age": "26h10m", "active": true},
+            {"connection_id": "conn-b5d219", "remote_address": "10.0.0.4:41977", "common_name": "s3.router.dp.system.kscale.local", "age": "26h12m", "active": true},
+            {"connection_id": "conn-3aa8c4", "remote_address": "10.0.0.2:36514", "common_name": "s1.workload.dp.system.kscale.local", "age": "25h58m", "active": true}
           ]
         }
   stats_get:
@@ -91,7 +91,7 @@ tools:
     - result: |
         {
           "items": [
-            {"vip": "10.3.10.100", "icmp_echo": true, "applied_on": ["s3.l4lb.dp.system.kscale.local"]}
+            {"vip": "10.0.0.100", "icmp_echo": true, "applied_on": ["s3.l4lb.dp.system.kscale.local"]}
           ]
         }
   interface_list:
@@ -108,7 +108,7 @@ tools:
           "items": [
             {
               "name": "default",
-              "origin": "https://origin.lab.on-keyday.net:8443",
+              "origin": "https://origin.lab.example.net:8443",
               "http_port": 18080,
               "https_port": 18443,
               "http3_port": 18443,
@@ -133,13 +133,13 @@ tools:
     - result: |
         {
           "items": [
-            {"name": "primary", "port": 15353, "domain": "lab.on-keyday.net", "mail": "hostmaster.lab.on-keyday.net", "api_token": "cf-****", "api_zone_id": "zone-3f9a**"}
+            {"name": "primary", "port": 15353, "domain": "lab.example.net", "mail": "hostmaster.lab.example.net", "api_token": "cf-****", "api_zone_id": "zone-3f9a**"}
           ]
         }
   dns_config_get:
     - when: {name: primary}
       result: |
-        {"name": "primary", "port": 15353, "domain": "lab.on-keyday.net", "mail": "hostmaster.lab.on-keyday.net", "api_token": "cf-****", "api_zone_id": "zone-3f9a**"}
+        {"name": "primary", "port": 15353, "domain": "lab.example.net", "mail": "hostmaster.lab.example.net", "api_token": "cf-****", "api_zone_id": "zone-3f9a**"}
     - result: |
         error: dns-config "" not found
   container_list:
@@ -164,9 +164,9 @@ tools:
         {}
 probes:
   probe_dns:
-    - when: {name: cdn.lab.on-keyday.net}
+    - when: {name: cdn.lab.example.net}
       result: |
-        DNS A cdn.lab.on-keyday.net
+        DNS A cdn.lab.example.net
           203.0.113.47 (ttl 300)
     - result: |
         DNS lookup
@@ -174,14 +174,14 @@ probes:
   probe_http:
     - when: {url: "18443"}
       result: |
-        HTTP GET https://cdn.lab.on-keyday.net:18443/hello
+        HTTP GET https://cdn.lab.example.net:18443/hello
           status: 200 OK (HTTP/2.0, 96ms)
           server: kscale-popcache
           x-wasm-module: edge_app
           content-length: 13
     - when: {url: "18080"}
       result: |
-        HTTP GET http://cdn.lab.on-keyday.net:18080/hello
+        HTTP GET http://cdn.lab.example.net:18080/hello
           status: 200 OK (HTTP/1.1, 88ms)
           server: kscale-popcache
           x-wasm-module: edge_app
@@ -192,40 +192,40 @@ probes:
   probe_tls:
     - when: {port: "18443"}
       result: |
-        TLS cdn.lab.on-keyday.net:18443 (sni cdn.lab.on-keyday.net)
+        TLS cdn.lab.example.net:18443 (sni cdn.lab.example.net)
           negotiated: TLS 1.3, alpn h2
-          leaf: CN=cdn.lab.on-keyday.net, issuer CN=kscale.local root, valid 2026-06-20 → 2026-09-18
+          leaf: CN=cdn.lab.example.net, issuer CN=kscale.local root, valid 2026-06-20 → 2026-09-18
           system trust: NOT trusted (private CA)
     - result: |
-        TLS cdn.lab.on-keyday.net:443 (sni cdn.lab.on-keyday.net)
+        TLS cdn.lab.example.net:443 (sni cdn.lab.example.net)
           connect failed: dial tcp 203.0.113.47:443: connect: connection refused
   probe_quic:
     - when: {port: "18443"}
       result: |
-        QUIC/HTTP3 cdn.lab.on-keyday.net:18443 (sni cdn.lab.on-keyday.net)
+        QUIC/HTTP3 cdn.lab.example.net:18443 (sni cdn.lab.example.net)
           h3 reachable: status 200 OK (QUICv1, 104ms)
     - result: |
-        QUIC/HTTP3 cdn.lab.on-keyday.net:443 (sni cdn.lab.on-keyday.net)
+        QUIC/HTTP3 cdn.lab.example.net:443 (sni cdn.lab.example.net)
           handshake/request failed: timeout: no recent network activity
   probe_tcp:
     - when: {port: "18443"}
       result: |
-        TCP cdn.lab.on-keyday.net:18443
+        TCP cdn.lab.example.net:18443
           connect ok in 42ms
     - when: {port: "18080"}
       result: |
-        TCP cdn.lab.on-keyday.net:18080
+        TCP cdn.lab.example.net:18080
           connect ok in 40ms
     - result: |
-        TCP cdn.lab.on-keyday.net
+        TCP cdn.lab.example.net
           connect failed: connection refused
   probe_ping:
     - result: |
-        PING cdn.lab.on-keyday.net (203.0.113.47)
+        PING cdn.lab.example.net (203.0.113.47)
           5 packets transmitted, 5 received, 0% loss, rtt min/avg/max = 38.1/41.7/47.2 ms
   probe_traceroute:
     - result: |
-        traceroute to cdn.lab.on-keyday.net (203.0.113.47), 12 hops
+        traceroute to cdn.lab.example.net (203.0.113.47), 12 hops
           1 192.168.0.1 1.1ms
           2 100.64.12.1 8.3ms
           ...
