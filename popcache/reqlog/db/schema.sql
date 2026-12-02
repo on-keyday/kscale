@@ -87,6 +87,27 @@ CREATE INDEX IF NOT EXISTS requests_ts ON reqlog.requests (ts);
 CREATE INDEX IF NOT EXISTS requests_src_ts ON reqlog.requests (src_ip, ts);
 CREATE INDEX IF NOT EXISTS requests_path ON reqlog.requests (path);
 
+-- Added 2026-12-03: IP range -> ASN, from iptoasn.com (public domain), reloaded
+-- daily by metricsgw (TRUNCATE + COPY in one transaction). asn_of() looks an
+-- address up: the range with the greatest start at or below it, if it reaches it.
+CREATE TABLE IF NOT EXISTS reqlog.asn_ranges (
+    start_ip inet NOT NULL,
+    end_ip   inet NOT NULL,
+    asn      bigint NOT NULL,
+    country  text,
+    org      text
+);
+CREATE INDEX IF NOT EXISTS asn_ranges_start ON reqlog.asn_ranges (start_ip);
+
+CREATE OR REPLACE FUNCTION reqlog.asn_of(ip inet, OUT asn bigint, OUT country text, OUT org text)
+    LANGUAGE sql STABLE AS $$
+    SELECT a.asn, a.country, a.org FROM (
+        SELECT * FROM reqlog.asn_ranges
+        WHERE start_ip <= ip AND family(start_ip) = family(ip)
+        ORDER BY start_ip DESC LIMIT 1
+    ) a WHERE a.end_ip >= ip
+$$;
+
 -- Retention: popcache's writer may delete only records older than keep_days.
 CREATE OR REPLACE FUNCTION reqlog.prune(keep_days integer) RETURNS bigint
     LANGUAGE sql SECURITY DEFINER SET search_path = reqlog, pg_temp AS $$
@@ -116,3 +137,6 @@ GRANT SELECT ON reqlog.connections TO reqlog_reader;
 GRANT INSERT ON reqlog.packet_counts TO reqlog_writer;
 GRANT SELECT (id) ON reqlog.packet_counts TO reqlog_writer;
 GRANT SELECT ON reqlog.packet_counts TO reqlog_reader;
+GRANT TRUNCATE, INSERT ON reqlog.asn_ranges TO reqlog_writer;
+GRANT SELECT ON reqlog.asn_ranges TO reqlog_reader;
+GRANT EXECUTE ON FUNCTION reqlog.asn_of(inet) TO reqlog_reader;

@@ -57,6 +57,10 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := ins.ReloadASN(ctx, strings.NewReader("198.51.100.0\t198.51.100.255\t64496\tJP\tEXAMPLE-SCANNER-NET\n"+
+		"203.0.113.0\t203.0.113.255\t64497\tDE\tEXAMPLE-CLOUD\n")); err != nil {
+		t.Fatal(err)
+	}
 	tools, closeFn, err := ReqlogTools(ctx, rdsn)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +102,12 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	if !strings.Contains(js, "/"+tag+"/.env") || !strings.Contains(js, "no cipher suite") {
 		t.Errorf("timeline lacks the request or the connection: %s", js)
 	}
+	if !strings.Contains(js, "EXAMPLE-SCANNER-NET") {
+		t.Errorf("timeline lacks the source's AS: %s", js)
+	}
+	if !strings.Contains(mustJSON(sum), "EXAMPLE-SCANNER-NET") {
+		t.Errorf("summary top_sources lack the AS: %s", mustJSON(sum))
+	}
 	if !strings.Contains(js, "77 packets") {
 		t.Errorf("timeline lacks the packets: %s", js)
 	}
@@ -105,6 +115,9 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	open, other := mustJSON(pm["to_open_ports"]), mustJSON(pm["other"])
 	// 203.0.113.201 sent packets to an open port and never connected: the scanner
 	// shape. 198.51.100.53's packets went to no open port: a reply, kept apart.
+	if !strings.Contains(open, "EXAMPLE-CLOUD") {
+		t.Errorf("packet sources lack the AS: %s", open)
+	}
 	if !strings.Contains(open, "203.0.113.201") || !strings.Contains(open, src) || strings.Contains(open, "198.51.100.53") {
 		t.Errorf("to_open_ports: %s", open)
 	}

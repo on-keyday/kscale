@@ -55,6 +55,8 @@ func main() {
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
 	packetDB := fs.String("packet-log-db-file", "", "file holding the request log database DSN (insert-only role); when set, each l4lb node's per-source packet counters are written there as per-interval deltas. Empty = off")
 	packetEvery := fs.Duration("packet-log-every", time.Minute, "packet log interval")
+	asnURL := fs.String("asn-url", DefaultASNURL, "gzipped iptoasn TSV loaded into the request log database's ASN table (with --packet-log-db-file); empty = no ASN table")
+	asnEvery := fs.Duration("asn-every", 24*time.Hour, "ASN table refresh interval")
 	renewInterval := fs.Duration("renew-interval", client.DefaultCertRenewInterval, "how often to renew the enrolled cert (update-cert; the bootstrap token is single-use, so without renewal the cert eventually expires and can't be re-enrolled)")
 	_ = fs.Parse(os.Args[1:])
 	demo.Domain = *domainFlag
@@ -106,6 +108,9 @@ func main() {
 		} else {
 			go gw.packetLoop(context.Background(), ins, *packetEvery)
 			logger.Info("metricsgw: packet log on", "every", *packetEvery)
+			if *asnURL != "" {
+				go gw.asnLoop(context.Background(), ins, *asnURL, *asnEvery)
+			}
 		}
 	}
 

@@ -12,6 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Sources carry their AS (number, organisation, country) from reqlog.asn_of,
+// fed daily from iptoasn.com by metricsgw.
+//
 // The request log tools read the edge's request log database
 // (notes/ai/2026_12_03_request_log.md) as its read-only role: fixed queries over
 // what arrives at the edge — requests, and connections including the ones that
@@ -188,9 +191,10 @@ func (q *reqlogQueries) summary(ctx context.Context, args map[string]any) (map[s
 		{"top_paths", `SELECT path, count(*) AS requests, count(DISTINCT src_ip) AS sources,
 			string_agg(DISTINCT method, ',') AS methods
 			FROM reqlog.requests WHERE ` + since + ` GROUP BY path ORDER BY requests DESC LIMIT 20`},
-		{"top_sources", `SELECT host(src_ip) AS source, geo_country AS country, geo_org AS org,
-			count(*) AS requests, count(DISTINCT path) AS paths, max(ts) AS last_seen
-			FROM reqlog.requests WHERE ` + since + ` GROUP BY 1, 2, 3 ORDER BY requests DESC LIMIT 20`},
+		{"top_sources", `WITH s AS (SELECT src_ip, count(*) AS requests, count(DISTINCT path) AS paths, max(ts) AS last_seen
+				FROM reqlog.requests WHERE ` + since + ` GROUP BY src_ip ORDER BY requests DESC LIMIT 20)
+			SELECT host(s.src_ip) AS source, a.asn, a.org, a.country, s.requests, s.paths, s.last_seen
+			FROM s LEFT JOIN LATERAL reqlog.asn_of(s.src_ip) a ON true ORDER BY s.requests DESC`},
 		{"status_handler", `SELECT status, handler, count(*) AS requests
 			FROM reqlog.requests WHERE ` + since + ` GROUP BY 1, 2 ORDER BY requests DESC LIMIT 20`},
 	}, h)
@@ -245,7 +249,11 @@ func (q *reqlogQueries) timeline(ctx context.Context, args map[string]any) (map[
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"source": src, "window_hours": h, "events": r}, nil
+	asn, err := q.rows(ctx, `SELECT asn, org, country FROM reqlog.asn_of($1::inet)`, src)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"source": src, "asn": asn, "window_hours": h, "events": r}, nil
 }
 
 func (q *reqlogQueries) connSummary(ctx context.Context, args map[string]any) (map[string]any, error) {
@@ -255,10 +263,13 @@ func (q *reqlogQueries) connSummary(ctx context.Context, args map[string]any) (m
 			CASE WHEN NOT tls THEN 'plain' WHEN handshake_ok THEN 'tls ok' ELSE 'tls failed' END AS outcome,
 			requests = 0 AS no_request, count(*) AS connections, count(DISTINCT src_ip) AS sources
 			FROM reqlog.connections WHERE ` + since + ` GROUP BY 1, 2, 3 ORDER BY connections DESC`},
-		{"failed_handshakes", `SELECT host(src_ip) AS source, transport, handshake_err AS error, hello_sni AS sni,
-			count(*) AS connections, max(ts) AS last_seen
-			FROM reqlog.connections WHERE ` + since + ` AND tls AND NOT handshake_ok
-			GROUP BY 1, 2, 3, 4 ORDER BY connections DESC LIMIT 20`},
+		{"failed_handshakes", `WITH f AS (SELECT src_ip, transport, handshake_err, hello_sni,
+				count(*) AS connections, max(ts) AS last_seen
+				FROM reqlog.connections WHERE ` + since + ` AND tls AND NOT handshake_ok
+				GROUP BY 1, 2, 3, 4 ORDER BY connections DESC LIMIT 20)
+			SELECT host(f.src_ip) AS source, a.asn, a.org, f.transport, f.handshake_err AS error, f.hello_sni AS sni,
+				f.connections, f.last_seen
+			FROM f LEFT JOIN LATERAL reqlog.asn_of(f.src_ip) a ON true ORDER BY f.connections DESC`},
 		{"fingerprints", `SELECT hello_fingerprint AS fingerprint, count(*) AS connections,
 			count(DISTINCT src_ip) AS sources, string_agg(DISTINCT coalesce(hello_sni, '-'), ',') AS snis,
 			sum(CASE WHEN handshake_ok THEN 1 ELSE 0 END) AS handshakes_ok
@@ -278,10 +289,12 @@ func (q *reqlogQueries) packetSources(ctx context.Context, args map[string]any) 
 					sum(CASE WHEN tls AND NOT handshake_ok THEN 1 ELSE 0 END) AS failed_handshakes
 				FROM reqlog.connections WHERE ` + since + ` GROUP BY src_ip),
 			r AS (SELECT src_ip, count(*) AS requests FROM reqlog.requests WHERE ` + since + ` GROUP BY src_ip)
-			SELECT host(p.src_ip) AS source, p.packets, p.ports, coalesce(c.connections, 0) AS connections,
+			SELECT host(p.src_ip) AS source, a.asn, a.org, a.country, p.packets, p.ports,
+				coalesce(c.connections, 0) AS connections,
 				coalesce(c.failed_handshakes, 0) AS failed_handshakes, coalesce(r.requests, 0) AS requests,
 				p.first_seen, p.last_seen
 			FROM p LEFT JOIN c USING (src_ip) LEFT JOIN r USING (src_ip)
+				LEFT JOIN LATERAL reqlog.asn_of(p.src_ip) a ON true
 			ORDER BY p.packets DESC LIMIT 30`
 	}
 	return q.sections(ctx, map[string]any{"window_hours": h,
