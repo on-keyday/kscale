@@ -35,6 +35,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryA
 		Text:       req.Text,
 		Writer:     req.Writer,
 		VerifiedAt: req.VerifiedAt,
+		VerifiedBy: req.VerifiedBy,
 	}
 	h.store[req.Name] = obj
 	resp := &pbaccess.ResourceAgentMemoryActionApplyResponseDTO{
@@ -42,6 +43,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryA
 		Text:       req.Text,
 		Writer:     req.Writer,
 		VerifiedAt: req.VerifiedAt,
+		VerifiedBy: req.VerifiedBy,
 	}
 	return resp, nil
 }

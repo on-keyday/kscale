@@ -22,6 +22,7 @@ func DispatchAgentMemory(ctx context.Context, c pb.AgentMemoryServiceClient, act
 		dto.Text = args["text"]
 		dto.Writer = args["writer"]
 		dto.VerifiedAt = args["verified_at"]
+		dto.VerifiedBy = args["verified_by"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

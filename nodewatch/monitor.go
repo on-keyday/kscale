@@ -80,7 +80,8 @@ memory shown below, so later runs start from notes that are few, current and rig
 - Merge agent notes that say the same thing: remember one, forget the others.
 - Check agent notes against the current state with the read-only tools; rewrite
   (remember under the same name) or forget the ones it contradicts, and call verify
-  on the ones you confirmed (that leaves the text as it is).
+  on the ones you confirmed — with the evidence, the tool you called and what it
+  showed (that leaves the text as it is). A note you could not check, leave alone.
 - Strip dates and "still true as of ..." phrasing from notes: when a note was last
   checked is tracked separately.
 - Operator notes (op/) are not yours to change. If one looks outdated, remember a

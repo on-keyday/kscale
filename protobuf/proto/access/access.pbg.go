@@ -937,6 +937,7 @@ type ResourceAgentMemoryActionApplyArgsDTO struct {
 	Text       string `json:"text,omitempty"`
 	Writer     string `json:"writer,omitempty"`
 	VerifiedAt string `json:"verified_at,omitempty"`
+	VerifiedBy string `json:"verified_by,omitempty"`
 }
 
 func (p *ResourceAgentMemoryActionApplyArgsDTO) Read(data io.Reader) error {
@@ -974,6 +975,12 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1015,6 +1022,12 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1053,6 +1066,12 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1099,6 +1118,15 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -1135,6 +1163,15 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedAt))})
 		field.SetValueData([]byte(p.VerifiedAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1181,6 +1218,17 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedAt))})
 		field.SetValueData([]byte(p.VerifiedAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -18160,6 +18208,7 @@ type ResourceAgentMemoryActionApplyResponseDTO struct {
 	Text       string `json:"text,omitempty"`
 	Writer     string `json:"writer,omitempty"`
 	VerifiedAt string `json:"verified_at,omitempty"`
+	VerifiedBy string `json:"verified_by,omitempty"`
 }
 
 func (p *ResourceAgentMemoryActionApplyResponseDTO) Read(data io.Reader) error {
@@ -18197,6 +18246,12 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -18238,6 +18293,12 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) ReadBuffer(data *bytes.Reade
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -18276,6 +18337,12 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -18322,6 +18389,15 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -18358,6 +18434,15 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedAt))})
 		field.SetValueData([]byte(p.VerifiedAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -18404,6 +18489,17 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Append(w []byte) ([]byte, er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedAt))})
 		field.SetValueData([]byte(p.VerifiedAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -18532,6 +18628,7 @@ type ResourceAgentMemoryActionGetResponseDTO struct {
 	Text       string `json:"text,omitempty"`
 	Writer     string `json:"writer,omitempty"`
 	VerifiedAt string `json:"verified_at,omitempty"`
+	VerifiedBy string `json:"verified_by,omitempty"`
 }
 
 func (p *ResourceAgentMemoryActionGetResponseDTO) Read(data io.Reader) error {
@@ -18569,6 +18666,12 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -18610,6 +18713,12 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -18648,6 +18757,12 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field VerifiedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -18694,6 +18809,15 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -18730,6 +18854,15 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedAt))})
 		field.SetValueData([]byte(p.VerifiedAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -18776,6 +18909,17 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedAt))})
 		field.SetValueData([]byte(p.VerifiedAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.VerifiedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
+		field.SetValueData([]byte(p.VerifiedBy))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

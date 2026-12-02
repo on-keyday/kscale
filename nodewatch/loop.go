@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"sync"
 	"time"
 )
 
@@ -131,6 +133,7 @@ func (a *Agent) Run(ctx context.Context) error {
 // RunWith is Run with another system and user prompt (the memory consolidation
 // run). The Preamble, if any, follows the system prompt.
 func (a *Agent) RunWith(ctx context.Context, system, user string) error {
+	ctx = withCallLog(ctx)
 	content := a.systemContent(system)
 	if a.Preamble != nil {
 		content += "\n" + a.Preamble(ctx)
@@ -269,6 +272,7 @@ func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []tool
 		if err := emit("tool_call", "", tc.Function.Name, string(tc.Function.Arguments)); err != nil {
 			return msgs, nil, retries, err
 		}
+		recordCall(ctx, tc.Function.Name)
 		raw, retryable := a.registry.exec(ctx, tc)
 		if retryable {
 			retries++
@@ -282,4 +286,41 @@ func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []tool
 		msgs = append(msgs, chatMessage{Role: "tool", ToolName: tc.Function.Name, Content: stampToolResult(result)})
 	}
 	return msgs, nil, retries, nil
+}
+
+// callLog records which tools a run has called, so a tool can check a claim
+// against them (verify's evidence must name one).
+type callLog struct {
+	mu    sync.Mutex
+	names map[string]bool
+}
+
+type callLogKey struct{}
+
+func withCallLog(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callLogKey{}, &callLog{names: map[string]bool{}})
+}
+
+func recordCall(ctx context.Context, name string) {
+	if l, ok := ctx.Value(callLogKey{}).(*callLog); ok {
+		l.mu.Lock()
+		l.names[name] = true
+		l.mu.Unlock()
+	}
+}
+
+// calledTools returns the tools this run called so far, sorted; nil outside a run.
+func calledTools(ctx context.Context) []string {
+	l, ok := ctx.Value(callLogKey{}).(*callLog)
+	if !ok {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]string, 0, len(l.names))
+	for n := range l.names {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }

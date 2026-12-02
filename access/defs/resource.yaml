@@ -860,6 +860,11 @@ resources:
               # live state (set by the writer or by the memory consolidation run).
               - name: verified_at
                 type: string
+              # verified_by: what the last check rested on — "written" when the
+              # writer put it down, else the evidence a verify cited ("<tool>: <what
+              # it showed>"), so a check can be audited against the tool calls.
+              - name: verified_by
+                type: string
     # bootstrap_token: carved from the ca_management facade. An operation-only
     # resource (no schema/CRUD): issue mints a token (returns the secret) and
     # revoke presents a token to revoke it — the CA has no token list/get, so this

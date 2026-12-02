@@ -559,12 +559,13 @@ const ResourceDpObjectActionDeleteArgName = "name"
 
 const ResourceAgentMemory = "agent_memory"
 
-var ResourceAgentMemoryActionApply = access.NewAction("apply", []string{"name", "text", "writer", "verified_at"})
+var ResourceAgentMemoryActionApply = access.NewAction("apply", []string{"name", "text", "writer", "verified_at", "verified_by"})
 
 const ResourceAgentMemoryActionApplyArgName = "name"
 const ResourceAgentMemoryActionApplyArgText = "text"
 const ResourceAgentMemoryActionApplyArgWriter = "writer"
 const ResourceAgentMemoryActionApplyArgVerifiedAt = "verified_at"
+const ResourceAgentMemoryActionApplyArgVerifiedBy = "verified_by"
 
 var ResourceAgentMemoryActionGet = access.NewAction("get", []string{"name"})
 

@@ -48,6 +48,7 @@ message ResourceAgentMemoryActionApplyArgsDTO {
     string text = 2;
     string writer = 3;
     string verified_at = 4;
+    string verified_by = 5;
 }
 
 message ResourceAgentMemoryActionDeleteArgsDTO {
@@ -601,6 +602,7 @@ message ResourceAgentMemoryActionApplyResponseDTO {
     string text = 2;
     string writer = 3;
     string verified_at = 4;
+    string verified_by = 5;
 }
 
 message ResourceAgentMemoryActionDeleteResponseDTO {
@@ -612,6 +614,7 @@ message ResourceAgentMemoryActionGetResponseDTO {
     string text = 2;
     string writer = 3;
     string verified_at = 4;
+    string verified_by = 5;
 }
 
 message ResourceAgentMemoryActionListResponseDTO {

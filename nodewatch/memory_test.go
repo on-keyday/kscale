@@ -79,10 +79,15 @@ func newTestMemory(store MemoryStore) *Memory {
 
 func execTool(t *testing.T, tools []Tool, name string, args map[string]string) (string, error) {
 	t.Helper()
+	return execToolCtx(t, context.Background(), tools, name, args)
+}
+
+func execToolCtx(t *testing.T, ctx context.Context, tools []Tool, name string, args map[string]string) (string, error) {
+	t.Helper()
 	raw, _ := json.Marshal(args)
 	for _, tl := range tools {
 		if tl.Name() == name {
-			return tl.Exec(context.Background(), raw)
+			return tl.Exec(ctx, raw)
 		}
 	}
 	t.Fatalf("no tool %q", name)
@@ -297,7 +302,8 @@ func TestRememberShowsWholePreviousText(t *testing.T) {
 }
 
 // verify marks a note checked now without touching its text and without a notice
-// line: confirming a note is not news. It refuses op/ and unknown notes.
+// line, and keeps what the check rested on. The evidence must name a tool this
+// run actually called; op/ and unknown notes are refused.
 func TestVerifyRefreshesWithoutNotice(t *testing.T) {
 	store := newFakeMemory(
 		MemoryEntry{Name: "agent/base", Text: "baseline", Writer: "edge", VerifiedAt: "2026-11-01T00:00:00Z"},
@@ -305,20 +311,91 @@ func TestVerifyRefreshesWithoutNotice(t *testing.T) {
 	)
 	m := newTestMemory(store)
 	tools := m.Tools()
-	if _, err := execTool(t, tools, "verify", map[string]string{"name": "base"}); err != nil {
+	ctx := withCallLog(context.Background())
+	recordCall(ctx, "node_list")
+
+	ev := "node_list: all 11 nodes Running"
+	if _, err := execToolCtx(t, ctx, tools, "verify", map[string]string{"name": "base", "evidence": ev}); err != nil {
 		t.Fatal(err)
 	}
 	e, _ := store.get("agent/base")
-	if e.Text != "baseline" || e.Writer != "edge" || e.VerifiedAt != memNow.Format(time.RFC3339) {
+	if e.Text != "baseline" || e.Writer != "edge" || e.VerifiedAt != memNow.Format(time.RFC3339) || e.VerifiedBy != ev {
 		t.Fatalf("after verify: %+v", e)
 	}
 	if c := m.TakeChanges(); len(c) != 0 {
 		t.Fatalf("verify produced notice lines %q", c)
 	}
-	if _, err := execTool(t, tools, "verify", map[string]string{"name": "op/keep"}); err == nil {
+	if _, err := execToolCtx(t, ctx, tools, "verify", map[string]string{"name": "op/keep", "evidence": ev}); err == nil {
 		t.Error("verify touched an op/ note")
 	}
-	if _, err := execTool(t, tools, "verify", map[string]string{"name": "nope"}); err == nil {
+	if _, err := execToolCtx(t, ctx, tools, "verify", map[string]string{"name": "nope", "evidence": ev}); err == nil {
 		t.Error("verify of an unknown note succeeded")
+	}
+}
+
+// A check that rests on nothing is refused: no evidence, evidence that names no
+// tool, or a tool this run never called (a claim read off the note itself).
+func TestVerifyNeedsEvidenceFromThisRun(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: "baseline", VerifiedAt: "2026-11-01T00:00:00Z"})
+	m := newTestMemory(store)
+	tools := m.Tools()
+	ctx := withCallLog(context.Background())
+	recordCall(ctx, "node_list")
+
+	for _, ev := range []string{"", "looks right", "vip_list: VIP on 3 nodes", "verify: fine", "remember: x"} {
+		_, err := execToolCtx(t, ctx, tools, "verify", map[string]string{"name": "base", "evidence": ev})
+		var re *RetryableError
+		if !errors.As(err, &re) {
+			t.Errorf("evidence %q: %v, want a RetryableError", ev, err)
+		}
+	}
+	if e, _ := store.get("agent/base"); e.VerifiedAt != "2026-11-01T00:00:00Z" {
+		t.Fatalf("a refused verify moved verified_at: %+v", e)
+	}
+}
+
+// remember marks what it writes as "written" (the writer's own observation).
+func TestRememberMarksWritten(t *testing.T) {
+	store := newFakeMemory()
+	m := newTestMemory(store)
+	if _, err := execTool(t, m.Tools(), "remember", map[string]string{"name": "x", "text": "y"}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := store.get("agent/x"); e.VerifiedBy != "written" {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// The prompt shows what a note's last check rested on.
+func TestPromptShowsEvidence(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: "baseline", Writer: "nodewatch",
+		VerifiedAt: "2026-12-03T00:00:00Z", VerifiedBy: "node_list: 11 Running"})
+	if b := newTestMemory(store).PromptBlock(context.Background()); !strings.Contains(b, "node_list: 11 Running") {
+		t.Fatalf("evidence missing:\n%s", b)
+	}
+}
+
+// Through a real run: a verify before any read tool is refused, the same verify
+// after the model called node_list goes through with its evidence.
+func TestVerifyThroughAgentRun(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: "baseline", VerifiedAt: "2026-11-01T00:00:00Z"})
+	mem := newTestMemory(store)
+	reg := NewRegistry()
+	reg.AddAll(mem.Tools())
+	reg.Add(&recordTool{name: "node_list"})
+	ev := map[string]string{"name": "base", "evidence": "node_list: 11 Running"}
+	model := &capModel{mockModel: mockModel{turns: []chatMessage{
+		toolTurn("verify", ev),
+		toolTurn("node_list", map[string]string{}),
+		toolTurn("verify", ev),
+		{Role: "assistant", Content: "done"},
+	}}}
+	agent := NewAgent(model, reg, 8, testLogger())
+	if err := agent.RunWith(context.Background(), "sys", "user"); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := store.get("agent/base")
+	if e.VerifiedBy != "node_list: 11 Running" || e.VerifiedAt != memNow.Format(time.RFC3339) {
+		t.Fatalf("after the run: %+v", e)
 	}
 }
