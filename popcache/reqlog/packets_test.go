@@ -41,7 +41,7 @@ func TestPacketSamplerRecordsDeltas(t *testing.T) {
 	ps := NewPacketSampler("s3")
 	t0 := time.Date(2026, 12, 3, 4, 0, 0, 0, time.UTC)
 
-	recs, commit := ps.Deltas(t0, counts("203.0.113.9", "Tcp", 8890, 500, "10.0.0.5", "Tcp", 22, 9000))
+	recs, commit := ps.Deltas(t0, counts("203.0.113.9", "Tcp", 8890, 500, "10.0.0.5", "Tcp", 22, 9000), nil)
 	if len(recs) != 0 {
 		t.Fatalf("baseline sample returned %d records", len(recs))
 	}
@@ -51,7 +51,7 @@ func TestPacketSamplerRecordsDeltas(t *testing.T) {
 		"198.51.100.4", "Udp", 8890, 7, // new source: +7
 		"10.0.0.5", "Tcp", 22, 9500, // private: never recorded
 		"100.64.0.1", "Tcp", 8890, 40, // CGNAT: private too
-	))
+	), nil)
 	got := packetRecs(recs)
 	want := map[string]uint64{"203.0.113.9/Tcp/8890": 30, "198.51.100.4/Udp/8890": 7}
 	if len(got) != len(want) || got["203.0.113.9/Tcp/8890"] != 30 || got["198.51.100.4/Udp/8890"] != 7 {
@@ -60,7 +60,7 @@ func TestPacketSamplerRecordsDeltas(t *testing.T) {
 	commit()
 	// Unchanged counters give nothing; a counter that went down (LRU evicted and
 	// recreated) counts from zero again.
-	recs, commit = ps.Deltas(t0.Add(2*time.Minute), counts("203.0.113.9", "Tcp", 8890, 530, "198.51.100.4", "Udp", 8890, 3))
+	recs, commit = ps.Deltas(t0.Add(2*time.Minute), counts("203.0.113.9", "Tcp", 8890, 530, "198.51.100.4", "Udp", 8890, 3), nil)
 	if len(recs) != 1 || recs[0].SrcIP != "198.51.100.4" || recs[0].Packets.Packets != 3 || recs[0].TS != t0.Add(2*time.Minute) ||
 		recs[0].ID == "" || recs[0].Node != "s3" || recs[0].Kind != KindPackets {
 		t.Fatalf("third sample: %+v", recs)
@@ -73,14 +73,44 @@ func TestPacketSamplerRecordsDeltas(t *testing.T) {
 func TestPacketSamplerUncommittedIsCountedAgain(t *testing.T) {
 	ps := NewPacketSampler("s3")
 	t0 := time.Date(2026, 12, 3, 4, 0, 0, 0, time.UTC)
-	_, commit := ps.Deltas(t0, counts("203.0.113.9", "Tcp", 8890, 100))
+	_, commit := ps.Deltas(t0, counts("203.0.113.9", "Tcp", 8890, 100), nil)
 	commit()
-	recs, _ := ps.Deltas(t0.Add(time.Minute), counts("203.0.113.9", "Tcp", 8890, 110)) // DB down: not committed
+	recs, _ := ps.Deltas(t0.Add(time.Minute), counts("203.0.113.9", "Tcp", 8890, 110), nil) // DB down: not committed
 	if packetRecs(recs)["203.0.113.9/Tcp/8890"] != 10 {
 		t.Fatalf("%v", packetRecs(recs))
 	}
-	recs, _ = ps.Deltas(t0.Add(2*time.Minute), counts("203.0.113.9", "Tcp", 8890, 125))
+	recs, _ = ps.Deltas(t0.Add(2*time.Minute), counts("203.0.113.9", "Tcp", 8890, 125), nil)
 	if got := packetRecs(recs)["203.0.113.9/Tcp/8890"]; got != 25 {
 		t.Fatalf("after a lost interval: %d, want 25 (110-100 not stored + 15)", got)
+	}
+}
+
+// Pure SYN counts (SYN set, ACK clear: a connection being opened, or a scan)
+// ride on the packets record of the same source/protocol/port as a delta of
+// their own. A node whose XDP object has no SYN counter gives nil (unknown),
+// which is not the same as 0 (counted, none seen).
+func TestPacketSamplerSynDeltas(t *testing.T) {
+	ps := NewPacketSampler("s3")
+	t0 := time.Date(2026, 12, 3, 4, 0, 0, 0, time.UTC)
+	_, commit := ps.Deltas(t0, counts("203.0.113.9", "Tcp", 22, 100), counts("203.0.113.9", "Tcp", 22, 40))
+	commit()
+	recs, commit := ps.Deltas(t0.Add(time.Minute),
+		counts("203.0.113.9", "Tcp", 22, 130, "198.51.100.4", "Tcp", 443, 12),
+		counts("203.0.113.9", "Tcp", 22, 65))
+	syn := map[string]*uint64{}
+	for _, r := range recs {
+		syn[r.SrcIP] = r.Packets.Syn
+	}
+	if len(recs) != 2 || syn["203.0.113.9"] == nil || *syn["203.0.113.9"] != 25 {
+		t.Fatalf("SYN delta for a scanning source: %+v", recs)
+	}
+	if syn["198.51.100.4"] == nil || *syn["198.51.100.4"] != 0 {
+		t.Fatalf("source with packets but no SYN counter entry must read 0 SYNs: %+v", syn["198.51.100.4"])
+	}
+	commit()
+
+	recs, _ = ps.Deltas(t0.Add(2*time.Minute), counts("203.0.113.9", "Tcp", 22, 140), nil)
+	if len(recs) != 1 || recs[0].Packets.Syn != nil {
+		t.Fatalf("without SYN counters the count must be unknown (nil): %+v", recs)
 	}
 }

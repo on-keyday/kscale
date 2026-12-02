@@ -37,7 +37,27 @@ func XdpRetValToString(retval uint32) string {
 	}
 }
 
+// Bindings holds the loaded XDP program and its maps. coreBindings are the
+// objects every lb.o has; SrcIPSynCounters exists only in objects built with
+// per-source SYN counting and is nil when an older object is loaded.
 type Bindings struct {
+	coreBindings
+	SrcIPSynCounters *ebpf.Map `ebpf:"src_ip_syn_counters_map"`
+}
+
+const srcIPSynCountersMapName = "src_ip_syn_counters_map"
+
+// assignTarget returns what LoadAndAssign should fill: all of b when the
+// object has the SYN counter map, otherwise only the core objects (asking
+// for a map the object lacks fails the whole load).
+func (b *Bindings) assignTarget(spec *ebpf.CollectionSpec) any {
+	if _, ok := spec.Maps[srcIPSynCountersMapName]; ok {
+		return b
+	}
+	return &b.coreBindings
+}
+
+type coreBindings struct {
 	LBMain                *ebpf.Program `ebpf:"lb_main"`
 	TestDecrypt           *ebpf.Program `ebpf:"test_decrypt"`
 	StatCountersMap       *ebpf.Map     `ebpf:"stat_counters_map"`
@@ -62,6 +82,7 @@ func (b *Bindings) Close() error {
 		b.PacketSizeMap.Close(),
 		b.ISNLsbDistributionMap.Close(),
 		b.PortRouteMap.Close(),
+		b.SrcIPSynCounters.Close(),
 	)
 }
 
@@ -89,7 +110,12 @@ func BindBalancer(logger *slog.Logger, binPath, xdpcapHookPath, cryptoPinDirPath
 	spec.Maps["__crypto_ctx_map"].Pinning = ebpf.PinByName
 
 	var bindings Bindings
-	if err := spec.LoadAndAssign(&bindings, &ebpf.CollectionOptions{
+	assignTo := bindings.assignTarget(spec)
+	if assignTo != any(&bindings) {
+		logger.Warn("balancer object has no per-source SYN counter map; SYN counts are unavailable",
+			slog.String("map", srcIPSynCountersMapName))
+	}
+	if err := spec.LoadAndAssign(assignTo, &ebpf.CollectionOptions{
 		Programs: ebpf.ProgramOptions{
 			LogLevel:     0,
 			LogSizeStart: 1 * 1024 * 1024,
@@ -165,67 +191,74 @@ func init() {
 }
 
 func (b *Bindings) ReadSrcIPCounters() (map[netip.Addr]map[ProtocolNumber]map[uint16]uint64, uint64, error) {
-	result := make(map[netip.Addr]map[ProtocolNumber]map[uint16]uint64)
-	ntoh16 := func(n uint16) uint16 { // assume platform is little-endian
-		if isBigEndianHost {
-			return n
-		}
-		return (n<<8)&0xff00 | (n>>8)&0x00ff
+	return readSrcIPCountMap(b.SrcIPCounters)
+}
+
+// ReadSrcIPSynCounters reads the per-source count of pure SYN packets (SYN set,
+// ACK clear). It returns ErrNoSynCounters when the loaded object predates it.
+func (b *Bindings) ReadSrcIPSynCounters() (map[netip.Addr]map[ProtocolNumber]map[uint16]uint64, uint64, error) {
+	if b.SrcIPSynCounters == nil {
+		return nil, 0, ErrNoSynCounters
 	}
+	return readSrcIPCountMap(b.SrcIPSynCounters)
+}
+
+var ErrNoSynCounters = errors.New("balancer object has no per-source SYN counter map")
+
+func ntoh16(n uint16) uint16 {
+	if isBigEndianHost {
+		return n
+	}
+	return (n<<8)&0xff00 | (n>>8)&0x00ff
+}
+
+// ipKeyAddr converts the address part of an ip_key_t. IPv6 keys carry only
+// the /64 prefix.
+func ipKeyAddr(key *IpKeyT) (netip.Addr, error) {
+	switch key.Family {
+	case IP_KEY_FAMILY_IPV4:
+		var a [4]byte
+		for i := range a {
+			a[i] = byte(key.AddrPrefix[i])
+		}
+		return netip.AddrFrom4(a), nil
+	case IP_KEY_FAMILY_IPV6:
+		var a [16]byte
+		for i := 0; i < 8; i++ {
+			a[i] = byte(key.AddrPrefix[i])
+		}
+		return netip.AddrFrom16(a), nil
+	default:
+		return netip.Addr{}, fmt.Errorf("unknown IP family in source IP counter key: %d", key.Family)
+	}
+}
+
+func readSrcIPCountMap(m *ebpf.Map) (map[netip.Addr]map[ProtocolNumber]map[uint16]uint64, uint64, error) {
+	result := make(map[netip.Addr]map[ProtocolNumber]map[uint16]uint64)
 	var (
 		key   IpKeyT
 		value []uint64
 	)
-	iterator := b.SrcIPCounters.Iterate()
+	iterator := m.Iterate()
 	totalSize := uint64(0)
 	for iterator.Next(&key, &value) {
-		switch key.Family {
-		case IP_KEY_FAMILY_IPV4:
-			ip := netip.AddrFrom4([4]byte{
-				byte(key.AddrPrefix[0]),
-				byte(key.AddrPrefix[1]),
-				byte(key.AddrPrefix[2]),
-				byte(key.AddrPrefix[3]),
-			})
-			sum := uint64(0)
-			for _, v := range value {
-				sum += v
-			}
-			if _, ok := result[ip]; !ok {
-				result[ip] = make(map[ProtocolNumber]map[uint16]uint64)
-			}
-			if _, ok := result[ip][ProtocolNumber(key.Protocol)]; !ok {
-				result[ip][ProtocolNumber(key.Protocol)] = make(map[uint16]uint64)
-			}
-			result[ip][ProtocolNumber(key.Protocol)][ntoh16(key.DestPort)] = sum
-			totalSize += sum
-		case IP_KEY_FAMILY_IPV6:
-			ip := netip.AddrFrom16([16]byte{
-				byte(key.AddrPrefix[0]),
-				byte(key.AddrPrefix[1]),
-				byte(key.AddrPrefix[2]),
-				byte(key.AddrPrefix[3]),
-				byte(key.AddrPrefix[4]),
-				byte(key.AddrPrefix[5]),
-				byte(key.AddrPrefix[6]),
-				byte(key.AddrPrefix[7]),
-				0, 0, 0, 0, 0, 0, 0, 0,
-			})
-			sum := uint64(0)
-			for _, v := range value {
-				sum += v
-			}
-			if _, ok := result[ip]; !ok {
-				result[ip] = make(map[ProtocolNumber]map[uint16]uint64)
-			}
-			if _, ok := result[ip][ProtocolNumber(key.Protocol)]; !ok {
-				result[ip][ProtocolNumber(key.Protocol)] = make(map[uint16]uint64)
-			}
-			result[ip][ProtocolNumber(key.Protocol)][ntoh16(key.DestPort)] = sum
-			totalSize += sum
-		default:
-			return nil, 0, fmt.Errorf("unknown IP family in SrcIPCounters: %d", key.Family)
+		ip, err := ipKeyAddr(&key)
+		if err != nil {
+			return nil, 0, err
 		}
+		sum := uint64(0)
+		for _, v := range value {
+			sum += v
+		}
+		proto := ProtocolNumber(key.Protocol)
+		if _, ok := result[ip]; !ok {
+			result[ip] = make(map[ProtocolNumber]map[uint16]uint64)
+		}
+		if _, ok := result[ip][proto]; !ok {
+			result[ip][proto] = make(map[uint16]uint64)
+		}
+		result[ip][proto][ntoh16(key.DestPort)] = sum
+		totalSize += sum
 	}
 	return result, totalSize, nil
 }

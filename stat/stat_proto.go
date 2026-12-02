@@ -40,6 +40,7 @@ func (s *L4lbStat) ToProto() *pbstat.L4LbStat {
 		binary.Encode(w[:], binary.LittleEndian, s.EbpfStats)
 		out.EbpfStats = w[:]
 	}
+	out.SrcSynIps = l4lbdrv.SrcIPCountToBytes(s.SourceIPSynCount.Map)
 	return out
 }
 
@@ -60,6 +61,9 @@ func (s *L4lbStat) FromProto(in *pbstat.L4LbStat) {
 		var res l4lbdrv.StatCounters
 		binary.Read(bytes.NewReader(in.EbpfStats), binary.LittleEndian, &res)
 		s.EbpfStats = res
+	}
+	if v, err := l4lbdrv.SrcIPCountFromBytes(in.SrcSynIps); err == nil && v != nil {
+		s.SourceIPSynCount = *v
 	}
 }
 

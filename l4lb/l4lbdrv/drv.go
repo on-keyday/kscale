@@ -239,6 +239,16 @@ func (lb *L4LB) GetSrcIPCounters() (*SrcIPCounts, error) {
 	}, nil
 }
 
+// GetSrcIPSynCounters returns the per-source count of pure SYN packets. It
+// returns ErrNoSynCounters when the loaded object predates the SYN map.
+func (lb *L4LB) GetSrcIPSynCounters() (*SrcIPCounts, error) {
+	m, total, err := lb.bindings.ReadSrcIPSynCounters()
+	if err != nil {
+		return nil, err
+	}
+	return &SrcIPCounts{Map: m, Sum: total}, nil
+}
+
 func (lb *L4LB) GetPacketSizeCounters(thresholds []uint32) (*PacketSizeDist, error) {
 	histogram := make(map[float64]uint64)
 	for _, t := range thresholds {

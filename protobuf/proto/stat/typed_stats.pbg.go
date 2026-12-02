@@ -141,6 +141,7 @@ type L4LbStat struct {
 	PacketSizes              []byte `json:"packet_sizes,omitempty"`
 	IsnLeastSignificantBytes []byte `json:"isn_least_significant_bytes,omitempty"`
 	EbpfStats                []byte `json:"ebpf_stats,omitempty"`
+	SrcSynIps                []byte `json:"src_syn_ips,omitempty"`
 }
 
 func (p *L4LbStat) Read(data io.Reader) error {
@@ -178,6 +179,12 @@ func (p *L4LbStat) Read(data io.Reader) error {
 				return fmt.Errorf("field EbpfStats unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.EbpfStats = (*val)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SrcSynIps unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SrcSynIps = (*val)
 		default:
 			// skip unknown
 		}
@@ -219,6 +226,12 @@ func (p *L4LbStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field EbpfStats unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.EbpfStats = (*val)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SrcSynIps unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SrcSynIps = (*val)
 		default:
 			// skip unknown
 		}
@@ -257,6 +270,12 @@ func (p *L4LbStat) Decode(data []byte) error {
 				return fmt.Errorf("field EbpfStats unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.EbpfStats = (*val)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SrcSynIps unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SrcSynIps = (*val)
 		default:
 			// skip unknown
 		}
@@ -303,6 +322,15 @@ func (p *L4LbStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if len(p.SrcSynIps) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SrcSynIps))})
+		field.SetValueData(p.SrcSynIps)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -339,6 +367,15 @@ func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.EbpfStats))})
 		field.SetValueData(p.EbpfStats)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.SrcSynIps) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SrcSynIps))})
+		field.SetValueData(p.SrcSynIps)
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -385,6 +422,17 @@ func (p *L4LbStat) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.EbpfStats))})
 		field.SetValueData(p.EbpfStats)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.SrcSynIps) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SrcSynIps))})
+		field.SetValueData(p.SrcSynIps)
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

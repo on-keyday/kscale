@@ -119,11 +119,14 @@ const StatNetdpStats = "netdp_stats"
 
 const StatLoadedObjects = "loaded_objects"
 
+const StatSourceIPSynCount = "src_syn_ips"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
 	StatISNLeastSignificantByteDistribution,
 	StatEbpfStats,
+	StatSourceIPSynCount,
 }
 
 var StatMetricsConnection = []string{
@@ -576,11 +579,19 @@ func AppendLoadedObjectsString(buf *strings.Builder, indent string, value []stri
 	buf.WriteString("\n")
 }
 
+func AppendSourceIPSynCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
+	buf.WriteString(indent)
+	buf.WriteString("Src IP Pure SYN Count: ")
+	buf.WriteString(value.String())
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
 	ISNLeastSignificantByteDistribution l4lbdrv.ISNLeastSignificantByteMap `json:"isn_least_significant_bytes"`
 	EbpfStats                           l4lbdrv.StatCounters               `json:"ebpf_stats"`
+	SourceIPSynCount                    l4lbdrv.SrcIPCounts                `json:"src_syn_ips"`
 }
 
 type ConnectionStat struct {
@@ -725,6 +736,29 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if s.EbpfStats != other.EbpfStats {
 		return false
 	}
+	if !(func() bool {
+		for k, v := range s.SourceIPSynCount.Map {
+			v2, ok := other.SourceIPSynCount.Map[k]
+			if !ok {
+				return false
+			}
+			for k, v1elm := range v {
+				v2elm, ok := v2[k]
+				if !ok {
+					return false
+				}
+				for k, v1elm2 := range v1elm {
+					v2elm2, ok := v2elm[k]
+					if !ok || v1elm2 != v2elm2 {
+						return false
+					}
+				}
+			}
+		}
+		return true
+	}()) {
+		return false
+	}
 	return true
 }
 
@@ -733,6 +767,7 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendPacketSizeDistributionString(buf, indent, s.PacketSizeDistribution)
 	AppendISNLeastSignificantByteDistributionString(buf, indent, s.ISNLeastSignificantByteDistribution)
 	AppendEbpfStatsString(buf, indent, s.EbpfStats)
+	AppendSourceIPSynCountString(buf, indent, s.SourceIPSynCount)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {

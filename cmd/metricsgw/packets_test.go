@@ -15,7 +15,7 @@ ksdk_l4lb_ebpf_src_ip_map{instance="s3.l4lb.dp.system.kscale.local",port="0",pro
 # TYPE other_metric gauge
 other_metric{instance="s3"} 1
 `
-	c, err := parsePacketCounts(text)
+	c, _, err := parsePacketCounts(text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,5 +43,28 @@ func TestOpenPortSet(t *testing.T) {
 		if got := set.has(c.proto, c.port); got != c.want {
 			t.Errorf("%s/%d: %v, want %v", c.proto, c.port, got, c.want)
 		}
+	}
+}
+
+// The per-source pure SYN counters come from their own series; a node whose
+// XDP object predates them has no such series, which reads as nil (unknown).
+func TestParsePacketCountsSyn(t *testing.T) {
+	text := `# TYPE ksdk_l4lb_ebpf_src_ip_map counter
+ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 581
+# TYPE ksdk_l4lb_ebpf_src_ip_syn_map counter
+ksdk_l4lb_ebpf_src_ip_syn_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 570
+`
+	_, syn, err := parsePacketCounts(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if syn == nil || syn[netip.MustParseAddr("203.0.113.9")]["Tcp"][22] != 570 {
+		t.Fatalf("syn = %v", syn)
+	}
+	_, syn, err = parsePacketCounts(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
+ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 581
+`)
+	if err != nil || syn != nil {
+		t.Fatalf("no SYN series: syn = %v, err = %v", syn, err)
 	}
 }

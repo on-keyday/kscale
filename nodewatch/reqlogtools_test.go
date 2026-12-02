@@ -41,14 +41,15 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	src := "198.51.100.77"
 	now := time.Now().UTC()
 	yes, no := true, false
+	syn3, syn5 := uint64(3), uint64(5)
 	if err := ins.Insert(ctx, []reqlog.Record{
 		{Kind: reqlog.KindConn, ID: tag + "-c1", TS: now, Node: "s1", SrcIP: src,
 			Conn: &reqlog.ConnInfo{Transport: "tcp", TLS: true, HandshakeErr: "tls: no cipher suite supported by both client and server",
 				Hello: &reqlog.ClientHello{SNI: "x", Fingerprint: "fp-" + tag}}},
 		{Kind: reqlog.KindPackets, ID: tag + "-p1", TS: now, Node: "s3", SrcIP: src,
-			Packets: &reqlog.PacketCount{Protocol: "Tcp", Port: 8890, Packets: 77, OpenPort: &yes}},
+			Packets: &reqlog.PacketCount{Protocol: "Tcp", Port: 8890, Packets: 77, OpenPort: &yes, Syn: &syn3}},
 		{Kind: reqlog.KindPackets, ID: tag + "-p2", TS: now, Node: "s3", SrcIP: "203.0.113.201",
-			Packets: &reqlog.PacketCount{Protocol: "Tcp", Port: 8889, Packets: 5, OpenPort: &yes}},
+			Packets: &reqlog.PacketCount{Protocol: "Tcp", Port: 8889, Packets: 5, OpenPort: &yes, Syn: &syn5}},
 		{Kind: reqlog.KindPackets, ID: tag + "-p3", TS: now, Node: "s3", SrcIP: "198.51.100.53",
 			Packets: &reqlog.PacketCount{Protocol: "Udp", Port: 49035, Packets: 2, OpenPort: &no}},
 		{ID: tag + "-r1", TS: now, Node: "s1", SrcIP: src, Method: "GET", Path: "/" + tag + "/.env",
@@ -108,8 +109,8 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	if !strings.Contains(mustJSON(sum), "EXAMPLE-SCANNER-NET") {
 		t.Errorf("summary top_sources lack the AS: %s", mustJSON(sum))
 	}
-	if !strings.Contains(js, "77 packets") {
-		t.Errorf("timeline lacks the packets: %s", js)
+	if !strings.Contains(js, "77 packets (3 SYN)") {
+		t.Errorf("timeline lacks the packets and their SYN count: %s", js)
 	}
 	pm := run("edge_packet_sources", map[string]any{"hours": 1})
 	open, other := mustJSON(pm["to_open_ports"]), mustJSON(pm["other"])
@@ -123,6 +124,21 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	}
 	if !strings.Contains(other, "198.51.100.53") || strings.Contains(other, "203.0.113.201") {
 		t.Errorf("other: %s", other)
+	}
+	// Every packet 203.0.113.201 sent was a bare SYN: the scanner shape in one
+	// number (compared with packets, not a constant: the test database keeps
+	// earlier runs' rows). 198.51.100.53 was not SYN-counted: unknown, not zero.
+	for _, row := range pm["to_open_ports"].([]any) {
+		r := row.(map[string]any)
+		if r["source"] == "203.0.113.201" && (r["syn"] == nil || mustJSON(r["syn"]) != mustJSON(r["packets"])) {
+			t.Errorf("203.0.113.201 syn = %s, want = packets (%s)", mustJSON(r["syn"]), mustJSON(r["packets"]))
+		}
+	}
+	for _, row := range pm["other"].([]any) {
+		r := row.(map[string]any)
+		if r["source"] == "198.51.100.53" && r["syn"] != nil {
+			t.Errorf("198.51.100.53 syn = %s, want null (not counted)", mustJSON(r["syn"]))
+		}
 	}
 	cs := run("edge_connections_summary", map[string]any{"hours": 1})
 	if !strings.Contains(mustJSON(cs), "fp-"+tag) {

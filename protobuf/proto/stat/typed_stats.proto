@@ -17,6 +17,7 @@ message L4lbStat {
     bytes packet_sizes = 2;
     bytes isn_least_significant_bytes = 3;
     bytes ebpf_stats = 4;
+    bytes src_syn_ips = 5;
 }
 
 message ConnectionStat {

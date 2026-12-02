@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -51,6 +52,7 @@ var _ Driver = (*l4lbdrv.L4LB)(nil)
 type statSource interface {
 	GetCounters() (*l4lbdrv.StatCounters, error)
 	GetSrcIPCounters() (*l4lbdrv.SrcIPCounts, error)
+	GetSrcIPSynCounters() (*l4lbdrv.SrcIPCounts, error)
 	GetPacketSizeCounters(thresholds []uint32) (*l4lbdrv.PacketSizeDist, error)
 	GetISNLsbDistribution(thresholds []uint8) (*l4lbdrv.ISNLeastSignificantByteMap, error)
 }
@@ -304,6 +306,15 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		c.logf("get source IP counters", err)
 		return nil
 	}
+	// An lb.o built before per-source SYN counting has no SYN map: report
+	// no SYN counts rather than dropping the whole sample.
+	syns := &l4lbdrv.SrcIPCounts{}
+	if s, err := src.GetSrcIPSynCounters(); err == nil {
+		syns = s
+	} else if !errors.Is(err, l4lbdrv.ErrNoSynCounters) {
+		c.logf("get source IP SYN counters", err)
+		return nil
+	}
 	pkts, err := src.GetPacketSizeCounters(packetSizeBuckets)
 	if err != nil {
 		c.logf("get packet size counters", err)
@@ -317,6 +328,7 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 	newStat := stat.L4lbStat{
 		EbpfStats:                           *counters,
 		SourceIPPacketCount:                 *ips,
+		SourceIPSynCount:                    *syns,
 		PacketSizeDistribution:              *pkts,
 		ISNLeastSignificantByteDistribution: *dist,
 	}

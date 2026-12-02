@@ -53,6 +53,26 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 	}
 
 	s.EbpfStats = l4lbdrv.StatCounters{}
+	s.SourceIPSynCount = l4lbdrv.SrcIPCounts{
+		Map: map[netip.Addr]map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+			netip.AddrFrom4([4]byte{192, 168, 1, 0}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+				l4lbdrv.ProtocolNumber_Tcp: map[uint16]uint64{
+					80:  1500,
+					443: 500,
+				},
+				l4lbdrv.ProtocolNumber_Udp: map[uint16]uint64{
+					53: 200,
+				},
+			},
+			netip.AddrFrom4([4]byte{10, 0, 0, 0}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+				l4lbdrv.ProtocolNumber_Tcp: map[uint16]uint64{
+					22: 2800,
+				},
+			},
+		},
+		Sum: 5000,
+	}
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -358,6 +378,26 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 
 	s.EbpfStats = l4lbdrv.StatCounters{}
+	s.SourceIPSynCount = l4lbdrv.SrcIPCounts{
+		Map: map[netip.Addr]map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+			netip.AddrFrom4([4]byte{192, 168, 1, 0}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+				l4lbdrv.ProtocolNumber_Tcp: map[uint16]uint64{
+					80:  1500,
+					443: 500,
+				},
+				l4lbdrv.ProtocolNumber_Udp: map[uint16]uint64{
+					53: 200,
+				},
+			},
+			netip.AddrFrom4([4]byte{10, 0, 0, 0}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+				l4lbdrv.ProtocolNumber_Tcp: map[uint16]uint64{
+					22: 2800,
+				},
+			},
+		},
+		Sum: 5000,
+	}
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -372,6 +412,9 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "eBPF Stats: ") {
 		t.Errorf("AppendString output missing metric eBPF Stats")
+	}
+	if !strings.Contains(output, "Src IP Pure SYN Count: ") {
+		t.Errorf("AppendString output missing metric Src IP Pure SYN Count")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

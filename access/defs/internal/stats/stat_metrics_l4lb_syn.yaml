@@ -1,0 +1,103 @@
+# Per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map).
+#
+# Kept in its own file, sorted after stat_metrics.json, because L4lbStat proto
+# field numbers follow the order metrics are loaded (files in name order):
+# a field added to ip_metrics.yaml would renumber packet_sizes / ebpf_stats and
+# break nodes still running the old build. New L4lb fields go here, appended.
+metrics:
+    - 
+        name: src_syn_ips
+        display_name: Src IP Pure SYN Count
+        long_name: SourceIPSynCount
+        type: '[]byte'
+        hold_type: l4lbdrv.SrcIPCounts
+        category: l4lb
+        sample_value:
+            - |
+              l4lbdrv.SrcIPCounts{
+                Map: map[netip.Addr]map[l4lbdrv.ProtocolNumber]map[uint16]uint64{ 
+                    netip.AddrFrom4([4]byte{192, 168, 1, 0}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+                        l4lbdrv.ProtocolNumber_Tcp: map[uint16]uint64{
+                            80: 1500,
+                            443: 500,
+                        }, 
+                        l4lbdrv.ProtocolNumber_Udp: map[uint16]uint64{
+                            53: 200,
+                        },
+                    }, 
+                    netip.AddrFrom4([4]byte{10, 0, 0, 0}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+                        l4lbdrv.ProtocolNumber_Tcp: map[uint16]uint64{
+                            22: 2800,
+                        },
+                    },
+                }, 
+                Sum: 5000,
+              }
+            - |
+                l4lbdrv.SrcIPCounts{
+                    Map: map[netip.Addr]map[l4lbdrv.ProtocolNumber]map[uint16]uint64{ 
+                        netip.AddrFrom16([16]byte{0x20,0x01,0x0d,0xb8,0x85,0xa3,0x00,0x00,0x00,0x00,0x8a,0x2e,0x03,0x70,0x73,0x34}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+                            l4lbdrv.ProtocolNumber_Tcp: map[uint16]uint64{
+                                30: 2000,
+                            },
+                        }, 
+                        netip.AddrFrom16([16]byte{0x20,0x01,0x0d,0xb8,0x85,0xa3,0x00,0x00,0x00,0x00,0x8a,0x2e,0x03,0x70,0x73,0x35}): map[l4lbdrv.ProtocolNumber]map[uint16]uint64{
+                            l4lbdrv.ProtocolNumber_Udp: map[uint16]uint64{
+                                1000: 2000,
+                            },
+                        },
+                    }, 
+                    Sum: 3000,
+                }
+        to_objproto: $dst = l4lbdrv.SrcIPCountToBytes($src.Map)
+        from_objproto: |
+            tmpSrcSynIPs,err := l4lbdrv.SrcIPCountFromBytes($src)
+            if err !=nil { return $dst,false }
+            $dst = *tmpSrcSynIPs
+        to_proto: '$dst = l4lbdrv.SrcIPCountToBytes($src.Map)'
+        from_proto: 'if v, err := l4lbdrv.SrcIPCountFromBytes($src); err == nil && v != nil { $dst = *v }'
+        equal_check: | 
+            func() bool { 
+                for k, v := range $src1.Map { 
+                    v2, ok := $src2.Map[k] 
+                    if !ok { return false }
+                    for k, v1elm := range v { 
+                        v2elm, ok := v2[k] 
+                        if !ok { return false } 
+                        for k, v1elm2 := range v1elm {
+                            v2elm2, ok := v2elm[k]
+                            if !ok || v1elm2 != v2elm2 { return false }
+                        }
+                    }
+                }
+                return true
+            }()
+        string_format: $src.String()
+
+prometheus:
+    - 
+        metric_name: ksdk_l4lb_ebpf_src_ip_syn_map
+        help: L4LB eBPF pure SYN (SYN set, ACK clear) packets per Source IP and destination port
+        value_type: custom
+        source_metric: src_syn_ips
+        labels:
+            - 
+                name: instance
+            - 
+                name: src_ip
+                convert: ip.String()
+            - 
+                name: protocol
+                convert: proto.String()
+            -   name: port
+                convert: fmt.Sprintf("%d", port)
+        optional: true
+        optional_condtition: $self.L4lbEbpfEnabled
+        custom_collect: |
+            for ip, protoMap := range $src.Map { 
+                for proto, ports := range protoMap { 
+                    for port, count := range ports {
+                        ch <- prometheus.MustNewConstMetric($desc, prometheus.CounterValue, float64(count) $labels) 
+                    }
+                } 
+            }

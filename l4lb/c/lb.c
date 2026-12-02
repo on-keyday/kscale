@@ -6,6 +6,14 @@
 #include <netinet/in.h>
 #include <netinet/ip.h>
 #include <netinet/tcp.h>
+// BSD-style IPv6 version macros: glibc on some distributions (Arch) defines them
+// in <netinet/ip6.h>, others (Debian) do not.
+#ifndef IPV6_VERSION
+#define IPV6_VERSION      0x60
+#endif
+#ifndef IPV6_VERSION_MASK
+#define IPV6_VERSION_MASK 0xf0
+#endif
 #include <netinet/udp.h>
 #include <netinet/ip_icmp.h>
 #include <stdbool.h>
@@ -857,6 +865,16 @@ struct src_ip_counters {
     __type(value, __u64);
 } src_ip_counters_map SEC(".maps");
 
+// Pure SYNs (SYN without ACK) per source / protocol / destination port, same key
+// as src_ip_counters_map: a source whose packets are all SYNs never completes a
+// handshake — the scanner shape.
+struct src_ip_syn_counters {
+    __uint(type, BPF_MAP_TYPE_LRU_PERCPU_HASH);
+    __uint(max_entries, 1024); // * 12 cpu
+    __type(key, struct ip_key_t);
+    __type(value, __u64);
+} src_ip_syn_counters_map SEC(".maps");
+
 struct packet_size_map {
   __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
   __uint(max_entries, 1519); // max packet size
@@ -864,7 +882,21 @@ struct packet_size_map {
   __type(value, __u64);
 } packet_size_map SEC(".maps");
 
-__always_inline void count_src_ip(uint8_t* src_ip, uint8_t ip_version,uint8_t protocol,uint16_t dest_port) {
+__always_inline void bump_src_counter(void* map, struct ip_key_t* key) {
+    __u64* counter = bpf_map_lookup_elem(map, key);
+    if(!counter) {
+        // because map is per-cpu, we can safely create new entry
+        __u64 initial_value = 1;
+        int err = bpf_map_update_elem(map, key, &initial_value, BPF_NOEXIST);
+        if(err < 0) {
+            debugk("DEBUG: bump_src_counter: bpf_map_update_elem failed with %d", err);
+        }
+    } else {
+        __sync_fetch_and_add(counter, 1);
+    }
+}
+
+__always_inline void count_src_ip(uint8_t* src_ip, uint8_t ip_version,uint8_t protocol,uint16_t dest_port, bool pure_syn) {
     struct ip_key_t key = {};
     key.protocol = protocol;
     key.dest_port = dest_port;
@@ -892,17 +924,9 @@ __always_inline void count_src_ip(uint8_t* src_ip, uint8_t ip_version,uint8_t pr
     } else {
         return; // unsupported ip version
     }
-    __u64* counter = bpf_map_lookup_elem(&src_ip_counters_map, &key);
-    if(!counter) {
-        // because map is per-cpu, we can safely create new entry
-        __u64 initial_value = 1;
-        int err = bpf_map_update_elem(&src_ip_counters_map, &key, &initial_value, BPF_NOEXIST);
-        if(err < 0) {
-            // failed to create new entry, 
-            debugk("DEBUG: count_src_ip: bpf_map_update_elem failed with %d", err);
-        }
-    } else {
-        __sync_fetch_and_add(counter, 1);
+    bump_src_counter(&src_ip_counters_map, &key);
+    if(pure_syn) {
+        bump_src_counter(&src_ip_syn_counters_map, &key);
     }
 }
 
@@ -1199,6 +1223,15 @@ __always_inline uint16_t get_dest_port(void* data,void* data_end, uint8_t protoc
    return 0;
 }
 
+// is_pure_syn: a TCP segment with SYN set and ACK clear (a connection opening).
+__always_inline bool is_pure_syn(void* data, void* data_end, uint8_t protocol) {
+   if(protocol != IPPROTO_TCP || (void*)data + sizeof(struct tcphdr) > data_end) {
+        return false;
+   }
+   struct tcphdr* tcp = (struct tcphdr*)data;
+   return (tcp->th_flags & TH_SYN) != 0 && (tcp->th_flags & TH_ACK) == 0;
+}
+
 SEC("xdp")
 int lb_main(struct xdp_md* ctx) {
   
@@ -1263,8 +1296,10 @@ int lb_main(struct xdp_md* ctx) {
         EXIT(XDP_PASS);
       }
       struct iphdr* ip = (struct iphdr*)(eth + 1);
-      uint16_t dest_port = (ip->ihl != 5 || (ip->frag_off & ntohs(IP_OFFMASK)) != 0) ? 0 : get_dest_port(ip + 1, data_end, ip->protocol);
-      count_src_ip((uint8_t*)&ip->saddr, 4, ip->protocol,dest_port);
+      bool plain_ip = ip->ihl == 5 && (ip->frag_off & ntohs(IP_OFFMASK)) == 0;
+      uint16_t dest_port = plain_ip ? get_dest_port(ip + 1, data_end, ip->protocol) : 0;
+      bool pure_syn = plain_ip && is_pure_syn(ip + 1, data_end, ip->protocol);
+      count_src_ip((uint8_t*)&ip->saddr, 4, ip->protocol,dest_port, pure_syn);
 
       // Check if the packet is IPv4, has no IP options, is destined to the VIP,
       // and is a TCP packet.
@@ -1320,7 +1355,7 @@ int lb_main(struct xdp_md* ctx) {
       }
       struct ip6_hdr* ipv6 = (struct ip6_hdr*)(eth + 1);
       uint16_t dest_port = get_dest_port(ipv6 + 1, data_end, ipv6->ip6_nxt);
-      count_src_ip((uint8_t*)&ipv6->ip6_src, 6, ipv6->ip6_nxt, dest_port);
+      count_src_ip((uint8_t*)&ipv6->ip6_src, 6, ipv6->ip6_nxt, dest_port, is_pure_syn(ipv6 + 1, data_end, ipv6->ip6_nxt));
 
       // Check if the packet is IPv6, has no extension headers, is destined to the VIP,
       // and is a UDP packet.

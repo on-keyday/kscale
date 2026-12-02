@@ -238,7 +238,8 @@ func (q *reqlogQueries) timeline(ctx context.Context, args map[string]any) (map[
 		FROM reqlog.connections WHERE src_ip = $2::inet AND `+since+`
 		UNION ALL
 		SELECT ts, 'packets', node, protocol || '/' || port,
-			packets || ' packets' || CASE WHEN open_port IS TRUE THEN ' to an open port' ELSE ' (not to an open port)' END, ''
+			packets || ' packets' || CASE WHEN syn IS NULL THEN '' ELSE ' (' || syn || ' SYN)' END
+				|| CASE WHEN open_port IS TRUE THEN ' to an open port' ELSE ' (not to an open port)' END, ''
 		FROM reqlog.packet_counts WHERE src_ip = $2::inet AND `+since+`
 		UNION ALL
 		SELECT ts, 'request', node, method || ' ' || path || CASE WHEN query IS NULL THEN '' ELSE '?' || query END,
@@ -282,14 +283,14 @@ func (q *reqlogQueries) packetSources(ctx context.Context, args map[string]any) 
 	h := clampInt(intArg(args, "hours"), 24, 1, 168)
 	perSource := func(filter string) string {
 		return `WITH p AS (
-				SELECT src_ip, sum(packets) AS packets, string_agg(DISTINCT protocol || '/' || port, ',') AS ports,
+				SELECT src_ip, sum(packets) AS packets, sum(syn)::bigint AS syn, string_agg(DISTINCT protocol || '/' || port, ',') AS ports,
 					min(ts) AS first_seen, max(ts) AS last_seen
 				FROM reqlog.packet_counts WHERE ` + since + ` AND ` + filter + ` GROUP BY src_ip),
 			c AS (SELECT src_ip, count(*) AS connections,
 					sum(CASE WHEN tls AND NOT handshake_ok THEN 1 ELSE 0 END) AS failed_handshakes
 				FROM reqlog.connections WHERE ` + since + ` GROUP BY src_ip),
 			r AS (SELECT src_ip, count(*) AS requests FROM reqlog.requests WHERE ` + since + ` GROUP BY src_ip)
-			SELECT host(p.src_ip) AS source, a.asn, a.org, a.country, p.packets, p.ports,
+			SELECT host(p.src_ip) AS source, a.asn, a.org, a.country, p.packets, p.syn, p.ports,
 				coalesce(c.connections, 0) AS connections,
 				coalesce(c.failed_handshakes, 0) AS failed_handshakes, coalesce(r.requests, 0) AS requests,
 				p.first_seen, p.last_seen
@@ -298,7 +299,7 @@ func (q *reqlogQueries) packetSources(ctx context.Context, args map[string]any) 
 			ORDER BY p.packets DESC LIMIT 30`
 	}
 	return q.sections(ctx, map[string]any{"window_hours": h,
-		"about": "to_open_ports: packets to a protocol/port open_port lets through to the VIP — traffic aimed at the edge. other: everything else the l4lb node received from public addresses, mostly replies to its own outbound traffic (DNS, APIs), not attacks."},
+		"about": "to_open_ports: packets to a protocol/port open_port lets through to the VIP — traffic aimed at the edge. other: everything else the l4lb node received from public addresses, mostly replies to its own outbound traffic (DNS, APIs), not attacks. syn: how many of the packets were bare SYNs (SYN without ACK: connection openings) — syn close to packets with no connections is a SYN scan; null means the l4lb did not count SYNs then, not zero."},
 		[][2]string{
 			{"to_open_ports", perSource("open_port IS TRUE")},
 			{"other", perSource("open_port IS NOT TRUE")},

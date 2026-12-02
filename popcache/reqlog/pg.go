@@ -127,8 +127,8 @@ func queueConn(b *pgx.Batch, r Record) error {
 	return nil
 }
 
-const insertPacketsSQL = `INSERT INTO reqlog.packet_counts (id, ts, node, src_ip, protocol, port, packets, open_port)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`
+const insertPacketsSQL = `INSERT INTO reqlog.packet_counts (id, ts, node, src_ip, protocol, port, packets, open_port, syn)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`
 
 func queuePackets(b *pgx.Batch, r Record) {
 	c := r.Packets
@@ -139,5 +139,9 @@ func queuePackets(b *pgx.Batch, r Record) {
 	if a, err := netip.ParseAddr(r.SrcIP); err == nil {
 		src = a
 	}
-	b.Queue(insertPacketsSQL, r.ID, r.TS, r.Node, src, c.Protocol, c.Port, int64(c.Packets), c.OpenPort)
+	var syn any
+	if c.Syn != nil {
+		syn = int64(*c.Syn)
+	}
+	b.Queue(insertPacketsSQL, r.ID, r.TS, r.Node, src, c.Protocol, c.Port, int64(c.Packets), c.OpenPort, syn)
 }

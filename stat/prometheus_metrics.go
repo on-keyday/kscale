@@ -70,6 +70,7 @@ type PromMetrics struct {
 	ISNLeastSignificantByteDistribution     l4lbdrv.ISNLeastSignificantByteMap
 	SourceIPPacketCount                     l4lbdrv.SrcIPCounts
 	L4lbEbpfEnabled                         bool
+	SourceIPSynCount                        l4lbdrv.SrcIPCounts
 	PopcacheRequestsTotal                   uint64
 	PopcacheRequestsEndTotal                uint64
 	PopcacheConnectTotal                    uint64
@@ -179,6 +180,7 @@ func (s *PromMetrics) UpdateL4lbStat(stat *L4lbStat) {
 	s.ISNLeastSignificantByteDistribution = stat.ISNLeastSignificantByteDistribution
 	s.SourceIPPacketCount = stat.SourceIPPacketCount
 	/*set by user*/
+	s.SourceIPSynCount = stat.SourceIPSynCount
 }
 
 func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
@@ -437,6 +439,16 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 			for proto, ports := range protoMap {
 				for port, count := range ports {
 					ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_src_ip_map", "L4LB eBPF Packet per Source IP and Protocol", []string{"instance", "src_ip", "protocol", "port"}, nil), prometheus.CounterValue, float64(count), s.CommonName, ip.String(), proto.String(), fmt.Sprintf("%d", port))
+				}
+			}
+		}
+
+	}
+	if s.L4lbEbpfEnabled {
+		for ip, protoMap := range s.SourceIPSynCount.Map {
+			for proto, ports := range protoMap {
+				for port, count := range ports {
+					ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_src_ip_syn_map", "L4LB eBPF pure SYN (SYN set, ACK clear) packets per Source IP and destination port", []string{"instance", "src_ip", "protocol", "port"}, nil), prometheus.CounterValue, float64(count), s.CommonName, ip.String(), proto.String(), fmt.Sprintf("%d", port))
 				}
 			}
 		}

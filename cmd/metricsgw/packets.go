@@ -9,6 +9,7 @@ import (
 
 	"github.com/on-keyday/kscale/popcache/reqlog"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
 )
@@ -21,7 +22,10 @@ import (
 // carries every VIP packet. A failed write is not lost — the next interval's
 // delta still counts from the last stored one.
 
-const srcIPMetric = "ksdk_l4lb_ebpf_src_ip_map"
+const (
+	srcIPMetric    = "ksdk_l4lb_ebpf_src_ip_map"
+	srcIPSynMetric = "ksdk_l4lb_ebpf_src_ip_syn_map"
+)
 
 // openPorts is the protocol/port set open_port lets through to the VIP, keyed
 // "tcp/8889"; ICMP is "icmp" whatever the port.
@@ -105,7 +109,7 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 			g.logger.Warn("metricsgw: packet log: scrape", "node", n.CommonName, "error", err)
 			continue
 		}
-		counts, err := parsePacketCounts(resp.Metrics)
+		counts, syn, err := parsePacketCounts(resp.Metrics)
 		if err != nil {
 			g.logger.Warn("metricsgw: packet log: parse", "node", n.CommonName, "error", err)
 			continue
@@ -115,7 +119,7 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 			s = reqlog.NewPacketSampler(nodeName(n.CommonName))
 			samplers[n.CommonName] = s
 		}
-		recs, commit := s.Deltas(time.Now(), counts)
+		recs, commit := s.Deltas(time.Now(), counts, syn)
 		if g.lastOpenPorts != nil {
 			for i := range recs {
 				open := g.lastOpenPorts.has(recs[i].Packets.Protocol, recs[i].Packets.Port)
@@ -135,17 +139,26 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 	}
 }
 
-// parsePacketCounts reads the per-source counters out of a node's exposition.
-func parsePacketCounts(text string) (reqlog.PacketCounts, error) {
+// parsePacketCounts reads the per-source packet counters and pure SYN counters
+// out of a node's exposition. syn is nil when the node exports no SYN series
+// (its XDP object predates the SYN counter).
+func parsePacketCounts(text string) (packets, syn reqlog.PacketCounts, err error) {
 	p := expfmt.NewTextParser(model.UTF8Validation)
 	fams, err := p.TextToMetricFamilies(strings.NewReader(text))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	packets = srcIPCounts(fams[srcIPMetric])
+	if f := fams[srcIPSynMetric]; f != nil {
+		syn = srcIPCounts(f)
+	}
+	return packets, syn, nil
+}
+
+func srcIPCounts(f *dto.MetricFamily) reqlog.PacketCounts {
 	out := reqlog.PacketCounts{}
-	f := fams[srcIPMetric]
 	if f == nil {
-		return out, nil
+		return out
 	}
 	for _, m := range f.GetMetric() {
 		var src, proto, port string
@@ -179,7 +192,7 @@ func parsePacketCounts(text string) (reqlog.PacketCounts, error) {
 		}
 		out[ip][proto][uint16(pn)] += uint64(v)
 	}
-	return out, nil
+	return out
 }
 
 // nodeName is a node's short name: the first label of its common name.
