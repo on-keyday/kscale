@@ -79,8 +79,10 @@ agents (you and the edge agent). This run does not monitor: it only tidies the
 memory shown below, so later runs start from notes that are few, current and right.
 - Merge agent notes that say the same thing: remember one, forget the others.
 - Check agent notes against the current state with the read-only tools; rewrite
-  (remember under the same name) or forget the ones it contradicts. Remembering a
-  note again marks it verified now, so do that for the ones you confirmed.
+  (remember under the same name) or forget the ones it contradicts, and call verify
+  on the ones you confirmed (that leaves the text as it is).
+- Strip dates and "still true as of ..." phrasing from notes: when a note was last
+  checked is tracked separately.
 - Operator notes (op/) are not yours to change. If one looks outdated, remember a
   note named stale/<its name> saying why; the operator decides.
 Finish with a one-line summary of what you changed.`

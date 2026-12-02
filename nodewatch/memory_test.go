@@ -295,3 +295,30 @@ func TestRememberShowsWholePreviousText(t *testing.T) {
 		t.Fatalf("previous text not shown whole: %q", changes)
 	}
 }
+
+// verify marks a note checked now without touching its text and without a notice
+// line: confirming a note is not news. It refuses op/ and unknown notes.
+func TestVerifyRefreshesWithoutNotice(t *testing.T) {
+	store := newFakeMemory(
+		MemoryEntry{Name: "agent/base", Text: "baseline", Writer: "edge", VerifiedAt: "2026-11-01T00:00:00Z"},
+		MemoryEntry{Name: "op/keep", Text: "operator note"},
+	)
+	m := newTestMemory(store)
+	tools := m.Tools()
+	if _, err := execTool(t, tools, "verify", map[string]string{"name": "base"}); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := store.get("agent/base")
+	if e.Text != "baseline" || e.Writer != "edge" || e.VerifiedAt != memNow.Format(time.RFC3339) {
+		t.Fatalf("after verify: %+v", e)
+	}
+	if c := m.TakeChanges(); len(c) != 0 {
+		t.Fatalf("verify produced notice lines %q", c)
+	}
+	if _, err := execTool(t, tools, "verify", map[string]string{"name": "op/keep"}); err == nil {
+		t.Error("verify touched an op/ note")
+	}
+	if _, err := execTool(t, tools, "verify", map[string]string{"name": "nope"}); err == nil {
+		t.Error("verify of an unknown note succeeded")
+	}
+}
