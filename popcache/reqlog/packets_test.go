@@ -41,7 +41,7 @@ func TestPacketSamplerRecordsDeltas(t *testing.T) {
 	ps := NewPacketSampler("s3")
 	t0 := time.Date(2026, 12, 3, 4, 0, 0, 0, time.UTC)
 
-	recs, commit := ps.Deltas(t0, counts("203.0.113.9", "Tcp", 8890, 500, "10.3.100.4", "Tcp", 22, 9000))
+	recs, commit := ps.Deltas(t0, counts("203.0.113.9", "Tcp", 8890, 500, "10.0.0.5", "Tcp", 22, 9000))
 	if len(recs) != 0 {
 		t.Fatalf("baseline sample returned %d records", len(recs))
 	}
@@ -49,8 +49,8 @@ func TestPacketSamplerRecordsDeltas(t *testing.T) {
 	recs, commit = ps.Deltas(t0.Add(time.Minute), counts(
 		"203.0.113.9", "Tcp", 8890, 530, // +30
 		"198.51.100.4", "Udp", 8890, 7, // new source: +7
-		"10.3.100.4", "Tcp", 22, 9500, // private: never recorded
-		"100.84.1.1", "Tcp", 8890, 40, // CGNAT: private too
+		"10.0.0.5", "Tcp", 22, 9500, // private: never recorded
+		"100.64.0.1", "Tcp", 8890, 40, // CGNAT: private too
 	))
 	got := packetRecs(recs)
 	want := map[string]uint64{"203.0.113.9/Tcp/8890": 30, "198.51.100.4/Udp/8890": 7}
