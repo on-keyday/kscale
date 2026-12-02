@@ -61,6 +61,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	noticeMax := fs.Int("notice-max-bytes", nodewatch.MaxNoticeBytes, "cap on a notice body; keep it under what the --notify-cmd channel accepts. The model's message gets 3/4 of it (notify refuses longer and the model rewrites)")
 	memoryOn := fs.Bool("memory", true, "use the shared agent memory (CP agent_memory): its notes go into every pass's prompt, the model may remember/forget agent/ notes, and what changed is sent as a notice")
 	consolidateEvery := fs.Duration("consolidate-every", 24*time.Hour, "run the memory consolidation (tidy agent/ notes against the live state) this often; 0 = never. --memory only")
+	metricsURL := fs.String("metrics-url", "", "metricsgw's /metrics (what Prometheus scrapes); when set, a rule checks it parses and holds every Running node. Empty = no check")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag
@@ -199,6 +200,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Memory: mem, Consolidator: consolidator}
 	if mem == nil {
 		*consolidateEvery = 0
+	}
+	if *metricsURL != "" {
+		monitor.MetricsScrape = nodewatch.HTTPScrape(*metricsURL)
 	}
 
 	if cfg.Interval <= 0 {

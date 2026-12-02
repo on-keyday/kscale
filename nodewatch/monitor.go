@@ -3,6 +3,7 @@ package nodewatch
 import (
 	"context"
 	"log/slog"
+	"sort"
 	"time"
 )
 
@@ -35,6 +36,8 @@ type Monitor struct {
 	// goes to the operator as one notice. Consolidator is the agent Consolidate runs.
 	Memory       *Memory
 	Consolidator *Agent
+	// MetricsScrape, if set, reads metricsgw's exposition for CheckMetrics.
+	MetricsScrape func(context.Context) (string, error)
 
 	// sources are the open_port source addresses redacted from notices, from the
 	// last pass that could read open_port_list (kept when a read fails).
@@ -45,6 +48,10 @@ type Monitor struct {
 // notices were sent: an LLM outage must not silence a rule alert.
 func (m *Monitor) RunPass(ctx context.Context) error {
 	findings := CheckRules(ctx, m.Rules)
+	if m.MetricsScrape != nil {
+		findings = append(findings, CheckMetrics(ctx, m.Rules, m.MetricsScrape)...)
+		sort.Slice(findings, func(i, j int) bool { return findings[i].Key < findings[j].Key })
+	}
 	if src, err := OpenPortSources(ctx, m.Rules); err != nil {
 		m.Logger.Warn("nodewatch: open_port sources unreadable; redacting the last known", "error", err)
 	} else {
