@@ -178,21 +178,19 @@ func main() {
 		defer sink.Close()
 		ctrl.Server().SetRequestLog(sink, *node)
 		logger.Info("request log enabled", "dir", dir, "max_bytes", *reqLogMax)
+		// Shipping problems never stop the edge: the records stay on local disk and
+		// ship once the DSN is fixed (a restart picks it up from where it stopped).
 		if *reqLogDB != "" {
-			raw, err := os.ReadFile(*reqLogDB)
-			if err != nil {
-				logger.Error("request log db", "error", err)
-				os.Exit(1)
+			if raw, err := os.ReadFile(*reqLogDB); err != nil {
+				logger.Error("request log: not shipping, DSN file unreadable", "error", err)
+			} else if ins, err := reqlog.NewPgInserter(ctx, strings.TrimSpace(string(raw))); err != nil {
+				logger.Error("request log: not shipping, bad DSN", "error", err)
+			} else {
+				defer ins.Close()
+				sh := &reqlog.Shipper{Dir: dir, Ins: ins, Logger: logger.With("component", "reqlog")}
+				go sh.Run(ctx)
+				logger.Info("request log shipping to postgres")
 			}
-			ins, err := reqlog.NewPgInserter(ctx, strings.TrimSpace(string(raw)))
-			if err != nil {
-				logger.Error("request log db", "error", err)
-				os.Exit(1)
-			}
-			defer ins.Close()
-			sh := &reqlog.Shipper{Dir: dir, Ins: ins, Logger: logger.With("component", "reqlog")}
-			go sh.Run(ctx)
-			logger.Info("request log shipping to postgres")
 		}
 	}
 	if *httpPort != 0 {
