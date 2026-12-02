@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/sigctx"
@@ -141,6 +142,7 @@ func main() {
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
 	reqLogDir := fs.String("request-log-dir", "", "record every received request as JSON lines here (default <data>/reqlog; \"off\" = don't record)")
 	reqLogMax := fs.Int64("request-log-max-bytes", 100<<20, "disk cap of the request log (two rotated files together)")
+	reqLogDB := fs.String("request-log-db-file", "", "file holding the Postgres DSN (insert-only role) the request log is shipped to; empty = keep it on local disk only. A file, so the password stays out of the process list and the unit")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 	ctx, stop := sigctx.Context()
@@ -176,6 +178,22 @@ func main() {
 		defer sink.Close()
 		ctrl.Server().SetRequestLog(sink, *node)
 		logger.Info("request log enabled", "dir", dir, "max_bytes", *reqLogMax)
+		if *reqLogDB != "" {
+			raw, err := os.ReadFile(*reqLogDB)
+			if err != nil {
+				logger.Error("request log db", "error", err)
+				os.Exit(1)
+			}
+			ins, err := reqlog.NewPgInserter(ctx, strings.TrimSpace(string(raw)))
+			if err != nil {
+				logger.Error("request log db", "error", err)
+				os.Exit(1)
+			}
+			defer ins.Close()
+			sh := &reqlog.Shipper{Dir: dir, Ins: ins, Logger: logger.With("component", "reqlog")}
+			go sh.Run(ctx)
+			logger.Info("request log shipping to postgres")
+		}
 	}
 	if *httpPort != 0 {
 		ctrl.SetHttpPort(uint16(*httpPort))

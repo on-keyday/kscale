@@ -1,0 +1,120 @@
+package reqlog
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// TestPgInserter runs against a real Postgres initialised with db/init.sh. Set
+// REQLOG_TEST_WRITER_DSN and REQLOG_TEST_READER_DSN to run it, e.g. with
+//
+//	podman run --rm -d --name reqlog-test -p 55432:5432 -e POSTGRES_PASSWORD=admin \
+//	  -e REQLOG_WRITER_PASSWORD=w -e REQLOG_READER_PASSWORD=r \
+//	  -v ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro \
+//	  -v ./db/schema.sql:/docker-entrypoint-initdb.d/reqlog-schema.psql:ro postgres:17.6
+//	REQLOG_TEST_WRITER_DSN=postgres://reqlog_writer:w@127.0.0.1:55432/reqlog \
+//	REQLOG_TEST_READER_DSN=postgres://reqlog_reader:r@127.0.0.1:55432/reqlog go test ./popcache/reqlog/
+func TestPgInserter(t *testing.T) {
+	wdsn, rdsn := os.Getenv("REQLOG_TEST_WRITER_DSN"), os.Getenv("REQLOG_TEST_READER_DSN")
+	if wdsn == "" || rdsn == "" {
+		t.Skip("REQLOG_TEST_WRITER_DSN / REQLOG_TEST_READER_DSN not set")
+	}
+	ctx := context.Background()
+	ins, err := NewPgInserter(ctx, wdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ins.Close()
+	if err := ins.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := "pgtest-" + time.Now().Format("150405.000000000")
+	recs := []Record{
+		Record{ID: id + "-a", TS: time.Now().UTC(), Node: "s1", SrcIP: "2001:db8::1", SrcPort: 443, Method: "POST",
+			Host: "edge", Path: "/a\x00b", Headers: map[string][]string{"X\x00": {"v\x00"}}, Body: []byte("x\x00y"),
+			Geo: &Geo{ASN: 64500, Country: "JP"}, TLS: &TLSInfo{SNI: "edge", Version: "TLS1.3"}, Status: 404, Handler: "origin"}.sanitized(),
+		Record{ID: id + "-old", TS: time.Now().Add(-100 * 24 * time.Hour).UTC(), Node: "s2", SrcIP: "203.0.113.1", Method: "GET", Path: "/"},
+	}
+	if err := ins.Insert(ctx, recs); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if err := ins.Insert(ctx, recs[:1]); err != nil {
+		t.Fatalf("re-insert of the same id must be a no-op: %v", err)
+	}
+
+	rd, err := pgx.Connect(ctx, rdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close(ctx)
+	var path, src, ua string
+	var body []byte
+	if err := rd.QueryRow(ctx, `SELECT path, host(src_ip), headers->'X␀'->>0, body FROM reqlog.requests WHERE id=$1`, id+"-a").
+		Scan(&path, &src, &ua, &body); err != nil {
+		t.Fatalf("reader select: %v", err)
+	}
+	if path != "/a␀b" || src != "2001:db8::1" || ua != "v␀" || string(body) != "x\x00y" {
+		t.Fatalf("read back path=%q src=%q header=%q body=%q", path, src, ua, body)
+	}
+	if _, err := rd.Exec(ctx, `DELETE FROM reqlog.requests WHERE id=$1`, id+"-a"); err == nil {
+		t.Error("the reader could delete")
+	}
+	// The writer sees ids (ON CONFLICT needs them), never what was recorded.
+	if _, err := ins.pool.Exec(ctx, `SELECT path, headers, body FROM reqlog.requests`); err == nil {
+		t.Error("the writer could read recorded content")
+	}
+
+	if err := ins.Prune(ctx, 90); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	var n int
+	rd.QueryRow(ctx, `SELECT count(*) FROM reqlog.requests WHERE id=$1`, id+"-old").Scan(&n)
+	if n != 0 {
+		t.Error("prune kept a record older than 90 days")
+	}
+	rd.QueryRow(ctx, `SELECT count(*) FROM reqlog.requests WHERE id=$1`, id+"-a").Scan(&n)
+	if n != 1 {
+		t.Error("prune removed a recent record")
+	}
+}
+
+// End to end: what the FileSink writes, the Shipper puts into Postgres.
+func TestShipperIntoPostgres(t *testing.T) {
+	wdsn, rdsn := os.Getenv("REQLOG_TEST_WRITER_DSN"), os.Getenv("REQLOG_TEST_READER_DSN")
+	if wdsn == "" || rdsn == "" {
+		t.Skip("REQLOG_TEST_WRITER_DSN / REQLOG_TEST_READER_DSN not set")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	sink, err := NewFileSink(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := "e2e-" + time.Now().Format("150405.000000000")
+	for i := 0; i < 5; i++ {
+		sink.Write(Record{ID: tag + "-" + string(rune('a'+i)), TS: time.Now().UTC(), Node: "s1", SrcIP: "198.51.100.2", Method: "GET", Path: "/" + tag})
+	}
+	ins, err := NewPgInserter(ctx, wdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ins.Close()
+	n, err := (&Shipper{Dir: dir, Ins: ins, Batch: 2}).ShipOnce(ctx)
+	if err != nil || n != 5 {
+		t.Fatalf("shipped %d, %v", n, err)
+	}
+	rd, err := pgx.Connect(ctx, rdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close(ctx)
+	var c int
+	rd.QueryRow(ctx, `SELECT count(*) FROM reqlog.requests WHERE path=$1`, "/"+tag).Scan(&c)
+	if c != 5 {
+		t.Fatalf("%d rows in Postgres, want 5", c)
+	}
+}
