@@ -62,6 +62,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	memoryOn := fs.Bool("memory", true, "use the shared agent memory (CP agent_memory): its notes go into every pass's prompt, the model may remember/forget agent/ notes, and what changed is sent as a notice")
 	consolidateEvery := fs.Duration("consolidate-every", 24*time.Hour, "run the memory consolidation (tidy agent/ notes against the live state) this often; 0 = never. --memory only")
 	digestEvery := fs.Duration("digest-every", 0, "send the model's own warnings (no rule alert) as a digest this often; 0 = never — they reach the operator as memory notices instead")
+	reqlogDSN := fs.String("reqlog-dsn-file", "", "file holding the request log database DSN (read-only role); when set, the model gets the edge_* request log tools. Empty = none")
 	metricsURL := fs.String("metrics-url", "", "metricsgw's /metrics (what Prometheus scrapes); when set, a rule checks it parses and holds every Running node. Empty = no check")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
@@ -161,6 +162,22 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	chatRegistry := nodewatch.NewRegistry()
 	for _, t := range nodewatch.ProbeTools() {
 		chatRegistry.AddClientSide(t)
+	}
+
+	// Request log (notes/ai/2026_12_03_request_log.md): fixed read-only queries over
+	// what arrives at the edge, for the monitoring pass, chat and consolidation alike.
+	if *reqlogDSN != "" {
+		if raw, err := os.ReadFile(*reqlogDSN); err != nil {
+			logger.Error("nodewatch: request log tools off, DSN file unreadable", "error", err)
+		} else if tools, closeFn, err := nodewatch.ReqlogTools(ctx, strings.TrimSpace(string(raw))); err != nil {
+			logger.Error("nodewatch: request log tools off, bad DSN", "error", err)
+		} else {
+			defer closeFn()
+			registry.AddAll(tools)
+			chatRegistry.AddAll(tools)
+			consolidateRegistry.AddAll(tools)
+			logger.Info("nodewatch: request log tools on", "tools", len(tools))
+		}
 	}
 	chatAgent, err := nodewatch.NewLLMAgent(cfg, chatRegistry, logger)
 	if err != nil {
