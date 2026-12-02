@@ -27,7 +27,7 @@ type Notice struct {
 }
 
 // Alerter decides which notices a monitoring pass sends. Rule findings decide
-// whether to alert; the model's judgement follows the rule lines unlabelled, or
+// whether to alert; the model's judgement is appended after the rule lines without a label, or
 // sent alone at most once a day when it warns about something no rule covers.
 //
 //   - the set of finding keys changed since the last sent notice -> warn (something
