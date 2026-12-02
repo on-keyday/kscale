@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS reqlog.packet_counts (
     port     integer,
     packets  bigint
 );
+-- open_port: true = a protocol/port open_port lets through to the VIP (traffic
+-- aimed at the edge); false = anything else the node received (replies to its own
+-- outbound traffic, ...); NULL = the open_port list was not known.
+ALTER TABLE reqlog.packet_counts ADD COLUMN IF NOT EXISTS open_port boolean;
 CREATE INDEX IF NOT EXISTS packet_counts_ts ON reqlog.packet_counts (ts);
 CREATE INDEX IF NOT EXISTS packet_counts_src_ts ON reqlog.packet_counts (src_ip, ts);
 

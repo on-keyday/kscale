@@ -23,6 +23,38 @@ import (
 
 const srcIPMetric = "ksdk_l4lb_ebpf_src_ip_map"
 
+// openPorts is the protocol/port set open_port lets through to the VIP, keyed
+// "tcp/8889"; ICMP is "icmp" whatever the port.
+type openPorts map[string]bool
+
+func openPortSet(entries []string) openPorts {
+	set := openPorts{}
+	for _, e := range entries {
+		e, _, _ = strings.Cut(strings.TrimSpace(e), "@")
+		proto, port, ok := strings.Cut(e, ":")
+		if !ok {
+			continue
+		}
+		proto = strings.ToLower(proto)
+		if proto == "icmp" {
+			set["icmp"] = true
+			continue
+		}
+		if _, err := strconv.ParseUint(port, 10, 16); err == nil {
+			set[proto+"/"+port] = true
+		}
+	}
+	return set
+}
+
+func (s openPorts) has(proto string, port int) bool {
+	proto = strings.ToLower(proto)
+	if proto == "icmp" {
+		return s["icmp"]
+	}
+	return s[proto+"/"+strconv.Itoa(port)]
+}
+
 func (g *gateway) packetLoop(ctx context.Context, ins *reqlog.PgInserter, every time.Duration) {
 	samplers := map[string]*reqlog.PacketSampler{}
 	t := time.NewTicker(every)
@@ -49,6 +81,21 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 		g.logger.Warn("metricsgw: packet log: node list", "error", err)
 		return
 	}
+	// Which packets were aimed at the edge: the open_port set, re-read every round;
+	// the last one read stands in when the read fails.
+	if ops := g.openPortClient(); ops != nil {
+		if l, err := ops.List(ctx, &pbaccess.ResourceOpenPortActionListArgsDTO{}); err != nil {
+			g.logger.Warn("metricsgw: packet log: open_port list", "error", err)
+		} else {
+			var entries []string
+			for _, it := range l.Items {
+				if it != nil {
+					entries = append(entries, it.Ports...)
+				}
+			}
+			g.lastOpenPorts = openPortSet(entries)
+		}
+	}
 	for _, n := range nl.Items {
 		if n == nil || n.DpType != "l4lb" {
 			continue
@@ -69,6 +116,12 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 			samplers[n.CommonName] = s
 		}
 		recs, commit := s.Deltas(time.Now(), counts)
+		if g.lastOpenPorts != nil {
+			for i := range recs {
+				open := g.lastOpenPorts.has(recs[i].Packets.Protocol, recs[i].Packets.Port)
+				recs[i].Packets.OpenPort = &open
+			}
+		}
 		if len(recs) > 0 {
 			if err := ins.Insert(ctx, recs); err != nil {
 				g.logger.Warn("metricsgw: packet log: not stored; the next interval counts it", "node", n.CommonName, "records", len(recs), "error", err)

@@ -26,3 +26,22 @@ other_metric{instance="s3"} 1
 		t.Fatal("nodeName")
 	}
 }
+
+// The open_port entries say which protocol/port the router lets through to the
+// VIP; packets to anything else (replies to the node's own traffic) are kept but
+// marked as such.
+func TestOpenPortSet(t *testing.T) {
+	set := openPortSet([]string{"tcp:8889", "udp:8890", "icmp:echo", "tcp:8539@203.0.113.7", "bogus"})
+	for _, c := range []struct {
+		proto string
+		port  int
+		want  bool
+	}{
+		{"Tcp", 8889, true}, {"Udp", 8890, true}, {"Icmp", 0, true}, {"Tcp", 8539, true},
+		{"Tcp", 8890, false}, {"Udp", 49035, false}, {"Tcp", 58900, false},
+	} {
+		if got := set.has(c.proto, c.port); got != c.want {
+			t.Errorf("%s/%d: %v, want %v", c.proto, c.port, got, c.want)
+		}
+	}
+}

@@ -171,8 +171,9 @@ func TestPgInserterPackets(t *testing.T) {
 	}
 	defer ins.Close()
 	id := "pkttest-" + time.Now().Format("150405.000000000")
+	yes := true
 	if err := ins.Insert(ctx, []Record{{Kind: KindPackets, ID: id, TS: time.Now().UTC(), Node: "s3", SrcIP: "203.0.113.50",
-		Packets: &PacketCount{Protocol: "Tcp", Port: 8890, Packets: 42}}}); err != nil {
+		Packets: &PacketCount{Protocol: "Tcp", Port: 8890, Packets: 42, OpenPort: &yes}}}); err != nil {
 		t.Fatal(err)
 	}
 	rd, err := pgx.Connect(ctx, rdsn)
@@ -182,7 +183,8 @@ func TestPgInserterPackets(t *testing.T) {
 	defer rd.Close(ctx)
 	var n int64
 	var proto string
-	if err := rd.QueryRow(ctx, `SELECT packets, protocol FROM reqlog.packet_counts WHERE id=$1`, id).Scan(&n, &proto); err != nil || n != 42 || proto != "Tcp" {
-		t.Fatalf("row: %d %q %v", n, proto, err)
+	var open bool
+	if err := rd.QueryRow(ctx, `SELECT packets, protocol, open_port FROM reqlog.packet_counts WHERE id=$1`, id).Scan(&n, &proto, &open); err != nil || n != 42 || proto != "Tcp" || !open {
+		t.Fatalf("row: %d %q %v %v", n, proto, open, err)
 	}
 }

@@ -131,6 +131,8 @@ type gateway struct {
 	p             *peer.Peer
 	stats         pb.StatsServiceClient
 	nodes         pb.DataplaneNodeServiceClient
+	openPorts     pb.OpenPortServiceClient
+	lastOpenPorts openPorts          // packet log only: the last open_port set read
 	holder        *client.BootHolder // latest cert, shared with the renewal loop
 	renewOnce     sync.Once          // starts RenewCertLoop after the first enroll
 	renewInterval time.Duration
@@ -182,6 +184,7 @@ func (g *gateway) clients() (pb.StatsServiceClient, pb.DataplaneNodeServiceClien
 		g.p = p
 		g.stats = pb.NewStatsServiceClient(src)
 		g.nodes = pb.NewDataplaneNodeServiceClient(src)
+		g.openPorts = pb.NewOpenPortServiceClient(src)
 	}
 	return g.stats, g.nodes, nil
 }
@@ -192,7 +195,7 @@ func (g *gateway) reset() {
 	if g.p != nil {
 		g.p.Close()
 	}
-	g.p, g.stats, g.nodes = nil, nil, nil
+	g.p, g.stats, g.nodes, g.openPorts = nil, nil, nil, nil
 	g.mu.Unlock()
 }
 
@@ -325,4 +328,11 @@ func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 	}
 	boot, err = client.Enroll(ctx, ep, cid, cn, token, role, savePath)
 	return boot, cn, savePath, err
+}
+
+// openPortClient returns the open_port client of the current connection, if any.
+func (g *gateway) openPortClient() pb.OpenPortServiceClient {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.openPorts
 }

@@ -18,6 +18,10 @@ type PacketCount struct {
 	Protocol string `json:"protocol"`
 	Port     int    `json:"port"`
 	Packets  uint64 `json:"packets"`
+	// OpenPort: whether the protocol/port is one open_port lets through to the VIP
+	// (true), or something else reaching the node — replies to its own traffic and
+	// the like (false); nil when the open_port list was not known.
+	OpenPort *bool `json:"open_port,omitempty"`
 }
 
 // PacketCounts are cumulative counters: source -> protocol -> destination port.
