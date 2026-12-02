@@ -1,0 +1,27 @@
+{
+    "name": "AgentMemoryManager",
+    "policy": "Allow",
+    "description": "The operator manages the shared agent memory: writes op/ notes (which double as messages to the agents) and may edit or remove any entry.",
+    "resource": "agent_memory",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete"
+    ],
+    "or": [
+        {
+            "name": "CanManageAgentMemory",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

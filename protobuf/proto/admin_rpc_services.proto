@@ -112,6 +112,13 @@ service DpObjectService {
     rpc Delete(ksdk.access.ResourceDpObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceDpObjectActionDeleteResponseDTO);
 }
 
+service AgentMemoryService {
+    rpc Apply(ksdk.access.ResourceAgentMemoryActionApplyArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceAgentMemoryActionGetArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceAgentMemoryActionListArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceAgentMemoryActionDeleteArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionDeleteResponseDTO);
+}
+
 service BootstrapTokenService {
     rpc Issue(ksdk.access.ResourceBootstrapTokenActionIssueArgsDTO) returns (ksdk.access.ResourceBootstrapTokenActionIssueResponseDTO);
     rpc Revoke(ksdk.access.ResourceBootstrapTokenActionRevokeArgsDTO) returns (ksdk.access.ResourceBootstrapTokenActionRevokeResponseDTO);

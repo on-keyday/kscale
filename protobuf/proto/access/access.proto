@@ -43,6 +43,24 @@ message ResourceAcmeActionObtainArgsDTO {
     string ca_dir_url = 3;
 }
 
+message ResourceAgentMemoryActionApplyArgsDTO {
+    string name = 1;
+    string text = 2;
+    string writer = 3;
+    string verified_at = 4;
+}
+
+message ResourceAgentMemoryActionDeleteArgsDTO {
+    string name = 1;
+}
+
+message ResourceAgentMemoryActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceAgentMemoryActionListArgsDTO {
+}
+
 message ResourceAlertActionGetArgsDTO {
     string node = 1;
 }
@@ -576,6 +594,28 @@ message ResourceAcmeActionListResponseDTO {
 message ResourceAcmeActionObtainResponseDTO {
     string status = 1;
     repeated string distributed_to = 2;
+}
+
+message ResourceAgentMemoryActionApplyResponseDTO {
+    string name = 1;
+    string text = 2;
+    string writer = 3;
+    string verified_at = 4;
+}
+
+message ResourceAgentMemoryActionDeleteResponseDTO {
+    string name = 1;
+}
+
+message ResourceAgentMemoryActionGetResponseDTO {
+    string name = 1;
+    string text = 2;
+    string writer = 3;
+    string verified_at = 4;
+}
+
+message ResourceAgentMemoryActionListResponseDTO {
+    repeated ResourceAgentMemoryActionGetResponseDTO items = 1;
 }
 
 message ResourceAlertActionGetResponseDTO {

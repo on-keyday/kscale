@@ -116,6 +116,12 @@ func Resources() []access.ResourceTemplate {
 			ResourceDpObjectActionList,
 			ResourceDpObjectActionDelete,
 		}),
+		access.NewResourceTemplate("agent_memory", nil, []access.Attribute{}, []access.Action{
+			ResourceAgentMemoryActionApply,
+			ResourceAgentMemoryActionGet,
+			ResourceAgentMemoryActionList,
+			ResourceAgentMemoryActionDelete,
+		}),
 		access.NewResourceTemplate("bootstrap_token", nil, []access.Attribute{}, []access.Action{
 			ResourceBootstrapTokenActionIssue,
 			ResourceBootstrapTokenActionRevoke,
@@ -551,6 +557,24 @@ var ResourceDpObjectActionDelete = access.NewAction("delete", []string{"name"})
 
 const ResourceDpObjectActionDeleteArgName = "name"
 
+const ResourceAgentMemory = "agent_memory"
+
+var ResourceAgentMemoryActionApply = access.NewAction("apply", []string{"name", "text", "writer", "verified_at"})
+
+const ResourceAgentMemoryActionApplyArgName = "name"
+const ResourceAgentMemoryActionApplyArgText = "text"
+const ResourceAgentMemoryActionApplyArgWriter = "writer"
+const ResourceAgentMemoryActionApplyArgVerifiedAt = "verified_at"
+
+var ResourceAgentMemoryActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceAgentMemoryActionGetArgName = "name"
+
+var ResourceAgentMemoryActionList = access.NewAction("list", []string{})
+var ResourceAgentMemoryActionDelete = access.NewAction("delete", []string{"name"})
+
+const ResourceAgentMemoryActionDeleteArgName = "name"
+
 const ResourceBootstrapToken = "bootstrap_token"
 
 var ResourceBootstrapTokenActionIssue = access.NewAction("issue", []string{"duration", "appName", "domain", "expires_period"})
@@ -775,6 +799,51 @@ var PolicyAcmeManager = policy.NewAndPolicy("AcmeManager",
 	),
 )
 
+var PolicyAgentMemoryManager = policy.NewAndPolicy("AgentMemoryManager",
+	policy.MustParsePolicy("ResourceIsAgentMemory", "$resource.name == `agent_memory`"),
+	policy.NewOrPolicy("AgentMemoryManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("AgentMemoryManager",
+		policy.NewAndPolicy("CanManageAgentMemory",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyAgentMemoryMonitor = policy.NewAndPolicy("AgentMemoryMonitor",
+	policy.MustParsePolicy("ResourceIsAgentMemory", "$resource.name == `agent_memory`"),
+	policy.NewOrPolicy("AgentMemoryMonitorActions",
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+	),
+	policy.NewOrPolicy("AgentMemoryMonitor",
+		policy.NewAndPolicy("CanReadAgentMemory",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
+var PolicyAgentMemoryMonitorWrite = policy.NewAndPolicy("AgentMemoryMonitorWrite",
+	policy.MustParsePolicy("ResourceIsAgentMemory", "$resource.name == `agent_memory`"),
+	policy.NewOrPolicy("AgentMemoryMonitorWriteActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("AgentMemoryMonitorWrite",
+		policy.NewAndPolicy("CanWriteAgentFindings",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+			policy.MustParsePolicy("NameIsAgentFinding", "$env.args.name prefix `agent/`"),
+		),
+	),
+)
+
 var PolicyAlertViewer = policy.NewAndPolicy("AlertViewer",
 	policy.MustParsePolicy("ResourceIsAlert", "$resource.name == `alert`"),
 	policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
@@ -971,6 +1040,14 @@ var PolicyAllowDeleteAuthority = policy.NewAndPolicy("AllowDeleteAuthority",
 			policy.MustParsePolicy("UserAuthorityIsCAManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
 			policy.MustParsePolicy("UserHasRequiredRole", "$user.roles list_contains `admin`"),
 		),
+	),
+)
+
+var PolicyDenyAgentMemoryUnscopedName = policy.NewAndPolicy("DenyAgentMemoryUnscopedName",
+	policy.MustParsePolicy("ResourceIsAgentMemory", "$resource.name == `agent_memory`"),
+	policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+	policy.NewOrPolicy("DenyAgentMemoryUnscopedName",
+		policy.MustParsePolicy("NameHasNoNamespace", "not ($env.args.name prefix `op/` or $env.args.name prefix `agent/`)"),
 	),
 )
 
@@ -1631,6 +1708,9 @@ var PolicyWorkloadNetdpObjectManager = policy.NewAndPolicy("WorkloadNetdpObjectM
 func AllowPolicies() []access.Policy {
 	return []access.Policy{
 		PolicyAcmeManager,
+		PolicyAgentMemoryManager,
+		PolicyAgentMemoryMonitor,
+		PolicyAgentMemoryMonitorWrite,
 		PolicyAlertViewer,
 		PolicyAllowIssueBootstrapToken,
 		PolicyCertificateManager,
@@ -1688,6 +1768,7 @@ func AllowPolicies() []access.Policy {
 
 func DenyPolicies() []access.Policy {
 	return []access.Policy{
+		PolicyDenyAgentMemoryUnscopedName,
 		PolicyDenyControlPortOpen,
 		PolicyDenySSHPortOpen,
 	}
@@ -1723,6 +1804,38 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyAcmeManager,
+			},
+		},
+	},
+	"agent_memory": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{
+				PolicyDenyAgentMemoryUnscopedName,
+			},
+			Allow: []access.Policy{
+				PolicyAgentMemoryManager,
+				PolicyAgentMemoryMonitorWrite,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyAgentMemoryManager,
+				PolicyAgentMemoryMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyAgentMemoryManager,
+				PolicyAgentMemoryMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyAgentMemoryManager,
+				PolicyAgentMemoryMonitorWrite,
 			},
 		},
 	},

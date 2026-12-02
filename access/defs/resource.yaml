@@ -828,6 +828,38 @@ resources:
                 type: string
               - name: files
                 type: "[]string"
+    # agent_memory: notes the monitoring agents (nodewatch, the edge agent) carry
+    # across runs, shared by both (notes/ai/2026_12_02_agent_memory.md). The name's
+    # namespace is the provenance: `op/...` is the operator's word (an operator
+    # note doubles as a message to the agents), `agent/...` an agent's own
+    # finding. Policies let the monitor role write and delete `agent/` only, so a
+    # misled agent can neither forge nor erase what the operator wrote.
+    # CP-only: nothing is reconciled to a dataplane.
+    - name: agent_memory
+      description: A note the monitoring agents carry across runs (op/ = the operator's, agent/ = an agent's own)
+      command_name: agent-memory
+      monitor:
+          list: "List the shared agent memory: notes carried across runs. op/<name> entries are the operator's own words (instructions or facts to take as given, unless they are plainly outdated); agent/<name> entries are earlier findings by you or the edge agent, which may be wrong. Read before judging, so you neither re-investigate what is known nor repeat a finding the operator already answered."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          fields:
+              - name: name
+                type: string
+              # text: the note itself, short (a few sentences).
+              - name: text
+                type: string
+              # writer: which agent wrote an agent/ entry (nodewatch, edge); empty for op/.
+              - name: writer
+                type: string
+              # verified_at: RFC 3339 time the entry was last checked against the
+              # live state (set by the writer or by the memory consolidation run).
+              - name: verified_at
+                type: string
     # bootstrap_token: carved from the ca_management facade. An operation-only
     # resource (no schema/CRUD): issue mints a token (returns the secret) and
     # revoke presents a token to revoke it — the CA has no token list/get, so this

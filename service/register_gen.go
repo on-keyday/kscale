@@ -172,6 +172,17 @@ func RegisterDpObject(mgr *rpc.RPCManager, gd GateDeps, inner pb.DpObjectService
 	})
 }
 
+// RegisterAgentMemory wraps inner in AgentMemoryGated (authz + audit) and registers it.
+func RegisterAgentMemory(mgr *rpc.RPCManager, gd GateDeps, inner pb.AgentMemoryServiceServer) {
+	pb.RegisterAgentMemoryServiceServer(mgr, &AgentMemoryGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceAgentMemory],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterBootstrapToken wraps inner in BootstrapTokenGated (authz + audit) and registers it.
 func RegisterBootstrapToken(mgr *rpc.RPCManager, gd GateDeps, inner pb.BootstrapTokenServiceServer) {
 	pb.RegisterBootstrapTokenServiceServer(mgr, &BootstrapTokenGated{

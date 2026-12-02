@@ -1,0 +1,29 @@
+{
+    "name": "AgentMemoryMonitorWrite",
+    "policy": "Allow",
+    "description": "The monitoring agents write and delete their own findings, agent/<name>, only. op/ entries are the operator's: an agent misled by what it read can neither forge nor erase them.",
+    "resource": "agent_memory",
+    "action": [
+        "apply",
+        "delete"
+    ],
+    "or": [
+        {
+            "name": "CanWriteAgentFindings",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                },
+                {
+                    "name": "NameIsAgentFinding",
+                    "condition": "$env.args.name prefix `agent/`"
+                }
+            ]
+        }
+    ]
+}

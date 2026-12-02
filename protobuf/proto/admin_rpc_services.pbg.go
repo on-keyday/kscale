@@ -1606,6 +1606,114 @@ func RegisterDpObjectServiceServer(reg rpc.Registry, impl DpObjectServiceServer)
 		})
 }
 
+type AgentMemoryServiceServer interface {
+	Apply(context.Context, *access.ResourceAgentMemoryActionApplyArgsDTO) (*access.ResourceAgentMemoryActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceAgentMemoryActionGetArgsDTO) (*access.ResourceAgentMemoryActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceAgentMemoryActionListArgsDTO) (*access.ResourceAgentMemoryActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceAgentMemoryActionDeleteArgsDTO) (*access.ResourceAgentMemoryActionDeleteResponseDTO, error)
+}
+
+type UnimplementedAgentMemoryServiceServer struct {
+}
+
+func (s *UnimplementedAgentMemoryServiceServer) Apply(context.Context, *access.ResourceAgentMemoryActionApplyArgsDTO) (*access.ResourceAgentMemoryActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.AgentMemoryService.Apply not implemented")
+}
+
+func (s *UnimplementedAgentMemoryServiceServer) Get(context.Context, *access.ResourceAgentMemoryActionGetArgsDTO) (*access.ResourceAgentMemoryActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.AgentMemoryService.Get not implemented")
+}
+
+func (s *UnimplementedAgentMemoryServiceServer) List(context.Context, *access.ResourceAgentMemoryActionListArgsDTO) (*access.ResourceAgentMemoryActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.AgentMemoryService.List not implemented")
+}
+
+func (s *UnimplementedAgentMemoryServiceServer) Delete(context.Context, *access.ResourceAgentMemoryActionDeleteArgsDTO) (*access.ResourceAgentMemoryActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.AgentMemoryService.Delete not implemented")
+}
+
+type AgentMemoryServiceClient interface {
+	Apply(context.Context, *access.ResourceAgentMemoryActionApplyArgsDTO) (*access.ResourceAgentMemoryActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceAgentMemoryActionGetArgsDTO) (*access.ResourceAgentMemoryActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceAgentMemoryActionListArgsDTO) (*access.ResourceAgentMemoryActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceAgentMemoryActionDeleteArgsDTO) (*access.ResourceAgentMemoryActionDeleteResponseDTO, error)
+}
+
+type DefaultAgentMemoryServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultAgentMemoryServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceAgentMemoryActionApplyArgsDTO) (*access.ResourceAgentMemoryActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceAgentMemoryActionApplyArgsDTO, access.ResourceAgentMemoryActionApplyResponseDTO](arg0, "ksdk.rpc.AgentMemoryService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultAgentMemoryServiceClient) Get(arg0 context.Context, arg1 *access.ResourceAgentMemoryActionGetArgsDTO) (*access.ResourceAgentMemoryActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceAgentMemoryActionGetArgsDTO, access.ResourceAgentMemoryActionGetResponseDTO](arg0, "ksdk.rpc.AgentMemoryService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultAgentMemoryServiceClient) List(arg0 context.Context, arg1 *access.ResourceAgentMemoryActionListArgsDTO) (*access.ResourceAgentMemoryActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceAgentMemoryActionListArgsDTO, access.ResourceAgentMemoryActionListResponseDTO](arg0, "ksdk.rpc.AgentMemoryService", "List", c.stream, arg1)
+}
+
+func (c *DefaultAgentMemoryServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceAgentMemoryActionDeleteArgsDTO) (*access.ResourceAgentMemoryActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceAgentMemoryActionDeleteArgsDTO, access.ResourceAgentMemoryActionDeleteResponseDTO](arg0, "ksdk.rpc.AgentMemoryService", "Delete", c.stream, arg1)
+}
+
+func NewAgentMemoryServiceClient(stream *wire.StreamSource) AgentMemoryServiceClient {
+	return &DefaultAgentMemoryServiceClient{stream: stream}
+}
+
+func RegisterAgentMemoryServiceServer(reg rpc.Registry, impl AgentMemoryServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.AgentMemoryService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceAgentMemoryActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.AgentMemoryService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceAgentMemoryActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.AgentMemoryService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceAgentMemoryActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.AgentMemoryService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceAgentMemoryActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type BootstrapTokenServiceServer interface {
 	Issue(context.Context, *access.ResourceBootstrapTokenActionIssueArgsDTO) (*access.ResourceBootstrapTokenActionIssueResponseDTO, error)
 	Revoke(context.Context, *access.ResourceBootstrapTokenActionRevokeArgsDTO) (*access.ResourceBootstrapTokenActionRevokeResponseDTO, error)

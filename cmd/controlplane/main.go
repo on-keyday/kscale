@@ -49,6 +49,7 @@ import (
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/service"
 	"github.com/on-keyday/kscale/service/acme"
+	"github.com/on-keyday/kscale/service/agentmemory"
 	alertsvc "github.com/on-keyday/kscale/service/alert"
 	"github.com/on-keyday/kscale/service/bootstraptoken"
 	"github.com/on-keyday/kscale/service/certificate"
@@ -533,6 +534,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
 	dpObjectStore := dpobject.New()
 	service.RegisterDpObject(mgr, gd, dpObjectStore)
+	// agent_memory: notes the monitoring agents carry across runs (CP-only, nothing
+	// reconciled); persisted with the rest of the desired state.
+	agentMemoryStore := agentmemory.New()
+	service.RegisterAgentMemory(mgr, gd, agentMemoryStore)
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
@@ -692,6 +697,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("l4_route", l4RouteStore)
 	desiredMgr.Register("workload_netdp_object", netdpObjectStore)
 	desiredMgr.Register("dp_object", dpObjectStore)
+	desiredMgr.Register("agent_memory", agentMemoryStore)
 	if err := desiredMgr.Load(); err != nil {
 		return err
 	}

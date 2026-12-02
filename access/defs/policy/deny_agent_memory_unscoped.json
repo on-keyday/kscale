@@ -1,0 +1,15 @@
+{
+    "name": "DenyAgentMemoryUnscopedName",
+    "policy": "Deny",
+    "description": "Every agent_memory entry is named op/<name> or agent/<name>: the namespace is its provenance, so an entry without one could be read as neither.",
+    "resource": "agent_memory",
+    "action": [
+        "apply"
+    ],
+    "or": [
+        {
+            "name": "NameHasNoNamespace",
+            "condition": "not ($env.args.name prefix `op/` or $env.args.name prefix `agent/`)"
+        }
+    ]
+}

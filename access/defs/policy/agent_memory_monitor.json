@@ -1,0 +1,25 @@
+{
+    "name": "AgentMemoryMonitor",
+    "policy": "Allow",
+    "description": "The monitoring agents (role monitor) read the whole shared memory.",
+    "resource": "agent_memory",
+    "action": [
+        "get",
+        "list"
+    ],
+    "or": [
+        {
+            "name": "CanReadAgentMemory",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                }
+            ]
+        }
+    ]
+}

@@ -42,6 +42,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchWorkloadNetdpObject(ctx, pb.NewWorkloadNetdpObjectServiceClient(src), action, args)
 	case "dp-object":
 		return DispatchDpObject(ctx, pb.NewDpObjectServiceClient(src), action, args)
+	case "agent-memory":
+		return DispatchAgentMemory(ctx, pb.NewAgentMemoryServiceClient(src), action, args)
 	case "bootstrap-token":
 		return DispatchBootstrapToken(ctx, pb.NewBootstrapTokenServiceClient(src), action, args)
 	case "expected-node":
