@@ -30,19 +30,28 @@ type Monitor struct {
 	Sink    NoticeSink
 	Logger  *slog.Logger
 	Now     func() time.Time // nil = time.Now
+
+	// sources are the open_port source addresses redacted from notices, from the
+	// last pass that could read open_port_list (kept when a read fails).
+	sources []string
 }
 
 // RunPass runs one pass. A model failure is returned, but only after the rule
 // notices were sent: an LLM outage must not silence a rule alert.
 func (m *Monitor) RunPass(ctx context.Context) error {
 	findings := CheckRules(ctx, m.Rules)
+	if src, err := OpenPortSources(ctx, m.Rules); err != nil {
+		m.Logger.Warn("nodewatch: open_port sources unreadable; redacting the last known", "error", err)
+	} else {
+		m.sources = src
+	}
 	agentErr := m.Agent.Run(ctx)
 	now := time.Now
 	if m.Now != nil {
 		now = m.Now
 	}
 	for _, n := range m.Alerter.Plan(now(), findings) {
-		if err := m.Sink.Send(ctx, n); err != nil {
+		if err := m.Sink.Send(ctx, redactSources(n, m.sources)); err != nil {
 			m.Logger.Error("nodewatch: notice not delivered; retrying next pass", "title", n.Title, "error", err)
 			continue
 		}

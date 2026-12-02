@@ -20,8 +20,9 @@ type Finding struct {
 // JSON result — the same tools (and ABAC) the LLM uses.
 type ToolCaller func(ctx context.Context, tool string) (string, error)
 
-// RuleTools are the read tools CheckRules calls; the caller must make them available.
-var RuleTools = []string{"node_list", "expected_node_list", "container_diff", "wasm_diff", "open_port_diff", "vip_list"}
+// RuleTools are the read tools a Monitor's rule caller must make available: the ones
+// CheckRules calls, plus open_port_list for the sources notices redact.
+var RuleTools = []string{"node_list", "expected_node_list", "container_diff", "wasm_diff", "open_port_diff", "vip_list", "open_port_list"}
 
 // CheckRules runs the deterministic checks: they decide WHETHER to alert, so a
 // misjudging (or log-injected) model cannot raise or suppress an alert on its own.
