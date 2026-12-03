@@ -143,7 +143,62 @@ CREATE OR REPLACE FUNCTION reqlog.prune(keep_days integer) RETURNS bigint
 $$;
 REVOKE ALL ON FUNCTION reqlog.prune(integer) FROM PUBLIC;
 
-GRANT USAGE ON SCHEMA reqlog TO reqlog_writer, reqlog_reader;
+-- Added 2026-12-03: the catalog of attack targets (notes/ai/2026_12_03_edge_catalog.md),
+-- material for the edge agent to build responses from. One row = one target,
+-- grouped from the records by nodewatch's edge pass (role reqlog_catalog): the
+-- matcher (kind/layer/method/path/head) comes from the records only; the model
+-- may write hypothesis (and protocol where the rules left it NULL), an unverified
+-- guess. ref_* / expected come from the reference tables below.
+CREATE TABLE IF NOT EXISTS reqlog.targets (
+    id            text PRIMARY KEY,  -- hash of the matcher
+    kind          text NOT NULL,     -- http | raw
+    layer         text,              -- plain | inside_tls | tls_port_not_tls (raw)
+    method        text,              -- http
+    path          text,              -- http, without the query
+    head          bytea,             -- raw: the first line (or 16 bytes), at most 64
+    protocol      text,
+    first_seen    timestamptz,
+    last_seen     timestamptz,
+    hits          bigint,
+    sources       bigint,
+    sample_ids    text[],            -- reqlog.requests / reqlog.connections ids
+    ref_source    text,              -- nuclei | recog | NULL (unknown)
+    ref_ids       text[],
+    expected      jsonb,             -- what the references say a hit looks like
+    hypothesis    text,              -- the model's guess: what it looks for, what it expects back
+    hypothesis_by text,
+    annotated_at  timestamptz,
+    notified_at   timestamptz,       -- the operator was told about this unknown shape
+    status        text NOT NULL DEFAULT 'new',  -- new | annotated | ignored
+    updated_at    timestamptz
+);
+CREATE INDEX IF NOT EXISTS targets_last_seen ON reqlog.targets (last_seen);
+
+-- Reference data, replaced daily by metricsgw (TRUNCATE + COPY in one transaction).
+-- nuclei-templates (MIT): one row per (template, request path); path_like is a
+-- LIKE pattern ({{...}} variables -> %), templates that only read / are left out.
+CREATE TABLE IF NOT EXISTS reqlog.ref_nuclei (
+    template_id text NOT NULL,
+    name        text,
+    severity    text,
+    tags        text[],
+    method      text NOT NULL,
+    path_like   text NOT NULL,
+    matchers    jsonb
+);
+CREATE INDEX IF NOT EXISTS ref_nuclei_method ON reqlog.ref_nuclei (method);
+-- Rapid7 Recog (BSD-2-Clause): fingerprints of real products' responses, by protocol.
+CREATE TABLE IF NOT EXISTS reqlog.ref_recog (
+    file        text NOT NULL,
+    protocol    text NOT NULL,
+    description text,
+    pattern     text NOT NULL,
+    params      jsonb,
+    examples    text[]
+);
+CREATE INDEX IF NOT EXISTS ref_recog_protocol ON reqlog.ref_recog (protocol);
+
+GRANT USAGE ON SCHEMA reqlog TO reqlog_writer, reqlog_reader, reqlog_catalog;
 GRANT INSERT ON reqlog.requests TO reqlog_writer;
 -- ON CONFLICT (id) needs SELECT on the conflict column; id only, so the writer
 -- still cannot read what was recorded.
@@ -159,3 +214,9 @@ GRANT SELECT ON reqlog.packet_counts TO reqlog_reader;
 GRANT TRUNCATE, INSERT ON reqlog.asn_ranges TO reqlog_writer;
 GRANT SELECT ON reqlog.asn_ranges TO reqlog_reader;
 GRANT EXECUTE ON FUNCTION reqlog.asn_of(inet) TO reqlog_reader;
+GRANT SELECT, INSERT, UPDATE ON reqlog.targets TO reqlog_catalog;
+GRANT SELECT ON reqlog.requests, reqlog.connections, reqlog.packet_counts,
+    reqlog.ref_nuclei, reqlog.ref_recog, reqlog.asn_ranges TO reqlog_catalog;
+GRANT EXECUTE ON FUNCTION reqlog.asn_of(inet) TO reqlog_catalog;
+GRANT TRUNCATE, INSERT ON reqlog.ref_nuclei, reqlog.ref_recog TO reqlog_writer;
+GRANT SELECT ON reqlog.targets, reqlog.ref_nuclei, reqlog.ref_recog TO reqlog_reader;
