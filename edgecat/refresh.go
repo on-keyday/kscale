@@ -194,6 +194,11 @@ func (s *Store) Refresh(ctx context.Context) (RefreshStats, error) {
 			})
 	}
 	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// One refresh writes at a time: concurrent ones (another nodewatch, a test
+		// beside a pass) would otherwise deadlock on each other's row locks.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('reqlog.targets refresh'))`); err != nil {
+			return err
+		}
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}

@@ -152,3 +152,35 @@ func TestRefreshMatchesRefs(t *testing.T) {
 		t.Errorf("rtsp target %+v expected=%s", cam, cam.Expected)
 	}
 }
+
+// Refreshes running at once (two nodewatch processes, or a test run beside a
+// pass) take turns instead of deadlocking on each other's row locks.
+func TestConcurrentRefresh(t *testing.T) {
+	d := dsns(t)
+	tag := uniq("conc")
+	now := time.Now().UTC()
+	var recs []reqlog.Record
+	for i := 0; i < 40; i++ {
+		recs = append(recs, reqlog.Record{ID: tag + "-" + string(rune('a'+i%26)) + string(rune('a'+i/26)), TS: now, Node: "s1",
+			SrcIP: "198.51.100.16", Method: "GET", Path: "/" + tag + "/" + string(rune('a'+i%26)) + string(rune('a'+i/26))})
+	}
+	insertRecords(t, d, recs)
+	errs := make(chan error, 6)
+	for i := 0; i < 6; i++ {
+		go func() {
+			s, err := NewStore(context.Background(), d.catalog)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer s.Close()
+			_, err = s.Refresh(context.Background())
+			errs <- err
+		}()
+	}
+	for i := 0; i < 6; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent refresh: %v", err)
+		}
+	}
+}
