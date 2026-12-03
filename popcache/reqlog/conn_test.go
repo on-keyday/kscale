@@ -275,3 +275,45 @@ func TestCaptureConnKeepsUnreadBytesOnClose(t *testing.T) {
 		t.Fatalf("captured %q truncated=%v", got, trunc)
 	}
 }
+
+// A probe written in two pieces, the second one round trip later (Nagle holds it
+// for the first ACK): net/http rejects the first line and closes, and a
+// connection without a request waits long enough on Close for the rest.
+func TestConnRecordFirstBytesSplitProbe(t *testing.T) {
+	srv, sink := serverWithTracker(t, false)
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	conn.Write([]byte("OPTIONS / RTSP/1.0\r\n"))
+	time.Sleep(100 * time.Millisecond)
+	conn.Write([]byte("CSeq: 2\r\n\r\n"))
+	io.ReadAll(conn)
+	rs := waitRecords(sink, func(rs []Record) bool { return len(byKind(rs, KindConn)) == 1 })
+	c := byKind(rs, KindConn)
+	if len(c) != 1 || string(c[0].Conn.FirstBytes) != "OPTIONS / RTSP/1.0\r\nCSeq: 2\r\n\r\n" {
+		t.Fatalf("split probe captured as %+v", rs)
+	}
+}
+
+// A connection that got a request is not held open: the server's close (here
+// after Connection: close) reaches the client without the probe wait.
+func TestServedConnectionClosesPromptly(t *testing.T) {
+	srv, _ := serverWithTracker(t, false)
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	start := time.Now()
+	conn.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+	io.ReadAll(conn)
+	if d := time.Since(start); d > probeDrainWait/2 {
+		t.Fatalf("served connection closed after %v", d)
+	}
+}

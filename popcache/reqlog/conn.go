@@ -136,6 +136,9 @@ func (t *ConnTracker) ConnContext(ctx context.Context, c net.Conn) context.Conte
 	} else {
 		e.capture, _ = c.(*captureConn)
 	}
+	if e.capture != nil {
+		e.capture.entry.Store(e)
+	}
 	return context.WithValue(ctx, connKey{}, e)
 }
 
@@ -160,6 +163,7 @@ func (l captureListener) Accept() (net.Conn, error) {
 // only notes that there was more.
 type captureConn struct {
 	net.Conn
+	entry     atomic.Pointer[connEntry] // its record, once ConnContext opened one
 	mu        sync.Mutex
 	buf       []byte
 	truncated bool
@@ -197,8 +201,14 @@ func (c *captureConn) CloseWrite() error {
 	return nil
 }
 
-// drainWait bounds how long Close waits for bytes when none are pending.
-const drainWait = 20 * time.Millisecond
+// drainWait bounds how long Close waits for bytes when none are pending, on a
+// connection that got a request; probeDrainWait on one that did not (a probe the
+// server rejected, whose rest may come a round trip later: the client's Nagle
+// holds a second small write for the first ACK). Only those are held open longer.
+const (
+	drainWait      = 20 * time.Millisecond
+	probeDrainWait = 500 * time.Millisecond
+)
 
 // Close first reads what has arrived but nobody read — net/http answers a probe
 // after its first line and closes, leaving the rest in the socket buffer — so the
@@ -209,7 +219,11 @@ func (c *captureConn) Close() error {
 }
 
 func (c *captureConn) drain() {
-	if c.Conn.SetReadDeadline(time.Now().Add(drainWait)) != nil {
+	wait := probeDrainWait
+	if e := c.entry.Load(); e != nil && e.requests.Load() > 0 {
+		wait = drainWait
+	}
+	if c.Conn.SetReadDeadline(time.Now().Add(wait)) != nil {
 		return
 	}
 	var p [512]byte
