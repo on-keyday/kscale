@@ -173,6 +173,9 @@ CREATE TABLE IF NOT EXISTS reqlog.targets (
     updated_at    timestamptz
 );
 CREATE INDEX IF NOT EXISTS targets_last_seen ON reqlog.targets (last_seen);
+-- protocol_by: who named the protocol — 'rules' (the fixed signatures; only these
+-- are matched against Recog) or 'model' (the edge pass's guess, never a reference).
+ALTER TABLE reqlog.targets ADD COLUMN IF NOT EXISTS protocol_by text;
 
 -- Reference data, replaced daily by metricsgw (TRUNCATE + COPY in one transaction).
 -- nuclei-templates (MIT): one row per (template, request path); path_like is a
@@ -220,3 +223,5 @@ GRANT SELECT ON reqlog.requests, reqlog.connections, reqlog.packet_counts,
 GRANT EXECUTE ON FUNCTION reqlog.asn_of(inet) TO reqlog_catalog;
 GRANT TRUNCATE, INSERT ON reqlog.ref_nuclei, reqlog.ref_recog TO reqlog_writer;
 GRANT SELECT ON reqlog.targets, reqlog.ref_nuclei, reqlog.ref_recog TO reqlog_reader;
+-- A live database ran init.sh's REVOKE ALL ON DATABASE before this role existed.
+GRANT CONNECT ON DATABASE reqlog TO reqlog_catalog;

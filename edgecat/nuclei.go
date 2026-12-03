@@ -3,6 +3,7 @@ package edgecat
 import (
 	"encoding/json"
 	"io"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -30,10 +31,11 @@ type nucleiTemplate struct {
 }
 
 type nucleiRequest struct {
-	Method   string   `yaml:"method"`
-	Path     []string `yaml:"path"`
-	Raw      []string `yaml:"raw"`
-	Matchers []any    `yaml:"matchers"`
+	Method    string   `yaml:"method"`
+	Path      []string `yaml:"path"`
+	Raw       []string `yaml:"raw"`
+	Condition string   `yaml:"matchers-condition"`
+	Matchers  []any    `yaml:"matchers"`
 }
 
 // ParseNucleiTarball reads a nuclei-templates archive (GitHub tarball). A
@@ -48,7 +50,13 @@ func ParseNucleiTarball(r io.Reader) (refs []NucleiRef, skipped int, err error) 
 			return nil
 		}
 		for _, req := range append(tpl.HTTP, tpl.Requests...) {
-			matchers, _ := json.Marshal(req.Matchers)
+			// The condition travels with the matchers: nuclei's default is "or"
+			// (any one matcher), "and" needs every one.
+			cond := req.Condition
+			if cond == "" {
+				cond = "or"
+			}
+			matchers, _ := json.Marshal(map[string]any{"condition": cond, "matchers": req.Matchers})
 			add := func(method, p string) {
 				like, ok := pathLike(p)
 				if !ok {
@@ -127,20 +135,38 @@ func rawRequestLine(raw string) (string, string, bool) {
 
 var nucleiVar = regexp.MustCompile(`\{\{[^}]*\}\}`)
 
+// minLeadingWildcardLiteral: a pattern that starts with a variable matches any
+// path ending in its literal part; below this many literal characters (such as
+// /{{x}}.php) it would claim nearly every request and hide real unknowns.
+const minLeadingWildcardLiteral = 8
+
 // pathLike turns a template path (query dropped: targets are keyed without it)
-// into a LIKE pattern. ok is false for a path that is only / and variables.
+// into a LIKE pattern. Literal parts are percent-decoded, as popcache records
+// the decoded path. ok is false for a path that is only / and variables, or one
+// too loose to identify anything.
 func pathLike(p string) (string, bool) {
 	p, _, _ = strings.Cut(p, "?")
 	var b strings.Builder
+	literal := 0
+	lit := func(s string) {
+		if d, err := url.PathUnescape(s); err == nil {
+			s = d
+		}
+		literal += len(strings.ReplaceAll(s, "/", ""))
+		b.WriteString(likeEscape(s))
+	}
 	last := 0
 	for _, loc := range nucleiVar.FindAllStringIndex(p, -1) {
-		b.WriteString(likeEscape(p[last:loc[0]]))
+		lit(p[last:loc[0]])
 		b.WriteString("%")
 		last = loc[1]
 	}
-	b.WriteString(likeEscape(p[last:]))
+	lit(p[last:])
 	like := b.String()
-	if strings.Trim(like, "/%") == "" {
+	if literal == 0 {
+		return "", false
+	}
+	if strings.HasPrefix(strings.TrimLeft(like, "/"), "%") && literal < minLeadingWildcardLiteral {
 		return "", false
 	}
 	if !strings.HasPrefix(like, "/") && !strings.HasPrefix(like, "%") {

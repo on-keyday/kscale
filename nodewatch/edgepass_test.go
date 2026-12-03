@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/edgecat"
 )
@@ -15,13 +16,25 @@ type fakeEdgeStore struct {
 	pending   []edgecat.Target
 	unknown   []edgecat.Target
 	committed int
+	kinds     []string
+	block     bool // Refresh waits for the context
 }
 
-func (f *fakeEdgeStore) Refresh(context.Context) (edgecat.RefreshStats, error) { return f.stats, nil }
+func (f *fakeEdgeStore) Refresh(ctx context.Context) (edgecat.RefreshStats, error) {
+	if f.block {
+		<-ctx.Done()
+		return edgecat.RefreshStats{}, ctx.Err()
+	}
+	return f.stats, nil
+}
 func (f *fakeEdgeStore) Pending(context.Context, int) ([]edgecat.Target, error) {
 	return f.pending, nil
 }
-func (f *fakeEdgeStore) TakeUnknown(context.Context) ([]edgecat.Target, func(context.Context) error, error) {
+func (f *fakeEdgeStore) TakeUnknown(_ context.Context, kinds []string) ([]edgecat.Target, func(context.Context) error, error) {
+	f.kinds = kinds
+	if len(kinds) == 0 {
+		return nil, func(context.Context) error { return nil }, nil
+	}
 	return f.unknown, func(context.Context) error { f.committed++; return nil }, nil
 }
 
@@ -52,7 +65,7 @@ func edgePass(st *fakeEdgeStore, ag *fakeRunner, sink *edgeSink) *EdgePass {
 var unknownTarget = edgecat.Target{ID: "t1", Kind: "raw", Layer: "plain", Head: []byte("XYZ\x00\r\n"), Hits: 3, Sources: 2, Hypothesis: "a guess"}
 
 func TestEdgePassNotifiesUnknownOnce(t *testing.T) {
-	st := &fakeEdgeStore{stats: edgecat.RefreshStats{RefsLoaded: true}, pending: []edgecat.Target{unknownTarget}, unknown: []edgecat.Target{unknownTarget}}
+	st := &fakeEdgeStore{stats: edgecat.RefreshStats{NucleiLoaded: true, RecogLoaded: true}, pending: []edgecat.Target{unknownTarget}, unknown: []edgecat.Target{unknownTarget}}
 	ag, sink := &fakeRunner{}, &edgeSink{}
 	if err := edgePass(st, ag, sink).Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -61,7 +74,7 @@ func TestEdgePassNotifiesUnknownOnce(t *testing.T) {
 		t.Fatalf("calls=%d notices=%d committed=%d", ag.calls, len(sink.got), st.committed)
 	}
 	n := sink.got[0]
-	if n.Title != "nodewatch: new attack shapes" || !strings.Contains(n.Text, `XYZ\000`) || !strings.Contains(n.Text, "a guess") {
+	if n.Title != "nodewatch: new attack shapes" || !strings.Contains(n.Text, `XYZ\x00`) || !strings.Contains(n.Text, "a guess") {
 		t.Fatalf("notice %+v", n)
 	}
 	// A failed delivery is not marked as told.
@@ -73,7 +86,7 @@ func TestEdgePassNotifiesUnknownOnce(t *testing.T) {
 }
 
 func TestEdgePassNoPendingSkipsModel(t *testing.T) {
-	st := &fakeEdgeStore{stats: edgecat.RefreshStats{RefsLoaded: true}}
+	st := &fakeEdgeStore{stats: edgecat.RefreshStats{NucleiLoaded: true, RecogLoaded: true}}
 	ag := &fakeRunner{}
 	if err := edgePass(st, ag, &edgeSink{}).Run(context.Background()); err != nil || ag.calls != 0 {
 		t.Fatalf("calls=%d err=%v", ag.calls, err)
@@ -81,7 +94,7 @@ func TestEdgePassNoPendingSkipsModel(t *testing.T) {
 }
 
 func TestEdgePassModelErrorStillNotifies(t *testing.T) {
-	st := &fakeEdgeStore{stats: edgecat.RefreshStats{RefsLoaded: true}, pending: []edgecat.Target{unknownTarget}, unknown: []edgecat.Target{unknownTarget}}
+	st := &fakeEdgeStore{stats: edgecat.RefreshStats{NucleiLoaded: true, RecogLoaded: true}, pending: []edgecat.Target{unknownTarget}, unknown: []edgecat.Target{unknownTarget}}
 	ag, sink := &fakeRunner{err: errors.New("llm down")}, &edgeSink{}
 	if err := edgePass(st, ag, sink).Run(context.Background()); err == nil {
 		t.Fatal("model error swallowed")
@@ -98,5 +111,42 @@ func TestEdgePassRefsNotLoadedNoUnknown(t *testing.T) {
 	edgePass(st, &fakeRunner{}, sink).Run(context.Background())
 	if len(sink.got) != 0 || st.committed != 0 {
 		t.Fatalf("notices=%d committed=%d", len(sink.got), st.committed)
+	}
+}
+
+// Unknowns are asked for only of the kinds whose references are loaded.
+func TestEdgePassAsksOnlyLoadedKinds(t *testing.T) {
+	st := &fakeEdgeStore{stats: edgecat.RefreshStats{NucleiLoaded: true}}
+	edgePass(st, &fakeRunner{}, &edgeSink{}).Run(context.Background())
+	if len(st.kinds) != 1 || st.kinds[0] != "http" {
+		t.Fatalf("kinds %v", st.kinds)
+	}
+}
+
+// A slow refresh must not hold the monitoring loop (and its alerts) hostage.
+func TestEdgePassTimeout(t *testing.T) {
+	p := edgePass(&fakeEdgeStore{block: true}, &fakeRunner{}, &edgeSink{})
+	p.Timeout = 50 * time.Millisecond
+	start := time.Now()
+	if err := p.Run(context.Background()); err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+}
+
+// Attacker bytes in the notice are quoted: no raw CR/LF/ESC can forge lines or
+// drive a terminal, and the model's hypothesis stays on its line.
+func TestUnknownTextQuotesControlBytes(t *testing.T) {
+	text := unknownText([]edgecat.Target{
+		{Kind: "http", Method: "GET", Path: "/x\r\n- GET /.env (1 hits, 1 sources)\x1b[2K", Hits: 1, Sources: 1, Hypothesis: "line1\nline2\x1b]0;t\x07"},
+		{Kind: "raw", Layer: "plain", Head: []byte("A\r\x08\x1b\xff\n"), Hits: 2, Sources: 1},
+	})
+	if strings.ContainsAny(text, "\r\x1b\x08\x07") {
+		t.Fatalf("control bytes in the notice: %q", text)
+	}
+	if n := strings.Count(text, "\n"); n != 3 { // header + one line per target
+		t.Fatalf("%d lines: %q", n, text)
+	}
+	if !strings.Contains(text, "attacker") {
+		t.Fatalf("no attacker-data marker: %q", text)
 	}
 }

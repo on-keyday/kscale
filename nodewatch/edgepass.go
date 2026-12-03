@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/on-keyday/kscale/edgecat"
 )
@@ -31,7 +33,7 @@ const edgeUser = `Annotate the pending attack targets now.`
 type edgeStore interface {
 	Refresh(context.Context) (edgecat.RefreshStats, error)
 	Pending(context.Context, int) ([]edgecat.Target, error)
-	TakeUnknown(context.Context) ([]edgecat.Target, func(context.Context) error, error)
+	TakeUnknown(context.Context, []string) ([]edgecat.Target, func(context.Context) error, error)
 }
 
 type agentRunner interface {
@@ -40,32 +42,41 @@ type agentRunner interface {
 
 // EdgePass runs one edge pass. Not safe for concurrent runs.
 type EdgePass struct {
-	Store  edgeStore
-	Agent  agentRunner
-	Sink   NoticeSink
-	Redact func(Notice) Notice // nil = as is
-	Logger *slog.Logger
+	Store   edgeStore
+	Agent   agentRunner
+	Sink    NoticeSink
+	Redact  func(Notice) Notice // nil = as is
+	Logger  *slog.Logger
+	Timeout time.Duration // bounds one run (it shares the loop with the health pass); 0 = DefaultEdgeTimeout
 }
+
+// DefaultEdgeTimeout bounds an edge pass: the health pass waits for it.
+const DefaultEdgeTimeout = 15 * time.Minute
 
 // Run refreshes the catalog, lets the model annotate (only when something is
 // pending) and sends one notice of new unknown shapes. A model failure is
 // returned after the notice went out, as in Monitor.RunPass.
 func (p *EdgePass) Run(ctx context.Context) error {
+	timeout := p.Timeout
+	if timeout <= 0 {
+		timeout = DefaultEdgeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	st, err := p.Store.Refresh(ctx)
 	if err != nil {
 		return fmt.Errorf("edge pass: refresh: %w", err)
 	}
-	p.Logger.Info("nodewatch: edge catalog refreshed", "http", st.HTTP, "raw", st.Raw, "new", st.NewRows, "refs_loaded", st.RefsLoaded)
+	p.Logger.Info("nodewatch: edge catalog refreshed", "http", st.HTTP, "raw", st.Raw, "new", st.NewRows,
+		"nuclei_loaded", st.NucleiLoaded, "recog_loaded", st.RecogLoaded)
 	var agentErr error
 	if pending, err := p.Store.Pending(ctx, 1); err != nil {
 		agentErr = err
 	} else if len(pending) > 0 {
 		agentErr = p.Agent.RunWith(ctx, edgePrompt, edgeUser)
 	}
-	if !st.RefsLoaded {
-		return agentErr // without references every target looks unknown: say nothing yet
-	}
-	unknown, commit, err := p.Store.TakeUnknown(ctx)
+	// Only kinds whose references are loaded: without them every target looks unknown.
+	unknown, commit, err := p.Store.TakeUnknown(ctx, st.UnknownKinds())
 	if err != nil {
 		return err
 	}
@@ -86,18 +97,21 @@ func (p *EdgePass) Run(ctx context.Context) error {
 	return agentErr
 }
 
-// unknownText lists the shapes, one per line, within MaxNoticeBytes.
+// unknownText lists the shapes, one per line, within MaxNoticeBytes. Shapes are
+// attacker bytes and the hypothesis is model text they may have steered: both are
+// quoted (Go syntax, ASCII only), so no control byte or newline reaches the
+// operator's channel raw — nothing can forge a line or drive a terminal.
 func unknownText(ts []edgecat.Target) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d attack shape(s) no nuclei template or Recog fingerprint knows:\n", len(ts))
+	fmt.Fprintf(&b, "%d attack shape(s) no nuclei template or Recog fingerprint knows (quoted attacker data):\n", len(ts))
 	for i, t := range ts {
-		shape := t.Method + " " + t.Path
+		shape := strconv.QuoteToASCII(t.Method + " " + t.Path)
 		if t.Kind != "http" {
-			shape = t.Layer + " " + escapeBytes(t.Head)
+			shape = t.Layer + " " + strconv.QuoteToASCII(string(t.Head))
 		}
-		line := fmt.Sprintf("- %s (%d hits, %d sources)", clip(strings.TrimSpace(shape), 120), t.Hits, t.Sources)
+		line := fmt.Sprintf("- %s (%d hits, %d sources)", clip(shape, 160), t.Hits, t.Sources)
 		if t.Hypothesis != "" {
-			line += ": " + clip(t.Hypothesis, 160)
+			line += ": guess " + clip(strconv.QuoteToASCII(t.Hypothesis), 200)
 		}
 		if b.Len()+len(line)+40 > MaxNoticeBytes {
 			fmt.Fprintf(&b, "... and %d more (edge_targets / the request log dashboard)", len(ts)-i)

@@ -2,6 +2,7 @@ package edgecat
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -136,8 +137,8 @@ func TestRefreshMatchesRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.RefsLoaded {
-		t.Fatal("refs reported not loaded")
+	if !st.NucleiLoaded || !st.RecogLoaded {
+		t.Fatalf("refs reported not loaded: %+v", st)
 	}
 	env, _ := target(t, s, httpTargetID("GET", "/"+tag+"/app/.env"))
 	if env.RefSource != "nuclei" || len(env.RefIDs) != 1 || env.RefIDs[0] != "env-"+tag || !strings.Contains(string(env.Expected), "APP_KEY=") {
@@ -182,5 +183,119 @@ func TestConcurrentRefresh(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Fatalf("concurrent refresh: %v", err)
 		}
+	}
+}
+
+// A binary probe carries random bytes early (a TLS ClientHello's random from byte
+// 11): keyed by its first line or 16 bytes, every connection would be its own
+// target. Known binary protocols are keyed by their fixed signature instead.
+func TestRefreshBinaryProbesOneTarget(t *testing.T) {
+	d := dsns(t)
+	tag := uniq("bin")
+	now := time.Now().UTC()
+	// The "random" differs per run (from the tag), as it differs per connection.
+	hello := func(random string) []byte {
+		return []byte("\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03" + random + tag)
+	}
+	h1, h2 := hello("\xaa"+tag[len(tag)-4:]), hello("\x11"+tag[len(tag)-3:]+"\x0a") // the second with a newline
+	insertRecords(t, d, []reqlog.Record{
+		{Kind: reqlog.KindConn, ID: tag + "-1", TS: now, Node: "s1", SrcIP: "198.51.100.17",
+			Conn: &reqlog.ConnInfo{Transport: "tcp", FirstBytes: h1}},
+		{Kind: reqlog.KindConn, ID: tag + "-2", TS: now, Node: "s1", SrcIP: "198.51.100.18",
+			Conn: &reqlog.ConnInfo{Transport: "tcp", FirstBytes: h2}},
+	})
+	s := storeFor(t, d.catalog)
+	if _, err := s.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range [][]byte{h1, h2} {
+		if x, ok := target(t, s, rawTargetID("plain", Head(h))); ok {
+			t.Fatalf("a hello got its own target: %+v", x)
+		}
+	}
+	x, ok := target(t, s, rawTargetID("plain", []byte("\x16\x03\x01")))
+	if !ok || x.Protocol != "tls" || x.Hits < 2 || x.Sources < 2 || x.LastSeen.Before(now.Add(-time.Second)) {
+		t.Fatalf("TLS hellos on a plain port: %+v found=%v", x, ok)
+	}
+}
+
+// More specific templates come first: a pattern with a leading variable must not
+// crowd out the exact one.
+func TestRefreshRanksSpecificTemplatesFirst(t *testing.T) {
+	d := dsns(t)
+	ctx := context.Background()
+	tag := uniq("rank")
+	w := storeFor(t, d.writer)
+	// More loose matches than the 10 kept: the exact one must not be cut off.
+	refs := []NucleiRef{{ID: "z-exact", Method: "GET", PathLike: "/" + tag + "-login.php"}}
+	for i := 0; i < 11; i++ {
+		refs = append(refs, NucleiRef{ID: fmt.Sprintf("a-loose-%02d", i), Method: "GET", PathLike: "/%" + tag + "-login.php"})
+	}
+	if err := w.ReloadNuclei(ctx, refs); err != nil {
+		t.Fatal(err)
+	}
+	insertRecords(t, d, []reqlog.Record{{ID: tag, TS: time.Now().UTC(), Node: "s1", SrcIP: "198.51.100.19", Method: "GET", Path: "/" + tag + "-login.php"}})
+	s := storeFor(t, d.catalog)
+	if _, err := s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	x, _ := target(t, s, httpTargetID("GET", "/"+tag+"-login.php"))
+	if len(x.RefIDs) != 10 || x.RefIDs[0] != "z-exact" {
+		t.Fatalf("ref ids %v", x.RefIDs)
+	}
+}
+
+// With nuclei not loaded (a failed first download) but Recog loaded, http targets
+// are not reported unknown, and their nuclei references are not cleared.
+func TestRefreshPerTableRefs(t *testing.T) {
+	d := dsns(t)
+	ctx := context.Background()
+	tag := uniq("pertable")
+	w := storeFor(t, d.writer)
+	if err := w.ReloadRecog(ctx, []RecogRef{{File: "ssh_banners.xml", Protocol: "ssh", Pattern: "^SSH"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ReloadNuclei(ctx, []NucleiRef{{ID: "kept-" + tag, Method: "GET", PathLike: "/" + tag + "-known"}}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	insertRecords(t, d, []reqlog.Record{
+		{ID: tag + "-k", TS: now, Node: "s1", SrcIP: "198.51.100.20", Method: "GET", Path: "/" + tag + "-known"},
+		{ID: tag + "-h", TS: now, Node: "s1", SrcIP: "198.51.100.20", Method: "GET", Path: "/" + tag + "-http"},
+		{Kind: reqlog.KindConn, ID: tag + "-r", TS: now, Node: "s1", SrcIP: "198.51.100.20",
+			Conn: &reqlog.ConnInfo{Transport: "tcp", FirstBytes: []byte("PING " + tag + "\r\n")}},
+	})
+	s := storeFor(t, d.catalog)
+	if _, err := s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ReloadNuclei(ctx, nil); err != nil { // nuclei gone
+		t.Fatal(err)
+	}
+	st, err := s.Refresh(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.NucleiLoaded || !st.RecogLoaded {
+		t.Fatalf("stats %+v", st)
+	}
+	if known, _ := target(t, s, httpTargetID("GET", "/"+tag+"-known")); known.RefSource != "nuclei" {
+		t.Fatalf("nuclei reference cleared while nuclei was not loaded: %+v", known)
+	}
+	unknown, _, err := s.TakeUnknown(ctx, st.UnknownKinds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawRaw bool
+	for _, u := range unknown {
+		if u.Kind == "http" {
+			t.Fatalf("http target reported unknown without nuclei: %+v", u)
+		}
+		if strings.Contains(string(u.Head), tag) {
+			sawRaw = true
+		}
+	}
+	if !sawRaw {
+		t.Fatal("raw unknown not reported")
 	}
 }

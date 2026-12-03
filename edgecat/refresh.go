@@ -25,10 +25,30 @@ type Target struct {
 // RefreshStats is what one Refresh saw.
 type RefreshStats struct {
 	HTTP, Raw, NewRows int
-	// RefsLoaded: the reference tables hold data. Until they do, every target
-	// looks unknown, so the edge pass must not report "unknown" from it.
-	RefsLoaded bool
+	// NucleiLoaded / RecogLoaded: that reference table holds data. Until it does,
+	// the targets it covers (http / raw) all look unknown, so they are neither
+	// re-matched nor reported as unknown.
+	NucleiLoaded, RecogLoaded bool
 }
+
+// UnknownKinds is the target kinds whose references are loaded, so whose
+// unmatched targets really are unknown.
+func (st RefreshStats) UnknownKinds() []string {
+	var k []string
+	if st.NucleiLoaded {
+		k = append(k, "http")
+	}
+	if st.RecogLoaded {
+		k = append(k, "raw")
+	}
+	return k
+}
+
+// binarySignatures: known binary protocols are keyed by their fixed leading bytes,
+// not by Head: their first line or 16 bytes carry per-connection values (a TLS
+// ClientHello's random, length fields), which would make every connection its own
+// target.
+var binarySignatures = map[string]int{"tls": 3, "rdp": 2, "smb": 1}
 
 const maxSamples = 5
 
@@ -153,7 +173,11 @@ func (s *Store) Refresh(ctx context.Context) (RefreshStats, error) {
 		if !public(src) {
 			continue
 		}
-		get(Target{ID: rawTargetID(layer, head), Kind: "raw", Layer: layer, Head: head, Protocol: ProtocolOf(head)}).
+		proto := ProtocolOf(head)
+		if n := binarySignatures[proto]; n > 0 && len(head) > n {
+			head = head[:n]
+		}
+		get(Target{ID: rawTargetID(layer, head), Kind: "raw", Layer: layer, Head: head, Protocol: proto}).
 			add(src, n, first, last, ids)
 	}
 	rows.Close()
@@ -173,12 +197,15 @@ func (s *Store) Refresh(ctx context.Context) (RefreshStats, error) {
 		} else {
 			st.Raw++
 		}
-		b.Queue(`INSERT INTO reqlog.targets (id, kind, layer, method, path, head, protocol,
+		b.Queue(`INSERT INTO reqlog.targets (id, kind, layer, method, path, head, protocol, protocol_by,
 				first_seen, last_seen, hits, sources, sample_ids, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+			VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $7::text IS NOT NULL THEN 'rules' END, $8, $9, $10, $11, $12, now())
 			ON CONFLICT (id) DO UPDATE SET first_seen = EXCLUDED.first_seen, last_seen = EXCLUDED.last_seen,
 				hits = EXCLUDED.hits, sources = EXCLUDED.sources, sample_ids = EXCLUDED.sample_ids,
-				protocol = coalesce(reqlog.targets.protocol, EXCLUDED.protocol), updated_at = now()
+				protocol = coalesce(reqlog.targets.protocol, EXCLUDED.protocol),
+				protocol_by = CASE WHEN reqlog.targets.protocol IS NULL AND EXCLUDED.protocol IS NOT NULL THEN 'rules'
+					ELSE reqlog.targets.protocol_by END,
+				updated_at = now()
 			RETURNING (xmax = 0)`,
 			t.ID, t.Kind, nullable(t.Layer), nullable(t.Method), nullable(t.Path), t.Head, nullable(t.Protocol),
 			t.FirstSeen, t.LastSeen, t.Hits, t.Sources, t.SampleIDs).
@@ -202,16 +229,22 @@ func (s *Store) Refresh(ctx context.Context) (RefreshStats, error) {
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reqlog.ref_nuclei) OR EXISTS (SELECT 1 FROM reqlog.ref_recog)`).
-			Scan(&st.RefsLoaded); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reqlog.ref_nuclei), EXISTS (SELECT 1 FROM reqlog.ref_recog)`).
+			Scan(&st.NucleiLoaded, &st.RecogLoaded); err != nil {
 			return err
 		}
-		if !st.RefsLoaded {
-			return nil // nothing to match against: leave the references as they were
-		}
-		for _, q := range matchSQL {
-			if _, err := tx.Exec(ctx, q); err != nil {
-				return err
+		// A table with nothing in it leaves its targets' references as they were.
+		for _, m := range []struct {
+			loaded bool
+			sql    []string
+		}{{st.NucleiLoaded, nucleiMatchSQL}, {st.RecogLoaded, recogMatchSQL}} {
+			if !m.loaded {
+				continue
+			}
+			for _, q := range m.sql {
+				if _, err := tx.Exec(ctx, q); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -228,21 +261,34 @@ func nullable(s string) any {
 	return s
 }
 
-// matchSQL re-derives every target's references: cleared, then nuclei for http
-// targets (method equal, path LIKE the template's pattern; at most 10), Recog
-// for raw targets by protocol (at most 20 fingerprints).
-var matchSQL = []string{
-	`UPDATE reqlog.targets SET ref_source = NULL, ref_ids = NULL, expected = NULL WHERE ref_source IS NOT NULL`,
+// nucleiMatchSQL re-derives the http targets' references: cleared, then the
+// templates whose method is equal and whose pattern the path is LIKE, the most
+// specific (longest literal part, then fewest wildcards) first, at most 10.
+var nucleiMatchSQL = []string{
+	`UPDATE reqlog.targets SET ref_source = NULL, ref_ids = NULL, expected = NULL WHERE kind = 'http' AND ref_source IS NOT NULL`,
 	`UPDATE reqlog.targets t SET ref_source = 'nuclei', ref_ids = m.ids, expected = jsonb_build_object('nuclei', m.items)
-	FROM (SELECT t2.id, array_agg(x.template_id) AS ids,
-			jsonb_agg(jsonb_build_object('id', x.template_id, 'name', x.name, 'severity', x.severity, 'matchers', x.matchers)) AS items
+	FROM (SELECT t2.id, array_agg(x.template_id ORDER BY x.lit DESC, x.wild, x.template_id) AS ids,
+			jsonb_agg(jsonb_build_object('id', x.template_id, 'name', x.name, 'severity', x.severity, 'matchers', x.matchers)
+				ORDER BY x.lit DESC, x.wild, x.template_id) AS items
 		FROM reqlog.targets t2 CROSS JOIN LATERAL (
-			SELECT DISTINCT ON (n.template_id) n.template_id, n.name, n.severity, n.matchers
-			FROM reqlog.ref_nuclei n WHERE n.method = t2.method AND t2.path LIKE n.path_like
-			ORDER BY n.template_id LIMIT 10) x
+			SELECT * FROM (
+				SELECT DISTINCT ON (n.template_id) n.template_id, n.name, n.severity, n.matchers,
+					length(replace(n.path_like, '%', '')) AS lit,
+					length(n.path_like) - length(replace(n.path_like, '%', '')) AS wild
+				FROM reqlog.ref_nuclei n WHERE n.method = t2.method AND t2.path LIKE n.path_like
+				ORDER BY n.template_id, length(replace(n.path_like, '%', '')) DESC,
+					length(n.path_like) - length(replace(n.path_like, '%', ''))) y
+			ORDER BY y.lit DESC, y.wild, y.template_id LIMIT 10) x
 		WHERE t2.kind = 'http'
 		GROUP BY t2.id) m
 	WHERE t.id = m.id`,
+}
+
+// recogMatchSQL re-derives the raw targets' references: cleared, then Recog
+// fingerprints of the target's protocol (at most 20) — only where the rules named
+// the protocol; a model's guess never becomes a reference.
+var recogMatchSQL = []string{
+	`UPDATE reqlog.targets SET ref_source = NULL, ref_ids = NULL, expected = NULL WHERE kind = 'raw' AND ref_source IS NOT NULL`,
 	`UPDATE reqlog.targets t SET ref_source = 'recog', ref_ids = m.ids, expected = jsonb_build_object('recog', m.items)
 	FROM (SELECT t2.id, array_agg(x.file || '#' || left(md5(x.pattern), 12)) AS ids,
 			jsonb_agg(jsonb_build_object('description', x.description, 'examples', x.examples[1:2], 'params', x.params)) AS items
@@ -250,7 +296,7 @@ var matchSQL = []string{
 			SELECT r.file, r.pattern, r.description, r.examples, r.params
 			FROM reqlog.ref_recog r WHERE r.protocol = t2.protocol
 			ORDER BY r.file, r.description LIMIT 20) x
-		WHERE t2.kind = 'raw' AND t2.protocol IS NOT NULL
+		WHERE t2.kind = 'raw' AND t2.protocol IS NOT NULL AND t2.protocol_by = 'rules'
 		GROUP BY t2.id) m
 	WHERE t.id = m.id`,
 }
