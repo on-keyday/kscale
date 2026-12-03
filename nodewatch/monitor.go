@@ -44,6 +44,10 @@ type Monitor struct {
 	sources []string
 }
 
+// Redact hides the open_port source addresses (as of the last pass that could
+// read them) in a notice sent outside the monitor, e.g. by the edge pass.
+func (m *Monitor) Redact(n Notice) Notice { return redactSources(n, m.sources) }
+
 // RunPass runs one pass. A model failure is returned, but only after the rule
 // notices were sent: an LLM outage must not silence a rule alert.
 func (m *Monitor) RunPass(ctx context.Context) error {

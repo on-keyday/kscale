@@ -18,6 +18,7 @@ import (
 	"github.com/on-keyday/kscale/agentserve"
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/client"
+	"github.com/on-keyday/kscale/edgecat"
 	"github.com/on-keyday/kscale/internal/demo"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
@@ -61,6 +62,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	noticeMax := fs.Int("notice-max-bytes", nodewatch.MaxNoticeBytes, "cap on a notice body; keep it under what the --notify-cmd channel accepts. The model's message gets 3/4 of it (notify refuses longer and the model rewrites)")
 	memoryOn := fs.Bool("memory", true, "use the shared agent memory (CP agent_memory): its notes go into every pass's prompt, the model may remember/forget agent/ notes, and what changed is sent as a notice")
 	consolidateEvery := fs.Duration("consolidate-every", 24*time.Hour, "run the memory consolidation (tidy agent/ notes against the live state) this often; 0 = never. --memory only")
+	edgeDSN := fs.String("edge-catalog-dsn-file", "", "file holding the request log database DSN of the reqlog_catalog role; when set, the edge pass keeps the attack catalog (notes/ai/2026_12_03_edge_catalog.md). Empty = no edge pass")
+	edgeEvery := fs.Duration("edge-every", time.Hour, "edge pass interval (after a monitoring pass, never alongside one); 0 = never")
 	digestEvery := fs.Duration("digest-every", 0, "send the model's own warnings (no rule alert) as a digest this often; 0 = never — they reach the operator as memory notices instead")
 	reqlogDSN := fs.String("reqlog-dsn-file", "", "file holding the request log database DSN (read-only role); when set, the model gets the edge_* request log tools. Empty = none")
 	metricsURL := fs.String("metrics-url", "", "metricsgw's /metrics (what Prometheus scrapes); when set, a rule checks it parses and holds every Running node. Empty = no check")
@@ -166,6 +169,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 
 	// Request log (notes/ai/2026_12_03_request_log.md): fixed read-only queries over
 	// what arrives at the edge, for the monitoring pass, chat and consolidation alike.
+	var reqlogTools []nodewatch.Tool
 	if *reqlogDSN != "" {
 		if raw, err := os.ReadFile(*reqlogDSN); err != nil {
 			logger.Error("nodewatch: request log tools off, DSN file unreadable", "error", err)
@@ -173,10 +177,34 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			logger.Error("nodewatch: request log tools off, bad DSN", "error", err)
 		} else {
 			defer closeFn()
+			reqlogTools = tools
 			registry.AddAll(tools)
 			chatRegistry.AddAll(tools)
 			consolidateRegistry.AddAll(tools)
 			logger.Info("nodewatch: request log tools on", "tools", len(tools))
+		}
+	}
+	// The edge pass (notes/ai/2026_12_03_edge_catalog.md): its own agent over the
+	// catalog tools and the request log reads; its own role, which writes only the
+	// catalog. Sink and Redact are set once the monitor exists.
+	var edge *nodewatch.EdgePass
+	if *edgeDSN != "" {
+		if raw, err := os.ReadFile(*edgeDSN); err != nil {
+			logger.Error("nodewatch: edge pass off, DSN file unreadable", "error", err)
+		} else if store, err := edgecat.NewStore(ctx, strings.TrimSpace(string(raw))); err != nil {
+			logger.Error("nodewatch: edge pass off, bad DSN", "error", err)
+		} else {
+			defer store.Close()
+			edgeRegistry := nodewatch.NewRegistry()
+			edgeRegistry.AddAll(nodewatch.EdgeCatalogTools(store, cfg.Model))
+			edgeRegistry.AddAll(reqlogTools)
+			edgeAgent, err := nodewatch.NewLLMAgent(cfg, edgeRegistry, logger)
+			if err != nil {
+				return err
+			}
+			chatRegistry.AddAll(nodewatch.EdgeCatalogReadTools(store))
+			edge = &nodewatch.EdgePass{Store: store, Agent: edgeAgent, Logger: logger}
+			logger.Info("nodewatch: edge pass on", "every", *edgeEvery)
 		}
 	}
 	chatAgent, err := nodewatch.NewLLMAgent(cfg, chatRegistry, logger)
@@ -217,6 +245,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}
 	monitor := &nodewatch.Monitor{Agent: agent, Rules: ruleRegistry.Caller(), Alerter: alerter, Sink: sink, Logger: logger,
 		Memory: mem, Consolidator: consolidator}
+	if edge != nil {
+		edge.Sink, edge.Redact = sink, monitor.Redact
+	}
 	if mem == nil {
 		*consolidateEvery = 0
 	}
@@ -229,7 +260,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return monitor.RunPass(ctx)
 	}
 	logger.Info("nodewatch: periodic monitoring", "interval", cfg.Interval, "model", cfg.Model, "api", cfg.API, "llm", cfg.LLMHost)
-	return runPeriodic(ctx, monitor, cfg.Interval, *consolidateEvery, logger)
+	if edge == nil {
+		*edgeEvery = 0
+	}
+	return runPeriodic(ctx, monitor, cfg.Interval, *consolidateEvery, edge, *edgeEvery, logger)
 }
 
 // maintainConnection owns the control-plane connection for the process lifetime:
@@ -296,14 +330,24 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 // runPeriodic runs an immediate pass then one every interval until ctx is cancelled.
 // Every consolidateEvery (0 = never), counted from start, the memory consolidation
-// runs right after a pass, never alongside one.
-func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval, consolidateEvery time.Duration, logger *slog.Logger) error {
+// runs right after a pass, never alongside one. The edge pass likewise runs after a
+// pass every edgeEvery (0 = never), the first right after the first pass: the
+// passes share one model, so they never overlap.
+func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval, consolidateEvery time.Duration,
+	edge *nodewatch.EdgePass, edgeEvery time.Duration, logger *slog.Logger) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	lastConsolidation := time.Now()
+	var lastEdge time.Time
 	for {
 		if err := monitor.RunPass(ctx); err != nil {
 			logger.Error("nodewatch pass failed", "error", err)
+		}
+		if edgeEvery > 0 && time.Since(lastEdge) >= edgeEvery {
+			lastEdge = time.Now()
+			if err := edge.Run(ctx); err != nil {
+				logger.Error("nodewatch edge pass failed", "error", err)
+			}
 		}
 		if consolidateEvery > 0 && time.Since(lastConsolidation) >= consolidateEvery {
 			lastConsolidation = time.Now()
