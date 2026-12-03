@@ -50,6 +50,12 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 		// A probe net/http answered itself: no request row, only the bytes it sent.
 		{Kind: reqlog.KindConn, ID: tag + "-c2", TS: now, Node: "s1", SrcIP: src,
 			Conn: &reqlog.ConnInfo{Transport: "tcp", FirstBytes: []byte("OPTIONS / RTSP/1.0\r\n\x00" + tag)}},
+		// A probe sent inside a completed TLS session: its decrypted bytes.
+		{Kind: reqlog.KindConn, ID: tag + "-c3", TS: now, Node: "s1", SrcIP: src,
+			Conn: &reqlog.ConnInfo{Transport: "tcp", TLS: true, HandshakeOK: true, Version: "TLS1.3",
+				Hello:         &reqlog.ClientHello{Fingerprint: "fp-" + tag},
+				FirstBytes:    []byte("\x16\x03\x01raw-" + tag),
+				TLSFirstBytes: []byte("SSH-2.0-inside-" + tag + "\r\n")}},
 		{Kind: reqlog.KindPackets, ID: tag + "-p1", TS: now, Node: "s3", SrcIP: src,
 			Packets: &reqlog.PacketCount{Protocol: "Tcp", Port: 8890, Packets: 77, OpenPort: &yes, Syn: &syn3}},
 		{Kind: reqlog.KindPackets, ID: tag + "-p2", TS: now, Node: "s3", SrcIP: "203.0.113.201",
@@ -113,6 +119,9 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	if !strings.Contains(mustJSON(sum), "EXAMPLE-SCANNER-NET") {
 		t.Errorf("summary top_sources lack the AS: %s", mustJSON(sum))
 	}
+	if !strings.Contains(js, "SSH-2.0-inside-"+tag) {
+		t.Errorf("timeline lacks the bytes sent inside TLS: %s", js)
+	}
 	if !strings.Contains(js, "RTSP/1.0") || !strings.Contains(js, `\\000`+tag) {
 		t.Errorf("timeline lacks the escaped first bytes of the request-less connection: %s", js)
 	}
@@ -156,6 +165,10 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	sent := mustJSON(cs["sent_without_request"])
 	if !strings.Contains(sent, "RTSP/1.0") || !strings.Contains(sent, `\\000`+tag) || strings.Contains(sent, "hello-"+tag) {
 		t.Errorf("sent_without_request: %s", sent)
+	}
+	// Inside TLS: the decrypted bytes, labelled as such; not the raw ClientHello.
+	if !strings.Contains(sent, "SSH-2.0-inside-"+tag) || !strings.Contains(sent, "inside tls") || strings.Contains(sent, "raw-"+tag) {
+		t.Errorf("sent_without_request lacks the decrypted probe: %s", sent)
 	}
 }
 

@@ -16,6 +16,14 @@ import (
 // serverWithTracker wires a tracker into an httptest server the way popcache does.
 func serverWithTracker(t *testing.T, useTLS bool) (*httptest.Server, *memSink) {
 	t.Helper()
+	srv, sink, _ := serverWithTrackerConf(t, useTLS, nil)
+	return srv, sink
+}
+
+// serverWithTrackerConf is serverWithTracker with the tracker returned and the TLS
+// config adjustable (mutate runs before the server starts).
+func serverWithTrackerConf(t *testing.T, useTLS bool, mutate func(*tls.Config)) (*httptest.Server, *memSink, *ConnTracker) {
+	t.Helper()
 	sink := &memSink{}
 	tr := NewConnTracker("s1", sink, slog.New(slog.DiscardHandler))
 	h := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -28,11 +36,16 @@ func serverWithTracker(t *testing.T, useTLS bool) (*httptest.Server, *memSink) {
 	srv.Config.ErrorLog = tr.ErrorLog()
 	if useTLS {
 		srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: tr.ClientHello}
+		if mutate != nil {
+			mutate(srv.TLS)
+		}
+		srv.EnableHTTP2 = true
 		srv.StartTLS()
+		tr.SetupTLS(srv.TLS) // the clone StartTLS serves with, before any connection
 	} else {
 		srv.Start()
 	}
-	return srv, sink
+	return srv, sink, tr
 }
 
 func waitRecords(sink *memSink, pred func([]Record) bool) []Record {
@@ -138,6 +151,9 @@ func TestConnRecordFirstBytesNotHTTP(t *testing.T) {
 	if ci.Requests != 0 || string(ci.FirstBytes) != string(probe) || ci.FirstBytesTruncated {
 		t.Fatalf("first bytes %q truncated=%v requests=%d", ci.FirstBytes, ci.FirstBytesTruncated, ci.Requests)
 	}
+	if ci.TLSFirstBytes != nil {
+		t.Fatalf("plain connection has TLS plaintext %q", ci.TLSFirstBytes)
+	}
 }
 
 // Only the first FirstBytesLimit bytes are kept, and the record says there was more.
@@ -228,13 +244,16 @@ func TestConnRecordGoodHandshake(t *testing.T) {
 // (empty) and "not captured" (nil) must both survive it.
 func TestConnInfoFirstBytesJSON(t *testing.T) {
 	for _, in := range [][]byte{nil, {}, []byte("\x00ab")} {
-		raw, err := json.Marshal(ConnInfo{FirstBytes: in})
+		raw, err := json.Marshal(ConnInfo{FirstBytes: in, TLSFirstBytes: in})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out ConnInfo
 		if err := json.Unmarshal(raw, &out); err != nil {
 			t.Fatal(err)
+		}
+		if (in == nil) != (out.TLSFirstBytes == nil) || string(in) != string(out.TLSFirstBytes) {
+			t.Errorf("TLS: %q (nil=%v) came back as %q (nil=%v) via %s", in, in == nil, out.TLSFirstBytes, out.TLSFirstBytes == nil, raw)
 		}
 		if (in == nil) != (out.FirstBytes == nil) || string(in) != string(out.FirstBytes) {
 			t.Errorf("%q (nil=%v) came back as %q (nil=%v) via %s", in, in == nil, out.FirstBytes, out.FirstBytes == nil, raw)
@@ -270,7 +289,7 @@ func TestCaptureConnKeepsUnreadBytesOnClose(t *testing.T) {
 	client.Write([]byte("CSeq: 1\r\n\r\n"))
 	time.Sleep(50 * time.Millisecond) // let it arrive; nobody reads it
 	server.Close()
-	got, trunc := server.(*captureConn).snapshot()
+	got, trunc, _ := server.(*captureConn).snapshot()
 	if string(got) != "OPTIONS / RTSP/1.0\r\nCSeq: 1\r\n\r\n" || trunc {
 		t.Fatalf("captured %q truncated=%v", got, trunc)
 	}

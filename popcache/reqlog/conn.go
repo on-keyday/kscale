@@ -40,10 +40,24 @@ type ConnInfo struct {
 	// No omitempty: the JSONL file must keep nil and empty apart.
 	FirstBytes          []byte `json:"first_bytes"`
 	FirstBytesTruncated bool   `json:"first_bytes_truncated,omitempty"` // the client sent more than FirstBytesLimit
+	// TLSFirstBytes is what the client sent inside TLS (decrypted application data,
+	// see tlsplain.go), up to FirstBytesLimit: a probe sent after the handshake, a
+	// request, the HTTP/2 preface. nil = not decrypted (not TLS, the handshake did
+	// not complete, a version or suite not handled); empty = nothing sent.
+	TLSFirstBytes          []byte `json:"tls_first_bytes"`
+	TLSFirstBytesTruncated bool   `json:"tls_first_bytes_truncated,omitempty"`
 }
 
-// FirstBytesLimit is how much of each TCP connection's first bytes is kept.
-const FirstBytesLimit = 4096
+// FirstBytesLimit is how much of each TCP connection's first bytes is kept, raw
+// and decrypted. captureLimit is how much raw input is held while the connection
+// is open: more than is kept, so the TLS records after the ClientHello are there
+// to decrypt. serverCaptureLimit: the start of what the server wrote (its
+// ServerHello random is needed for TLS 1.2 keys).
+const (
+	FirstBytesLimit    = 4096
+	captureLimit       = 4 * FirstBytesLimit
+	serverCaptureLimit = 64
+)
 
 // ClientHello is what the client offered — a scanner's or a library's signature.
 type ClientHello struct {
@@ -74,6 +88,8 @@ type connEntry struct {
 	alpn     string
 	closeMsg string
 	done     bool
+	tlsVer   uint16 // negotiated, as numbers, for decrypting
+	suite    uint16
 	capture  *captureConn // nil when the listener was not wrapped by Listener
 }
 
@@ -89,6 +105,7 @@ type ConnTracker struct {
 	sink   Sink
 	logger *slog.Logger
 	boot   int64
+	keys   *keyLog // TLS secrets until their connection's record takes them (tlsplain.go)
 	seq    atomic.Uint64
 
 	mu    sync.Mutex
@@ -98,7 +115,7 @@ type ConnTracker struct {
 // NewConnTracker writes connection records for node to sink; logger receives the
 // HTTP servers' other error-log lines.
 func NewConnTracker(node string, sink Sink, logger *slog.Logger) *ConnTracker {
-	return &ConnTracker{node: node, sink: sink, logger: logger, boot: time.Now().Unix(), conns: map[string]*connEntry{}}
+	return &ConnTracker{node: node, sink: sink, logger: logger, boot: time.Now().Unix(), conns: map[string]*connEntry{}, keys: newKeyLog()}
 }
 
 func addrKey(a net.Addr) string {
@@ -159,21 +176,31 @@ func (l captureListener) Accept() (net.Conn, error) {
 	return &captureConn{Conn: c, buf: []byte{}}, nil
 }
 
-// captureConn copies what is read from it, up to FirstBytesLimit; past that it
-// only notes that there was more.
+// captureConn copies what is read from it, up to captureLimit; past that it only
+// notes that there was more. It also keeps the start of what is written.
 type captureConn struct {
 	net.Conn
 	entry     atomic.Pointer[connEntry] // its record, once ConnContext opened one
 	mu        sync.Mutex
 	buf       []byte
 	truncated bool
+	wbuf      []byte
+}
+
+func (c *captureConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	if room := serverCaptureLimit - len(c.wbuf); room > 0 {
+		c.wbuf = append(c.wbuf, p[:min(len(p), room)]...)
+	}
+	c.mu.Unlock()
+	return c.Conn.Write(p)
 }
 
 func (c *captureConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.mu.Lock()
-		room := FirstBytesLimit - len(c.buf)
+		room := captureLimit - len(c.buf)
 		if n > room {
 			c.truncated = true
 		}
@@ -241,10 +268,12 @@ func (c *captureConn) drain() {
 	}
 }
 
-func (c *captureConn) snapshot() ([]byte, bool) {
+// snapshot returns the client's bytes (up to captureLimit), whether there were
+// more, and the start of what the server wrote.
+func (c *captureConn) snapshot() ([]byte, bool, []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.Clone(c.buf), c.truncated
+	return slices.Clone(c.buf), c.truncated, slices.Clone(c.wbuf)
 }
 
 // ConnState is http.Server.ConnState: a closed or hijacked connection is written out.
@@ -262,6 +291,7 @@ func (t *ConnTracker) ConnState(c net.Conn, st http.ConnState) {
 		e.hsOK = cs.HandshakeComplete
 		if cs.HandshakeComplete {
 			e.version, e.alpn = tlsVersion(cs.Version), cs.NegotiatedProtocol
+			e.tlsVer, e.suite = cs.Version, cs.CipherSuite
 		}
 		e.mu.Unlock()
 	}
@@ -363,10 +393,17 @@ func (t *ConnTracker) finish(e *connEntry) {
 		return
 	}
 	e.done = true
-	var first []byte
-	var truncated bool
+	var first, plain []byte
+	var truncated, plainTruncated bool
 	if e.capture != nil {
-		first, truncated = e.capture.snapshot()
+		raw, rawTruncated, served := e.capture.snapshot()
+		first, truncated = raw, rawTruncated
+		if len(first) > FirstBytesLimit {
+			first, truncated = first[:FirstBytesLimit], true
+		}
+		if e.tls {
+			plain, plainTruncated = t.decrypted(raw, rawTruncated, served, e)
+		}
 	}
 	transport := "tcp"
 	if e.quic {
@@ -383,6 +420,7 @@ func (t *ConnTracker) finish(e *connEntry) {
 			Transport: transport, TLS: e.tls, Hello: e.hello, HandshakeOK: e.hsOK, HandshakeErr: e.hsErr,
 			Version: e.version, ALPN: e.alpn, CloseReason: e.closeMsg, Requests: e.requests.Load(),
 			FirstBytes: first, FirstBytesTruncated: truncated,
+			TLSFirstBytes: plain, TLSFirstBytesTruncated: plainTruncated,
 		},
 		Headers: map[string][]string{},
 	}
@@ -396,6 +434,31 @@ func (t *ConnTracker) finish(e *connEntry) {
 		rec.LocalAddr = e.local.String()
 	}
 	t.sink.Write(rec)
+}
+
+// decrypted takes the connection's secrets from the key log (always, so none
+// stay behind) and, for a completed handshake, decrypts what the client sent.
+func (t *ConnTracker) decrypted(raw []byte, rawTruncated bool, served []byte, e *connEntry) ([]byte, bool) {
+	cr, ok := helloRandom(raw, handshakeClientHello)
+	if !ok {
+		return nil, false
+	}
+	secrets := t.keys.take(cr)
+	if !e.hsOK {
+		return nil, false
+	}
+	if e.tlsVer == tls.VersionTLS12 && (secrets == nil || secrets.master == nil) {
+		// A resumed session: its master secret came with the ticket.
+		if ticket, ok := clientHelloExtension(raw, extensionSessionTicket); ok && len(ticket) > 0 {
+			secrets = t.keys.ticketSecrets(ticket)
+		}
+	}
+	plain, truncated, ok := clientPlaintext(raw, served, e.tlsVer, e.suite, secrets, FirstBytesLimit)
+	if !ok {
+		return nil, false
+	}
+	// Raw input past captureLimit was not seen: there may have been more plaintext.
+	return plain, truncated || rawTruncated
 }
 
 // connFrom returns the connection a request arrived on, if a tracker opened one.

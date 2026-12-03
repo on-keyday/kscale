@@ -136,7 +136,8 @@ func TestPgInserterConnections(t *testing.T) {
 		{Kind: KindConn, ID: id + "-c", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", SrcPort: 5000,
 			Conn: &ConnInfo{Transport: "tcp", TLS: true, HandshakeErr: "tls: client offered only unsupported versions: [301]",
 				Hello:      &ClientHello{SNI: "probe", Versions: []string{"TLS1.0"}, Ciphers: []uint16{0x2f}, Fingerprint: "abc"},
-				FirstBytes: []byte("\x16\x03\x01\x00"), FirstBytesTruncated: true}},
+				FirstBytes: []byte("\x16\x03\x01\x00"), FirstBytesTruncated: true,
+				TLSFirstBytes: []byte("PROBE\x00"), TLSFirstBytesTruncated: true}},
 		{Kind: KindConn, ID: id + "-q", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", SrcPort: 5001,
 			Conn: &ConnInfo{Transport: "quic"}},
 		{ID: id + "-r", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", Method: "GET", Path: "/", ConnID: id + "-c"},
@@ -167,6 +168,15 @@ func TestPgInserterConnections(t *testing.T) {
 	}
 	if string(first) != "\x16\x03\x01\x00" || !trunc {
 		t.Fatalf("first_bytes %q truncated=%v", first, trunc)
+	}
+	var inner []byte
+	var innerTrunc bool
+	if err := rd.QueryRow(ctx, `SELECT tls_first_bytes, tls_first_bytes_truncated FROM reqlog.connections WHERE id=$1`, id+"-c").
+		Scan(&inner, &innerTrunc); err != nil {
+		t.Fatalf("tls first bytes: %v", err)
+	}
+	if string(inner) != "PROBE\x00" || !innerTrunc {
+		t.Fatalf("tls_first_bytes %q truncated=%v", inner, innerTrunc)
 	}
 	// Not captured (QUIC): NULL, not empty.
 	var isNull bool

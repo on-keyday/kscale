@@ -949,6 +949,9 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 
 	tcpConf := tcpTLSConfig(tlsConf)
 	tlsServ.TLSConfig = tcpConf
+	if s.connTracker != nil {
+		s.connTracker.SetupTLS(tcpConf) // connection records carry the decrypted client bytes
+	}
 	lis = tls.NewListener(s.captureFirstBytes(lis), tcpConf)
 
 	err = http2.ConfigureServer(tlsServ, &http2.Server{})

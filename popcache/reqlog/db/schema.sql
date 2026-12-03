@@ -67,6 +67,13 @@ CREATE TABLE IF NOT EXISTS reqlog.connections (
 -- Attacker-controlled bytes: show them escaped or as hex. Added 2026-12-03.
 ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS first_bytes bytea;
 ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS first_bytes_truncated boolean;
+-- tls_first_bytes: what the client sent inside TLS, decrypted (TLS 1.2 and 1.3;
+-- popcache keeps the session secrets in memory only, to read the captured
+-- records when the connection ends), up to 4096 bytes — a probe sent after the
+-- handshake, a request, the HTTP/2 preface. NULL = not decrypted (not TLS, the
+-- handshake did not complete, older rows); empty = nothing sent. Added 2026-12-03.
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS tls_first_bytes bytea;
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS tls_first_bytes_truncated boolean;
 CREATE INDEX IF NOT EXISTS connections_ts ON reqlog.connections (ts);
 CREATE INDEX IF NOT EXISTS connections_src_ts ON reqlog.connections (src_ip, ts);
 CREATE INDEX IF NOT EXISTS connections_fp ON reqlog.connections (hello_fingerprint);
