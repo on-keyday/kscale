@@ -142,6 +142,7 @@ func main() {
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
 	reqLogDir := fs.String("request-log-dir", "", "record every received request as JSON lines here (default <data>/reqlog; \"off\" = don't record)")
 	reqLogMax := fs.Int64("request-log-max-bytes", 100<<20, "disk cap of the request log (two rotated files together)")
+	debugPrefixFile := fs.String("debug-prefix-file", "", "file holding a secret path prefix (e.g. /3f9c...) under which the debug endpoints /statusz /latencyz /streamz /ipz answer; empty = no debug endpoints. A file, so the secret stays out of the process list and the unit")
 	reqLogDB := fs.String("request-log-db-file", "", "file holding the Postgres DSN (insert-only role) the request log is shipped to; empty = keep it on local disk only. A file, so the password stays out of the process list and the unit")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
@@ -162,6 +163,18 @@ func main() {
 	if err != nil {
 		logger.Error("controller", "error", err)
 		os.Exit(1)
+	}
+	// Debug endpoints only under a secret prefix (from a file): they probe how the
+	// edge behaves from the internet, and must not be found by the internet.
+	if *debugPrefixFile != "" {
+		raw, err := os.ReadFile(*debugPrefixFile)
+		prefix := strings.TrimSpace(string(raw))
+		if err != nil || !strings.HasPrefix(prefix, "/") || len(prefix) < 17 {
+			logger.Error("debug endpoints off: the prefix file must hold a path of at least 16 characters after /", "file", *debugPrefixFile, "error", err)
+		} else {
+			ctrl.Server().SetDebugPrefix(prefix)
+			logger.Info("debug endpoints on, under a secret prefix")
+		}
 	}
 	// Request log (notes/ai/2026_12_03_request_log.md): every request this node
 	// receives, as JSON lines on local disk.

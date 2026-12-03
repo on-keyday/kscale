@@ -44,6 +44,11 @@ func DispatchWasmModule(ctx context.Context, c pb.WasmModuleServiceClient, actio
 			}
 			dto.ComputeBudgetMs = uint32(n)
 		}
+		if v, ok := args["answers"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.Answers); err != nil {
+				return "", fmt.Errorf("arg answers: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

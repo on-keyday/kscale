@@ -23,6 +23,9 @@ message WasmInfo {
     // compute_budget_ms: per-hook wasm compute budget (0 = node default);
     // clamped to the node ceiling (popcache_config.wasm_compute_budget_ms).
     uint32 compute_budget_ms = 8;
+    // answers: the module answers every request itself; on failure the node
+    // drops the connection instead of using the origin.
+    bool answers = 9;
 }
 
 // 個別 peer のレスポンスをラップする per-peer エントリ。集約レスポンス内で並ぶ。
@@ -50,6 +53,8 @@ message WasmServiceRegisterRequest {
     // compute_budget_ms: per-hook wasm compute budget (0 = node default);
     // clamped to the node ceiling (popcache_config.wasm_compute_budget_ms).
     uint32 compute_budget_ms = 7;
+    // answers: see WasmInfo.answers.
+    bool answers = 8;
 }
 
 message WasmServiceUnregisterRequest {

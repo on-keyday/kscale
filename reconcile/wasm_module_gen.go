@@ -27,7 +27,7 @@ func WasmModule(ctx context.Context, store WasmModuleDesired, broker *dpbroker.B
 		c := pb.NewWasmServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
 		for _, item := range store.Desired() {
-			if _, err := c.Register(ctx, &pb.WasmServiceRegisterRequest{Id: item.ModuleId, BinaryPath: item.FilePath, Method: item.Method, Path: item.Path, MatchType: item.MatchType, AllowedHosts: item.AllowedHosts, ComputeBudgetMs: item.ComputeBudgetMs}); err != nil {
+			if _, err := c.Register(ctx, &pb.WasmServiceRegisterRequest{Id: item.ModuleId, BinaryPath: item.FilePath, Method: item.Method, Path: item.Path, MatchType: item.MatchType, AllowedHosts: item.AllowedHosts, ComputeBudgetMs: item.ComputeBudgetMs, Answers: item.Answers}); err != nil {
 				logger.Error("reconcile wasm_module: Register failed", "item", item.ModuleId, "error", err)
 				pushErr = err
 			}

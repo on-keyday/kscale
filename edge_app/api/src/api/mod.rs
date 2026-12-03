@@ -145,6 +145,17 @@ impl Request<'_> {
         loosy_or_unknown(&self.info.path.path.data)
     }
 
+    /// The request's query parameters as the host decoded them (key, value);
+    /// a key given several times appears several times, in no particular order.
+    pub fn query(&self) -> impl std::iter::Iterator<Item = (&str, &str)> + '_ {
+        self.info.path.query.iter().map(|field| {
+            (
+                loosy_or_unknown(&field.key.data),
+                loosy_or_unknown(&field.value.data),
+            )
+        })
+    }
+
     pub fn headers(&self) -> impl std::iter::Iterator<Item = (&str, &str)> + '_ {
         self.info.header.fields.iter().map(|field| {
             (

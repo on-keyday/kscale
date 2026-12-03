@@ -42,6 +42,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceWasmModuleAc
 		MatchType:       req.MatchType,
 		AllowedHosts:    req.AllowedHosts,
 		ComputeBudgetMs: req.ComputeBudgetMs,
+		Answers:         req.Answers,
 	}
 	h.store[req.ModuleId] = obj
 	resp := &pbaccess.ResourceWasmModuleActionApplyResponseDTO{
@@ -52,6 +53,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceWasmModuleAc
 		MatchType:       req.MatchType,
 		AllowedHosts:    req.AllowedHosts,
 		ComputeBudgetMs: req.ComputeBudgetMs,
+		Answers:         req.Answers,
 	}
 	h.mu.Unlock()
 	h.notify()

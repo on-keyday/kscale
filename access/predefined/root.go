@@ -377,7 +377,7 @@ const ResourceAcmeActionDeleteAccountArgCaDirUrl = "ca_dir_url"
 
 const ResourceWasmModule = "wasm_module"
 
-var ResourceWasmModuleActionApply = access.NewAction("apply", []string{"module_id", "file_path", "method", "path", "match_type", "allowed_hosts", "compute_budget_ms"})
+var ResourceWasmModuleActionApply = access.NewAction("apply", []string{"module_id", "file_path", "method", "path", "match_type", "allowed_hosts", "compute_budget_ms", "answers"})
 
 const ResourceWasmModuleActionApplyArgModuleId = "module_id"
 const ResourceWasmModuleActionApplyArgFilePath = "file_path"
@@ -386,6 +386,7 @@ const ResourceWasmModuleActionApplyArgPath = "path"
 const ResourceWasmModuleActionApplyArgMatchType = "match_type"
 const ResourceWasmModuleActionApplyArgAllowedHosts = "allowed_hosts"
 const ResourceWasmModuleActionApplyArgComputeBudgetMs = "compute_budget_ms"
+const ResourceWasmModuleActionApplyArgAnswers = "answers"
 
 var ResourceWasmModuleActionList = access.NewAction("list", []string{})
 var ResourceWasmModuleActionDelete = access.NewAction("delete", []string{"module_id"})

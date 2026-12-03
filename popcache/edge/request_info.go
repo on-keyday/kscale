@@ -82,24 +82,24 @@ type ProtocolInfo struct {
 
 func (p *ProtocolInfo) Len() *uint8 {
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
 			return nil
 		}
-		_ = tmp1225 // to prevent unused warnings
-		return &tmp1225.Len
+		_ = tmp1224 // to prevent unused warnings
+		return &tmp1224.Len
 	}
 	return nil
 }
 func (p *ProtocolInfo) SetLen(tmp1213 uint8) bool {
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
-			tmp1225 = &tmp702{}
-			p.tmp701 = tmp1225
+			tmp1224 = &tmp702{}
+			p.tmp701 = tmp1224
 		}
-		_ = tmp1225 // to prevent unused warnings
-		tmp1225.Len = tmp1213
+		_ = tmp1224 // to prevent unused warnings
+		tmp1224.Len = tmp1213
 		return true
 	}
 	return false
@@ -107,28 +107,28 @@ func (p *ProtocolInfo) SetLen(tmp1213 uint8) bool {
 
 func (p *ProtocolInfo) ProtocolName() *[]uint8 {
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
 			return nil
 		}
-		_ = tmp1225 // to prevent unused warnings
-		return &tmp1225.ProtocolName
+		_ = tmp1224 // to prevent unused warnings
+		return &tmp1224.ProtocolName
 	}
 	return nil
 }
 func (p *ProtocolInfo) SetProtocolName(tmp1222 []uint8) bool {
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
-			tmp1225 = &tmp702{}
-			p.tmp701 = tmp1225
+			tmp1224 = &tmp702{}
+			p.tmp701 = tmp1224
 		}
-		_ = tmp1225 // to prevent unused warnings
+		_ = tmp1224 // to prevent unused warnings
 		if len(tmp1222) > int(255) {
 			return false
 		}
-		tmp1225.Len = uint8(len(tmp1222))
-		tmp1225.ProtocolName = tmp1222
+		tmp1224.Len = uint8(len(tmp1222))
+		tmp1224.ProtocolName = tmp1222
 		return true
 	}
 	return false
@@ -147,24 +147,24 @@ func (p *ProtocolInfo) Write(tmp201 io.Writer) error {
 		}
 	}
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1225 // to prevent unused warnings
+		_ = tmp1224 // to prevent unused warnings
 		if tmp201ByteIO != nil {
-			if err := tmp201ByteIO.WriteByte(tmp1225.Len); err != nil {
+			if err := tmp201ByteIO.WriteByte(tmp1224.Len); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tmp201.Write([]byte{tmp1225.Len}); err != nil {
+			if _, err := tmp201.Write([]byte{tmp1224.Len}); err != nil {
 				return err
 			}
 		}
-		if len(tmp1225.ProtocolName) != int(int(tmp1225.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"ProtocolInfo::tmp701::ProtocolName\": expected %d, got %d", int(int(tmp1225.Len)), len(tmp1225.ProtocolName))
+		if len(tmp1224.ProtocolName) != int(int(tmp1224.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"ProtocolInfo::tmp701::ProtocolName\": expected %d, got %d", int(int(tmp1224.Len)), len(tmp1224.ProtocolName))
 		}
-		if _, err := tmp201.Write(tmp1225.ProtocolName); err != nil {
+		if _, err := tmp201.Write(tmp1224.ProtocolName); err != nil {
 			return err
 		}
 	}
@@ -194,26 +194,26 @@ func (p *ProtocolInfo) EncodeSlice(tmp201 []byte, tmp201Offset *int) error {
 	tmp94[0] = uint8(p.Protocol)
 	*tmp201Offset += int(1)
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1225 // to prevent unused warnings
-		tmp1235 := []uint8{}
+		_ = tmp1224 // to prevent unused warnings
+		tmp1237 := []uint8{}
 		if len(tmp201)-*tmp201Offset < int(1) {
 			return errors.New("not enough space to reserve data for field \"ProtocolInfo::tmp701::Len\"")
 		}
-		tmp1235 = tmp201[*tmp201Offset : *tmp201Offset+int(1)]
-		tmp1235[0] = tmp1225.Len
+		tmp1237 = tmp201[*tmp201Offset : *tmp201Offset+int(1)]
+		tmp1237[0] = tmp1224.Len
 		*tmp201Offset += int(1)
-		if len(tmp1225.ProtocolName) != int(int(tmp1225.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"ProtocolInfo::tmp701::ProtocolName\": expected %d, got %d", int(int(tmp1225.Len)), len(tmp1225.ProtocolName))
+		if len(tmp1224.ProtocolName) != int(int(tmp1224.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"ProtocolInfo::tmp701::ProtocolName\": expected %d, got %d", int(int(tmp1224.Len)), len(tmp1224.ProtocolName))
 		}
-		if len(tmp201)-*tmp201Offset < int(0+int(tmp1225.Len)) {
+		if len(tmp201)-*tmp201Offset < int(0+int(tmp1224.Len)) {
 			return errors.New("not enough space to write for field \"ProtocolInfo::tmp701::ProtocolName\"")
 		}
-		copy(tmp201[*tmp201Offset:*tmp201Offset+int(int(tmp1225.Len))], tmp1225.ProtocolName)
-		*tmp201Offset += int(int(tmp1225.Len))
+		copy(tmp201[*tmp201Offset:*tmp201Offset+int(int(tmp1224.Len))], tmp1224.ProtocolName)
+		*tmp201Offset += int(int(tmp1224.Len))
 	}
 	return nil
 }
@@ -237,18 +237,18 @@ func (p *ProtocolInfo) Append(tmp201 []byte) ([]byte, error) {
 	tmp94[0] = uint8(p.Protocol)
 	tmp201 = append(tmp201, tmp94[:1]...)
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1225 // to prevent unused warnings
-		tmp1235 := [1]uint8{}
-		tmp1235[0] = tmp1225.Len
-		tmp201 = append(tmp201, tmp1235[:1]...)
-		if len(tmp1225.ProtocolName) != int(int(tmp1225.Len)) {
-			return nil, fmt.Errorf("size mismatch when writing field \"ProtocolInfo::tmp701::ProtocolName\": expected %d, got %d", int(int(tmp1225.Len)), len(tmp1225.ProtocolName))
+		_ = tmp1224 // to prevent unused warnings
+		tmp1237 := [1]uint8{}
+		tmp1237[0] = tmp1224.Len
+		tmp201 = append(tmp201, tmp1237[:1]...)
+		if len(tmp1224.ProtocolName) != int(int(tmp1224.Len)) {
+			return nil, fmt.Errorf("size mismatch when writing field \"ProtocolInfo::tmp701::ProtocolName\": expected %d, got %d", int(int(tmp1224.Len)), len(tmp1224.ProtocolName))
 		}
-		tmp201 = append(tmp201, tmp1225.ProtocolName...)
+		tmp201 = append(tmp201, tmp1224.ProtocolName...)
 	}
 	return tmp201, nil
 }
@@ -285,15 +285,15 @@ func (p *ProtocolInfo) Read(tmp202 io.Reader) error {
 	}
 	p.Protocol = Protocol(tmp365)
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
-			tmp1225 = &tmp702{}
-			p.tmp701 = tmp1225
+			tmp1224 = &tmp702{}
+			p.tmp701 = tmp1224
 		}
-		_ = tmp1225 // to prevent unused warnings
+		_ = tmp1224 // to prevent unused warnings
 		if tmp202ByteIO != nil {
 			var err error
-			tmp1225.Len, err = tmp202ByteIO.ReadByte()
+			tmp1224.Len, err = tmp202ByteIO.ReadByte()
 			if err != nil {
 				return err
 			}
@@ -307,7 +307,7 @@ func (p *ProtocolInfo) Read(tmp202 io.Reader) error {
 			if n != 1 {
 				return fmt.Errorf("failed to read byte for field \"ProtocolInfo::tmp701::Len\": expected to read 1 byte, but read %d bytes", n)
 			}
-			tmp1225.Len = buf[0]
+			tmp1224.Len = buf[0]
 		}
 		if seeker, ok := tmp202.(io.Seeker); ok {
 			current, err := seeker.Seek(0, io.SeekCurrent)
@@ -322,21 +322,21 @@ func (p *ProtocolInfo) Read(tmp202 io.Reader) error {
 			if err != nil {
 				return err
 			}
-			if (endOffset - current) < int64(int(tmp1225.Len)) {
-				return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(tmp1225.Len)))
+			if (endOffset - current) < int64(int(tmp1224.Len)) {
+				return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(tmp1224.Len)))
 			}
-			tmp1225.ProtocolName = make([]byte, int(tmp1225.Len))
-			if _, err := io.ReadFull(tmp202, tmp1225.ProtocolName[0:0+int(tmp1225.Len)]); err != nil {
+			tmp1224.ProtocolName = make([]byte, int(tmp1224.Len))
+			if _, err := io.ReadFull(tmp202, tmp1224.ProtocolName[0:0+int(tmp1224.Len)]); err != nil {
 				return err
 			}
 		} else {
 			// To mitigate DoS attack, use incremental buffer allocation
 			// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-			io_temp_3866 := bytes.NewBuffer(nil)
-			if _, err := io.CopyN(io_temp_3866, tmp202, int64(int(tmp1225.Len))); err != nil {
+			io_temp_3875 := bytes.NewBuffer(nil)
+			if _, err := io.CopyN(io_temp_3875, tmp202, int64(int(tmp1224.Len))); err != nil {
 				return err
 			}
-			tmp1225.ProtocolName = io_temp_3866.Bytes()
+			tmp1224.ProtocolName = io_temp_3875.Bytes()
 		}
 	}
 	return nil
@@ -370,24 +370,24 @@ func (p *ProtocolInfo) DecodeSlice(tmp202 []byte, tmp202Offset *int) error {
 	tmp365 = tmp67[0]
 	p.Protocol = Protocol(tmp365)
 	if p.Protocol == Protocol_Other {
-		tmp1225, ok := p.tmp701.(*tmp702)
+		tmp1224, ok := p.tmp701.(*tmp702)
 		if !ok {
-			tmp1225 = &tmp702{}
-			p.tmp701 = tmp1225
+			tmp1224 = &tmp702{}
+			p.tmp701 = tmp1224
 		}
-		_ = tmp1225 // to prevent unused warnings
+		_ = tmp1224 // to prevent unused warnings
 		tmp1248 := []uint8{}
 		if len(tmp202)-*tmp202Offset < 1 {
 			return errors.New("not enough data to read for field \"ProtocolInfo::tmp701::Len\"")
 		}
 		tmp1248 = tmp202[*tmp202Offset : *tmp202Offset+1]
 		*tmp202Offset += int(1)
-		tmp1225.Len = tmp1248[0]
-		if len(tmp202)-*tmp202Offset < int(tmp1225.Len) {
+		tmp1224.Len = tmp1248[0]
+		if len(tmp202)-*tmp202Offset < int(tmp1224.Len) {
 			return errors.New("not enough data to read for field \"ProtocolInfo::tmp701::ProtocolName\"")
 		}
-		tmp1225.ProtocolName = tmp202[*tmp202Offset : *tmp202Offset+int(tmp1225.Len)]
-		*tmp202Offset += int(int(tmp1225.Len))
+		tmp1224.ProtocolName = tmp202[*tmp202Offset : *tmp202Offset+int(tmp1224.Len)]
+		*tmp202Offset += int(int(tmp1224.Len))
 	}
 	return nil
 }
@@ -458,12 +458,12 @@ func (e Method) String() string {
 	}
 }
 
-type tmp674 struct {
+type tmp669 struct {
 	Len        uint8
 	MethodName []uint8
 }
 
-func (v *tmp674) isVariant547() {}
+func (v *tmp669) isVariant547() {}
 
 type Variant547 interface {
 	isVariant547()
@@ -471,29 +471,29 @@ type Variant547 interface {
 
 type MethodInfo struct {
 	Method Method
-	tmp672 Variant547
+	tmp670 Variant547
 }
 
 func (m *MethodInfo) Len() *uint8 {
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
 			return nil
 		}
-		_ = tmp1217 // to prevent unused warnings
-		return &tmp1217.Len
+		_ = tmp1220 // to prevent unused warnings
+		return &tmp1220.Len
 	}
 	return nil
 }
-func (m *MethodInfo) SetLen(tmp1198 uint8) bool {
+func (m *MethodInfo) SetLen(tmp1197 uint8) bool {
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
-			tmp1217 = &tmp674{}
-			m.tmp672 = tmp1217
+			tmp1220 = &tmp669{}
+			m.tmp670 = tmp1220
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp1217.Len = tmp1198
+		_ = tmp1220 // to prevent unused warnings
+		tmp1220.Len = tmp1197
 		return true
 	}
 	return false
@@ -501,64 +501,64 @@ func (m *MethodInfo) SetLen(tmp1198 uint8) bool {
 
 func (m *MethodInfo) MethodName() *[]uint8 {
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
 			return nil
 		}
-		_ = tmp1217 // to prevent unused warnings
-		return &tmp1217.MethodName
+		_ = tmp1220 // to prevent unused warnings
+		return &tmp1220.MethodName
 	}
 	return nil
 }
-func (m *MethodInfo) SetMethodName(tmp1193 []uint8) bool {
+func (m *MethodInfo) SetMethodName(tmp1189 []uint8) bool {
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
-			tmp1217 = &tmp674{}
-			m.tmp672 = tmp1217
+			tmp1220 = &tmp669{}
+			m.tmp670 = tmp1220
 		}
-		_ = tmp1217 // to prevent unused warnings
-		if len(tmp1193) > int(255) {
+		_ = tmp1220 // to prevent unused warnings
+		if len(tmp1189) > int(255) {
 			return false
 		}
-		tmp1217.Len = uint8(len(tmp1193))
-		tmp1217.MethodName = tmp1193
+		tmp1220.Len = uint8(len(tmp1189))
+		tmp1220.MethodName = tmp1189
 		return true
 	}
 	return false
 }
 
-func (m *MethodInfo) Write(tmp135 io.Writer) error {
-	tmp135ByteIO, _ := tmp135.(io.ByteWriter)
-	_ = tmp135ByteIO
-	if tmp135ByteIO != nil {
-		if err := tmp135ByteIO.WriteByte(uint8(m.Method)); err != nil {
+func (m *MethodInfo) Write(tmp136 io.Writer) error {
+	tmp136ByteIO, _ := tmp136.(io.ByteWriter)
+	_ = tmp136ByteIO
+	if tmp136ByteIO != nil {
+		if err := tmp136ByteIO.WriteByte(uint8(m.Method)); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp135.Write([]byte{uint8(m.Method)}); err != nil {
+		if _, err := tmp136.Write([]byte{uint8(m.Method)}); err != nil {
 			return err
 		}
 	}
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1217 // to prevent unused warnings
-		if tmp135ByteIO != nil {
-			if err := tmp135ByteIO.WriteByte(tmp1217.Len); err != nil {
+		_ = tmp1220 // to prevent unused warnings
+		if tmp136ByteIO != nil {
+			if err := tmp136ByteIO.WriteByte(tmp1220.Len); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tmp135.Write([]byte{tmp1217.Len}); err != nil {
+			if _, err := tmp136.Write([]byte{tmp1220.Len}); err != nil {
 				return err
 			}
 		}
-		if len(tmp1217.MethodName) != int(int(tmp1217.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"MethodInfo::tmp672::MethodName\": expected %d, got %d", int(int(tmp1217.Len)), len(tmp1217.MethodName))
+		if len(tmp1220.MethodName) != int(int(tmp1220.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"MethodInfo::tmp670::MethodName\": expected %d, got %d", int(int(tmp1220.Len)), len(tmp1220.MethodName))
 		}
-		if _, err := tmp135.Write(tmp1217.MethodName); err != nil {
+		if _, err := tmp136.Write(tmp1220.MethodName); err != nil {
 			return err
 		}
 	}
@@ -579,35 +579,35 @@ func (s *MethodInfo) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MethodInfo) EncodeSlice(tmp135 []byte, tmp135Offset *int) error {
-	tmp1194 := []uint8{}
-	if len(tmp135)-*tmp135Offset < int(1) {
+func (m *MethodInfo) EncodeSlice(tmp136 []byte, tmp136Offset *int) error {
+	tmp1196 := []uint8{}
+	if len(tmp136)-*tmp136Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"MethodInfo::Method\"")
 	}
-	tmp1194 = tmp135[*tmp135Offset : *tmp135Offset+int(1)]
-	tmp1194[0] = uint8(m.Method)
-	*tmp135Offset += int(1)
+	tmp1196 = tmp136[*tmp136Offset : *tmp136Offset+int(1)]
+	tmp1196[0] = uint8(m.Method)
+	*tmp136Offset += int(1)
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp1189 := []uint8{}
-		if len(tmp135)-*tmp135Offset < int(1) {
-			return errors.New("not enough space to reserve data for field \"MethodInfo::tmp672::Len\"")
+		_ = tmp1220 // to prevent unused warnings
+		tmp1190 := []uint8{}
+		if len(tmp136)-*tmp136Offset < int(1) {
+			return errors.New("not enough space to reserve data for field \"MethodInfo::tmp670::Len\"")
 		}
-		tmp1189 = tmp135[*tmp135Offset : *tmp135Offset+int(1)]
-		tmp1189[0] = tmp1217.Len
-		*tmp135Offset += int(1)
-		if len(tmp1217.MethodName) != int(int(tmp1217.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"MethodInfo::tmp672::MethodName\": expected %d, got %d", int(int(tmp1217.Len)), len(tmp1217.MethodName))
+		tmp1190 = tmp136[*tmp136Offset : *tmp136Offset+int(1)]
+		tmp1190[0] = tmp1220.Len
+		*tmp136Offset += int(1)
+		if len(tmp1220.MethodName) != int(int(tmp1220.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"MethodInfo::tmp670::MethodName\": expected %d, got %d", int(int(tmp1220.Len)), len(tmp1220.MethodName))
 		}
-		if len(tmp135)-*tmp135Offset < int(0+int(tmp1217.Len)) {
-			return errors.New("not enough space to write for field \"MethodInfo::tmp672::MethodName\"")
+		if len(tmp136)-*tmp136Offset < int(0+int(tmp1220.Len)) {
+			return errors.New("not enough space to write for field \"MethodInfo::tmp670::MethodName\"")
 		}
-		copy(tmp135[*tmp135Offset:*tmp135Offset+int(int(tmp1217.Len))], tmp1217.MethodName)
-		*tmp135Offset += int(int(tmp1217.Len))
+		copy(tmp136[*tmp136Offset:*tmp136Offset+int(int(tmp1220.Len))], tmp1220.MethodName)
+		*tmp136Offset += int(int(tmp1220.Len))
 	}
 	return nil
 }
@@ -626,25 +626,25 @@ func (s *MethodInfo) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MethodInfo) Append(tmp135 []byte) ([]byte, error) {
-	tmp1194 := [1]uint8{}
-	tmp1194[0] = uint8(m.Method)
-	tmp135 = append(tmp135, tmp1194[:1]...)
+func (m *MethodInfo) Append(tmp136 []byte) ([]byte, error) {
+	tmp1196 := [1]uint8{}
+	tmp1196[0] = uint8(m.Method)
+	tmp136 = append(tmp136, tmp1196[:1]...)
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp1189 := [1]uint8{}
-		tmp1189[0] = tmp1217.Len
-		tmp135 = append(tmp135, tmp1189[:1]...)
-		if len(tmp1217.MethodName) != int(int(tmp1217.Len)) {
-			return nil, fmt.Errorf("size mismatch when writing field \"MethodInfo::tmp672::MethodName\": expected %d, got %d", int(int(tmp1217.Len)), len(tmp1217.MethodName))
+		_ = tmp1220 // to prevent unused warnings
+		tmp1190 := [1]uint8{}
+		tmp1190[0] = tmp1220.Len
+		tmp136 = append(tmp136, tmp1190[:1]...)
+		if len(tmp1220.MethodName) != int(int(tmp1220.Len)) {
+			return nil, fmt.Errorf("size mismatch when writing field \"MethodInfo::tmp670::MethodName\": expected %d, got %d", int(int(tmp1220.Len)), len(tmp1220.MethodName))
 		}
-		tmp135 = append(tmp135, tmp1217.MethodName...)
+		tmp136 = append(tmp136, tmp1220.MethodName...)
 	}
-	return tmp135, nil
+	return tmp136, nil
 }
 func (s *MethodInfo) MustAppend(buf []byte) []byte {
 	var err error
@@ -655,13 +655,13 @@ func (s *MethodInfo) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (m *MethodInfo) Read(tmp136 io.Reader) error {
-	tmp136ByteIO, _ := tmp136.(io.ByteReader)
-	_ = tmp136ByteIO
-	tmp1211 := uint8(0)
-	if tmp136ByteIO != nil {
+func (m *MethodInfo) Read(tmp137 io.Reader) error {
+	tmp137ByteIO, _ := tmp137.(io.ByteReader)
+	_ = tmp137ByteIO
+	tmp1210 := uint8(0)
+	if tmp137ByteIO != nil {
 		var err error
-		tmp1211, err = tmp136ByteIO.ReadByte()
+		tmp1210, err = tmp137ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
@@ -669,25 +669,25 @@ func (m *MethodInfo) Read(tmp136 io.Reader) error {
 		var err error
 		var n int
 		buf := [1]byte{0}
-		if n, err = io.ReadFull(tmp136, buf[:]); err != nil {
+		if n, err = io.ReadFull(tmp137, buf[:]); err != nil {
 			return err
 		}
 		if n != 1 {
 			return fmt.Errorf("failed to read byte for field \"MethodInfo::Method\": expected to read 1 byte, but read %d bytes", n)
 		}
-		tmp1211 = buf[0]
+		tmp1210 = buf[0]
 	}
-	m.Method = Method(tmp1211)
+	m.Method = Method(tmp1210)
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
-			tmp1217 = &tmp674{}
-			m.tmp672 = tmp1217
+			tmp1220 = &tmp669{}
+			m.tmp670 = tmp1220
 		}
-		_ = tmp1217 // to prevent unused warnings
-		if tmp136ByteIO != nil {
+		_ = tmp1220 // to prevent unused warnings
+		if tmp137ByteIO != nil {
 			var err error
-			tmp1217.Len, err = tmp136ByteIO.ReadByte()
+			tmp1220.Len, err = tmp137ByteIO.ReadByte()
 			if err != nil {
 				return err
 			}
@@ -695,15 +695,15 @@ func (m *MethodInfo) Read(tmp136 io.Reader) error {
 			var err error
 			var n int
 			buf := [1]byte{0}
-			if n, err = io.ReadFull(tmp136, buf[:]); err != nil {
+			if n, err = io.ReadFull(tmp137, buf[:]); err != nil {
 				return err
 			}
 			if n != 1 {
-				return fmt.Errorf("failed to read byte for field \"MethodInfo::tmp672::Len\": expected to read 1 byte, but read %d bytes", n)
+				return fmt.Errorf("failed to read byte for field \"MethodInfo::tmp670::Len\": expected to read 1 byte, but read %d bytes", n)
 			}
-			tmp1217.Len = buf[0]
+			tmp1220.Len = buf[0]
 		}
-		if seeker, ok := tmp136.(io.Seeker); ok {
+		if seeker, ok := tmp137.(io.Seeker); ok {
 			current, err := seeker.Seek(0, io.SeekCurrent)
 			if err != nil {
 				return err
@@ -716,21 +716,21 @@ func (m *MethodInfo) Read(tmp136 io.Reader) error {
 			if err != nil {
 				return err
 			}
-			if (endOffset - current) < int64(int(tmp1217.Len)) {
-				return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(tmp1217.Len)))
+			if (endOffset - current) < int64(int(tmp1220.Len)) {
+				return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(tmp1220.Len)))
 			}
-			tmp1217.MethodName = make([]byte, int(tmp1217.Len))
-			if _, err := io.ReadFull(tmp136, tmp1217.MethodName[0:0+int(tmp1217.Len)]); err != nil {
+			tmp1220.MethodName = make([]byte, int(tmp1220.Len))
+			if _, err := io.ReadFull(tmp137, tmp1220.MethodName[0:0+int(tmp1220.Len)]); err != nil {
 				return err
 			}
 		} else {
 			// To mitigate DoS attack, use incremental buffer allocation
 			// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-			io_temp_3312 := bytes.NewBuffer(nil)
-			if _, err := io.CopyN(io_temp_3312, tmp136, int64(int(tmp1217.Len))); err != nil {
+			io_temp_3322 := bytes.NewBuffer(nil)
+			if _, err := io.CopyN(io_temp_3322, tmp137, int64(int(tmp1220.Len))); err != nil {
 				return err
 			}
-			tmp1217.MethodName = io_temp_3312.Bytes()
+			tmp1220.MethodName = io_temp_3322.Bytes()
 		}
 	}
 	return nil
@@ -753,35 +753,35 @@ func (s *MethodInfo) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (m *MethodInfo) DecodeSlice(tmp136 []byte, tmp136Offset *int) error {
-	tmp1211 := uint8(0)
-	tmp1209 := []uint8{}
-	if len(tmp136)-*tmp136Offset < 1 {
+func (m *MethodInfo) DecodeSlice(tmp137 []byte, tmp137Offset *int) error {
+	tmp1210 := uint8(0)
+	tmp1208 := []uint8{}
+	if len(tmp137)-*tmp137Offset < 1 {
 		return errors.New("not enough data to read for field \"MethodInfo::Method\"")
 	}
-	tmp1209 = tmp136[*tmp136Offset : *tmp136Offset+1]
-	*tmp136Offset += int(1)
-	tmp1211 = tmp1209[0]
-	m.Method = Method(tmp1211)
+	tmp1208 = tmp137[*tmp137Offset : *tmp137Offset+1]
+	*tmp137Offset += int(1)
+	tmp1210 = tmp1208[0]
+	m.Method = Method(tmp1210)
 	if m.Method == Method_OTHER {
-		tmp1217, ok := m.tmp672.(*tmp674)
+		tmp1220, ok := m.tmp670.(*tmp669)
 		if !ok {
-			tmp1217 = &tmp674{}
-			m.tmp672 = tmp1217
+			tmp1220 = &tmp669{}
+			m.tmp670 = tmp1220
 		}
-		_ = tmp1217 // to prevent unused warnings
+		_ = tmp1220 // to prevent unused warnings
 		tmp1205 := []uint8{}
-		if len(tmp136)-*tmp136Offset < 1 {
-			return errors.New("not enough data to read for field \"MethodInfo::tmp672::Len\"")
+		if len(tmp137)-*tmp137Offset < 1 {
+			return errors.New("not enough data to read for field \"MethodInfo::tmp670::Len\"")
 		}
-		tmp1205 = tmp136[*tmp136Offset : *tmp136Offset+1]
-		*tmp136Offset += int(1)
-		tmp1217.Len = tmp1205[0]
-		if len(tmp136)-*tmp136Offset < int(tmp1217.Len) {
-			return errors.New("not enough data to read for field \"MethodInfo::tmp672::MethodName\"")
+		tmp1205 = tmp137[*tmp137Offset : *tmp137Offset+1]
+		*tmp137Offset += int(1)
+		tmp1220.Len = tmp1205[0]
+		if len(tmp137)-*tmp137Offset < int(tmp1220.Len) {
+			return errors.New("not enough data to read for field \"MethodInfo::tmp670::MethodName\"")
 		}
-		tmp1217.MethodName = tmp136[*tmp136Offset : *tmp136Offset+int(tmp1217.Len)]
-		*tmp136Offset += int(int(tmp1217.Len))
+		tmp1220.MethodName = tmp137[*tmp137Offset : *tmp137Offset+int(tmp1220.Len)]
+		*tmp137Offset += int(int(tmp1220.Len))
 	}
 	return nil
 }
@@ -822,9 +822,9 @@ func (p *PathInfo) SetQuery(tmp1116 []Field) bool {
 func (p *PathInfo) Write(tmp152 io.Writer) error {
 	tmp152ByteIO, _ := tmp152.(io.ByteWriter)
 	_ = tmp152ByteIO
-	tmp1128 := p.Path.Write(tmp152)
-	if tmp1128 != nil {
-		return tmp1128
+	tmp1127 := p.Path.Write(tmp152)
+	if tmp1127 != nil {
+		return tmp1127
 	}
 	if tmp152ByteIO != nil {
 		if err := tmp152ByteIO.WriteByte(p.QueryLen); err != nil {
@@ -840,9 +840,9 @@ func (p *PathInfo) Write(tmp152 io.Writer) error {
 	}
 	tmp193 := int(0)
 	for tmp193 < int(p.QueryLen) {
-		tmp1121 := p.Query[tmp193].Write(tmp152)
-		if tmp1121 != nil {
-			return tmp1121
+		tmp1120 := p.Query[tmp193].Write(tmp152)
+		if tmp1120 != nil {
+			return tmp1120
 		}
 		tmp193 = tmp193 + int(1)
 	}
@@ -864,25 +864,25 @@ func (s *PathInfo) MustEncodeCopy(reserved []byte) []byte {
 	return buf
 }
 func (p *PathInfo) EncodeSlice(tmp152 []byte, tmp152Offset *int) error {
-	tmp1128 := p.Path.EncodeSlice(tmp152, tmp152Offset)
-	if tmp1128 != nil {
-		return tmp1128
+	tmp1127 := p.Path.EncodeSlice(tmp152, tmp152Offset)
+	if tmp1127 != nil {
+		return tmp1127
 	}
-	tmp1126 := []uint8{}
+	tmp1125 := []uint8{}
 	if len(tmp152)-*tmp152Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"PathInfo::QueryLen\"")
 	}
-	tmp1126 = tmp152[*tmp152Offset : *tmp152Offset+int(1)]
-	tmp1126[0] = p.QueryLen
+	tmp1125 = tmp152[*tmp152Offset : *tmp152Offset+int(1)]
+	tmp1125[0] = p.QueryLen
 	*tmp152Offset += int(1)
 	if len(p.Query) != int(int(p.QueryLen)) {
 		return fmt.Errorf("size mismatch when writing field \"PathInfo::Query\": expected %d, got %d", int(int(p.QueryLen)), len(p.Query))
 	}
 	tmp193 := int(0)
 	for tmp193 < int(p.QueryLen) {
-		tmp1121 := p.Query[tmp193].EncodeSlice(tmp152, tmp152Offset)
-		if tmp1121 != nil {
-			return tmp1121
+		tmp1120 := p.Query[tmp193].EncodeSlice(tmp152, tmp152Offset)
+		if tmp1120 != nil {
+			return tmp1120
 		}
 		tmp193 = tmp193 + int(1)
 	}
@@ -904,25 +904,25 @@ func (s *PathInfo) MustEncode(reserved []byte) []byte {
 	return buf
 }
 func (p *PathInfo) Append(tmp152 []byte) ([]byte, error) {
-	var tmp1128 error
-	tmp152, tmp1128 = p.Path.Append(tmp152)
+	var tmp1127 error
+	tmp152, tmp1127 = p.Path.Append(tmp152)
 
-	if tmp1128 != nil {
-		return nil, tmp1128
+	if tmp1127 != nil {
+		return nil, tmp1127
 	}
-	tmp1126 := [1]uint8{}
-	tmp1126[0] = p.QueryLen
-	tmp152 = append(tmp152, tmp1126[:1]...)
+	tmp1125 := [1]uint8{}
+	tmp1125[0] = p.QueryLen
+	tmp152 = append(tmp152, tmp1125[:1]...)
 	if len(p.Query) != int(int(p.QueryLen)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"PathInfo::Query\": expected %d, got %d", int(int(p.QueryLen)), len(p.Query))
 	}
 	tmp193 := int(0)
 	for tmp193 < int(p.QueryLen) {
-		var tmp1121 error
-		tmp152, tmp1121 = p.Query[tmp193].Append(tmp152)
+		var tmp1120 error
+		tmp152, tmp1120 = p.Query[tmp193].Append(tmp152)
 
-		if tmp1121 != nil {
-			return nil, tmp1121
+		if tmp1120 != nil {
+			return nil, tmp1120
 		}
 		tmp193 = tmp193 + int(1)
 	}
@@ -940,9 +940,9 @@ func (s *PathInfo) MustAppend(buf []byte) []byte {
 func (p *PathInfo) Read(tmp153 io.Reader) error {
 	tmp153ByteIO, _ := tmp153.(io.ByteReader)
 	_ = tmp153ByteIO
-	tmp1141 := p.Path.Read(tmp153)
-	if tmp1141 != nil {
-		return tmp1141
+	tmp1138 := p.Path.Read(tmp153)
+	if tmp1138 != nil {
+		return tmp1138
 	}
 	if tmp153ByteIO != nil {
 		var err error
@@ -962,15 +962,15 @@ func (p *PathInfo) Read(tmp153 io.Reader) error {
 		}
 		p.QueryLen = buf[0]
 	}
-	tmp655 := int(0)
-	for tmp655 < int(p.QueryLen) {
-		tmp654 := Field{}
-		tmp1136 := tmp654.Read(tmp153)
-		if tmp1136 != nil {
-			return tmp1136
+	tmp657 := int(0)
+	for tmp657 < int(p.QueryLen) {
+		tmp656 := Field{}
+		tmp1133 := tmp656.Read(tmp153)
+		if tmp1133 != nil {
+			return tmp1133
 		}
-		p.Query = append(p.Query, tmp654)
-		tmp655 = tmp655 + int(1)
+		p.Query = append(p.Query, tmp656)
+		tmp657 = tmp657 + int(1)
 	}
 	return nil
 }
@@ -993,26 +993,26 @@ func (s *PathInfo) DecodeExactCopy(buf []byte) error {
 	return nil
 }
 func (p *PathInfo) DecodeSlice(tmp153 []byte, tmp153Offset *int) error {
-	tmp1141 := p.Path.DecodeSlice(tmp153, tmp153Offset)
-	if tmp1141 != nil {
-		return tmp1141
+	tmp1138 := p.Path.DecodeSlice(tmp153, tmp153Offset)
+	if tmp1138 != nil {
+		return tmp1138
 	}
-	tmp1139 := []uint8{}
+	tmp1136 := []uint8{}
 	if len(tmp153)-*tmp153Offset < 1 {
 		return errors.New("not enough data to read for field \"PathInfo::QueryLen\"")
 	}
-	tmp1139 = tmp153[*tmp153Offset : *tmp153Offset+1]
+	tmp1136 = tmp153[*tmp153Offset : *tmp153Offset+1]
 	*tmp153Offset += int(1)
-	p.QueryLen = tmp1139[0]
-	tmp655 := int(0)
-	for tmp655 < int(p.QueryLen) {
-		tmp654 := Field{}
-		tmp1136 := tmp654.DecodeSlice(tmp153, tmp153Offset)
-		if tmp1136 != nil {
-			return tmp1136
+	p.QueryLen = tmp1136[0]
+	tmp657 := int(0)
+	for tmp657 < int(p.QueryLen) {
+		tmp656 := Field{}
+		tmp1133 := tmp656.DecodeSlice(tmp153, tmp153Offset)
+		if tmp1133 != nil {
+			return tmp1133
 		}
-		p.Query = append(p.Query, tmp654)
-		tmp655 = tmp655 + int(1)
+		p.Query = append(p.Query, tmp656)
+		tmp657 = tmp657 + int(1)
 	}
 	return nil
 }
@@ -1159,11 +1159,11 @@ func (s *String) Read(tmp114 io.Reader) error {
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_3491 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_3491, tmp114, int64(int(s.Len))); err != nil {
+		io_temp_3495 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_3495, tmp114, int64(int(s.Len))); err != nil {
 			return err
 		}
-		s.Data = io_temp_3491.Bytes()
+		s.Data = io_temp_3495.Bytes()
 	}
 	return nil
 }
@@ -1225,13 +1225,13 @@ type Field struct {
 }
 
 func (f *Field) Write(tmp255 io.Writer) error {
-	tmp1147 := f.Key.Write(tmp255)
-	if tmp1147 != nil {
-		return tmp1147
+	tmp1146 := f.Key.Write(tmp255)
+	if tmp1146 != nil {
+		return tmp1146
 	}
-	tmp1145 := f.Value.Write(tmp255)
-	if tmp1145 != nil {
-		return tmp1145
+	tmp1144 := f.Value.Write(tmp255)
+	if tmp1144 != nil {
+		return tmp1144
 	}
 	return nil
 }
@@ -1251,13 +1251,13 @@ func (s *Field) MustEncodeCopy(reserved []byte) []byte {
 	return buf
 }
 func (f *Field) EncodeSlice(tmp255 []byte, tmp255Offset *int) error {
-	tmp1147 := f.Key.EncodeSlice(tmp255, tmp255Offset)
-	if tmp1147 != nil {
-		return tmp1147
+	tmp1146 := f.Key.EncodeSlice(tmp255, tmp255Offset)
+	if tmp1146 != nil {
+		return tmp1146
 	}
-	tmp1145 := f.Value.EncodeSlice(tmp255, tmp255Offset)
-	if tmp1145 != nil {
-		return tmp1145
+	tmp1144 := f.Value.EncodeSlice(tmp255, tmp255Offset)
+	if tmp1144 != nil {
+		return tmp1144
 	}
 	return nil
 }
@@ -1277,17 +1277,17 @@ func (s *Field) MustEncode(reserved []byte) []byte {
 	return buf
 }
 func (f *Field) Append(tmp255 []byte) ([]byte, error) {
-	var tmp1147 error
-	tmp255, tmp1147 = f.Key.Append(tmp255)
+	var tmp1146 error
+	tmp255, tmp1146 = f.Key.Append(tmp255)
 
-	if tmp1147 != nil {
-		return nil, tmp1147
+	if tmp1146 != nil {
+		return nil, tmp1146
 	}
-	var tmp1145 error
-	tmp255, tmp1145 = f.Value.Append(tmp255)
+	var tmp1144 error
+	tmp255, tmp1144 = f.Value.Append(tmp255)
 
-	if tmp1145 != nil {
-		return nil, tmp1145
+	if tmp1144 != nil {
+		return nil, tmp1144
 	}
 	return tmp255, nil
 }
@@ -1301,13 +1301,13 @@ func (s *Field) MustAppend(buf []byte) []byte {
 }
 
 func (f *Field) Read(tmp256 io.Reader) error {
-	tmp1153 := f.Key.Read(tmp256)
-	if tmp1153 != nil {
-		return tmp1153
+	tmp1152 := f.Key.Read(tmp256)
+	if tmp1152 != nil {
+		return tmp1152
 	}
-	tmp1151 := f.Value.Read(tmp256)
-	if tmp1151 != nil {
-		return tmp1151
+	tmp1150 := f.Value.Read(tmp256)
+	if tmp1150 != nil {
+		return tmp1150
 	}
 	return nil
 }
@@ -1330,13 +1330,13 @@ func (s *Field) DecodeExactCopy(buf []byte) error {
 	return nil
 }
 func (f *Field) DecodeSlice(tmp256 []byte, tmp256Offset *int) error {
-	tmp1153 := f.Key.DecodeSlice(tmp256, tmp256Offset)
-	if tmp1153 != nil {
-		return tmp1153
+	tmp1152 := f.Key.DecodeSlice(tmp256, tmp256Offset)
+	if tmp1152 != nil {
+		return tmp1152
 	}
-	tmp1151 := f.Value.DecodeSlice(tmp256, tmp256Offset)
-	if tmp1151 != nil {
-		return tmp1151
+	tmp1150 := f.Value.DecodeSlice(tmp256, tmp256Offset)
+	if tmp1150 != nil {
+		return tmp1150
 	}
 	return nil
 }
@@ -1382,13 +1382,13 @@ func (h *Header) Write(tmp107 io.Writer) error {
 	if len(h.Fields) != int(int(h.Len)) {
 		return fmt.Errorf("size mismatch when writing field \"Header::Fields\": expected %d, got %d", int(int(h.Len)), len(h.Fields))
 	}
-	tmp644 := int(0)
-	for tmp644 < int(h.Len) {
-		tmp1105 := h.Fields[tmp644].Write(tmp107)
+	tmp645 := int(0)
+	for tmp645 < int(h.Len) {
+		tmp1105 := h.Fields[tmp645].Write(tmp107)
 		if tmp1105 != nil {
 			return tmp1105
 		}
-		tmp644 = tmp644 + int(1)
+		tmp645 = tmp645 + int(1)
 	}
 	return nil
 }
@@ -1418,13 +1418,13 @@ func (h *Header) EncodeSlice(tmp107 []byte, tmp107Offset *int) error {
 	if len(h.Fields) != int(int(h.Len)) {
 		return fmt.Errorf("size mismatch when writing field \"Header::Fields\": expected %d, got %d", int(int(h.Len)), len(h.Fields))
 	}
-	tmp644 := int(0)
-	for tmp644 < int(h.Len) {
-		tmp1105 := h.Fields[tmp644].EncodeSlice(tmp107, tmp107Offset)
+	tmp645 := int(0)
+	for tmp645 < int(h.Len) {
+		tmp1105 := h.Fields[tmp645].EncodeSlice(tmp107, tmp107Offset)
 		if tmp1105 != nil {
 			return tmp1105
 		}
-		tmp644 = tmp644 + int(1)
+		tmp645 = tmp645 + int(1)
 	}
 	return nil
 }
@@ -1450,15 +1450,15 @@ func (h *Header) Append(tmp107 []byte) ([]byte, error) {
 	if len(h.Fields) != int(int(h.Len)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"Header::Fields\": expected %d, got %d", int(int(h.Len)), len(h.Fields))
 	}
-	tmp644 := int(0)
-	for tmp644 < int(h.Len) {
+	tmp645 := int(0)
+	for tmp645 < int(h.Len) {
 		var tmp1105 error
-		tmp107, tmp1105 = h.Fields[tmp644].Append(tmp107)
+		tmp107, tmp1105 = h.Fields[tmp645].Append(tmp107)
 
 		if tmp1105 != nil {
 			return nil, tmp1105
 		}
-		tmp644 = tmp644 + int(1)
+		tmp645 = tmp645 + int(1)
 	}
 	return tmp107, nil
 }
@@ -1477,15 +1477,15 @@ func (h *Header) Read(tmp108 io.Reader) error {
 		return err
 	}
 	h.Len = binary.LittleEndian.Uint16(tmp1112[:])
-	tmp646 := int(0)
-	for tmp646 < int(h.Len) {
+	tmp648 := int(0)
+	for tmp648 < int(h.Len) {
 		tmp1110 := Field{}
 		tmp1183 := tmp1110.Read(tmp108)
 		if tmp1183 != nil {
 			return tmp1183
 		}
 		h.Fields = append(h.Fields, tmp1110)
-		tmp646 = tmp646 + int(1)
+		tmp648 = tmp648 + int(1)
 	}
 	return nil
 }
@@ -1515,15 +1515,15 @@ func (h *Header) DecodeSlice(tmp108 []byte, tmp108Offset *int) error {
 	tmp1112 = tmp108[*tmp108Offset : *tmp108Offset+2]
 	*tmp108Offset += int(2)
 	h.Len = binary.LittleEndian.Uint16(tmp1112[:])
-	tmp646 := int(0)
-	for tmp646 < int(h.Len) {
+	tmp648 := int(0)
+	for tmp648 < int(h.Len) {
 		tmp1110 := Field{}
 		tmp1183 := tmp1110.DecodeSlice(tmp108, tmp108Offset)
 		if tmp1183 != nil {
 			return tmp1183
 		}
 		h.Fields = append(h.Fields, tmp1110)
-		tmp646 = tmp646 + int(1)
+		tmp648 = tmp648 + int(1)
 	}
 	return nil
 }
@@ -1552,12 +1552,12 @@ type Body struct {
 	Body   []uint8
 }
 
-func (b *Body) SetBody(tmp1093 []uint8) bool {
-	if len(tmp1093) > int(4294967295) {
+func (b *Body) SetBody(tmp1094 []uint8) bool {
+	if len(tmp1094) > int(4294967295) {
 		return false
 	}
-	b.Len = uint32(len(tmp1093))
-	b.Body = tmp1093
+	b.Len = uint32(len(tmp1094))
+	b.Body = tmp1094
 	return true
 }
 
@@ -1691,11 +1691,11 @@ func (b *Body) Read(tmp190 io.Reader) error {
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_3146 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_3146, tmp190, int64(int(b.Len))); err != nil {
+		io_temp_3151 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_3151, tmp190, int64(int(b.Len))); err != nil {
 			return err
 		}
-		b.Body = io_temp_3146.Bytes()
+		b.Body = io_temp_3151.Bytes()
 	}
 	return nil
 }
@@ -1775,8 +1775,8 @@ func (a *Address) SetIsV6(value bool) bool {
 	}
 	return a.setIsV6(intVal)
 }
-func (a *Address) setIsV6(tmp1241 uint8) bool {
-	a.tmp265 = (a.tmp265 & (^(uint8(1) << uint8(7)))) | ((uint8(tmp1241) & uint8(1)) << uint8(7))
+func (a *Address) setIsV6(tmp1230 uint8) bool {
+	a.tmp265 = (a.tmp265 & (^(uint8(1) << uint8(7)))) | ((uint8(tmp1230) & uint8(1)) << uint8(7))
 	return true
 }
 
@@ -1784,8 +1784,8 @@ func (a *Address) Reserved() uint8 {
 	return uint8(((a.tmp265 >> uint8(0)) & uint8(127)))
 }
 
-func (a *Address) SetReserved(tmp1234 uint8) bool {
-	a.tmp265 = (a.tmp265 & (^(uint8(127) << uint8(0)))) | ((uint8(tmp1234) & uint8(127)) << uint8(0))
+func (a *Address) SetReserved(tmp1235 uint8) bool {
+	a.tmp265 = (a.tmp265 & (^(uint8(127) << uint8(0)))) | ((uint8(tmp1235) & uint8(127)) << uint8(0))
 	return true
 }
 
@@ -1807,14 +1807,14 @@ type Variant402 interface {
 
 type Address struct {
 	tmp265 uint8
-	tmp637 Variant402
+	tmp638 Variant402
 }
 
 func (a *Address) AddrV4() *[4]uint8 {
 	if a.isV6() == 1 {
 		return nil
 	} else {
-		tmp1080, ok := a.tmp637.(*tmp1081)
+		tmp1080, ok := a.tmp638.(*tmp1081)
 		if !ok {
 			return nil
 		}
@@ -1823,17 +1823,17 @@ func (a *Address) AddrV4() *[4]uint8 {
 	}
 	return nil
 }
-func (a *Address) SetAddrV4(tmp1210 [4]uint8) bool {
+func (a *Address) SetAddrV4(tmp1209 [4]uint8) bool {
 	if a.isV6() == 1 {
 		return false
 	} else {
-		tmp1080, ok := a.tmp637.(*tmp1081)
+		tmp1080, ok := a.tmp638.(*tmp1081)
 		if !ok {
 			tmp1080 = &tmp1081{}
-			a.tmp637 = tmp1080
+			a.tmp638 = tmp1080
 		}
 		_ = tmp1080 // to prevent unused warnings
-		tmp1080.AddrV4 = tmp1210
+		tmp1080.AddrV4 = tmp1209
 		return true
 	}
 	return false
@@ -1841,7 +1841,7 @@ func (a *Address) SetAddrV4(tmp1210 [4]uint8) bool {
 
 func (a *Address) AddrV6() *[16]uint8 {
 	if a.isV6() == 1 {
-		tmp1082, ok := a.tmp637.(*tmp1083)
+		tmp1082, ok := a.tmp638.(*tmp1083)
 		if !ok {
 			return nil
 		}
@@ -1850,15 +1850,15 @@ func (a *Address) AddrV6() *[16]uint8 {
 	}
 	return nil
 }
-func (a *Address) SetAddrV6(tmp1143 [16]uint8) bool {
+func (a *Address) SetAddrV6(tmp1142 [16]uint8) bool {
 	if a.isV6() == 1 {
-		tmp1082, ok := a.tmp637.(*tmp1083)
+		tmp1082, ok := a.tmp638.(*tmp1083)
 		if !ok {
 			tmp1082 = &tmp1083{}
-			a.tmp637 = tmp1082
+			a.tmp638 = tmp1082
 		}
 		_ = tmp1082 // to prevent unused warnings
-		tmp1082.AddrV6 = tmp1143
+		tmp1082.AddrV6 = tmp1142
 		return true
 	}
 	return false
@@ -1867,20 +1867,20 @@ func (a *Address) SetAddrV6(tmp1143 [16]uint8) bool {
 func (a *Address) Write(tmp147 io.Writer) error {
 	tmp147ByteIO, _ := tmp147.(io.ByteWriter)
 	_ = tmp147ByteIO
-	tmp1260 := [1]uint8{}
-	tmp1260[0] = uint8((a.isV6() & 1))
-	tmp1260[0] = tmp1260[0] | (uint8((a.Reserved() & 127)) << uint8(1))
+	tmp1259 := [1]uint8{}
+	tmp1259[0] = uint8((a.isV6() & 1))
+	tmp1259[0] = tmp1259[0] | (uint8((a.Reserved() & 127)) << uint8(1))
 	if tmp147ByteIO != nil {
-		if err := tmp147ByteIO.WriteByte(tmp1260[0]); err != nil {
+		if err := tmp147ByteIO.WriteByte(tmp1259[0]); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp147.Write([]byte{tmp1260[0]}); err != nil {
+		if _, err := tmp147.Write([]byte{tmp1259[0]}); err != nil {
 			return err
 		}
 	}
 	if a.isV6() == 1 {
-		tmp1082, ok := a.tmp637.(*tmp1083)
+		tmp1082, ok := a.tmp638.(*tmp1083)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
@@ -1889,7 +1889,7 @@ func (a *Address) Write(tmp147 io.Writer) error {
 			return err
 		}
 	} else {
-		tmp1080, ok := a.tmp637.(*tmp1081)
+		tmp1080, ok := a.tmp638.(*tmp1081)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
@@ -1916,33 +1916,33 @@ func (s *Address) MustEncodeCopy(reserved []byte) []byte {
 	return buf
 }
 func (a *Address) EncodeSlice(tmp147 []byte, tmp147Offset *int) error {
-	tmp1260 := []uint8{}
+	tmp1259 := []uint8{}
 	if len(tmp147)-*tmp147Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Address::Reserved\"")
 	}
-	tmp1260 = tmp147[*tmp147Offset : *tmp147Offset+int(1)]
-	tmp1260[0] = uint8((a.isV6() & 1))
-	tmp1260[0] = tmp1260[0] | (uint8((a.Reserved() & 127)) << uint8(1))
+	tmp1259 = tmp147[*tmp147Offset : *tmp147Offset+int(1)]
+	tmp1259[0] = uint8((a.isV6() & 1))
+	tmp1259[0] = tmp1259[0] | (uint8((a.Reserved() & 127)) << uint8(1))
 	*tmp147Offset += int(1)
 	if a.isV6() == 1 {
-		tmp1082, ok := a.tmp637.(*tmp1083)
+		tmp1082, ok := a.tmp638.(*tmp1083)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
 		_ = tmp1082 // to prevent unused warnings
 		if len(tmp147)-*tmp147Offset < int(16) {
-			return errors.New("not enough space to write for field \"Address::tmp637::AddrV6\"")
+			return errors.New("not enough space to write for field \"Address::tmp638::AddrV6\"")
 		}
 		copy(tmp147[*tmp147Offset:*tmp147Offset+int(16)], tmp1082.AddrV6[:])
 		*tmp147Offset += int(16)
 	} else {
-		tmp1080, ok := a.tmp637.(*tmp1081)
+		tmp1080, ok := a.tmp638.(*tmp1081)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
 		_ = tmp1080 // to prevent unused warnings
 		if len(tmp147)-*tmp147Offset < int(4) {
-			return errors.New("not enough space to write for field \"Address::tmp637::AddrV4\"")
+			return errors.New("not enough space to write for field \"Address::tmp638::AddrV4\"")
 		}
 		copy(tmp147[*tmp147Offset:*tmp147Offset+int(4)], tmp1080.AddrV4[:])
 		*tmp147Offset += int(4)
@@ -1965,19 +1965,19 @@ func (s *Address) MustEncode(reserved []byte) []byte {
 	return buf
 }
 func (a *Address) Append(tmp147 []byte) ([]byte, error) {
-	tmp1260 := [1]uint8{}
-	tmp1260[0] = uint8((a.isV6() & 1))
-	tmp1260[0] = tmp1260[0] | (uint8((a.Reserved() & 127)) << uint8(1))
-	tmp147 = append(tmp147, tmp1260[:1]...)
+	tmp1259 := [1]uint8{}
+	tmp1259[0] = uint8((a.isV6() & 1))
+	tmp1259[0] = tmp1259[0] | (uint8((a.Reserved() & 127)) << uint8(1))
+	tmp147 = append(tmp147, tmp1259[:1]...)
 	if a.isV6() == 1 {
-		tmp1082, ok := a.tmp637.(*tmp1083)
+		tmp1082, ok := a.tmp638.(*tmp1083)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
 		_ = tmp1082 // to prevent unused warnings
 		tmp147 = append(tmp147, tmp1082.AddrV6[:16]...)
 	} else {
-		tmp1080, ok := a.tmp637.(*tmp1081)
+		tmp1080, ok := a.tmp638.(*tmp1081)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
@@ -2013,31 +2013,31 @@ func (a *Address) Read(tmp106 io.Reader) error {
 			return err
 		}
 		if n != 1 {
-			return fmt.Errorf("failed to read byte for field \"tmp513\": expected to read 1 byte, but read %d bytes", n)
+			return fmt.Errorf("failed to read byte for field \"tmp514\": expected to read 1 byte, but read %d bytes", n)
 		}
 		tmp1275[0] = buf[0]
 	}
 	tmp703 := uint8(0)
 	tmp703 = uint8((tmp1275[0] & uint8(1)))
 	a.setIsV6(tmp703)
-	tmp694 := uint8(0)
-	tmp694 = uint8(((tmp1275[0] & 254) >> uint8(1)))
-	a.SetReserved(tmp694)
+	tmp700 := uint8(0)
+	tmp700 = uint8(((tmp1275[0] & 254) >> uint8(1)))
+	a.SetReserved(tmp700)
 	if a.isV6() == 1 {
-		tmp1082, ok := a.tmp637.(*tmp1083)
+		tmp1082, ok := a.tmp638.(*tmp1083)
 		if !ok {
 			tmp1082 = &tmp1083{}
-			a.tmp637 = tmp1082
+			a.tmp638 = tmp1082
 		}
 		_ = tmp1082 // to prevent unused warnings
 		if _, err := io.ReadFull(tmp106, tmp1082.AddrV6[0:0+16]); err != nil {
 			return err
 		}
 	} else {
-		tmp1080, ok := a.tmp637.(*tmp1081)
+		tmp1080, ok := a.tmp638.(*tmp1081)
 		if !ok {
 			tmp1080 = &tmp1081{}
-			a.tmp637 = tmp1080
+			a.tmp638 = tmp1080
 		}
 		_ = tmp1080 // to prevent unused warnings
 		if _, err := io.ReadFull(tmp106, tmp1080.AddrV4[0:0+4]); err != nil {
@@ -2067,37 +2067,37 @@ func (s *Address) DecodeExactCopy(buf []byte) error {
 func (a *Address) DecodeSlice(tmp106 []byte, tmp106Offset *int) error {
 	tmp1275 := []uint8{}
 	if len(tmp106)-*tmp106Offset < 1 {
-		return errors.New("not enough data to read for field \"tmp513\"")
+		return errors.New("not enough data to read for field \"tmp514\"")
 	}
 	tmp1275 = tmp106[*tmp106Offset : *tmp106Offset+1]
 	*tmp106Offset += int(1)
 	tmp703 := uint8(0)
 	tmp703 = uint8((tmp1275[0] & uint8(1)))
 	a.setIsV6(tmp703)
-	tmp694 := uint8(0)
-	tmp694 = uint8(((tmp1275[0] & 254) >> uint8(1)))
-	a.SetReserved(tmp694)
+	tmp700 := uint8(0)
+	tmp700 = uint8(((tmp1275[0] & 254) >> uint8(1)))
+	a.SetReserved(tmp700)
 	if a.isV6() == 1 {
-		tmp1082, ok := a.tmp637.(*tmp1083)
+		tmp1082, ok := a.tmp638.(*tmp1083)
 		if !ok {
 			tmp1082 = &tmp1083{}
-			a.tmp637 = tmp1082
+			a.tmp638 = tmp1082
 		}
 		_ = tmp1082 // to prevent unused warnings
 		if len(tmp106)-*tmp106Offset < 16 {
-			return errors.New("not enough data to read for field \"Address::tmp637::AddrV6\"")
+			return errors.New("not enough data to read for field \"Address::tmp638::AddrV6\"")
 		}
 		copy(tmp1082.AddrV6[:], tmp106[*tmp106Offset:*tmp106Offset+16])
 		*tmp106Offset += int(16)
 	} else {
-		tmp1080, ok := a.tmp637.(*tmp1081)
+		tmp1080, ok := a.tmp638.(*tmp1081)
 		if !ok {
 			tmp1080 = &tmp1081{}
-			a.tmp637 = tmp1080
+			a.tmp638 = tmp1080
 		}
 		_ = tmp1080 // to prevent unused warnings
 		if len(tmp106)-*tmp106Offset < 4 {
-			return errors.New("not enough data to read for field \"Address::tmp637::AddrV4\"")
+			return errors.New("not enough data to read for field \"Address::tmp638::AddrV4\"")
 		}
 		copy(tmp1080.AddrV4[:], tmp106[*tmp106Offset:*tmp106Offset+4])
 		*tmp106Offset += int(4)
@@ -2277,12 +2277,12 @@ type TlsInfo struct {
 	ClientCert    []uint8
 }
 
-func (t *TlsInfo) SetClientCert(tmp1092 []uint8) bool {
-	if len(tmp1092) > int(65535) {
+func (t *TlsInfo) SetClientCert(tmp1093 []uint8) bool {
+	if len(tmp1093) > int(65535) {
 		return false
 	}
-	t.ClientCertLen = uint16(len(tmp1092))
-	t.ClientCert = tmp1092
+	t.ClientCertLen = uint16(len(tmp1093))
+	t.ClientCert = tmp1093
 	return true
 }
 
@@ -2472,11 +2472,11 @@ func (t *TlsInfo) Read(tmp73 io.Reader) error {
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_2890 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_2890, tmp73, int64(int(t.ClientCertLen))); err != nil {
+		io_temp_2892 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_2892, tmp73, int64(int(t.ClientCertLen))); err != nil {
 			return err
 		}
-		t.ClientCert = io_temp_2890.Bytes()
+		t.ClientCert = io_temp_2892.Bytes()
 	}
 	return nil
 }
@@ -2571,8 +2571,8 @@ func (r *RequestInfo) SetHasTls(value bool) bool {
 	}
 	return r.setHasTls(intVal)
 }
-func (r *RequestInfo) setHasTls(tmp1252 uint8) bool {
-	r.tmp267 = (r.tmp267 & (^(uint8(1) << uint8(7)))) | ((uint8(tmp1252) & uint8(1)) << uint8(7))
+func (r *RequestInfo) setHasTls(tmp1267 uint8) bool {
+	r.tmp267 = (r.tmp267 & (^(uint8(1) << uint8(7)))) | ((uint8(tmp1267) & uint8(1)) << uint8(7))
 	return true
 }
 
@@ -2580,8 +2580,8 @@ func (r *RequestInfo) Reserved() uint8 {
 	return uint8(((r.tmp267 >> uint8(0)) & uint8(127)))
 }
 
-func (r *RequestInfo) SetReserved(tmp1250 uint8) bool {
-	r.tmp267 = (r.tmp267 & (^(uint8(127) << uint8(0)))) | ((uint8(tmp1250) & uint8(127)) << uint8(0))
+func (r *RequestInfo) SetReserved(tmp1249 uint8) bool {
+	r.tmp267 = (r.tmp267 & (^(uint8(127) << uint8(0)))) | ((uint8(tmp1249) & uint8(127)) << uint8(0))
 	return true
 }
 
@@ -2589,10 +2589,10 @@ type tmp1040 struct {
 	Tls TlsInfo
 }
 
-func (v *tmp1040) isVariant490() {}
+func (v *tmp1040) isVariant491() {}
 
-type Variant490 interface {
-	isVariant490()
+type Variant491 interface {
+	isVariant491()
 }
 
 type RequestInfo struct {
@@ -2605,7 +2605,7 @@ type RequestInfo struct {
 	Path     PathInfo
 	Header   Header
 	tmp267   uint8
-	tmp631   Variant490
+	tmp631   Variant491
 }
 
 func (r *RequestInfo) Tls() *TlsInfo {
@@ -2619,7 +2619,7 @@ func (r *RequestInfo) Tls() *TlsInfo {
 	}
 	return nil
 }
-func (r *RequestInfo) SetTls(tmp1181 TlsInfo) bool {
+func (r *RequestInfo) SetTls(tmp1175 TlsInfo) bool {
 	if r.hasTls() == 1 {
 		tmp1039, ok := r.tmp631.(*tmp1040)
 		if !ok {
@@ -2627,7 +2627,7 @@ func (r *RequestInfo) SetTls(tmp1181 TlsInfo) bool {
 			r.tmp631 = tmp1039
 		}
 		_ = tmp1039 // to prevent unused warnings
-		tmp1039.Tls = tmp1181
+		tmp1039.Tls = tmp1175
 		return true
 	}
 	return false
@@ -2670,15 +2670,15 @@ func (r *RequestInfo) Write(tmp53 io.Writer) error {
 	if tmp988 != nil {
 		return tmp988
 	}
-	tmp1262 := [1]uint8{}
-	tmp1262[0] = uint8((r.hasTls() & 1))
-	tmp1262[0] = tmp1262[0] | (uint8((r.Reserved() & 127)) << uint8(1))
+	tmp1227 := [1]uint8{}
+	tmp1227[0] = uint8((r.hasTls() & 1))
+	tmp1227[0] = tmp1227[0] | (uint8((r.Reserved() & 127)) << uint8(1))
 	if tmp53ByteIO != nil {
-		if err := tmp53ByteIO.WriteByte(tmp1262[0]); err != nil {
+		if err := tmp53ByteIO.WriteByte(tmp1227[0]); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp53.Write([]byte{tmp1262[0]}); err != nil {
+		if _, err := tmp53.Write([]byte{tmp1227[0]}); err != nil {
 			return err
 		}
 	}
@@ -2749,13 +2749,13 @@ func (r *RequestInfo) EncodeSlice(tmp53 []byte, tmp53Offset *int) error {
 	if tmp988 != nil {
 		return tmp988
 	}
-	tmp1262 := []uint8{}
+	tmp1227 := []uint8{}
 	if len(tmp53)-*tmp53Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"RequestInfo::Reserved\"")
 	}
-	tmp1262 = tmp53[*tmp53Offset : *tmp53Offset+int(1)]
-	tmp1262[0] = uint8((r.hasTls() & 1))
-	tmp1262[0] = tmp1262[0] | (uint8((r.Reserved() & 127)) << uint8(1))
+	tmp1227 = tmp53[*tmp53Offset : *tmp53Offset+int(1)]
+	tmp1227[0] = uint8((r.hasTls() & 1))
+	tmp1227[0] = tmp1227[0] | (uint8((r.Reserved() & 127)) << uint8(1))
 	*tmp53Offset += int(1)
 	if r.hasTls() == 1 {
 		tmp1039, ok := r.tmp631.(*tmp1040)
@@ -2828,10 +2828,10 @@ func (r *RequestInfo) Append(tmp53 []byte) ([]byte, error) {
 	if tmp988 != nil {
 		return nil, tmp988
 	}
-	tmp1262 := [1]uint8{}
-	tmp1262[0] = uint8((r.hasTls() & 1))
-	tmp1262[0] = tmp1262[0] | (uint8((r.Reserved() & 127)) << uint8(1))
-	tmp53 = append(tmp53, tmp1262[:1]...)
+	tmp1227 := [1]uint8{}
+	tmp1227[0] = uint8((r.hasTls() & 1))
+	tmp1227[0] = tmp1227[0] | (uint8((r.Reserved() & 127)) << uint8(1))
+	tmp53 = append(tmp53, tmp1227[:1]...)
 	if r.hasTls() == 1 {
 		tmp1039, ok := r.tmp631.(*tmp1040)
 		if !ok {
@@ -2869,34 +2869,34 @@ func (r *RequestInfo) Read(tmp40 io.Reader) error {
 		return err
 	}
 	r.ReqID = binary.LittleEndian.Uint64(tmp1036[:])
-	tmp1023 := r.Protocol.Read(tmp40)
-	if tmp1023 != nil {
-		return tmp1023
+	tmp1024 := r.Protocol.Read(tmp40)
+	if tmp1024 != nil {
+		return tmp1024
 	}
-	tmp1019 := r.Remote.Read(tmp40)
-	if tmp1019 != nil {
-		return tmp1019
+	tmp1020 := r.Remote.Read(tmp40)
+	if tmp1020 != nil {
+		return tmp1020
 	}
-	tmp1017 := r.Local.Read(tmp40)
-	if tmp1017 != nil {
-		return tmp1017
+	tmp1018 := r.Local.Read(tmp40)
+	if tmp1018 != nil {
+		return tmp1018
 	}
-	tmp1015 := r.Method.Read(tmp40)
-	if tmp1015 != nil {
-		return tmp1015
+	tmp1016 := r.Method.Read(tmp40)
+	if tmp1016 != nil {
+		return tmp1016
 	}
-	tmp1013 := r.Path.Read(tmp40)
-	if tmp1013 != nil {
-		return tmp1013
+	tmp1014 := r.Path.Read(tmp40)
+	if tmp1014 != nil {
+		return tmp1014
 	}
-	tmp1011 := r.Header.Read(tmp40)
-	if tmp1011 != nil {
-		return tmp1011
+	tmp1012 := r.Header.Read(tmp40)
+	if tmp1012 != nil {
+		return tmp1012
 	}
-	tmp1243 := [1]uint8{}
+	tmp1254 := [1]uint8{}
 	if tmp40ByteIO != nil {
 		var err error
-		tmp1243[0], err = tmp40ByteIO.ReadByte()
+		tmp1254[0], err = tmp40ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
@@ -2908,16 +2908,16 @@ func (r *RequestInfo) Read(tmp40 io.Reader) error {
 			return err
 		}
 		if n != 1 {
-			return fmt.Errorf("failed to read byte for field \"tmp487\": expected to read 1 byte, but read %d bytes", n)
+			return fmt.Errorf("failed to read byte for field \"tmp488\": expected to read 1 byte, but read %d bytes", n)
 		}
-		tmp1243[0] = buf[0]
+		tmp1254[0] = buf[0]
 	}
-	tmp1024 := uint8(0)
-	tmp1024 = uint8((tmp1243[0] & uint8(1)))
-	r.setHasTls(tmp1024)
-	tmp1259 := uint8(0)
-	tmp1259 = uint8(((tmp1243[0] & 254) >> uint8(1)))
-	r.SetReserved(tmp1259)
+	tmp1009 := uint8(0)
+	tmp1009 = uint8((tmp1254[0] & uint8(1)))
+	r.setHasTls(tmp1009)
+	tmp1260 := uint8(0)
+	tmp1260 = uint8(((tmp1254[0] & 254) >> uint8(1)))
+	r.SetReserved(tmp1260)
 	if r.hasTls() == 1 {
 		tmp1039, ok := r.tmp631.(*tmp1040)
 		if !ok {
@@ -2965,42 +2965,42 @@ func (r *RequestInfo) DecodeSlice(tmp40 []byte, tmp40Offset *int) error {
 	tmp1036 = tmp40[*tmp40Offset : *tmp40Offset+8]
 	*tmp40Offset += int(8)
 	r.ReqID = binary.LittleEndian.Uint64(tmp1036[:])
-	tmp1023 := r.Protocol.DecodeSlice(tmp40, tmp40Offset)
-	if tmp1023 != nil {
-		return tmp1023
+	tmp1024 := r.Protocol.DecodeSlice(tmp40, tmp40Offset)
+	if tmp1024 != nil {
+		return tmp1024
 	}
-	tmp1019 := r.Remote.DecodeSlice(tmp40, tmp40Offset)
-	if tmp1019 != nil {
-		return tmp1019
+	tmp1020 := r.Remote.DecodeSlice(tmp40, tmp40Offset)
+	if tmp1020 != nil {
+		return tmp1020
 	}
-	tmp1017 := r.Local.DecodeSlice(tmp40, tmp40Offset)
-	if tmp1017 != nil {
-		return tmp1017
+	tmp1018 := r.Local.DecodeSlice(tmp40, tmp40Offset)
+	if tmp1018 != nil {
+		return tmp1018
 	}
-	tmp1015 := r.Method.DecodeSlice(tmp40, tmp40Offset)
-	if tmp1015 != nil {
-		return tmp1015
+	tmp1016 := r.Method.DecodeSlice(tmp40, tmp40Offset)
+	if tmp1016 != nil {
+		return tmp1016
 	}
-	tmp1013 := r.Path.DecodeSlice(tmp40, tmp40Offset)
-	if tmp1013 != nil {
-		return tmp1013
+	tmp1014 := r.Path.DecodeSlice(tmp40, tmp40Offset)
+	if tmp1014 != nil {
+		return tmp1014
 	}
-	tmp1011 := r.Header.DecodeSlice(tmp40, tmp40Offset)
-	if tmp1011 != nil {
-		return tmp1011
+	tmp1012 := r.Header.DecodeSlice(tmp40, tmp40Offset)
+	if tmp1012 != nil {
+		return tmp1012
 	}
-	tmp1243 := []uint8{}
+	tmp1254 := []uint8{}
 	if len(tmp40)-*tmp40Offset < 1 {
-		return errors.New("not enough data to read for field \"tmp487\"")
+		return errors.New("not enough data to read for field \"tmp488\"")
 	}
-	tmp1243 = tmp40[*tmp40Offset : *tmp40Offset+1]
+	tmp1254 = tmp40[*tmp40Offset : *tmp40Offset+1]
 	*tmp40Offset += int(1)
-	tmp1024 := uint8(0)
-	tmp1024 = uint8((tmp1243[0] & uint8(1)))
-	r.setHasTls(tmp1024)
-	tmp1259 := uint8(0)
-	tmp1259 = uint8(((tmp1243[0] & 254) >> uint8(1)))
-	r.SetReserved(tmp1259)
+	tmp1009 := uint8(0)
+	tmp1009 = uint8((tmp1254[0] & uint8(1)))
+	r.setHasTls(tmp1009)
+	tmp1260 := uint8(0)
+	tmp1260 = uint8(((tmp1254[0] & 254) >> uint8(1)))
+	r.SetReserved(tmp1260)
 	if r.hasTls() == 1 {
 		tmp1039, ok := r.tmp631.(*tmp1040)
 		if !ok {
@@ -3494,24 +3494,24 @@ type PopcacheConfig struct {
 	Http3Port uint16
 }
 
-func (p *PopcacheConfig) Write(tmp125 io.Writer) error {
-	tmp946 := p.Origin.Write(tmp125)
+func (p *PopcacheConfig) Write(tmp126 io.Writer) error {
+	tmp946 := p.Origin.Write(tmp126)
 	if tmp946 != nil {
 		return tmp946
 	}
 	tmp944 := [2]uint8{}
 	binary.LittleEndian.PutUint16(tmp944[:], uint16(p.HttpPort))
-	if _, err := tmp125.Write(tmp944[:2]); err != nil {
+	if _, err := tmp126.Write(tmp944[:2]); err != nil {
 		return err
 	}
 	tmp942 := [2]uint8{}
 	binary.LittleEndian.PutUint16(tmp942[:], uint16(p.HttpsPort))
-	if _, err := tmp125.Write(tmp942[:2]); err != nil {
+	if _, err := tmp126.Write(tmp942[:2]); err != nil {
 		return err
 	}
 	tmp940 := [2]uint8{}
 	binary.LittleEndian.PutUint16(tmp940[:], uint16(p.Http3Port))
-	if _, err := tmp125.Write(tmp940[:2]); err != nil {
+	if _, err := tmp126.Write(tmp940[:2]); err != nil {
 		return err
 	}
 	return nil
@@ -3531,32 +3531,32 @@ func (s *PopcacheConfig) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PopcacheConfig) EncodeSlice(tmp125 []byte, tmp125Offset *int) error {
-	tmp946 := p.Origin.EncodeSlice(tmp125, tmp125Offset)
+func (p *PopcacheConfig) EncodeSlice(tmp126 []byte, tmp126Offset *int) error {
+	tmp946 := p.Origin.EncodeSlice(tmp126, tmp126Offset)
 	if tmp946 != nil {
 		return tmp946
 	}
 	tmp944 := []uint8{}
-	if len(tmp125)-*tmp125Offset < int(2) {
+	if len(tmp126)-*tmp126Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"PopcacheConfig::HttpPort\"")
 	}
-	tmp944 = tmp125[*tmp125Offset : *tmp125Offset+int(2)]
+	tmp944 = tmp126[*tmp126Offset : *tmp126Offset+int(2)]
 	binary.LittleEndian.PutUint16(tmp944[:], uint16(p.HttpPort))
-	*tmp125Offset += int(2)
+	*tmp126Offset += int(2)
 	tmp942 := []uint8{}
-	if len(tmp125)-*tmp125Offset < int(2) {
+	if len(tmp126)-*tmp126Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"PopcacheConfig::HttpsPort\"")
 	}
-	tmp942 = tmp125[*tmp125Offset : *tmp125Offset+int(2)]
+	tmp942 = tmp126[*tmp126Offset : *tmp126Offset+int(2)]
 	binary.LittleEndian.PutUint16(tmp942[:], uint16(p.HttpsPort))
-	*tmp125Offset += int(2)
+	*tmp126Offset += int(2)
 	tmp940 := []uint8{}
-	if len(tmp125)-*tmp125Offset < int(2) {
+	if len(tmp126)-*tmp126Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"PopcacheConfig::Http3Port\"")
 	}
-	tmp940 = tmp125[*tmp125Offset : *tmp125Offset+int(2)]
+	tmp940 = tmp126[*tmp126Offset : *tmp126Offset+int(2)]
 	binary.LittleEndian.PutUint16(tmp940[:], uint16(p.Http3Port))
-	*tmp125Offset += int(2)
+	*tmp126Offset += int(2)
 	return nil
 }
 func (s *PopcacheConfig) Encode(buf []byte) ([]byte, error) {
@@ -3574,23 +3574,23 @@ func (s *PopcacheConfig) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PopcacheConfig) Append(tmp125 []byte) ([]byte, error) {
+func (p *PopcacheConfig) Append(tmp126 []byte) ([]byte, error) {
 	var tmp946 error
-	tmp125, tmp946 = p.Origin.Append(tmp125)
+	tmp126, tmp946 = p.Origin.Append(tmp126)
 
 	if tmp946 != nil {
 		return nil, tmp946
 	}
 	tmp944 := [2]uint8{}
 	binary.LittleEndian.PutUint16(tmp944[:], uint16(p.HttpPort))
-	tmp125 = append(tmp125, tmp944[:2]...)
+	tmp126 = append(tmp126, tmp944[:2]...)
 	tmp942 := [2]uint8{}
 	binary.LittleEndian.PutUint16(tmp942[:], uint16(p.HttpsPort))
-	tmp125 = append(tmp125, tmp942[:2]...)
+	tmp126 = append(tmp126, tmp942[:2]...)
 	tmp940 := [2]uint8{}
 	binary.LittleEndian.PutUint16(tmp940[:], uint16(p.Http3Port))
-	tmp125 = append(tmp125, tmp940[:2]...)
-	return tmp125, nil
+	tmp126 = append(tmp126, tmp940[:2]...)
+	return tmp126, nil
 }
 func (s *PopcacheConfig) MustAppend(buf []byte) []byte {
 	var err error
@@ -3601,23 +3601,23 @@ func (s *PopcacheConfig) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (p *PopcacheConfig) Read(tmp126 io.Reader) error {
-	tmp954 := p.Origin.Read(tmp126)
+func (p *PopcacheConfig) Read(tmp127 io.Reader) error {
+	tmp954 := p.Origin.Read(tmp127)
 	if tmp954 != nil {
 		return tmp954
 	}
 	tmp952 := [2]uint8{}
-	if _, err := io.ReadFull(tmp126, tmp952[0:0+2]); err != nil {
+	if _, err := io.ReadFull(tmp127, tmp952[0:0+2]); err != nil {
 		return err
 	}
 	p.HttpPort = binary.LittleEndian.Uint16(tmp952[:])
 	tmp950 := [2]uint8{}
-	if _, err := io.ReadFull(tmp126, tmp950[0:0+2]); err != nil {
+	if _, err := io.ReadFull(tmp127, tmp950[0:0+2]); err != nil {
 		return err
 	}
 	p.HttpsPort = binary.LittleEndian.Uint16(tmp950[:])
 	tmp948 := [2]uint8{}
-	if _, err := io.ReadFull(tmp126, tmp948[0:0+2]); err != nil {
+	if _, err := io.ReadFull(tmp127, tmp948[0:0+2]); err != nil {
 		return err
 	}
 	p.Http3Port = binary.LittleEndian.Uint16(tmp948[:])
@@ -3641,31 +3641,31 @@ func (s *PopcacheConfig) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (p *PopcacheConfig) DecodeSlice(tmp126 []byte, tmp126Offset *int) error {
-	tmp954 := p.Origin.DecodeSlice(tmp126, tmp126Offset)
+func (p *PopcacheConfig) DecodeSlice(tmp127 []byte, tmp127Offset *int) error {
+	tmp954 := p.Origin.DecodeSlice(tmp127, tmp127Offset)
 	if tmp954 != nil {
 		return tmp954
 	}
 	tmp952 := []uint8{}
-	if len(tmp126)-*tmp126Offset < 2 {
+	if len(tmp127)-*tmp127Offset < 2 {
 		return errors.New("not enough data to read for field \"PopcacheConfig::HttpPort\"")
 	}
-	tmp952 = tmp126[*tmp126Offset : *tmp126Offset+2]
-	*tmp126Offset += int(2)
+	tmp952 = tmp127[*tmp127Offset : *tmp127Offset+2]
+	*tmp127Offset += int(2)
 	p.HttpPort = binary.LittleEndian.Uint16(tmp952[:])
 	tmp950 := []uint8{}
-	if len(tmp126)-*tmp126Offset < 2 {
+	if len(tmp127)-*tmp127Offset < 2 {
 		return errors.New("not enough data to read for field \"PopcacheConfig::HttpsPort\"")
 	}
-	tmp950 = tmp126[*tmp126Offset : *tmp126Offset+2]
-	*tmp126Offset += int(2)
+	tmp950 = tmp127[*tmp127Offset : *tmp127Offset+2]
+	*tmp127Offset += int(2)
 	p.HttpsPort = binary.LittleEndian.Uint16(tmp950[:])
 	tmp948 := []uint8{}
-	if len(tmp126)-*tmp126Offset < 2 {
+	if len(tmp127)-*tmp127Offset < 2 {
 		return errors.New("not enough data to read for field \"PopcacheConfig::Http3Port\"")
 	}
-	tmp948 = tmp126[*tmp126Offset : *tmp126Offset+2]
-	*tmp126Offset += int(2)
+	tmp948 = tmp127[*tmp127Offset : *tmp127Offset+2]
+	*tmp127Offset += int(2)
 	p.Http3Port = binary.LittleEndian.Uint16(tmp948[:])
 	return nil
 }
@@ -3697,42 +3697,42 @@ type FetchRequest struct {
 	TimeoutMs uint32
 }
 
-func (f *FetchRequest) SetBody(tmp1091 []uint8) bool {
-	if len(tmp1091) > int(4294967295) {
+func (f *FetchRequest) SetBody(tmp1090 []uint8) bool {
+	if len(tmp1090) > int(4294967295) {
 		return false
 	}
-	f.BodyLen = uint32(len(tmp1091))
-	f.Body = tmp1091
+	f.BodyLen = uint32(len(tmp1090))
+	f.Body = tmp1090
 	return true
 }
 
-func (f *FetchRequest) Write(tmp122 io.Writer) error {
-	tmp928 := f.Method.Write(tmp122)
+func (f *FetchRequest) Write(tmp123 io.Writer) error {
+	tmp928 := f.Method.Write(tmp123)
 	if tmp928 != nil {
 		return tmp928
 	}
-	tmp926 := f.Url.Write(tmp122)
+	tmp926 := f.Url.Write(tmp123)
 	if tmp926 != nil {
 		return tmp926
 	}
-	tmp924 := f.Header.Write(tmp122)
+	tmp924 := f.Header.Write(tmp123)
 	if tmp924 != nil {
 		return tmp924
 	}
 	tmp922 := [4]uint8{}
 	binary.LittleEndian.PutUint32(tmp922[:], uint32(f.BodyLen))
-	if _, err := tmp122.Write(tmp922[:4]); err != nil {
+	if _, err := tmp123.Write(tmp922[:4]); err != nil {
 		return err
 	}
 	if len(f.Body) != int(int(f.BodyLen)) {
 		return fmt.Errorf("size mismatch when writing field \"FetchRequest::Body\": expected %d, got %d", int(int(f.BodyLen)), len(f.Body))
 	}
-	if _, err := tmp122.Write(f.Body); err != nil {
+	if _, err := tmp123.Write(f.Body); err != nil {
 		return err
 	}
 	tmp918 := [4]uint8{}
 	binary.LittleEndian.PutUint32(tmp918[:], uint32(f.TimeoutMs))
-	if _, err := tmp122.Write(tmp918[:4]); err != nil {
+	if _, err := tmp123.Write(tmp918[:4]); err != nil {
 		return err
 	}
 	return nil
@@ -3752,41 +3752,41 @@ func (s *FetchRequest) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (f *FetchRequest) EncodeSlice(tmp122 []byte, tmp122Offset *int) error {
-	tmp928 := f.Method.EncodeSlice(tmp122, tmp122Offset)
+func (f *FetchRequest) EncodeSlice(tmp123 []byte, tmp123Offset *int) error {
+	tmp928 := f.Method.EncodeSlice(tmp123, tmp123Offset)
 	if tmp928 != nil {
 		return tmp928
 	}
-	tmp926 := f.Url.EncodeSlice(tmp122, tmp122Offset)
+	tmp926 := f.Url.EncodeSlice(tmp123, tmp123Offset)
 	if tmp926 != nil {
 		return tmp926
 	}
-	tmp924 := f.Header.EncodeSlice(tmp122, tmp122Offset)
+	tmp924 := f.Header.EncodeSlice(tmp123, tmp123Offset)
 	if tmp924 != nil {
 		return tmp924
 	}
 	tmp922 := []uint8{}
-	if len(tmp122)-*tmp122Offset < int(4) {
+	if len(tmp123)-*tmp123Offset < int(4) {
 		return errors.New("not enough space to reserve data for field \"FetchRequest::BodyLen\"")
 	}
-	tmp922 = tmp122[*tmp122Offset : *tmp122Offset+int(4)]
+	tmp922 = tmp123[*tmp123Offset : *tmp123Offset+int(4)]
 	binary.LittleEndian.PutUint32(tmp922[:], uint32(f.BodyLen))
-	*tmp122Offset += int(4)
+	*tmp123Offset += int(4)
 	if len(f.Body) != int(int(f.BodyLen)) {
 		return fmt.Errorf("size mismatch when writing field \"FetchRequest::Body\": expected %d, got %d", int(int(f.BodyLen)), len(f.Body))
 	}
-	if len(tmp122)-*tmp122Offset < int(0+int(f.BodyLen)) {
+	if len(tmp123)-*tmp123Offset < int(0+int(f.BodyLen)) {
 		return errors.New("not enough space to write for field \"FetchRequest::Body\"")
 	}
-	copy(tmp122[*tmp122Offset:*tmp122Offset+int(int(f.BodyLen))], f.Body)
-	*tmp122Offset += int(int(f.BodyLen))
+	copy(tmp123[*tmp123Offset:*tmp123Offset+int(int(f.BodyLen))], f.Body)
+	*tmp123Offset += int(int(f.BodyLen))
 	tmp918 := []uint8{}
-	if len(tmp122)-*tmp122Offset < int(4) {
+	if len(tmp123)-*tmp123Offset < int(4) {
 		return errors.New("not enough space to reserve data for field \"FetchRequest::TimeoutMs\"")
 	}
-	tmp918 = tmp122[*tmp122Offset : *tmp122Offset+int(4)]
+	tmp918 = tmp123[*tmp123Offset : *tmp123Offset+int(4)]
 	binary.LittleEndian.PutUint32(tmp918[:], uint32(f.TimeoutMs))
-	*tmp122Offset += int(4)
+	*tmp123Offset += int(4)
 	return nil
 }
 func (s *FetchRequest) Encode(buf []byte) ([]byte, error) {
@@ -3804,36 +3804,36 @@ func (s *FetchRequest) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (f *FetchRequest) Append(tmp122 []byte) ([]byte, error) {
+func (f *FetchRequest) Append(tmp123 []byte) ([]byte, error) {
 	var tmp928 error
-	tmp122, tmp928 = f.Method.Append(tmp122)
+	tmp123, tmp928 = f.Method.Append(tmp123)
 
 	if tmp928 != nil {
 		return nil, tmp928
 	}
 	var tmp926 error
-	tmp122, tmp926 = f.Url.Append(tmp122)
+	tmp123, tmp926 = f.Url.Append(tmp123)
 
 	if tmp926 != nil {
 		return nil, tmp926
 	}
 	var tmp924 error
-	tmp122, tmp924 = f.Header.Append(tmp122)
+	tmp123, tmp924 = f.Header.Append(tmp123)
 
 	if tmp924 != nil {
 		return nil, tmp924
 	}
 	tmp922 := [4]uint8{}
 	binary.LittleEndian.PutUint32(tmp922[:], uint32(f.BodyLen))
-	tmp122 = append(tmp122, tmp922[:4]...)
+	tmp123 = append(tmp123, tmp922[:4]...)
 	if len(f.Body) != int(int(f.BodyLen)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"FetchRequest::Body\": expected %d, got %d", int(int(f.BodyLen)), len(f.Body))
 	}
-	tmp122 = append(tmp122, f.Body...)
+	tmp123 = append(tmp123, f.Body...)
 	tmp918 := [4]uint8{}
 	binary.LittleEndian.PutUint32(tmp918[:], uint32(f.TimeoutMs))
-	tmp122 = append(tmp122, tmp918[:4]...)
-	return tmp122, nil
+	tmp123 = append(tmp123, tmp918[:4]...)
+	return tmp123, nil
 }
 func (s *FetchRequest) MustAppend(buf []byte) []byte {
 	var err error
@@ -3844,25 +3844,25 @@ func (s *FetchRequest) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (f *FetchRequest) Read(tmp124 io.Reader) error {
-	tmp938 := f.Method.Read(tmp124)
+func (f *FetchRequest) Read(tmp125 io.Reader) error {
+	tmp938 := f.Method.Read(tmp125)
 	if tmp938 != nil {
 		return tmp938
 	}
-	tmp936 := f.Url.Read(tmp124)
+	tmp936 := f.Url.Read(tmp125)
 	if tmp936 != nil {
 		return tmp936
 	}
-	tmp934 := f.Header.Read(tmp124)
+	tmp934 := f.Header.Read(tmp125)
 	if tmp934 != nil {
 		return tmp934
 	}
 	tmp932 := [4]uint8{}
-	if _, err := io.ReadFull(tmp124, tmp932[0:0+4]); err != nil {
+	if _, err := io.ReadFull(tmp125, tmp932[0:0+4]); err != nil {
 		return err
 	}
 	f.BodyLen = binary.LittleEndian.Uint32(tmp932[:])
-	if seeker, ok := tmp124.(io.Seeker); ok {
+	if seeker, ok := tmp125.(io.Seeker); ok {
 		current, err := seeker.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return err
@@ -3879,20 +3879,20 @@ func (f *FetchRequest) Read(tmp124 io.Reader) error {
 			return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(f.BodyLen)))
 		}
 		f.Body = make([]byte, int(f.BodyLen))
-		if _, err := io.ReadFull(tmp124, f.Body[0:0+int(f.BodyLen)]); err != nil {
+		if _, err := io.ReadFull(tmp125, f.Body[0:0+int(f.BodyLen)]); err != nil {
 			return err
 		}
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_2144 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_2144, tmp124, int64(int(f.BodyLen))); err != nil {
+		io_temp_2146 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_2146, tmp125, int64(int(f.BodyLen))); err != nil {
 			return err
 		}
-		f.Body = io_temp_2144.Bytes()
+		f.Body = io_temp_2146.Bytes()
 	}
 	tmp930 := [4]uint8{}
-	if _, err := io.ReadFull(tmp124, tmp930[0:0+4]); err != nil {
+	if _, err := io.ReadFull(tmp125, tmp930[0:0+4]); err != nil {
 		return err
 	}
 	f.TimeoutMs = binary.LittleEndian.Uint32(tmp930[:])
@@ -3916,37 +3916,37 @@ func (s *FetchRequest) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (f *FetchRequest) DecodeSlice(tmp124 []byte, tmp124Offset *int) error {
-	tmp938 := f.Method.DecodeSlice(tmp124, tmp124Offset)
+func (f *FetchRequest) DecodeSlice(tmp125 []byte, tmp125Offset *int) error {
+	tmp938 := f.Method.DecodeSlice(tmp125, tmp125Offset)
 	if tmp938 != nil {
 		return tmp938
 	}
-	tmp936 := f.Url.DecodeSlice(tmp124, tmp124Offset)
+	tmp936 := f.Url.DecodeSlice(tmp125, tmp125Offset)
 	if tmp936 != nil {
 		return tmp936
 	}
-	tmp934 := f.Header.DecodeSlice(tmp124, tmp124Offset)
+	tmp934 := f.Header.DecodeSlice(tmp125, tmp125Offset)
 	if tmp934 != nil {
 		return tmp934
 	}
 	tmp932 := []uint8{}
-	if len(tmp124)-*tmp124Offset < 4 {
+	if len(tmp125)-*tmp125Offset < 4 {
 		return errors.New("not enough data to read for field \"FetchRequest::BodyLen\"")
 	}
-	tmp932 = tmp124[*tmp124Offset : *tmp124Offset+4]
-	*tmp124Offset += int(4)
+	tmp932 = tmp125[*tmp125Offset : *tmp125Offset+4]
+	*tmp125Offset += int(4)
 	f.BodyLen = binary.LittleEndian.Uint32(tmp932[:])
-	if len(tmp124)-*tmp124Offset < int(f.BodyLen) {
+	if len(tmp125)-*tmp125Offset < int(f.BodyLen) {
 		return errors.New("not enough data to read for field \"FetchRequest::Body\"")
 	}
-	f.Body = tmp124[*tmp124Offset : *tmp124Offset+int(f.BodyLen)]
-	*tmp124Offset += int(int(f.BodyLen))
+	f.Body = tmp125[*tmp125Offset : *tmp125Offset+int(f.BodyLen)]
+	*tmp125Offset += int(int(f.BodyLen))
 	tmp930 := []uint8{}
-	if len(tmp124)-*tmp124Offset < 4 {
+	if len(tmp125)-*tmp125Offset < 4 {
 		return errors.New("not enough data to read for field \"FetchRequest::TimeoutMs\"")
 	}
-	tmp930 = tmp124[*tmp124Offset : *tmp124Offset+4]
-	*tmp124Offset += int(4)
+	tmp930 = tmp125[*tmp125Offset : *tmp125Offset+4]
+	*tmp125Offset += int(4)
 	f.TimeoutMs = binary.LittleEndian.Uint32(tmp930[:])
 	return nil
 }
@@ -4001,7 +4001,7 @@ func (f *FetchResponseInfo) Error() *String {
 	}
 	return nil
 }
-func (f *FetchResponseInfo) SetError(tmp1163 String) bool {
+func (f *FetchResponseInfo) SetError(tmp1170 String) bool {
 	if f.Status == 0 {
 		tmp915, ok := f.tmp613.(*tmp916)
 		if !ok {
@@ -4009,7 +4009,7 @@ func (f *FetchResponseInfo) SetError(tmp1163 String) bool {
 			f.tmp613 = tmp915
 		}
 		_ = tmp915 // to prevent unused warnings
-		tmp915.Error = tmp1163
+		tmp915.Error = tmp1170
 		return true
 	}
 	return false
@@ -4028,7 +4028,7 @@ func (f *FetchResponseInfo) Header() *Header {
 	}
 	return nil
 }
-func (f *FetchResponseInfo) SetHeader(tmp1164 Header) bool {
+func (f *FetchResponseInfo) SetHeader(tmp1172 Header) bool {
 	if f.Status == 0 {
 		return false
 	} else {
@@ -4038,7 +4038,7 @@ func (f *FetchResponseInfo) SetHeader(tmp1164 Header) bool {
 			f.tmp613 = tmp913
 		}
 		_ = tmp913 // to prevent unused warnings
-		tmp913.Header = tmp1164
+		tmp913.Header = tmp1172
 		return true
 	}
 	return false
@@ -4339,6 +4339,7 @@ const (
 	Routing_SkipResponseExecIfCached Routing = 4
 	Routing_Deny                     Routing = 5
 	Routing_Abort                    Routing = 6
+	Routing_Respond                  Routing = 7
 )
 
 func (e Routing) String() string {
@@ -4357,6 +4358,8 @@ func (e Routing) String() string {
 		return "Deny"
 	case Routing_Abort:
 		return "Abort"
+	case Routing_Respond:
+		return "Respond"
 	default:
 		return fmt.Sprintf("Routing(%d)", e)
 	}

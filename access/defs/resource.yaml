@@ -427,6 +427,12 @@ resources:
               # ceiling popcache_config.wasm_compute_budget_ms.
               - name: compute_budget_ms
                 type: uint32
+              # answers: the module answers every request it matches by itself
+              # (routing respond / deny / abort) and the origin is never used for
+              # them. If it gives no such answer, fails or cannot start, the node
+              # drops the connection rather than falling through to the origin.
+              - name: answers
+                type: bool
           # southbound reconcile: register each desired module on every popcache
           # node via WasmService.Register (multi-field: the desired object's fields
           # map to the request's). Replaces the old imperative
@@ -443,6 +449,7 @@ resources:
                   - {from: match_type, to: match_type}
                   - {from: allowed_hosts, to: allowed_hosts}
                   - {from: compute_budget_ms, to: compute_budget_ms}
+                  - {from: answers, to: answers}
               # converge on deletion too: list what's attached on the node and
               # unregister any module no longer in the desired set.
               prune:

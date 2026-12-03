@@ -34,6 +34,9 @@ type EdgeComputer interface {
 	ProcessRequest(ctx context.Context, reqID uint64, popID uint32, p *http.Request) error
 	ProcessResponse(ctx context.Context, reqID uint64, p *http.Response) error
 	FinishRequest(ctx context.Context, reqID uint64) error
+	// Answers: the request's module answers every request itself
+	// (ModuleSpec.Answers) — it must never fall through to the origin.
+	Answers(reqID uint64) bool
 
 	ModifyRequest(ctx context.Context, reqID uint64, modify func(d []DiffData) error, shouldClear bool) error
 	ModifyResponse(ctx context.Context, reqID uint64, modify func(d []DiffData) error, shouldClear bool) error
@@ -192,6 +195,39 @@ func DefaultModifyRequest(d *DiffData, r *http.Request) error {
 	return nil
 }
 
+// ModifyResponseExactKeys is DefaultModifyResponse for an answer the module
+// writes itself (routing respond): header names are kept as the module wrote
+// them instead of being canonicalised, as a real server's would be.
+func ModifyResponseExactKeys(d *DiffData, resp *http.Response) error {
+	if d != nil && resp != nil && d.Kind != DiffKind_Delete {
+		switch d.DiffType {
+		case DiffDataType_Field:
+			if f := d.Field(); f != nil {
+				k, v := string(f.Key.Data), string(f.Value.Data)
+				if d.Kind == DiffKind_Replace {
+					resp.Header.Del(k)
+					resp.Header[k] = []string{v}
+				} else {
+					resp.Header[k] = append(resp.Header[k], v)
+				}
+				return nil
+			}
+		case DiffDataType_Header:
+			if h := d.Header(); h != nil {
+				if d.Kind == DiffKind_Replace {
+					resp.Header = make(http.Header)
+				}
+				for _, f := range h.Fields {
+					k := string(f.Key.Data)
+					resp.Header[k] = append(resp.Header[k], string(f.Value.Data))
+				}
+				return nil
+			}
+		}
+	}
+	return DefaultModifyResponse(d, resp)
+}
+
 func DefaultModifyResponse(d *DiffData, resp *http.Response) error {
 	if d == nil {
 		return errors.New("diff data is nil")
@@ -280,6 +316,7 @@ type HandleContext struct {
 	// the popcache server passes to ProcessRequest. The fetch host call keys the
 	// module's allowlist off this.
 	moduleID uint32
+	answers  bool // the module's ModuleSpec.Answers
 	// watchdog is the compute clock of the hook currently executing (set by
 	// executeWasm around the wasm call); blocking host calls pause it.
 	watchdog *computeWatchdog
@@ -535,14 +572,23 @@ type ModuleSpec struct {
 	// default; always clamped to the node ceiling
 	// (PopcacheConfigInfo.WasmComputeBudget).
 	ComputeBudget time.Duration
+	// Answers: the module answers every request it matches by itself (routing
+	// respond, deny or abort); the origin is never used for them. When it
+	// gives no such answer, fails, or cannot start, the host drops the
+	// connection instead of falling through to the origin.
+	Answers bool
 }
 
 func (s *ModuleSpec) equal(o *ModuleSpec) bool {
 	return s.ID == o.ID && s.Method == o.Method && s.Path == o.Path &&
 		s.MatchType == o.MatchType && s.FilePath == o.FilePath &&
 		slices.Equal(s.AllowedHosts, o.AllowedHosts) &&
-		s.ComputeBudget == o.ComputeBudget
+		s.ComputeBudget == o.ComputeBudget && s.Answers == o.Answers
 }
+
+// ErrAnswersModuleFailed: StartRequest could not start a module that answers
+// every request (ModuleSpec.Answers); the request must not reach the origin.
+var ErrAnswersModuleFailed = errors.New("module that answers every request could not start")
 
 type ModuleInfo struct {
 	ModuleSpec
@@ -663,6 +709,21 @@ func init() {
 	}
 }
 
+// The ABI's widths (request_info.bgn): a string is at most 65535 bytes (len
+// u16), a query at most 255 pairs (len u8). A request beyond them is cut to fit
+// — refusing it would keep the module from seeing the request at all.
+const (
+	maxFieldBytes = 65535
+	maxQueryPairs = 255
+)
+
+func cutField(s string) []byte {
+	if len(s) > maxFieldBytes {
+		s = s[:maxFieldBytes]
+	}
+	return []byte(s)
+}
+
 func getRequestInfo(popID uint32, reqID uint64, r *http.Request) (*RequestInfo, error) {
 	info := &RequestInfo{
 		PopID: popID,
@@ -719,10 +780,10 @@ func getRequestInfo(popID uint32, reqID uint64, r *http.Request) (*RequestInfo, 
 	for key, h := range r.Header {
 		for _, value := range h {
 			var field Field
-			if !field.Key.SetData([]byte(key)) {
+			if !field.Key.SetData(cutField(key)) {
 				return nil, fmt.Errorf("failed to set header key %s", key)
 			}
-			if !field.Value.SetData([]byte(value)) {
+			if !field.Value.SetData(cutField(value)) {
 				return nil, fmt.Errorf("failed to set header value for %s", key)
 			}
 			headers = append(headers, field)
@@ -731,7 +792,7 @@ func getRequestInfo(popID uint32, reqID uint64, r *http.Request) (*RequestInfo, 
 	if !info.Header.SetFields(headers) {
 		return nil, fmt.Errorf("failed to set headers for %s", r.URL.Path)
 	}
-	if !info.Path.Path.SetData([]byte(r.URL.Path)) {
+	if !info.Path.Path.SetData(cutField(r.URL.Path)) {
 		return nil, fmt.Errorf("failed to set path for %s", r.URL.Path)
 	}
 	q := r.URL.Query()
@@ -739,11 +800,14 @@ func getRequestInfo(popID uint32, reqID uint64, r *http.Request) (*RequestInfo, 
 		query := make([]Field, 0, len(q))
 		for key, v := range q {
 			for _, value := range v {
+				if len(query) == maxQueryPairs {
+					break
+				}
 				var f Field
-				if !f.Key.SetData([]byte(key)) {
+				if !f.Key.SetData(cutField(key)) {
 					return nil, fmt.Errorf("failed to set query key %s", key)
 				}
-				if !f.Value.SetData([]byte(value)) {
+				if !f.Value.SetData(cutField(value)) {
 					return nil, fmt.Errorf("failed to set query value for %s", key)
 				}
 				query = append(query, f)
@@ -1297,14 +1361,19 @@ func (r *edgeComputing) StartRequest(ctx context.Context, p *http.Request) (uint
 		return 0, fmt.Errorf("%w: %s %s", ErrNoEdgeFunction, p.Method, p.URL.Path)
 	}
 	reqID := r.atomicCounter.Add(1)
+	spec, _ := r.routing.Current(moduleID)
 	conf := wazero.NewModuleConfig().WithName("")
 	mod, err := r.rt.InstantiateModule(ctx, compiled, conf)
 	if err != nil {
+		if spec.Answers {
+			return 0, fmt.Errorf("%w: %s %s: %v", ErrAnswersModuleFailed, p.Method, p.URL.Path, err)
+		}
 		return 0, fmt.Errorf("failed to instantiate module for %s %s: %w", p.Method, p.URL.Path, err)
 	}
 	handleCtx := &HandleContext{
 		mod:      mod,
 		moduleID: moduleID,
+		answers:  spec.Answers,
 	}
 	r.handlerRW.Lock()
 	if _, exists := r.handleContext[reqID]; exists {
@@ -1315,6 +1384,13 @@ func (r *edgeComputing) StartRequest(ctx context.Context, p *http.Request) (uint
 	r.handlerRW.Unlock()
 
 	return reqID, nil
+}
+
+// Answers reports whether the module handling reqID answers every request
+// itself (ModuleSpec.Answers).
+func (r *edgeComputing) Answers(reqID uint64) bool {
+	h, err := r.getHandleContext(reqID)
+	return err == nil && h.answers
 }
 
 func (r *edgeComputing) getHandleContext(reqID uint64) (*HandleContext, error) {

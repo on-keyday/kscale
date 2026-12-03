@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -104,6 +105,17 @@ type Server struct {
 	requestLogNode string
 	connTracker    *reqlog.ConnTracker
 	geo            edge.GeoLocator
+	// debugPrefix, if set before Start, is the secret path under which the
+	// debug endpoints answer (<prefix>/statusz ...); empty = they don't exist.
+	debugPrefix string
+}
+
+// SetDebugPrefix puts the debug endpoints (/statusz, /latencyz, /streamz, /ipz —
+// probes of how the edge behaves from the internet) under a secret path prefix
+// such as "/3f9c...", so that only who knows it reaches them; every other path
+// is an ordinary request. Call before Start; "" = no debug endpoints.
+func (s *Server) SetDebugPrefix(prefix string) {
+	s.debugPrefix = strings.TrimRight(prefix, "/")
 }
 
 // SetRequestLog makes the server record every request it receives to sink,
@@ -178,6 +190,7 @@ func (s *wasmService) Register(ctx context.Context, args *pb.WasmServiceRegister
 		FilePath:      args.BinaryPath,
 		AllowedHosts:  args.AllowedHosts,
 		ComputeBudget: time.Duration(args.ComputeBudgetMs) * time.Millisecond,
+		Answers:       args.Answers,
 	}, wasmData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to register wasm binary: %w", err)
@@ -206,6 +219,7 @@ func (s *wasmService) ListAttached(ctx context.Context, _ *wkt.Empty) (*pb.WasmS
 			MatchType:       info.MatchType,
 			AllowedHosts:    info.AllowedHosts,
 			ComputeBudgetMs: uint32(info.ComputeBudget / time.Millisecond),
+			Answers:         info.Answers,
 		})
 	}
 	return &resp, nil
@@ -370,94 +384,6 @@ func (s *Server) SetCustomStreamListener(l PacketConnListener) { s.customPacketL
 
 func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 	originURL := s.originURL.Load()
-	reqID, err := s.ec.StartRequest(r.Context(), r)
-	var handleRequest func(*http.Request)
-	var handleResponse func(*http.Response)
-	routing := edge.Routing_Cont
-	if err != nil {
-		if !errors.Is(err, edge.ErrNoEdgeFunction) {
-			s.logger.Error("Failed to start request", "error", err)
-		}
-		s.logger.Info("No edge function registered", "method", r.Method, "path", r.URL.Path)
-		handleRequest = func(req *http.Request) {}
-		handleResponse = func(resp *http.Response) {}
-	} else {
-		s.logger.Info("Edge function started", "method", r.Method, "path", r.URL.Path, "req_id", reqID)
-		defer func() {
-			if err := s.ec.FinishRequest(r.Context(), reqID); err != nil {
-				s.logger.Error("Failed to finish request", "error", err)
-			}
-		}()
-		handleRequest = func(req *http.Request) {
-			req.Header.Set("Host", req.Host) // reset for edge function
-			err := s.ec.ProcessRequest(r.Context(), reqID, s.ServerID, req)
-			if err != nil {
-				s.logger.Error("Failed to process request", "error", err)
-			}
-			cloned := req.Clone(r.Context())
-			changeRoute := edge.Routing_Cont
-			err = s.ec.ModifyRequest(r.Context(), reqID, func(d []edge.DiffData) error {
-				for i := range d {
-					if r := d[i].Routing(); r != nil {
-						changeRoute = *r
-						continue
-					}
-					err := edge.DefaultModifyRequest(&d[i], cloned)
-					if err != nil {
-						return err
-					}
-				}
-				return nil
-			}, true)
-			if err != nil {
-				return
-			}
-			*req = *cloned
-			routing = changeRoute
-		}
-		handleResponse = func(resp *http.Response) {
-			// first, apply the changes from on_request
-			err := s.ec.ModifyResponse(r.Context(), reqID, func(d []edge.DiffData) error {
-				for i := range d {
-					if r := d[i].Routing(); r != nil {
-						routing = *r
-						continue
-					}
-					err := edge.DefaultModifyResponse(&d[i], resp)
-					if err != nil {
-						return err
-					}
-				}
-				return nil
-			}, true)
-			if err != nil {
-				s.logger.Error("Failed to modify response", "error", err)
-				return
-			}
-			err = s.ec.ProcessResponse(r.Context(), reqID, resp)
-			if err != nil {
-				s.logger.Error("Failed to process response", "error", err)
-			}
-			// then, apply the changes from on_response
-			err = s.ec.ModifyResponse(r.Context(), reqID, func(d []edge.DiffData) error {
-				for i := range d {
-					if r := d[i].Routing(); r != nil {
-						routing = *r
-						continue
-					}
-					err := edge.DefaultModifyResponse(&d[i], resp)
-					if err != nil {
-						return err
-					}
-				}
-				return nil
-			}, true)
-			if err != nil {
-				s.logger.Error("Failed to modify response", "error", err)
-				return
-			}
-		}
-	}
 	doAbort := func() {
 		s.logger.Info("Request is aborted by edge function, disconnect", "method", r.Method, "path", r.URL.Path)
 		hijacked, ok := w.(http.Hijacker)
@@ -476,10 +402,147 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		conn.Close() // Close the connection to abort
 
 	}
+	reqID, err := s.ec.StartRequest(r.Context(), r)
+	var handleRequest func(*http.Request)
+	var handleResponse func(*http.Response)
+	routing := edge.Routing_Cont
+	// answers: the module answers every request itself (ModuleSpec.Answers);
+	// edgeFailed: its hooks failed. Such a request never reaches the origin.
+	answers, edgeFailed := false, false
+	if errors.Is(err, edge.ErrAnswersModuleFailed) {
+		s.logger.Error("Edge module that answers every request could not start; dropping the connection", "error", err)
+		reqlog.SetHandler(r.Context(), "wasm-abort")
+		doAbort()
+		return
+	}
+	if err != nil {
+		if !errors.Is(err, edge.ErrNoEdgeFunction) {
+			s.logger.Error("Failed to start request", "error", err)
+		}
+		s.logger.Info("No edge function registered", "method", r.Method, "path", r.URL.Path)
+		handleRequest = func(req *http.Request) {}
+		handleResponse = func(resp *http.Response) {}
+	} else {
+		s.logger.Info("Edge function started", "method", r.Method, "path", r.URL.Path, "req_id", reqID)
+		answers = s.ec.Answers(reqID)
+		defer func() {
+			if err := s.ec.FinishRequest(r.Context(), reqID); err != nil {
+				s.logger.Error("Failed to finish request", "error", err)
+			}
+		}()
+		handleRequest = func(req *http.Request) {
+			req.Header.Set("Host", req.Host) // reset for edge function
+			err := s.ec.ProcessRequest(r.Context(), reqID, s.ServerID, req)
+			if err != nil {
+				s.logger.Error("Failed to process request", "error", err)
+				edgeFailed = true
+			}
+			cloned := req.Clone(r.Context())
+			changeRoute := edge.Routing_Cont
+			err = s.ec.ModifyRequest(r.Context(), reqID, func(d []edge.DiffData) error {
+				for i := range d {
+					if r := d[i].Routing(); r != nil {
+						changeRoute = *r
+						continue
+					}
+					err := edge.DefaultModifyRequest(&d[i], cloned)
+					if err != nil {
+						return err
+					}
+				}
+				return nil
+			}, true)
+			if err != nil {
+				edgeFailed = true
+				return
+			}
+			*req = *cloned
+			routing = changeRoute
+		}
+		handleResponse = func(resp *http.Response) {
+			// An answer the module writes itself keeps its header names as written.
+			apply := edge.DefaultModifyResponse
+			if routing == edge.Routing_Respond {
+				apply = edge.ModifyResponseExactKeys
+			}
+			// first, apply the changes from on_request
+			err := s.ec.ModifyResponse(r.Context(), reqID, func(d []edge.DiffData) error {
+				for i := range d {
+					if r := d[i].Routing(); r != nil {
+						routing = *r
+						continue
+					}
+					err := apply(&d[i], resp)
+					if err != nil {
+						return err
+					}
+				}
+				return nil
+			}, true)
+			if err != nil {
+				s.logger.Error("Failed to modify response", "error", err)
+				edgeFailed = true
+				return
+			}
+			err = s.ec.ProcessResponse(r.Context(), reqID, resp)
+			if err != nil {
+				s.logger.Error("Failed to process response", "error", err)
+				edgeFailed = true
+			}
+			// then, apply the changes from on_response
+			err = s.ec.ModifyResponse(r.Context(), reqID, func(d []edge.DiffData) error {
+				for i := range d {
+					if r := d[i].Routing(); r != nil {
+						routing = *r
+						continue
+					}
+					err := apply(&d[i], resp)
+					if err != nil {
+						return err
+					}
+				}
+				return nil
+			}, true)
+			if err != nil {
+				s.logger.Error("Failed to modify response", "error", err)
+				return
+			}
+		}
+	}
 	handleRequest(r)
+	if answers && (edgeFailed || (routing != edge.Routing_Respond && routing != edge.Routing_Deny && routing != edge.Routing_Abort)) {
+		s.logger.Error("Edge module that answers every request gave no answer; dropping the connection",
+			"method", r.Method, "path", r.URL.Path, "failed", edgeFailed, "routing", routing)
+		reqlog.SetHandler(r.Context(), "wasm-abort")
+		doAbort()
+		return
+	}
 	if routing == edge.Routing_Abort {
 		reqlog.SetHandler(r.Context(), "wasm-abort")
 		doAbort()
+		return
+	}
+	if routing == edge.Routing_Respond {
+		// The wasm answers by itself: no origin, no cache. Its response phase
+		// shapes an empty 200 into the whole response (status, header, body); the
+		// host adds nothing of its own.
+		reqlog.SetHandler(r.Context(), "wasm")
+		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}
+		handleResponse(resp)
+		if routing == edge.Routing_Abort || (answers && edgeFailed) {
+			reqlog.SetHandler(r.Context(), "wasm-abort")
+			doAbort()
+			return
+		}
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		if resp.Body != nil {
+			if _, err := io.Copy(w, resp.Body); err != nil {
+				s.logger.Error("Failed to write response body", "error", err)
+			}
+		}
 		return
 	}
 	if routing == edge.Routing_Deny {
@@ -620,7 +683,13 @@ func (s *Server) setHandlers() http.Handler {
 	}, func(r *http.Request) {
 		s.connStat.IncrementRequestsEndTotal()
 	})
-	mux.HandleFunc("/statusz", func(w http.ResponseWriter, r *http.Request) {
+	// Debug endpoints exist only under the secret prefix (SetDebugPrefix).
+	debug := func(path string, h http.HandlerFunc) {
+		if s.debugPrefix != "" {
+			mux.HandleFunc(s.debugPrefix+path, h)
+		}
+	}
+	debug("/statusz", func(w http.ResponseWriter, r *http.Request) {
 		st := types.PoPStatus{
 			Id:     s.NodeID,
 			Uptime: stat.ServerUptime().Seconds(),
@@ -638,11 +707,11 @@ func (s *Server) setHandlers() http.Handler {
 
 		_, _ = w.Write(bs)
 	})
-	mux.HandleFunc("/latencyz", func(w http.ResponseWriter, r *http.Request) {
+	debug("/latencyz", func(w http.ResponseWriter, r *http.Request) {
 		// return 204
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/streamz", func(w http.ResponseWriter, r *http.Request) {
+	debug("/streamz", func(w http.ResponseWriter, r *http.Request) {
 		// 1分間ストリーミングでデータを送り続ける
 		w.WriteHeader(http.StatusOK)
 		ticker := time.NewTicker(1 * time.Second)
@@ -667,7 +736,7 @@ func (s *Server) setHandlers() http.Handler {
 		}
 		w.Write([]byte("end of stream\n"))
 	})
-	mux.HandleFunc("/ipz", func(w http.ResponseWriter, r *http.Request) {
+	debug("/ipz", func(w http.ResponseWriter, r *http.Request) {
 		// return client IP address
 		ip := r.RemoteAddr
 		w.WriteHeader(http.StatusOK)

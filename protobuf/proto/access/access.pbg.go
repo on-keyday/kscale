@@ -16360,6 +16360,7 @@ type ResourceWasmModuleActionApplyArgsDTO struct {
 	MatchType       string   `json:"match_type,omitempty"`
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
+	Answers         bool     `json:"answers,omitempty"`
 }
 
 func (p *ResourceWasmModuleActionApplyArgsDTO) Read(data io.Reader) error {
@@ -16419,6 +16420,12 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -16482,6 +16489,12 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -16542,6 +16555,12 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -16613,6 +16632,20 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -16674,6 +16707,20 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) err
 	if p.ComputeBudgetMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ComputeBudgetMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -16751,6 +16798,22 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Append(w []byte) ([]byte, error) 
 	if p.ComputeBudgetMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ComputeBudgetMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -37171,6 +37234,7 @@ type ResourceWasmModuleActionApplyResponseDTO struct {
 	MatchType       string   `json:"match_type,omitempty"`
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
+	Answers         bool     `json:"answers,omitempty"`
 }
 
 func (p *ResourceWasmModuleActionApplyResponseDTO) Read(data io.Reader) error {
@@ -37230,6 +37294,12 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -37293,6 +37363,12 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -37353,6 +37429,12 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -37424,6 +37506,20 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -37485,6 +37581,20 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer)
 	if p.ComputeBudgetMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ComputeBudgetMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -37562,6 +37672,22 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Append(w []byte) ([]byte, err
 	if p.ComputeBudgetMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ComputeBudgetMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -37816,6 +37942,7 @@ type ResourceWasmModuleActionGetResponseDTO struct {
 	MatchType       string   `json:"match_type,omitempty"`
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
+	Answers         bool     `json:"answers,omitempty"`
 }
 
 func (p *ResourceWasmModuleActionGetResponseDTO) Read(data io.Reader) error {
@@ -37875,6 +38002,12 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -37938,6 +38071,12 @@ func (p *ResourceWasmModuleActionGetResponseDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -37998,6 +38137,12 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ComputeBudgetMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ComputeBudgetMs = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Answers = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -38069,6 +38214,20 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -38130,6 +38289,20 @@ func (p *ResourceWasmModuleActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 	if p.ComputeBudgetMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ComputeBudgetMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -38207,6 +38380,22 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Append(w []byte) ([]byte, error
 	if p.ComputeBudgetMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ComputeBudgetMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Answers {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

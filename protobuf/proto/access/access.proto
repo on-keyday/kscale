@@ -542,6 +542,7 @@ message ResourceWasmModuleActionApplyArgsDTO {
     string match_type = 5;
     repeated string allowed_hosts = 6;
     uint32 compute_budget_ms = 7;
+    bool answers = 8;
 }
 
 message ResourceWasmModuleActionDeleteArgsDTO {
@@ -1121,6 +1122,7 @@ message ResourceWasmModuleActionApplyResponseDTO {
     string match_type = 5;
     repeated string allowed_hosts = 6;
     uint32 compute_budget_ms = 7;
+    bool answers = 8;
 }
 
 message ResourceWasmModuleActionDeleteResponseDTO {
@@ -1139,6 +1141,7 @@ message ResourceWasmModuleActionGetResponseDTO {
     string match_type = 5;
     repeated string allowed_hosts = 6;
     uint32 compute_budget_ms = 7;
+    bool answers = 8;
 }
 
 message ResourceWasmModuleActionListResponseDTO {
