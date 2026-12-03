@@ -299,3 +299,18 @@ func TestRefreshPerTableRefs(t *testing.T) {
 		t.Fatal("raw unknown not reported")
 	}
 }
+
+// Requests to popcache's own debug endpoints (handler "debug") are the operator's
+// probes, not attacks: they never become targets.
+func TestRefreshSkipsDebug(t *testing.T) {
+	d := dsns(t)
+	tag := uniq("dbg")
+	insertRecords(t, d, []reqlog.Record{{ID: tag, TS: time.Now().UTC(), Node: "s1", SrcIP: "198.51.100.30", Method: "GET", Path: "/" + tag + "/statusz", Handler: "debug"}})
+	s := storeFor(t, d.catalog)
+	if _, err := s.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if x, ok := target(t, s, httpTargetID("GET", "/"+tag+"/statusz")); ok {
+		t.Fatalf("debug request catalogued: %+v", x)
+	}
+}

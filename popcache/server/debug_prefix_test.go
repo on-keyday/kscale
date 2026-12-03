@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/on-keyday/kscale/popcache/edge"
+	"github.com/on-keyday/kscale/popcache/reqlog"
 )
 
 // The debug endpoints (/statusz, /latencyz, /streamz, /ipz) answer only under
@@ -42,5 +43,30 @@ func TestDebugEndpointsBehindPrefix(t *testing.T) {
 	}
 	if rec := get(h, "/statusz"); rec.Body.String() != "module-answer" {
 		t.Errorf("/statusz without the prefix answered %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// The debug endpoints are the operator's own probes: their requests are recorded
+// with handler "debug" so the attack catalog can leave them out.
+func TestDebugEndpointsRecordedAsDebug(t *testing.T) {
+	fe := &fakeEdge{
+		reqDiffs:  []edge.DiffData{routingDiff(edge.Routing_Respond)},
+		respDiffs: []edge.DiffData{statusDiff(404), bodyDiff("module-answer")},
+	}
+	s, _ := serverWithEdge(t, fe)
+	s.SetDebugPrefix("/k3y")
+	sink := &recSink{}
+	h := reqlog.Middleware(s.setHandlers(), reqlog.Options{Node: "t", Sink: sink})
+	for _, p := range []string{"/k3y/statusz", "/k3y/ipz", "/k3y/latencyz", "/statusz"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, p, nil))
+	}
+	want := map[string]string{"/k3y/statusz": "debug", "/k3y/ipz": "debug", "/k3y/latencyz": "debug", "/statusz": "wasm"}
+	if len(sink.recs) != len(want) {
+		t.Fatalf("%d records", len(sink.recs))
+	}
+	for _, r := range sink.recs {
+		if r.Handler != want[r.Path] {
+			t.Errorf("%s recorded handler %q, want %q", r.Path, r.Handler, want[r.Path])
+		}
 	}
 }

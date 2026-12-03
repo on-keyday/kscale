@@ -683,10 +683,15 @@ func (s *Server) setHandlers() http.Handler {
 	}, func(r *http.Request) {
 		s.connStat.IncrementRequestsEndTotal()
 	})
-	// Debug endpoints exist only under the secret prefix (SetDebugPrefix).
+	// Debug endpoints exist only under the secret prefix (SetDebugPrefix). Their
+	// requests are the operator's own probes: recorded with handler "debug" so
+	// the attack catalog leaves them out.
 	debug := func(path string, h http.HandlerFunc) {
 		if s.debugPrefix != "" {
-			mux.HandleFunc(s.debugPrefix+path, h)
+			mux.HandleFunc(s.debugPrefix+path, func(w http.ResponseWriter, r *http.Request) {
+				reqlog.SetHandler(r.Context(), "debug")
+				h(w, r)
+			})
 		}
 	}
 	debug("/statusz", func(w http.ResponseWriter, r *http.Request) {
@@ -749,8 +754,8 @@ func (s *Server) setHandlers() http.Handler {
 }
 
 // withRequestLog wraps h so every request is recorded, when a request log is set.
-// popcache's own endpoints (/statusz, /ipz, ...) are recorded too, with no handler
-// name: whoever reaches them from outside is part of what arrives.
+// popcache's own debug endpoints (under the secret prefix) are recorded too, with
+// handler "debug".
 func (s *Server) withRequestLog(h http.Handler) http.Handler {
 	if s.requestLog == nil {
 		return h

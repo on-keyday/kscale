@@ -81,11 +81,13 @@ const (
 )
 
 // Per (target, source): the source is checked in Go (reqlog.PublicAddr), the
-// totals are folded there.
+// totals are folded there. Requests popcache's debug endpoints answered (handler
+// "debug") are the operator's own probes and are left out.
 const (
 	httpGroupsSQL = `SELECT method, path, host(src_ip), count(*), min(ts), max(ts),
 		(array_agg(id ORDER BY ts DESC))[1:2]
 		FROM reqlog.requests WHERE src_ip IS NOT NULL AND method IS NOT NULL AND path IS NOT NULL
+			AND handler IS DISTINCT FROM 'debug'
 		GROUP BY 1, 2, 3`
 	rawGroupsSQL = `SELECT layer, ` + headSQL + `, host(src_ip), count(*), min(ts), max(ts),
 		(array_agg(id ORDER BY ts DESC))[1:2]
