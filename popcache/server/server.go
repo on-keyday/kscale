@@ -134,6 +134,15 @@ func (s *Server) trackConns(srv *http.Server) {
 	srv.ErrorLog = s.connTracker.ErrorLog()
 }
 
+// captureFirstBytes wraps a TCP socket listener so the request log keeps each
+// connection's first bytes (below TLS). No-op without a request log.
+func (s *Server) captureFirstBytes(l net.Listener) net.Listener {
+	if s.connTracker == nil {
+		return l
+	}
+	return s.connTracker.Listener(l)
+}
+
 // reqlogGeo adapts the server's geo locator for reqlog.
 func (s *Server) reqlogGeo(ip string) *reqlog.Geo {
 	if s.geo == nil {
@@ -727,7 +736,16 @@ func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errg
 	s.trackConns(httpServ)
 	gr.Go(func() error {
 		defer cancel()
-		if err := httpServ.ListenAndServe(); err != nil {
+		addr := httpServ.Addr
+		if addr == "" {
+			addr = ":http" // as ListenAndServe
+		}
+		lis, err := net.Listen("tcp", addr)
+		if err != nil {
+			s.logger.Error("Failed to listen on TCP", "address", addr, "error", err)
+			return err
+		}
+		if err := httpServ.Serve(s.captureFirstBytes(lis)); err != nil {
 			if errors.Is(err, http.ErrServerClosed) {
 				s.logger.Info("HTTP server closed")
 				return nil
@@ -931,7 +949,7 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 
 	tcpConf := tcpTLSConfig(tlsConf)
 	tlsServ.TLSConfig = tcpConf
-	lis = tls.NewListener(lis, tcpConf)
+	lis = tls.NewListener(s.captureFirstBytes(lis), tcpConf)
 
 	err = http2.ConfigureServer(tlsServ, &http2.Server{})
 	if err != nil {

@@ -53,11 +53,11 @@ func ReqlogTools(ctx context.Context, dsn string) ([]Tool, func(), error) {
 			"src_ip": map[string]any{"type": "string", "description": "the source address (required)"},
 			"hours":  map[string]any{"type": "integer", "description": "window, default 24, max 168"},
 		}),
-			desc: "Request log: everything one source did, in time order — the packets the l4lb counted from it, its connections (TLS/QUIC handshake ok or why it failed, ClientHello SNI/fingerprint) and its requests. Use it to follow one attacker."},
+			desc: "Request log: everything one source did, in time order — the packets the l4lb counted from it, its connections (TLS/QUIC handshake ok or why it failed, ClientHello SNI/fingerprint, and for a connection with no request what it sent, escaped) and its requests. Use it to follow one attacker."},
 		&reqlogTool{name: "edge_packet_sources", run: q.packetSources, schema: props(hoursProp),
 			desc: "Packet log: per public source over the last N hours (default 24), the packets the l4lb's XDP program counted (by protocol/port) next to the connections and requests the edge recorded from it — split into packets to open ports (aimed at the edge) and other (mostly replies to the node's own traffic). An open-port source with packets but no connection never completed a handshake (SYN scanners and the like)."},
 		&reqlogTool{name: "edge_connections_summary", run: q.connSummary, schema: props(hoursProp),
-			desc: "Request log: connections over the last N hours (default 24) by outcome (plain, TLS ok, TLS failed, no request), the sources and errors of failed handshakes, and the most common ClientHello fingerprints (one fingerprint = one client tool)."},
+			desc: "Request log: connections over the last N hours (default 24) by outcome (plain, TLS ok, TLS failed, no request), the sources and errors of failed handshakes, and the most common ClientHello fingerprints (one fingerprint = one client tool), and what connections without a request sent (sent_without_request: the first bytes, escaped — non-HTTP probes such as RTSP/SMB/SSLv2, plaintext to the TLS port)."},
 	}
 	return tools, pool.Close, nil
 }
@@ -234,7 +234,8 @@ func (q *reqlogQueries) timeline(ctx context.Context, args map[string]any) (map[
 			CASE WHEN NOT tls THEN 'plain' WHEN handshake_ok THEN 'handshake ok ' || coalesce(version, '')
 				ELSE 'handshake failed: ' || coalesce(handshake_err, '') END
 				|| ', ' || requests || ' requests' AS result,
-			coalesce(hello_sni, '') || CASE WHEN hello_fingerprint IS NULL THEN '' ELSE ' fp=' || hello_fingerprint END AS detail
+			coalesce(hello_sni, '') || CASE WHEN hello_fingerprint IS NULL THEN '' ELSE ' fp=' || hello_fingerprint END
+				|| CASE WHEN `+sentWithoutRequest+` THEN ' sent: ' || encode(substr(first_bytes, 1, 200), 'escape') ELSE '' END AS detail
 		FROM reqlog.connections WHERE src_ip = $2::inet AND `+since+`
 		UNION ALL
 		SELECT ts, 'packets', node, protocol || '/' || port,
@@ -257,6 +258,11 @@ func (q *reqlogQueries) timeline(ctx context.Context, args map[string]any) (map[
 	return map[string]any{"source": src, "asn": asn, "window_hours": h, "events": r}, nil
 }
 
+// sentWithoutRequest selects connections that sent bytes but got no request
+// recorded — a probe that is not HTTP (net/http answers it itself), plaintext to
+// the TLS port — leaving out a parsed ClientHello, which fingerprints covers.
+const sentWithoutRequest = `requests = 0 AND length(first_bytes) > 0 AND hello_fingerprint IS NULL`
+
 func (q *reqlogQueries) connSummary(ctx context.Context, args map[string]any) (map[string]any, error) {
 	h := clampInt(intArg(args, "hours"), 24, 1, 168)
 	return q.sections(ctx, map[string]any{"window_hours": h}, [][2]string{
@@ -271,6 +277,11 @@ func (q *reqlogQueries) connSummary(ctx context.Context, args map[string]any) (m
 			SELECT host(f.src_ip) AS source, a.asn, a.org, f.transport, f.handshake_err AS error, f.hello_sni AS sni,
 				f.connections, f.last_seen
 			FROM f LEFT JOIN LATERAL reqlog.asn_of(f.src_ip) a ON true ORDER BY f.connections DESC`},
+		{"sent_without_request", `SELECT encode(substr(first_bytes, 1, 64), 'escape') AS starts_with,
+			string_agg(DISTINCT CASE WHEN tls THEN 'tls port' ELSE 'plain port' END, ',') AS port,
+			count(*) AS connections, count(DISTINCT src_ip) AS sources, min(host(src_ip)) AS a_source, max(ts) AS last_seen
+			FROM reqlog.connections WHERE ` + since + ` AND ` + sentWithoutRequest + `
+			GROUP BY 1 ORDER BY connections DESC LIMIT 30`},
 		{"fingerprints", `SELECT hello_fingerprint AS fingerprint, count(*) AS connections,
 			count(DISTINCT src_ip) AS sources, string_agg(DISTINCT coalesce(hello_sni, '-'), ',') AS snis,
 			sum(CASE WHEN handshake_ok THEN 1 ELSE 0 END) AS handshakes_ok

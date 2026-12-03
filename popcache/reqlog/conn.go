@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net"
@@ -32,7 +33,17 @@ type ConnInfo struct {
 	ALPN         string       `json:"alpn,omitempty"`    // negotiated protocol
 	CloseReason  string       `json:"close_reason,omitempty"`
 	Requests     int64        `json:"requests"`
+	// FirstBytes is what the client sent first, as it came off the TCP socket (below
+	// TLS), up to FirstBytesLimit: a probe that is not HTTP, plaintext sent to the TLS
+	// port, the raw ClientHello, a request line and headers in their original order.
+	// nil = not captured (QUIC, or a listener without Listener); empty = nothing sent.
+	// No omitempty: the JSONL file must keep nil and empty apart.
+	FirstBytes          []byte `json:"first_bytes"`
+	FirstBytesTruncated bool   `json:"first_bytes_truncated,omitempty"` // the client sent more than FirstBytesLimit
 }
+
+// FirstBytesLimit is how much of each TCP connection's first bytes is kept.
+const FirstBytesLimit = 4096
 
 // ClientHello is what the client offered — a scanner's or a library's signature.
 type ClientHello struct {
@@ -63,6 +74,7 @@ type connEntry struct {
 	alpn     string
 	closeMsg string
 	done     bool
+	capture  *captureConn // nil when the listener was not wrapped by Listener
 }
 
 type connKey struct{}
@@ -117,9 +129,78 @@ func (t *ConnTracker) lookup(key string) *connEntry {
 // ConnContext is http.Server.ConnContext: it opens the connection's record and
 // hands it to the requests (Middleware counts them and links them by conn_id).
 func (t *ConnTracker) ConnContext(ctx context.Context, c net.Conn) context.Context {
-	_, isTLS := c.(*tls.Conn)
+	tc, isTLS := c.(*tls.Conn)
 	e := t.register(c.RemoteAddr(), c.LocalAddr(), isTLS, false)
+	if isTLS {
+		e.capture, _ = tc.NetConn().(*captureConn)
+	} else {
+		e.capture, _ = c.(*captureConn)
+	}
 	return context.WithValue(ctx, connKey{}, e)
+}
+
+// Listener wraps a TCP listener so each connection's first bytes are kept on its
+// record (ConnInfo.FirstBytes). Put it directly on the socket listener, under
+// tls.NewListener on the TLS port, so what is kept is what was on the wire.
+func (t *ConnTracker) Listener(l net.Listener) net.Listener {
+	return captureListener{l}
+}
+
+type captureListener struct{ net.Listener }
+
+func (l captureListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &captureConn{Conn: c, buf: []byte{}}, nil
+}
+
+// captureConn copies what is read from it, up to FirstBytesLimit; past that it
+// only notes that there was more.
+type captureConn struct {
+	net.Conn
+	mu        sync.Mutex
+	buf       []byte
+	truncated bool
+}
+
+func (c *captureConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.mu.Lock()
+		room := FirstBytesLimit - len(c.buf)
+		if n > room {
+			c.truncated = true
+		}
+		if room > 0 {
+			c.buf = append(c.buf, p[:min(n, room)]...)
+		}
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+// ReadFrom and CloseWrite pass through, so net/http keeps sendfile and its
+// half-close on the plain port as with the bare *net.TCPConn.
+func (c *captureConn) ReadFrom(r io.Reader) (int64, error) {
+	if rf, ok := c.Conn.(io.ReaderFrom); ok {
+		return rf.ReadFrom(r)
+	}
+	return io.Copy(struct{ io.Writer }{c.Conn}, r)
+}
+
+func (c *captureConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
+func (c *captureConn) snapshot() ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.buf), c.truncated
 }
 
 // ConnState is http.Server.ConnState: a closed or hijacked connection is written out.
@@ -238,6 +319,11 @@ func (t *ConnTracker) finish(e *connEntry) {
 		return
 	}
 	e.done = true
+	var first []byte
+	var truncated bool
+	if e.capture != nil {
+		first, truncated = e.capture.snapshot()
+	}
 	transport := "tcp"
 	if e.quic {
 		transport = "quic"
@@ -252,6 +338,7 @@ func (t *ConnTracker) finish(e *connEntry) {
 		Conn: &ConnInfo{
 			Transport: transport, TLS: e.tls, Hello: e.hello, HandshakeOK: e.hsOK, HandshakeErr: e.hsErr,
 			Version: e.version, ALPN: e.alpn, CloseReason: e.closeMsg, Requests: e.requests.Load(),
+			FirstBytes: first, FirstBytesTruncated: truncated,
 		},
 		Headers: map[string][]string{},
 	}

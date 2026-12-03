@@ -45,7 +45,11 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	if err := ins.Insert(ctx, []reqlog.Record{
 		{Kind: reqlog.KindConn, ID: tag + "-c1", TS: now, Node: "s1", SrcIP: src,
 			Conn: &reqlog.ConnInfo{Transport: "tcp", TLS: true, HandshakeErr: "tls: no cipher suite supported by both client and server",
-				Hello: &reqlog.ClientHello{SNI: "x", Fingerprint: "fp-" + tag}}},
+				Hello:      &reqlog.ClientHello{SNI: "x", Fingerprint: "fp-" + tag},
+				FirstBytes: []byte("\x16\x03\x01hello-" + tag)}},
+		// A probe net/http answered itself: no request row, only the bytes it sent.
+		{Kind: reqlog.KindConn, ID: tag + "-c2", TS: now, Node: "s1", SrcIP: src,
+			Conn: &reqlog.ConnInfo{Transport: "tcp", FirstBytes: []byte("OPTIONS / RTSP/1.0\r\n\x00" + tag)}},
 		{Kind: reqlog.KindPackets, ID: tag + "-p1", TS: now, Node: "s3", SrcIP: src,
 			Packets: &reqlog.PacketCount{Protocol: "Tcp", Port: 8890, Packets: 77, OpenPort: &yes, Syn: &syn3}},
 		{Kind: reqlog.KindPackets, ID: tag + "-p2", TS: now, Node: "s3", SrcIP: "203.0.113.201",
@@ -109,6 +113,9 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	if !strings.Contains(mustJSON(sum), "EXAMPLE-SCANNER-NET") {
 		t.Errorf("summary top_sources lack the AS: %s", mustJSON(sum))
 	}
+	if !strings.Contains(js, "RTSP/1.0") || !strings.Contains(js, `\\000`+tag) {
+		t.Errorf("timeline lacks the escaped first bytes of the request-less connection: %s", js)
+	}
 	if !strings.Contains(js, "77 packets (3 SYN)") {
 		t.Errorf("timeline lacks the packets and their SYN count: %s", js)
 	}
@@ -143,6 +150,12 @@ func TestReqlogToolsAgainstPostgres(t *testing.T) {
 	cs := run("edge_connections_summary", map[string]any{"hours": 1})
 	if !strings.Contains(mustJSON(cs), "fp-"+tag) {
 		t.Errorf("connections summary lacks the fingerprint: %s", mustJSON(cs))
+	}
+	// What request-less connections sent, escaped; a parsed ClientHello is not a
+	// payload (it is in fingerprints) and stays out.
+	sent := mustJSON(cs["sent_without_request"])
+	if !strings.Contains(sent, "RTSP/1.0") || !strings.Contains(sent, `\\000`+tag) || strings.Contains(sent, "hello-"+tag) {
+		t.Errorf("sent_without_request: %s", sent)
 	}
 }
 

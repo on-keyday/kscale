@@ -59,6 +59,14 @@ CREATE TABLE IF NOT EXISTS reqlog.connections (
     hello_fingerprint text,          -- groups clients offering the same sets
     hello             jsonb          -- the whole ClientHello as offered
 );
+-- first_bytes: what the client sent first, raw from the TCP socket (below TLS), up
+-- to 4096 bytes — a probe that is not HTTP (net/http answers those itself, so no
+-- request row), plaintext sent to the TLS port, the raw ClientHello, a request's
+-- headers in their original order. NULL = not captured (QUIC, older rows); empty =
+-- nothing was sent. first_bytes_truncated: the client sent more than was kept.
+-- Attacker-controlled bytes: show them escaped or as hex. Added 2026-12-03.
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS first_bytes bytea;
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS first_bytes_truncated boolean;
 CREATE INDEX IF NOT EXISTS connections_ts ON reqlog.connections (ts);
 CREATE INDEX IF NOT EXISTS connections_src_ts ON reqlog.connections (src_ip, ts);
 CREATE INDEX IF NOT EXISTS connections_fp ON reqlog.connections (hello_fingerprint);

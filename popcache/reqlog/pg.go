@@ -41,8 +41,8 @@ const insertSQL = `INSERT INTO reqlog.requests (id, ts, node, src_ip, src_port, 
 
 const insertConnSQL = `INSERT INTO reqlog.connections (id, ts, node, src_ip, src_port, local_addr,
  transport, tls, handshake_ok, handshake_err, version, alpn, close_reason, requests, duration_ms,
- hello_sni, hello_fingerprint, hello)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+ hello_sni, hello_fingerprint, hello, first_bytes, first_bytes_truncated)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
  ON CONFLICT (id) DO NOTHING`
 
 func nullable(s string) any {
@@ -123,7 +123,8 @@ func queueConn(b *pgx.Batch, r Record) error {
 	}
 	b.Queue(insertConnSQL, r.ID, r.TS, r.Node, src, r.SrcPort, nullable(r.LocalAddr),
 		c.Transport, c.TLS, c.HandshakeOK, nullable(c.HandshakeErr), nullable(c.Version),
-		nullable(c.ALPN), nullable(c.CloseReason), c.Requests, r.DurationMs, sni, fp, hello)
+		nullable(c.ALPN), nullable(c.CloseReason), c.Requests, r.DurationMs, sni, fp, hello,
+		c.FirstBytes, c.FirstBytesTruncated)
 	return nil
 }
 

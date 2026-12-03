@@ -2,6 +2,7 @@ package reqlog
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -21,6 +22,7 @@ func serverWithTracker(t *testing.T, useTLS bool) (*httptest.Server, *memSink) {
 		io.WriteString(w, "ok")
 	}), Options{Node: "s1", Sink: sink, MaxBody: 64})
 	srv := httptest.NewUnstartedServer(h)
+	srv.Listener = tr.Listener(srv.Listener) // StartTLS layers TLS above it, as popcache does
 	srv.Config.ConnContext = tr.ConnContext
 	srv.Config.ConnState = tr.ConnState
 	srv.Config.ErrorLog = tr.ErrorLog()
@@ -95,8 +97,78 @@ func TestConnRecordSilentConnection(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	conn.Close()
 	rs := waitRecords(sink, func(rs []Record) bool { return len(byKind(rs, KindConn)) == 1 })
-	if c := byKind(rs, KindConn); len(c) != 1 || c[0].Conn.Requests != 0 {
+	c := byKind(rs, KindConn)
+	if len(c) != 1 || c[0].Conn.Requests != 0 {
 		t.Fatalf("silent connection: %+v", rs)
+	}
+	// Captured, and nothing was sent: empty, not absent.
+	if c[0].Conn.FirstBytes == nil || len(c[0].Conn.FirstBytes) != 0 || c[0].Conn.FirstBytesTruncated {
+		t.Fatalf("silent connection first bytes %q truncated=%v", c[0].Conn.FirstBytes, c[0].Conn.FirstBytesTruncated)
+	}
+}
+
+// sendRaw writes data on a fresh connection, half-closes it and drains the reply,
+// then returns the one conn record.
+func sendRaw(t *testing.T, srv *httptest.Server, sink *memSink, data []byte) *ConnInfo {
+	t.Helper()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	conn.Write(data)
+	conn.(*net.TCPConn).CloseWrite()
+	io.ReadAll(conn)
+	conn.Close()
+	rs := waitRecords(sink, func(rs []Record) bool { return len(byKind(rs, KindConn)) == 1 })
+	c := byKind(rs, KindConn)
+	if len(c) != 1 {
+		t.Fatalf("want 1 conn record, got %+v", rs)
+	}
+	return c[0].Conn
+}
+
+// Bytes that are not HTTP never reach a handler (net/http answers 400 itself);
+// the connection record keeps them.
+func TestConnRecordFirstBytesNotHTTP(t *testing.T) {
+	srv, sink := serverWithTracker(t, false)
+	defer srv.Close()
+	probe := []byte("OPTIONS / RTSP/1.0\r\n\r\n\x00\x01\xff")
+	ci := sendRaw(t, srv, sink, probe)
+	if ci.Requests != 0 || string(ci.FirstBytes) != string(probe) || ci.FirstBytesTruncated {
+		t.Fatalf("first bytes %q truncated=%v requests=%d", ci.FirstBytes, ci.FirstBytesTruncated, ci.Requests)
+	}
+}
+
+// Only the first FirstBytesLimit bytes are kept, and the record says there was more.
+func TestConnRecordFirstBytesTruncated(t *testing.T) {
+	srv, sink := serverWithTracker(t, false)
+	defer srv.Close()
+	junk := []byte(strings.Repeat("A", FirstBytesLimit+100))
+	ci := sendRaw(t, srv, sink, junk)
+	if len(ci.FirstBytes) != FirstBytesLimit || string(ci.FirstBytes) != string(junk[:FirstBytesLimit]) || !ci.FirstBytesTruncated {
+		t.Fatalf("got %d bytes truncated=%v", len(ci.FirstBytes), ci.FirstBytesTruncated)
+	}
+}
+
+// Exactly FirstBytesLimit bytes fit: nothing was cut.
+func TestConnRecordFirstBytesExactlyLimit(t *testing.T) {
+	srv, sink := serverWithTracker(t, false)
+	defer srv.Close()
+	ci := sendRaw(t, srv, sink, []byte(strings.Repeat("A", FirstBytesLimit)))
+	if len(ci.FirstBytes) != FirstBytesLimit || ci.FirstBytesTruncated {
+		t.Fatalf("got %d bytes truncated=%v", len(ci.FirstBytes), ci.FirstBytesTruncated)
+	}
+}
+
+// On the TLS port the capture sits below TLS: plaintext sent there is kept as sent.
+func TestConnRecordFirstBytesPlaintextToTLS(t *testing.T) {
+	srv, sink := serverWithTracker(t, true)
+	defer srv.Close()
+	req := []byte("GET / HTTP/1.0\r\n\r\n")
+	ci := sendRaw(t, srv, sink, req)
+	if !ci.TLS || ci.HandshakeOK || string(ci.FirstBytes) != string(req) {
+		t.Fatalf("conn %+v first bytes %q", ci, ci.FirstBytes)
 	}
 }
 
@@ -145,5 +217,27 @@ func TestConnRecordGoodHandshake(t *testing.T) {
 	conns := byKind(rs, KindConn)
 	if len(conns) != 1 || !conns[0].Conn.HandshakeOK || conns[0].Conn.Requests != 1 || conns[0].Conn.Version == "" {
 		t.Fatalf("conn %+v", rs)
+	}
+	// The raw bytes start with the ClientHello's TLS handshake record (0x16 0x03 ..).
+	if fb := conns[0].Conn.FirstBytes; len(fb) < 6 || fb[0] != 0x16 || fb[1] != 0x03 || fb[5] != 0x01 {
+		t.Fatalf("first bytes do not start with a ClientHello record: % x", fb[:min(len(fb), 8)])
+	}
+}
+
+// The record goes through the JSONL file before Postgres: "captured, nothing sent"
+// (empty) and "not captured" (nil) must both survive it.
+func TestConnInfoFirstBytesJSON(t *testing.T) {
+	for _, in := range [][]byte{nil, {}, []byte("\x00ab")} {
+		raw, err := json.Marshal(ConnInfo{FirstBytes: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out ConnInfo
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		if (in == nil) != (out.FirstBytes == nil) || string(in) != string(out.FirstBytes) {
+			t.Errorf("%q (nil=%v) came back as %q (nil=%v) via %s", in, in == nil, out.FirstBytes, out.FirstBytes == nil, raw)
+		}
 	}
 }

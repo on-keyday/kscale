@@ -135,7 +135,10 @@ func TestPgInserterConnections(t *testing.T) {
 	recs := []Record{
 		{Kind: KindConn, ID: id + "-c", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", SrcPort: 5000,
 			Conn: &ConnInfo{Transport: "tcp", TLS: true, HandshakeErr: "tls: client offered only unsupported versions: [301]",
-				Hello: &ClientHello{SNI: "probe", Versions: []string{"TLS1.0"}, Ciphers: []uint16{0x2f}, Fingerprint: "abc"}}},
+				Hello:      &ClientHello{SNI: "probe", Versions: []string{"TLS1.0"}, Ciphers: []uint16{0x2f}, Fingerprint: "abc"},
+				FirstBytes: []byte("\x16\x03\x01\x00"), FirstBytesTruncated: true}},
+		{Kind: KindConn, ID: id + "-q", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", SrcPort: 5001,
+			Conn: &ConnInfo{Transport: "quic"}},
 		{ID: id + "-r", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", Method: "GET", Path: "/", ConnID: id + "-c"},
 	}
 	if err := ins.Insert(ctx, recs); err != nil {
@@ -155,6 +158,20 @@ func TestPgInserterConnections(t *testing.T) {
 	}
 	if ok || herr == "" || fp != "abc" || sni != "probe" {
 		t.Fatalf("connection row: ok=%v err=%q fp=%q sni=%q", ok, herr, fp, sni)
+	}
+	var first []byte
+	var trunc bool
+	if err := rd.QueryRow(ctx, `SELECT first_bytes, first_bytes_truncated FROM reqlog.connections WHERE id=$1`, id+"-c").
+		Scan(&first, &trunc); err != nil {
+		t.Fatalf("first bytes: %v", err)
+	}
+	if string(first) != "\x16\x03\x01\x00" || !trunc {
+		t.Fatalf("first_bytes %q truncated=%v", first, trunc)
+	}
+	// Not captured (QUIC): NULL, not empty.
+	var isNull bool
+	if err := rd.QueryRow(ctx, `SELECT first_bytes IS NULL FROM reqlog.connections WHERE id=$1`, id+"-q").Scan(&isNull); err != nil || !isNull {
+		t.Fatalf("quic first_bytes null=%v err=%v", isNull, err)
 	}
 }
 
