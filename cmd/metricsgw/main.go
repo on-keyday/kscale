@@ -28,6 +28,7 @@ import (
 	"github.com/on-keyday/kscale/agentserve"
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/client"
+	"github.com/on-keyday/kscale/edgecat"
 	"github.com/on-keyday/kscale/internal/demo"
 	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/peer"
@@ -57,6 +58,9 @@ func main() {
 	packetEvery := fs.Duration("packet-log-every", time.Minute, "packet log interval")
 	asnURL := fs.String("asn-url", DefaultASNURL, "gzipped iptoasn TSV loaded into the request log database's ASN table (with --packet-log-db-file); empty = no ASN table")
 	asnEvery := fs.Duration("asn-every", 24*time.Hour, "ASN table refresh interval")
+	nucleiURL := fs.String("nuclei-url", DefaultNucleiURL, "nuclei-templates tarball loaded into the attack catalog's reference table (with --packet-log-db-file); empty = none")
+	recogURL := fs.String("recog-url", DefaultRecogURL, "Recog tarball loaded into the attack catalog's reference table (with --packet-log-db-file); empty = none")
+	refsEvery := fs.Duration("refs-every", 24*time.Hour, "attack catalog reference refresh interval")
 	renewInterval := fs.Duration("renew-interval", client.DefaultCertRenewInterval, "how often to renew the enrolled cert (update-cert; the bootstrap token is single-use, so without renewal the cert eventually expires and can't be re-enrolled)")
 	_ = fs.Parse(os.Args[1:])
 	demo.Domain = *domainFlag
@@ -110,6 +114,15 @@ func main() {
 			logger.Info("metricsgw: packet log on", "every", *packetEvery)
 			if *asnURL != "" {
 				go gw.asnLoop(context.Background(), ins, *asnURL, *asnEvery)
+			}
+			// The attack catalog's references (notes/ai/2026_12_03_edge_catalog.md),
+			// same database and role.
+			if *nucleiURL != "" || *recogURL != "" {
+				if store, err := edgecat.NewStore(context.Background(), strings.TrimSpace(string(raw))); err != nil {
+					logger.Error("metricsgw: catalog references off, bad DSN", "error", err)
+				} else {
+					go gw.refsLoop(context.Background(), store, *nucleiURL, *recogURL, *refsEvery)
+				}
 			}
 		}
 	}
