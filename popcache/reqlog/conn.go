@@ -197,6 +197,36 @@ func (c *captureConn) CloseWrite() error {
 	return nil
 }
 
+// drainWait bounds how long Close waits for bytes when none are pending.
+const drainWait = 20 * time.Millisecond
+
+// Close first reads what has arrived but nobody read — net/http answers a probe
+// after its first line and closes, leaving the rest in the socket buffer — so the
+// capture holds what the client sent, not only what the server parsed.
+func (c *captureConn) Close() error {
+	c.drain()
+	return c.Conn.Close()
+}
+
+func (c *captureConn) drain() {
+	if c.Conn.SetReadDeadline(time.Now().Add(drainWait)) != nil {
+		return
+	}
+	var p [512]byte
+	for {
+		// Past the limit one more read is enough: it can only set truncated.
+		c.mu.Lock()
+		done := c.truncated
+		c.mu.Unlock()
+		if done {
+			return
+		}
+		if _, err := c.Read(p[:]); err != nil {
+			return
+		}
+	}
+}
+
 func (c *captureConn) snapshot() ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

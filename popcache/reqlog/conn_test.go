@@ -241,3 +241,37 @@ func TestConnInfoFirstBytesJSON(t *testing.T) {
 		}
 	}
 }
+
+// Bytes that arrived but the server never read (net/http rejects a probe after its
+// first line and closes) are still captured: Close reads what is already there.
+func TestCaptureConnKeepsUnreadBytesOnClose(t *testing.T) {
+	tr := NewConnTracker("s1", &memSink{}, slog.New(slog.DiscardHandler))
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis := tr.Listener(inner)
+	defer lis.Close()
+	client, err := net.Dial("tcp", lis.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	server, err := lis.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Write([]byte("OPTIONS / RTSP/1.0\r\n"))
+	one := make([]byte, 64)
+	n, _ := server.Read(one)
+	if string(one[:n]) != "OPTIONS / RTSP/1.0\r\n" {
+		t.Fatalf("first read %q", one[:n])
+	}
+	client.Write([]byte("CSeq: 1\r\n\r\n"))
+	time.Sleep(50 * time.Millisecond) // let it arrive; nobody reads it
+	server.Close()
+	got, trunc := server.(*captureConn).snapshot()
+	if string(got) != "OPTIONS / RTSP/1.0\r\nCSeq: 1\r\n\r\n" || trunc {
+		t.Fatalf("captured %q truncated=%v", got, trunc)
+	}
+}
