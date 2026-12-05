@@ -20,6 +20,13 @@ func TestNames(t *testing.T) {
 	if mac[0]&0x01 != 0 || mac[0]&0x02 == 0 {
 		t.Fatalf("PodMAC %v must be unicast + locally administered", mac)
 	}
+	hmac, err := HostMAC(sbx)
+	if err != nil || hmac.String() != "06:01:23:45:67:89" {
+		t.Fatalf("HostMAC = %v, %v", hmac, err)
+	}
+	if hmac[0]&0x01 != 0 || hmac[0]&0x02 == 0 {
+		t.Fatalf("HostMAC %v must be unicast + locally administered", hmac)
+	}
 	for _, bad := range []string{"", "0123", "zzzzzzzzzzzzzzzz"} {
 		if _, err := HostVethName(bad); err == nil {
 			t.Errorf("HostVethName(%q): expected error", bad)

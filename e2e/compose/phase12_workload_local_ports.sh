@@ -8,6 +8,8 @@
 #     (no listener, the agent logs why);
 #   - once the object is delivered, 127.0.0.1:18090 on the node reaches the pod's
 #     httpd :8080 through the relay;
+#   - it still does after the host veth gets udev's MACAddressPolicy=persistent
+#     treatment (a kernel-random MAC is replaced);
 #   - the node's LAN address :18090 does not answer (loopback only);
 #   - the pod cannot open a connection to the node's own address (a listener on
 #     0.0.0.0:2222), and the datapath counts it in out_denied;
@@ -77,6 +79,19 @@ echo "=== node 127.0.0.1:$HOSTPORT -> pod httpd ==="
 body=$(ex workloadnode "curl -s -m 3 http://127.0.0.1:$HOSTPORT/" || true)
 echo "body: ${body:-<no response>}"
 reach_ok=0; [ "$body" = "local-ok" ] && reach_ok=1
+
+echo "=== udev MACAddressPolicy=persistent: rewrite the host veth MAC if the kernel picked it ==="
+# systemd-udev (99-default.link) replaces a kernel-random MAC (addr_assign_type 1)
+# on every new link; the pod's permanent gateway neighbor then points at the old
+# MAC and the pod's replies are dropped by the node (g1, 2026-12-05). The node
+# container here has no udev, so do what it would do.
+UVETH=$(ex workloadnode "ip -4 route show $POD_IP/32" | grep -oE 'dev ksc[0-9a-f]+' | cut -d' ' -f2)
+atype=$(ex workloadnode "cat /sys/class/net/$UVETH/addr_assign_type")
+echo "veth $UVETH addr_assign_type=$atype"
+[ "$atype" = 1 ] && ex workloadnode "ip link set $UVETH address 02:ee:ee:ee:ee:01"
+body=$(ex workloadnode "curl -s -m 3 http://127.0.0.1:$HOSTPORT/" || true)
+echo "body after udev: ${body:-<no response>}"
+udev_ok=0; [ "$body" = "local-ok" ] && udev_ok=1
 
 echo "=== client -> node LAN $POP_IP:$HOSTPORT (must not answer) ==="
 lan_ok=1
@@ -150,6 +165,7 @@ echo "=== result ==="
 fail=0
 [ "$closed_ok" -eq 1 ] && echo "PASS: not published while the pod is unfenced" || { echo "FAIL: published before the fence"; fail=1; }
 [ "$reach_ok" -eq 1 ] && echo "PASS: node 127.0.0.1:$HOSTPORT reaches the pod" || { echo "FAIL: relay did not reach the pod"; fail=1; }
+[ "$udev_ok" -eq 1 ] && echo "PASS: still reached after udev's MAC policy" || { echo "FAIL: udev's MAC rewrite broke the relay"; fail=1; }
 [ "$lan_ok" -eq 1 ] && echo "PASS: not reachable from the LAN" || { echo "FAIL: LAN reaches the relay"; fail=1; }
 [ "$egress_ok" -eq 1 ] && echo "PASS: pod -> node denied (out_denied counted)" || { echo "FAIL: pod reached the node or nothing was counted"; fail=1; }
 [ "$tag_ok" -eq 1 ] && echo "PASS: host route tagged proto 107" || { echo "FAIL: host route not tagged"; fail=1; }

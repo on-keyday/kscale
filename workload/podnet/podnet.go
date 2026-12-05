@@ -65,10 +65,23 @@ func IsHostVethName(name string) bool {
 // PodMAC is the pod-side interface's MAC: 02 (locally administered, unicast)
 // followed by the first 5 bytes of the sandbox ID.
 func PodMAC(sandboxID string) (net.HardwareAddr, error) {
+	return idMAC(0x02, sandboxID)
+}
+
+// HostMAC is the host-side veth's MAC: 06 (locally administered, unicast) then
+// the same 5 bytes. The veth is created with it rather than with a kernel-random
+// MAC, because systemd-udev's MACAddressPolicy=persistent rewrites random ones
+// after creation, which leaves the pod's permanent gateway neighbor pointing at
+// a MAC the node no longer accepts.
+func HostMAC(sandboxID string) (net.HardwareAddr, error) {
+	return idMAC(0x06, sandboxID)
+}
+
+func idMAC(first byte, sandboxID string) (net.HardwareAddr, error) {
 	p, err := idPrefix(sandboxID)
 	if err != nil {
 		return nil, err
 	}
 	b, _ := hex.DecodeString(p[:10])
-	return append(net.HardwareAddr{0x02}, b...), nil
+	return append(net.HardwareAddr{first}, b...), nil
 }

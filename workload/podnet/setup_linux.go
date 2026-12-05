@@ -24,7 +24,7 @@ type Wired struct {
 // Setup wires a pod netns: a veth pair whose pod end (ifName, PodMAC) lives in
 // the netns at netnsPath with podIP/32, a scope-link route to GatewayIP, a
 // default route via it, and a permanent neighbor entry GatewayIP -> host-side
-// veth MAC. Any leftover host veth of the same sandbox (a retried ADD) is
+// veth MAC (HostMAC, set at creation so udev does not replace it). Any leftover host veth of the same sandbox (a retried ADD) is
 // removed first. Runs as root (the CNI plugin).
 func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wired, error) {
 	hostName, err := HostVethName(sandboxID)
@@ -32,6 +32,10 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 		return nil, err
 	}
 	podMAC, err := PodMAC(sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	hostMAC, err := HostMAC(sandboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +60,8 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 	}
 
 	veth := &netlink.Veth{
-		LinkAttrs:        netlink.LinkAttrs{Name: hostName, MTU: mtu},
+		// Both ends get a set (not kernel-random) MAC: udev leaves those alone.
+		LinkAttrs:        netlink.LinkAttrs{Name: hostName, MTU: mtu, HardwareAddr: hostMAC},
 		PeerName:         ifName,
 		PeerHardwareAddr: podMAC,
 		PeerNamespace:    netlink.NsFd(int(ns)),
