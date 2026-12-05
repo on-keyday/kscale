@@ -836,3 +836,26 @@ func TestSpecHashIgnoresLocalPorts(t *testing.T) {
 		t.Fatal("local_ports changed the spec hash (would recreate the container)")
 	}
 }
+
+func TestEndpointsCarryLocalPorts(t *testing.T) {
+	f := newFake()
+	e := NewEngine(f, nil)
+	ctx := context.Background()
+	pod := Spec{Name: "llm", Image: "a:1", Network: NetworkPod, LocalPorts: []string{"tcp:8090:8080"}}
+	if err := applySettled(ctx, e, []Spec{pod}); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := e.Endpoints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 1 || eps[0].Name != "llm" {
+		t.Fatalf("want llm's endpoint, got %+v", eps)
+	}
+	if len(eps[0].Ports) != 0 {
+		t.Errorf("VIP ports %+v, want none", eps[0].Ports)
+	}
+	if len(eps[0].LocalPorts) != 1 || eps[0].LocalPorts[0] != (LocalPort{8090, 8080}) {
+		t.Fatalf("local ports %+v", eps[0].LocalPorts)
+	}
+}

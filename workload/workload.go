@@ -220,6 +220,8 @@ type Endpoint struct {
 	SandboxID string
 	PodIP     netip.Addr
 	Ports     []Port
+	// LocalPorts are published on the node's 127.0.0.1 by the agent's relay.
+	LocalPorts []LocalPort
 }
 
 // Status is the observed state of one managed container. A desired container
@@ -579,6 +581,10 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 		if err != nil {
 			continue // Validate() already failed this spec at ensure time
 		}
+		local, err := ParseLocalPorts(spec.LocalPorts)
+		if err != nil {
+			continue // likewise
+		}
 		st, err := e.rt.PodSandboxStatus(ctx, &criapi.PodSandboxStatusRequest{PodSandboxId: p.Id})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sandbox status %q: %w", name, err))
@@ -592,7 +598,7 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 			errs = append(errs, fmt.Errorf("sandbox %q: no IPv4 pod IP yet", name))
 			continue
 		}
-		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports})
+		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, errors.Join(errs...)
