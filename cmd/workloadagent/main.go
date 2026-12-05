@@ -91,7 +91,9 @@ func main() {
 		fileDir: dataplane.ResolveFileDir(dataplane.Config{DataDir: *dataDir, FileDir: *fileDir}),
 		logger:  logger,
 	}
-	epSync := &endpointSync{engine: engine, dp: dp, logger: logger}
+	local := newLocalSync(logger)
+	defer local.close()
+	epSync := &endpointSync{engine: engine, dp: dp, local: local, logger: logger}
 
 	// Periodic converge: honour restart=always + heal crashed sandboxes using the
 	// last-applied desired set, independent of control-plane pushes. A finished
@@ -212,6 +214,7 @@ func (o *netdpObjects) loadLocked(name string) error {
 type endpointSync struct {
 	engine *workload.Engine
 	dp     *netdp.Datapath
+	local  *localSync
 	logger *slog.Logger
 
 	mu   sync.Mutex // run is called from the converge loop and the RPC handler
@@ -227,6 +230,11 @@ func (s *endpointSync) run(ctx context.Context) {
 	}
 	if err := s.dp.SetEndpoints(eps); err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
+	}
+	// After the datapath sync, so the egress fence is attached before any host
+	// route or relay exists (LocalReady checks it per pod).
+	if s.local != nil {
+		s.local.run(eps, s.dp.LocalReady)
 	}
 	if ports, err := s.dp.Ports(); err == nil {
 		if cur := fmt.Sprint(ports); cur != s.last {

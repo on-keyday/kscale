@@ -1,0 +1,32 @@
+package main
+
+import (
+	"errors"
+	"net/netip"
+	"testing"
+
+	"github.com/on-keyday/kscale/workload"
+)
+
+func TestLocalTargetsFailClosed(t *testing.T) {
+	ready := netip.MustParseAddr("10.200.0.2")
+	eps := []workload.Endpoint{
+		{Name: "ready", SandboxID: "sb-ready", PodIP: ready, LocalPorts: []workload.LocalPort{{HostPort: 8090, ContainerPort: 8080}}},
+		{Name: "unfenced", SandboxID: "sb-unfenced", PodIP: netip.MustParseAddr("10.200.0.3"), LocalPorts: []workload.LocalPort{{HostPort: 8091, ContainerPort: 8080}}},
+		{Name: "vip-only", SandboxID: "sb-vip", PodIP: netip.MustParseAddr("10.200.0.4"), Ports: []workload.Port{{Proto: "tcp", Port: 80}}},
+	}
+	isReady := func(sb string) error {
+		if sb == "sb-ready" {
+			return nil
+		}
+		return errors.New("egress not attached")
+	}
+	targets, skipped := localTargets(eps, isReady)
+	if len(targets) != 1 || targets[0].Name != "ready" || targets[0].PodIP != ready ||
+		len(targets[0].Ports) != 1 || targets[0].Ports[0] != (workload.LocalPort{HostPort: 8090, ContainerPort: 8080}) {
+		t.Fatalf("targets %+v, want only the fenced endpoint", targets)
+	}
+	if len(skipped) != 1 {
+		t.Fatalf("skipped %v, want the unfenced endpoint only (vip-only has no local ports)", skipped)
+	}
+}
