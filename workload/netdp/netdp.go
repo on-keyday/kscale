@@ -91,7 +91,10 @@ type Datapath struct {
 	in     map[portKey]podDest
 	out    map[outKey]bool
 	local  map[outKey]bool // local_ports replies the egress program lets through
-	veths  map[string]int  // host veth name -> ifindex
+	// localAddrs are the node's own IPv4 addresses: local_ports replies may
+	// only be addressed to them.
+	localAddrs map[[4]byte]bool
+	veths      map[string]int // host veth name -> ifindex
 
 	// Loaded object (nil until LoadObject) and its attachments.
 	coll      *ebpf.Collection
@@ -107,13 +110,14 @@ func New(logger *slog.Logger) *Datapath {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Datapath{
-		logger:    logger,
-		lbSrcs:    map[[4]byte]bool{},
-		in:        map[portKey]podDest{},
-		out:       map[outKey]bool{},
-		local:     map[outKey]bool{},
-		veths:     map[string]int{},
-		vethLinks: map[string]link.Link{},
+		logger:     logger,
+		lbSrcs:     map[[4]byte]bool{},
+		in:         map[portKey]podDest{},
+		out:        map[outKey]bool{},
+		local:      map[outKey]bool{},
+		localAddrs: map[[4]byte]bool{},
+		veths:      map[string]int{},
+		vethLinks:  map[string]link.Link{},
 	}
 }
 
@@ -231,19 +235,37 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncSet(coll.Maps["netdp_lb_srcs"], d.lbSrcs, uint8(1)),
 		syncSet(coll.Maps["netdp_ports_out"], d.out, uint8(1)),
 		syncMap(coll.Maps["netdp_ports_in"], d.in),
-		syncLocal(coll, d.local),
+		syncLocal(coll, d.local, d.localAddrs),
 	)
 }
 
 // syncLocal fills netdp_local_out when the object has it. An object built
 // before local_ports has no such map: VIP steering still works on it, and
 // LocalReady reports every local_ports endpoint as not ready (fail closed).
-func syncLocal(coll *ebpf.Collection, local map[outKey]bool) error {
-	m := coll.Maps["netdp_local_out"]
-	if m == nil {
+func syncLocal(coll *ebpf.Collection, local map[outKey]bool, addrs map[[4]byte]bool) error {
+	m, a := coll.Maps["netdp_local_out"], coll.Maps["netdp_local_addrs"]
+	if m == nil || a == nil {
 		return nil
 	}
-	return syncSet(m, local, uint8(1))
+	return errors.Join(syncSet(m, local, uint8(1)), syncSet(a, addrs, uint8(1)))
+}
+
+// SetLocalAddrs replaces the node's own IPv4 addresses, the only destinations a
+// local_ports reply may have. Non-IPv4 entries are ignored.
+func (d *Datapath) SetLocalAddrs(addrs []netip.Addr) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	want := map[[4]byte]bool{}
+	for _, a := range addrs {
+		if a.Is4() {
+			want[a.As4()] = true
+		}
+	}
+	d.localAddrs = want
+	if d.coll == nil {
+		return nil
+	}
+	return syncLocal(d.coll, d.local, d.localAddrs)
 }
 
 // LocalReady reports whether the pod of sandboxID is fenced: an object with
@@ -256,7 +278,7 @@ func (d *Datapath) LocalReady(sandboxID string) error {
 	if d.coll == nil {
 		return errors.New("netdp: no datapath object loaded (workload_netdp_object)")
 	}
-	if d.coll.Maps["netdp_local_out"] == nil {
+	if d.coll.Maps["netdp_local_out"] == nil || d.coll.Maps["netdp_local_addrs"] == nil {
 		return fmt.Errorf("netdp: object %s has no netdp_local_out (built before local_ports)", d.object)
 	}
 	name, err := podnet.HostVethName(sandboxID)
@@ -397,6 +419,16 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
 		}
 	}
+	// Fence every pod veth on the node, not only the endpoints the engine
+	// reported this time: a pod whose status read failed (or that the engine
+	// does not know yet, after a restart) keeps its egress program. Under the
+	// default-deny egress the fence is a security property, so it follows the
+	// existence of the veth.
+	if links, err := netlink.LinkList(); err == nil {
+		veths = fencedVeths(veths, links)
+	} else {
+		errs = append(errs, fmt.Errorf("list links: %w", err))
+	}
 	d.in, d.out, d.local, d.veths = in, out, local, veths
 	if d.coll == nil {
 		return errors.Join(errs...)
@@ -412,10 +444,26 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := syncMap(d.coll.Maps["netdp_ports_in"], d.in); err != nil {
 		errs = append(errs, err)
 	}
-	if err := syncLocal(d.coll, d.local); err != nil {
+	if err := syncLocal(d.coll, d.local, d.localAddrs); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// fencedVeths returns known plus every link named like a kscale CNI host veth
+// (podnet.HostVethPrefix + 12 hex).
+func fencedVeths(known map[string]int, links []netlink.Link) map[string]int {
+	out := make(map[string]int, len(known))
+	for name, idx := range known {
+		out[name] = idx
+	}
+	for _, l := range links {
+		a := l.Attrs()
+		if podnet.IsHostVethName(a.Name) {
+			out[a.Name] = a.Index
+		}
+	}
+	return out
 }
 
 // claimPorts adds one endpoint's ports to the desired maps. A (proto, port)

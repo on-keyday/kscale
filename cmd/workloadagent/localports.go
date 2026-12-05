@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/netip"
 
+	"github.com/vishvananda/netlink"
+
 	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/kscale/workload/localport"
 )
@@ -27,18 +29,25 @@ func localTargets(eps []workload.Endpoint, ready func(sandboxID string) error) (
 	return targets, skipped
 }
 
+// skipEndpointSync is true when the engine could not read the runtime at all:
+// pushing that as "no endpoints" would unpublish every local port (and, before
+// the veth-based fence, unfence every pod) until the next converge.
+func skipEndpointSync(eps []workload.Endpoint, err error) bool {
+	return err != nil && len(eps) == 0
+}
+
 // localSync keeps the host routes and the loopback relay in step with the
 // fenced endpoints. Called from endpointSync.run, after the datapath sync.
+// Routes are reconciled from the kernel (tagged localport.RouteProtocol), not
+// from memory, so a restarted agent prunes what the last run left.
 type localSync struct {
 	relay  *localport.Manager
 	logger *slog.Logger
-	routes map[string]netip.Addr // sandbox ID -> pod IP we routed to
-	stale  map[string]netip.Addr // routes whose removal failed; retried every sync
 	last   string
 }
 
 func newLocalSync(logger *slog.Logger) *localSync {
-	return &localSync{relay: localport.New(logger), logger: logger, routes: map[string]netip.Addr{}, stale: map[string]netip.Addr{}}
+	return &localSync{relay: localport.New(logger), logger: logger}
 }
 
 func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) error) {
@@ -46,38 +55,23 @@ func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) er
 	for _, err := range skipped {
 		l.logger.Warn("localport: not published", "error", err)
 	}
-	sandboxOf := map[string]string{} // target name -> sandbox ID
+	sandboxOf := map[string]string{} // endpoint name -> sandbox ID
 	for _, ep := range eps {
 		sandboxOf[ep.Name] = ep.SandboxID
 	}
-	want := map[string]netip.Addr{}
-	routed := targets[:0]
+	keep := map[netip.Addr]bool{}
+	routed := make([]localport.Target, 0, len(targets))
 	for _, t := range targets {
-		sb := sandboxOf[t.Name]
-		if err := localport.EnsureHostRoute(t.PodIP, sb); err != nil {
+		if err := localport.EnsureHostRoute(t.PodIP, sandboxOf[t.Name]); err != nil {
 			l.logger.Warn("localport: host route", "container", t.Name, "error", err)
 			continue
 		}
-		want[sb] = t.PodIP
+		keep[t.PodIP] = true
 		routed = append(routed, t)
 	}
-	for sb, ip := range l.routes {
-		if _, ok := want[sb]; !ok {
-			l.stale[sb] = ip
-		}
+	if err := localport.PruneHostRoutes(keep); err != nil {
+		l.logger.Warn("localport: prune host routes", "error", err)
 	}
-	for sb, ip := range l.stale {
-		if _, ok := want[sb]; ok {
-			delete(l.stale, sb) // routed again (EnsureHostRoute replaced it)
-			continue
-		}
-		if err := localport.RemoveHostRoute(ip, sb); err != nil {
-			l.logger.Warn("localport: remove host route", "pod_ip", ip.String(), "error", err)
-			continue // retried on the next sync
-		}
-		delete(l.stale, sb)
-	}
-	l.routes = want
 	if err := l.relay.Set(routed); err != nil {
 		l.logger.Warn("localport: relay", "error", err)
 	}
@@ -87,4 +81,28 @@ func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) er
 	}
 }
 
-func (l *localSync) close() { _ = l.relay.Close() }
+// close stops the relay and removes the host routes: the egress fence (tcx
+// links, not pinned) goes away with the agent, and a route without the fence
+// would let the pod reach the node.
+func (l *localSync) close() {
+	_ = l.relay.Close()
+	if err := localport.PruneHostRoutes(nil); err != nil {
+		l.logger.Warn("localport: remove host routes", "error", err)
+	}
+}
+
+// nodeIPv4Addrs lists the node's own IPv4 addresses (every interface, loopback
+// and VIPs included): the only destinations a local_ports reply may have.
+func nodeIPv4Addrs() ([]netip.Addr, error) {
+	list, err := netlink.AddrList(nil, netlink.FAMILY_V4)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(list))
+	for _, a := range list {
+		if ip, ok := netip.AddrFromSlice(a.IP.To4()); ok {
+			out = append(out, ip)
+		}
+	}
+	return out, nil
+}

@@ -13,7 +13,8 @@
 //     TCP/UDP from <pod IP, proto, sport in ports_out>
 //       -> SNAT pod IP -> VIP, bpf_redirect_neigh out of the bound NIC.
 //     TCP from <pod IP, tcp, sport in local_out> (a local_ports reply to the
-//       agent's relay on the node) -> TC_ACT_OK, unchanged.
+//       agent's relay on the node), addressed to one of the node's own
+//       addresses (local_addrs) and not a pure SYN -> TC_ACT_OK, unchanged.
 //     anything else -> TC_ACT_SHOT: a pod starts nothing on its own — not to the
 //       node's addresses (which the relay's host route makes reachable), not to
 //       the LAN, not over IPv6 or ICMP
@@ -110,6 +111,16 @@ struct {
   __type(key, struct out_key);
   __type(value, __u8);
 } netdp_local_out SEC(".maps");
+
+// The node's own IPv4 addresses (kept by the agent): a local_ports reply may
+// only be addressed to one of them. Without this, on a node with forwarding on,
+// a LAN host routing the pod subnet via the node would get its answers.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 256);
+  __type(key, __u32);  // network order
+  __type(value, __u8);
+} netdp_local_addrs SEC(".maps");
 
 struct {
   __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -247,6 +258,11 @@ int netdp_egress(struct __sk_buff *skb) {
   struct out_key key = {.pod_ip = ip->saddr, .proto = proto, .port = l4->source};
   if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) {
     if (proto == IPPROTO_TCP && bpf_map_lookup_elem(&netdp_local_out, &key)) {
+      // A pure SYN is never a reply: without this, a process in the pod bound
+      // to the declared port could open connections from it.
+      struct tcphdr *th = (struct tcphdr *)l4;  // l4_header checked the whole header
+      if (th->syn && !th->ack) goto deny;
+      if (!bpf_map_lookup_elem(&netdp_local_addrs, &ip->daddr)) goto deny;
       count(C_OUT_LOCAL);
       return TC_ACT_OK;
     }

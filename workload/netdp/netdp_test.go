@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cilium/ebpf"
+	"github.com/vishvananda/netlink"
 
 	"github.com/on-keyday/kscale/workload"
 )
@@ -63,6 +64,8 @@ func loadForTest(t *testing.T) *Datapath {
 	d.local = map[outKey]bool{
 		{PodIP: podIP.As4(), Proto: ipprotoTCP, Port: be16(9090)}: true,
 	}
+	// The node's own addresses: local_ports replies may only go there.
+	d.localAddrs = map[[4]byte]bool{nodeIP.As4(): true}
 	if err := d.LoadObject(objPath); err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			t.Skipf("needs CAP_BPF: %v", err)
@@ -132,11 +135,15 @@ func udpDatagram(src, dst netip.Addr, sport, dport uint16, payload []byte, zeroC
 }
 
 func tcpSegment(src, dst netip.Addr, sport, dport uint16, payload []byte) []byte {
+	return tcpSegmentFlags(src, dst, sport, dport, 0x02, payload) // SYN
+}
+
+func tcpSegmentFlags(src, dst netip.Addr, sport, dport uint16, flags byte, payload []byte) []byte {
 	t := make([]byte, 20+len(payload))
 	binary.BigEndian.PutUint16(t[0:], sport)
 	binary.BigEndian.PutUint16(t[2:], dport)
 	t[12] = 5 << 4
-	t[13] = 0x02 // SYN
+	t[13] = flags
 	binary.BigEndian.PutUint16(t[14:], 65535)
 	copy(t[20:], payload)
 	binary.BigEndian.PutUint16(t[16:], csum(t, pseudoSum(src, dst, len(t))))
@@ -503,7 +510,7 @@ func ethType(dst, src net.HardwareAddr, typ uint16) []byte {
 
 func TestEgressPassesLocalReply(t *testing.T) {
 	d := loadForTest(t)
-	seg := tcpSegment(podIP, nodeIP, 9090, 41000, []byte("hi"))
+	seg := tcpSegmentFlags(podIP, nodeIP, 9090, 41000, 0x12, []byte("hi")) // SYN-ACK
 	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 6, len(seg)), seg...)...)
 	ret, out := run(t, d.coll.Programs["netdp_egress"], in)
 	if ret != tcActOK {
@@ -560,7 +567,7 @@ func TestReloadRefillsLocalOut(t *testing.T) {
 	if err := d.LoadObject(objPath); err != nil {
 		t.Fatal(err)
 	}
-	seg := tcpSegment(podIP, nodeIP, 9090, 41000, nil)
+	seg := tcpSegmentFlags(podIP, nodeIP, 9090, 41000, 0x10, nil) // ACK
 	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 6, len(seg)), seg...)...)
 	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActOK {
 		t.Fatalf("after reload: verdict %d, want TC_ACT_OK", ret)
@@ -625,5 +632,56 @@ func TestCountersOnOldObject(t *testing.T) {
 	}
 	if _, err := d.Metrics(); err != nil {
 		t.Fatalf("Metrics on an old object: %v", err)
+	}
+}
+
+func TestEgressDropsSYNFromLocalPort(t *testing.T) {
+	d := loadForTest(t)
+	// A pure SYN is never a reply: a pod process bound to the declared port must
+	// not open connections from it.
+	seg := tcpSegmentFlags(podIP, nodeIP, 9090, 22, 0x02, nil)
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 6, len(seg)), seg...)...)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if n := counter(t, d, "out_denied"); n != 1 {
+		t.Errorf("out_denied = %d", n)
+	}
+}
+
+func TestFencedVethsIncludeEveryPodVeth(t *testing.T) {
+	links := []netlink.Link{
+		&netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "ksc0123456789ab", Index: 11}},
+		&netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "kscba9876543210", Index: 12}},
+		&netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "veth1234", Index: 13}},
+		&netlink.Device{LinkAttrs: netlink.LinkAttrs{Name: "eth0", Index: 2}},
+	}
+	// The engine only knows one pod right now (say a status read failed for the
+	// other): the other pod's veth must stay fenced all the same.
+	got := fencedVeths(map[string]int{"ksc0123456789ab": 11}, links)
+	want := map[string]int{"ksc0123456789ab": 11, "kscba9876543210": 12}
+	if len(got) != len(want) || got["ksc0123456789ab"] != 11 || got["kscba9876543210"] != 12 {
+		t.Fatalf("fenced %v, want %v", got, want)
+	}
+}
+
+func TestEgressDropsLocalReplyToForeignAddress(t *testing.T) {
+	d := loadForTest(t)
+	// A SYN-ACK from the declared port to an address that is not the node's: a
+	// LAN client reaching the pod through the node's forwarding. Must not leave.
+	seg := tcpSegmentFlags(podIP, clientIP, 9090, 41000, 0x12, nil)
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 6, len(seg)), seg...)...)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT", ret)
+	}
+}
+
+func TestSetLocalAddrsKeepsIPv4Only(t *testing.T) {
+	d := New(nil)
+	if err := d.SetLocalAddrs([]netip.Addr{nodeIP, netip.MustParseAddr("fe80::1"), netip.MustParseAddr("127.0.0.1")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.localAddrs) != 2 || !d.localAddrs[nodeIP.As4()] || !d.localAddrs[netip.MustParseAddr("127.0.0.1").As4()] {
+		t.Fatalf("localAddrs = %v", d.localAddrs)
 	}
 }

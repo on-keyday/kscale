@@ -228,6 +228,14 @@ func (s *endpointSync) run(ctx context.Context) {
 	if err != nil {
 		s.logger.Warn("netdp: endpoints", "error", err)
 	}
+	if skipEndpointSync(eps, err) {
+		return // keep the last state; the next converge retries
+	}
+	if addrs, err := nodeIPv4Addrs(); err != nil {
+		s.logger.Warn("netdp: node addresses", "error", err)
+	} else if err := s.dp.SetLocalAddrs(addrs); err != nil {
+		s.logger.Warn("netdp: node addresses", "error", err)
+	}
 	if err := s.dp.SetEndpoints(eps); err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
 	}

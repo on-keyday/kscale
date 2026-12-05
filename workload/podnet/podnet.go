@@ -42,7 +42,24 @@ func HostVethName(sandboxID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "ksc" + p, nil
+	return HostVethPrefix + p, nil
+}
+
+// HostVethPrefix starts every host-side veth name the CNI creates.
+const HostVethPrefix = "ksc"
+
+// IsHostVethName reports whether name has the shape HostVethName produces
+// ("ksc" + 12 lowercase hex).
+func IsHostVethName(name string) bool {
+	if len(name) != len(HostVethPrefix)+12 || name[:len(HostVethPrefix)] != HostVethPrefix {
+		return false
+	}
+	for _, c := range name[len(HostVethPrefix):] {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // PodMAC is the pod-side interface's MAC: 02 (locally administered, unicast)

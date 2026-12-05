@@ -12,6 +12,11 @@ import (
 	"github.com/on-keyday/kscale/workload/podnet"
 )
 
+// RouteProtocol tags the host routes this package installs (rtproto 107), so
+// they can be found in the kernel and pruned — after a restart the agent's
+// memory is empty, but its routes are still there.
+const RouteProtocol netlink.RouteProtocol = 107
+
 // EnsureHostRoute makes the pod of sandboxID reachable from the node: a
 // /32 route to podIP over the pod's host-side veth and a permanent neighbor
 // entry podIP -> the pod's MAC. The kscale CNI only routes inside the pod, so
@@ -29,6 +34,7 @@ func EnsureHostRoute(podIP netip.Addr, sandboxID string) error {
 		LinkIndex: link.Attrs().Index,
 		Dst:       &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)},
 		Scope:     netlink.SCOPE_LINK,
+		Protocol:  RouteProtocol,
 	}); err != nil {
 		return fmt.Errorf("localport: route %v dev %s: %w", podIP, link.Attrs().Name, err)
 	}
@@ -44,30 +50,31 @@ func EnsureHostRoute(podIP netip.Addr, sandboxID string) error {
 	return nil
 }
 
-// RemoveHostRoute undoes EnsureHostRoute. Entries already gone (usually with
-// the veth, on CNI DEL) count as removed.
-func RemoveHostRoute(podIP netip.Addr, sandboxID string) error {
-	link, mac, err := podLink(sandboxID)
-	var nf netlink.LinkNotFoundError
-	if errors.As(err, &nf) {
-		return nil // the veth is gone, and its route and neighbor with it
-	}
+// PruneHostRoutes deletes every route tagged RouteProtocol whose destination
+// is not in keep, with its neighbor entry. It works from the kernel's state, so
+// it also clears what an earlier run of the agent left. keep == nil removes all.
+func PruneHostRoutes(keep map[netip.Addr]bool) error {
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Protocol: RouteProtocol}, netlink.RT_FILTER_PROTOCOL)
 	if err != nil {
-		return err
+		return fmt.Errorf("localport: list routes: %w", err)
 	}
-	ip := net.IP(podIP.AsSlice())
 	var errs []error
-	if err := netlink.RouteDel(&netlink.Route{
-		LinkIndex: link.Attrs().Index,
-		Dst:       &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)},
-		Scope:     netlink.SCOPE_LINK,
-	}); err != nil && !errors.Is(err, syscall.ESRCH) {
-		errs = append(errs, fmt.Errorf("localport: delete route %v: %w", podIP, err))
-	}
-	if err := netlink.NeighDel(&netlink.Neigh{
-		LinkIndex: link.Attrs().Index, Family: netlink.FAMILY_V4, IP: ip, HardwareAddr: mac,
-	}); err != nil && !errors.Is(err, syscall.ENOENT) {
-		errs = append(errs, fmt.Errorf("localport: delete neighbor %v: %w", podIP, err))
+	for _, r := range routes {
+		if r.Dst == nil {
+			continue
+		}
+		dst, ok := netip.AddrFromSlice(r.Dst.IP.To4())
+		if ok && keep[dst] {
+			continue
+		}
+		if err := netlink.RouteDel(&r); err != nil && !errors.Is(err, syscall.ESRCH) {
+			errs = append(errs, fmt.Errorf("localport: delete route %v: %w", r.Dst, err))
+			continue
+		}
+		if err := netlink.NeighDel(&netlink.Neigh{LinkIndex: r.LinkIndex, Family: netlink.FAMILY_V4, IP: r.Dst.IP}); err != nil &&
+			!errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ENODEV) {
+			errs = append(errs, fmt.Errorf("localport: delete neighbor %v: %w", r.Dst.IP, err))
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -30,3 +30,16 @@ func TestLocalTargetsFailClosed(t *testing.T) {
 		t.Fatalf("skipped %v, want the unfenced endpoint only (vip-only has no local ports)", skipped)
 	}
 }
+
+func TestEndpointSyncSkipsWhenEndpointsFail(t *testing.T) {
+	if !skipEndpointSync(nil, errors.New("list sandboxes: unavailable")) {
+		t.Error("a failed sandbox list must not be pushed as 'no endpoints'")
+	}
+	if skipEndpointSync(nil, nil) {
+		t.Error("an empty, successful read is a real 'no endpoints'")
+	}
+	eps := []workload.Endpoint{{Name: "a"}}
+	if skipEndpointSync(eps, errors.New("sandbox status \"b\": timeout")) {
+		t.Error("a partial read still syncs what it got (the fence follows the veths)")
+	}
+}

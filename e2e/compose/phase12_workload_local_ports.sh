@@ -11,6 +11,13 @@
 #   - the node's LAN address :18090 does not answer (loopback only);
 #   - the pod cannot open a connection to the node's own address (a listener on
 #     0.0.0.0:2222), and the datapath counts it in out_denied;
+#   - the host route the agent installs is tagged (proto 107); a stale tagged route
+#     (as left by an earlier run) is pruned on the next sync;
+#   - with IP forwarding switched on in the node, a LAN client routing the pod
+#     subnet via the node still cannot reach the pod (replies only go to the
+#     node's own addresses);
+#   - stopping the agent removes its host routes, and a restarted agent publishes
+#     the port again;
 #   - deleting the container removes the listener and the host route to the pod.
 # SYSTEM docker only; needs registry access (busybox, pause).
 set -e
@@ -90,6 +97,44 @@ if [ -n "$NS" ]; then
 fi
 ex workloadnode "kill \$(cat /tmp/p12-nc.pid) 2>/dev/null; rm -f /tmp/p12-nc.pid; true"
 
+echo "=== host route is tagged; a stale tagged route is pruned ==="
+VETH=$(ex workloadnode "ip -4 route show $POD_IP/32" | grep -oE 'dev ksc[0-9a-f]+' | cut -d' ' -f2)
+echo "veth: ${VETH:-<none>}"
+tag_ok=0
+ex workloadnode "ip -4 route show $POD_IP/32 proto 107" | grep -q . && tag_ok=1
+ex workloadnode "ip route add 10.200.0.250/32 dev $VETH proto 107"
+i=0
+while ex workloadnode "ip -4 route show 10.200.0.250/32" | grep -q .; do
+	i=$((i+1)); [ $i -gt 10 ] && break
+	sleep 2
+done
+prune_ok=1
+if ex workloadnode "ip -4 route show 10.200.0.250/32" | grep -q .; then echo "FAIL: stale tagged route not pruned" >&2; prune_ok=0; ex workloadnode "ip route del 10.200.0.250/32"; fi
+
+echo "=== forwarding on: LAN client routing $POD_IP via the node must not reach the pod ==="
+fwd_was=$(ex workloadnode "cat /proc/sys/net/ipv4/ip_forward")
+ex workloadnode "echo 1 > /proc/sys/net/ipv4/ip_forward"
+ex client "ip route replace 10.200.0.0/24 via $POP_IP"
+fwd_ok=1
+if ex client "curl -s -m 3 -o /dev/null http://$POD_IP:8080/"; then echo "FAIL: pod reachable through the node's forwarding" >&2; fwd_ok=0; fi
+ex client "ip route del 10.200.0.0/24 via $POP_IP; true"
+ex workloadnode "echo $fwd_was > /proc/sys/net/ipv4/ip_forward"
+echo "forwarded path blocked: $([ $fwd_ok -eq 1 ] && echo yes || echo no) (ip_forward restored to $fwd_was)"
+
+echo "=== stop the agent: its host routes go; start it again: the port comes back ==="
+$DC stop workloadnode >/dev/null
+stop_ok=1
+if ex popcache "ip -4 route show $POD_IP/32" | grep -q .; then echo "FAIL: host route to $POD_IP left after the agent stopped" >&2; stop_ok=0; fi
+$DC start workloadnode >/dev/null
+restart_ok=0
+i=0
+until ex workloadnode "curl -s -m 2 http://127.0.0.1:$HOSTPORT/" 2>/dev/null | grep -q local-ok; do
+	i=$((i+1)); [ $i -gt 40 ] && break
+	sleep 3
+done
+[ $i -le 40 ] && restart_ok=1
+POD_IP=$($DC logs workloadnode 2>&1 | grep 'localport: published ports' | tail -1 | grep -oE "127.0.0.1:$HOSTPORT->10\.200\.0\.[0-9]+" | sed 's/.*->//')
+
 echo "=== delete the container: listener and host route go away ==="
 must --resource container --op delete --name lp
 i=0
@@ -107,5 +152,10 @@ fail=0
 [ "$reach_ok" -eq 1 ] && echo "PASS: node 127.0.0.1:$HOSTPORT reaches the pod" || { echo "FAIL: relay did not reach the pod"; fail=1; }
 [ "$lan_ok" -eq 1 ] && echo "PASS: not reachable from the LAN" || { echo "FAIL: LAN reaches the relay"; fail=1; }
 [ "$egress_ok" -eq 1 ] && echo "PASS: pod -> node denied (out_denied counted)" || { echo "FAIL: pod reached the node or nothing was counted"; fail=1; }
+[ "$tag_ok" -eq 1 ] && echo "PASS: host route tagged proto 107" || { echo "FAIL: host route not tagged"; fail=1; }
+[ "$prune_ok" -eq 1 ] && echo "PASS: stale tagged route pruned" || { echo "FAIL: stale tagged route kept"; fail=1; }
+[ "$fwd_ok" -eq 1 ] && echo "PASS: forwarded path to the pod blocked" || { echo "FAIL: pod reachable via forwarding"; fail=1; }
+[ "$stop_ok" -eq 1 ] && echo "PASS: agent stop removed its host routes" || { echo "FAIL: routes outlived the agent"; fail=1; }
+[ "$restart_ok" -eq 1 ] && echo "PASS: restarted agent published the port again" || { echo "FAIL: port not back after restart"; fail=1; }
 [ "$gone_ok" -eq 1 ] && echo "PASS: delete removed the listener and the host route" || { echo "FAIL: leftovers after delete"; fail=1; }
 exit $fail
