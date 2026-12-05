@@ -17,6 +17,8 @@ type NetdpMetrics struct {
     OutSnatTotal uint64
     OutErrTotal uint64
     SteeredPorts uint64
+    OutLocalTotal uint64
+    OutDeniedTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -154,6 +156,46 @@ func (p *NetdpMetricsWithLock) SetSteeredPorts(v uint64) {
     p.metrics.SetSteeredPorts(v)
 }
 
+func (p *NetdpMetrics) AddOutLocalTotal(v uint64) {
+    atomic.AddUint64(&p.OutLocalTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementOutLocalTotal() {
+    p.AddOutLocalTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddOutLocalTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddOutLocalTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementOutLocalTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementOutLocalTotal()
+}
+
+func (p *NetdpMetrics) AddOutDeniedTotal(v uint64) {
+    atomic.AddUint64(&p.OutDeniedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementOutDeniedTotal() {
+    p.AddOutDeniedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddOutDeniedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddOutDeniedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementOutDeniedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementOutDeniedTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -168,6 +210,10 @@ type NetdpMetricsMetricsInterface interface {
     AddOutErrTotal(v uint64)
     IncrementOutErrTotal()
     SetSteeredPorts(v uint64)
+    AddOutLocalTotal(v uint64)
+    IncrementOutLocalTotal()
+    AddOutDeniedTotal(v uint64)
+    IncrementOutDeniedTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -200,6 +246,14 @@ func (p *NetdpMetrics) String() string {
  if p.SteeredPorts != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("SteeredPorts: %v", p.SteeredPorts))
+ }
+ if p.OutLocalTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("OutLocalTotal: %v", p.OutLocalTotal))
+ }
+ if p.OutDeniedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("OutDeniedTotal: %v", p.OutDeniedTotal))
  }
     buf.WriteString("}")
     return buf.String()

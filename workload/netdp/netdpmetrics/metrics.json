@@ -35,6 +35,16 @@
             "type": "uint64",
             "kind": "gauge",
             "help": "VIP ports currently steered into pods."
+        },
+        {
+            "name": "out_local_total",
+            "type": "uint64",
+            "help": "Pod replies on a local_ports port, passed to the node's loopback relay."
+        },
+        {
+            "name": "out_denied_total",
+            "type": "uint64",
+            "help": "Packets a pod sent that are neither a VIP reply nor a local_ports reply (dropped)."
         }
     ]
 }

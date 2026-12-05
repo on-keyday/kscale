@@ -111,6 +111,38 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_out_local_total",
+            "help": "Pod replies on a local_ports port, passed to the node's loopback relay.",
+            "long_name": "WorkloadNetdpOutLocalTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.OutLocalTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_out_denied_total",
+            "help": "Packets a pod sent that are neither a VIP reply nor a local_ports reply (dropped).",
+            "long_name": "WorkloadNetdpOutDeniedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.OutDeniedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

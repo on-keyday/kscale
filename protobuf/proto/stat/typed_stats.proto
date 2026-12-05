@@ -141,6 +141,8 @@ message WorkloadStat {
     uint64 out_snat_total = 5;
     uint64 out_err_total = 6;
     uint64 steered_ports = 7;
+    uint64 out_local_total = 8;
+    uint64 out_denied_total = 9;
 }
 
 message DpObjectStat {

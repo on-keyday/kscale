@@ -423,6 +423,8 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.OutSnatTotal = s.NetdpStats.OutSnatTotal
 	out.OutErrTotal = s.NetdpStats.OutErrTotal
 	out.SteeredPorts = s.NetdpStats.SteeredPorts
+	out.OutLocalTotal = s.NetdpStats.OutLocalTotal
+	out.OutDeniedTotal = s.NetdpStats.OutDeniedTotal
 	return out
 }
 
@@ -437,6 +439,8 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.OutSnatTotal = in.OutSnatTotal
 	s.NetdpStats.OutErrTotal = in.OutErrTotal
 	s.NetdpStats.SteeredPorts = in.SteeredPorts
+	s.NetdpStats.OutLocalTotal = in.OutLocalTotal
+	s.NetdpStats.OutDeniedTotal = in.OutDeniedTotal
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

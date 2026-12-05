@@ -103,6 +103,8 @@ type PromMetrics struct {
 	WorkloadNetdpOutSnatTotal               uint64
 	WorkloadNetdpOutErrTotal                uint64
 	WorkloadNetdpSteeredPorts               uint64
+	WorkloadNetdpOutLocalTotal              uint64
+	WorkloadNetdpOutDeniedTotal             uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -234,6 +236,8 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpOutSnatTotal = uint64(stat.NetdpStats.OutSnatTotal)
 	s.WorkloadNetdpOutErrTotal = uint64(stat.NetdpStats.OutErrTotal)
 	s.WorkloadNetdpSteeredPorts = uint64(stat.NetdpStats.SteeredPorts)
+	s.WorkloadNetdpOutLocalTotal = uint64(stat.NetdpStats.OutLocalTotal)
+	s.WorkloadNetdpOutDeniedTotal = uint64(stat.NetdpStats.OutDeniedTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -585,6 +589,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_steered_ports", "VIP ports currently steered into pods.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpSteeredPorts), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_local_total", "Pod replies on a local_ports port, passed to the node's loopback relay.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutLocalTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_denied_total", "Packets a pod sent that are neither a VIP reply nor a local_ports reply (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutDeniedTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

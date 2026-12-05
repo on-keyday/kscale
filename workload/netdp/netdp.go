@@ -77,7 +77,7 @@ func protoNumber(p string) (uint8, error) {
 }
 
 // Counter names, in the C enum's order.
-var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err"}
+var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -90,7 +90,8 @@ type Datapath struct {
 	lbSrcs map[[4]byte]bool
 	in     map[portKey]podDest
 	out    map[outKey]bool
-	veths  map[string]int // host veth name -> ifindex
+	local  map[outKey]bool // local_ports replies the egress program lets through
+	veths  map[string]int  // host veth name -> ifindex
 
 	// Loaded object (nil until LoadObject) and its attachments.
 	coll      *ebpf.Collection
@@ -110,6 +111,7 @@ func New(logger *slog.Logger) *Datapath {
 		lbSrcs:    map[[4]byte]bool{},
 		in:        map[portKey]podDest{},
 		out:       map[outKey]bool{},
+		local:     map[outKey]bool{},
 		veths:     map[string]int{},
 		vethLinks: map[string]link.Link{},
 	}
@@ -229,7 +231,42 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncSet(coll.Maps["netdp_lb_srcs"], d.lbSrcs, uint8(1)),
 		syncSet(coll.Maps["netdp_ports_out"], d.out, uint8(1)),
 		syncMap(coll.Maps["netdp_ports_in"], d.in),
+		syncLocal(coll, d.local),
 	)
+}
+
+// syncLocal fills netdp_local_out when the object has it. An object built
+// before local_ports has no such map: VIP steering still works on it, and
+// LocalReady reports every local_ports endpoint as not ready (fail closed).
+func syncLocal(coll *ebpf.Collection, local map[outKey]bool) error {
+	m := coll.Maps["netdp_local_out"]
+	if m == nil {
+		return nil
+	}
+	return syncSet(m, local, uint8(1))
+}
+
+// LocalReady reports whether the pod of sandboxID is fenced: an object with
+// netdp_local_out is loaded and its egress program is attached to the pod's host
+// veth. Until then the node must not route to the pod or relay to it — the
+// relay's host route would otherwise let the pod reach the node unfiltered.
+func (d *Datapath) LocalReady(sandboxID string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.coll == nil {
+		return errors.New("netdp: no datapath object loaded (workload_netdp_object)")
+	}
+	if d.coll.Maps["netdp_local_out"] == nil {
+		return fmt.Errorf("netdp: object %s has no netdp_local_out (built before local_ports)", d.object)
+	}
+	name, err := podnet.HostVethName(sandboxID)
+	if err != nil {
+		return err
+	}
+	if _, ok := d.vethLinks[name]; !ok {
+		return fmt.Errorf("netdp: egress not attached on %s yet", name)
+	}
+	return nil
 }
 
 func (d *Datapath) Close() error {
@@ -336,6 +373,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	var errs []error
 	in := map[portKey]podDest{}
 	out := map[outKey]bool{}
+	local := map[outKey]bool{}
 	veths := map[string]int{}
 	owner := map[portKey]string{}
 	for _, ep := range eps {
@@ -355,8 +393,11 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		copy(dest.HostMAC[:], l.Attrs().HardwareAddr)
 		veths[name] = l.Attrs().Index
 		errs = append(errs, claimPorts(in, out, owner, ep.Name, dest, ep.Ports)...)
+		for _, lp := range ep.LocalPorts {
+			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
+		}
 	}
-	d.in, d.out, d.veths = in, out, veths
+	d.in, d.out, d.local, d.veths = in, out, local, veths
 	if d.coll == nil {
 		return errors.Join(errs...)
 	}
@@ -369,6 +410,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, err)
 	}
 	if err := syncMap(d.coll.Maps["netdp_ports_in"], d.in); err != nil {
+		errs = append(errs, err)
+	}
+	if err := syncLocal(d.coll, d.local); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -433,6 +477,11 @@ func (d *Datapath) Counters() (map[string]uint64, error) {
 		if d.coll == nil {
 			continue
 		}
+		// An object built before a counter existed has a shorter array: that
+		// counter stays 0 instead of failing every stats read on the node.
+		if uint32(i) >= d.coll.Maps["netdp_counters"].MaxEntries() {
+			continue
+		}
 		var per []uint64
 		if err := d.coll.Maps["netdp_counters"].Lookup(uint32(i), &per); err != nil {
 			return nil, err
@@ -464,6 +513,8 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		InErrTotal:      c["in_err"],
 		OutSnatTotal:    c["out_snat"],
 		OutErrTotal:     c["out_err"],
+		OutLocalTotal:   c["out_local"],
+		OutDeniedTotal:  c["out_denied"],
 		SteeredPorts:    uint64(len(ports)),
 	}, nil
 }

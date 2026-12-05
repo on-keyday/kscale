@@ -9,9 +9,15 @@
 //     anything else -> TC_ACT_OK (popcache's kernel IPIP decap still handles it).
 //
 //   netdp_egress   (tcx ingress on each pod's host-side veth = what the pod sends)
+//     ARP -> TC_ACT_OK (the node resolves the pod's MAC).
 //     TCP/UDP from <pod IP, proto, sport in ports_out>
 //       -> SNAT pod IP -> VIP, bpf_redirect_neigh out of the bound NIC.
-//     anything else -> TC_ACT_OK (host stack; forwarding is off, so it goes nowhere).
+//     TCP from <pod IP, tcp, sport in local_out> (a local_ports reply to the
+//       agent's relay on the node) -> TC_ACT_OK, unchanged.
+//     anything else -> TC_ACT_SHOT: a pod starts nothing on its own — not to the
+//       node's addresses (which the relay's host route makes reachable), not to
+//       the LAN, not over IPv6 or ICMP
+//       (notes/ai/2026_12_05_container_local_ports_design.md).
 //
 // The NAT is stateless: (proto, port) maps 1:1 to one pod, so no conntrack.
 // A UDP checksum of 0 means "not computed" and stays 0 (BPF_F_MARK_MANGLED_0).
@@ -65,6 +71,8 @@ enum counter {
   C_IN_ERR,         // a helper failed mid-rewrite (dropped)
   C_OUT_SNAT,       // reply SNATed + redirected out
   C_OUT_ERR,
+  C_OUT_LOCAL,      // local_ports reply passed to the node's relay
+  C_OUT_DENIED,     // anything else the pod sent (dropped)
   C_MAX,
 };
 
@@ -95,6 +103,13 @@ struct {
   __type(key, struct out_key);
   __type(value, __u8);
 } netdp_ports_out SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, struct out_key);
+  __type(value, __u8);
+} netdp_local_out SEC(".maps");
 
 struct {
   __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -219,18 +234,26 @@ int netdp_egress(struct __sk_buff *skb) {
 
   struct ethhdr *eth = data;
   struct iphdr *ip = (void *)(eth + 1);
-  if ((void *)(ip + 1) > data_end) return TC_ACT_OK;
-  if (eth->h_proto != bpf_htons(ETH_P_IP)) return TC_ACT_OK;
-  if (!plain_ipv4(ip)) return TC_ACT_OK;
+  if ((void *)(eth + 1) > data_end) goto deny;
+  if (eth->h_proto == bpf_htons(ETH_P_ARP)) return TC_ACT_OK;
+  if (eth->h_proto != bpf_htons(ETH_P_IP)) goto deny;
+  if ((void *)(ip + 1) > data_end) goto deny;
+  if (!plain_ipv4(ip)) goto deny;
   __u8 proto = ip->protocol;
   struct l4_csum l4c;
   struct l4_ports *l4 = l4_header(ip + 1, data_end, proto, &l4c);
-  if (!l4) return TC_ACT_OK;
+  if (!l4) goto deny;
 
   struct out_key key = {.pod_ip = ip->saddr, .proto = proto, .port = l4->source};
-  if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) return TC_ACT_OK;
+  if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) {
+    if (proto == IPPROTO_TCP && bpf_map_lookup_elem(&netdp_local_out, &key)) {
+      count(C_OUT_LOCAL);
+      return TC_ACT_OK;
+    }
+    goto deny;
+  }
   struct config *cfg = get_config();
-  if (!cfg || cfg->vip == 0 || cfg->nic_ifindex == 0) return TC_ACT_OK;
+  if (!cfg || cfg->vip == 0 || cfg->nic_ifindex == 0) goto deny;
   __u32 vip = cfg->vip;
   __u32 pod_ip = ip->saddr;
   __u32 nic = cfg->nic_ifindex;
@@ -246,6 +269,9 @@ int netdp_egress(struct __sk_buff *skb) {
   return bpf_redirect_neigh(nic, NULL, 0, 0);
 err:
   count(C_OUT_ERR);
+  return TC_ACT_SHOT;
+deny:
+  count(C_OUT_DENIED);
   return TC_ACT_SHOT;
 }
 

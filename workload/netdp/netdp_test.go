@@ -1,11 +1,13 @@
 package netdp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/cilium/ebpf"
@@ -56,6 +58,10 @@ func loadForTest(t *testing.T) *Datapath {
 	d.out = map[outKey]bool{
 		{PodIP: podIP.As4(), Proto: ipprotoTCP, Port: be16(8080)}: true,
 		{PodIP: podIP.As4(), Proto: ipprotoUDP, Port: be16(4433)}: true,
+	}
+	// A local_ports relay target: the pod answers the node's relay from 9090.
+	d.local = map[outKey]bool{
+		{PodIP: podIP.As4(), Proto: ipprotoTCP, Port: be16(9090)}: true,
 	}
 	if err := d.LoadObject(objPath); err != nil {
 		if errors.Is(err, os.ErrPermission) {
@@ -302,12 +308,15 @@ func TestEgressSNATsReply(t *testing.T) {
 	}
 }
 
-func TestEgressPassesOtherSourcePorts(t *testing.T) {
+func TestEgressDropsUndeclaredSourcePort(t *testing.T) {
 	d := loadForTest(t)
 	seg := tcpSegment(podIP, clientIP, 5555, 40000, nil) // not a declared port
 	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 6, len(seg)), seg...)...)
-	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActOK {
-		t.Fatalf("verdict %d, want TC_ACT_OK (egress outside the declared ports is not ours)", ret)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT (a pod starts nothing on its own)", ret)
+	}
+	if n := counter(t, d, "out_denied"); n != 1 {
+		t.Errorf("out_denied = %d", n)
 	}
 }
 
@@ -474,11 +483,147 @@ func TestEgressUDPZeroChecksumStaysZero(t *testing.T) {
 	verifyIPv4AndUDP(t, out[:len(in)], vip, clientIP, true)
 }
 
-func TestEgressUDPOtherPortPasses(t *testing.T) {
+func TestEgressDropsUDPUndeclaredPort(t *testing.T) {
 	d := loadForTest(t)
 	dg := udpDatagram(podIP, clientIP, 5555, 40000, nil, false)
 	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 17, len(dg)), dg...)...)
-	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActOK {
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT", ret)
+	}
+}
+
+const tcActShot = 2
+
+// ethType is an Ethernet header with an arbitrary EtherType.
+func ethType(dst, src net.HardwareAddr, typ uint16) []byte {
+	e := eth(dst, src)
+	binary.BigEndian.PutUint16(e[12:], typ)
+	return e
+}
+
+func TestEgressPassesLocalReply(t *testing.T) {
+	d := loadForTest(t)
+	seg := tcpSegment(podIP, nodeIP, 9090, 41000, []byte("hi"))
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 6, len(seg)), seg...)...)
+	ret, out := run(t, d.coll.Programs["netdp_egress"], in)
+	if ret != tcActOK {
 		t.Fatalf("verdict %d, want TC_ACT_OK", ret)
+	}
+	if !bytes.Equal(out[:len(in)], in) {
+		t.Fatal("local reply was rewritten")
+	}
+	if n := counter(t, d, "out_local"); n != 1 {
+		t.Errorf("out_local = %d", n)
+	}
+}
+
+func TestEgressDropsUDPToLocalPort(t *testing.T) {
+	d := loadForTest(t)
+	dg := udpDatagram(podIP, nodeIP, 9090, 41000, []byte("hi"), false)
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 17, len(dg)), dg...)...)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT (local_ports are tcp only)", ret)
+	}
+}
+
+func TestEgressDropsICMP(t *testing.T) {
+	d := loadForTest(t)
+	icmp := []byte{8, 0, 0xf7, 0xff, 0, 0, 0, 0} // echo request
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 1, len(icmp)), icmp...)...)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if n := counter(t, d, "out_denied"); n != 1 {
+		t.Errorf("out_denied = %d", n)
+	}
+}
+
+func TestEgressDropsIPv6(t *testing.T) {
+	d := loadForTest(t)
+	in := append(ethType(hostMAC, podMAC, 0x86dd), make([]byte, 60)...)
+	in[14] = 0x60 // version 6
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT", ret)
+	}
+}
+
+func TestEgressPassesARP(t *testing.T) {
+	d := loadForTest(t)
+	in := append(ethType(hostMAC, podMAC, 0x0806), make([]byte, 28)...)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActOK {
+		t.Fatalf("verdict %d, want TC_ACT_OK (the node resolves the pod's MAC)", ret)
+	}
+}
+
+func TestReloadRefillsLocalOut(t *testing.T) {
+	d := loadForTest(t)
+	if err := d.LoadObject(objPath); err != nil {
+		t.Fatal(err)
+	}
+	seg := tcpSegment(podIP, nodeIP, 9090, 41000, nil)
+	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 6, len(seg)), seg...)...)
+	if ret, _ := run(t, d.coll.Programs["netdp_egress"], in); ret != tcActOK {
+		t.Fatalf("after reload: verdict %d, want TC_ACT_OK", ret)
+	}
+}
+
+func TestSetEndpointsFillsLocalOut(t *testing.T) {
+	d := New(nil)
+	err := d.SetEndpoints([]workload.Endpoint{{
+		Name: "llm", SandboxID: strings.Repeat("ab", 32), PodIP: podIP,
+		LocalPorts: []workload.LocalPort{{HostPort: 8090, ContainerPort: 8080}},
+	}})
+	if err == nil {
+		t.Fatal("want an error: the sandbox's host veth does not exist here")
+	}
+	// The veth is missing, so the endpoint is skipped as a whole (as for VIP ports).
+	if len(d.local) != 0 {
+		t.Fatalf("local = %v, want empty for a skipped endpoint", d.local)
+	}
+}
+
+func TestLocalReadyNeedsObjectAndVeth(t *testing.T) {
+	sb := strings.Repeat("cd", 32)
+	if err := New(nil).LocalReady(sb); err == nil {
+		t.Fatal("ready without an object")
+	}
+	d := loadForTest(t)
+	if err := d.LocalReady(sb); err == nil {
+		t.Fatal("ready although the sandbox's veth has no egress attached")
+	}
+}
+
+func TestOldObjectWithoutLocalOut(t *testing.T) {
+	d := loadForTest(t)
+	delete(d.coll.Maps, "netdp_local_out") // an object built before local_ports
+	if err := d.LocalReady(strings.Repeat("cd", 32)); err == nil || !strings.Contains(err.Error(), "netdp_local_out") {
+		t.Fatalf("LocalReady = %v, want an error naming netdp_local_out", err)
+	}
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], ipipFrame(lbIP, 8080)); ret != tcActRedirect {
+		t.Fatalf("VIP steering broke on an old object: verdict %d", ret)
+	}
+	if err := d.SetEndpoints(nil); err != nil {
+		t.Fatalf("SetEndpoints on an old object: %v", err)
+	}
+}
+
+func TestCountersOnOldObject(t *testing.T) {
+	d := loadForTest(t)
+	// An object built before out_local/out_denied has a 6-entry counter array.
+	old, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { old.Close() })
+	d.coll.Maps["netdp_counters"] = old
+	c, err := d.Counters()
+	if err != nil {
+		t.Fatalf("Counters on an old object: %v", err)
+	}
+	if c["out_local"] != 0 || c["out_denied"] != 0 {
+		t.Fatalf("counters the object lacks = %v, want 0", c)
+	}
+	if _, err := d.Metrics(); err != nil {
+		t.Fatalf("Metrics on an old object: %v", err)
 	}
 }
