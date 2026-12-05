@@ -260,7 +260,12 @@ int netdp_egress(struct __sk_buff *skb) {
     if (proto == IPPROTO_TCP && bpf_map_lookup_elem(&netdp_local_out, &key)) {
       // A pure SYN is never a reply: without this, a process in the pod bound
       // to the declared port could open connections from it.
-      struct tcphdr *th = (struct tcphdr *)l4;  // l4_header checked the whole header
+      // l4_header checked the whole TCP header, but only on its TCP branch:
+      // without CAP_PERFMON, kernels before 6.17 also verify the speculative
+      // path that arrives here from the UDP branch (8 bytes checked) and refuse
+      // the load. Check again where the flags are read.
+      struct tcphdr *th = (struct tcphdr *)l4;
+      if ((void *)(th + 1) > data_end) goto deny;
       if (th->syn && !th->ack) goto deny;
       if (!bpf_map_lookup_elem(&netdp_local_addrs, &ip->daddr)) goto deny;
       count(C_OUT_LOCAL);
