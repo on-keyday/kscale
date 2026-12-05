@@ -79,6 +79,10 @@ type Spec struct {
 	EnvFiles []string
 	// StopTimeout is the SIGTERM grace in seconds (0 = DefaultStopTimeout).
 	StopTimeout uint32
+	// LocalPorts are "tcp:<host port>:<container port>": the container port is
+	// published on the node's 127.0.0.1:<host port> only, relayed by the agent
+	// (workload/localport). Only for Network "pod". Not part of the spec hash.
+	LocalPorts []string
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -112,6 +116,62 @@ func ParsePorts(ports []string) ([]Port, error) {
 	return out, nil
 }
 
+// LocalPort is one parsed Spec.LocalPorts entry.
+type LocalPort struct {
+	HostPort      uint16 // on the node's 127.0.0.1
+	ContainerPort uint16 // inside the pod
+}
+
+// ParseLocalPorts parses "tcp:<host port>:<container port>" entries. Only tcp:
+// the agent relays TCP streams, and the host side is always 127.0.0.1, so a
+// declaration can never publish beyond the node itself.
+func ParseLocalPorts(ports []string) ([]LocalPort, error) {
+	out := make([]LocalPort, 0, len(ports))
+	for _, s := range ports {
+		parts := strings.SplitN(s, ":", 3)
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("local port %q: want tcp:<host port>:<container port>", s)
+		}
+		if parts[0] != "tcp" {
+			return nil, fmt.Errorf("local port %q: only tcp is supported", s)
+		}
+		var nums [2]uint16
+		for i, num := range parts[1:] {
+			n, err := strconv.ParseUint(num, 10, 16)
+			if err != nil || n == 0 {
+				return nil, fmt.Errorf("local port %q: bad port number", s)
+			}
+			nums[i] = uint16(n)
+		}
+		out = append(out, LocalPort{HostPort: nums[0], ContainerPort: nums[1]})
+	}
+	return out, nil
+}
+
+// validateLocalPorts checks Spec.LocalPorts against the rest of a pod spec: no
+// host port twice, and no container port also steered from the VIP (Ports) —
+// the reply SNAT keys on (pod IP, proto, source port), so a reply to the local
+// relay would be rewritten to the VIP and sent out of the NIC.
+func validateLocalPorts(local []string, vip []Port) error {
+	lps, err := ParseLocalPorts(local)
+	if err != nil {
+		return err
+	}
+	hosts := map[uint16]bool{}
+	for _, lp := range lps {
+		if hosts[lp.HostPort] {
+			return fmt.Errorf("local port: host port %d declared twice", lp.HostPort)
+		}
+		hosts[lp.HostPort] = true
+		for _, p := range vip {
+			if p.Proto == "tcp" && p.Port == lp.ContainerPort {
+				return fmt.Errorf("local port: container port tcp:%d is also a VIP port (ports)", lp.ContainerPort)
+			}
+		}
+	}
+	return nil
+}
+
 // Validate rejects specs the engine cannot (or must not) honour. The engine runs
 // it before touching the runtime; the control plane runs it at apply time so a
 // bad spec is refused up front instead of failing silently on the node.
@@ -136,8 +196,15 @@ func (s Spec) Validate() error {
 		if len(s.Ports) > 0 {
 			return fmt.Errorf("ports need network %q (host network is not steered)", NetworkPod)
 		}
+		if len(s.LocalPorts) > 0 {
+			return fmt.Errorf("local_ports need network %q (host network already shares the node's loopback)", NetworkPod)
+		}
 	case NetworkPod:
-		if _, err := ParsePorts(s.Ports); err != nil {
+		vip, err := ParsePorts(s.Ports)
+		if err != nil {
+			return err
+		}
+		if err := validateLocalPorts(s.LocalPorts, vip); err != nil {
 			return err
 		}
 	default:
@@ -588,7 +655,7 @@ func specHash(s Spec) string {
 		write(s.EnvFiles...)
 	}
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
-	// not how it runs.
+	// not how it runs. LocalPorts too: the relay lives outside the container.
 	// 32 hex chars (128 bit) — collision-safe and within CRI's 63-char label limit.
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }

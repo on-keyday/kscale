@@ -2703,6 +2703,7 @@ type ResourceContainerActionApplyArgsDTO struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	EnvFiles     []string `json:"env_files,omitempty"`
 	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
+	LocalPorts   []string `json:"local_ports,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
@@ -2842,6 +2843,16 @@ func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -2985,6 +2996,16 @@ func (p *ResourceContainerActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -3125,6 +3146,16 @@ func (p *ResourceContainerActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -3269,6 +3300,15 @@ func (p *ResourceContainerActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -3403,6 +3443,15 @@ func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 	if p.StopTimeout != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -3569,6 +3618,17 @@ func (p *ResourceContainerActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 	if p.StopTimeout != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -21108,6 +21168,7 @@ type ResourceContainerActionApplyResponseDTO struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	EnvFiles     []string `json:"env_files,omitempty"`
 	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
+	LocalPorts   []string `json:"local_ports,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -21247,6 +21308,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -21390,6 +21461,16 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -21530,6 +21611,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -21674,6 +21765,15 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -21808,6 +21908,15 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 	if p.StopTimeout != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -21974,6 +22083,17 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 	if p.StopTimeout != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -22239,6 +22359,7 @@ type ResourceContainerActionGetResponseDTO struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	EnvFiles     []string `json:"env_files,omitempty"`
 	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
+	LocalPorts   []string `json:"local_ports,omitempty"`
 }
 
 func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
@@ -22378,6 +22499,16 @@ func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -22521,6 +22652,16 @@ func (p *ResourceContainerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -22661,6 +22802,16 @@ func (p *ResourceContainerActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field StopTimeout unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.StopTimeout = uint32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LocalPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.LocalPorts = append(p.LocalPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -22805,6 +22956,15 @@ func (p *ResourceContainerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -22939,6 +23099,15 @@ func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 	if p.StopTimeout != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -23105,6 +23274,17 @@ func (p *ResourceContainerActionGetResponseDTO) Append(w []byte) ([]byte, error)
 	if p.StopTimeout != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.StopTimeout)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	for _, v := range p.LocalPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

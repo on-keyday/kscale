@@ -254,6 +254,7 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 			Capabilities: c.Capabilities,
 			EnvFiles:     c.EnvFiles,
 			StopTimeout:  c.StopTimeout,
+			LocalPorts:   c.LocalPorts,
 		})
 	}
 	err := s.engine.Apply(ctx, specs)

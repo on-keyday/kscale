@@ -94,6 +94,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.StopTimeout = uint32(n)
 		}
+		if v, ok := args["local_ports"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg local_ports: %w", err)
+			}
+			dto.LocalPorts = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

@@ -50,6 +50,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		Capabilities: req.Capabilities,
 		EnvFiles:     req.EnvFiles,
 		StopTimeout:  req.StopTimeout,
+		LocalPorts:   req.LocalPorts,
 	}
 	h.store[req.Name] = obj
 	resp := &pbaccess.ResourceContainerActionApplyResponseDTO{
@@ -68,6 +69,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		Capabilities: req.Capabilities,
 		EnvFiles:     req.EnvFiles,
 		StopTimeout:  req.StopTimeout,
+		LocalPorts:   req.LocalPorts,
 	}
 	h.mu.Unlock()
 	h.notify()

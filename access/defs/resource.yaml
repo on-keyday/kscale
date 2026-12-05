@@ -619,7 +619,9 @@ resources:
     # "udp:4433") only take effect for network "pod". l4lb routes VIP UDP as QUIC,
     # so with more than one l4lb destination a udp port stays on its node only if
     # the workload issues QUIC-LB connection IDs or an l4_route pins (VIP, udp,
-    # port) to the node (notes/ai/2026_11_27_netdp_udp.md). volumes ("name:/containerPath[:ro]") are
+    # port) to the node (notes/ai/2026_11_27_netdp_udp.md). local_ports ("tcp:H:C",
+    # network "pod" only) publish a container port on the node's 127.0.0.1:H alone,
+    # via the agent's relay; the pod's own egress is denied by the datapath. volumes ("name:/containerPath[:ro]") are
     # agent-managed directories under the node's volume root; mounts (raw hostPath)
     # are REJECTED — a root container with an arbitrary hostPath owns the whole node
     # (notes/ai/2026_10_14_container_hostpath_root.md). The field stays only so the
@@ -682,6 +684,11 @@ resources:
               # stop_timeout: SIGTERM grace in seconds before the kill (0 = 10).
               - name: stop_timeout
                 type: uint32
+              # local_ports: "tcp:<host port>:<container port>" — publish a pod
+              # container's port on the node's 127.0.0.1 only (the agent relays it;
+              # notes/ai/2026_12_05_container_local_ports_design.md). network "pod" only.
+              - name: local_ports
+                type: "[]string"
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

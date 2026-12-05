@@ -49,6 +49,7 @@ func Container(ctx context.Context, store ContainerDesired, broker *dpbroker.Bro
 					Capabilities: item.Capabilities,
 					EnvFiles:     item.EnvFiles,
 					StopTimeout:  item.StopTimeout,
+					LocalPorts:   item.LocalPorts,
 				})
 			}
 		}

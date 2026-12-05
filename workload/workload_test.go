@@ -785,3 +785,54 @@ func TestParseVolumesRejects(t *testing.T) {
 		t.Fatalf("valid volumes: %+v, %v", got, err)
 	}
 }
+
+func TestParseLocalPorts(t *testing.T) {
+	got, err := ParseLocalPorts([]string{"tcp:8090:8080", "tcp:9000:9000"})
+	if err != nil || len(got) != 2 || got[0] != (LocalPort{8090, 8080}) || got[1] != (LocalPort{9000, 9000}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	for _, bad := range []string{"8090:8080", "udp:8090:8080", "tcp:0:80", "tcp:80:0", "tcp:70000:80", "tcp:80", "tcp:a:80"} {
+		if _, err := ParseLocalPorts([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestValidateLocalPorts(t *testing.T) {
+	pod := Spec{Name: "x", Image: "i", Network: NetworkPod}
+	ok := pod
+	ok.LocalPorts = []string{"tcp:8090:8080"}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid spec refused: %v", err)
+	}
+	host := Spec{Name: "x", Image: "i", LocalPorts: []string{"tcp:8090:8080"}}
+	if err := host.Validate(); err == nil {
+		t.Error("local_ports on host network accepted")
+	}
+	dupHost := pod
+	dupHost.LocalPorts = []string{"tcp:8090:8080", "tcp:8090:9000"}
+	if err := dupHost.Validate(); err == nil {
+		t.Error("duplicate host port accepted")
+	}
+	both := pod
+	both.Ports = []string{"tcp:8080"}
+	both.LocalPorts = []string{"tcp:8090:8080"}
+	if err := both.Validate(); err == nil {
+		t.Error("container port in both ports and local_ports accepted")
+	}
+	udpVIP := pod
+	udpVIP.Ports = []string{"udp:8080"}
+	udpVIP.LocalPorts = []string{"tcp:8090:8080"}
+	if err := udpVIP.Validate(); err != nil {
+		t.Errorf("udp VIP port and tcp local port on the same number refused: %v", err)
+	}
+}
+
+func TestSpecHashIgnoresLocalPorts(t *testing.T) {
+	a := Spec{Name: "x", Image: "i", Network: NetworkPod}
+	b := a
+	b.LocalPorts = []string{"tcp:8090:8080"}
+	if specHash(a) != specHash(b) {
+		t.Fatal("local_ports changed the spec hash (would recreate the container)")
+	}
+}

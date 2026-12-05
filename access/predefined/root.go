@@ -458,7 +458,7 @@ const ResourceNodeFileActionGetArgName = "name"
 
 const ResourceContainer = "container"
 
-var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout"})
+var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports"})
 
 const ResourceContainerActionApplyArgName = "name"
 const ResourceContainerActionApplyArgNode = "node"
@@ -475,6 +475,7 @@ const ResourceContainerActionApplyArgDevices = "devices"
 const ResourceContainerActionApplyArgCapabilities = "capabilities"
 const ResourceContainerActionApplyArgEnvFiles = "env_files"
 const ResourceContainerActionApplyArgStopTimeout = "stop_timeout"
+const ResourceContainerActionApplyArgLocalPorts = "local_ports"
 
 var ResourceContainerActionGet = access.NewAction("get", []string{"name"})
 
