@@ -22,6 +22,7 @@ import (
 	"net/netip"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -59,6 +60,26 @@ type outKey struct {
 	Port  [2]byte
 }
 
+// flowCfg mirrors struct flow_cfg: how long after the client's last packet the
+// pod may still answer it.
+type flowCfg struct {
+	TCPTimeoutNs uint64
+	UDPTimeoutNs uint64
+}
+
+// Default flow timeouts. A reply after the client has been silent this long is
+// dropped, so they must outlast the longest silence a working flow has:
+//   - TCP: 2h4m, the established idle timeout NATs keep (RFC 5382 REQ-5): a
+//     server's keepalive probe (Linux default after 2h) still gets out, and its
+//     ACK refreshes the flow.
+//   - UDP: 5m, the mapping timeout RFC 4787 REQ-5 recommends. QUIC closes a
+//     connection whose peer is silent past max_idle_timeout (typically well
+//     under that), so no live QUIC flow is cut.
+var defaultFlowCfg = flowCfg{
+	TCPTimeoutNs: uint64((2*time.Hour + 4*time.Minute).Nanoseconds()),
+	UDPTimeoutNs: uint64((5 * time.Minute).Nanoseconds()),
+}
+
 const (
 	ipprotoTCP = 6
 	ipprotoUDP = 17
@@ -77,7 +98,7 @@ func protoNumber(p string) (uint8, error) {
 }
 
 // Counter names, in the C enum's order.
-var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied"}
+var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -86,6 +107,7 @@ type Datapath struct {
 
 	// Desired state, kept whether or not an object is loaded.
 	cfg    config
+	flow   flowCfg
 	nic    string
 	lbSrcs map[[4]byte]bool
 	in     map[portKey]podDest
@@ -111,6 +133,7 @@ func New(logger *slog.Logger) *Datapath {
 	}
 	return &Datapath{
 		logger:     logger,
+		flow:       defaultFlowCfg,
 		lbSrcs:     map[[4]byte]bool{},
 		in:         map[portKey]podDest{},
 		out:        map[outKey]bool{},
@@ -151,6 +174,12 @@ func (d *Datapath) Loaded() (bool, string) {
 // are filled from the current state, then its programs replace the running ones
 // under the existing tcx links (or get attached, on the first load). On any
 // failure the running datapath is left as it was.
+//
+// The flow table (netdp_flows) is not desired state: the ingress program fills
+// it as clients arrive. The new object shares the running object's table when
+// the two declare it alike, so replies of live flows keep flowing across the
+// swap; otherwise it starts empty and each flow comes back with its client's
+// next packet.
 func (d *Datapath) LoadObject(objPath string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -158,7 +187,7 @@ func (d *Datapath) LoadObject(objPath string) error {
 	if err != nil {
 		return fmt.Errorf("netdp: load %s: %w", objPath, err)
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := ebpf.NewCollectionWithOptions(spec, d.carryFlows(spec))
 	if err != nil {
 		return fmt.Errorf("netdp: create collection from %s: %w", objPath, err)
 	}
@@ -193,6 +222,35 @@ func (d *Datapath) LoadObject(objPath string) error {
 	}
 	d.logger.Info("netdp: object loaded", "object", objPath, "replaced", old != nil)
 	return nil
+}
+
+// flowTables are the maps the ingress program fills as clients arrive.
+var flowTables = []string{"netdp_flows", "netdp_flows_syn"}
+
+// carryFlows returns the options that hand the running object's flow tables to
+// a collection built from spec, each one that both declare with the same shape.
+// Compatible compares type and sizes only: the C side renames a table whose
+// key layout changes.
+func (d *Datapath) carryFlows(spec *ebpf.CollectionSpec) ebpf.CollectionOptions {
+	var opts ebpf.CollectionOptions
+	if d.coll == nil {
+		return opts
+	}
+	for _, name := range flowTables {
+		old, ms := d.coll.Maps[name], spec.Maps[name]
+		if old == nil || ms == nil {
+			continue
+		}
+		if err := ms.Compatible(old); err != nil {
+			d.logger.Warn("netdp: flow table not carried over (new object declares it differently)", "map", name, "err", err)
+			continue
+		}
+		if opts.MapReplacements == nil {
+			opts.MapReplacements = map[string]*ebpf.Map{}
+		}
+		opts.MapReplacements[name] = old
+	}
+	return opts
 }
 
 // swapPrograms points every existing link at next's programs. If one update
@@ -236,7 +294,30 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncSet(coll.Maps["netdp_ports_out"], d.out, uint8(1)),
 		syncMap(coll.Maps["netdp_ports_in"], d.in),
 		syncLocal(coll, d.local, d.localAddrs),
+		writeFlowCfg(coll, d.flow),
 	)
+}
+
+// writeFlowCfg sets the flow timeouts in an object that gates replies on flows
+// (an older one has no netdp_flow_cfg and needs none).
+func writeFlowCfg(coll *ebpf.Collection, fc flowCfg) error {
+	m := coll.Maps["netdp_flow_cfg"]
+	if m == nil {
+		return nil
+	}
+	return m.Put(uint32(0), fc)
+}
+
+// setFlowTimeouts changes how long a flow stays valid after the client's last
+// packet (tests use it to expire flows without waiting hours).
+func (d *Datapath) setFlowTimeouts(tcp, udp time.Duration) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.flow = flowCfg{TCPTimeoutNs: uint64(tcp.Nanoseconds()), UDPTimeoutNs: uint64(udp.Nanoseconds())}
+	if d.coll == nil {
+		return nil
+	}
+	return writeFlowCfg(d.coll, d.flow)
 }
 
 // syncLocal fills netdp_local_out when the object has it. An object built
@@ -563,6 +644,7 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		OutErrTotal:     c["out_err"],
 		OutLocalTotal:   c["out_local"],
 		OutDeniedTotal:  c["out_denied"],
+		OutNoFlowTotal:  c["out_no_flow"],
 		SteeredPorts:    uint64(len(ports)),
 	}, nil
 }

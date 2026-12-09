@@ -19,6 +19,7 @@ type NetdpMetrics struct {
     SteeredPorts uint64
     OutLocalTotal uint64
     OutDeniedTotal uint64
+    OutNoFlowTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -196,6 +197,26 @@ func (p *NetdpMetricsWithLock) IncrementOutDeniedTotal() {
     p.metrics.IncrementOutDeniedTotal()
 }
 
+func (p *NetdpMetrics) AddOutNoFlowTotal(v uint64) {
+    atomic.AddUint64(&p.OutNoFlowTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementOutNoFlowTotal() {
+    p.AddOutNoFlowTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddOutNoFlowTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddOutNoFlowTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementOutNoFlowTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementOutNoFlowTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -214,6 +235,8 @@ type NetdpMetricsMetricsInterface interface {
     IncrementOutLocalTotal()
     AddOutDeniedTotal(v uint64)
     IncrementOutDeniedTotal()
+    AddOutNoFlowTotal(v uint64)
+    IncrementOutNoFlowTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -254,6 +277,10 @@ func (p *NetdpMetrics) String() string {
  if p.OutDeniedTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("OutDeniedTotal: %v", p.OutDeniedTotal))
+ }
+ if p.OutNoFlowTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("OutNoFlowTotal: %v", p.OutNoFlowTotal))
  }
     buf.WriteString("}")
     return buf.String()

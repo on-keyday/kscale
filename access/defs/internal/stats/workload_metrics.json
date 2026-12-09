@@ -143,6 +143,22 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_out_no_flow_total",
+            "help": "Packets a pod sent from a VIP port to a client no flow in the flow table matches, or whose flow expired (dropped).",
+            "long_name": "WorkloadNetdpOutNoFlowTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.OutNoFlowTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

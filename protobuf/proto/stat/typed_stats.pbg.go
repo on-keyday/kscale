@@ -5834,6 +5834,7 @@ type WorkloadStat struct {
 	SteeredPorts    uint64 `json:"steered_ports,omitempty"`
 	OutLocalTotal   uint64 `json:"out_local_total,omitempty"`
 	OutDeniedTotal  uint64 `json:"out_denied_total,omitempty"`
+	OutNoFlowTotal  uint64 `json:"out_no_flow_total,omitempty"`
 }
 
 func (p *WorkloadStat) Read(data io.Reader) error {
@@ -5901,6 +5902,12 @@ func (p *WorkloadStat) Read(data io.Reader) error {
 				return fmt.Errorf("field OutDeniedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.OutDeniedTotal = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field OutNoFlowTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.OutNoFlowTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -5972,6 +5979,12 @@ func (p *WorkloadStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field OutDeniedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.OutDeniedTotal = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field OutNoFlowTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.OutNoFlowTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6040,6 +6053,12 @@ func (p *WorkloadStat) Decode(data []byte) error {
 				return fmt.Errorf("field OutDeniedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.OutDeniedTotal = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field OutNoFlowTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.OutNoFlowTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6122,6 +6141,14 @@ func (p *WorkloadStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(10)
+	if p.OutNoFlowTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.OutNoFlowTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -6194,6 +6221,14 @@ func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.OutDeniedTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.OutDeniedTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.OutNoFlowTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.OutNoFlowTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -6286,6 +6321,16 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 	if p.OutDeniedTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.OutDeniedTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.OutNoFlowTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.OutNoFlowTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

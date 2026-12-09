@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/vishvananda/netlink"
@@ -176,6 +177,45 @@ func ipipUDPFrame(outerSrc netip.Addr, dport uint16, zeroCsum bool) []byte {
 	return append(eth(nicMAC, hostMAC), outer...)
 }
 
+// ipipFrameFrom is what l4lb sends for a client segment (TCP, flags) or datagram
+// (UDP) from client:cport to VIP:dport.
+func ipipFrameFrom(client netip.Addr, proto byte, cport, dport uint16, flags byte) []byte {
+	var l4 []byte
+	if proto == 17 {
+		l4 = udpDatagram(client, vip, cport, dport, []byte("hello"), false)
+	} else {
+		l4 = tcpSegmentFlags(client, vip, cport, dport, flags, []byte("hello"))
+	}
+	inner := append(ipHeader(client, vip, proto, len(l4)), l4...)
+	outer := append(ipHeader(lbIP, nodeIP, 4, len(inner)), inner...)
+	return append(eth(nicMAC, hostMAC), outer...)
+}
+
+// steer runs a client packet through the ingress, which records its flow.
+func steer(t *testing.T, d *Datapath, client netip.Addr, proto byte, cport, dport uint16) {
+	t.Helper()
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], ipipFrameFrom(client, proto, cport, dport, 0x02)); ret != tcActRedirect {
+		t.Fatalf("steer %v:%d -> VIP:%d: verdict %d, want TC_ACT_REDIRECT", client, cport, dport, ret)
+	}
+}
+
+// podReply is what the pod sends from sport to dst:dport (TCP with flags, or UDP).
+func podReply(dst netip.Addr, proto byte, sport, dport uint16, flags byte) []byte {
+	var l4 []byte
+	if proto == 17 {
+		l4 = udpDatagram(podIP, dst, sport, dport, []byte("world"), false)
+	} else {
+		l4 = tcpSegmentFlags(podIP, dst, sport, dport, flags, []byte("world"))
+	}
+	return append(eth(hostMAC, podMAC), append(ipHeader(podIP, dst, proto, len(l4)), l4...)...)
+}
+
+func egress(t *testing.T, d *Datapath, in []byte) uint32 {
+	t.Helper()
+	ret, _ := run(t, d.coll.Programs["netdp_egress"], in)
+	return ret
+}
+
 func run(t *testing.T, prog *ebpf.Program, in []byte) (uint32, []byte) {
 	t.Helper()
 	out := make([]byte, len(in)+64)
@@ -303,8 +343,8 @@ func TestIngressPassesUnownedPort(t *testing.T) {
 
 func TestEgressSNATsReply(t *testing.T) {
 	d := loadForTest(t)
-	seg := tcpSegment(podIP, clientIP, 8080, 40000, []byte("world"))
-	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 6, len(seg)), seg...)...)
+	steer(t, d, clientIP, 6, 40000, 8080)
+	in := podReply(clientIP, 6, 8080, 40000, 0x12) // SYN-ACK
 	ret, out := run(t, d.coll.Programs["netdp_egress"], in)
 	if ret != tcActRedirect {
 		t.Fatalf("verdict %d, want TC_ACT_REDIRECT", ret)
@@ -467,6 +507,7 @@ func TestIngressUDPNotMatchedByTCPEntry(t *testing.T) {
 
 func TestEgressSNATsUDPReply(t *testing.T) {
 	d := loadForTest(t)
+	steer(t, d, clientIP, 17, 40000, 4433)
 	dg := udpDatagram(podIP, clientIP, 4433, 40000, []byte("world"), false)
 	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 17, len(dg)), dg...)...)
 	ret, out := run(t, d.coll.Programs["netdp_egress"], in)
@@ -481,6 +522,7 @@ func TestEgressSNATsUDPReply(t *testing.T) {
 
 func TestEgressUDPZeroChecksumStaysZero(t *testing.T) {
 	d := loadForTest(t)
+	steer(t, d, clientIP, 17, 40000, 4433)
 	dg := udpDatagram(podIP, clientIP, 4433, 40000, []byte("world"), true)
 	in := append(eth(hostMAC, podMAC), append(ipHeader(podIP, clientIP, 17, len(dg)), dg...)...)
 	ret, out := run(t, d.coll.Programs["netdp_egress"], in)
@@ -683,5 +725,251 @@ func TestSetLocalAddrsKeepsIPv4Only(t *testing.T) {
 	}
 	if len(d.localAddrs) != 2 || !d.localAddrs[nodeIP.As4()] || !d.localAddrs[netip.MustParseAddr("127.0.0.1").As4()] {
 		t.Fatalf("localAddrs = %v", d.localAddrs)
+	}
+}
+
+// A pure SYN from a VIP port is never a reply, even to a client that has a flow:
+// a process bound to the port must not open connections from the VIP.
+func TestEgressDropsSYNFromVIPPort(t *testing.T) {
+	d := loadForTest(t)
+	steer(t, d, clientIP, 6, 40000, 8080)
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x02)); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if ret := egress(t, d, podReply(netip.MustParseAddr("198.51.100.7"), 6, 8080, 443, 0x02)); ret != tcActShot {
+		t.Fatalf("SYN to an arbitrary address: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if n := counter(t, d, "out_denied"); n != 2 {
+		t.Errorf("out_denied = %d, want 2", n)
+	}
+	if n := counter(t, d, "out_snat"); n != 0 {
+		t.Errorf("out_snat = %d, want 0", n)
+	}
+}
+
+// From a declared port, to a destination the ingress never steered in: dropped,
+// for TCP (not a SYN) and for UDP alike.
+func TestEgressDropsVIPPortTrafficWithoutFlow(t *testing.T) {
+	d := loadForTest(t)
+	other := netip.MustParseAddr("198.51.100.7")
+	for _, tc := range []struct {
+		name  string
+		proto byte
+		sport uint16
+	}{{"tcp ack", 6, 8080}, {"udp", 17, 4433}} {
+		if ret := egress(t, d, podReply(other, tc.proto, tc.sport, 53, 0x10)); ret != tcActShot {
+			t.Errorf("%s: verdict %d, want TC_ACT_SHOT", tc.name, ret)
+		}
+	}
+	if n := counter(t, d, "out_no_flow"); n != 2 {
+		t.Errorf("out_no_flow = %d, want 2", n)
+	}
+	if n := counter(t, d, "out_snat"); n != 0 {
+		t.Errorf("out_snat = %d, want 0", n)
+	}
+}
+
+// The flow is the client's exact address and port, and the protocol: a steered
+// client does not open the pod's way to its other ports, nor UDP to it.
+func TestEgressFlowIsExact(t *testing.T) {
+	d := loadForTest(t)
+	steer(t, d, clientIP, 6, 40000, 8080)
+	steer(t, d, clientIP, 17, 40000, 4433)
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40001, 0x10)); ret != tcActShot {
+		t.Errorf("tcp to another client port: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if ret := egress(t, d, podReply(netip.MustParseAddr("10.5.0.6"), 6, 8080, 40000, 0x10)); ret != tcActShot {
+		t.Errorf("tcp to another address: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if ret := egress(t, d, podReply(clientIP, 17, 4433, 40001, 0)); ret != tcActShot {
+		t.Errorf("udp to another client port: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if n := counter(t, d, "out_no_flow"); n != 3 {
+		t.Errorf("out_no_flow = %d, want 3", n)
+	}
+	// The steered flows themselves still pass.
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActRedirect {
+		t.Errorf("tcp reply: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	if ret := egress(t, d, podReply(clientIP, 17, 4433, 40000, 0)); ret != tcActRedirect {
+		t.Errorf("udp reply: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+}
+
+// flowKey mirrors struct flow_key.
+type flowKey struct {
+	ClientIP   [4]byte
+	PodIP      [4]byte
+	ClientPort [2]byte
+	Port       [2]byte
+	Proto      uint8
+	Pad        [3]byte
+}
+
+func flowOf(client netip.Addr, proto uint8, cport, port uint16) flowKey {
+	return flowKey{ClientIP: client.As4(), PodIP: podIP.As4(), ClientPort: be16(cport), Port: be16(port), Proto: proto}
+}
+
+// An expired flow passes nothing until the client sends again.
+func TestEgressDropsExpiredFlow(t *testing.T) {
+	d := loadForTest(t)
+	if err := d.setFlowTimeouts(20*time.Millisecond, 20*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	steer(t, d, clientIP, 6, 40000, 8080)
+	steer(t, d, clientIP, 17, 40000, 4433)
+	time.Sleep(100 * time.Millisecond)
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActShot {
+		t.Errorf("tcp after expiry: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if ret := egress(t, d, podReply(clientIP, 17, 4433, 40000, 0)); ret != tcActShot {
+		t.Errorf("udp after expiry: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if n := counter(t, d, "out_no_flow"); n != 2 {
+		t.Errorf("out_no_flow = %d, want 2", n)
+	}
+}
+
+// The client's next packet refreshes a stale entry in place (not a new insert),
+// with the timeout unchanged.
+func TestIngressRefreshesStaleFlow(t *testing.T) {
+	d := loadForTest(t)
+	if err := d.setFlowTimeouts(time.Minute, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	flows := d.coll.Maps["netdp_flows"]
+	for _, k := range []flowKey{flowOf(clientIP, 6, 40000, 8080), flowOf(clientIP, 17, 40000, 4433)} {
+		if err := flows.Put(k, uint64(1)); err != nil { // last seen: just after boot
+			t.Fatal(err)
+		}
+	}
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActShot {
+		t.Fatalf("tcp with a stale flow: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	// An ACK, not steer's SYN: a SYN would go to the half-open table instead.
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], ipipFrameFrom(clientIP, 6, 40000, 8080, 0x10)); ret != tcActRedirect {
+		t.Fatalf("client ACK: verdict %d", ret)
+	}
+	steer(t, d, clientIP, 17, 40000, 4433)
+	var seen uint64
+	if err := flows.Lookup(flowOf(clientIP, 6, 40000, 8080), &seen); err != nil || seen == 1 {
+		t.Fatalf("tcp flow not refreshed in place: %d, %v", seen, err)
+	}
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActRedirect {
+		t.Errorf("tcp after the client sent again: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	if ret := egress(t, d, podReply(clientIP, 17, 4433, 40000, 0)); ret != tcActRedirect {
+		t.Errorf("udp after the client sent again: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+}
+
+// What the pod sends does not keep its flow alive: only the client does.
+func TestEgressDoesNotRefreshFlow(t *testing.T) {
+	d := loadForTest(t)
+	if err := d.setFlowTimeouts(time.Second, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	steer(t, d, clientIP, 17, 40000, 4433)
+	time.Sleep(200 * time.Millisecond)
+	if ret := egress(t, d, podReply(clientIP, 17, 4433, 40000, 0)); ret != tcActRedirect {
+		t.Fatalf("within the timeout: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if ret := egress(t, d, podReply(clientIP, 17, 4433, 40000, 0)); ret != tcActShot {
+		t.Fatalf("past the timeout since the client's packet: verdict %d, want TC_ACT_SHOT", ret)
+	}
+}
+
+// QUIC connection migration (and NAT rebinding): the client's packet from its
+// new address reaches the ingress before the server answers there, so the new
+// path has a flow; the old path keeps its own until it expires.
+func TestEgressFollowsMigratedClient(t *testing.T) {
+	d := loadForTest(t)
+	moved := netip.MustParseAddr("198.51.100.20")
+	steer(t, d, clientIP, 17, 40000, 4433)
+	if ret := egress(t, d, podReply(moved, 17, 4433, 50000, 0)); ret != tcActShot {
+		t.Fatalf("new path before the client used it: verdict %d, want TC_ACT_SHOT", ret)
+	}
+	steer(t, d, moved, 17, 50000, 4433)
+	if ret := egress(t, d, podReply(moved, 17, 4433, 50000, 0)); ret != tcActRedirect {
+		t.Errorf("new path: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	if ret := egress(t, d, podReply(clientIP, 17, 4433, 40000, 0)); ret != tcActRedirect {
+		t.Errorf("old path: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+}
+
+// A swap to a new object keeps the flow table: a server that answers after the
+// swap without hearing from the client first still gets through.
+func TestReloadKeepsFlows(t *testing.T) {
+	d := loadForTest(t)
+	steer(t, d, clientIP, 6, 40000, 8080) // SYN: half-open table
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], ipipFrameFrom(clientIP, 6, 40001, 8080, 0x10)); ret != tcActRedirect {
+		t.Fatalf("steer ACK: verdict %d", ret) // ACK: main table
+	}
+	if err := d.LoadObject(objPath); err != nil {
+		t.Fatal(err)
+	}
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x12)); ret != tcActRedirect {
+		t.Fatalf("SYN-ACK after reload: verdict %d, want TC_ACT_REDIRECT (half-open table carried over)", ret)
+	}
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40001, 0x10)); ret != tcActRedirect {
+		t.Fatalf("after reload: verdict %d, want TC_ACT_REDIRECT (flow carried over)", ret)
+	}
+}
+
+// An unfilled timeout (0) passes no reply: the agent writes the defaults at load.
+func TestFlowTimeoutsWrittenAtLoad(t *testing.T) {
+	d := loadForTest(t)
+	var fc flowCfg
+	if err := d.coll.Maps["netdp_flow_cfg"].Lookup(uint32(0), &fc); err != nil {
+		t.Fatal(err)
+	}
+	if fc != defaultFlowCfg {
+		t.Fatalf("netdp_flow_cfg = %+v, want %+v", fc, defaultFlowCfg)
+	}
+	if err := d.coll.Maps["netdp_flow_cfg"].Put(uint32(0), flowCfg{}); err != nil {
+		t.Fatal(err)
+	}
+	steer(t, d, clientIP, 6, 40000, 8080)
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActShot {
+		t.Fatalf("with a zero timeout: verdict %d, want TC_ACT_SHOT", ret)
+	}
+}
+
+// A pure SYN goes to the half-open table, which answers the handshake; the
+// client's ACK moves the flow to the main table. A SYN flood thus evicts only
+// half-open entries.
+func TestHandshakeUsesHalfOpenTable(t *testing.T) {
+	d := loadForTest(t)
+	k := flowOf(clientIP, 6, 40000, 8080)
+	var seen uint64
+	steer(t, d, clientIP, 6, 40000, 8080) // SYN
+	if err := d.coll.Maps["netdp_flows_syn"].Lookup(k, &seen); err != nil {
+		t.Fatalf("SYN not in netdp_flows_syn: %v", err)
+	}
+	if err := d.coll.Maps["netdp_flows"].Lookup(k, &seen); err == nil {
+		t.Fatal("SYN recorded in netdp_flows")
+	}
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x12)); ret != tcActRedirect {
+		t.Fatalf("SYN-ACK: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], ipipFrameFrom(clientIP, 6, 40000, 8080, 0x10)); ret != tcActRedirect {
+		t.Fatalf("client ACK: verdict %d", ret)
+	}
+	if err := d.coll.Maps["netdp_flows"].Lookup(k, &seen); err != nil {
+		t.Fatalf("ACK not in netdp_flows: %v", err)
+	}
+	// Evicting the half-open entry (as a SYN flood would) leaves the flow open.
+	if err := d.coll.Maps["netdp_flows_syn"].Delete(k); err != nil {
+		t.Fatal(err)
+	}
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActRedirect {
+		t.Fatalf("established reply: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	// UDP never uses the half-open table.
+	steer(t, d, clientIP, 17, 40000, 4433)
+	if err := d.coll.Maps["netdp_flows_syn"].Lookup(flowOf(clientIP, 17, 40000, 4433), &seen); err == nil {
+		t.Fatal("UDP recorded in netdp_flows_syn")
 	}
 }

@@ -105,6 +105,7 @@ type PromMetrics struct {
 	WorkloadNetdpSteeredPorts               uint64
 	WorkloadNetdpOutLocalTotal              uint64
 	WorkloadNetdpOutDeniedTotal             uint64
+	WorkloadNetdpOutNoFlowTotal             uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -238,6 +239,7 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpSteeredPorts = uint64(stat.NetdpStats.SteeredPorts)
 	s.WorkloadNetdpOutLocalTotal = uint64(stat.NetdpStats.OutLocalTotal)
 	s.WorkloadNetdpOutDeniedTotal = uint64(stat.NetdpStats.OutDeniedTotal)
+	s.WorkloadNetdpOutNoFlowTotal = uint64(stat.NetdpStats.OutNoFlowTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -595,6 +597,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_denied_total", "Packets a pod sent that are neither a VIP reply nor a local_ports reply (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutDeniedTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_no_flow_total", "Packets a pod sent from a VIP port to a client no flow in the flow table matches, or whose flow expired (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutNoFlowTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

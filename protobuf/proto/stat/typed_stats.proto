@@ -143,6 +143,7 @@ message WorkloadStat {
     uint64 steered_ports = 7;
     uint64 out_local_total = 8;
     uint64 out_denied_total = 9;
+    uint64 out_no_flow_total = 10;
 }
 
 message DpObjectStat {

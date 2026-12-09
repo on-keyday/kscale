@@ -5,13 +5,19 @@
 //   netdp_ingress  (tcx ingress on the node's bound NIC)
 //     IPIP from a known l4lb front, inner TCP/UDP to VIP:<(proto, port) in ports_in>
 //       -> strip the outer IPv4, DNAT VIP -> pod IP, set pod/host-veth MACs,
-//          bpf_redirect_peer into the pod.
+//          bpf_redirect_peer into the pod, and records (or refreshes) the flow
+//          (client IP, client port, pod IP, proto, VIP port) in netdp_flows
+//          (netdp_flows_syn while the client has sent only a pure SYN).
 //     anything else -> TC_ACT_OK (popcache's kernel IPIP decap still handles it).
 //
 //   netdp_egress   (tcx ingress on each pod's host-side veth = what the pod sends)
 //     ARP -> TC_ACT_OK (the node resolves the pod's MAC).
-//     TCP/UDP from <pod IP, proto, sport in ports_out>
+//     TCP/UDP from <pod IP, proto, sport in ports_out>, not a pure TCP SYN,
+//     to a client whose flow netdp_flows (or, for TCP, netdp_flows_syn) holds
+//     and has not expired
 //       -> SNAT pod IP -> VIP, bpf_redirect_neigh out of the bound NIC.
+//       A declared port alone is not enough: a process bound to it could
+//       otherwise start TCP connections or send UDP to anyone, from the VIP.
 //     TCP from <pod IP, tcp, sport in local_out> (a local_ports reply to the
 //       agent's relay on the node), addressed to one of the node's own
 //       addresses (local_addrs) and not a pure SYN -> TC_ACT_OK, unchanged.
@@ -21,6 +27,9 @@
 //       (notes/ai/2026_12_05_container_local_ports_design.md).
 //
 // The NAT is stateless: (proto, port) maps 1:1 to one pod, so no conntrack.
+// The flow table only gates replies; it never changes how a packet is rewritten.
+// Only what the client sends (ingress) creates or refreshes a flow: a pod that
+// keeps sending cannot keep its flow alive.
 // A UDP checksum of 0 means "not computed" and stays 0 (BPF_F_MARK_MANGLED_0).
 #include <linux/bpf.h>
 #include <linux/if_ether.h>
@@ -74,6 +83,7 @@ enum counter {
   C_OUT_ERR,
   C_OUT_LOCAL,      // local_ports reply passed to the node's relay
   C_OUT_DENIED,     // anything else the pod sent (dropped)
+  C_OUT_NO_FLOW,    // from a VIP port, but to no client steered in recently (dropped)
   C_MAX,
 };
 
@@ -121,6 +131,58 @@ struct {
   __type(key, __u32);  // network order
   __type(value, __u8);
 } netdp_local_addrs SEC(".maps");
+
+// A flow the ingress steered into a pod, keyed as the client sent it. The pod's
+// reply carries the same values with the addresses and ports swapped.
+// The agent hands these tables to the next object when their type and sizes
+// match (it cannot see field order): change this layout -> rename the maps.
+struct flow_key {
+  __u32 client_ip;  // network order
+  __u32 pod_ip;     // network order
+  __u16 client_port;  // network order
+  __u16 port;         // network order (the VIP port = the pod's port)
+  __u8 proto;
+  __u8 pad[3];
+};
+
+// Value: bpf_ktime_get_coarse_ns() when the client was last seen (refreshed at
+// most every FLOW_REFRESH_NS). LRU: when full, the least recently used flow is
+// evicted; its replies are dropped until the client's next packet re-creates it.
+// The agent hands this map from one object to the next (LoadObject), so a swap
+// does not drop the replies of live flows.
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, struct flow_key);
+  __type(value, __u64);
+} netdp_flows SEC(".maps");
+
+// Flows whose first packet seen was a pure TCP SYN (a handshake in progress):
+// kept apart so a SYN flood with spoofed sources, the cheapest flood there is,
+// evicts only other half-open entries and never an established flow. The
+// client's next packet (its ACK) moves the flow to netdp_flows.
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 16384);
+  __type(key, struct flow_key);
+  __type(value, __u64);
+} netdp_flows_syn SEC(".maps");
+
+// How long a flow stays valid after the client's last packet, set by the agent.
+// 0 means expired at once (fail closed: an unfilled entry passes no reply).
+struct flow_cfg {
+  __u64 tcp_timeout_ns;
+  __u64 udp_timeout_ns;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct flow_cfg);
+} netdp_flow_cfg SEC(".maps");
+
+#define FLOW_REFRESH_NS 1000000000ULL  // 1s: well below any timeout
 
 struct {
   __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -219,6 +281,16 @@ int netdp_ingress(struct __sk_buff *skb) {
   __u32 vip = cfg->vip;
   __u32 pod_ip = dst->pod_ip;
   __u32 ifindex = dst->ifindex;
+  struct flow_key fk = {
+      .client_ip = inner->saddr, .pod_ip = pod_ip, .client_port = l4->source, .port = l4->dest, .proto = proto};
+  // Read the flags now: the decap below invalidates the packet pointers. The
+  // TCP header is checked again here, as in the egress (speculative paths).
+  int pure_syn = 0;
+  if (proto == IPPROTO_TCP) {
+    struct tcphdr *th = (struct tcphdr *)l4;
+    if ((void *)(th + 1) > data_end) return TC_ACT_OK;
+    pure_syn = th->syn && !th->ack;
+  }
   __u8 macs[2 * ETH_ALEN];
   __builtin_memcpy(macs, dst->pod_mac, ETH_ALEN);
   __builtin_memcpy(macs + ETH_ALEN, dst->host_mac, ETH_ALEN);
@@ -230,6 +302,25 @@ int netdp_ingress(struct __sk_buff *skb) {
   if (bpf_l4_csum_replace(skb, l4c.off, vip, pod_ip, l4c.flags)) goto err;
   if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &pod_ip, sizeof(pod_ip), 0)) goto err;
   if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
+
+  // Record the flow so the pod may answer this client. An existing entry is
+  // refreshed in place, and only once per FLOW_REFRESH_NS, so a busy flow does
+  // not write the map on every packet.
+  __u64 now = bpf_ktime_get_coarse_ns();
+  __u64 *seen;
+  if (pure_syn) {
+    seen = bpf_map_lookup_elem(&netdp_flows_syn, &fk);
+    if (!seen)
+      bpf_map_update_elem(&netdp_flows_syn, &fk, &now, BPF_ANY);
+    else if (now - *seen > FLOW_REFRESH_NS)
+      *seen = now;
+  } else {
+    seen = bpf_map_lookup_elem(&netdp_flows, &fk);
+    if (!seen)
+      bpf_map_update_elem(&netdp_flows, &fk, &now, BPF_ANY);
+    else if (now - *seen > FLOW_REFRESH_NS)
+      *seen = now;
+  }
 
   count(C_IN_STEERED);
   return bpf_redirect_peer(ifindex, 0);
@@ -273,6 +364,32 @@ int netdp_egress(struct __sk_buff *skb) {
     }
     goto deny;
   }
+  __u64 timeout = 0;
+  __u32 zero = 0;
+  struct flow_cfg *fc = bpf_map_lookup_elem(&netdp_flow_cfg, &zero);
+  if (proto == IPPROTO_TCP) {
+    // A pure SYN is never a reply. Re-check the TCP header where the flags are
+    // read, for the same reason as on the local_out path above.
+    struct tcphdr *th = (struct tcphdr *)l4;
+    if ((void *)(th + 1) > data_end) goto deny;
+    if (th->syn && !th->ack) goto deny;
+    if (fc) timeout = fc->tcp_timeout_ns;
+  } else if (fc) {
+    timeout = fc->udp_timeout_ns;
+  }
+  // Only to a client the ingress steered into this pod, recently enough.
+  struct flow_key fk = {
+      .client_ip = ip->daddr, .pod_ip = ip->saddr, .client_port = l4->dest, .port = l4->source, .proto = proto};
+  __u64 *seen = bpf_map_lookup_elem(&netdp_flows, &fk);
+  // A handshake in progress (the SYN-ACK, or TCP Fast Open data before the
+  // client's ACK) is answered from the half-open table.
+  if (!seen && proto == IPPROTO_TCP) seen = bpf_map_lookup_elem(&netdp_flows_syn, &fk);
+  // Signed: a flow refreshed on another CPU a moment "after" now is fresh.
+  if (!seen || (__s64)(bpf_ktime_get_coarse_ns() - *seen) >= (__s64)timeout) {
+    count(C_OUT_NO_FLOW);
+    return TC_ACT_SHOT;
+  }
+
   struct config *cfg = get_config();
   if (!cfg || cfg->vip == 0 || cfg->nic_ifindex == 0) goto deny;
   __u32 vip = cfg->vip;

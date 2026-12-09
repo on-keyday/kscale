@@ -45,6 +45,11 @@
             "name": "out_denied_total",
             "type": "uint64",
             "help": "Packets a pod sent that are neither a VIP reply nor a local_ports reply (dropped)."
+        },
+        {
+            "name": "out_no_flow_total",
+            "type": "uint64",
+            "help": "Packets a pod sent from a VIP port to a client no flow in the flow table matches, or whose flow expired (dropped)."
         }
     ]
 }
