@@ -1,9 +1,14 @@
 // Command kscale-cni is the kscale CNI plugin: containerd's CRI plugin execs it
 // (as root, once per sandbox) to wire a pod netns — a veth pair, a node-local
 // pod IP, and a gateway route/neighbor so every pod packet leaves through the
-// host-side veth. It does nothing else: which VIP ports reach the pod is the
-// workload eBPF datapath's job (in workloadagent), and the two agree on names
-// through workload/podnet's rules instead of talking to each other.
+// host-side veth. Which VIP ports reach the pod, and what the pod may send, is
+// the workload eBPF datapath's job (in workloadagent), and the two agree on
+// names through workload/podnet's rules instead of talking to each other.
+//
+// Every ADD also (re)installs the node-wide nftables pod guard
+// (podnet.GuardTable) before the veth exists: pods stay fenced from the node and
+// the LAN while workloadagent is down, restarting or not yet attached. DEL leaves
+// it (nothing in it is per pod); CHECK requires it. The node needs nft.
 //
 // Implements CNI spec 1.0.0 (ADD / DEL / CHECK / VERSION) by hand, without
 // libcni. Its only inputs are the network config on stdin (from the root-owned
@@ -145,9 +150,16 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 		if ifName == "" || netnsPath == "" {
 			return fail(errInvalidEnv, "ADD needs CNI_IFNAME and CNI_NETNS")
 		}
+		// The guard goes in before the veth exists, so the pod is fenced from
+		// its first packet whether or not workloadagent is running. No guard,
+		// no pod: an nft failure fails the ADD.
+		if err := podnet.EnsureGuard(subnet); err != nil {
+			return fail(errGeneric, "pod guard: %v", err)
+		}
 		return add(stdout, conf, ipam, id, ifName, netnsPath)
 	case "DEL":
 		// Idempotent, and must succeed even when the netns is already gone.
+		// The pod guard stays: it names no pod, and the other pods need it.
 		if err := podnet.Teardown(id); err != nil {
 			return fail(errGeneric, "teardown: %v", err)
 		}

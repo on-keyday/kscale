@@ -89,4 +89,34 @@ until [ -S /run/containerd/containerd.sock ]; do
 	sleep 0.2
 done
 echo "containerd up"
-exec workloadagent --cri-socket /run/containerd/containerd.sock "$@"
+
+# workloadagent runs as a child, not as PID 1, so a test can kill -9 the agent
+# alone and leave containerd and the pods running (phase 12). If it exits while
+# /run/e2e-agent-hold exists, it is started again once the file is removed;
+# otherwise its exit ends the container, as an exec'd agent's would.
+# docker stop's SIGTERM is passed on, so the agent's shutdown cleanup still runs.
+# Not under set -e: a killed agent makes wait return non-zero, and so does a
+# trapped signal interrupting it; either would end this shell (and the agent
+# with it) before the code below looks at why.
+set +e
+stopping=0
+agent=
+trap 'stopping=1; [ -n "$agent" ] && kill -TERM "$agent" 2>/dev/null' TERM INT
+while :; do
+	workloadagent --cri-socket /run/containerd/containerd.sock "$@" &
+	agent=$!
+	# A TERM that came before $agent was set was not passed on.
+	[ "$stopping" = 1 ] && kill -TERM "$agent" 2>/dev/null
+	# wait returns early when a trapped signal arrives: wait again until the
+	# agent itself has exited.
+	while :; do
+		wait "$agent"; rc=$?
+		kill -0 "$agent" 2>/dev/null || break
+	done
+	[ "$stopping" = 1 ] && exit "$rc"
+	[ -e /run/e2e-agent-hold ] || exit "$rc"
+	echo "e2e: workloadagent exited ($rc); held until /run/e2e-agent-hold is removed"
+	while [ -e /run/e2e-agent-hold ] && [ "$stopping" = 0 ]; do sleep 1; done
+	[ "$stopping" = 1 ] && exit 0
+	echo "e2e: workloadagent restarting"
+done

@@ -14,7 +14,8 @@ ADD https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/ru
 ADD https://github.com/youki-dev/youki/releases/download/v${YOUKI_VERSION}/youki-${YOUKI_VERSION}-x86_64-musl.tar.gz /tmp/youki.tgz
 RUN tar -xzf /tmp/containerd.tgz -C /usr/local && rm /tmp/containerd.tgz && chmod 0755 /usr/local/bin/runc \
  && tar -xzf /tmp/youki.tgz -C /usr/local/bin youki && rm /tmp/youki.tgz && chmod 0755 /usr/local/bin/youki
-# bpftool: read the workload datapath's counters in phase 6.
-RUN apk add --no-cache bpftool
+# bpftool: read the workload datapath's counters in phase 6. nftables: the
+# kscale CNI installs its pod guard table with nft (phase 12 checks it).
+RUN apk add --no-cache bpftool nftables
 COPY workload-entrypoint.sh /usr/local/bin/workload-entrypoint.sh
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/workload-entrypoint.sh"]
