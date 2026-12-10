@@ -53,7 +53,27 @@ type CA struct {
 	// the control plane injects the decision (cmd/controlplane wires it to its cert-exp
 	// flags). See updateHandshake.
 	RenewCertExp func(app, commonName string) time.Duration
+
+	// now is the CA's clock; nil means time.Now. Tests set it to put the CA's clock ahead
+	// of or behind the client's.
+	now func() time.Time
 }
+
+func (ca *CA) clock() time.Time {
+	if ca.now != nil {
+		return ca.now()
+	}
+	return time.Now()
+}
+
+// certBackdate is how far before the moment of issuance a certificate's NotBefore is set.
+// A client checks the certificate it receives against ITS OWN clock (UpdateCertProtocolEx),
+// and X.509 times are truncated to whole seconds, so with NotBefore = the CA's "now" a
+// client whose clock is behind the CA's by d < 1s rejected a fresh certificate with
+// probability ~d, and every time when it is behind by a second or more. Backdating covers a
+// client that is behind by up to this much. The NotAfter side is not moved: a certificate is
+// still valid for the requested period from the moment it is issued.
+const certBackdate = 5 * time.Minute
 
 func (ca *CA) GetSuffixCommonNames(suffix string) ([]string, error) {
 	ca.caLock.Lock()
@@ -97,7 +117,7 @@ func (ca *CA) GetBootstrapTokenCount() int {
 type CertificateInfo struct {
 	CommonName   string
 	SerialNumber string
-	IssuedAt     time.Time
+	IssuedAt     time.Time // the certificate's NotBefore, which the CA sets certBackdate before issuance
 	ExpiresAt    time.Time
 }
 
@@ -227,11 +247,12 @@ func NewSelfSignedCA(privateKey crypto.Signer, commonName string, certStorage st
 	if len(caStateSecret) == 0 {
 		return nil, fmt.Errorf("CA state secret must not be nil")
 	}
+	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: commonName},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		NotBefore:             now.Add(-certBackdate),
+		NotAfter:              now.Add(365 * 24 * time.Hour),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		IsCA:                  true,
 		MaxPathLenZero:        true,
@@ -305,6 +326,9 @@ func (ca *CA) RevokeCertificate(commonName string) error {
 	if err != nil {
 		return fmt.Errorf("failed to revoke certificate: %w", err)
 	}
+	// Cleanup only: with the name's index gone, checkSerial already rejects every serial,
+	// and IssueCertificate drops a leftover record before the name is enrolled again.
+	_ = ca.dropPrevSerial(commonName)
 	return ca.saveCAState()
 }
 
@@ -427,6 +451,9 @@ func (ca *CA) DeleteCertificate(mgrID storage.ManagerID, commonName string) erro
 	if err != nil {
 		return fmt.Errorf("failed to delete certificate: %w", err)
 	}
+	if mgrID == ca.mgrID {
+		_ = ca.dropPrevSerial(commonName) // cleanup only, as in RevokeCertificate
+	}
 	return ca.saveCAState()
 }
 
@@ -497,20 +524,38 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 	if appName == "" {
 		return nil, fmt.Errorf("app name must not be empty")
 	}
+	// Storage used to refuse a zero period as NotBefore == NotAfter; with NotBefore
+	// backdated it would accept one and the certificate would be born expired.
+	if expires <= 0 {
+		return nil, fmt.Errorf("certificate validity period must be positive, got %v", expires)
+	}
+	now := ca.clock()
 	return &x509.Certificate{
 		SerialNumber: ca.serialNum,
 		Subject: pkix.Name{
 			CommonName:         commonName,
 			OrganizationalUnit: []string{appName},
 		},
-		NotBefore:   time.Now(),
-		NotAfter:    time.Now().Add(expires),
+		NotBefore:   now.Add(-certBackdate),
+		NotAfter:    now.Add(expires),
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}, nil
 }
 
+// UpdateCertificate replaces commonName's certificate with a new one for pubKey. The
+// certificate the name held until now stops being accepted at once; the renewal handshake
+// uses renewCertificate instead, which keeps the certificate that asked for the renewal
+// usable until the new one is presented.
 func (ca *CA) UpdateCertificate(commonName string, pubKey any, appName string, expires time.Duration) ([]byte, *big.Int, error) {
+	return ca.renewCertificate(commonName, pubKey, appName, expires, nil)
+}
+
+// renewCertificate is UpdateCertificate for a renewal authenticated by the certificate
+// presented. When presented is not nil, its serial is recorded as commonName's previous
+// serial before the index moves to the new serial (see renew_grace.go), so a client that
+// never stores the new certificate can still authenticate with the one it has.
+func (ca *CA) renewCertificate(commonName string, pubKey any, appName string, expires time.Duration, presented *x509.Certificate) ([]byte, *big.Int, error) {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
 	if ca.storage == nil { // on migration, storage can be nil
@@ -528,12 +573,24 @@ func (ca *CA) UpdateCertificate(commonName string, pubKey any, appName string, e
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get serial number: %w", err)
 	}
+	// Written before the index moves: if the index update below fails, the record names
+	// the serial the index still holds (or a name that no longer exists), which changes
+	// nothing.
+	if presented != nil {
+		err = ca.putPrevSerial(commonName, presented)
+	} else {
+		err = ca.dropPrevSerial(commonName)
+	}
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("failed to update previous serial: %w", err), ca.saveCAState())
+	}
 	err = ca.storage.UpdateCertificate(ca.mgrID, commonName, serial, storage.ValidityInfo{
 		NotBefore: template.NotBefore,
 		NotAfter:  template.NotAfter,
 	}, certDER)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to update certificate: %w", err)
+		// The record above was written; the saved state must match storage's counter.
+		return nil, nil, errors.Join(fmt.Errorf("failed to update certificate: %w", err), ca.saveCAState())
 	}
 	ca.serialNum.Add(ca.serialNum, big.NewInt(1))
 	return certDER, template.SerialNumber, ca.saveCAState()
@@ -557,12 +614,23 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 	if err != nil {
 		return nil, fmt.Errorf("failed to get serial number: %w", err)
 	}
+	// A fresh enrollment starts without a previous serial. One can be left behind when the
+	// name's certificate was removed without it (expiry, a failed cleanup on revoke); it
+	// names a serial of an earlier holder and must not authenticate against this one. When
+	// the name still holds a certificate, SaveCertificate below refuses, so leave its
+	// record alone.
+	if _, err := ca.storage.GetCertificateRawIndex(ca.mgrID, commonName); errors.Is(err, storage.ErrNotExist) {
+		if err := ca.dropPrevSerial(commonName); err != nil {
+			return nil, errors.Join(fmt.Errorf("failed to drop stale previous serial: %w", err), ca.saveCAState())
+		}
+	}
 	err = ca.storage.SaveCertificate(ca.mgrID, commonName, serial, storage.ValidityInfo{
 		NotBefore: template.NotBefore,
 		NotAfter:  template.NotAfter,
 	}, certDER)
 	if err != nil {
-		return nil, fmt.Errorf("failed to save issued certificate: %w", err)
+		// dropPrevSerial above may have written; the saved state must match storage's counter.
+		return nil, errors.Join(fmt.Errorf("failed to save issued certificate: %w", err), ca.saveCAState())
 	}
 	ca.serialNum.Add(ca.serialNum, big.NewInt(1))
 	if err := ca.saveCAState(); err != nil {
@@ -579,7 +647,8 @@ func (ca *CA) VerifyCertificate(certDER []byte, app string, validateApp func(cer
 	roots := x509.NewCertPool()
 	roots.AddCert(ca.caCert)
 	opts := x509.VerifyOptions{
-		Roots: roots,
+		Roots:       roots,
+		CurrentTime: ca.clock(),
 		KeyUsages: []x509.ExtKeyUsage{
 			x509.ExtKeyUsageClientAuth,
 		},
@@ -593,13 +662,8 @@ func (ca *CA) VerifyCertificate(certDER []byte, app string, validateApp func(cer
 	if err := validateApp(cert.Subject.OrganizationalUnit[0], app); err != nil {
 		return nil, fmt.Errorf("failed to validate certificate organization: %w", err)
 	}
-	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, cert.Subject.CommonName)
-	if err != nil { // if fail, maybe revoked
-		return nil, fmt.Errorf("failed to get certificate index: %w", err)
-	}
-	idxSerial := big.NewInt(0).SetBytes(idx.SerialNumber.Serial[:])
-	if idxSerial.Cmp(cert.SerialNumber) != 0 {
-		return nil, fmt.Errorf("certificate serial number mismatch: expected %d, got %d", idxSerial, cert.SerialNumber)
+	if err := ca.checkSerial(cert); err != nil {
+		return nil, err
 	}
 	return cert, nil
 }
@@ -793,7 +857,13 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 	// its saved cert, mint a fresh token, hope nothing goes wrong while the fleet is out).
 	// RenewCertExp lets the control plane state what a renewed cert should get; 0 (or an
 	// unset hook) keeps the old period, so this is a no-op unless the CP configures it.
+	// NotBefore is backdated by certBackdate, so the span includes it; take it back out or
+	// every renewal would lengthen the period by certBackdate. (A certificate issued before
+	// the backdate existed loses certBackdate once, then stays put.)
 	expiresPeriod := oldCert.NotAfter.Sub(oldCert.NotBefore)
+	if expiresPeriod > certBackdate {
+		expiresPeriod -= certBackdate
+	}
 	if ca.RenewCertExp != nil {
 		if d := ca.RenewCertExp(app, commonName); d > 0 && d != expiresPeriod {
 			logger.Info("renewal period changed by policy", "common_name", commonName,
@@ -801,7 +871,7 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 			expiresPeriod = d
 		}
 	}
-	updatedCertDER, serial, err := ca.UpdateCertificate(commonName, pubKey, app, expiresPeriod)
+	updatedCertDER, serial, err := ca.renewCertificate(commonName, pubKey, app, expiresPeriod, oldCert)
 	if err != nil {
 		logger.Error("failed to update certificate", "error", err)
 		return err
@@ -894,6 +964,13 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		return nil, fmt.Errorf("failed to verify peer signature: %w", err)
 	}
 	logger.Info("peer certificate verified", "remote", active.ConnectionID(), "common_name", cert.Subject.CommonName, "app", app)
+	// Only after the signature: presenting the current certificate proves its holder has
+	// it, so the previous one (kept after a renewal, see renew_grace.go) can go. A failure
+	// here leaves the previous certificate usable until its own expiry; it does not make
+	// this valid certificate fail.
+	if err := ca.retirePrevSerial(cert); err != nil {
+		logger.Error("failed to retire previous serial (previous certificate stays accepted)", "common_name", cert.Subject.CommonName, "error", err)
+	}
 	err = ca.sendSelfCertificate(logger, role, append(transcript, app...), active, app)
 	if err != nil {
 		return nil, err
