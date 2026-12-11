@@ -37,6 +37,17 @@ message WorkloadServiceContainerSpec {
     repeated string local_ports = 15; // "tcp:H:C"; node loopback only; network "pod" only
     uint32 cpu_limit_millicores = 16; // 0 = no CPU limit; a CFS quota over a 100ms period
     uint64 memory_limit_bytes = 17; // 0 = no memory limit; memory.max, swap held at 0
+    repeated string secret_env = 18; // "KEY=<secret name>", resolved against the request's secrets
+}
+
+// Secret is one workload_secret value a container on this node references. tag is
+// a digest of the value keyed by a key only the control plane holds: it enters the
+// spec hash, so a changed value recreates the container, while the label it ends
+// up in reveals nothing about a short value.
+message WorkloadServiceSecret {
+    string name = 1;
+    string value = 2;
+    string tag = 3;
 }
 
 // ApplyContainers hands the agent the FULL desired set for this node. The agent
@@ -44,6 +55,10 @@ message WorkloadServiceContainerSpec {
 // managed containers no longer desired.
 message WorkloadServiceApplyContainersRequest {
     repeated WorkloadServiceContainerSpec containers = 1;
+    // The secrets the containers above reference, and no other: a node receives
+    // the values of its own containers' secret_env only. A reference with no entry
+    // here (the secret does not exist) fails that container's create.
+    repeated WorkloadServiceSecret secrets = 2;
 }
 
 // ContainerStatus is the observed state of one managed container. A desired

@@ -117,6 +117,17 @@ func RegisterNodeFile(mgr *rpc.RPCManager, gd GateDeps, inner pb.NodeFileService
 	})
 }
 
+// RegisterWorkloadSecret wraps inner in WorkloadSecretGated (authz + audit) and registers it.
+func RegisterWorkloadSecret(mgr *rpc.RPCManager, gd GateDeps, inner pb.WorkloadSecretServiceServer) {
+	pb.RegisterWorkloadSecretServiceServer(mgr, &WorkloadSecretGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceWorkloadSecret],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterContainer wraps inner in ContainerGated (authz + audit) and registers it.
 func RegisterContainer(mgr *rpc.RPCManager, gd GateDeps, inner pb.ContainerServiceServer) {
 	pb.RegisterContainerServiceServer(mgr, &ContainerGated{

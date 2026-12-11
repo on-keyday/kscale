@@ -17,7 +17,11 @@
 #     (cpu.max, memory.max, and memory.swap.max 0 where the node has the file);
 #   - changing a limit is applied in place: the same process keeps running and
 #     sees the new memory.max; lifting the limits sets memory.max back to "max";
-#   - container diff is clean while the declared limits are in force.
+#   - container diff is clean while the declared limits are in force;
+#   - a workload_secret reaches a secret_env container as its env var, while
+#     workload-secret get/list and container get never show the value; updating
+#     the value recreates the container with the new one; an apply without a
+#     value keeps it; deleting a secret a container references is refused.
 #
 #   ./phase11_workload_security.sh [runc|youki]     (default runc)
 #
@@ -131,5 +135,63 @@ wait_lim '^max max '
 [ "$(ex workloadnode 'cat /volumes/limout/boot')" = "$boot" ] || fail "lifting the limits recreated the container"
 must --resource container --op delete --name lim-sim
 
+echo "=== workload_secret: value by name, not in any listing, rotation recreates ==="
+SV1=wsv1-$$
+SV2=wsv2-$$
+out=$(cli --resource workload-secret --op apply --name api --value "$SV1")
+echo "$out" | grep -q '^ALLOWED' || { echo "$out" >&2; fail "workload-secret apply failed"; }
+if echo "$out" | grep -q "$SV1"; then fail "workload-secret apply echoed the value"; fi
+# ws-sim writes "<boot token> <API_KEY>" once (a recreated container writes a new
+# token), then a heartbeat every second.
+must --resource container --op apply --name ws-sim --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --restart always \
+	--secret_env '["API_KEY=api"]' --volumes '["wsout:/out"]' \
+	--command '["sh","-c","echo \"$(cat /proc/sys/kernel/random/uuid) $API_KEY\" > /out/result; while true; do date +%s%N > /out/beat; sleep 1; done"]'
+# wait_ws <value>: until the container reports it.
+wait_ws() {
+	i=0
+	until ex workloadnode "grep -q ' $1\$' /volumes/wsout/result 2>/dev/null"; do
+		i=$((i+1)); [ $i -gt 40 ] && fail "ws-sim never saw API_KEY=$1 (last: $(ex workloadnode 'cat /volumes/wsout/result' 2>&1))"
+		sleep 3
+	done
+	echo "in-container: $(ex workloadnode 'cat /volumes/wsout/result')"
+}
+wait_ws "$SV1"
+boot=$(ex workloadnode "cut -d' ' -f1 /volumes/wsout/result")
+for q in "--resource workload-secret --op get --name api" "--resource workload-secret --op list" "--resource container --op get --name ws-sim"; do
+	out=$(cli $q)
+	echo "$out" | grep -q '^ALLOWED' || { echo "$out" >&2; fail "$q failed"; }
+	if echo "$out" | grep -q "$SV1"; then echo "$out" >&2; fail "$q shows the secret value"; fi
+done
+cli --resource container --op get --name ws-sim | grep -q 'API_KEY=api' || fail "container get does not show the secret reference"
+cli --resource workload-secret --op get --name api | grep -qE '"version": *1,' || fail "workload-secret get does not show version 1"
+echo "value in the container only; listings show name and version"
+
+echo "=== same value again: no recreate; new value: recreated with it ==="
+must --resource workload-secret --op apply --name api --value "$SV1"
+sleep 6
+[ "$(ex workloadnode "cut -d' ' -f1 /volumes/wsout/result")" = "$boot" ] || fail "re-applying the same value recreated the container"
+must --resource workload-secret --op apply --name api --value "$SV2"
+wait_ws "$SV2"
+boot2=$(ex workloadnode "cut -d' ' -f1 /volumes/wsout/result")
+[ "$boot2" != "$boot" ] || fail "the new value arrived without a recreate"
+cli --resource workload-secret --op get --name api | grep -qE '"version": *2,' || fail "workload-secret get does not show version 2"
+
+echo "=== apply without a value keeps it (a re-applied --dump) ==="
+must --resource workload-secret --op apply --name api
+sleep 6
+[ "$(ex workloadnode "cut -d' ' -f1 /volumes/wsout/result")" = "$boot2" ] || fail "an apply without a value recreated the container"
+cli --resource workload-secret --op get --name api | grep -qE '"version": *2,' || fail "an apply without a value changed the version"
+
+echo "=== delete while referenced: refused, the container keeps running ==="
+out=$(cli --resource workload-secret --op delete --name api)
+echo "$out" | grep -q 'referenced by container ws-sim' || { echo "$out" >&2; fail "deleting a referenced secret was not refused"; }
+b1=$(ex workloadnode "cat /volumes/wsout/beat")
+sleep 3
+b2=$(ex workloadnode "cat /volumes/wsout/beat")
+[ "$b1" != "$b2" ] || fail "ws-sim stopped after the refused delete"
+must --resource container --op delete --name ws-sim
+must --resource workload-secret --op delete --name api
+
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place) under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused) under $E2E_OCI_RUNTIME"

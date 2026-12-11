@@ -115,6 +115,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.MemoryLimitBytes = uint64(n)
 		}
+		if v, ok := args["secret_env"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg secret_env: %w", err)
+			}
+			dto.SecretEnv = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

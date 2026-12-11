@@ -101,7 +101,7 @@ func TestContainerPushesDoNotLandOutOfOrder(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}
-	containerLoop(context.Background(), store, nodes, status, slog.Default(), send)
+	containerLoop(context.Background(), store, nil, nodes, status, slog.Default(), send)
 
 	aDone := make(chan struct{})
 	go func() { store.apply("a"); close(aDone) }()

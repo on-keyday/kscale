@@ -77,6 +77,7 @@ import (
 	"github.com/on-keyday/kscale/service/vip"
 	"github.com/on-keyday/kscale/service/wasmmodule"
 	"github.com/on-keyday/kscale/service/workloadnetdpobject"
+	"github.com/on-keyday/kscale/service/workloadsecret"
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/transport"
 	"github.com/on-keyday/objtrsf/trsf"
@@ -551,6 +552,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// queries each workload node's actual CRI state); containerStore is still used
 	// directly below for reconcile, desired-state, and ConfirmPush.
 	service.RegisterContainer(mgr, gd, &container.Service{Handlers: containerStore, Broker: broker, Logger: logger})
+	// workload_secret: values containers receive by name (secret_env). Write-only
+	// northbound; the container reconcile sends each node only the ones its own
+	// containers reference.
+	workloadSecretStore := workloadsecret.New()
+	service.RegisterWorkloadSecret(mgr, gd, workloadSecretStore)
 	l4lbObjectStore := l4lbobject.New()
 	service.RegisterL4LbObject(mgr, gd, l4lbObjectStore)
 	// l4_route: VIP proto:port pinned to one node (B6). The Service wrapper adds
@@ -724,6 +730,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("expected_node", expectedNodeStore)
 	desiredMgr.Register("node_file", nodeFileStore)
 	desiredMgr.Register("container", containerStore)
+	desiredMgr.Register("workload_secret", workloadSecretStore)
 	desiredMgr.Register("l4lb_object", l4lbObjectStore)
 	desiredMgr.Register("l4_route", l4RouteStore)
 	desiredMgr.Register("workload_netdp_object", netdpObjectStore)
@@ -772,7 +779,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
 	// Reconcile desired containers onto workload nodes via WorkloadService.ApplyContainers
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
-	reconcile.Container(ctx, containerStore, broker, reconcileStatus, logger)
+	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger)
 	// Reconcile which eBPF objects each l4lb node loads (DataplaneService.SetBalancerObject).
 	reconcile.L4LbObject(ctx, l4lbObjectStore, broker, reconcileStatus, logger)
 	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes).
@@ -801,6 +808,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	openPortStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("open_port", gen) }
 	nodeFileStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("node_file", gen) }
 	containerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }
+	// A secret apply re-pushes the container reconcile but does not move the container
+	// store's generation, so it reads every current container push outcome.
+	workloadSecretStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("container") }
+	workloadSecretStore.InUse = func(name string) []string { return reconcile.ContainersUsingSecret(containerStore.Desired(), name) }
 	l4lbObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4lb_object", gen) }
 	l4RouteStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4_route", gen) }
 	netdpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("workload_netdp_object", gen) }

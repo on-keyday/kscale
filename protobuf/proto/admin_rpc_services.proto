@@ -76,6 +76,13 @@ service NodeFileService {
     rpc Get(ksdk.access.ResourceNodeFileActionGetArgsDTO) returns (ksdk.access.ResourceNodeFileActionGetResponseDTO);
 }
 
+service WorkloadSecretService {
+    rpc Apply(ksdk.access.ResourceWorkloadSecretActionApplyArgsDTO) returns (ksdk.access.ResourceWorkloadSecretActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceWorkloadSecretActionGetArgsDTO) returns (ksdk.access.ResourceWorkloadSecretActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceWorkloadSecretActionListArgsDTO) returns (ksdk.access.ResourceWorkloadSecretActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceWorkloadSecretActionDeleteArgsDTO) returns (ksdk.access.ResourceWorkloadSecretActionDeleteResponseDTO);
+}
+
 service ContainerService {
     rpc Apply(ksdk.access.ResourceContainerActionApplyArgsDTO) returns (ksdk.access.ResourceContainerActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceContainerActionGetArgsDTO) returns (ksdk.access.ResourceContainerActionGetResponseDTO);

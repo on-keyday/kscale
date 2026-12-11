@@ -85,6 +85,12 @@ func Resources() []access.ResourceTemplate {
 			ResourceNodeFileActionDelete,
 			ResourceNodeFileActionGet,
 		}),
+		access.NewResourceTemplate("workload_secret", nil, []access.Attribute{}, []access.Action{
+			ResourceWorkloadSecretActionApply,
+			ResourceWorkloadSecretActionGet,
+			ResourceWorkloadSecretActionList,
+			ResourceWorkloadSecretActionDelete,
+		}),
 		access.NewResourceTemplate("container", nil, []access.Attribute{}, []access.Action{
 			ResourceContainerActionApply,
 			ResourceContainerActionGet,
@@ -458,9 +464,25 @@ var ResourceNodeFileActionGet = access.NewAction("get", []string{"name"})
 
 const ResourceNodeFileActionGetArgName = "name"
 
+const ResourceWorkloadSecret = "workload_secret"
+
+var ResourceWorkloadSecretActionApply = access.NewAction("apply", []string{"name", "value"})
+
+const ResourceWorkloadSecretActionApplyArgName = "name"
+const ResourceWorkloadSecretActionApplyArgValue = "value"
+
+var ResourceWorkloadSecretActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceWorkloadSecretActionGetArgName = "name"
+
+var ResourceWorkloadSecretActionList = access.NewAction("list", []string{})
+var ResourceWorkloadSecretActionDelete = access.NewAction("delete", []string{"name"})
+
+const ResourceWorkloadSecretActionDeleteArgName = "name"
+
 const ResourceContainer = "container"
 
-var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes"})
+var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes", "secret_env"})
 
 const ResourceContainerActionApplyArgName = "name"
 const ResourceContainerActionApplyArgNode = "node"
@@ -480,6 +502,7 @@ const ResourceContainerActionApplyArgStopTimeout = "stop_timeout"
 const ResourceContainerActionApplyArgLocalPorts = "local_ports"
 const ResourceContainerActionApplyArgCpuLimitMillicores = "cpu_limit_millicores"
 const ResourceContainerActionApplyArgMemoryLimitBytes = "memory_limit_bytes"
+const ResourceContainerActionApplyArgSecretEnv = "secret_env"
 
 var ResourceContainerActionGet = access.NewAction("get", []string{"name"})
 
@@ -1713,6 +1736,36 @@ var PolicyWorkloadNetdpObjectManager = policy.NewAndPolicy("WorkloadNetdpObjectM
 	),
 )
 
+var PolicyWorkloadSecretManager = policy.NewAndPolicy("WorkloadSecretManager",
+	policy.MustParsePolicy("ResourceIsWorkloadSecret", "$resource.name == `workload_secret`"),
+	policy.NewOrPolicy("WorkloadSecretManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("WorkloadSecretManager",
+		policy.NewAndPolicy("CanManageWorkloadSecrets",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyWorkloadSecretMonitor = policy.NewAndPolicy("WorkloadSecretMonitor",
+	policy.MustParsePolicy("ResourceIsWorkloadSecret", "$resource.name == `workload_secret`"),
+	policy.NewOrPolicy("WorkloadSecretMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+	),
+	policy.NewOrPolicy("WorkloadSecretMonitor",
+		policy.NewAndPolicy("CanWorkloadSecretMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 func AllowPolicies() []access.Policy {
 	return []access.Policy{
 		PolicyAcmeManager,
@@ -1771,6 +1824,8 @@ func AllowPolicies() []access.Policy {
 		PolicyWasmManager,
 		PolicyWasmMonitor,
 		PolicyWorkloadNetdpObjectManager,
+		PolicyWorkloadSecretManager,
+		PolicyWorkloadSecretMonitor,
 	}
 }
 
@@ -2587,6 +2642,34 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyWorkloadNetdpObjectManager,
+			},
+		},
+	},
+	"workload_secret": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyWorkloadSecretManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyWorkloadSecretManager,
+				PolicyWorkloadSecretMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyWorkloadSecretManager,
+				PolicyWorkloadSecretMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyWorkloadSecretManager,
 			},
 		},
 	},

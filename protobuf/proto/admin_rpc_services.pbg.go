@@ -1044,6 +1044,114 @@ func RegisterNodeFileServiceServer(reg rpc.Registry, impl NodeFileServiceServer)
 		})
 }
 
+type WorkloadSecretServiceServer interface {
+	Apply(context.Context, *access.ResourceWorkloadSecretActionApplyArgsDTO) (*access.ResourceWorkloadSecretActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceWorkloadSecretActionGetArgsDTO) (*access.ResourceWorkloadSecretActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceWorkloadSecretActionListArgsDTO) (*access.ResourceWorkloadSecretActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceWorkloadSecretActionDeleteArgsDTO) (*access.ResourceWorkloadSecretActionDeleteResponseDTO, error)
+}
+
+type UnimplementedWorkloadSecretServiceServer struct {
+}
+
+func (s *UnimplementedWorkloadSecretServiceServer) Apply(context.Context, *access.ResourceWorkloadSecretActionApplyArgsDTO) (*access.ResourceWorkloadSecretActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadSecretService.Apply not implemented")
+}
+
+func (s *UnimplementedWorkloadSecretServiceServer) Get(context.Context, *access.ResourceWorkloadSecretActionGetArgsDTO) (*access.ResourceWorkloadSecretActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadSecretService.Get not implemented")
+}
+
+func (s *UnimplementedWorkloadSecretServiceServer) List(context.Context, *access.ResourceWorkloadSecretActionListArgsDTO) (*access.ResourceWorkloadSecretActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadSecretService.List not implemented")
+}
+
+func (s *UnimplementedWorkloadSecretServiceServer) Delete(context.Context, *access.ResourceWorkloadSecretActionDeleteArgsDTO) (*access.ResourceWorkloadSecretActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadSecretService.Delete not implemented")
+}
+
+type WorkloadSecretServiceClient interface {
+	Apply(context.Context, *access.ResourceWorkloadSecretActionApplyArgsDTO) (*access.ResourceWorkloadSecretActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceWorkloadSecretActionGetArgsDTO) (*access.ResourceWorkloadSecretActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceWorkloadSecretActionListArgsDTO) (*access.ResourceWorkloadSecretActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceWorkloadSecretActionDeleteArgsDTO) (*access.ResourceWorkloadSecretActionDeleteResponseDTO, error)
+}
+
+type DefaultWorkloadSecretServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultWorkloadSecretServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceWorkloadSecretActionApplyArgsDTO) (*access.ResourceWorkloadSecretActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceWorkloadSecretActionApplyArgsDTO, access.ResourceWorkloadSecretActionApplyResponseDTO](arg0, "ksdk.rpc.WorkloadSecretService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadSecretServiceClient) Get(arg0 context.Context, arg1 *access.ResourceWorkloadSecretActionGetArgsDTO) (*access.ResourceWorkloadSecretActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceWorkloadSecretActionGetArgsDTO, access.ResourceWorkloadSecretActionGetResponseDTO](arg0, "ksdk.rpc.WorkloadSecretService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadSecretServiceClient) List(arg0 context.Context, arg1 *access.ResourceWorkloadSecretActionListArgsDTO) (*access.ResourceWorkloadSecretActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceWorkloadSecretActionListArgsDTO, access.ResourceWorkloadSecretActionListResponseDTO](arg0, "ksdk.rpc.WorkloadSecretService", "List", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadSecretServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceWorkloadSecretActionDeleteArgsDTO) (*access.ResourceWorkloadSecretActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceWorkloadSecretActionDeleteArgsDTO, access.ResourceWorkloadSecretActionDeleteResponseDTO](arg0, "ksdk.rpc.WorkloadSecretService", "Delete", c.stream, arg1)
+}
+
+func NewWorkloadSecretServiceClient(stream *wire.StreamSource) WorkloadSecretServiceClient {
+	return &DefaultWorkloadSecretServiceClient{stream: stream}
+}
+
+func RegisterWorkloadSecretServiceServer(reg rpc.Registry, impl WorkloadSecretServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.WorkloadSecretService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceWorkloadSecretActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadSecretService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceWorkloadSecretActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadSecretService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceWorkloadSecretActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadSecretService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceWorkloadSecretActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type ContainerServiceServer interface {
 	Apply(context.Context, *access.ResourceContainerActionApplyArgsDTO) (*access.ResourceContainerActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceContainerActionGetArgsDTO) (*access.ResourceContainerActionGetResponseDTO, error)

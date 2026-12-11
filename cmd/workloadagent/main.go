@@ -334,8 +334,23 @@ func (s *endpointSync) run(ctx context.Context) {
 }
 
 func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadServiceApplyContainersRequest) (*wkt.Empty, error) {
+	secrets := make(map[string]workload.Secret, len(req.Secrets))
+	for _, sec := range req.Secrets {
+		secrets[sec.Name] = workload.Secret{Value: sec.Value, Tag: sec.Tag}
+	}
 	specs := make([]workload.Spec, 0, len(req.Containers))
 	for _, c := range req.Containers {
+		// Each spec carries only the secrets it references (a missing one stays
+		// missing: the engine refuses that container's create).
+		var own map[string]workload.Secret
+		for _, name := range workload.SecretNames(c.SecretEnv) {
+			if sec, ok := secrets[name]; ok {
+				if own == nil {
+					own = map[string]workload.Secret{}
+				}
+				own[name] = sec
+			}
+		}
 		specs = append(specs, workload.Spec{
 			Name:         c.Name,
 			Image:        c.Image,
@@ -355,6 +370,8 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 
 			CPULimitMillicores: c.CpuLimitMillicores,
 			MemoryLimitBytes:   c.MemoryLimitBytes,
+			SecretEnv:          c.SecretEnv,
+			Secrets:            own,
 		})
 	}
 	err := s.engine.Apply(ctx, specs)

@@ -85,3 +85,25 @@ func TestApplySecurityFields(t *testing.T) {
 		t.Fatalf("not stored intact: %+v, %v", got, err)
 	}
 }
+
+// TestApplySecretEnv: a malformed secret reference is refused at apply time; a
+// well-formed one is stored as the name only (a missing secret is the node's
+// error, not apply's: a container may be declared before its secret).
+func TestApplySecretEnv(t *testing.T) {
+	ctx := context.Background()
+	s := &container.Service{Handlers: container.New()}
+	if _, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
+		Name: "bad", Node: "*", Image: "busybox:1.37", SecretEnv: []string{"API_KEY"},
+	}); err == nil || !strings.Contains(err.Error(), "secret env") {
+		t.Fatalf("malformed secret_env accepted (err=%v)", err)
+	}
+	if _, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
+		Name: "app", Node: "*", Image: "busybox:1.37", SecretEnv: []string{"API_KEY=api"},
+	}); err != nil {
+		t.Fatalf("secret_env rejected: %v", err)
+	}
+	got, err := s.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "app"})
+	if err != nil || len(got.SecretEnv) != 1 || got.SecretEnv[0] != "API_KEY=api" {
+		t.Fatalf("secret_env not stored intact: %+v, %v", got, err)
+	}
+}

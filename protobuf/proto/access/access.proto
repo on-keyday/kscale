@@ -123,6 +123,7 @@ message ResourceContainerActionApplyArgsDTO {
     repeated string local_ports = 16;
     uint32 cpu_limit_millicores = 17;
     uint64 memory_limit_bytes = 18;
+    repeated string secret_env = 19;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -581,6 +582,22 @@ message ResourceWorkloadNetdpObjectActionGetArgsDTO {
 message ResourceWorkloadNetdpObjectActionListArgsDTO {
 }
 
+message ResourceWorkloadSecretActionApplyArgsDTO {
+    string name = 1;
+    string value = 2;
+}
+
+message ResourceWorkloadSecretActionDeleteArgsDTO {
+    string name = 1;
+}
+
+message ResourceWorkloadSecretActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceWorkloadSecretActionListArgsDTO {
+}
+
 // --- response DTOs ---
 
 message ResourceAcmeActionDeleteAccountResponseDTO {
@@ -708,6 +725,7 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string local_ports = 16;
     uint32 cpu_limit_millicores = 17;
     uint64 memory_limit_bytes = 18;
+    repeated string secret_env = 19;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -737,6 +755,7 @@ message ResourceContainerActionGetResponseDTO {
     repeated string local_ports = 16;
     uint32 cpu_limit_millicores = 17;
     uint64 memory_limit_bytes = 18;
+    repeated string secret_env = 19;
 }
 
 message ResourceContainerActionListResponseDTO {
@@ -1185,5 +1204,27 @@ message ResourceWorkloadNetdpObjectActionGetResponseDTO {
 
 message ResourceWorkloadNetdpObjectActionListResponseDTO {
     repeated ResourceWorkloadNetdpObjectActionGetResponseDTO items = 1;
+}
+
+message ResourceWorkloadSecretActionApplyResponseDTO {
+    string name = 1;
+    string value = 2;
+    uint64 version = 3;
+    string updated_at = 4;
+}
+
+message ResourceWorkloadSecretActionDeleteResponseDTO {
+    string name = 1;
+}
+
+message ResourceWorkloadSecretActionGetResponseDTO {
+    string name = 1;
+    string value = 2;
+    uint64 version = 3;
+    string updated_at = 4;
+}
+
+message ResourceWorkloadSecretActionListResponseDTO {
+    repeated ResourceWorkloadSecretActionGetResponseDTO items = 1;
 }
 

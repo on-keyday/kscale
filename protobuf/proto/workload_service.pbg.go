@@ -31,6 +31,7 @@ type WorkloadServiceContainerSpec struct {
 	LocalPorts         []string `json:"local_ports,omitempty"`
 	CpuLimitMillicores uint32   `json:"cpu_limit_millicores,omitempty"`
 	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
+	SecretEnv          []string `json:"secret_env,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -186,6 +187,16 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.MemoryLimitBytes = uint64((*val).Value)
+		case 18:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretEnv unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.SecretEnv = append(p.SecretEnv, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -345,6 +356,16 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.MemoryLimitBytes = uint64((*val).Value)
+		case 18:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretEnv unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.SecretEnv = append(p.SecretEnv, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -501,6 +522,16 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.MemoryLimitBytes = uint64((*val).Value)
+		case 18:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretEnv unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.SecretEnv = append(p.SecretEnv, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -661,6 +692,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(18)
+	for _, v := range p.SecretEnv {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -811,6 +851,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 	if p.MemoryLimitBytes != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	for _, v := range p.SecretEnv {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1003,11 +1052,233 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(18)
+	for _, v := range p.SecretEnv {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceSecret struct {
+	Name  string `json:"name,omitempty"`
+	Value string `json:"value,omitempty"`
+	Tag   string `json:"tag,omitempty"`
+}
+
+func (p *WorkloadServiceSecret) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Value unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Value = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Tag unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Tag = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSecret) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Value unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Value = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Tag unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Tag = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSecret) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Value unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Value = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Tag unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Tag = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceSecret) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Value) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Value))})
+		field.SetValueData([]byte(p.Value))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Tag) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Tag))})
+		field.SetValueData([]byte(p.Tag))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSecret) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Value) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Value))})
+		field.SetValueData([]byte(p.Value))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Tag) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Tag))})
+		field.SetValueData([]byte(p.Tag))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSecret) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Value) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Value))})
+		field.SetValueData([]byte(p.Value))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Tag) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Tag))})
+		field.SetValueData([]byte(p.Tag))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type WorkloadServiceApplyContainersRequest struct {
 	Containers []*WorkloadServiceContainerSpec `json:"containers,omitempty"`
+	Secrets    []*WorkloadServiceSecret        `json:"secrets,omitempty"`
 }
 
 func (p *WorkloadServiceApplyContainersRequest) Read(data io.Reader) error {
@@ -1033,6 +1304,19 @@ func (p *WorkloadServiceApplyContainersRequest) Read(data io.Reader) error {
 					return err
 				}
 				p.Containers = append(p.Containers, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Secrets unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceSecret
+				tmp = new(WorkloadServiceSecret)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Secrets = append(p.Secrets, tmp)
 			}
 		default:
 			// skip unknown
@@ -1064,6 +1348,19 @@ func (p *WorkloadServiceApplyContainersRequest) ReadBuffer(data *bytes.Reader) e
 				}
 				p.Containers = append(p.Containers, tmp)
 			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Secrets unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceSecret
+				tmp = new(WorkloadServiceSecret)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Secrets = append(p.Secrets, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1091,6 +1388,19 @@ func (p *WorkloadServiceApplyContainersRequest) Decode(data []byte) error {
 				}
 				p.Containers = append(p.Containers, tmp)
 			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Secrets unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceSecret
+				tmp = new(WorkloadServiceSecret)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Secrets = append(p.Secrets, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1103,6 +1413,23 @@ func (p *WorkloadServiceApplyContainersRequest) Encode(w io.Writer) error {
 	var field wire.Field
 	field.Tag.SetNumber(1)
 	for _, v := range p.Containers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Secrets {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		{
 			mBuf := make([]byte, 0)
@@ -1139,12 +1466,48 @@ func (p *WorkloadServiceApplyContainersRequest) EncodeBuffer(w *bytes.Buffer) er
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Secrets {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceApplyContainersRequest) Append(w []byte) ([]byte, error) {
 	var field wire.Field
 	field.Tag.SetNumber(1)
 	for _, v := range p.Containers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Secrets {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		{
 			mBuf := make([]byte, 0)

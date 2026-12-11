@@ -630,6 +630,44 @@ resources:
                 type: string
               - name: cplane_file
                 type: string
+    # workload_secret: a value a container receives as an environment variable
+    # (container secret_env "KEY=<name>"). The value is write-only: apply sets it,
+    # get/list return only the name, the version and when the value last changed.
+    # It is kept in the encrypted desired-state file. The container reconcile
+    # (reconcile/container.go) sends a node only the secrets its own containers
+    # reference, with a keyed digest of the value that enters the container's spec
+    # hash, so a changed value recreates those containers. An apply without a
+    # value keeps the stored one (so a `--dump` re-applies); delete is refused
+    # while a container still references the secret. Declared before container
+    # so a yaml apply / dump creates secrets first. Hand-written store
+    # (service/workloadsecret): the version and the digest are computed by the CP.
+    - name: workload_secret
+      description: A secret value a container receives by name (write-only; sent only to nodes whose containers reference it)
+      command_name: workload-secret
+      monitor:
+          list: "List the declared workload secrets: name, version and when the value last changed (never the value). A container's secret_env refers to them by name."
+          get: "Get one workload secret's name, version and update time (never the value)."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          verbs: [apply, get, list, delete]
+          fields:
+              - name: name
+                type: string
+              - name: value
+                type: string
+                sensitive: true
+              # version: 1 on the first apply, +1 each time apply changes the value
+              # (re-applying the same value keeps it).
+              - name: version
+                type: uint64
+                readonly: true
+              # updated_at: RFC 3339 time the value last changed.
+              - name: updated_at
+                type: string
+                readonly: true
     # container: a container workload to run on a node, reconciled to the node's
     # container runtime (containerd) over CRI by the workload dp_type agent. Flat
     # model — one entry is one container (the agent wraps it in an implicit pod
@@ -720,6 +758,12 @@ resources:
                 type: uint32
               - name: memory_limit_bytes
                 type: uint64
+              # secret_env: "KEY=<workload_secret name>" — KEY gets the secret's
+              # value. The declaration holds only the name; the control plane sends
+              # the value to the node only for its own containers. Updating the
+              # secret's value recreates every container that references it.
+              - name: secret_env
+                type: "[]string"
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

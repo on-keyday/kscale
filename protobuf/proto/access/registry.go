@@ -248,6 +248,14 @@ var dtoFactories = map[string]func() DTO{
 	"ResourceWorkloadNetdpObjectActionGetResponseDTO":        func() DTO { return &ResourceWorkloadNetdpObjectActionGetResponseDTO{} },
 	"ResourceWorkloadNetdpObjectActionListArgsDTO":           func() DTO { return &ResourceWorkloadNetdpObjectActionListArgsDTO{} },
 	"ResourceWorkloadNetdpObjectActionListResponseDTO":       func() DTO { return &ResourceWorkloadNetdpObjectActionListResponseDTO{} },
+	"ResourceWorkloadSecretActionApplyArgsDTO":               func() DTO { return &ResourceWorkloadSecretActionApplyArgsDTO{} },
+	"ResourceWorkloadSecretActionApplyResponseDTO":           func() DTO { return &ResourceWorkloadSecretActionApplyResponseDTO{} },
+	"ResourceWorkloadSecretActionDeleteArgsDTO":              func() DTO { return &ResourceWorkloadSecretActionDeleteArgsDTO{} },
+	"ResourceWorkloadSecretActionDeleteResponseDTO":          func() DTO { return &ResourceWorkloadSecretActionDeleteResponseDTO{} },
+	"ResourceWorkloadSecretActionGetArgsDTO":                 func() DTO { return &ResourceWorkloadSecretActionGetArgsDTO{} },
+	"ResourceWorkloadSecretActionGetResponseDTO":             func() DTO { return &ResourceWorkloadSecretActionGetResponseDTO{} },
+	"ResourceWorkloadSecretActionListArgsDTO":                func() DTO { return &ResourceWorkloadSecretActionListArgsDTO{} },
+	"ResourceWorkloadSecretActionListResponseDTO":            func() DTO { return &ResourceWorkloadSecretActionListResponseDTO{} },
 }
 
 // NewDTOByName returns an empty pointer to the named DTO type, ready

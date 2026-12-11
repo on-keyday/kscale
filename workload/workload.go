@@ -89,6 +89,13 @@ type Spec struct {
 	// none; limits.go). Not part of the spec hash: a change is applied in place.
 	CPULimitMillicores uint32
 	MemoryLimitBytes   uint64
+	// SecretEnv are "KEY=<workload_secret name>": KEY gets that secret's value
+	// from Secrets (secret.go). The declaration holds only the name.
+	SecretEnv []string
+	// Secrets are the workload_secrets SecretEnv references, by name, as the
+	// control plane sent them (only the ones this node's containers reference).
+	// A referenced name missing here fails the create.
+	Secrets map[string]Secret
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -195,6 +202,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if _, err := ParseEnvFiles(s.EnvFiles); err != nil {
+		return err
+	}
+	if _, err := ParseSecretEnv(s.SecretEnv); err != nil {
 		return err
 	}
 	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes); err != nil {
@@ -437,11 +447,26 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if err != nil {
 		return err
 	}
+	// Before teardown: a missing env_files file or workload_secret must not take
+	// down the running container. That container still gets the spec's limits,
+	// as while a replacement image pulls (a missing secret changes the hash, so
+	// the in-place path above is not taken).
+	keepRunning := func(err error) error {
+		if ctr != nil && ctr.State == criapi.ContainerState_CONTAINER_RUNNING {
+			err = errors.Join(err, e.syncLimits(ctx, spec, ctr.Id))
+		}
+		return err
+	}
 	envRefs, _ := ParseEnvFiles(spec.EnvFiles) // validated above
 	fileEnv, err := e.readEnvFiles(envRefs)
 	if err != nil {
-		return err // before teardown: a missing secret must not take down the running container
+		return keepRunning(err)
 	}
+	secretEnv, err := resolveSecretEnv(spec)
+	if err != nil {
+		return keepRunning(err)
+	}
+	injected := append(fileEnv, secretEnv...)
 
 	// Recreate: tear down the stale container and sandbox for this name.
 	if ctr != nil {
@@ -463,7 +488,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 
 	created, err := e.rt.CreateContainer(ctx, &criapi.CreateContainerRequest{
 		PodSandboxId:  run.PodSandboxId,
-		Config:        e.containerConfig(spec, hash, mounts, fileEnv),
+		Config:        e.containerConfig(spec, hash, mounts, injected),
 		SandboxConfig: sandboxConfig,
 	})
 	if err != nil {
@@ -499,10 +524,12 @@ func (e *Engine) sandboxConfig(spec Spec) *criapi.PodSandboxConfig {
 	}
 }
 
-func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount, fileEnv []*criapi.KeyValue) *criapi.ContainerConfig {
+// injected are the env entries resolved on the node (env_files, then secret_env),
+// appended after the declared env.
+func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount, injected []*criapi.KeyValue) *criapi.ContainerConfig {
 	envs := parseEnv(spec.Env)
-	if len(fileEnv) > 0 {
-		envs = append(envs, fileEnv...)
+	if len(injected) > 0 {
+		envs = append(envs, injected...)
 	}
 	return &criapi.ContainerConfig{
 		Metadata:   &criapi.ContainerMetadata{Name: spec.Name},
@@ -696,6 +723,20 @@ func specHash(s Spec) string {
 		// container by itself.
 		write("env_files")
 		write(s.EnvFiles...)
+	}
+	if len(s.SecretEnv) > 0 {
+		// Each reference with its secret's tag ("" if missing), not the value: a
+		// changed value recreates the container, while the label never holds a
+		// digest of the value alone (a short one would fall to a brute force); the
+		// tag is keyed by the control plane.
+		write("secret_env")
+		for _, ref := range s.SecretEnv {
+			tag := ""
+			if r, err := ParseSecretEnv([]string{ref}); err == nil {
+				tag = s.Secrets[r[0].Name].Tag
+			}
+			write(ref, tag)
+		}
 	}
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
 	// not how it runs. LocalPorts too: the relay lives outside the container. The
