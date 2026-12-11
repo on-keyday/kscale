@@ -82,16 +82,16 @@ func main() {
 	// without it would leave every pod-network port unreachable.
 	dp := netdp.New(logger)
 	defer dp.Close()
-	if *netdpObj != "" {
-		if err := dp.LoadObject(*netdpObj); err != nil {
-			logger.Error("workloadagent: netdp", "error", err)
-			os.Exit(1)
-		}
-	}
 	objects := &netdpObjects{
 		dp:      dp,
 		fileDir: dataplane.ResolveFileDir(dataplane.Config{DataDir: *dataDir, FileDir: *fileDir}),
 		logger:  logger,
+	}
+	if *netdpObj != "" {
+		if err := objects.boot(*netdpObj); err != nil {
+			logger.Error("workloadagent: netdp", "error", err)
+			os.Exit(1)
+		}
 	}
 	local := newLocalSync(logger)
 	defer local.close()
@@ -182,6 +182,14 @@ type netdpObjects struct {
 	slotLoaded bool   // the dp_object slot runs its set
 }
 
+// boot loads the --netdp-obj object, before the agent connects: the lowest
+// precedence, replaced by whichever control-plane source arrives.
+func (o *netdpObjects) boot(path string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.dp.LoadObject(path)
+}
+
 func (o *netdpObjects) set(name string) error {
 	if name == "" {
 		return nil // nothing selected: keep whatever runs
@@ -265,7 +273,11 @@ func (s netdpSlot) Load(files map[string]string) error {
 // LAN (see netdp.Datapath.Unload). A workload_netdp_object still declared for
 // the node loads again on its next push (the CP re-sends it on change and on
 // connect), not from the name remembered here: that name may have been deleted
-// while dp_object was in force, and the agent is not told of deletions.
+// while dp_object was in force, and the agent is not told of deletions. So the
+// node stays fenced until that push — also when, on a reconnect, the push came
+// just before the SyncObjects that unloads the slot (then until the next change
+// or reconnect). Fenced is the safe side; migration deletes the
+// workload_netdp_object, not the dp_object.
 func (s netdpSlot) Unload() error {
 	o := s.o
 	o.mu.Lock()

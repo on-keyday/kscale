@@ -231,15 +231,25 @@ func TestWorkloadNetdpObjectLoadsAgainAfterUnload(t *testing.T) {
 }
 
 // --netdp-obj is the lowest precedence: the boot object runs until a
-// control-plane source replaces it.
+// control-plane source replaces it (workload_netdp_object, then dp_object).
 func TestBootObjectIsReplacedByDpObject(t *testing.T) {
 	f := newSlotFixture(t)
 	boot := filepath.Join(t.TempDir(), "boot.o")
 	if err := os.WriteFile(boot, []byte("boot"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.dp.LoadObject(boot); err != nil { // what main does for --netdp-obj
+	if err := f.objects.boot(boot); err != nil {
 		t.Fatal(err)
+	}
+	if f.dp.running != "boot" {
+		t.Fatalf("running %q, want the boot object", f.dp.running)
+	}
+	f.nodeFile(t, "legacy.o", "legacy")
+	if err := f.objects.set("legacy.o"); err != nil {
+		t.Fatal(err)
+	}
+	if f.dp.running != "legacy" {
+		t.Fatalf("running %q, want workload_netdp_object over the boot object", f.dp.running)
 	}
 	if err := f.mgr.Sync(netdpSet("netdp.o", "dp")); err != nil {
 		t.Fatal(err)

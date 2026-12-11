@@ -81,9 +81,11 @@ func ResolveFileDir(cfg Config) string {
 }
 
 // ObjectDir is where an agent keeps the dp_object files its slots run:
-// <DataDir>/dp_objects/<App>.
+// <DataDir>/dp_objects-<App>. A sibling per app, not a subdirectory of a shared
+// dp_objects: an older agent sharing DataDir collects everything in
+// <DataDir>/dp_objects, subdirectories included.
 func ObjectDir(cfg Config) string {
-	return filepath.Join(cfg.DataDir, "dp_objects", cfg.App)
+	return filepath.Join(cfg.DataDir, "dp_objects-"+cfg.App)
 }
 
 // FileReceiver is an optional Hooks capability: OnFileReceived is called after a

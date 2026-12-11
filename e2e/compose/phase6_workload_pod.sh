@@ -31,6 +31,14 @@ WL=node1.workload.dp.system.kscale.local
 cli() { $DC run --rm cli cli --addr 10.5.0.2:9443 --data /data --role admin "$@" 2>&1 | grep -vE "level=INFO|Container kscale"; }
 must() { out=$(cli "$@"); echo "$out" | grep -q '^ALLOWED' || { echo "setup op failed: $*" >&2; echo "$out" >&2; exit 1; }; }
 ex() { $DC exec -T "$1" sh -c "$2"; }
+store() { ex workloadnode "ls /data/dp_objects-workload 2>/dev/null; true"; }
+waitstore() { # $1 shell test on "$s" (the node's dp_object store listing); up to ~30s
+	i=0
+	while s=$(store); ! eval "$1"; do
+		i=$((i+1)); [ $i -gt 10 ] && return 1
+		sleep 3
+	done
+}
 waitlog() { # $1 regex in the workload node's log, $2 what (for the error)
 	i=0
 	until $DC logs workloadnode 2>&1 | grep -qE "$1"; do
@@ -68,17 +76,28 @@ must --resource interface --op apply --node $WL --interface eth0
 echo "=== datapath object from the CP: dp_object slot netdp ==="
 must --resource cplane-file --op upload --file-name netdp.o --content /objs/netdp.o
 must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp.o
-waitlog 'netdp: object loaded.*dp_objects/workload/[0-9a-f]{16}-netdp\.o.*replaced=false' "the dp_object to load"
+waitlog 'netdp: object loaded.*dp_objects-workload/[0-9a-f]{16}-netdp\.o.*replaced=false' "the dp_object to load"
 echo "ok: loaded from dp_object"
 
 echo "=== workload-netdp-object (deprecated) beside the dp_object is ignored ==="
-must --resource workload-netdp-object --op apply --node $WL --object netdp.o
+# Its file is delivered too, so without the precedence the agent would load it.
+must --resource node-file --op apply --name netdp-legacy --node $WL --cplane-file netdp.o --save-as legacy.o
+must --resource workload-netdp-object --op apply --node $WL --object legacy.o
 waitlog 'workload_netdp_object ignored: dp_object declares slot netdp' "the agent to ignore workload_netdp_object"
-must --resource workload-netdp-object --op delete --node $WL
-legacy_ok=1
-if $DC logs workloadnode 2>&1 | grep -E 'netdp: object loaded' | grep -vq 'dp_objects/workload/'; then
-	echo "FAIL: an object outside the dp_object store was loaded" >&2; legacy_ok=0
+legacy_ok=0
+i=0
+until ex workloadnode "test -f /data/dp_files/legacy.o"; do
+	i=$((i+1)); [ $i -gt 10 ] && break
+	sleep 3
+done
+if [ $i -le 10 ]; then
+	sleep 3 # the agent acts on the delivered file at once; give it a moment
+	$DC logs workloadnode 2>&1 | grep -q 'netdp: object loaded.*legacy\.o' || legacy_ok=1
+else
+	echo "FAIL: node_file never delivered legacy.o" >&2
 fi
+must --resource workload-netdp-object --op delete --node $WL
+must --resource node-file --op delete --name netdp-legacy
 
 echo "=== container apply: busybox httpd :8080, network pod ==="
 must --resource container --op apply --name web --node workload/node1 \
@@ -127,10 +146,9 @@ swap_ok=$(curl3)
 echo "after swap: $swap_ok/3"
 
 echo "=== the replaced object's file is collected; the running one is reported and kept ==="
-store=$(ex workloadnode "ls /data/dp_objects/workload")
-echo "node store: $(echo $store)"
 gc_ok=0
-echo "$store" | grep -qE -- '-netdp-v2\.o$' && ! echo "$store" | grep -qE -- '-netdp\.o$' && gc_ok=1
+waitstore 'echo "$s" | grep -qE -- "-netdp-v2\.o\$" && ! echo "$s" | grep -qE -- "-netdp\.o\$"' && gc_ok=1
+echo "node store: $(store | tr '\n' ' ')"
 stat_ok=0
 cli --resource stats --op get --common_name $WL | grep -q 'netdp/main=netdp-v2.o@sha256:' && stat_ok=1
 
@@ -138,7 +156,7 @@ echo "=== cplane-file delete: refused for the running object, allowed once unref
 out=$(cli --resource cplane-file --op delete --file-name netdp-v2.o)
 echo "$out" | tail -1
 refuse_ok=0
-echo "$out" | grep -q 'in use by netdp-wl' && cli --resource cplane-file --op list | grep -q 'netdp-v2.o' && refuse_ok=1
+echo "$out" | grep -q 'in use by dp_object netdp-wl' && cli --resource cplane-file --op list | grep -q 'netdp-v2.o' && refuse_ok=1
 out=$(cli --resource cplane-file --op delete --file-name netdp.o)
 echo "$out" | grep -q '^ALLOWED' || { echo "FAIL: deleting the unreferenced netdp.o: $out" >&2; refuse_ok=0; }
 
@@ -184,8 +202,7 @@ fence_ok=0
 if ex workloadnode "bpftool prog show" | grep -qE 'name netdp_(ingress|egress)'; then
 	echo "FAIL: the object's programs are still loaded" >&2; fence_ok=0
 fi
-store=$(ex workloadnode "ls /data/dp_objects/workload")
-[ -z "$store" ] || { echo "FAIL: files left after unload: $store" >&2; fence_ok=0; }
+waitstore '[ -z "$s" ]' || { echo "FAIL: files left after unload: $(store)" >&2; fence_ok=0; }
 must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp-v2.o
 waitlog 'netdp: object loaded.*-netdp-v2\.o.*replaced=false' "the object to load again"
 back_ok=$(curl3)

@@ -313,7 +313,10 @@ func (d *Datapath) egressProgLocked() *ebpf.Program {
 // pod veth switches to a built-in program that drops all but ARP (new pod veths
 // get it too), and the NIC's ingress program is detached, so nothing is steered
 // into the pods. The desired state is kept for the next LoadObject. If a veth
-// cannot be switched, the object keeps running and the error is returned.
+// cannot be switched, the object keeps running and the error is returned; once
+// every veth runs the fence the unload has happened, and what fails after that
+// (detaching the NIC, fencing a veth that appeared meanwhile — SetEndpoints
+// retries it) is logged, not returned.
 //
 // Detaching instead would leave the pods' egress unfiltered (the default-deny
 // lives in the egress program), so the fence stays until an object is loaded
@@ -341,18 +344,21 @@ func (d *Datapath) Unload() error {
 		}
 		moved = append(moved, l)
 	}
-	var errs []error
 	if d.nicLink != nil {
-		errs = append(errs, d.nicLink.Close())
+		if err := d.nicLink.Close(); err != nil {
+			d.logger.Warn("netdp: unload: detach ingress", "interface", d.nic, "error", err)
+		}
 		d.nicLink = nil
 	}
 	if d.coll != nil {
 		d.coll.Close()
 	}
 	d.coll, d.object, d.fence = nil, "", fence
-	errs = append(errs, d.attachVethsLocked())
+	if err := d.attachVethsLocked(); err != nil {
+		d.logger.Warn("netdp: unload: fence new veths", "error", err)
+	}
 	d.logger.Warn("netdp: object unloaded; pod egress fenced (all but ARP dropped), nothing steered")
-	return errors.Join(errs...)
+	return nil
 }
 
 // Fenced reports whether the fence (and no object) runs on the pod veths.

@@ -34,7 +34,7 @@ func TestWriteFileAtomic(t *testing.T) {
 func TestObjectDirIsPerApp(t *testing.T) {
 	a := ObjectDir(Config{DataDir: "/data", App: "workload"})
 	b := ObjectDir(Config{DataDir: "/data", App: "l4lb"})
-	if a == b || a != "/data/dp_objects/workload" {
-		t.Fatalf("ObjectDir = %q, %q; want distinct per-app directories under /data/dp_objects", a, b)
+	if a == b || a != "/data/dp_objects-workload" {
+		t.Fatalf("ObjectDir = %q, %q; want distinct per-app directories /data/dp_objects-<app>", a, b)
 	}
 }
