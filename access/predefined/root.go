@@ -22,6 +22,7 @@ func Resources() []access.ResourceTemplate {
 			ResourceCertificateActionGet,
 			ResourceCertificateActionDelete,
 			ResourceCertificateActionGarbageCollect,
+			ResourceCertificateActionCaInfo,
 		}),
 		access.NewResourceTemplate("session_management", nil, []access.Attribute{}, []access.Action{
 			ResourceSessionManagementActionListSessions,
@@ -248,6 +249,7 @@ var ResourceCertificateActionDelete = access.NewAction("delete", []string{"commo
 const ResourceCertificateActionDeleteArgCommonName = "common_name"
 
 var ResourceCertificateActionGarbageCollect = access.NewAction("garbage_collect", []string{})
+var ResourceCertificateActionCaInfo = access.NewAction("ca_info", []string{})
 
 const ResourceSessionManagement = "session_management"
 
@@ -904,6 +906,7 @@ var PolicyCertificateManager = policy.NewAndPolicy("CertificateManager",
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
 		policy.MustParsePolicy("ActionIsGarbageCollect", "$action.name == `garbage_collect`"),
+		policy.MustParsePolicy("ActionIsCaInfo", "$action.name == `ca_info`"),
 	),
 	policy.NewOrPolicy("CertificateManager",
 		policy.NewAndPolicy("CanManageCertificates",
@@ -1886,6 +1889,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"garbage_collect": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyCertificateManager,
+			},
+		},
+		"ca_info": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyCertificateManager,

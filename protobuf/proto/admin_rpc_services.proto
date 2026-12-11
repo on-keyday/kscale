@@ -24,6 +24,7 @@ service CertificateService {
     rpc Get(ksdk.access.ResourceCertificateActionGetArgsDTO) returns (ksdk.access.ResourceCertificateActionGetResponseDTO);
     rpc Delete(ksdk.access.ResourceCertificateActionDeleteArgsDTO) returns (ksdk.access.ResourceCertificateActionDeleteResponseDTO);
     rpc GarbageCollect(ksdk.access.ResourceCertificateActionGarbageCollectArgsDTO) returns (ksdk.access.ResourceCertificateActionGarbageCollectResponseDTO);
+    rpc CaInfo(ksdk.access.ResourceCertificateActionCaInfoArgsDTO) returns (ksdk.access.ResourceCertificateActionCaInfoResponseDTO);
 }
 
 service LogsService {

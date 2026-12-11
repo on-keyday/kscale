@@ -2156,6 +2156,69 @@ func (p *ResourceBootstrapTokenActionRevokeArgsDTO) Append(w []byte) ([]byte, er
 	return w, nil
 }
 
+type ResourceCertificateActionCaInfoArgsDTO struct {
+}
+
+func (p *ResourceCertificateActionCaInfoArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceCertificateActionCaInfoArgsDTO) Encode(w io.Writer) error {
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoArgsDTO) Append(w []byte) ([]byte, error) {
+	return w, nil
+}
+
 type ResourceCertificateActionDeleteArgsDTO struct {
 	CommonName string `json:"common_name,omitempty"`
 }
@@ -19985,6 +20048,450 @@ func (p *ResourceBootstrapTokenActionRevokeResponseDTO) Append(w []byte) ([]byte
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Token))})
 		field.SetValueData([]byte(p.Token))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceCertificateActionCaInfoResponseDTO struct {
+	CommonName    string    `json:"common_name,omitempty"`
+	SerialNumber  string    `json:"serial_number,omitempty"`
+	NotBefore     time.Time `json:"not_before,omitempty"`
+	NotAfter      time.Time `json:"not_after,omitempty"`
+	RemainingDays uint64    `json:"remaining_days,omitempty"`
+	Expired       bool      `json:"expired,omitempty"`
+}
+
+func (p *ResourceCertificateActionCaInfoResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CommonName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CommonName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SerialNumber unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SerialNumber = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotBefore unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.NotBefore = __m.AsTime()
+			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.NotAfter = __m.AsTime()
+			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemainingDays unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemainingDays = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Expired unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Expired = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CommonName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CommonName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SerialNumber unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SerialNumber = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotBefore unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.NotBefore = __m.AsTime()
+			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.NotAfter = __m.AsTime()
+			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemainingDays unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemainingDays = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Expired unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Expired = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CommonName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CommonName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SerialNumber unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SerialNumber = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotBefore unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.NotBefore = __m.AsTime()
+			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.NotAfter = __m.AsTime()
+			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemainingDays unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemainingDays = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Expired unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Expired = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceCertificateActionCaInfoResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.CommonName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CommonName))})
+		field.SetValueData([]byte(p.CommonName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.SerialNumber) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SerialNumber))})
+		field.SetValueData([]byte(p.SerialNumber))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.NotBefore)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.Write(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(4)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.NotAfter)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.Write(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(5)
+	if p.RemainingDays != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemainingDays)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Expired {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Expired {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.CommonName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CommonName))})
+		field.SetValueData([]byte(p.CommonName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.SerialNumber) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SerialNumber))})
+		field.SetValueData([]byte(p.SerialNumber))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.NotBefore)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.WriteBuffer(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(4)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.NotAfter)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.WriteBuffer(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(5)
+	if p.RemainingDays != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemainingDays)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Expired {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Expired {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCertificateActionCaInfoResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.CommonName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CommonName))})
+		field.SetValueData([]byte(p.CommonName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.SerialNumber) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SerialNumber))})
+		field.SetValueData([]byte(p.SerialNumber))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.NotBefore)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return w, err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if appendTmp, err := field.Append(w); err != nil {
+		return nil, err
+	} else {
+		w = appendTmp
+	}
+	field.Tag.SetNumber(4)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.NotAfter)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return w, err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if appendTmp, err := field.Append(w); err != nil {
+		return nil, err
+	} else {
+		w = appendTmp
+	}
+	field.Tag.SetNumber(5)
+	if p.RemainingDays != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemainingDays)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Expired {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Expired {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

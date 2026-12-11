@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdh"
@@ -10,8 +11,10 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/on-keyday/kscale/ca/bootwire"
 	"github.com/on-keyday/kscale/ca/storage/index"
 	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 	"github.com/on-keyday/objtrsf/objproto"
@@ -54,13 +57,67 @@ func mustEncodeProto(msg interface {
 }
 
 type BootstrapInfo struct {
-	CACert     []byte
-	PeerCert   []byte
-	SelfCert   []byte
-	PrivateKey crypto.Signer
+	// CACert is the CA certificate received at bootstrap.
+	CACert []byte
+	// ExtraCACerts are trust anchors besides CACert: during a root-CA rollover the
+	// client trusts the old and the new CA at once (docs/ca-rollover.md). Handshake
+	// and renewal verify against CACert and all of these, and renewal carries them
+	// over to the renewed BootstrapInfo.
+	ExtraCACerts [][]byte
+	PeerCert     []byte
+	SelfCert     []byte
+	PrivateKey   crypto.Signer
 }
 
+// bootInfoBundleMagic is the magic of bootwire.BootInfoBundle.
+var bootInfoBundleMagic = [4]byte{'K', 'S', 'C', 'B'}
+
+// TrustAnchors returns a pool holding CACert and every ExtraCACerts entry.
+func (info *BootstrapInfo) TrustAnchors() (*x509.CertPool, error) {
+	roots := x509.NewCertPool()
+	caCert, err := x509.ParseCertificate(info.CACert)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse CA certificate: %w", err)
+	}
+	roots.AddCert(caCert)
+	for i, der := range info.ExtraCACerts {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse extra CA certificate %d: %w", i, err)
+		}
+		roots.AddCert(c)
+	}
+	return roots, nil
+}
+
+// DumpResult encodes info for saving. With no ExtraCACerts it is the bare
+// index.BootInfo that binaries before the CA bundle wrote and can read; with some it
+// is a bootwire.BootInfoBundle wrapping that BootInfo. LoadCertInfo reads both.
 func (info *BootstrapInfo) DumpResult() ([]byte, error) {
+	boot, err := info.dumpBootInfo()
+	if err != nil {
+		return nil, err
+	}
+	if len(info.ExtraCACerts) == 0 {
+		return boot, nil
+	}
+	bundle := bootwire.BootInfoBundle{Magic: bootInfoBundleMagic}
+	if !bundle.SetBoot(boot) {
+		return nil, fmt.Errorf("boot info too large: %d bytes", len(boot))
+	}
+	extras := make([]bootwire.CACert, len(info.ExtraCACerts))
+	for i, der := range info.ExtraCACerts {
+		if !extras[i].SetDer(der) {
+			return nil, fmt.Errorf("extra CA certificate %d too large: %d bytes", i, len(der))
+		}
+	}
+	if !bundle.SetExtraCaCerts(extras) {
+		return nil, fmt.Errorf("too many extra CA certificates: %d", len(extras))
+	}
+	return bundle.Append(nil)
+}
+
+func (info *BootstrapInfo) dumpBootInfo() ([]byte, error) {
 	boot := index.BootInfo{}
 	if !boot.PeerCert.SetCertificate(info.PeerCert) {
 		return nil, fmt.Errorf("failed to set peer certificate")
@@ -91,6 +148,24 @@ func (info *BootstrapInfo) DumpResult() ([]byte, error) {
 }
 
 func LoadCertInfo(data []byte) (*BootstrapInfo, error) {
+	if len(data) >= len(bootInfoBundleMagic) && bytes.Equal(data[:len(bootInfoBundleMagic)], bootInfoBundleMagic[:]) {
+		bundle := bootwire.BootInfoBundle{}
+		if err := bundle.DecodeExact(data); err != nil {
+			return nil, fmt.Errorf("failed to decode bootstrap info bundle: %w", err)
+		}
+		result, err := loadBootInfo(bundle.Boot)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range bundle.ExtraCaCerts {
+			result.ExtraCACerts = append(result.ExtraCACerts, bytes.Clone(c.Der))
+		}
+		return result, nil
+	}
+	return loadBootInfo(data)
+}
+
+func loadBootInfo(data []byte) (*BootstrapInfo, error) {
 	boot := index.BootInfo{}
 	if err := boot.DecodeExact(data); err != nil {
 		return nil, fmt.Errorf("failed to decode bootstrap info: %w", err)
@@ -223,9 +298,9 @@ func HandshakeProtocol(ctx context.Context, sess objproto.Endpoint, cid objproto
 }
 
 func HandshakeProtocolEx(ctx context.Context, sess objproto.Connection, role string, app string, bootStrap *BootstrapInfo) error {
-	caCert, err := x509.ParseCertificate(bootStrap.CACert)
+	roots, err := bootStrap.TrustAnchors()
 	if err != nil {
-		return fmt.Errorf("failed to parse CA certificate: %w", err)
+		return err
 	}
 	transcript := sess.GetTranscript()
 	sign, err := crypto.SignMessage(bootStrap.PrivateKey, rand.Reader, append(transcript, app...), crypto.Hash(0))
@@ -256,8 +331,6 @@ func HandshakeProtocolEx(ctx context.Context, sess objproto.Connection, role str
 	if err != nil {
 		return fmt.Errorf("failed to parse peer certificate: %w", err)
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(caCert)
 	if _, err := peerCert.Verify(x509.VerifyOptions{Roots: roots}); err != nil {
 		return fmt.Errorf("failed to verify peer certificate: %w", err)
 	}
@@ -330,12 +403,10 @@ func UpdateCertProtocolEx(ctx context.Context, conn objproto.Connection, commonN
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse new certificate: %w", err)
 	}
-	caCert, err := x509.ParseCertificate(bootStrap.CACert)
+	roots, err := bootStrap.TrustAnchors()
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse CA certificate: %w", err)
+		return nil, err
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(caCert)
 	if _, err := newSelfCert.Verify(x509.VerifyOptions{
 		Roots: roots,
 		KeyUsages: []x509.ExtKeyUsage{
@@ -344,10 +415,11 @@ func UpdateCertProtocolEx(ctx context.Context, conn objproto.Connection, commonN
 		return nil, fmt.Errorf("failed to verify new certificate: %w", err)
 	}
 	result := &BootstrapInfo{
-		CACert:     bootStrap.CACert,
-		PeerCert:   bootStrap.PeerCert,
-		SelfCert:   newSelfCertRaw,
-		PrivateKey: newPriv,
+		CACert:       bootStrap.CACert,
+		ExtraCACerts: slices.Clone(bootStrap.ExtraCACerts),
+		PeerCert:     bootStrap.PeerCert,
+		SelfCert:     newSelfCertRaw,
+		PrivateKey:   newPriv,
 	}
 	return result, nil
 }

@@ -295,6 +295,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	if err != nil {
 		return fmt.Errorf("setup CA: %w", err)
 	}
+	logCAExpiry(logger, caObj.CAInfo(), time.Now())
 	// Let a renewing machine (dataplane) cert pick up the currently configured lifetime.
 	// Without this the period is frozen at enrollment: on 2026-09-13 the fleet's 24h certs
 	// had lapsed during a multi-week CP outage, and raising the lifetime would have meant
@@ -481,6 +482,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}, []string{"resource", "node"})
 	cpMetrics := prometheus.NewRegistry()
 	cpMetrics.MustRegister(driftGauge)
+	cpMetrics.MustRegister(newCAExpiryGauge(caObj))
 
 	service.RegisterUserHierarchyAuthority(mgr, gd, &userhierarchyauthority.Handlers{Authorities: caObj.ListCommonNames, Root: root, Domain: demo.Domain})
 	service.RegisterCertificate(mgr, gd, &certificate.Handlers{
@@ -490,7 +492,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			caObj.DeleteExpiredBootstrapTokens(logger)
 			return caObj.DeleteExpiredCertificates(logger)
 		},
-		Count: caObj.GetCertificateCount,
+		Count:  caObj.GetCertificateCount,
+		CAInfo: caObj.CAInfo,
 	})
 	wasmStore := wasmmodule.New()
 	// Register the Service wrapper (generated store + hand-written Diff action, which

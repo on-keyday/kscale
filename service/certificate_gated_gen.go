@@ -77,3 +77,10 @@ func (s *CertificateGated) GarbageCollect(ctx context.Context, req *pbaccess.Res
 	}
 	return s.Inner.GarbageCollect(ctx, req)
 }
+
+func (s *CertificateGated) CaInfo(ctx context.Context, req *pbaccess.ResourceCertificateActionCaInfoArgsDTO) (*pbaccess.ResourceCertificateActionCaInfoResponseDTO, error) {
+	if err := s.authorize(ctx, "ca_info", nil); err != nil {
+		return nil, err
+	}
+	return s.Inner.CaInfo(ctx, req)
+}

@@ -55,6 +55,27 @@ resources:
                       type: string
                     - name: certificate_count
                       type: uint64
+          # ca_info: the root CA's own certificate (it is a key pair, not an issued
+          # certificate, so list/get do not show it). Read this to see when the CA
+          # expires; the CP also exports not_after as kscale_ca_not_after_seconds.
+          - name: ca_info
+            command_name: ca
+            args: []
+            response:
+                fields:
+                    - name: common_name
+                      type: string
+                    - name: serial_number
+                      type: string
+                    - name: not_before
+                      type: time.Time
+                    - name: not_after
+                      type: time.Time
+                    # whole days until not_after; 0 once expired (see expired)
+                    - name: remaining_days
+                      type: uint64
+                    - name: expired
+                      type: bool
     - name: session_management
       command_name: session
       description: Session Management

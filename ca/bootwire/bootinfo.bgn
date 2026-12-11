@@ -1,0 +1,20 @@
+config.go.package = "bootwire"
+
+# Saved form of a client's enrollment (ca.BootstrapInfo) when it trusts more than
+# one CA (a root-CA rollover in progress, docs/ca-rollover.md).
+#
+# An enrollment that trusts a single CA is still saved as a bare index.BootInfo
+# (ca/storage/index/ca_index.bgn), so a binary that predates this format can still
+# read it. A saved file is this envelope iff it starts with the magic below. A bare
+# BootInfo starts with the u16 length of its PKCS#8 private key, and no key the CA
+# issues for is 0x4b53 bytes long, so the two forms do not collide.
+format BootInfoBundle:
+    magic :"KSCB"
+    boot_len :u32
+    boot :[boot_len]u8 # an encoded index.BootInfo, unchanged
+    extra_ca_count :u8
+    extra_ca_certs :[extra_ca_count]CACert # trust anchors in addition to BootInfo's CA
+
+format CACert:
+    len :u16
+    der :[len]u8 # DER of a self-signed CA certificate

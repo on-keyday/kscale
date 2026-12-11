@@ -6,7 +6,8 @@
         "list",
         "get",
         "delete",
-        "garbage_collect"
+        "garbage_collect",
+        "ca_info"
     ],
     "or": [
         {

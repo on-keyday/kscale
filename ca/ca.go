@@ -183,6 +183,10 @@ func (ca *CA) saveCAState() error {
 }
 
 func NewFromCAState(data []byte, c storage.CertificateStorage, caStatePath string, caStateSecret []byte) (*CA, error) {
+	return newFromCAStateAt(data, c, caStatePath, caStateSecret, time.Now())
+}
+
+func newFromCAStateAt(data []byte, c storage.CertificateStorage, caStatePath string, caStateSecret []byte, now time.Time) (*CA, error) {
 	ca := &CA{
 		bootstrapInfo: make(map[string]bootstrapInfo),
 		storage:       c,
@@ -193,6 +197,13 @@ func NewFromCAState(data []byte, c storage.CertificateStorage, caStatePath strin
 	err := s.DecodeExact(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode CA state: %w", err)
+	}
+	// The storage loader hides records whose validity has passed, the CA key pair
+	// included, so an expired CA would only show up below as a missing key pair.
+	// Say what actually happened. The key pair's bytes stay on disk (only a GC run
+	// would delete them, and deleteExpiredCertificatesAt refuses that).
+	if caNotAfter := time.Unix(int64(s.Ca.Cert.Common.NotAfter.Seconds), 0); !now.Before(caNotAfter) {
+		return nil, fmt.Errorf("%w (not after %s): the storage no longer loads its key pair; every node must re-enroll, or the CA must be rolled over before it expires (docs/ca-rollover.md)", ErrCAExpired, caNotAfter.UTC().Format(time.RFC3339))
 	}
 	serial := new(big.Int).SetBytes(s.CurrentSerial[:])
 	if ca.storage.GetRecordCounter() != s.RecordCounter {
@@ -231,7 +242,26 @@ func NewFromCAState(data []byte, c storage.CertificateStorage, caStatePath strin
 	return ca, nil
 }
 
+// DefaultCAValidity is how long a newly created root CA is valid. It was 365 days,
+// which with no way to replace the CA meant the whole fleet stopped a year after the
+// control plane first started. A CA created before this change keeps its own
+// NotAfter; replacing it is the rollover in docs/ca-rollover.md.
+const DefaultCAValidity = 10 * 365 * 24 * time.Hour
+
+// ErrCAExpired is returned when the CA would have to sign or prune past its own
+// NotAfter.
+var ErrCAExpired = errors.New("root CA certificate has expired")
+
 func NewSelfSignedCA(privateKey crypto.Signer, commonName string, certStorage storage.CertificateStorage, caStatePath string, caStateSecret []byte) (*CA, error) {
+	return NewSelfSignedCAWithValidity(privateKey, commonName, certStorage, caStatePath, caStateSecret, DefaultCAValidity)
+}
+
+// NewSelfSignedCAWithValidity is NewSelfSignedCA with the CA certificate valid for
+// validity from now.
+func NewSelfSignedCAWithValidity(privateKey crypto.Signer, commonName string, certStorage storage.CertificateStorage, caStatePath string, caStateSecret []byte, validity time.Duration) (*CA, error) {
+	if validity <= 0 {
+		return nil, fmt.Errorf("CA validity must be positive")
+	}
 	if privateKey == nil {
 		return nil, fmt.Errorf("private key must not be nil")
 	}
@@ -252,7 +282,7 @@ func NewSelfSignedCA(privateKey crypto.Signer, commonName string, certStorage st
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: commonName},
 		NotBefore:             now.Add(-certBackdate),
-		NotAfter:              now.Add(365 * 24 * time.Hour),
+		NotAfter:              now.Add(validity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		IsCA:                  true,
 		MaxPathLenZero:        true,
@@ -305,6 +335,31 @@ func (ca *CA) CommonName() string {
 
 func (ca *CA) CACertificate() []byte {
 	return ca.caCert.Raw
+}
+
+// CAInfo describes the root CA's own certificate.
+type CAInfo struct {
+	CommonName   string
+	SerialNumber string
+	NotBefore    time.Time
+	NotAfter     time.Time
+}
+
+// Remaining is how long the CA certificate stays valid after now (negative once it
+// has expired).
+func (i CAInfo) Remaining(now time.Time) time.Duration {
+	return i.NotAfter.Sub(now)
+}
+
+// CAInfo returns the validity of the root CA certificate, as parsed from the
+// certificate itself.
+func (ca *CA) CAInfo() CAInfo {
+	return CAInfo{
+		CommonName:   ca.caCert.Subject.CommonName,
+		SerialNumber: ca.caCert.SerialNumber.String(),
+		NotBefore:    ca.caCert.NotBefore,
+		NotAfter:     ca.caCert.NotAfter,
+	}
 }
 
 var ErrOnMigration = fmt.Errorf("certificate storage is on migration")
@@ -530,6 +585,10 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 		return nil, fmt.Errorf("certificate validity period must be positive, got %v", expires)
 	}
 	now := ca.clock()
+	notAfter, err := ca.clampNotAfter(now, now.Add(expires))
+	if err != nil {
+		return nil, err
+	}
 	return &x509.Certificate{
 		SerialNumber: ca.serialNum,
 		Subject: pkix.Name{
@@ -537,10 +596,25 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 			OrganizationalUnit: []string{appName},
 		},
 		NotBefore:   now.Add(-certBackdate),
-		NotAfter:    now.Add(expires),
+		NotAfter:    notAfter,
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}, nil
+}
+
+// clampNotAfter keeps a certificate the CA issues at now from outliving the CA
+// certificate. x509.Verify checks the validity of every certificate in the chain, so
+// a leaf is unusable past the CA's NotAfter whatever its own NotAfter says; issuing
+// it longer only hides the real expiry. Fails once the CA itself has expired.
+func (ca *CA) clampNotAfter(now, notAfter time.Time) (time.Time, error) {
+	caNotAfter := ca.caCert.NotAfter
+	if !now.Before(caNotAfter) {
+		return time.Time{}, fmt.Errorf("%w (not after %s)", ErrCAExpired, caNotAfter.UTC().Format(time.RFC3339))
+	}
+	if notAfter.After(caNotAfter) {
+		return caNotAfter, nil
+	}
+	return notAfter, nil
 }
 
 // UpdateCertificate replaces commonName's certificate with a new one for pubKey. The
@@ -699,9 +773,26 @@ func (ca *CA) DeleteExpiredBootstrapTokens(logger *slog.Logger) {
 }
 
 func (ca *CA) DeleteExpiredCertificates(logger *slog.Logger) error {
+	return ca.deleteExpiredCertificatesAt(logger, time.Now())
+}
+
+func (ca *CA) deleteExpiredCertificatesAt(logger *slog.Logger, now time.Time) error {
+	// The CA's own key pair is in the same storage, with the CA certificate's
+	// validity. Pruning past that NotAfter would revoke the key pair's record and
+	// remove its file, losing the CA key for good. Refuse instead. (After a restart
+	// the storage loader hides the expired record and the CP does not start, see
+	// newFromCAStateAt, but the key's bytes are still on disk.)
+	if !now.Before(ca.caCert.NotAfter) {
+		err := fmt.Errorf("%w: not pruning, the CA key pair is stored with the same validity", ErrCAExpired)
+		logger.Error("refusing to prune expired certificates", "error", err, "ca_not_after", ca.caCert.NotAfter)
+		return err
+	}
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
-	err := ca.storage.DeleteExpired(time.Now())
+	if ca.storage == nil { // on migration, storage can be nil
+		return ErrOnMigration
+	}
+	err := ca.storage.DeleteExpired(now)
 	if err != nil {
 		logger.Error("failed to delete expired certificates", "error", err)
 		return err

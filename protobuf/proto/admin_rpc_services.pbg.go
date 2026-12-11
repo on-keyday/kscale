@@ -166,6 +166,7 @@ type CertificateServiceServer interface {
 	Get(context.Context, *access.ResourceCertificateActionGetArgsDTO) (*access.ResourceCertificateActionGetResponseDTO, error)
 	Delete(context.Context, *access.ResourceCertificateActionDeleteArgsDTO) (*access.ResourceCertificateActionDeleteResponseDTO, error)
 	GarbageCollect(context.Context, *access.ResourceCertificateActionGarbageCollectArgsDTO) (*access.ResourceCertificateActionGarbageCollectResponseDTO, error)
+	CaInfo(context.Context, *access.ResourceCertificateActionCaInfoArgsDTO) (*access.ResourceCertificateActionCaInfoResponseDTO, error)
 }
 
 type UnimplementedCertificateServiceServer struct {
@@ -187,11 +188,16 @@ func (s *UnimplementedCertificateServiceServer) GarbageCollect(context.Context, 
 	return nil, errors.New("method ksdk.rpc.CertificateService.GarbageCollect not implemented")
 }
 
+func (s *UnimplementedCertificateServiceServer) CaInfo(context.Context, *access.ResourceCertificateActionCaInfoArgsDTO) (*access.ResourceCertificateActionCaInfoResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.CertificateService.CaInfo not implemented")
+}
+
 type CertificateServiceClient interface {
 	List(context.Context, *access.ResourceCertificateActionListArgsDTO) (*access.ResourceCertificateActionListResponseDTO, error)
 	Get(context.Context, *access.ResourceCertificateActionGetArgsDTO) (*access.ResourceCertificateActionGetResponseDTO, error)
 	Delete(context.Context, *access.ResourceCertificateActionDeleteArgsDTO) (*access.ResourceCertificateActionDeleteResponseDTO, error)
 	GarbageCollect(context.Context, *access.ResourceCertificateActionGarbageCollectArgsDTO) (*access.ResourceCertificateActionGarbageCollectResponseDTO, error)
+	CaInfo(context.Context, *access.ResourceCertificateActionCaInfoArgsDTO) (*access.ResourceCertificateActionCaInfoResponseDTO, error)
 }
 
 type DefaultCertificateServiceClient struct {
@@ -212,6 +218,10 @@ func (c *DefaultCertificateServiceClient) Delete(arg0 context.Context, arg1 *acc
 
 func (c *DefaultCertificateServiceClient) GarbageCollect(arg0 context.Context, arg1 *access.ResourceCertificateActionGarbageCollectArgsDTO) (*access.ResourceCertificateActionGarbageCollectResponseDTO, error) {
 	return wire.NewCall[access.ResourceCertificateActionGarbageCollectArgsDTO, access.ResourceCertificateActionGarbageCollectResponseDTO](arg0, "ksdk.rpc.CertificateService", "GarbageCollect", c.stream, arg1)
+}
+
+func (c *DefaultCertificateServiceClient) CaInfo(arg0 context.Context, arg1 *access.ResourceCertificateActionCaInfoArgsDTO) (*access.ResourceCertificateActionCaInfoResponseDTO, error) {
+	return wire.NewCall[access.ResourceCertificateActionCaInfoArgsDTO, access.ResourceCertificateActionCaInfoResponseDTO](arg0, "ksdk.rpc.CertificateService", "CaInfo", c.stream, arg1)
 }
 
 func NewCertificateServiceClient(stream *wire.StreamSource) CertificateServiceClient {
@@ -262,6 +272,18 @@ func RegisterCertificateServiceServer(reg rpc.Registry, impl CertificateServiceS
 				return nil, err
 			}
 			resp, err := impl.GarbageCollect(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.CertificateService", "CaInfo",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceCertificateActionCaInfoArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.CaInfo(ctx, req)
 			if err != nil {
 				return nil, err
 			}

@@ -8,6 +8,7 @@ package certificate
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/on-keyday/kscale/ca"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -23,6 +24,10 @@ type Handlers struct {
 	Revoke func(commonName string) error // delete backing (ca.RevokeCertificate)
 	Prune  func() error                  // garbage_collect: delete expired certs/tokens
 	Count  func() int                    // certificate count after GC
+	CAInfo func() ca.CAInfo              // ca_info: the root CA certificate (ca.CAInfo)
+
+	// Now is the clock remaining_days is counted from; nil means time.Now.
+	Now func() time.Time
 }
 
 var _ pb.CertificateServiceServer = (*Handlers)(nil)
@@ -69,4 +74,29 @@ func (h *Handlers) GarbageCollect(ctx context.Context, _ *pbaccess.ResourceCerti
 		return nil, err
 	}
 	return &pbaccess.ResourceCertificateActionGarbageCollectResponseDTO{Status: "ok", CertificateCount: uint64(h.Count())}, nil
+}
+
+// CaInfo reports the root CA certificate's validity, so an operator can see when the
+// CA (and with it every certificate it issued) expires.
+func (h *Handlers) CaInfo(ctx context.Context, _ *pbaccess.ResourceCertificateActionCaInfoArgsDTO) (*pbaccess.ResourceCertificateActionCaInfoResponseDTO, error) {
+	if h.CAInfo == nil {
+		return nil, fmt.Errorf("CA info is not available")
+	}
+	now := time.Now()
+	if h.Now != nil {
+		now = h.Now()
+	}
+	info := h.CAInfo()
+	resp := &pbaccess.ResourceCertificateActionCaInfoResponseDTO{
+		CommonName:   info.CommonName,
+		SerialNumber: info.SerialNumber,
+		NotBefore:    info.NotBefore,
+		NotAfter:     info.NotAfter,
+	}
+	if remaining := info.Remaining(now); remaining > 0 {
+		resp.RemainingDays = uint64(remaining / (24 * time.Hour))
+	} else {
+		resp.Expired = true
+	}
+	return resp, nil
 }

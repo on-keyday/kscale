@@ -62,6 +62,17 @@ func DispatchCertificate(ctx context.Context, c pb.CertificateServiceClient, act
 			return "", err
 		}
 		return string(b), nil
+	case "ca":
+		dto := &pbaccess.ResourceCertificateActionCaInfoArgsDTO{}
+		resp, err := c.CaInfo(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

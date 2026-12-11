@@ -42,6 +42,8 @@ var dtoFactories = map[string]func() DTO{
 	"ResourceBootstrapTokenActionIssueResponseDTO":           func() DTO { return &ResourceBootstrapTokenActionIssueResponseDTO{} },
 	"ResourceBootstrapTokenActionRevokeArgsDTO":              func() DTO { return &ResourceBootstrapTokenActionRevokeArgsDTO{} },
 	"ResourceBootstrapTokenActionRevokeResponseDTO":          func() DTO { return &ResourceBootstrapTokenActionRevokeResponseDTO{} },
+	"ResourceCertificateActionCaInfoArgsDTO":                 func() DTO { return &ResourceCertificateActionCaInfoArgsDTO{} },
+	"ResourceCertificateActionCaInfoResponseDTO":             func() DTO { return &ResourceCertificateActionCaInfoResponseDTO{} },
 	"ResourceCertificateActionDeleteArgsDTO":                 func() DTO { return &ResourceCertificateActionDeleteArgsDTO{} },
 	"ResourceCertificateActionDeleteResponseDTO":             func() DTO { return &ResourceCertificateActionDeleteResponseDTO{} },
 	"ResourceCertificateActionGarbageCollectArgsDTO":         func() DTO { return &ResourceCertificateActionGarbageCollectArgsDTO{} },

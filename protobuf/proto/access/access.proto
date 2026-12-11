@@ -80,6 +80,9 @@ message ResourceBootstrapTokenActionRevokeArgsDTO {
     string token = 1;
 }
 
+message ResourceCertificateActionCaInfoArgsDTO {
+}
+
 message ResourceCertificateActionDeleteArgsDTO {
     string common_name = 1;
 }
@@ -643,6 +646,15 @@ message ResourceBootstrapTokenActionIssueResponseDTO {
 
 message ResourceBootstrapTokenActionRevokeResponseDTO {
     string token = 1;
+}
+
+message ResourceCertificateActionCaInfoResponseDTO {
+    string common_name = 1;
+    string serial_number = 2;
+    google.protobuf.Timestamp not_before = 3 [(ksdk.hold) = "time.Time"];
+    google.protobuf.Timestamp not_after = 4 [(ksdk.hold) = "time.Time"];
+    uint64 remaining_days = 5;
+    bool expired = 6;
 }
 
 message ResourceCertificateActionDeleteResponseDTO {
