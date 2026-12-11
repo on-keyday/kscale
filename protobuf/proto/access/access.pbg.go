@@ -2688,22 +2688,24 @@ func (p *ResourceConnectionActionListArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceContainerActionApplyArgsDTO struct {
-	Name         string   `json:"name,omitempty"`
-	Node         string   `json:"node,omitempty"`
-	Image        string   `json:"image,omitempty"`
-	Command      []string `json:"command,omitempty"`
-	Args         []string `json:"args,omitempty"`
-	Env          []string `json:"env,omitempty"`
-	Mounts       []string `json:"mounts,omitempty"`
-	Restart      string   `json:"restart,omitempty"`
-	Network      string   `json:"network,omitempty"`
-	Ports        []string `json:"ports,omitempty"`
-	Volumes      []string `json:"volumes,omitempty"`
-	Devices      []string `json:"devices,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	EnvFiles     []string `json:"env_files,omitempty"`
-	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
-	LocalPorts   []string `json:"local_ports,omitempty"`
+	Name               string   `json:"name,omitempty"`
+	Node               string   `json:"node,omitempty"`
+	Image              string   `json:"image,omitempty"`
+	Command            []string `json:"command,omitempty"`
+	Args               []string `json:"args,omitempty"`
+	Env                []string `json:"env,omitempty"`
+	Mounts             []string `json:"mounts,omitempty"`
+	Restart            string   `json:"restart,omitempty"`
+	Network            string   `json:"network,omitempty"`
+	Ports              []string `json:"ports,omitempty"`
+	Volumes            []string `json:"volumes,omitempty"`
+	Devices            []string `json:"devices,omitempty"`
+	Capabilities       []string `json:"capabilities,omitempty"`
+	EnvFiles           []string `json:"env_files,omitempty"`
+	StopTimeout        uint32   `json:"stop_timeout,omitempty"`
+	LocalPorts         []string `json:"local_ports,omitempty"`
+	CpuLimitMillicores uint32   `json:"cpu_limit_millicores,omitempty"`
+	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
@@ -2853,6 +2855,18 @@ func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3006,6 +3020,18 @@ func (p *ResourceContainerActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) err
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3156,6 +3182,18 @@ func (p *ResourceContainerActionApplyArgsDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3309,6 +3347,22 @@ func (p *ResourceContainerActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -3452,6 +3506,22 @@ func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -3629,6 +3699,26 @@ func (p *ResourceContainerActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -21153,22 +21243,24 @@ func (p *ResourceConnectionActionListResponseDTO) Append(w []byte) ([]byte, erro
 }
 
 type ResourceContainerActionApplyResponseDTO struct {
-	Name         string   `json:"name,omitempty"`
-	Node         string   `json:"node,omitempty"`
-	Image        string   `json:"image,omitempty"`
-	Command      []string `json:"command,omitempty"`
-	Args         []string `json:"args,omitempty"`
-	Env          []string `json:"env,omitempty"`
-	Mounts       []string `json:"mounts,omitempty"`
-	Restart      string   `json:"restart,omitempty"`
-	Network      string   `json:"network,omitempty"`
-	Ports        []string `json:"ports,omitempty"`
-	Volumes      []string `json:"volumes,omitempty"`
-	Devices      []string `json:"devices,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	EnvFiles     []string `json:"env_files,omitempty"`
-	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
-	LocalPorts   []string `json:"local_ports,omitempty"`
+	Name               string   `json:"name,omitempty"`
+	Node               string   `json:"node,omitempty"`
+	Image              string   `json:"image,omitempty"`
+	Command            []string `json:"command,omitempty"`
+	Args               []string `json:"args,omitempty"`
+	Env                []string `json:"env,omitempty"`
+	Mounts             []string `json:"mounts,omitempty"`
+	Restart            string   `json:"restart,omitempty"`
+	Network            string   `json:"network,omitempty"`
+	Ports              []string `json:"ports,omitempty"`
+	Volumes            []string `json:"volumes,omitempty"`
+	Devices            []string `json:"devices,omitempty"`
+	Capabilities       []string `json:"capabilities,omitempty"`
+	EnvFiles           []string `json:"env_files,omitempty"`
+	StopTimeout        uint32   `json:"stop_timeout,omitempty"`
+	LocalPorts         []string `json:"local_ports,omitempty"`
+	CpuLimitMillicores uint32   `json:"cpu_limit_millicores,omitempty"`
+	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -21318,6 +21410,18 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -21471,6 +21575,18 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -21621,6 +21737,18 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -21774,6 +21902,22 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -21917,6 +22061,22 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -22094,6 +22254,26 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -22344,22 +22524,24 @@ func (p *ResourceContainerActionDiffResponseDTO) Append(w []byte) ([]byte, error
 }
 
 type ResourceContainerActionGetResponseDTO struct {
-	Name         string   `json:"name,omitempty"`
-	Node         string   `json:"node,omitempty"`
-	Image        string   `json:"image,omitempty"`
-	Command      []string `json:"command,omitempty"`
-	Args         []string `json:"args,omitempty"`
-	Env          []string `json:"env,omitempty"`
-	Mounts       []string `json:"mounts,omitempty"`
-	Restart      string   `json:"restart,omitempty"`
-	Network      string   `json:"network,omitempty"`
-	Ports        []string `json:"ports,omitempty"`
-	Volumes      []string `json:"volumes,omitempty"`
-	Devices      []string `json:"devices,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	EnvFiles     []string `json:"env_files,omitempty"`
-	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
-	LocalPorts   []string `json:"local_ports,omitempty"`
+	Name               string   `json:"name,omitempty"`
+	Node               string   `json:"node,omitempty"`
+	Image              string   `json:"image,omitempty"`
+	Command            []string `json:"command,omitempty"`
+	Args               []string `json:"args,omitempty"`
+	Env                []string `json:"env,omitempty"`
+	Mounts             []string `json:"mounts,omitempty"`
+	Restart            string   `json:"restart,omitempty"`
+	Network            string   `json:"network,omitempty"`
+	Ports              []string `json:"ports,omitempty"`
+	Volumes            []string `json:"volumes,omitempty"`
+	Devices            []string `json:"devices,omitempty"`
+	Capabilities       []string `json:"capabilities,omitempty"`
+	EnvFiles           []string `json:"env_files,omitempty"`
+	StopTimeout        uint32   `json:"stop_timeout,omitempty"`
+	LocalPorts         []string `json:"local_ports,omitempty"`
+	CpuLimitMillicores uint32   `json:"cpu_limit_millicores,omitempty"`
+	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 }
 
 func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
@@ -22509,6 +22691,18 @@ func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -22662,6 +22856,18 @@ func (p *ResourceContainerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -22812,6 +23018,18 @@ func (p *ResourceContainerActionGetResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -22965,6 +23183,22 @@ func (p *ResourceContainerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -23108,6 +23342,22 @@ func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -23285,6 +23535,26 @@ func (p *ResourceContainerActionGetResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

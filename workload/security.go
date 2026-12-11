@@ -34,13 +34,19 @@ func ValidateCapabilities(caps []string) error {
 	return nil
 }
 
-func linuxConfig(caps []string) *criapi.LinuxContainerConfig {
-	if len(caps) == 0 {
+// linuxConfig is the container's CRI Linux section: added capabilities and
+// resource limits. nil when there is neither, as before either existed.
+func linuxConfig(caps []string, res *criapi.LinuxContainerResources) *criapi.LinuxContainerConfig {
+	if len(caps) == 0 && res == nil {
 		return nil
 	}
-	return &criapi.LinuxContainerConfig{SecurityContext: &criapi.LinuxContainerSecurityContext{
-		Capabilities: &criapi.Capability{AddCapabilities: append([]string(nil), caps...)},
-	}}
+	lc := &criapi.LinuxContainerConfig{Resources: res}
+	if len(caps) > 0 {
+		lc.SecurityContext = &criapi.LinuxContainerSecurityContext{
+			Capabilities: &criapi.Capability{AddCapabilities: append([]string(nil), caps...)},
+		}
+	}
+	return lc
 }
 
 // maxEnvFileBytes caps one env file: these hold a key or a token, not data.

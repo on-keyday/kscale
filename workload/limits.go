@@ -1,0 +1,178 @@
+package workload
+
+import (
+	"context"
+	"fmt"
+	"math"
+
+	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
+)
+
+// CPU and memory limits. They are not part of the spec hash: a changed limit is
+// written to the running container with CRI UpdateContainerResources, so a
+// long-running process (a CI runner, an inference server) survives a resize.
+
+const (
+	// cpuPeriodUS is the CFS period every CPU limit is expressed over (the
+	// kernel's default, and Kubernetes').
+	cpuPeriodUS = 100_000
+	// MinCPULimitMillicores is the smallest CPU limit: 10 millicores is a 1ms
+	// quota per 100ms period, the kernel's floor for cpu.max.
+	MinCPULimitMillicores = 10
+	// MinMemoryLimitBytes is the smallest memory limit. Below a few MiB the
+	// container's first process is OOM-killed before it does anything; a limit
+	// that small is a typo for a larger unit.
+	MinMemoryLimitBytes = 16 << 20
+)
+
+// ValidateLimits checks a spec's CPU and memory limits; zero means no limit.
+func ValidateLimits(cpuMillicores uint32, memoryBytes uint64) error {
+	if cpuMillicores != 0 && cpuMillicores < MinCPULimitMillicores {
+		return fmt.Errorf("cpu_limit_millicores %d: below the %d millicore floor (a 1ms quota per 100ms)", cpuMillicores, MinCPULimitMillicores)
+	}
+	if memoryBytes != 0 && memoryBytes < MinMemoryLimitBytes {
+		return fmt.Errorf("memory_limit_bytes %d: below the %d byte (16 MiB) floor", memoryBytes, MinMemoryLimitBytes)
+	}
+	if memoryBytes > math.MaxInt64 {
+		return fmt.Errorf("memory_limit_bytes %d: larger than CRI can carry", memoryBytes)
+	}
+	return nil
+}
+
+// Limits is a CPU and memory ceiling in CRI's terms. A zero field is no limit.
+type Limits struct {
+	CPUQuota  int64 // µs per CPUPeriod
+	CPUPeriod int64 // µs
+	Memory    int64 // bytes
+}
+
+// LimitsOf converts a declaration (validated) into CRI's terms.
+func LimitsOf(cpuMillicores uint32, memoryBytes uint64) Limits {
+	var l Limits
+	if cpuMillicores > 0 {
+		l.CPUPeriod = cpuPeriodUS
+		l.CPUQuota = int64(cpuMillicores) * cpuPeriodUS / 1000
+	}
+	l.Memory = int64(memoryBytes)
+	return l
+}
+
+// Limits is the spec's ceiling in CRI's terms.
+func (s Spec) Limits() Limits { return LimitsOf(s.CPULimitMillicores, s.MemoryLimitBytes) }
+
+// limitsFromCRI reads the limits a runtime reports. CRI's 0 means "not set" and
+// -1 is how this package lifts a limit, so anything not positive is no limit.
+func limitsFromCRI(r *criapi.LinuxContainerResources) Limits {
+	if r == nil {
+		return Limits{}
+	}
+	var l Limits
+	if r.CpuQuota > 0 {
+		l.CPUQuota, l.CPUPeriod = r.CpuQuota, r.CpuPeriod
+	}
+	if r.MemoryLimitInBytes > 0 {
+		l.Memory = r.MemoryLimitInBytes
+	}
+	return l
+}
+
+// IsZero reports whether no limit is set.
+func (l Limits) IsZero() bool { return l == Limits{} }
+
+// String renders the limits for diff: "cpu=500m memory=67108864", "none" when
+// unlimited.
+func (l Limits) String() string {
+	if l.IsZero() {
+		return "none"
+	}
+	cpu, mem := "none", "none"
+	if l.CPUQuota > 0 && l.CPUPeriod > 0 {
+		cpu = fmt.Sprintf("%dm", l.CPUQuota*1000/l.CPUPeriod)
+	}
+	if l.Memory > 0 {
+		mem = fmt.Sprint(l.Memory)
+	}
+	return "cpu=" + cpu + " memory=" + mem
+}
+
+// createResources is what CreateContainer carries: nil for a spec without
+// limits, so such a container is created exactly as before limits existed. Swap
+// is pinned to the memory limit: CRI's swap value is memory+swap, so equal means
+// no swap on top, whether or not the node has swap.
+//
+// containerd also takes oom_score_adj from this struct when it is present (0
+// here), while a container created without it inherits the runtime shim's
+// score; UpdateContainerResources does not change the score. So a container
+// that gains limits in place keeps the inherited score, one created with them
+// gets 0.
+func createResources(l Limits) *criapi.LinuxContainerResources {
+	if l.IsZero() {
+		return nil
+	}
+	return &criapi.LinuxContainerResources{
+		CpuPeriod: l.CPUPeriod, CpuQuota: l.CPUQuota,
+		MemoryLimitInBytes: l.Memory, MemorySwapLimitInBytes: l.Memory,
+	}
+}
+
+// updateResources is what UpdateContainerResources carries. The runtime starts
+// from the container's current values and ignores CRI's zeros, so an absent
+// limit is sent as -1 (unlimited), or a lifted limit would stay in force.
+func updateResources(l Limits) *criapi.LinuxContainerResources {
+	r := &criapi.LinuxContainerResources{CpuQuota: -1, MemoryLimitInBytes: -1, MemorySwapLimitInBytes: -1}
+	if l.CPUQuota > 0 {
+		r.CpuPeriod, r.CpuQuota = l.CPUPeriod, l.CPUQuota
+	}
+	if l.Memory > 0 {
+		r.MemoryLimitInBytes, r.MemorySwapLimitInBytes = l.Memory, l.Memory
+	}
+	return r
+}
+
+// syncLimits brings a running container's limits to its spec's, in place. The
+// runtime's own record (ContainerStatus.resources) is the observed side, so a
+// container created before limits existed, or by an agent that ignored them,
+// is corrected too. A refused update leaves the container running with its old
+// limits and returns the error (converge retries; List reports it): recreating
+// it instead would kill what the in-place path exists to keep alive.
+//
+// Lowering memory below what the container uses is not guarded: the kernel
+// reclaims, then OOM-kills inside the container if it cannot. The declaration
+// is the ceiling the node is protected by, so it is applied as written.
+func (e *Engine) syncLimits(ctx context.Context, spec Spec, ctrID string) error {
+	want := spec.Limits()
+	have, err := e.observedLimits(ctx, ctrID)
+	if err != nil {
+		e.limitErrs[spec.Name] = err.Error()
+		return err
+	}
+	if have == want {
+		delete(e.limitErrs, spec.Name)
+		return nil
+	}
+	if _, uerr := e.rt.UpdateContainerResources(ctx, &criapi.UpdateContainerResourcesRequest{
+		ContainerId: ctrID, Linux: updateResources(want),
+	}); uerr != nil {
+		uerr = fmt.Errorf("update limits to %s: %w", want, uerr)
+		e.limitErrs[spec.Name] = uerr.Error()
+		return uerr
+	}
+	delete(e.limitErrs, spec.Name)
+	e.logger.Info("workload: limits updated in place", "name", spec.Name, "container_id", ctrID, "from", have, "to", want)
+	return nil
+}
+
+// observedLimits reads the limits the runtime records for a container. A
+// runtime that reports no resources reads as unlimited, which makes syncLimits
+// re-send a declared limit on every converge — harmless (the write is
+// idempotent) and the diff still shows the limit as unconfirmed.
+func (e *Engine) observedLimits(ctx context.Context, ctrID string) (Limits, error) {
+	st, err := e.rt.ContainerStatus(ctx, &criapi.ContainerStatusRequest{ContainerId: ctrID})
+	if err != nil {
+		return Limits{}, fmt.Errorf("container status: %w", err)
+	}
+	if st.Status == nil || st.Status.Resources == nil {
+		return Limits{}, nil
+	}
+	return limitsFromCRI(st.Status.Resources.Linux), nil
+}

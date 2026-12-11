@@ -101,6 +101,20 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.LocalPorts = l
 		}
+		if v, ok := args["cpu_limit_millicores"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg cpu_limit_millicores: %w", err)
+			}
+			dto.CpuLimitMillicores = uint32(n)
+		}
+		if v, ok := args["memory_limit_bytes"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg memory_limit_bytes: %w", err)
+			}
+			dto.MemoryLimitBytes = uint64(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

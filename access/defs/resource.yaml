@@ -689,6 +689,16 @@ resources:
               # notes/ai/2026_12_05_container_local_ports_design.md). network "pod" only.
               - name: local_ports
                 type: "[]string"
+              # cpu_limit_millicores / memory_limit_bytes: the container's CPU and
+              # memory ceiling (0 = none). CPU becomes a CFS quota over a 100ms
+              # period; memory becomes memory.max with no swap on top. Changing
+              # either is applied to the running container in place (CRI
+              # UpdateContainerResources), not by recreating it. Floors: 10
+              # millicores (a 1ms quota) and 16 MiB.
+              - name: cpu_limit_millicores
+                type: uint32
+              - name: memory_limit_bytes
+                type: uint64
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

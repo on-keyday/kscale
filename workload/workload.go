@@ -56,6 +56,8 @@ type Runtime interface {
 	ListContainers(context.Context, *criapi.ListContainersRequest) (*criapi.ListContainersResponse, error)
 	PodSandboxStatus(context.Context, *criapi.PodSandboxStatusRequest) (*criapi.PodSandboxStatusResponse, error)
 	ImageStatus(context.Context, *criapi.ImageStatusRequest) (*criapi.ImageStatusResponse, error)
+	ContainerStatus(context.Context, *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error)
+	UpdateContainerResources(context.Context, *criapi.UpdateContainerResourcesRequest) (*criapi.UpdateContainerResourcesResponse, error)
 }
 
 // Spec is one desired container (the WorkloadService wire spec, decoupled from
@@ -83,6 +85,10 @@ type Spec struct {
 	// published on the node's 127.0.0.1:<host port> only, relayed by the agent
 	// (workload/localport). Only for Network "pod". Not part of the spec hash.
 	LocalPorts []string
+	// CPULimitMillicores and MemoryLimitBytes are the container's ceiling (0 =
+	// none; limits.go). Not part of the spec hash: a change is applied in place.
+	CPULimitMillicores uint32
+	MemoryLimitBytes   uint64
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -191,6 +197,9 @@ func (s Spec) Validate() error {
 	if _, err := ParseEnvFiles(s.EnvFiles); err != nil {
 		return err
 	}
+	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes); err != nil {
+		return err
+	}
 	switch s.Network {
 	case "", NetworkHost:
 		if len(s.Ports) > 0 {
@@ -234,6 +243,10 @@ type Status struct {
 	State        string // CRI state (stateString); "" = no container yet
 	PodSandboxID string
 	Pull         PullInfo // zero = no pull pending
+	// Limits are what the runtime reports in force; LimitsError says why they
+	// could not be read or the last in-place update failed ("" = neither).
+	Limits      Limits
+	LimitsError string
 }
 
 // Engine converges a desired container set onto a Runtime. Safe for concurrent
@@ -246,6 +259,9 @@ type Engine struct {
 
 	mu      sync.Mutex
 	desired map[string]Spec
+	// limitErrs is the last failure to read or apply a container's limits, by
+	// name (guarded by mu; cleared on success).
+	limitErrs map[string]string
 
 	puller     Puller
 	pullSem    chan struct{}
@@ -276,7 +292,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	e := &Engine{
-		rt: rt, logger: logger, desired: map[string]Spec{},
+		rt: rt, logger: logger, desired: map[string]Spec{}, limitErrs: map[string]string{},
 		puller: rt, pullSem: make(chan struct{}, 2), pullDone: make(chan struct{}, 1),
 		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 	}
@@ -371,6 +387,11 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 		}
 	}
 	e.prunePulls()
+	for name := range e.limitErrs {
+		if _, ok := e.desired[name]; !ok {
+			delete(e.limitErrs, name)
+		}
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("converge: %w", errors.Join(errs...))
@@ -392,7 +413,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if ctr != nil && ctr.Labels[labelSpecHash] == hash {
 		switch ctr.State {
 		case criapi.ContainerState_CONTAINER_RUNNING:
-			return nil
+			return e.syncLimits(ctx, spec, ctr.Id)
 		case criapi.ContainerState_CONTAINER_EXITED:
 			if spec.Restart != "always" {
 				return nil // intentionally stopped; leave it
@@ -402,7 +423,14 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	}
 
 	if ok, err := e.imageReady(ctx, spec.Image); err != nil || !ok {
-		return err // !ok: pulling in the background; a later converge recreates
+		// !ok: pulling in the background; a later converge recreates. Until
+		// then the old container keeps running, so it gets the spec's limits:
+		// a limit lowered together with an image change must not wait on the
+		// pull (which may keep failing).
+		if ctr != nil && ctr.State == criapi.ContainerState_CONTAINER_RUNNING {
+			err = errors.Join(err, e.syncLimits(ctx, spec, ctr.Id))
+		}
+		return err
 	}
 	vols, _ := ParseVolumes(spec.Volumes) // validated above
 	mounts, err := e.ensureVolumes(vols)
@@ -447,6 +475,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if _, err := e.rt.StartContainer(ctx, &criapi.StartContainerRequest{ContainerId: created.ContainerId}); err != nil {
 		return fmt.Errorf("start container: %w", err)
 	}
+	delete(e.limitErrs, spec.Name) // created with the spec's limits
 	e.logger.Info("workload: container converged", "name", spec.Name, "image", spec.Image, "container_id", created.ContainerId)
 	return nil
 }
@@ -483,7 +512,7 @@ func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount,
 		Envs:       envs,
 		Mounts:     mounts,
 		CDIDevices: cdiDevices(spec.Devices),
-		Linux:      linuxConfig(spec.Capabilities),
+		Linux:      linuxConfig(spec.Capabilities, createResources(spec.Limits())),
 		Labels:     map[string]string{labelManaged: "true", labelSpecHash: hash},
 	}
 }
@@ -541,6 +570,14 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		}
 		if spec, ok := e.desired[name]; ok && spec.Image != image {
 			st.Pull = e.pullInfo(spec.Image)
+		}
+		if lim, err := e.observedLimits(ctx, c.Id); err != nil {
+			st.LimitsError = err.Error()
+		} else {
+			st.Limits = lim
+		}
+		if msg := e.limitErrs[name]; msg != "" {
+			st.LimitsError = msg
 		}
 		out = append(out, st)
 	}
@@ -661,7 +698,9 @@ func specHash(s Spec) string {
 		write(s.EnvFiles...)
 	}
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
-	// not how it runs. LocalPorts too: the relay lives outside the container.
+	// not how it runs. LocalPorts too: the relay lives outside the container. The
+	// CPU and memory limits too: they are changed in place (limits.go), and
+	// leaving them out keeps every container's hash from before they existed.
 	// 32 hex chars (128 bit) — collision-safe and within CRI's 63-char label limit.
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }

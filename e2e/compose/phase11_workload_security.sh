@@ -1,5 +1,6 @@
 #!/bin/sh
-# Phase 11: container capabilities, env_files and stop_timeout end to end.
+# Phase 11: container capabilities, env_files, stop_timeout and CPU / memory
+# limits end to end.
 #   container apply -> CP reconcile -> workloadagent -> CRI (add_capabilities,
 #   envs read from a volume file, StopContainer timeout) -> containerd.
 #
@@ -10,7 +11,13 @@
 #   - an env_files entry injects the file's content, and the declaration (container
 #     get) holds only the reference, not the secret;
 #   - deleting the container sends SIGTERM and waits (stop_timeout), so the
-#     container's TERM trap runs (a zero timeout kills it before the trap can).
+#     container's TERM trap runs (a zero timeout kills it before the trap can);
+#   - a memory limit below the floor is refused at apply;
+#   - cpu_limit_millicores / memory_limit_bytes reach the container's own cgroup
+#     (cpu.max, memory.max, and memory.swap.max 0 where the node has the file);
+#   - changing a limit is applied in place: the same process keeps running and
+#     sees the new memory.max; lifting the limits sets memory.max back to "max";
+#   - container diff is clean while the declared limits are in force.
 #
 #   ./phase11_workload_security.sh [runc|youki]     (default runc)
 #
@@ -80,5 +87,49 @@ until ex workloadnode "test -s /volumes/secout/term"; do
 done
 echo "trap ran: $(ex workloadnode 'cat /volumes/secout/term')"
 
+echo "=== memory limit below the floor: must be refused ==="
+out=$(cli --resource container --op apply --name bad --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --memory_limit_bytes 1048576)
+echo "$out" | grep -q 'floor' || { echo "$out" >&2; fail "a 1 MiB memory limit was not refused"; }
+echo "refused as expected"
+
+# lim-sim writes a token once (a recreated container writes a new one), then
+# its own cgroup's limits every second: "<memory.max> <cpu.max> <memory.swap.max|na>".
+LIM_CMD='["sh","-c","cat /proc/sys/kernel/random/uuid > /out/boot; while true; do s=$(cat /sys/fs/cgroup/memory.swap.max 2>/dev/null || echo na); echo \"$(cat /sys/fs/cgroup/memory.max) $(cat /sys/fs/cgroup/cpu.max) $s\" > /out/lim.tmp; mv /out/lim.tmp /out/lim; sleep 1; done"]'
+lim_apply() {
+	must --resource container --op apply --name lim-sim --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always \
+		--volumes '["limout:/out"]' --command "$LIM_CMD" "$@"
+}
+# wait_lim <grep -E pattern>: until the in-container report matches.
+wait_lim() {
+	i=0
+	until ex workloadnode "grep -qE '$1' /volumes/limout/lim 2>/dev/null"; do
+		i=$((i+1)); [ $i -gt 40 ] && fail "cgroup limits never became /$1/ (last: $(ex workloadnode 'cat /volumes/limout/lim' 2>&1))"
+		sleep 3
+	done
+	echo "in-container: $(ex workloadnode 'cat /volumes/limout/lim')"
+}
+
+echo "=== container with cpu 500m and a 64 MiB memory limit ==="
+lim_apply --cpu_limit_millicores 500 --memory_limit_bytes 67108864
+wait_lim '^67108864 50000 100000 (0|na)$'
+boot=$(ex workloadnode "cat /volumes/limout/boot")
+diff_out=$(cli --resource container --op diff)
+echo "$diff_out" | grep -q '^ALLOWED' || { echo "$diff_out" >&2; fail "container diff did not run"; }
+if echo "$diff_out" | grep -qE 'lim-sim|ERROR'; then echo "$diff_out" >&2; fail "diff reports lim-sim (or an error) while its limits are in force"; fi
+echo "diff clean"
+
+echo "=== raise memory to 128 MiB: in place, same process ==="
+lim_apply --cpu_limit_millicores 500 --memory_limit_bytes 134217728
+wait_lim '^134217728 50000 100000 (0|na)$'
+[ "$(ex workloadnode 'cat /volumes/limout/boot')" = "$boot" ] || fail "raising the memory limit recreated the container"
+
+echo "=== lift both limits: memory.max back to max, same process ==="
+lim_apply
+wait_lim '^max max '
+[ "$(ex workloadnode 'cat /volumes/limout/boot')" = "$boot" ] || fail "lifting the limits recreated the container"
+must --resource container --op delete --name lim-sim
+
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran) under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place) under $E2E_OCI_RUNTIME"

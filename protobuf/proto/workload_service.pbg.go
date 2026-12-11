@@ -14,21 +14,23 @@ import (
 )
 
 type WorkloadServiceContainerSpec struct {
-	Name         string   `json:"name,omitempty"`
-	Image        string   `json:"image,omitempty"`
-	Command      []string `json:"command,omitempty"`
-	Args         []string `json:"args,omitempty"`
-	Env          []string `json:"env,omitempty"`
-	Mounts       []string `json:"mounts,omitempty"`
-	Restart      string   `json:"restart,omitempty"`
-	Network      string   `json:"network,omitempty"`
-	Ports        []string `json:"ports,omitempty"`
-	Volumes      []string `json:"volumes,omitempty"`
-	Devices      []string `json:"devices,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	EnvFiles     []string `json:"env_files,omitempty"`
-	StopTimeout  uint32   `json:"stop_timeout,omitempty"`
-	LocalPorts   []string `json:"local_ports,omitempty"`
+	Name               string   `json:"name,omitempty"`
+	Image              string   `json:"image,omitempty"`
+	Command            []string `json:"command,omitempty"`
+	Args               []string `json:"args,omitempty"`
+	Env                []string `json:"env,omitempty"`
+	Mounts             []string `json:"mounts,omitempty"`
+	Restart            string   `json:"restart,omitempty"`
+	Network            string   `json:"network,omitempty"`
+	Ports              []string `json:"ports,omitempty"`
+	Volumes            []string `json:"volumes,omitempty"`
+	Devices            []string `json:"devices,omitempty"`
+	Capabilities       []string `json:"capabilities,omitempty"`
+	EnvFiles           []string `json:"env_files,omitempty"`
+	StopTimeout        uint32   `json:"stop_timeout,omitempty"`
+	LocalPorts         []string `json:"local_ports,omitempty"`
+	CpuLimitMillicores uint32   `json:"cpu_limit_millicores,omitempty"`
+	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -172,6 +174,18 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -319,6 +333,18 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -463,6 +489,18 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.LocalPorts = append(p.LocalPorts, tmp)
 			}
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuLimitMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuLimitMillicores = uint32((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -607,6 +645,22 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(16)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -741,6 +795,22 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -907,6 +977,26 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuLimitMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuLimitMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -1085,6 +1175,10 @@ type WorkloadServiceContainerStatus struct {
 	PullImage         string `json:"pull_image,omitempty"`
 	PullError         string `json:"pull_error,omitempty"`
 	PullRetryAtUnixMs int64  `json:"pull_retry_at_unix_ms,omitempty"`
+	CpuQuota          int64  `json:"cpu_quota,omitempty"`
+	CpuPeriod         int64  `json:"cpu_period,omitempty"`
+	MemoryLimitBytes  int64  `json:"memory_limit_bytes,omitempty"`
+	LimitsError       string `json:"limits_error,omitempty"`
 }
 
 func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
@@ -1152,6 +1246,30 @@ func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
 				return fmt.Errorf("field PullRetryAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.PullRetryAtUnixMs = int64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuQuota unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuQuota = int64((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuPeriod unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuPeriod = int64((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = int64((*val).Value)
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LimitsError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LimitsError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1223,6 +1341,30 @@ func (p *WorkloadServiceContainerStatus) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field PullRetryAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.PullRetryAtUnixMs = int64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuQuota unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuQuota = int64((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuPeriod unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuPeriod = int64((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = int64((*val).Value)
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LimitsError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LimitsError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1291,6 +1433,30 @@ func (p *WorkloadServiceContainerStatus) Decode(data []byte) error {
 				return fmt.Errorf("field PullRetryAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.PullRetryAtUnixMs = int64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuQuota unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuQuota = int64((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuPeriod unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuPeriod = int64((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryLimitBytes = int64((*val).Value)
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LimitsError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LimitsError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1381,6 +1547,39 @@ func (p *WorkloadServiceContainerStatus) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(10)
+	if p.CpuQuota != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuQuota)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.CpuPeriod != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuPeriod)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.LimitsError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LimitsError))})
+		field.SetValueData([]byte(p.LimitsError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
@@ -1461,6 +1660,39 @@ func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
 	if p.PullRetryAtUnixMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.PullRetryAtUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuQuota != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuQuota)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.CpuPeriod != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuPeriod)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.LimitsError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LimitsError))})
+		field.SetValueData([]byte(p.LimitsError))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1561,6 +1793,47 @@ func (p *WorkloadServiceContainerStatus) Append(w []byte) ([]byte, error) {
 	if p.PullRetryAtUnixMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.PullRetryAtUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuQuota != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuQuota)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.CpuPeriod != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuPeriod)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.MemoryLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryLimitBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.LimitsError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LimitsError))})
+		field.SetValueData([]byte(p.LimitsError))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

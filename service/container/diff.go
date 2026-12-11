@@ -13,6 +13,7 @@ import (
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/kscale/workload"
 )
 
 // Service composes the generated container store (Handlers: CRUD + reconcile surface +
@@ -36,6 +37,11 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: +missing (desired, not present[; pulling X | ; pull of X failed: E, retry in Ns])
 //	<node> <name>: -extra   (kscale-managed but not desired — pending removal)
 //	<node> <name>: state=EXITED [image desired=X actual=Y] [(pulling X)]   (present but not RUNNING / image drift / its replacement image still pulling)
+//	<node> <name>: limits desired=cpu=500m memory=N actual=none [(limits: E)]   (running without the declared CPU / memory limits)
+//
+// The limits line catches every way a declared limit is not in force: an agent
+// that predates limits (it reports none), a runtime that refused the in-place
+// update (the agent reports why), or one not yet converged.
 //
 // An empty result means every workload node is in sync with the desired state. Read-only:
 // it only queries (ListContainers), never applies — the converge loop is what reconciles.
@@ -88,6 +94,9 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionD
 				if a.PullState != "" {
 					notes = append(notes, "("+pullNote(a)+")")
 				}
+				if a.State == "RUNNING" {
+					notes = append(notes, limitsNotes(d, a)...)
+				}
 				if len(notes) > 0 {
 					entries = append(entries, fmt.Sprintf("%s %s: %s", node, name, strings.Join(notes, " ")))
 				}
@@ -95,6 +104,24 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionD
 		}
 	}
 	return &pbaccess.ResourceContainerActionDiffResponseDTO{Entries: entries}, nil
+}
+
+// limitsNotes compares a running container's declared limits with those its
+// node reports in force. Only running containers: the agent applies limits to
+// those, and a stopped one is already reported by its state.
+func limitsNotes(d *pbaccess.ResourceContainerActionGetResponseDTO, a *pb.WorkloadServiceContainerStatus) []string {
+	want := workload.LimitsOf(d.CpuLimitMillicores, d.MemoryLimitBytes)
+	// The agent reports limits normalized (no limit = 0); one that predates
+	// limits reports all 0.
+	have := workload.Limits{CPUQuota: a.CpuQuota, CPUPeriod: a.CpuPeriod, Memory: a.MemoryLimitBytes}
+	var notes []string
+	if want != have {
+		notes = append(notes, fmt.Sprintf("limits desired=%s actual=%s", want, have))
+	}
+	if a.LimitsError != "" {
+		notes = append(notes, "(limits: "+a.LimitsError+")")
+	}
+	return notes
 }
 
 // pullNote renders a pending background image pull: "pulling X", or "pull of X

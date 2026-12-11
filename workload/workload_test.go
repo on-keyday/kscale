@@ -40,13 +40,21 @@ type fakeRuntime struct {
 	linux    map[string]*criapi.LinuxContainerConfig // container id -> requested Linux config
 	envs     map[string][]*criapi.KeyValue           // container id -> requested env
 	stops    []int64                                 // StopContainer timeouts, in call order
+	// res is each container's resources as the runtime records them (what
+	// ContainerStatus reports); updates are the UpdateContainerResources calls.
+	res       map[string]*criapi.LinuxContainerResources
+	updates   []*criapi.UpdateContainerResourcesRequest
+	updateErr error // if set, UpdateContainerResources fails with it
+	statusErr error // if set, ContainerStatus fails with it
+	noRes     bool  // if set, ContainerStatus reports no resources (an older runtime)
 }
 
 func newFake() *fakeRuntime {
 	return &fakeRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{},
 		images: map[string]bool{}, modes: map[string]criapi.NamespaceMode{}, podIPs: map[string]string{},
 		mounts: map[string][]*criapi.Mount{}, cdi: map[string][]*criapi.CDIDevice{}, cgroups: map[string]string{},
-		linux: map[string]*criapi.LinuxContainerConfig{}, envs: map[string][]*criapi.KeyValue{}}
+		linux: map[string]*criapi.LinuxContainerConfig{}, envs: map[string][]*criapi.KeyValue{},
+		res: map[string]*criapi.LinuxContainerResources{}}
 }
 
 func (f *fakeRuntime) id(prefix string) string {
@@ -174,6 +182,11 @@ func (f *fakeRuntime) CreateContainer(_ context.Context, r *criapi.CreateContain
 	f.cdi[id] = r.Config.CDIDevices
 	f.linux[id] = r.Config.Linux
 	f.envs[id] = r.Config.Envs
+	rec := &criapi.LinuxContainerResources{}
+	if r.Config.Linux != nil && r.Config.Linux.Resources != nil {
+		mergeResources(rec, r.Config.Linux.Resources)
+	}
+	f.res[id] = rec
 	f.cgroups[id] = r.SandboxConfig.Linux.CgroupParent
 	f.ctrs[id] = &criapi.Container{
 		Id:           id,
@@ -220,6 +233,53 @@ func (f *fakeRuntime) ListContainers(_ context.Context, r *criapi.ListContainers
 		}
 	}
 	return &criapi.ListContainersResponse{Containers: out}, nil
+}
+
+// mergeResources applies r onto rec the way containerd does: a zero field keeps
+// the recorded value.
+func mergeResources(rec, r *criapi.LinuxContainerResources) {
+	if r.CpuPeriod != 0 {
+		rec.CpuPeriod = r.CpuPeriod
+	}
+	if r.CpuQuota != 0 {
+		rec.CpuQuota = r.CpuQuota
+	}
+	if r.MemoryLimitInBytes != 0 {
+		rec.MemoryLimitInBytes = r.MemoryLimitInBytes
+	}
+	if r.MemorySwapLimitInBytes != 0 {
+		rec.MemorySwapLimitInBytes = r.MemorySwapLimitInBytes
+	}
+}
+
+func (f *fakeRuntime) ContainerStatus(_ context.Context, r *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error) {
+	if f.statusErr != nil {
+		return nil, f.statusErr
+	}
+	rec, ok := f.res[r.ContainerId]
+	if !ok {
+		return nil, fmt.Errorf("container %q not found", r.ContainerId)
+	}
+	if f.noRes {
+		return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: r.ContainerId}}, nil
+	}
+	cp := *rec
+	return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{
+		Id: r.ContainerId, Resources: &criapi.ContainerResources{Linux: &cp},
+	}}, nil
+}
+
+func (f *fakeRuntime) UpdateContainerResources(_ context.Context, r *criapi.UpdateContainerResourcesRequest) (*criapi.UpdateContainerResourcesResponse, error) {
+	f.updates = append(f.updates, r)
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
+	rec, ok := f.res[r.ContainerId]
+	if !ok {
+		return nil, fmt.Errorf("container %q not found", r.ContainerId)
+	}
+	mergeResources(rec, r.Linux)
+	return &criapi.UpdateContainerResourcesResponse{}, nil
 }
 
 // byName returns the single managed container with metadata.name == name.

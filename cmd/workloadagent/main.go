@@ -352,6 +352,9 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 			EnvFiles:     c.EnvFiles,
 			StopTimeout:  c.StopTimeout,
 			LocalPorts:   c.LocalPorts,
+
+			CPULimitMillicores: c.CpuLimitMillicores,
+			MemoryLimitBytes:   c.MemoryLimitBytes,
 		})
 	}
 	err := s.engine.Apply(ctx, specs)
@@ -378,6 +381,11 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 			PullState:    st.Pull.State,
 			PullImage:    st.Pull.Image,
 			PullError:    st.Pull.Error,
+
+			CpuQuota:         st.Limits.CPUQuota,
+			CpuPeriod:        st.Limits.CPUPeriod,
+			MemoryLimitBytes: st.Limits.Memory,
+			LimitsError:      st.LimitsError,
 		}
 		if !st.Pull.RetryAt.IsZero() {
 			cs.PullRetryAtUnixMs = st.Pull.RetryAt.UnixMilli()

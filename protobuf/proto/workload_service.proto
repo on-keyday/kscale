@@ -35,6 +35,8 @@ message WorkloadServiceContainerSpec {
     repeated string env_files = 13; // "KEY=volume/path", read on the node at create time
     uint32 stop_timeout = 14; // SIGTERM grace in seconds (0 = the agent's default)
     repeated string local_ports = 15; // "tcp:H:C"; node loopback only; network "pod" only
+    uint32 cpu_limit_millicores = 16; // 0 = no CPU limit; a CFS quota over a 100ms period
+    uint64 memory_limit_bytes = 17; // 0 = no memory limit; memory.max, swap held at 0
 }
 
 // ApplyContainers hands the agent the FULL desired set for this node. The agent
@@ -58,6 +60,13 @@ message WorkloadServiceContainerStatus {
     string pull_image = 7; // the image being pulled (set with pull_state)
     string pull_error = 8; // FAILED: the last attempt's error
     int64 pull_retry_at_unix_ms = 9; // FAILED: when the next attempt may start
+    // The limits the runtime reports in force (CRI ContainerStatus), as CRI states
+    // them; 0 = no limit. An agent that predates limits leaves them all 0.
+    int64 cpu_quota = 10;
+    int64 cpu_period = 11;
+    int64 memory_limit_bytes = 12;
+    // Why the limits could not be read or applied ("" = they were).
+    string limits_error = 13;
 }
 
 message WorkloadServiceListContainersResponse {

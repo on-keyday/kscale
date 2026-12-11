@@ -118,6 +118,8 @@ message ResourceContainerActionApplyArgsDTO {
     repeated string env_files = 14;
     uint32 stop_timeout = 15;
     repeated string local_ports = 16;
+    uint32 cpu_limit_millicores = 17;
+    uint64 memory_limit_bytes = 18;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -692,6 +694,8 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string env_files = 14;
     uint32 stop_timeout = 15;
     repeated string local_ports = 16;
+    uint32 cpu_limit_millicores = 17;
+    uint64 memory_limit_bytes = 18;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -719,6 +723,8 @@ message ResourceContainerActionGetResponseDTO {
     repeated string env_files = 14;
     uint32 stop_timeout = 15;
     repeated string local_ports = 16;
+    uint32 cpu_limit_millicores = 17;
+    uint64 memory_limit_bytes = 18;
 }
 
 message ResourceContainerActionListResponseDTO {
