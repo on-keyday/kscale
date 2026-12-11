@@ -1,0 +1,673 @@
+package dataplane
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	"github.com/on-keyday/kscale/stat"
+)
+
+// restoreHooks is a Restorable Hooks that logs every accepted call in order and
+// refuses the call named in fail (only once when failOnce).
+type restoreHooks struct {
+	nopHooks
+	calls    []string
+	fail     string
+	failOnce bool
+}
+
+func (h *restoreHooks) RestoresAppliedConfig() {}
+
+func (h *restoreHooks) call(name string, args ...any) error {
+	if name == h.fail {
+		if h.failOnce {
+			h.fail = ""
+		}
+		return errors.New(name + " failed")
+	}
+	h.calls = append(h.calls, strings.TrimSpace(name+" "+fmt.Sprint(args...)))
+	return nil
+}
+
+func (h *restoreHooks) Start(context.Context) error { return h.call("Start") }
+func (h *restoreHooks) Stop() error                 { return h.call("Stop") }
+func (h *restoreHooks) UpdateVip(v netip.Addr, echo bool) error {
+	return h.call("UpdateVip", v, " ", echo)
+}
+func (h *restoreHooks) SyncSecret(s []byte) error    { return h.call("SyncSecret", string(s)) }
+func (h *restoreHooks) BindInterface(i string) error { return h.call("BindInterface", i) }
+func (h *restoreHooks) UpdateMtu(m uint16) error     { return h.call("UpdateMtu", m) }
+func (h *restoreHooks) UpdateDestinations(d []stat.DestEntry) error {
+	return h.call("UpdateDestinations", destStrings(d))
+}
+func (h *restoreHooks) UpdateRemote(d []stat.DestEntry) error {
+	return h.call("UpdateRemote", destStrings(d))
+}
+func (h *restoreHooks) SetPortRoutes(rs []PortRoute) error {
+	var s []string
+	for _, r := range rs {
+		s = append(s, fmt.Sprintf("%s/%d->%s", r.Proto, r.Port, r.Dest.IPAddr))
+	}
+	return h.call("SetPortRoutes", s)
+}
+func (h *restoreHooks) SetBalancerObject(bin, crypto, pin string) error {
+	return h.call("SetBalancerObject", filepath.Base(bin), " ", filepath.Base(crypto), " ", pin)
+}
+
+func destStrings(ds []stat.DestEntry) []string {
+	var s []string
+	for _, d := range ds {
+		s = append(s, fmt.Sprintf("%d@%s/%s", d.ServerID, d.IPAddr, d.HardwareAddr))
+	}
+	return s
+}
+
+// fakeClock is the injected time source.
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time { return c.t }
+
+type cpFixture struct {
+	dir   string
+	clock *fakeClock
+	path  string
+}
+
+func newCPFixture(t *testing.T) *cpFixture {
+	dir := t.TempDir()
+	return &cpFixture{dir: dir, clock: &fakeClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}, path: filepath.Join(dir, "applied.test.json")}
+}
+
+// process is one agent process: a checkpoint loaded from disk and a dpService
+// over hooks.
+func (f *cpFixture) process(hooks Hooks) (*checkpoint, *dpService) {
+	logger := slog.New(slog.DiscardHandler)
+	cp := newCheckpoint(f.path, hooks.DpType(), f.clock.now, logger)
+	return cp, &dpService{hooks: hooks, fileDir: f.dir, cp: cp, runCtx: context.Background(), logger: logger}
+}
+
+func (f *cpFixture) read(t *testing.T) *AppliedConfig {
+	t.Helper()
+	ac, err := readCheckpoint(f.path, "test")
+	if err != nil || ac == nil {
+		t.Fatalf("readCheckpoint = %v, %v", ac, err)
+	}
+	return ac
+}
+
+func (f *cpFixture) raw(t *testing.T) []byte {
+	t.Helper()
+	b, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+var bg = context.Background()
+
+func bind(t *testing.T, s *dpService, iface string) {
+	t.Helper()
+	if _, err := s.BindInterface(bg, &pb.DataplaneServiceBindInterfaceRequest{Interface: iface}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func vip(t *testing.T, s *dpService, v string) {
+	t.Helper()
+	if _, err := s.UpdateVip(bg, &pb.DataplaneServiceUpdateVipRequest{Vip: v}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pushAll drives every recorded handler the way the control plane does.
+func pushAll(t *testing.T, s *dpService) {
+	t.Helper()
+	steps := []func() error{
+		func() error {
+			_, err := s.BindInterface(bg, &pb.DataplaneServiceBindInterfaceRequest{Interface: "eth1"})
+			return err
+		},
+		func() error { _, err := s.UpdateMtu(bg, &pb.DataplaneServiceUpdateMtuRequest{Mtu: "9000"}); return err },
+		func() error {
+			_, err := s.SyncSecret(bg, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("s3cret")})
+			return err
+		},
+		func() error {
+			_, err := s.UpdateVip(bg, &pb.DataplaneServiceUpdateVipRequest{Vip: "203.0.113.10", IcmpEcho: true})
+			return err
+		},
+		func() error {
+			_, err := s.UpdateVip(bg, &pb.DataplaneServiceUpdateVipRequest{Vip: "2001:db8::10"})
+			return err
+		},
+		func() error {
+			_, err := s.UpdateDestinations(bg, &pb.DataplaneServiceUpdateDestinationsRequest{Dests: []*pb.Destination{
+				{ServerId: 7, IpAddr: "198.51.100.7", HardwareAddr: []byte{2, 0, 0, 0, 0, 7}},
+			}})
+			return err
+		},
+		func() error {
+			_, err := s.UpdateRemote(bg, &pb.DataplaneServiceUpdateRemoteRequest{Remotes: []*pb.Destination{
+				{ServerId: 8, IpAddr: "198.51.100.8", HardwareAddr: []byte{2, 0, 0, 0, 0, 8}},
+			}})
+			return err
+		},
+		func() error {
+			_, err := s.SetPortRoutes(bg, &pb.DataplaneServiceSetPortRoutesRequest{Routes: []*pb.PortRoute{
+				{Proto: "tcp", Port: 22, Dest: &pb.Destination{IpAddr: "198.51.100.9", HardwareAddr: []byte{2, 0, 0, 0, 0, 9}}},
+			}})
+			return err
+		},
+		func() error {
+			_, err := s.SetBalancerObject(bg, &pb.DataplaneServiceSetBalancerObjectRequest{Object: "lb.o", CryptoObject: "crypto.o", PinDir: "/pin"})
+			return err
+		},
+		func() error { _, err := s.StartDataplane(bg, nil); return err },
+	}
+	for i, step := range steps {
+		if err := step(); err != nil {
+			t.Fatalf("push %d: %v", i, err)
+		}
+	}
+}
+
+// wantReplay is the replay order of pushAll's config, Start last.
+var wantReplay = []string{
+	"BindInterface eth1",
+	"UpdateMtu 9000",
+	"SyncSecret s3cret",
+	"UpdateVip 203.0.113.10 true",
+	"UpdateVip 2001:db8::10 false",
+	"UpdateDestinations [7@198.51.100.7/02:00:00:00:00:07]",
+	"UpdateRemote [8@198.51.100.8/02:00:00:00:00:08]",
+	"SetPortRoutes [tcp/22->198.51.100.9]",
+	"SetBalancerObject lb.o crypto.o /pin",
+	"Start",
+}
+
+// confirmedProcess is a process whose connection got pushAll and settled: the
+// checkpoint a later process starts from.
+func (f *cpFixture) confirmedProcess(t *testing.T) {
+	t.Helper()
+	cp, s := f.process(&restoreHooks{})
+	gen := cp.markConnected()
+	pushAll(t, s)
+	cp.settle(gen)
+}
+
+func fired() <-chan time.Time {
+	ch := make(chan time.Time, 1)
+	ch <- time.Time{}
+	return ch
+}
+
+const week = 7 * 24 * time.Hour
+
+func (f *cpFixture) restore(cp *checkpoint, hooks Hooks) bool {
+	return cp.waitAndRestore(bg, fired(), fired, week, func(ac *AppliedConfig) error {
+		return restoreOrder(bg, hooks, f.dir, ac)
+	})
+}
+
+func TestCheckpointRecordsEveryHandlerAndRoundTrips(t *testing.T) {
+	f := newCPFixture(t)
+	cp, s := f.process(&restoreHooks{})
+	cp.markConnected()
+	pushAll(t, s)
+
+	fi, err := os.Stat(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("checkpoint mode = %v, want 0600", fi.Mode().Perm())
+	}
+	got := f.read(t)
+	if !reflect.DeepEqual(*got, cp.cur) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", *got, cp.cur)
+	}
+	if got.Run != runRunning || *got.Interface != "eth1" || *got.MTU != 9000 || string(*got.Secret) != "s3cret" ||
+		len(got.Vips) != 2 || len(*got.Dests) != 1 || len(*got.Remotes) != 1 || len(*got.PortRoutes) != 1 ||
+		got.BalancerObject.Object != "lb.o" {
+		t.Fatalf("checkpoint content = %+v", got)
+	}
+
+	if _, err := s.StopDataplane(bg, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t); got.Run != runStopped {
+		t.Fatalf("run after Stop = %q, want %q", got.Run, runStopped)
+	}
+}
+
+func TestCheckpointWritesOnlyOnChange(t *testing.T) {
+	f := newCPFixture(t)
+	cp, s := f.process(&restoreHooks{})
+	cp.markConnected()
+	bind(t, s, "eth1")
+	first := f.raw(t)
+	f.clock.t = f.clock.t.Add(time.Hour)
+	bind(t, s, "eth1")
+	if !bytes.Equal(first, f.raw(t)) {
+		t.Fatal("an identical push rewrote the checkpoint")
+	}
+}
+
+func TestCheckpointFailedHandlerLeavesItUnchanged(t *testing.T) {
+	f := newCPFixture(t)
+	h := &restoreHooks{}
+	cp, s := f.process(h)
+	cp.markConnected()
+	pushAll(t, s)
+	before := f.raw(t)
+
+	h.fail = "UpdateVip"
+	if _, err := s.UpdateVip(bg, &pb.DataplaneServiceUpdateVipRequest{Vip: "203.0.113.99"}); err == nil {
+		t.Fatal("UpdateVip succeeded, want the hook's error")
+	}
+	h.fail = "Stop"
+	if _, err := s.StopDataplane(bg, nil); err == nil {
+		t.Fatal("StopDataplane succeeded, want the hook's error")
+	}
+	if after := f.raw(t); !bytes.Equal(before, after) {
+		t.Fatalf("failed handlers changed the checkpoint:\n%s\n->\n%s", before, after)
+	}
+}
+
+func TestRestoreReplaysInOrderWhenCPStaysAway(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+	saved := f.raw(t)
+
+	// Next process (a reboot): the control plane never connects.
+	f.clock.t = f.clock.t.Add(48 * time.Hour)
+	h := &restoreHooks{}
+	cp, _ := f.process(h)
+	if !f.restore(cp, h) {
+		t.Fatal("not restored")
+	}
+	if !reflect.DeepEqual(h.calls, wantReplay) {
+		t.Fatalf("replay:\n got %q\nwant %q", h.calls, wantReplay)
+	}
+	// Restoring does not re-stamp the checkpoint: its age still counts from the
+	// last control-plane confirmation.
+	if !bytes.Equal(saved, f.raw(t)) {
+		t.Fatal("restore rewrote the checkpoint")
+	}
+}
+
+func TestRestoreDoesNotStartAStoppedNode(t *testing.T) {
+	f := newCPFixture(t)
+	cp, s := f.process(&restoreHooks{})
+	gen := cp.markConnected()
+	pushAll(t, s)
+	if _, err := s.StopDataplane(bg, nil); err != nil {
+		t.Fatal(err)
+	}
+	cp.settle(gen)
+
+	h := &restoreHooks{}
+	next, _ := f.process(h)
+	if !f.restore(next, h) {
+		t.Fatal("not restored")
+	}
+	if want := wantReplay[:len(wantReplay)-1]; !reflect.DeepEqual(h.calls, want) {
+		t.Fatalf("replay:\n got %q\nwant %q", h.calls, want)
+	}
+}
+
+// A failing step stops the replay before Start; the restore is retried and then
+// starts the whole config.
+func TestRestoreRetriesAndNeverStartsAPartialConfig(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+	h := &restoreHooks{fail: "UpdateDestinations", failOnce: true}
+	cp, _ := f.process(h)
+	if !f.restore(cp, h) {
+		t.Fatal("not restored after the retry")
+	}
+	firstAttempt := wantReplay[:5] // up to the VIPs; UpdateDestinations failed
+	want := append(append([]string{}, firstAttempt...), wantReplay...)
+	if !reflect.DeepEqual(h.calls, want) {
+		t.Fatalf("calls:\n got %q\nwant %q", h.calls, want)
+	}
+}
+
+func TestNoRestoreOnceAConnectionSettled(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+
+	h := &restoreHooks{}
+	cp, _ := f.process(h)
+	gen := cp.markConnected()
+	cp.settle(gen) // the control plane connected and stayed: it is in charge
+	cp.markDisconnected(gen)
+	if f.restore(cp, h) {
+		t.Fatal("restored after a settled connection")
+	}
+	if len(h.calls) != 0 {
+		t.Fatalf("hooks called: %q", h.calls)
+	}
+}
+
+// The restore waits while a connection is up but not settled, restores once it
+// drops, and gives up once one settles or the control plane started the node.
+func TestRestoreStep(t *testing.T) {
+	f := newCPFixture(t)
+	cp, s := f.process(&restoreHooks{})
+	if got := cp.restoreStepLocked(); got != stepRestore {
+		t.Fatalf("no connection: step %d, want restore", got)
+	}
+	gen := cp.markConnected()
+	if got := cp.restoreStepLocked(); got != stepWait {
+		t.Fatalf("unsettled connection: step %d, want wait", got)
+	}
+	cp.markDisconnected(gen)
+	if got := cp.restoreStepLocked(); got != stepRestore {
+		t.Fatalf("dropped connection: step %d, want restore", got)
+	}
+	gen = cp.markConnected()
+	if _, err := s.StartDataplane(bg, nil); err != nil {
+		t.Fatal(err)
+	}
+	cp.markDisconnected(gen)
+	if got := cp.restoreStepLocked(); got != stepGiveUp {
+		t.Fatalf("started by the control plane: step %d, want give up", got)
+	}
+
+	other, _ := f.process(&restoreHooks{})
+	gen = other.markConnected()
+	other.settle(gen)
+	other.markDisconnected(gen)
+	if got := other.restoreStepLocked(); got != stepGiveUp {
+		t.Fatalf("after a settled connection: step %d, want give up", got)
+	}
+}
+
+// A connection generation that ended does not disconnect a newer one.
+func TestStaleDisconnectIsIgnored(t *testing.T) {
+	f := newCPFixture(t)
+	cp, _ := f.process(&restoreHooks{})
+	old := cp.markConnected()
+	cp.markConnected()
+	cp.markDisconnected(old)
+	if got := cp.restoreStepLocked(); got != stepWait {
+		t.Fatalf("step %d, want wait (the newer connection is up)", got)
+	}
+}
+
+// One refused VIP keeps every applied VIP at settle, even when another VIP's
+// push succeeds after it.
+func TestRefusedVipKeepsTheAppliedVips(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+	h := &restoreHooks{}
+	cp, s := f.process(h)
+	if !f.restore(cp, h) {
+		t.Fatal("not restored")
+	}
+	gen := cp.markConnected()
+	h.fail = "UpdateVip"
+	if _, err := s.UpdateVip(bg, &pb.DataplaneServiceUpdateVipRequest{Vip: "203.0.113.30"}); err == nil {
+		t.Fatal("UpdateVip succeeded")
+	}
+	h.fail = ""
+	vip(t, s, "2001:db8::30")
+	cp.settle(gen)
+	var got []string
+	for _, v := range f.read(t).Vips {
+		got = append(got, v.Vip.String())
+	}
+	if want := []string{"203.0.113.10", "2001:db8::10", "2001:db8::30"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("vips = %q, want %q", got, want)
+	}
+}
+
+// A connection that drops before settling neither wipes the checkpoint with its
+// partial pushes nor prevents the restore; what it pushed is merged in.
+func TestBriefConnectionKeepsTheCheckpointAndTheRestore(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+	savedAt := f.read(t).SavedAt
+
+	h := &restoreHooks{}
+	cp, s := f.process(h)
+	gen := cp.markConnected()
+	f.clock.t = f.clock.t.Add(time.Hour)
+	bind(t, s, "eth2") // the CP's interface changed while this node was down
+	cp.markDisconnected(gen)
+
+	got := f.read(t)
+	if got.Run != runRunning || got.Secret == nil || len(got.Vips) != 2 || *got.Interface != "eth2" {
+		t.Fatalf("checkpoint after a brief connection = %+v", got)
+	}
+	if !got.SavedAt.Equal(savedAt) {
+		t.Fatalf("unsettled push moved saved_at %s -> %s", savedAt, got.SavedAt)
+	}
+	h.calls = nil
+	if !f.restore(cp, h) {
+		t.Fatal("not restored after the connection dropped")
+	}
+	if want := append([]string{"BindInterface eth2"}, wantReplay[1:]...); !reflect.DeepEqual(h.calls, want) {
+		t.Fatalf("replay:\n got %q\nwant %q", h.calls, want)
+	}
+}
+
+// After a restore, the settled connection's pushes become the checkpoint:
+// values the control plane no longer pushes drop out, and a refused push keeps
+// what is applied.
+func TestSettleRebasesOntoTheControlPlane(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+
+	h := &restoreHooks{}
+	cp, s := f.process(h)
+	if !f.restore(cp, h) {
+		t.Fatal("not restored")
+	}
+	gen := cp.markConnected()
+	h.fail = "BindInterface"
+	if _, err := s.BindInterface(bg, &pb.DataplaneServiceBindInterfaceRequest{Interface: "eth2"}); err == nil {
+		t.Fatal("BindInterface succeeded")
+	}
+	h.fail = ""
+	vip(t, s, "203.0.113.10")
+	f.clock.t = f.clock.t.Add(time.Minute)
+	cp.settle(gen)
+
+	got := f.read(t)
+	if got.Interface == nil || *got.Interface != "eth1" {
+		t.Fatalf("interface = %v, want the applied eth1 kept", got.Interface)
+	}
+	if len(got.Vips) != 1 || got.Vips[0].Vip != netip.MustParseAddr("203.0.113.10") {
+		t.Fatalf("vips = %v, want only the re-pushed one", got.Vips)
+	}
+	if got.Secret != nil || got.Dests != nil || got.BalancerObject != nil || got.MTU != nil {
+		t.Fatalf("values the control plane did not push survived: %+v", got)
+	}
+	if got.Run != runRunning {
+		t.Fatalf("run = %q, want running (this process started)", got.Run)
+	}
+	if !got.SavedAt.Equal(f.clock.t) {
+		t.Fatalf("saved_at = %s, want the settle time %s", got.SavedAt, f.clock.t)
+	}
+}
+
+// A process the control plane never started records no run state at settle, so
+// an old "running" does not survive a control plane that wants the node stopped.
+func TestSettleTakesTheRunStateOfThisProcess(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+	cp, s := f.process(&restoreHooks{})
+	gen := cp.markConnected()
+	bind(t, s, "eth1")
+	cp.settle(gen)
+	if got := f.read(t); got.Run != "" {
+		t.Fatalf("run = %q, want none", got.Run)
+	}
+}
+
+func TestSettleWithNothingPushedRemovesTheCheckpoint(t *testing.T) {
+	f := newCPFixture(t)
+	f.confirmedProcess(t)
+	cp, _ := f.process(&restoreHooks{})
+	gen := cp.markConnected()
+	cp.settle(gen)
+	if _, err := os.Stat(f.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checkpoint after an empty settled connection: %v", err)
+	}
+}
+
+func TestNoRestoreFromAnUnusableCheckpoint(t *testing.T) {
+	edit := func(t *testing.T, f *cpFixture, from, to string) {
+		data := f.raw(t)
+		if !bytes.Contains(data, []byte(from)) {
+			t.Fatalf("%q not in the checkpoint", from)
+		}
+		data = bytes.Replace(data, []byte(from), []byte(to), 1)
+		if err := os.WriteFile(f.path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := map[string]func(t *testing.T, f *cpFixture){
+		"too old": func(t *testing.T, f *cpFixture) {
+			f.confirmedProcess(t)
+			f.clock.t = f.clock.t.Add(8 * 24 * time.Hour)
+		},
+		"far in the future": func(t *testing.T, f *cpFixture) {
+			f.confirmedProcess(t)
+			f.clock.t = f.clock.t.Add(-8 * 24 * time.Hour)
+		},
+		"corrupt": func(t *testing.T, f *cpFixture) {
+			if err := os.WriteFile(f.path, []byte(`{"version":1,"dp_type":"test","saved_at":`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"other dp type": func(t *testing.T, f *cpFixture) {
+			f.confirmedProcess(t)
+			edit(t, f, `"dp_type": "test"`, `"dp_type": "popcache"`)
+		},
+		"object outside the file store": func(t *testing.T, f *cpFixture) {
+			f.confirmedProcess(t)
+			edit(t, f, `"object": "lb.o"`, `"object": "../evil.o"`)
+		},
+		"readable by others": func(t *testing.T, f *cpFixture) {
+			f.confirmedProcess(t)
+			if err := os.Chmod(f.path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"missing": func(t *testing.T, f *cpFixture) {},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newCPFixture(t)
+			setup(t, f)
+			h := &restoreHooks{}
+			cp, _ := f.process(h)
+			if f.restore(cp, h) {
+				t.Fatal("restored")
+			}
+			if len(h.calls) != 0 {
+				t.Fatalf("hooks called: %q", h.calls)
+			}
+		})
+	}
+}
+
+func TestRefreshMovesSavedAtOnlyWhenSettled(t *testing.T) {
+	f := newCPFixture(t)
+	cp, s := f.process(&restoreHooks{})
+	gen := cp.markConnected()
+	pushAll(t, s)
+	f.clock.t = f.clock.t.Add(6 * 24 * time.Hour)
+	before := f.raw(t)
+	cp.refresh(gen) // not settled yet: no confirmation
+	if !bytes.Equal(before, f.raw(t)) {
+		t.Fatal("refresh before settle rewrote the checkpoint")
+	}
+	cp.settle(gen)
+	f.clock.t = f.clock.t.Add(6 * 24 * time.Hour)
+	cp.refresh(gen) // still connected and settled: the content is confirmed again
+	f.clock.t = f.clock.t.Add(6 * 24 * time.Hour)
+	h := &restoreHooks{}
+	next, _ := f.process(h)
+	if !f.restore(next, h) {
+		t.Fatal("a refreshed checkpoint aged out")
+	}
+}
+
+func TestStartCheckpointOptInAndDisable(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	dir := t.TempDir()
+	cfg := Config{DataDir: dir, App: "test", Restore: RestoreConfig{After: time.Hour}}
+	path := CheckpointPath(cfg)
+	tmp := filepath.Join(dir, ".applied.test.json.tmp-123")
+	for _, p := range []string{path, tmp} {
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg.Hooks = nopHooks{} // not Restorable: nothing recorded, no file touched
+	if cp := startCheckpoint(ctx, cfg, dir, logger); cp != nil {
+		t.Fatal("checkpoint for Hooks without Restorable")
+	}
+	for _, p := range []string{path, tmp} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("non-Restorable agent touched %s: %v", p, err)
+		}
+	}
+
+	cfg.Hooks = &restoreHooks{}
+	if cp := startCheckpoint(ctx, cfg, dir, logger); cp == nil {
+		t.Fatal("no checkpoint for Restorable Hooks")
+	}
+	if _, err := os.Stat(tmp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a crashed write's temp file survived: %v", err)
+	}
+
+	cfg.Restore.After = 0 // disabled: no checkpoint, and the secret is not left at rest
+	if cp := startCheckpoint(ctx, cfg, dir, logger); cp != nil {
+		t.Fatal("checkpoint while disabled")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("disabled restore left the checkpoint: %v", err)
+	}
+}
+
+func TestNonRestorableServiceCallsHooksDirectly(t *testing.T) {
+	h := &restoreHooks{}
+	s := &dpService{hooks: h, runCtx: bg, logger: slog.New(slog.DiscardHandler)}
+	bind(t, s, "eth1")
+	if len(h.calls) != 1 {
+		t.Fatalf("calls = %q", h.calls)
+	}
+}
+
+func TestRefreshInterval(t *testing.T) {
+	for _, c := range []struct{ maxAge, want time.Duration }{
+		{0, time.Hour},
+		{week, time.Hour},
+		{2 * time.Hour, 30 * time.Minute},
+		{time.Minute, time.Minute},
+	} {
+		if got := refreshInterval(c.maxAge); got != c.want {
+			t.Errorf("refreshInterval(%s) = %s, want %s", c.maxAge, got, c.want)
+		}
+	}
+}

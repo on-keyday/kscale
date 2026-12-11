@@ -10,13 +10,16 @@
 // dataplane.Run. The controller keeps ksdk's stateful stage-or-apply lifecycle:
 // VIP / secret / interface / MTU are staged before StartDataplane, then applied
 // live to the eBPF driver. The driver is a logging stub (--driver stub) or the
-// real l4lbdrv.L4LB (--driver l4lb, needs an XDP host).
+// real l4lbdrv.L4LB (--driver l4lb, needs an XDP host). With --restore-after the
+// node keeps serving across a reboot while the control plane is unreachable: it
+// replays the last config the control plane applied (dataplane.Restorable).
 package main
 
 import (
 	"flag"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/sigctx"
@@ -43,6 +46,8 @@ func main() {
 	pinDir := fs.String("ebpf-pin-dir", "", "l4lb: eBPF pin directory")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
+	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has not connected this long after startup, restore the last config it applied (<data>/applied.l4lb.json, which holds the QUIC-LB shared secret); 0 disables and deletes that file")
+	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a config last confirmed by a connected control plane longer ago than this (0 = no limit)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 	ctx, stop := sigctx.Context()
@@ -63,6 +68,12 @@ func main() {
 	}, factory, logger)
 
 	if *autoStart {
+		if *restoreAfter > 0 {
+			// The node starts without the control plane already; a restore would
+			// then fail binding the interface of a running dataplane.
+			logger.Info("--auto-start: restoring the last applied config is disabled")
+			*restoreAfter = 0
+		}
 		if err := ctrl.Start(ctx); err != nil {
 			logger.Error("auto-start", "error", err)
 			os.Exit(1)
@@ -77,6 +88,7 @@ func main() {
 		Domain:  domain,
 		FileDir: *fileDir,
 		Hooks:   ctrl,
+		Restore: dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("dpagent exited", "error", err)
 		os.Exit(1)

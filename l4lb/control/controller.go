@@ -248,6 +248,13 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 // DpType identifies this dataplane to the common substrate (dataplane.Hooks).
 func (c *Controller) DpType() string { return "l4lb" }
 
+// RestoresAppliedConfig opts l4lb into dataplane.Restorable: every setting it
+// serves arrives through the Hooks, and staged values replayed before Start
+// build the same driver the control plane's pushes would.
+func (c *Controller) RestoresAppliedConfig() {}
+
+var _ dataplane.Restorable = (*Controller)(nil)
+
 // Stats returns the per-dp extra Stats entries reported via StreamStats: the
 // observed VIP set as the Vip resource's status, plus the eBPF stat counters when
 // the live driver is running on an XDP host. The substrate supplies node identity
@@ -413,11 +420,16 @@ func (c *Controller) Stop() error {
 	if c.drv == nil {
 		return fmt.Errorf("l4lb: not started")
 	}
-	err := c.drv.Close()
+	// The driver is gone whatever Close reports, so Stop succeeded: an error here
+	// would leave the caller (and the applied-config checkpoint) believing the
+	// dataplane still runs, and a retry would only get "not started".
+	if err := c.drv.Close(); err != nil && c.logger != nil {
+		c.logger.Warn("l4lb: close on stop", "error", err)
+	}
 	c.drv = nil
 	c.loaded = objectIdentity{}
 	c.lc.SetStopped()
-	return err
+	return nil
 }
 
 // UpdateVip stages (before start) or applies (after) a VIP, choosing v4/v6.

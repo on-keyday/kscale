@@ -111,6 +111,8 @@ type Config struct {
 	FileDir       string
 	Hooks         Hooks
 	RegisterExtra func(mgr *rpc.RPCManager)
+	// Restore applies to Hooks that implement Restorable (see there).
+	Restore RestoreConfig
 }
 
 // Run is the substrate entry point. It enrolls (or reuses a saved cert), connects
@@ -149,6 +151,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	// the boot cert is), and each manager removes every file in its directory that
 	// its own slots do not run.
 	objects := newAgentObjects(ObjectDir(cfg), cfg.Hooks, logger)
+
+	// The ServerID derives from the CN alone, so it is known before any connection:
+	// a restored dataplane reports the same LbId the control plane will assign.
+	cfg.Hooks.SetServerID(serverIDFromCN(cn))
+	cp := startCheckpoint(ctx, cfg, fileDir, logger)
 
 	savePath := filepath.Join(cfg.DataDir, "client."+cfg.App+".boot")
 	tokenPath := filepath.Join(cfg.DataDir, "bootstrap."+cfg.App+".token")
@@ -194,10 +201,22 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			}
 			continue
 		}
+		gen := 0
+		if cp != nil {
+			gen = cp.markConnected()
+			safe.Go(logger, "checkpoint-connection", func() {
+				cp.watchConnection(p.Context(), gen, cfg.Restore.After, refreshInterval(cfg.Restore.MaxAge))
+			})
+		}
 
 		logger.Info("dataplane: connected; serving DataplaneService",
 			"addr", cfg.Addr, "common_name", cn, "dp_type", cfg.Hooks.DpType())
-		err = serve(ctx, p, cfg, cn, fileDir, objects, logger)
+		err = serve(ctx, p, cfg, cn, fileDir, objects, cp, logger)
+		if cp != nil {
+			// serve may return before the peer's context ends; the connection is
+			// over either way, and a pending restore must not wait on it.
+			cp.markDisconnected(gen)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -225,7 +244,7 @@ func serverIDFromCN(cn string) uint32 {
 // serve registers the common DataplaneService (+ RegisterExtra) on a fresh RPC
 // manager, wires the magic registry (RPCS -> RPC dispatch, HTTP -> metrics when
 // the dp exposes prometheus), and runs the accept-loop until it errors.
-func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, objects *ObjectManager, logger *slog.Logger) error {
+func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, objects *ObjectManager, cp *checkpoint, logger *slog.Logger) error {
 	// Serve on the peer's per-connection context: when the connection dies
 	// (transport error, peer close, or liveness timeout) it is cancelled, so the
 	// AcceptBidirectionalStream loop below returns and Run()'s reconnect loop
@@ -242,7 +261,7 @@ func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, ob
 	// it from the stable CN here is self-consistent (the node's connid generator and
 	// its reported LbId agree) and needs no extra RPC round-trip.
 	cfg.Hooks.SetServerID(serverIDFromCN(cn))
-	pb.RegisterDataplaneServiceServer(mgr, &dpService{hooks: cfg.Hooks, fileDir: fileDir, objects: objects, cn: cn, peer: p, runCtx: runCtx, logger: logger})
+	pb.RegisterDataplaneServiceServer(mgr, &dpService{hooks: cfg.Hooks, fileDir: fileDir, objects: objects, cp: cp, cn: cn, peer: p, runCtx: runCtx, logger: logger})
 	if cfg.RegisterExtra != nil {
 		cfg.RegisterExtra(mgr)
 	}
@@ -518,14 +537,33 @@ type dpService struct {
 	hooks   Hooks
 	fileDir string
 	objects *ObjectManager
-	cn      string
-	peer    *peer.Peer
+	// cp checkpoints what the Hooks accepted (nil unless the Hooks are Restorable
+	// and restore is enabled).
+	cp   *checkpoint
+	cn   string
+	peer *peer.Peer
 	// runCtx is the agent-lifetime ctx (Run's), not the connection's.
 	runCtx context.Context
 	logger *slog.Logger
 }
 
 var _ pb.DataplaneServiceServer = (*dpService)(nil)
+
+// apply runs a Hooks call and, when the agent checkpoints, records its value.
+func (s *dpService) apply(f field, call func() error, update func(*AppliedConfig)) error {
+	if s.cp == nil {
+		return call()
+	}
+	return s.cp.record(f, call, update)
+}
+
+// storePath resolves a name the control plane sent against the file store ("" stays "").
+func storePath(fileDir, name string) string {
+	if name == "" {
+		return ""
+	}
+	return filepath.Join(fileDir, name)
+}
 
 // StreamStats streams a StatBatch every 2s until the control plane closes it. The
 // base Stats carries node identity + host realtime (and the latest RTT if a Pong
@@ -646,15 +684,12 @@ func (s *dpService) SetBalancerObject(ctx context.Context, req *pb.DataplaneServ
 	if !ok {
 		return nil, fmt.Errorf("this node does not support balancer objects")
 	}
-	binPath := req.Object
-	if binPath != "" {
-		binPath = filepath.Join(s.fileDir, req.Object)
-	}
-	cryptoBin := req.CryptoObject
-	if cryptoBin != "" {
-		cryptoBin = filepath.Join(s.fileDir, req.CryptoObject)
-	}
-	if err := setter.SetBalancerObject(binPath, cryptoBin, req.PinDir); err != nil {
+	err := s.apply(fieldObject, func() error {
+		return setter.SetBalancerObject(storePath(s.fileDir, req.Object), storePath(s.fileDir, req.CryptoObject), req.PinDir)
+	}, func(c *AppliedConfig) {
+		c.BalancerObject = &AppliedObject{Object: req.Object, CryptoObject: req.CryptoObject, PinDir: req.PinDir}
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &wkt.Empty{}, nil
@@ -696,7 +731,14 @@ func (s *dpService) SetPortRoutes(ctx context.Context, req *pb.DataplaneServiceS
 			Dest:  stat.DestEntry{IPAddr: ip, HardwareAddr: net.HardwareAddr(r.Dest.HardwareAddr)},
 		})
 	}
-	if err := setter.SetPortRoutes(routes); err != nil {
+	err := s.apply(fieldPortRoutes, func() error { return setter.SetPortRoutes(routes) }, func(c *AppliedConfig) {
+		out := make([]AppliedRoute, len(routes))
+		for i, r := range routes {
+			out[i] = AppliedRoute{Proto: r.Proto, Port: r.Port, Dest: (*toApplied([]stat.DestEntry{r.Dest}))[0]}
+		}
+		c.PortRoutes = &out
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &wkt.Empty{}, nil
@@ -835,11 +877,11 @@ func (s *dpService) RemoveDir(ctx context.Context, req *pb.DataplaneServiceRemov
 // said Running — nothing ever restarted them. The dataplane now runs until
 // StopDataplane or the agent exits, exactly as with --auto-start.
 func (s *dpService) StartDataplane(ctx context.Context, _ *wkt.Empty) (*wkt.Empty, error) {
-	return &wkt.Empty{}, s.hooks.Start(s.runCtx)
+	return &wkt.Empty{}, s.apply(fieldRun, func() error { return s.hooks.Start(s.runCtx) }, func(c *AppliedConfig) { c.Run = runRunning })
 }
 
 func (s *dpService) StopDataplane(ctx context.Context, _ *wkt.Empty) (*wkt.Empty, error) {
-	return &wkt.Empty{}, s.hooks.Stop()
+	return &wkt.Empty{}, s.apply(fieldRun, s.hooks.Stop, func(c *AppliedConfig) { c.Run = runStopped })
 }
 
 func (s *dpService) UpdateVip(ctx context.Context, req *pb.DataplaneServiceUpdateVipRequest) (*wkt.Empty, error) {
@@ -847,7 +889,7 @@ func (s *dpService) UpdateVip(ctx context.Context, req *pb.DataplaneServiceUpdat
 	if err != nil {
 		return nil, fmt.Errorf("dataplane: invalid vip %q: %w", req.Vip, err)
 	}
-	return &wkt.Empty{}, s.hooks.UpdateVip(vip, req.IcmpEcho)
+	return &wkt.Empty{}, s.apply(fieldVips, func() error { return s.hooks.UpdateVip(vip, req.IcmpEcho) }, func(c *AppliedConfig) { c.setVip(vip, req.IcmpEcho) })
 }
 
 func (s *dpService) UpdateDestinations(ctx context.Context, req *pb.DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error) {
@@ -863,7 +905,7 @@ func (s *dpService) UpdateDestinations(ctx context.Context, req *pb.DataplaneSer
 			IPAddr:       ip,
 		})
 	}
-	return &wkt.Empty{}, s.hooks.UpdateDestinations(dests)
+	return &wkt.Empty{}, s.apply(fieldDests, func() error { return s.hooks.UpdateDestinations(dests) }, func(c *AppliedConfig) { c.Dests = toApplied(dests) })
 }
 
 func (s *dpService) UpdateRemote(ctx context.Context, req *pb.DataplaneServiceUpdateRemoteRequest) (*wkt.Empty, error) {
@@ -879,15 +921,17 @@ func (s *dpService) UpdateRemote(ctx context.Context, req *pb.DataplaneServiceUp
 			IPAddr:       ip,
 		})
 	}
-	return &wkt.Empty{}, s.hooks.UpdateRemote(remotes)
+	return &wkt.Empty{}, s.apply(fieldRemotes, func() error { return s.hooks.UpdateRemote(remotes) }, func(c *AppliedConfig) { c.Remotes = toApplied(remotes) })
 }
 
 func (s *dpService) SyncSecret(ctx context.Context, req *pb.DataplaneServiceSyncSecretRequest) (*wkt.Empty, error) {
-	return &wkt.Empty{}, s.hooks.SyncSecret(req.SharedSecret)
+	secret := append([]byte(nil), req.SharedSecret...)
+	return &wkt.Empty{}, s.apply(fieldSecret, func() error { return s.hooks.SyncSecret(secret) }, func(c *AppliedConfig) { c.Secret = &secret })
 }
 
 func (s *dpService) BindInterface(ctx context.Context, req *pb.DataplaneServiceBindInterfaceRequest) (*wkt.Empty, error) {
-	return &wkt.Empty{}, s.hooks.BindInterface(req.Interface)
+	iface := req.Interface
+	return &wkt.Empty{}, s.apply(fieldInterface, func() error { return s.hooks.BindInterface(iface) }, func(c *AppliedConfig) { c.Interface = &iface })
 }
 
 func (s *dpService) UpdateMtu(ctx context.Context, req *pb.DataplaneServiceUpdateMtuRequest) (*wkt.Empty, error) {
@@ -895,5 +939,6 @@ func (s *dpService) UpdateMtu(ctx context.Context, req *pb.DataplaneServiceUpdat
 	if _, err := fmt.Sscanf(req.Mtu, "%d", &mtu); err != nil {
 		return nil, fmt.Errorf("dataplane: invalid mtu %q: %w", req.Mtu, err)
 	}
-	return &wkt.Empty{}, s.hooks.UpdateMtu(uint16(mtu))
+	m := uint16(mtu)
+	return &wkt.Empty{}, s.apply(fieldMTU, func() error { return s.hooks.UpdateMtu(m) }, func(c *AppliedConfig) { c.MTU = &m })
 }
