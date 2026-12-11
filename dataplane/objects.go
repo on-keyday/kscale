@@ -32,11 +32,13 @@ type ObjectSlots interface {
 	ObjectSlots() map[string]ObjectSlot
 }
 
-// objectManager converges an agent's slots to the dp_object set the control plane
+// ObjectManager converges an agent's slots to the dp_object set the control plane
 // pushes (SyncObjects). Files land in dir under content-addressed names, so a new
 // set never overwrites the files a running set was loaded from; after each sync,
 // files no loaded set references are removed (dir is owned by the manager).
-type objectManager struct {
+// dataplane.Run builds one per agent; it is exported so an agent's tests can drive
+// their slots through the same Sync.
+type ObjectManager struct {
 	dir    string
 	slots  map[string]ObjectSlot
 	logger *slog.Logger
@@ -51,14 +53,15 @@ type objectFile struct {
 	path string // where it lives in dir
 }
 
-func newObjectManager(dir string, slots map[string]ObjectSlot, logger *slog.Logger) *objectManager {
-	return &objectManager{dir: dir, slots: slots, logger: logger, loaded: map[string]map[string]objectFile{}}
+// NewObjectManager returns a manager that keeps the slots' files in dir.
+func NewObjectManager(dir string, slots map[string]ObjectSlot, logger *slog.Logger) *ObjectManager {
+	return &ObjectManager{dir: dir, slots: slots, logger: logger, loaded: map[string]map[string]objectFile{}}
 }
 
 // Sync loads every desired slot whose set differs from what it runs, unloads loaded
 // slots the set no longer declares, then removes unreferenced files. A failing slot
 // does not stop the others; all errors are returned joined.
-func (m *objectManager) Sync(objects []*pb.DesiredObject) error {
+func (m *ObjectManager) Sync(objects []*pb.DesiredObject) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -93,7 +96,7 @@ func (m *objectManager) Sync(objects []*pb.DesiredObject) error {
 	return errors.Join(errs...)
 }
 
-func (m *objectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObject) error {
+func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObject) error {
 	n := 0
 	for _, o := range all {
 		if o.Slot == d.Slot {
@@ -134,7 +137,7 @@ func (m *objectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 }
 
 // validateSet checks one load unit and resolves each file's digest and path.
-func (m *objectManager) validateSet(d *pb.DesiredObject) (map[string]objectFile, error) {
+func (m *ObjectManager) validateSet(d *pb.DesiredObject) (map[string]objectFile, error) {
 	if len(d.Files) == 0 {
 		return nil, fmt.Errorf("dp_object slot %q: no files", d.Slot)
 	}
@@ -170,7 +173,7 @@ func sameSet(a, b map[string]objectFile) bool {
 
 // collectLocked removes every file in dir that no loaded set references —
 // including the files of a set that failed to load (the next sync re-sends them).
-func (m *objectManager) collectLocked() error {
+func (m *ObjectManager) collectLocked() error {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -198,7 +201,7 @@ func (m *objectManager) collectLocked() error {
 
 // LoadedItems reports what each slot runs as "<slot>/<role>=<name>@sha256:<12 hex>",
 // sorted — the dp_object stat the control plane surfaces per node.
-func (m *objectManager) LoadedItems() []string {
+func (m *ObjectManager) LoadedItems() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var items []string
@@ -213,10 +216,10 @@ func (m *objectManager) LoadedItems() []string {
 
 // newAgentObjects builds the manager for an agent's Hooks: its slots when the Hooks
 // offer ObjectSlots, none otherwise (then only an empty SyncObjects succeeds).
-func newAgentObjects(dir string, hooks Hooks, logger *slog.Logger) *objectManager {
+func newAgentObjects(dir string, hooks Hooks, logger *slog.Logger) *ObjectManager {
 	slots := map[string]ObjectSlot{}
 	if s, ok := hooks.(ObjectSlots); ok {
 		slots = s.ObjectSlots()
 	}
-	return newObjectManager(dir, slots, logger)
+	return NewObjectManager(dir, slots, logger)
 }

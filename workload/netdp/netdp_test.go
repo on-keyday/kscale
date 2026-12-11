@@ -973,3 +973,64 @@ func TestHandshakeUsesHalfOpenTable(t *testing.T) {
 		t.Fatal("UDP recorded in netdp_flows_syn")
 	}
 }
+
+// Unload (no dp_object declares slot netdp any more) must not open the pods'
+// egress: the fence that replaces the object drops a reply the object would have
+// sent, a local_ports reply and everything else but ARP, and nothing is steered.
+func TestUnloadFencesEgress(t *testing.T) {
+	d := loadForTest(t)
+	steer(t, d, clientIP, 6, 40000, 8080)
+	reply := podReply(clientIP, 6, 8080, 40000, 0x10)
+	if ret := egress(t, d, reply); ret != tcActRedirect {
+		t.Fatalf("before unload: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	if err := d.Unload(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, obj := d.Loaded(); ok || obj != "" {
+		t.Fatalf("Loaded() = %v, %q after Unload, want false", ok, obj)
+	}
+	if !d.Fenced() || d.fence == nil {
+		t.Fatal("no fence after Unload")
+	}
+	seg := tcpSegmentFlags(podIP, nodeIP, 9090, 41000, 0x10, nil)
+	local := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 6, len(seg)), seg...)...)
+	for name, in := range map[string][]byte{
+		"VIP reply":         reply,
+		"UDP VIP reply":     podReply(clientIP, 17, 4433, 40000, 0),
+		"local_ports reply": local,
+		"IPv6":              append(ethType(hostMAC, podMAC, 0x86dd), make([]byte, 60)...),
+	} {
+		if ret, _ := run(t, d.fence, in); ret != tcActShot {
+			t.Errorf("%s through the fence: verdict %d, want TC_ACT_SHOT", name, ret)
+		}
+	}
+	if ret, _ := run(t, d.fence, append(ethType(hostMAC, podMAC, 0x0806), make([]byte, 28)...)); ret != tcActOK {
+		t.Errorf("ARP through the fence: verdict %d, want TC_ACT_OK", ret)
+	}
+	if err := d.LocalReady(strings.Repeat("cd", 32)); err == nil {
+		t.Error("LocalReady after Unload: want an error (no local_ports without an object)")
+	}
+	if err := d.Unload(); err != nil {
+		t.Fatalf("second Unload: %v", err)
+	}
+}
+
+// Loading an object after Unload replaces the fence and refills the maps from
+// the kept state.
+func TestLoadAfterUnload(t *testing.T) {
+	d := loadForTest(t)
+	if err := d.Unload(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.LoadObject(objPath); err != nil {
+		t.Fatal(err)
+	}
+	if d.Fenced() {
+		t.Fatal("fence still set after LoadObject")
+	}
+	steer(t, d, clientIP, 6, 40000, 8080)
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActRedirect {
+		t.Fatalf("after reload: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+}

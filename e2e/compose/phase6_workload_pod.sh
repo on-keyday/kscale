@@ -10,10 +10,15 @@
 #     (it really is a separate netns);
 #   - VIP:8081 (no pod owns it) still takes popcache's kernel path -> refused;
 #   - IPIP from a non-l4lb source is not decapped (datapath counter in_not_lb_src);
-#   - the datapath object comes from the CP (cplane-file -> node-file ->
-#     workload-netdp-object, selected BEFORE the file lands, so the agent must
-#     load it on arrival), and replacing it with another object keeps VIP:8080
-#     serving (programs swapped under the live tcx links, maps refilled).
+#   - the datapath object comes from the CP as a dp_object (slot netdp, role
+#     main = a cplane-file), and replacing it with another object keeps VIP:8080
+#     serving (programs swapped under the live tcx links, maps refilled); the
+#     replaced object's file is collected from the node, and the CP refuses to
+#     delete the cplane-file the running entry references;
+#   - a workload-netdp-object (deprecated) declared beside it is ignored;
+#   - deleting the dp_object fences the pods (fail closed): VIP:8080 stops, the
+#     pod's veth runs the built-in fence instead of the object's programs, and
+#     the node's object store empties; declaring it again restores VIP:8080.
 # Also runs the netdp BPF_PROG_TEST_RUN unit tests inside the privileged node.
 # SYSTEM docker only; needs registry access (busybox, pause).
 set -e
@@ -60,13 +65,20 @@ echo "workload node joined: $WL"
 # attached once the object loads).
 must --resource interface --op apply --node $WL --interface eth0
 
-echo "=== datapath object from the CP: select first, deliver second ==="
+echo "=== datapath object from the CP: dp_object slot netdp ==="
 must --resource cplane-file --op upload --file-name netdp.o --content /objs/netdp.o
+must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp.o
+waitlog 'netdp: object loaded.*dp_objects/workload/[0-9a-f]{16}-netdp\.o.*replaced=false' "the dp_object to load"
+echo "ok: loaded from dp_object"
+
+echo "=== workload-netdp-object (deprecated) beside the dp_object is ignored ==="
 must --resource workload-netdp-object --op apply --node $WL --object netdp.o
-waitlog 'netdp: object selected; waiting for the file.*netdp.o' "the agent to stage the selection"
-must --resource node-file --op apply --name netdp-wl --node $WL --cplane-file netdp.o --save-as netdp.o
-waitlog 'netdp: object loaded.*netdp.o.*replaced=false' "the object to load on arrival"
-echo "ok: loaded on arrival"
+waitlog 'workload_netdp_object ignored: dp_object declares slot netdp' "the agent to ignore workload_netdp_object"
+must --resource workload-netdp-object --op delete --node $WL
+legacy_ok=1
+if $DC logs workloadnode 2>&1 | grep -E 'netdp: object loaded' | grep -vq 'dp_objects/workload/'; then
+	echo "FAIL: an object outside the dp_object store was loaded" >&2; legacy_ok=0
+fi
 
 echo "=== container apply: busybox httpd :8080, network pod ==="
 must --resource container --op apply --name web --node workload/node1 \
@@ -109,11 +121,26 @@ print(1 if items.get(wl)==[wl] and wl not in items.get(pop,[]) and pop in items.
 
 echo "=== replace the datapath object (netdp-v2.o) while serving ==="
 must --resource cplane-file --op upload --file-name netdp-v2.o --content /objs/netdp.o
-must --resource node-file --op apply --name netdp-wl-v2 --node $WL --cplane-file netdp-v2.o --save-as netdp-v2.o
-must --resource workload-netdp-object --op apply --node $WL --object netdp-v2.o
-waitlog 'netdp: object loaded.*netdp-v2.o.*replaced=true' "the object swap"
+must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp-v2.o
+waitlog 'netdp: object loaded.*-netdp-v2\.o.*replaced=true' "the object swap"
 swap_ok=$(curl3)
 echo "after swap: $swap_ok/3"
+
+echo "=== the replaced object's file is collected; the running one is reported and kept ==="
+store=$(ex workloadnode "ls /data/dp_objects/workload")
+echo "node store: $(echo $store)"
+gc_ok=0
+echo "$store" | grep -qE -- '-netdp-v2\.o$' && ! echo "$store" | grep -qE -- '-netdp\.o$' && gc_ok=1
+stat_ok=0
+cli --resource stats --op get --common_name $WL | grep -q 'netdp/main=netdp-v2.o@sha256:' && stat_ok=1
+
+echo "=== cplane-file delete: refused for the running object, allowed once unreferenced ==="
+out=$(cli --resource cplane-file --op delete --file-name netdp-v2.o)
+echo "$out" | tail -1
+refuse_ok=0
+echo "$out" | grep -q 'in use by netdp-wl' && cli --resource cplane-file --op list | grep -q 'netdp-v2.o' && refuse_ok=1
+out=$(cli --resource cplane-file --op delete --file-name netdp.o)
+echo "$out" | grep -q '^ALLOWED' || { echo "FAIL: deleting the unreferenced netdp.o: $out" >&2; refuse_ok=0; }
 
 echo "=== client -> VIP:8081 (no pod owns it; expect refused via popcache's kernel path) ==="
 ex client "curl -s -m 3 -o /dev/null http://$VIP:8081/; echo \"curl exit=\$? (7=refused, 28=timeout)\"" || true
@@ -140,18 +167,53 @@ echo "$prom" | grep -qE '^ksdk_workload_netdp_in_steered_total\{[^}]*\} [1-9]' &
 	echo "$prom" | grep -qE '^ksdk_workload_netdp_out_snat_total\{[^}]*\} [1-9]' &&
 	echo "$prom" | grep -qE '^ksdk_workload_netdp_steered_ports\{[^}]*\} 1$' && prom_ok=1
 
+echo "=== delete the dp_object: the pods are fenced, not opened ==="
+must --resource dp-object --op delete --name netdp-wl
+waitlog 'netdp: object unloaded; pod egress fenced' "the slot to unload"
+fence_vip=$(curl3)
+echo "VIP:8080 while fenced: $fence_vip/3"
+# The fence's verdicts (all but ARP dropped) are checked by the BPF_PROG_TEST_RUN
+# unit tests below; here: it is what runs on the pod's veth, and the object's
+# programs are gone. (Probing pod -> node with a connection proves nothing: the
+# node has no route back to the pod, so it fails with or without the fence.)
+VETH=$(ex workloadnode "ls /sys/class/net" | grep -E '^ksc[0-9a-f]{12}$' | head -1)
+net=$(ex workloadnode "bpftool net show dev $VETH" || true)
+echo "$net" | grep tcx || true
+fence_ok=0
+[ "$fence_vip" -eq 0 ] && echo "$net" | grep -qE 'tcx/ingress netdp_fence' && fence_ok=1
+if ex workloadnode "bpftool prog show" | grep -qE 'name netdp_(ingress|egress)'; then
+	echo "FAIL: the object's programs are still loaded" >&2; fence_ok=0
+fi
+store=$(ex workloadnode "ls /data/dp_objects/workload")
+[ -z "$store" ] || { echo "FAIL: files left after unload: $store" >&2; fence_ok=0; }
+must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp-v2.o
+waitlog 'netdp: object loaded.*-netdp-v2\.o.*replaced=false' "the object to load again"
+back_ok=$(curl3)
+echo "VIP:8080 after declaring it again: $back_ok/3"
+
 echo "=== netdp unit tests (BPF_PROG_TEST_RUN) inside the privileged node ==="
 unit_ok=0
 if (cd ../.. && CGO_ENABLED=0 go test -c -o e2e/compose/stage/netdp.test ./workload/netdp); then
 	docker cp stage/netdp.test "$($DC ps -q workloadnode)":/tmp/netdp.test
 	docker cp ../../workload/netdp/c/netdp.o "$($DC ps -q workloadnode)":/tmp/netdp.o
-	ex workloadnode "mkdir -p /tmp/netdp/c && mv /tmp/netdp.o /tmp/netdp/c/ && cd /tmp/netdp && /tmp/netdp.test -test.v 2>&1 | grep -E '^(--- |PASS|FAIL|ok)'" && unit_ok=1
+	# The binary's exit status, not grep's: a FAIL line also matches the filter.
+	if ex workloadnode "mkdir -p /tmp/netdp/c && mv /tmp/netdp.o /tmp/netdp/c/ && cd /tmp/netdp && /tmp/netdp.test -test.v > /tmp/netdp.out 2>&1; rc=\$?; grep -E '^(--- |PASS|FAIL|ok)' /tmp/netdp.out; exit \$rc"; then
+		unit_ok=1
+	fi
+	# The fence tests must have run, not skipped.
+	ex workloadnode "grep -qE '^--- PASS: TestUnloadFencesEgress' /tmp/netdp.out" || { echo "FAIL: fence test did not pass" >&2; unit_ok=0; }
 fi
 
 echo "=== result ==="
 fail=0
 [ "$ok" -eq 3 ] && echo "PASS: 3/3 VIP:8080 reached the pod-network workload" || { echo "FAIL: $ok/3 VIP:8080"; fail=1; }
 [ "$swap_ok" -eq 3 ] && echo "PASS: 3/3 VIP:8080 after replacing the datapath object" || { echo "FAIL: $swap_ok/3 after object swap"; fail=1; }
+[ "$legacy_ok" -eq 1 ] && echo "PASS: workload-netdp-object ignored beside the dp_object" || { echo "FAIL: workload-netdp-object loaded beside the dp_object"; fail=1; }
+[ "$gc_ok" -eq 1 ] && echo "PASS: replaced object file collected, running one kept" || { echo "FAIL: node object store wrong after the swap"; fail=1; }
+[ "$stat_ok" -eq 1 ] && echo "PASS: dp_object stat reports netdp-v2.o" || { echo "FAIL: dp_object stat missing"; fail=1; }
+[ "$refuse_ok" -eq 1 ] && echo "PASS: cplane-file delete refused while referenced" || { echo "FAIL: cplane-file delete guard"; fail=1; }
+[ "$fence_ok" -eq 1 ] && echo "PASS: dp_object delete fenced the pod (VIP 0/3, netdp_fence on its veth, object gone, store empty)" || { echo "FAIL: unload did not fence the pod"; fail=1; }
+[ "$back_ok" -eq 3 ] && echo "PASS: 3/3 VIP:8080 after declaring the dp_object again" || { echo "FAIL: $back_ok/3 after re-declaring"; fail=1; }
 [ "$iface_ok" = "1" ] && echo "PASS: interface applied_on attributed per declaration" || { echo "FAIL: interface applied_on mixes nodes"; fail=1; }
 [ "$spoof_ok" -eq 1 ] && echo "PASS: spoofed IPIP left alone" || { echo "FAIL: spoofed IPIP not counted"; fail=1; }
 [ "$prom_ok" -eq 1 ] && echo "PASS: netdp counters on /metrics" || { echo "FAIL: netdp counters not exported"; fail=1; }

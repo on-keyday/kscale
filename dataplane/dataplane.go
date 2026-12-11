@@ -80,6 +80,12 @@ func ResolveFileDir(cfg Config) string {
 	return filepath.Join(cfg.DataDir, "dp_files")
 }
 
+// ObjectDir is where an agent keeps the dp_object files its slots run:
+// <DataDir>/dp_objects/<App>.
+func ObjectDir(cfg Config) string {
+	return filepath.Join(cfg.DataDir, "dp_objects", cfg.App)
+}
+
 // FileReceiver is an optional Hooks capability: OnFileReceived is called after a
 // SendFile (node_file / dp-file send) has written name into the file store, so a
 // dp can act on a file that arrives after it was told to use it.
@@ -136,8 +142,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		return fmt.Errorf("dataplane: file dir: %w", err)
 	}
 	// dp_object sets live outside the file store (the dp-file plane can't touch them)
-	// and outlive a connection: what a slot runs survives reconnects.
-	objects := newAgentObjects(filepath.Join(cfg.DataDir, "dp_objects"), cfg.Hooks, logger)
+	// and outlive a connection: what a slot runs survives reconnects. One directory
+	// per app: agents of different apps may share DataDir (it is keyed by app, as
+	// the boot cert is), and each manager removes every file in its directory that
+	// its own slots do not run.
+	objects := newAgentObjects(ObjectDir(cfg), cfg.Hooks, logger)
 
 	savePath := filepath.Join(cfg.DataDir, "client."+cfg.App+".boot")
 	tokenPath := filepath.Join(cfg.DataDir, "bootstrap."+cfg.App+".token")
@@ -214,7 +223,7 @@ func serverIDFromCN(cn string) uint32 {
 // serve registers the common DataplaneService (+ RegisterExtra) on a fresh RPC
 // manager, wires the magic registry (RPCS -> RPC dispatch, HTTP -> metrics when
 // the dp exposes prometheus), and runs the accept-loop until it errors.
-func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, objects *objectManager, logger *slog.Logger) error {
+func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, objects *ObjectManager, logger *slog.Logger) error {
 	// Serve on the peer's per-connection context: when the connection dies
 	// (transport error, peer close, or liveness timeout) it is cancelled, so the
 	// AcceptBidirectionalStream loop below returns and Run()'s reconnect loop
@@ -506,7 +515,7 @@ type dpService struct {
 	pb.UnimplementedDataplaneServiceServer
 	hooks   Hooks
 	fileDir string
-	objects *objectManager
+	objects *ObjectManager
 	cn      string
 	peer    *peer.Peer
 	// runCtx is the agent-lifetime ctx (Run's), not the connection's.

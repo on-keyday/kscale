@@ -787,6 +787,9 @@ resources:
     # later changes (maps are refilled from the agent's state; counters restart).
     # Only the non-root agent's eBPF object is replaceable this way: the root-run
     # CNI plugin is deployed by Ansible and never through the file store.
+    # DEPRECATED: declare a dp_object with slot "netdp" (files: ["main=<file>"])
+    # instead. While both are declared for a node the agent runs the dp_object's and
+    # ignores this one (WARN); this resource is removed in a later change.
     - name: workload_netdp_object
       description: Which eBPF datapath object a workload node loads (per-node; reconciled via WorkloadService.SetNetdpObject)
       command_name: workload-netdp-object

@@ -67,10 +67,10 @@ func dirFiles(t *testing.T, dir string) []string {
 	return names
 }
 
-func newTestManager(t *testing.T, slots map[string]ObjectSlot) (*objectManager, string) {
+func newTestManager(t *testing.T, slots map[string]ObjectSlot) (*ObjectManager, string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "objects")
-	return newObjectManager(dir, slots, slog.New(slog.DiscardHandler)), dir
+	return NewObjectManager(dir, slots, slog.New(slog.DiscardHandler)), dir
 }
 
 func TestSyncObjectsLoadsSlotSetTogether(t *testing.T) {

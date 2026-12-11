@@ -28,3 +28,13 @@ func TestWriteFileAtomic(t *testing.T) {
 		t.Fatalf("leftover files: %v", entries)
 	}
 }
+
+// Agents of different apps may share DataDir; each must get its own object
+// directory, or one agent's GC removes the files another one runs.
+func TestObjectDirIsPerApp(t *testing.T) {
+	a := ObjectDir(Config{DataDir: "/data", App: "workload"})
+	b := ObjectDir(Config{DataDir: "/data", App: "l4lb"})
+	if a == b || a != "/data/dp_objects/workload" {
+		t.Fatalf("ObjectDir = %q, %q; want distinct per-app directories under /data/dp_objects", a, b)
+	}
+}

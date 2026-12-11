@@ -10,9 +10,10 @@
 // fresh Apply. The agent also runs the pod-network eBPF datapath (workload/netdp):
 // the VIP / interface / remote (l4lb fronts) hooks feed it, and every converge
 // re-syncs it with the running pod endpoints. Its eBPF object comes from the
-// control plane (workload_netdp_object -> SetNetdpObject, the file delivered by
-// node_file) and can be replaced at runtime; until one is loaded the datapath only
-// records state. The secret / MTU / destination hooks stay no-ops.
+// control plane — the dp_object slot "netdp" (role "main"), or, during the
+// migration, the deprecated workload_netdp_object -> SetNetdpObject with the file
+// delivered by node_file — and can be replaced at runtime; until one is loaded the
+// datapath only records state. The secret / MTU / destination hooks stay no-ops.
 package main
 
 import (
@@ -23,6 +24,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -55,7 +57,7 @@ func main() {
 	pullTimeout := fs.Duration("pull-timeout", 30*time.Minute, "upper bound on one image pull (pulls run in the background on their own CRI connection; a stalled download is also cut by containerd's own progress timeout)")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
-	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (workload_netdp_object). Loading needs CAP_BPF + CAP_NET_ADMIN")
+	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives. Loading needs CAP_BPF + CAP_NET_ADMIN")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 
@@ -151,19 +153,33 @@ func (s *workloadService) SetNetdpObject(ctx context.Context, req *pb.WorkloadSe
 	return &wkt.Empty{}, nil
 }
 
-// netdpObjects resolves the object the CP selects (a name in the node's file
-// store) and loads it — at once if the file is there, else when node_file
-// delivers it (the two reconciles are independent, so the selection can win the
-// race). A file arriving under the currently loaded name reloads it, so the
-// datapath can also be replaced by re-sending the same name with new content.
+// netdpLoader is the part of netdp.Datapath the object sources drive.
+type netdpLoader interface {
+	LoadObject(path string) error
+	Unload() error
+}
+
+// netdpObjects decides which object the datapath runs. Precedence, highest
+// first: the dp_object slot "netdp", the deprecated workload_netdp_object, the
+// --netdp-obj boot object. Each source replaces whatever runs when it arrives,
+// except that while the dp_object slot is loaded workload_netdp_object is ignored
+// (with a WARN): both declared for one node is the migration's middle step, and
+// dp_object is the one that stays.
+//
+// workload_netdp_object names a file in the node's file store and loads it — at
+// once if the file is there, else when node_file delivers it (the two reconciles
+// are independent, so the selection can win the race). A file arriving under the
+// currently loaded name reloads it, so the datapath can also be replaced by
+// re-sending the same name with new content.
 type netdpObjects struct {
-	dp      *netdp.Datapath
+	dp      netdpLoader
 	fileDir string
 	logger  *slog.Logger
 
-	mu      sync.Mutex
-	want    string // selected object name
-	current string // loaded object name
+	mu         sync.Mutex
+	want       string // workload_netdp_object's selected name
+	current    string // loaded workload_netdp_object name ("" when another source runs)
+	slotLoaded bool   // the dp_object slot runs its set
 }
 
 func (o *netdpObjects) set(name string) error {
@@ -178,6 +194,10 @@ func (o *netdpObjects) set(name string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.want = name
+	if o.slotLoaded {
+		o.logger.Warn("netdp: workload_netdp_object ignored: dp_object declares slot netdp for this node (workload_netdp_object is deprecated; delete it)", "object", name)
+		return nil
+	}
 	if name == o.current {
 		return nil
 	}
@@ -192,7 +212,7 @@ func (o *netdpObjects) set(name string) error {
 func (o *netdpObjects) fileReceived(name string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if name != o.want {
+	if name != o.want || o.slotLoaded {
 		return
 	}
 	if err := o.loadLocked(name); err != nil {
@@ -205,6 +225,55 @@ func (o *netdpObjects) loadLocked(name string) error {
 		return err
 	}
 	o.current = name
+	return nil
+}
+
+// netdpSlotRole is the one role a dp_object set for slot "netdp" has.
+const netdpSlotRole = "main"
+
+// netdpSlot is the dp_object slot "netdp" (dataplane.ObjectSlot).
+type netdpSlot struct{ o *netdpObjects }
+
+// Load runs the set's "main" object. On failure the datapath keeps what it ran
+// (LoadObject swaps only once the new object is ready).
+func (s netdpSlot) Load(files map[string]string) error {
+	path, ok := files[netdpSlotRole]
+	if !ok || len(files) != 1 {
+		roles := make([]string, 0, len(files))
+		for r := range files {
+			roles = append(roles, r)
+		}
+		sort.Strings(roles)
+		return fmt.Errorf("slot netdp takes exactly one file, role %q; got roles %q", netdpSlotRole, roles)
+	}
+	o := s.o
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := o.dp.LoadObject(path); err != nil {
+		return err
+	}
+	o.slotLoaded, o.current = true, ""
+	if o.want != "" {
+		o.logger.Warn("netdp: dp_object slot netdp replaces workload_netdp_object (deprecated; delete it)", "ignored", o.want)
+	}
+	return nil
+}
+
+// Unload runs when no dp_object declares slot netdp for this node any more. It
+// fences the pods instead of detaching: netdp also holds the pods' egress
+// default-deny, and a detached datapath would let pods reach the node and the
+// LAN (see netdp.Datapath.Unload). A workload_netdp_object still declared for
+// the node loads again on its next push (the CP re-sends it on change and on
+// connect), not from the name remembered here: that name may have been deleted
+// while dp_object was in force, and the agent is not told of deletions.
+func (s netdpSlot) Unload() error {
+	o := s.o
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := o.dp.Unload(); err != nil {
+		return err
+	}
+	o.slotLoaded, o.current, o.want = false, "", ""
 	return nil
 }
 
@@ -306,7 +375,8 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 	return resp, nil
 }
 
-// workloadHooks satisfies dataplane.Hooks (and dataplane.FileReceiver). VIP /
+// workloadHooks satisfies dataplane.Hooks (and dataplane.FileReceiver,
+// dataplane.ObjectSlots). VIP /
 // interface / remote feed the pod-network datapath's state (applied once an
 // object is loaded); the rest are no-ops (no l4lb/popcache dataplane here).
 type workloadHooks struct {
@@ -349,6 +419,11 @@ func (h *workloadHooks) BindInterface(iface string) error {
 
 // OnFileReceived lets a selected datapath object load once node_file delivers it.
 func (h *workloadHooks) OnFileReceived(name string) { h.objects.fileReceived(name) }
+
+// ObjectSlots offers the datapath to dp_object as slot "netdp".
+func (h *workloadHooks) ObjectSlots() map[string]dataplane.ObjectSlot {
+	return map[string]dataplane.ObjectSlot{"netdp": netdpSlot{h.objects}}
+}
 
 // UpdateRemote receives the l4lb fronts (peering l4lb -> workload): the only
 // sources whose IPIP the datapath will decap.

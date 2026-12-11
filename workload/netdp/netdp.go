@@ -9,12 +9,16 @@
 //
 // The Datapath keeps that desired state itself, independent of any loaded
 // object, so the object can arrive late and be replaced at runtime
-// (workload_netdp_object): LoadObject builds the new collection, refills its maps
-// from the state, then swaps the programs under the existing tcx links.
+// (dp_object slot "netdp", or the older workload_netdp_object): LoadObject builds
+// the new collection, refills its maps from the state, then swaps the programs
+// under the existing tcx links. Unload drops the object but keeps every pod's
+// egress closed (a built-in program that passes only ARP), so taking the object
+// away never opens the pods' egress.
 // See notes/ai/2026_09_25_workload_pod_netns_ebpf_design.md.
 package netdp
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,6 +29,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/link"
 	"github.com/vishvananda/netlink"
 
@@ -118,11 +123,14 @@ type Datapath struct {
 	localAddrs map[[4]byte]bool
 	veths      map[string]int // host veth name -> ifindex
 
-	// Loaded object (nil until LoadObject) and its attachments.
+	// Loaded object (nil until LoadObject and after Unload) and its attachments.
 	coll      *ebpf.Collection
 	object    string
 	nicLink   link.Link
 	vethLinks map[string]link.Link // host veth name -> egress tcx link
+	// fence is the egress program while no object is loaded after Unload (nil
+	// before the first Unload and while an object is loaded).
+	fence *ebpf.Program
 }
 
 // New returns a Datapath with no object loaded: it records state until
@@ -203,13 +211,17 @@ func (d *Datapath) LoadObject(objPath string) error {
 	}
 
 	old := d.coll
-	if err := d.swapPrograms(old, coll); err != nil {
+	if err := d.swapPrograms(coll.Programs["netdp_ingress"], coll.Programs["netdp_egress"]); err != nil {
 		coll.Close()
 		return err
 	}
 	d.coll, d.object = coll, objPath
 	if old != nil {
 		old.Close()
+	}
+	if d.fence != nil {
+		d.fence.Close()
+		d.fence = nil
 	}
 	// First load with an interface already bound: attach now.
 	if d.nicLink == nil && d.nic != "" {
@@ -253,38 +265,126 @@ func (d *Datapath) carryFlows(spec *ebpf.CollectionSpec) ebpf.CollectionOptions 
 	return opts
 }
 
-// swapPrograms points every existing link at next's programs. If one update
-// fails, the ones already moved go back to prev's programs.
-func (d *Datapath) swapPrograms(prev, next *ebpf.Collection) error {
+// swapPrograms points the NIC link at ingress and every veth link at egress. If
+// one update fails, the links already moved go back to the programs they ran.
+func (d *Datapath) swapPrograms(ingress, egress *ebpf.Program) error {
 	type moved struct {
 		l    link.Link
-		prog string
+		prev *ebpf.Program
 	}
 	var done []moved
-	update := func(l link.Link, prog string) error {
-		if err := l.Update(next.Programs[prog]); err != nil {
+	update := func(l link.Link, prev, next *ebpf.Program) error {
+		if err := l.Update(next); err != nil {
 			return err
 		}
-		done = append(done, moved{l, prog})
+		done = append(done, moved{l, prev})
 		return nil
 	}
 	fail := func(what string, err error) error {
 		for _, m := range done {
-			_ = m.l.Update(prev.Programs[m.prog])
+			_ = m.l.Update(m.prev)
 		}
 		return fmt.Errorf("netdp: swap %s: %w", what, err)
 	}
 	if d.nicLink != nil {
-		if err := update(d.nicLink, "netdp_ingress"); err != nil {
+		if err := update(d.nicLink, d.coll.Programs["netdp_ingress"], ingress); err != nil {
 			return fail("ingress on "+d.nic, err)
 		}
 	}
+	prevEgress := d.egressProgLocked()
 	for name, l := range d.vethLinks {
-		if err := update(l, "netdp_egress"); err != nil {
+		if err := update(l, prevEgress, egress); err != nil {
 			return fail("egress on "+name, err)
 		}
 	}
 	return nil
+}
+
+// egressProgLocked is what runs on the pod veths: the object's egress program,
+// the fence after Unload, or nil (nothing attached yet).
+func (d *Datapath) egressProgLocked() *ebpf.Program {
+	if d.coll != nil {
+		return d.coll.Programs["netdp_egress"]
+	}
+	return d.fence
+}
+
+// Unload stops running the loaded object without opening the pods' egress: every
+// pod veth switches to a built-in program that drops all but ARP (new pod veths
+// get it too), and the NIC's ingress program is detached, so nothing is steered
+// into the pods. The desired state is kept for the next LoadObject. If a veth
+// cannot be switched, the object keeps running and the error is returned.
+//
+// Detaching instead would leave the pods' egress unfiltered (the default-deny
+// lives in the egress program), so the fence stays until an object is loaded
+// again or the agent exits (the tcx links are not pinned).
+func (d *Datapath) Unload() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.coll == nil && d.fence != nil {
+		return nil
+	}
+	fence, err := newFence()
+	if err != nil {
+		return err
+	}
+	// Veths first: if one cannot take the fence, the object stays as it was.
+	prev := d.egressProgLocked()
+	var moved []link.Link
+	for name, l := range d.vethLinks {
+		if err := l.Update(fence); err != nil {
+			for _, m := range moved {
+				_ = m.Update(prev)
+			}
+			fence.Close()
+			return fmt.Errorf("netdp: fence egress on %s: %w", name, err)
+		}
+		moved = append(moved, l)
+	}
+	var errs []error
+	if d.nicLink != nil {
+		errs = append(errs, d.nicLink.Close())
+		d.nicLink = nil
+	}
+	if d.coll != nil {
+		d.coll.Close()
+	}
+	d.coll, d.object, d.fence = nil, "", fence
+	errs = append(errs, d.attachVethsLocked())
+	d.logger.Warn("netdp: object unloaded; pod egress fenced (all but ARP dropped), nothing steered")
+	return errors.Join(errs...)
+}
+
+// Fenced reports whether the fence (and no object) runs on the pod veths.
+func (d *Datapath) Fenced() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.fence != nil
+}
+
+// newFence builds the egress program that runs while no object is loaded:
+// TC_ACT_OK for ARP (as the object's egress program: the node resolves the pod's
+// MAC), TC_ACT_SHOT for everything else. It needs no maps and no object file.
+func newFence() (*ebpf.Program, error) {
+	// __sk_buff.protocol holds the frame's EtherType in network order.
+	arp := int32(binary.NativeEndian.Uint16([]byte{0x08, 0x06}))
+	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{
+		Name:    "netdp_fence",
+		Type:    ebpf.SchedCLS,
+		License: "GPL",
+		Instructions: asm.Instructions{
+			asm.LoadMem(asm.R0, asm.R1, 16, asm.Word), // offsetof(struct __sk_buff, protocol)
+			asm.JEq.Imm(asm.R0, arp, "pass"),
+			asm.Mov.Imm(asm.R0, 2), // TC_ACT_SHOT
+			asm.Return(),
+			asm.Mov.Imm(asm.R0, 0).WithSymbol("pass"), // TC_ACT_OK
+			asm.Return(),
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("netdp: build egress fence: %w", err)
+	}
+	return prog, nil
 }
 
 func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
@@ -357,7 +457,7 @@ func (d *Datapath) LocalReady(sandboxID string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.coll == nil {
-		return errors.New("netdp: no datapath object loaded (workload_netdp_object)")
+		return errors.New("netdp: no datapath object loaded (dp_object slot netdp)")
 	}
 	if d.coll.Maps["netdp_local_out"] == nil || d.coll.Maps["netdp_local_addrs"] == nil {
 		return fmt.Errorf("netdp: object %s has no netdp_local_out (built before local_ports)", d.object)
@@ -384,6 +484,9 @@ func (d *Datapath) Close() error {
 	}
 	if d.coll != nil {
 		d.coll.Close()
+	}
+	if d.fence != nil {
+		d.fence.Close()
 	}
 	return errors.Join(errs...)
 }
@@ -512,6 +615,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	}
 	d.in, d.out, d.local, d.veths = in, out, local, veths
 	if d.coll == nil {
+		if d.fence != nil { // unloaded: new pod veths get the fence
+			errs = append(errs, d.attachVethsLocked())
+		}
 		return errors.Join(errs...)
 	}
 
@@ -569,8 +675,13 @@ func claimPorts(in map[portKey]podDest, out map[outKey]bool, owner map[portKey]s
 	return errs
 }
 
-// attachVethsLocked makes the egress attachments match d.veths.
+// attachVethsLocked makes the egress attachments match d.veths, with the egress
+// program that runs now (the object's, or the fence).
 func (d *Datapath) attachVethsLocked() error {
+	prog := d.egressProgLocked()
+	if prog == nil {
+		return nil
+	}
 	var errs []error
 	for name, idx := range d.veths {
 		if _, ok := d.vethLinks[name]; ok {
@@ -578,7 +689,7 @@ func (d *Datapath) attachVethsLocked() error {
 		}
 		tl, err := link.AttachTCX(link.TCXOptions{
 			Interface: idx,
-			Program:   d.coll.Programs["netdp_egress"],
+			Program:   prog,
 			Attach:    ebpf.AttachTCXIngress,
 		})
 		if err != nil {
