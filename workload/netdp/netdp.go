@@ -18,7 +18,6 @@
 package netdp
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,7 +28,6 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/link"
 	"github.com/vishvananda/netlink"
 
@@ -128,6 +126,7 @@ type Datapath struct {
 	object    string
 	nicLink   link.Link
 	vethLinks map[string]link.Link // host veth name -> egress tcx link
+	vethIdx   map[string]int       // host veth name -> ifindex its link is attached to
 	// fence is the egress program while no object is loaded after Unload (nil
 	// before the first Unload and while an object is loaded).
 	fence *ebpf.Program
@@ -149,6 +148,7 @@ func New(logger *slog.Logger) *Datapath {
 		localAddrs: map[[4]byte]bool{},
 		veths:      map[string]int{},
 		vethLinks:  map[string]link.Link{},
+		vethIdx:    map[string]int{},
 	}
 }
 
@@ -318,9 +318,10 @@ func (d *Datapath) egressProgLocked() *ebpf.Program {
 // (detaching the NIC, fencing a veth that appeared meanwhile — SetEndpoints
 // retries it) is logged, not returned.
 //
-// Detaching instead would leave the pods' egress unfiltered (the default-deny
-// lives in the egress program), so the fence stays until an object is loaded
-// again or the agent exits (the tcx links are not pinned).
+// Detaching instead would leave the pods' egress to the CNI plugin's pod guard
+// alone (podnet.GuardPinDir), on the veths that have it, so the fence stays
+// until an object is loaded again or the agent exits (its tcx links are not
+// pinned; the pod guard fences the pods from then on).
 func (d *Datapath) Unload() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -369,24 +370,10 @@ func (d *Datapath) Fenced() bool {
 }
 
 // newFence builds the egress program that runs while no object is loaded:
-// TC_ACT_OK for ARP (as the object's egress program: the node resolves the pod's
-// MAC), TC_ACT_SHOT for everything else. It needs no maps and no object file.
+// podnet's fence program, the same one the CNI plugin pins at the tail of every
+// pod veth as the pod guard (ARP passes, everything else is dropped).
 func newFence() (*ebpf.Program, error) {
-	// __sk_buff.protocol holds the frame's EtherType in network order.
-	arp := int32(binary.NativeEndian.Uint16([]byte{0x08, 0x06}))
-	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{
-		Name:    "netdp_fence",
-		Type:    ebpf.SchedCLS,
-		License: "GPL",
-		Instructions: asm.Instructions{
-			asm.LoadMem(asm.R0, asm.R1, 16, asm.Word), // offsetof(struct __sk_buff, protocol)
-			asm.JEq.Imm(asm.R0, arp, "pass"),
-			asm.Mov.Imm(asm.R0, 2), // TC_ACT_SHOT
-			asm.Return(),
-			asm.Mov.Imm(asm.R0, 0).WithSymbol("pass"), // TC_ACT_OK
-			asm.Return(),
-		},
-	})
+	prog, err := podnet.NewFenceProgram("netdp_fence")
 	if err != nil {
 		return nil, fmt.Errorf("netdp: build egress fence: %w", err)
 	}
@@ -472,7 +459,7 @@ func (d *Datapath) LocalReady(sandboxID string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := d.vethLinks[name]; !ok {
+	if _, ok := d.vethLinks[name]; !ok || d.vethIdx[name] != d.veths[name] {
 		return fmt.Errorf("netdp: egress not attached on %s yet", name)
 	}
 	return nil
@@ -690,24 +677,36 @@ func (d *Datapath) attachVethsLocked() error {
 	}
 	var errs []error
 	for name, idx := range d.veths {
-		if _, ok := d.vethLinks[name]; ok {
-			continue
+		if l, ok := d.vethLinks[name]; ok {
+			if d.vethIdx[name] == idx {
+				continue
+			}
+			// The veth was made again under the same name (a retried CNI
+			// ADD): the old link went with the old veth.
+			_ = l.Close()
+			delete(d.vethLinks, name)
 		}
+		// At the head of the chain: the CNI plugin's pod guard sits at its
+		// tail (podnet.GuardPinDir), and only decides when nothing ahead of it
+		// gave a verdict. Every verdict of netdp's programs ends the chain.
 		tl, err := link.AttachTCX(link.TCXOptions{
 			Interface: idx,
 			Program:   prog,
 			Attach:    ebpf.AttachTCXIngress,
+			Anchor:    link.Head(),
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("attach egress on %s: %w", name, err))
 			continue
 		}
 		d.vethLinks[name] = tl
+		d.vethIdx[name] = idx
 	}
 	for name, l := range d.vethLinks {
 		if _, ok := d.veths[name]; !ok {
 			_ = l.Close() // the veth is usually gone already (CNI DEL)
 			delete(d.vethLinks, name)
+			delete(d.vethIdx, name)
 		}
 	}
 	return errors.Join(errs...)

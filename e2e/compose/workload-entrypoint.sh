@@ -69,6 +69,11 @@ containerEdits:
       args: ["sh", "-c", "echo ran >> /tmp/kscale-cdi-hook"]
 CDI
 
+# The kscale CNI plugin pins each pod's guard under /sys/fs/bpf (a node mounts
+# its bpffs there at boot); this container has none of its own until mounted.
+mkdir -p /sys/fs/bpf
+mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf
+
 # kscale CNI plugin + its network config (root-owned, as on a real node).
 mkdir -p /etc/cni/net.d /opt/cni/bin
 install -m 0755 /usr/local/bin/kscale-cni /opt/cni/bin/kscale-cni

@@ -45,9 +45,7 @@ func HostVethName(sandboxID string) (string, error) {
 	return HostVethPrefix + p, nil
 }
 
-// HostVethPrefix starts every host-side veth name the CNI creates. It is
-// reserved on the node: the pod guard (GuardTable) treats every interface whose
-// name starts with it as a pod's.
+// HostVethPrefix starts every host-side veth name the CNI creates.
 const HostVethPrefix = "ksc"
 
 // IsHostVethName reports whether name has the shape HostVethName produces

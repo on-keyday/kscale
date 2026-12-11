@@ -5,10 +5,13 @@
 // the workload eBPF datapath's job (in workloadagent), and the two agree on
 // names through workload/podnet's rules instead of talking to each other.
 //
-// Every ADD also (re)installs the node-wide nftables pod guard
-// (podnet.GuardTable) before the veth exists: pods stay fenced from the node and
-// the LAN while workloadagent is down, restarting or not yet attached. DEL leaves
-// it (nothing in it is per pod); CHECK requires it. The node needs nft.
+// Every ADD also attaches the pod guard to the host veth before it is up: the
+// fence program at the tail of the veth's tcx ingress, pinned under
+// podnet.GuardPinDir, so the pod stays fenced from the node and the LAN while
+// workloadagent is down, restarting or not yet attached (workloadagent's netdp
+// program runs ahead of it while attached). An ADD also puts the guard back on
+// any other pod veth that lost it. DEL removes the pod's guard; CHECK requires
+// it. The node needs a bpffs at /sys/fs/bpf and a kernel with tcx (6.6+).
 //
 // Implements CNI spec 1.0.0 (ADD / DEL / CHECK / VERSION) by hand, without
 // libcni. Its only inputs are the network config on stdin (from the root-owned
@@ -31,6 +34,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/on-keyday/kscale/workload/podnet"
 )
@@ -145,21 +149,31 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 	ifName := os.Getenv("CNI_IFNAME")
 	netnsPath := os.Getenv("CNI_NETNS")
 
+	// One CNI command at a time on the node: an ADD heals the other pods'
+	// guards (EnsureGuards), which must not race another ADD wiring its veth or
+	// a DEL removing one.
+	unlock, err := lockNode(conf.DataDir)
+	if err != nil {
+		return fail(errIO, "%v", err)
+	}
+	defer unlock()
+
 	switch cmd {
 	case "ADD":
 		if ifName == "" || netnsPath == "" {
 			return fail(errInvalidEnv, "ADD needs CNI_IFNAME and CNI_NETNS")
 		}
-		// The guard goes in before the veth exists, so the pod is fenced from
-		// its first packet whether or not workloadagent is running. No guard,
-		// no pod: an nft failure fails the ADD.
-		if err := podnet.EnsureGuard(subnet); err != nil {
-			return fail(errGeneric, "pod guard: %v", err)
+		// Setup fences this pod's veth before it is up; no guard, no pod: a
+		// guard that cannot be attached fails the ADD. Heal the others first:
+		// a pod whose guard was removed gets it back with any pod's ADD.
+		// Healing another pod is not this pod's ADD: a failure there is
+		// reported (containerd logs the plugin's stderr) and the ADD goes on.
+		if err := podnet.EnsureGuards(); err != nil {
+			fmt.Fprintf(os.Stderr, "kscale-cni: pod guard: healing other pods: %v\n", err)
 		}
 		return add(stdout, conf, ipam, id, ifName, netnsPath)
 	case "DEL":
 		// Idempotent, and must succeed even when the netns is already gone.
-		// The pod guard stays: it names no pod, and the other pods need it.
 		if err := podnet.Teardown(id); err != nil {
 			return fail(errGeneric, "teardown: %v", err)
 		}
@@ -253,6 +267,23 @@ func runLoopback(stdin io.Reader, stdout io.Writer, version *string) error {
 	default:
 		return fail(errInvalidEnv, "unknown CNI_COMMAND %q", cmd)
 	}
+}
+
+// lockNode takes the node-wide CNI lock (an flock on a file in dataDir) and
+// returns its release.
+func lockNode(dataDir string) (func(), error) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	f, err := os.OpenFile(filepath.Join(dataDir, "cni.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	return func() { f.Close() }, nil // closing drops the flock
 }
 
 func supported(v string) bool {

@@ -18,16 +18,21 @@
 #   - with IP forwarding switched on in the node, a LAN client routing the pod
 #     subnet via the node still cannot reach the pod (replies only go to the
 #     node's own addresses);
-#   - the CNI's nftables pod guard (podnet.GuardTable) fences pods without the
-#     agent: with workloadagent killed (-9, so its tcx links are gone and its
-#     host route is left behind) and forwarding on, a pod reaches neither the
-#     node (TCP to a 0.0.0.0 listener, UDP) nor the LAN (UDP to the client);
-#     the same probes do arrive once the table is deleted (so they would catch
-#     a leak); a pod wired by a bare CNI ADD while the agent is still down is
-#     fenced the same way, the ADD having put the table back (and, as a
-#     control, is not without the table); its CNI DEL
-#     removes the veth and the IP and leaves the node-wide table as it was;
-#     the agent started again steers the VIP and relays local_ports as before;
+#   - podnet's privileged unit tests (the fence program's verdicts, the pinned
+#     guard at the tail of the tcx chain, EnsureGuards healing) pass in the node;
+#   - the CNI's pod guard (the fence program pinned at the tail of each pod
+#     veth's tcx ingress, podnet.GuardPinDir) fences pods without the agent:
+#     with workloadagent killed (-9, so its tcx links are gone and its host route
+#     is left behind) and forwarding on, a pod reaches neither the node (TCP to a
+#     0.0.0.0 listener, UDP) nor the LAN (UDP to the client), and the LAN
+#     client's UDP routed via the node does not reach the pod; the same probes
+#     do arrive once the pins are removed (so they would catch a leak); a bare
+#     CNI ADD while the agent is still down fences the new pod the same way and
+#     heals the first pod's guard (and, as a control, the new pod is not fenced
+#     without its pins); a retried ADD puts both pods' guards back after both
+#     were removed; its CNI DEL removes the veth, the IP and its own guard, and
+#     leaves the other pod's; the agent started again (netdp at the head of the
+#     chain) steers the VIP and relays local_ports as before;
 #   - stopping the agent removes its host routes, and a restarted agent publishes
 #     the port again;
 #   - deleting the container removes the listener and the host route to the pod.
@@ -151,43 +156,63 @@ ex workloadnode "echo 1 > /proc/sys/net/ipv4/ip_forward"
 ex client "ip route replace 10.200.0.0/24 via $POP_IP"
 fwd_ok=1
 if ex client "curl -s -m 3 -o /dev/null http://$POD_IP:8080/"; then echo "FAIL: pod reachable through the node's forwarding" >&2; fwd_ok=0; fi
+# One-way UDP needs no reply, so only the guard's no-forward program stops it.
+ex workloadnode "rm -f /tmp/f-in; ip netns exec $NS nc -u -l -p 2226 > /tmp/f-in 2>/dev/null & echo \$! > /tmp/f.pid; sleep 1"
+ex client "echo leak | nc -u -w 1 $POD_IP 2226; true" >/dev/null 2>&1
+sleep 1
+fin=$(ex workloadnode "cat /tmp/f-in; kill \$(cat /tmp/f.pid) 2>/dev/null; true")
+[ -n "$fin" ] && { echo "FAIL: forwarded UDP from the LAN reached the pod" >&2; fwd_ok=0; }
 ex client "ip route del 10.200.0.0/24 via $POP_IP; true"
 ex workloadnode "echo $fwd_was > /proc/sys/net/ipv4/ip_forward"
 echo "forwarded path blocked: $([ $fwd_ok -eq 1 ] && echo yes || echo no) (ip_forward restored to $fwd_was)"
 
-echo "=== pod guard: kill -9 the agent; the CNI's nftables table still fences the pod ==="
-GUARD=kscale_pod_guard
-guardrules() { ex workloadnode "nft list table inet $GUARD" 2>/dev/null | grep -c '"ksc\*"' || true; }
-echo "guard rules before: $(guardrules)"
-# probe NETNS -> "TCP-to-node UDP-to-node UDP-to-LAN", 1 = arrived. One-way UDP
-# needs no route back to the pod; the TCP needs a host route to the pod (the
-# agent's, left behind by kill -9, or one the caller adds).
+echo "=== podnet privileged unit tests (fence program, pinned guard, EnsureGuards) ==="
+unit_ok=0
+if (cd ../.. && CGO_ENABLED=0 go test -c -o e2e/compose/stage/podnet.test ./workload/podnet); then
+	docker cp stage/podnet.test "$($DC ps -q workloadnode)":/tmp/podnet.test
+	if ex workloadnode "/tmp/podnet.test -test.v > /tmp/podnet.out 2>&1; rc=\$?; grep -E '^(--- |PASS|FAIL|ok)' /tmp/podnet.out; exit \$rc" &&
+		! ex workloadnode "grep -q -- '--- SKIP' /tmp/podnet.out"; then
+		unit_ok=1
+	fi
+fi
+
+echo "=== pod guard: kill -9 the agent; the CNI's pinned guard still fences the pod ==="
+GUARD_DIR=/sys/fs/bpf/kscale-cni/guard
+guardpin() { ex workloadnode "test -e $GUARD_DIR/$1 && test -e $GUARD_DIR/$1_fwd && echo 1 || echo 0"; }
+unpin() { ex workloadnode "rm -f $GUARD_DIR/$1 $GUARD_DIR/$1_fwd"; }
+echo "guard pinned for $VETH before: $(guardpin $VETH)"
+# probe NETNS POD_IP -> "TCP-to-node UDP-to-node UDP-to-LAN UDP-from-LAN", 1 =
+# arrived. One-way UDP needs no route back to the pod; the TCP needs a host
+# route to the pod (the agent's, left behind by kill -9, or one the caller
+# adds); the LAN client routes the pod subnet via the node (set below).
 probe() {
-	ex workloadnode "rm -f /tmp/g-t /tmp/g-u; nc -l -p 2222 > /tmp/g-t 2>/dev/null & echo \$! > /tmp/g.pids; nc -u -l -p 2223 > /tmp/g-u 2>/dev/null & echo \$! >> /tmp/g.pids; sleep 1"
+	ex workloadnode "rm -f /tmp/g-t /tmp/g-u /tmp/g-in; nc -l -p 2222 > /tmp/g-t 2>/dev/null & echo \$! > /tmp/g.pids; nc -u -l -p 2223 > /tmp/g-u 2>/dev/null & echo \$! >> /tmp/g.pids; ip netns exec $1 nc -u -l -p 2225 > /tmp/g-in 2>/dev/null & echo \$! >> /tmp/g.pids; sleep 1"
 	ex client "rm -f /tmp/g-l; nc -u -l -p 2224 > /tmp/g-l 2>/dev/null & echo \$! > /tmp/g.pids; sleep 1"
 	ex workloadnode "echo leak | ip netns exec $1 nc -w 2 $POP_IP 2222; echo leak | ip netns exec $1 nc -u -w 1 $POP_IP 2223; echo leak | ip netns exec $1 nc -u -w 1 $CLIENT_IP 2224; true" >/dev/null 2>&1
+	ex client "echo leak | nc -u -w 1 $2 2225; true" >/dev/null 2>&1
 	sleep 1
-	t=$(ex workloadnode "cat /tmp/g-t"); u=$(ex workloadnode "cat /tmp/g-u"); l=$(ex client "cat /tmp/g-l")
+	t=$(ex workloadnode "cat /tmp/g-t"); u=$(ex workloadnode "cat /tmp/g-u"); l=$(ex client "cat /tmp/g-l"); n=$(ex workloadnode "cat /tmp/g-in")
 	ex workloadnode "kill \$(cat /tmp/g.pids) 2>/dev/null; true"; ex client "kill \$(cat /tmp/g.pids) 2>/dev/null; true"
-	echo "$([ -n "$t" ] && echo 1 || echo 0) $([ -n "$u" ] && echo 1 || echo 0) $([ -n "$l" ] && echo 1 || echo 0)"
+	echo "$([ -n "$t" ] && echo 1 || echo 0) $([ -n "$u" ] && echo 1 || echo 0) $([ -n "$l" ] && echo 1 || echo 0) $([ -n "$n" ] && echo 1 || echo 0)"
 }
 fwd_was=$(ex workloadnode "cat /proc/sys/net/ipv4/ip_forward")
 ex workloadnode "echo 1 > /proc/sys/net/ipv4/ip_forward"
+ex client "ip route replace 10.200.0.0/24 via $POP_IP"
 ex workloadnode "touch /run/e2e-agent-hold; pkill -9 -x workloadagent"
 i=0
 while ex workloadnode "pgrep -x workloadagent" >/dev/null; do i=$((i+1)); [ $i -gt 10 ] && break; sleep 1; done
 agent_down=1; ex workloadnode "pgrep -x workloadagent" >/dev/null && agent_down=0
 attached=$(ex workloadnode "bpftool net show dev $VETH" | grep -c netdp_egress || true)
+fenced=$(ex workloadnode "bpftool net show dev $VETH" | grep -c kscale_guard || true)
 stale=$(ex workloadnode "ip -4 route show $POD_IP/32 proto 107")
-echo "agent down: $agent_down, netdp_egress on $VETH: $attached, host route left: ${stale:-<none>}"
-p_guarded=$(probe $NS)
-echo "guarded probe (tcp-node udp-node udp-lan): $p_guarded"
-ex workloadnode "nft list table inet $GUARD" | grep counter || true
+echo "agent down: $agent_down, netdp_egress on $VETH: $attached, guard on it: $fenced, host route left: ${stale:-<none>}"
+p_guarded=$(probe $NS $POD_IP)
+echo "guarded probe (tcp-node udp-node udp-lan udp-from-lan): $p_guarded"
 
-echo "--- control: the same probes without the guard table must arrive ---"
-ex workloadnode "nft delete table inet $GUARD"
-p_open=$(probe $NS)
-echo "unguarded probe (tcp-node udp-node udp-lan): $p_open"
+echo "--- control: the same probes without the guard's pins must arrive ---"
+unpin $VETH
+p_open=$(probe $NS $POD_IP)
+echo "unguarded probe (tcp-node udp-node udp-lan udp-from-lan): $p_open"
 
 echo "--- a pod wired by a bare CNI ADD while the agent is down ---"
 SBX=feedfacecafe0000000000000000000000000000000000000000000000000000
@@ -196,43 +221,45 @@ ex workloadnode "printf '%s' '{\"cniVersion\":\"1.0.0\",\"name\":\"kscale\",\"ty
 cni() { ex workloadnode "CNI_COMMAND=$1 CNI_CONTAINERID=$SBX CNI_NETNS=/var/run/netns/p12guard CNI_IFNAME=eth0 CNI_PATH=/opt/cni/bin /opt/cni/bin/kscale-cni < /tmp/p12-cni.json"; }
 out=$(cni ADD || true)
 NIP=$(echo "$out" | grep -oE '10\.200\.0\.[0-9]+/32' | head -1 | cut -d/ -f1)
-add_guard=$(guardrules)
-echo "CNI ADD: ip ${NIP:-<none>} veth $NVETH; guard rules: $add_guard"
+add_guard="$(guardpin $NVETH) $(guardpin $VETH)"
+echo "CNI ADD: ip ${NIP:-<none>} veth $NVETH; guards pinned (new pod, first pod healed): $add_guard"
 p_new=none; p_new_open=none; readd_guard=0
 if [ -n "$NIP" ]; then
 	ex workloadnode "ip route add $NIP/32 dev $NVETH" # as the agent's relay route would
-	p_new=$(probe p12guard)
+	p_new=$(probe p12guard $NIP)
 	echo "new pod probe: $p_new"
-	echo "--- control for the new pod: without the table its probes arrive; a retried ADD puts the table back ---"
-	ex workloadnode "nft delete table inet $GUARD"
-	p_new_open=$(probe p12guard)
-	echo "new pod probe, no table: $p_new_open"
+	echo "--- control for the new pod: without its pins its probes arrive; with both pods' pins removed, a retried ADD puts both back ---"
+	unpin $NVETH
+	unpin $VETH
+	p_new_open=$(probe p12guard $NIP)
+	echo "new pod probe, no guard: $p_new_open"
 	ex workloadnode "ip route del $NIP/32 dev $NVETH; true"
 	cni ADD >/dev/null || echo "retried CNI ADD failed" >&2
-	readd_guard=$(guardrules)
-	echo "guard rules after the retried ADD: $readd_guard"
+	readd_guard="$(guardpin $NVETH) $(guardpin $VETH)"
+	echo "guards pinned after the retried ADD (new pod, first pod): $readd_guard"
 else
 	echo "$out" >&2
 fi
-p_old=$(probe $NS)
-echo "first pod probe (table restored by the ADD): $p_old"
+p_old=$(probe $NS $POD_IP)
+echo "first pod probe (guard restored by the ADD): $p_old"
 
-echo "--- its CNI DEL: veth and IP go, the node-wide table stays ---"
+echo "--- its CNI DEL: veth, IP and its guard go, the first pod's guard stays ---"
 del_ok=1
 cni DEL >/dev/null || { echo "FAIL: CNI DEL failed" >&2; del_ok=0; }
 if ex workloadnode "ip link show $NVETH" >/dev/null 2>&1; then echo "FAIL: $NVETH left after DEL" >&2; del_ok=0; fi
 if ex workloadnode "grep -rl $SBX /var/lib/kscale-cni/kscale" 2>/dev/null | grep -q .; then echo "FAIL: IP of $SBX not released" >&2; del_ok=0; fi
-del_guard=$(guardrules)
-echo "guard rules after DEL: $del_guard"
-[ "$del_guard" = 4 ] || del_ok=0
+del_guard="$(guardpin $NVETH) $(guardpin $VETH)"
+echo "guards pinned after DEL (new pod, first pod): $del_guard"
+[ "$del_guard" = "0 1" ] || del_ok=0
 ex workloadnode "ip netns del p12guard; true"
+ex client "ip route del 10.200.0.0/24 via $POP_IP; true"
 ex workloadnode "echo $fwd_was > /proc/sys/net/ipv4/ip_forward"
 
 guard_ok=0
-[ "$agent_down" = 1 ] && [ "$attached" = 0 ] && [ "$p_guarded" = "0 0 0" ] && guard_ok=1
-control_ok=0; [ "$p_open" = "1 1 1" ] && control_ok=1
+[ "$agent_down" = 1 ] && [ "$attached" = 0 ] && [ "$fenced" = 1 ] && [ "$p_guarded" = "0 0 0 0" ] && guard_ok=1
+control_ok=0; [ "$p_open" = "1 1 1 1" ] && control_ok=1
 addguard_ok=0
-[ "$add_guard" = 4 ] && [ "$p_new" = "0 0 0" ] && [ "$p_new_open" = "1 1 1" ] && [ "$readd_guard" = 4 ] && [ "$p_old" = "0 0 0" ] && addguard_ok=1
+[ "$add_guard" = "1 1" ] && [ "$p_new" = "0 0 0 0" ] && [ "$p_new_open" = "1 1 1 1" ] && [ "$readd_guard" = "1 1" ] && [ "$p_old" = "0 0 0 0" ] && addguard_ok=1
 
 echo "--- start the agent again: VIP steering and the relay come back ---"
 ex workloadnode "rm -f /run/e2e-agent-hold"
@@ -281,10 +308,11 @@ fail=0
 [ "$tag_ok" -eq 1 ] && echo "PASS: host route tagged proto 107" || { echo "FAIL: host route not tagged"; fail=1; }
 [ "$prune_ok" -eq 1 ] && echo "PASS: stale tagged route pruned" || { echo "FAIL: stale tagged route kept"; fail=1; }
 [ "$fwd_ok" -eq 1 ] && echo "PASS: forwarded path to the pod blocked" || { echo "FAIL: pod reachable via forwarding"; fail=1; }
-[ "$guard_ok" -eq 1 ] && echo "PASS: agent killed: pod reaches neither node nor LAN (nftables guard)" || { echo "FAIL: pod not fenced with the agent killed"; fail=1; }
-[ "$control_ok" -eq 1 ] && echo "PASS: control: the probes arrive without the guard table" || { echo "FAIL: control probes did not arrive (the probes prove nothing)"; fail=1; }
-[ "$addguard_ok" -eq 1 ] && echo "PASS: bare CNI ADD restored the guard and fences the new pod" || { echo "FAIL: pod from a bare CNI ADD not fenced"; fail=1; }
-[ "$del_ok" -eq 1 ] && echo "PASS: CNI DEL removed veth and IP, kept the guard" || { echo "FAIL: CNI DEL leftovers or guard changed"; fail=1; }
+[ "$unit_ok" -eq 1 ] && echo "PASS: podnet privileged unit tests" || { echo "FAIL: podnet unit tests failed or skipped"; fail=1; }
+[ "$guard_ok" -eq 1 ] && echo "PASS: agent killed: pod reaches neither node nor LAN (pinned eBPF guard)" || { echo "FAIL: pod not fenced with the agent killed"; fail=1; }
+[ "$control_ok" -eq 1 ] && echo "PASS: control: the probes arrive without the guard" || { echo "FAIL: control probes did not arrive (the probes prove nothing)"; fail=1; }
+[ "$addguard_ok" -eq 1 ] && echo "PASS: bare CNI ADD fences the new pod and heals the first; a retried ADD restores both guards" || { echo "FAIL: pod from a bare CNI ADD not fenced, or guards not restored"; fail=1; }
+[ "$del_ok" -eq 1 ] && echo "PASS: CNI DEL removed veth, IP and its guard, kept the other pod's" || { echo "FAIL: CNI DEL leftovers or guards changed"; fail=1; }
 [ "$back_ok" -eq 1 ] && echo "PASS: agent back: relay and VIP steering work again" || { echo "FAIL: relay/VIP not back after the agent restart"; fail=1; }
 [ "$stop_ok" -eq 1 ] && echo "PASS: agent stop removed its host routes" || { echo "FAIL: routes outlived the agent"; fail=1; }
 [ "$restart_ok" -eq 1 ] && echo "PASS: restarted agent published the port again" || { echo "FAIL: port not back after restart"; fail=1; }

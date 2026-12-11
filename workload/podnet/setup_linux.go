@@ -25,8 +25,9 @@ type Wired struct {
 // the netns at netnsPath with podIP/32, a scope-link route to GatewayIP, a
 // default route via it, and a permanent neighbor entry GatewayIP -> host-side
 // veth MAC (HostMAC, set at creation so udev does not replace it). Any leftover host veth of the same sandbox (a retried ADD) is
-// removed first. The caller installs the node-wide pod guard (EnsureGuard)
-// before this. Runs as root (the CNI plugin).
+// removed first. The host veth gets its pod guard (AttachGuard) before it is
+// up, so the pod is fenced from its first packet whether or not workloadagent
+// runs. Runs as root (the CNI plugin).
 func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wired, error) {
 	hostName, err := HostVethName(sandboxID)
 	if err != nil {
@@ -81,6 +82,15 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 	if err != nil {
 		return nil, err
 	}
+	// No guard, no pod: a guard that cannot be attached fails the ADD.
+	if err := AttachGuard(hostName, host.Attrs().Index); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !ok {
+			_ = DetachGuard(hostName)
+		}
+	}()
 	if err := netlink.LinkSetUp(host); err != nil {
 		return nil, fmt.Errorf("up %s: %w", hostName, err)
 	}
@@ -134,33 +144,29 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 	}, nil
 }
 
-// Teardown removes the sandbox's host veth (its pod end goes with it). Missing is
-// fine: DEL must be idempotent, and the netns may already be gone. The pod guard
-// stays: it holds nothing per pod, and the other pods need it.
+// Teardown removes the sandbox's host veth (its pod end goes with it), then the
+// veth's pinned pod guard: in that order, so the pod is never up without it.
+// Missing is fine: DEL must be idempotent, and the netns may already be gone.
 func Teardown(sandboxID string) error {
 	hostName, err := HostVethName(sandboxID)
 	if err != nil {
 		return err
 	}
 	link, err := netlink.LinkByName(hostName)
-	if err != nil {
-		var nf netlink.LinkNotFoundError
-		if errors.As(err, &nf) {
-			return nil
+	if err == nil {
+		if err := netlink.LinkDel(link); err != nil {
+			return err
 		}
+	} else if nf := (netlink.LinkNotFoundError{}); !errors.As(err, &nf) {
 		return err
 	}
-	return netlink.LinkDel(link)
+	return DetachGuard(hostName)
 }
 
-// Check verifies the pod guard is installed and the host veth exists and is up
-// (CNI CHECK).
+// Check verifies the host veth exists, is up and has its pod guard (CNI CHECK).
 func Check(sandboxID string) error {
 	hostName, err := HostVethName(sandboxID)
 	if err != nil {
-		return err
-	}
-	if err := CheckGuard(); err != nil {
 		return err
 	}
 	link, err := netlink.LinkByName(hostName)
@@ -170,7 +176,7 @@ func Check(sandboxID string) error {
 	if link.Attrs().Flags&net.FlagUp == 0 {
 		return fmt.Errorf("host veth %s is down", hostName)
 	}
-	return nil
+	return CheckGuard(hostName, link.Attrs().Index)
 }
 
 // LoopbackUp brings lo up in the netns at netnsPath (the "loopback" CNI plugin
