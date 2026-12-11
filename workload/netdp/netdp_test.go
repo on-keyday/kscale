@@ -67,6 +67,9 @@ func loadForTest(t *testing.T) *Datapath {
 	}
 	// The node's own addresses: local_ports replies may only go there.
 	d.localAddrs = map[[4]byte]bool{nodeIP.As4(): true}
+	// The pod's veth is the loopback device: BPF_PROG_TEST_RUN runs a frame on
+	// it unless the context names another (runOn).
+	d.podVeth = map[[4]byte]uint32{podIP.As4(): loIfindex}
 	if err := d.LoadObject(objPath); err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			t.Skipf("needs CAP_BPF: %v", err)
@@ -224,6 +227,47 @@ func run(t *testing.T, prog *ebpf.Program, in []byte) (uint32, []byte) {
 		t.Fatalf("test run: %v", err)
 	}
 	return ret, out
+}
+
+// loIfindex is the loopback device, where BPF_PROG_TEST_RUN runs a frame by
+// default.
+const loIfindex = 1
+
+// skbCtx is the head of struct __sk_buff up to ifindex, the ctx_in of
+// BPF_PROG_TEST_RUN (the kernel zero-fills the rest). The kernel runs the frame
+// on the device ifindex names (it must exist), so skb->ifindex reads it.
+type skbCtx struct {
+	Len, PktType, Mark, QueueMapping, Protocol uint32
+	VlanPresent, VlanTCI, VlanProto, Priority  uint32
+	IngressIfindex, Ifindex                    uint32
+}
+
+// runOn runs prog on in as if it arrived on the device ifindex.
+func runOn(t *testing.T, prog *ebpf.Program, ifindex uint32, in []byte) uint32 {
+	t.Helper()
+	out := make([]byte, len(in)+64)
+	ret, err := prog.Run(&ebpf.RunOptions{Data: in, DataOut: out, Context: skbCtx{IngressIfindex: ifindex, Ifindex: ifindex}})
+	if err != nil {
+		t.Fatalf("test run on ifindex %d: %v", ifindex, err)
+	}
+	return ret
+}
+
+// otherIfindex returns a device of this netns other than the loopback (the
+// test container's eth0, say), standing for another pod's veth.
+func otherIfindex(t *testing.T) uint32 {
+	t.Helper()
+	links, err := netlink.LinkList()
+	if err != nil {
+		t.Skipf("list links: %v", err)
+	}
+	for _, l := range links {
+		if idx := l.Attrs().Index; idx != loIfindex {
+			return uint32(idx)
+		}
+	}
+	t.Skip("no device but the loopback in this netns")
+	return 0
 }
 
 func verifyIPv4AndTCP(t *testing.T, pkt []byte, wantSrc, wantDst netip.Addr) {
@@ -1032,5 +1076,93 @@ func TestLoadAfterUnload(t *testing.T) {
 	steer(t, d, clientIP, 6, 40000, 8080)
 	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActRedirect {
 		t.Fatalf("after reload: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+}
+
+// A pod that puts another pod's IP in the source (CAP_NET_RAW) must not pass
+// that pod's checks: the same reply that leaves from the pod's own veth is
+// dropped when it comes from another veth, on the VIP path and the local_ports
+// path alike.
+func TestEgressDropsSourceFromAnotherVeth(t *testing.T) {
+	d := loadForTest(t)
+	other := otherIfindex(t)
+	steer(t, d, clientIP, 6, 40000, 8080)
+	steer(t, d, clientIP, 17, 40000, 4433)
+	seg := tcpSegmentFlags(podIP, nodeIP, 9090, 41000, 0x10, nil)
+	local := append(eth(hostMAC, podMAC), append(ipHeader(podIP, nodeIP, 6, len(seg)), seg...)...)
+	for _, c := range []struct {
+		name string
+		in   []byte
+		own  uint32 // verdict on the pod's own veth
+	}{
+		{"TCP VIP reply", podReply(clientIP, 6, 8080, 40000, 0x10), tcActRedirect},
+		{"UDP VIP reply", podReply(clientIP, 17, 4433, 40000, 0), tcActRedirect},
+		{"local_ports reply", local, tcActOK},
+	} {
+		// Own veth first: shows the context's ifindex is what the program sees.
+		if ret := runOn(t, d.coll.Programs["netdp_egress"], loIfindex, c.in); ret != c.own {
+			t.Fatalf("%s from the pod's veth: verdict %d, want %d", c.name, ret, c.own)
+		}
+		if ret := runOn(t, d.coll.Programs["netdp_egress"], other, c.in); ret != tcActShot {
+			t.Errorf("%s from another veth (ifindex %d): verdict %d, want TC_ACT_SHOT", c.name, other, ret)
+		}
+	}
+	if n := counter(t, d, "out_denied"); n != 3 {
+		t.Errorf("out_denied = %d, want 3", n)
+	}
+}
+
+// An IP bound to no veth sends nothing, even from a declared port to a steered
+// client: an agent that leaves netdp_pod_veth empty opens no pod.
+func TestEgressDropsSourceBoundToNoVeth(t *testing.T) {
+	d := loadForTest(t)
+	steer(t, d, clientIP, 6, 40000, 8080)
+	if err := d.coll.Maps["netdp_pod_veth"].Delete(podIP.As4()); err != nil {
+		t.Fatal(err)
+	}
+	if ret := egress(t, d, podReply(clientIP, 6, 8080, 40000, 0x10)); ret != tcActShot {
+		t.Fatalf("verdict %d, want TC_ACT_SHOT", ret)
+	}
+	if n := counter(t, d, "out_snat"); n != 0 {
+		t.Errorf("out_snat = %d, want 0", n)
+	}
+}
+
+// The binding is desired state: a reload refills it.
+func TestReloadRefillsPodVeth(t *testing.T) {
+	d := loadForTest(t)
+	if err := d.LoadObject(objPath); err != nil {
+		t.Fatal(err)
+	}
+	var idx uint32
+	if err := d.coll.Maps["netdp_pod_veth"].Lookup(podIP.As4(), &idx); err != nil || idx != loIfindex {
+		t.Fatalf("netdp_pod_veth[%v] = %d, %v after reload; want %d", podIP, idx, err, loIfindex)
+	}
+}
+
+// An object built before netdp_pod_veth: the agent skips the map instead of
+// failing every sync. (What such an object's programs do is the old object's
+// business; this only covers the agent side.)
+func TestOldObjectWithoutPodVeth(t *testing.T) {
+	d := loadForTest(t)
+	delete(d.coll.Maps, "netdp_pod_veth")
+	if err := d.SetEndpoints(nil); err != nil {
+		t.Fatalf("SetEndpoints on an old object: %v", err)
+	}
+}
+
+func TestClaimPodIPFirstWins(t *testing.T) {
+	podVeth := map[[4]byte]uint32{}
+	owner := map[[4]byte]string{}
+	a := podDest{Ifindex: 11, PodIP: podIP.As4()}
+	b := podDest{Ifindex: 12, PodIP: podIP.As4()}
+	if err := claimPodIP(podVeth, owner, "a", a); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimPodIP(podVeth, owner, "b", b); err == nil || !strings.Contains(err.Error(), "already belongs to a") {
+		t.Fatalf("second claim of one IP: %v, want an error naming a", err)
+	}
+	if podVeth[podIP.As4()] != 11 {
+		t.Fatalf("pod IP bound to ifindex %d, want 11 (the first claimant's veth)", podVeth[podIP.As4()])
 	}
 }

@@ -119,7 +119,10 @@ type Datapath struct {
 	// localAddrs are the node's own IPv4 addresses: local_ports replies may
 	// only be addressed to them.
 	localAddrs map[[4]byte]bool
-	veths      map[string]int // host veth name -> ifindex
+	// podVeth binds each pod IP to its host veth's ifindex: the egress program
+	// accepts that IP as a source only on that veth.
+	podVeth map[[4]byte]uint32
+	veths   map[string]int // host veth name -> ifindex
 
 	// Loaded object (nil until LoadObject and after Unload) and its attachments.
 	coll      *ebpf.Collection
@@ -146,6 +149,7 @@ func New(logger *slog.Logger) *Datapath {
 		out:        map[outKey]bool{},
 		local:      map[outKey]bool{},
 		localAddrs: map[[4]byte]bool{},
+		podVeth:    map[[4]byte]uint32{},
 		veths:      map[string]int{},
 		vethLinks:  map[string]link.Link{},
 		vethIdx:    map[string]int{},
@@ -387,8 +391,19 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncSet(coll.Maps["netdp_ports_out"], d.out, uint8(1)),
 		syncMap(coll.Maps["netdp_ports_in"], d.in),
 		syncLocal(coll, d.local, d.localAddrs),
+		syncPodVeth(coll, d.podVeth),
 		writeFlowCfg(coll, d.flow),
 	)
+}
+
+// syncPodVeth fills netdp_pod_veth when the object has it. An object built
+// before it does not check a pod's source against its veth.
+func syncPodVeth(coll *ebpf.Collection, podVeth map[[4]byte]uint32) error {
+	m := coll.Maps["netdp_pod_veth"]
+	if m == nil {
+		return nil
+	}
+	return syncMap(m, podVeth)
 }
 
 // writeFlowCfg sets the flow timeouts in an object that gates replies on flows
@@ -562,10 +577,12 @@ func (d *Datapath) SetLBSources(srcs []netip.Addr) error {
 	return syncSet(d.coll.Maps["netdp_lb_srcs"], d.lbSrcs, uint8(1))
 }
 
-// SetEndpoints makes the port maps and egress attachments match eps. A port
-// claimed by two endpoints goes to the first by name (eps is sorted by name) and
-// the other claim is reported in the returned error; an endpoint whose host veth
-// is not there yet is skipped and reported (the next sync retries).
+// SetEndpoints makes the port maps, the pod IP -> veth binding and the egress
+// attachments match eps. A port or a pod IP claimed by two endpoints goes to the
+// first by name (eps is sorted by name) and the other claim is reported in the
+// returned error (an endpoint that loses its IP gets no ports either); an
+// endpoint whose host veth is not there yet is skipped and reported (the next
+// sync retries).
 func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -573,6 +590,8 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	in := map[portKey]podDest{}
 	out := map[outKey]bool{}
 	local := map[outKey]bool{}
+	podVeth := map[[4]byte]uint32{}
+	ipOwner := map[[4]byte]string{}
 	veths := map[string]int{}
 	owner := map[portKey]string{}
 	for _, ep := range eps {
@@ -591,6 +610,13 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		copy(dest.PodMAC[:], podMAC)
 		copy(dest.HostMAC[:], l.Attrs().HardwareAddr)
 		veths[name] = l.Attrs().Index
+		if err := claimPodIP(podVeth, ipOwner, ep.Name, dest); err != nil {
+			// Two endpoints report one IP: only the first may send from it.
+			// The second gets no ports: its replies would be dropped, so
+			// steering clients to it would only black-hole them.
+			errs = append(errs, err)
+			continue
+		}
 		errs = append(errs, claimPorts(in, out, owner, ep.Name, dest, ep.Ports)...)
 		for _, lp := range ep.LocalPorts {
 			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
@@ -606,7 +632,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	} else {
 		errs = append(errs, fmt.Errorf("list links: %w", err))
 	}
-	d.in, d.out, d.local, d.veths = in, out, local, veths
+	d.in, d.out, d.local, d.podVeth, d.veths = in, out, local, podVeth, veths
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
 			errs = append(errs, d.attachVethsLocked())
@@ -627,7 +653,21 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := syncLocal(d.coll, d.local, d.localAddrs); err != nil {
 		errs = append(errs, err)
 	}
+	if err := syncPodVeth(d.coll, d.podVeth); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
+}
+
+// claimPodIP binds dest's pod IP to dest's veth. An IP already in owner stays
+// with its first claimant and the claim is reported.
+func claimPodIP(podVeth map[[4]byte]uint32, owner map[[4]byte]string, name string, dest podDest) error {
+	if prev, taken := owner[dest.PodIP]; taken {
+		return fmt.Errorf("%s: pod IP %v already belongs to %s", name, net.IP(dest.PodIP[:]), prev)
+	}
+	owner[dest.PodIP] = name
+	podVeth[dest.PodIP] = dest.Ifindex
+	return nil
 }
 
 // fencedVeths returns known plus every link named like a kscale CNI host veth

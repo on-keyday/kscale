@@ -12,6 +12,9 @@
 //
 //   netdp_egress   (tcx ingress on each pod's host-side veth = what the pod sends)
 //     ARP -> TC_ACT_OK (the node resolves the pod's MAC).
+//     IPv4 whose source is not the pod IP bound to this veth (netdp_pod_veth)
+//       -> TC_ACT_SHOT: a pod cannot speak as another pod of the node, whose
+//          ports and flows every check below is keyed by.
 //     TCP/UDP from <pod IP, proto, sport in ports_out>, not a pure TCP SYN,
 //     to a client whose flow netdp_flows (or, for TCP, netdp_flows_syn) holds
 //     and has not expired
@@ -121,6 +124,17 @@ struct {
   __type(key, struct out_key);
   __type(value, __u8);
 } netdp_local_out SEC(".maps");
+
+// Which host veth each pod IP belongs to (kept by the agent): the egress
+// program, shared by every pod veth, takes the IPv4 source as the pod's
+// identity only on the veth bound to it. An IP with no entry sends nothing
+// (fail closed: an agent that does not fill this map opens no pod).
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);    // pod IPv4, network order
+  __type(value, __u32);  // host-side veth ifindex
+} netdp_pod_veth SEC(".maps");
 
 // The node's own IPv4 addresses (kept by the agent): a local_ports reply may
 // only be addressed to one of them. Without this, on a node with forwarding on,
@@ -341,6 +355,11 @@ int netdp_egress(struct __sk_buff *skb) {
   if (eth->h_proto != bpf_htons(ETH_P_IP)) goto deny;
   if ((void *)(ip + 1) > data_end) goto deny;
   if (!plain_ipv4(ip)) goto deny;
+  // The source must be the pod of this veth (skb->ifindex: the device this
+  // program runs on). Without this, a pod with CAP_NET_RAW could put another
+  // pod's IP in the source and pass that pod's port and flow checks.
+  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &ip->saddr);
+  if (!veth || *veth != skb->ifindex) goto deny;
   __u8 proto = ip->protocol;
   struct l4_csum l4c;
   struct l4_ports *l4 = l4_header(ip + 1, data_end, proto, &l4c);
