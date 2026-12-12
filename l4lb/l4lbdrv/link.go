@@ -15,13 +15,14 @@ var LinkCheckFrequency = time.Second
 // `LinkAttacher` monitors the link and reattaches the XDP program if it is
 // detached.  This is a workaround to some buggy Linux environments where XDP
 // programs are unattached from the interface spontaneously.
+//
+// The monitor re-attaches by fd, so it must be stopped before that fd is closed
+// or another program takes the link over (Replace and Release do so).
 type LinkAttacher struct {
 	fd int
 
-	attachedLink    netlink.Link
-	linkCheckTicker *time.Ticker
-	linkCheckDone   chan struct{}
-	tickerStopped   chan struct{}
+	attachedLink netlink.Link // nil once the link is detached or handed over
+	stopMonitor  func()       // nil while the monitor is not running
 }
 
 func AttachToLink(logger *slog.Logger, link netlink.Link, fd int) (*LinkAttacher, error) {
@@ -29,25 +30,25 @@ func AttachToLink(logger *slog.Logger, link netlink.Link, fd int) (*LinkAttacher
 		return nil, fmt.Errorf("Failed to attach to link %s: %w", link.Attrs().Name, err)
 	}
 	logger.Info("Attached balancer XDP program", slog.Int("fd", fd), slog.String("interface", link.Attrs().Name))
-	a := &LinkAttacher{
-		attachedLink:    link,
-		linkCheckTicker: time.NewTicker(LinkCheckFrequency),
-		linkCheckDone:   make(chan struct{}),
-		tickerStopped:   make(chan struct{}), // for safe shutdown
-	}
-	linkCheckDone := a.linkCheckDone
-	ticker := a.linkCheckTicker
-	tickerStopped := a.tickerStopped
+	a := &LinkAttacher{fd: fd, attachedLink: link}
+	a.startMonitor()
+	return a, nil
+}
 
+// startMonitor runs the re-attach loop for a.fd on a.attachedLink.
+func (a *LinkAttacher) startMonitor() {
+	link, fd := a.attachedLink, a.fd
+	ticker := time.NewTicker(LinkCheckFrequency)
+	done := make(chan struct{})
+	stopped := make(chan struct{})
 	go func() {
-		defer close(tickerStopped)
-	OUTER:
+		defer close(stopped)
 		for {
 			select {
-			case <-linkCheckDone:
-				break OUTER
+			case <-done:
+				return
 			case <-ticker.C:
-				err := netlink.LinkSetXdpFdWithFlags(a.attachedLink, fd, unix.XDP_FLAGS_UPDATE_IF_NOEXIST)
+				err := netlink.LinkSetXdpFdWithFlags(link, fd, unix.XDP_FLAGS_UPDATE_IF_NOEXIST)
 				if err == nil {
 					slog.Warn("Reattached xdp prog successfully", slog.Int("fd", fd), slog.String("interface", link.Attrs().Name))
 				} else if !errors.Is(err, unix.EBUSY) {
@@ -56,19 +57,59 @@ func AttachToLink(logger *slog.Logger, link netlink.Link, fd int) (*LinkAttacher
 			}
 		}
 	}()
-
-	return a, nil
+	a.stopMonitor = func() {
+		close(done)
+		ticker.Stop()
+		<-stopped // the loop has exited: no re-attach with fd from here on
+	}
 }
 
+// pauseMonitor stops the re-attach loop (no-op if it is not running).
+func (a *LinkAttacher) pauseMonitor() {
+	if a.stopMonitor != nil {
+		a.stopMonitor()
+		a.stopMonitor = nil
+	}
+}
+
+// Replace puts the program fd on the link in place of a's program and returns the
+// attacher that monitors it from then on. The swap is one netlink request: IFLA_XDP
+// without XDP_FLAGS_UPDATE_IF_NOEXIST replaces the attached program, so the link
+// never runs without XDP. a stops monitoring first, so its loop cannot put the old
+// program back. On success a no longer owns the link (its Close does not detach);
+// on failure a's program stays attached and a monitors it again.
+func (a *LinkAttacher) Replace(logger *slog.Logger, fd int) (*LinkAttacher, error) {
+	if a.attachedLink == nil {
+		return nil, errors.New("link attacher no longer owns a link")
+	}
+	if fd < 0 {
+		return nil, fmt.Errorf("invalid program fd %d", fd) // -1 would detach
+	}
+	link := a.attachedLink
+	a.pauseMonitor()
+	if err := netlink.LinkSetXdpFd(link, fd); err != nil {
+		a.startMonitor()
+		return nil, fmt.Errorf("Failed to replace xdp prog (fd %d -> %d) on link %s: %w", a.fd, fd, link.Attrs().Name, err)
+	}
+	logger.Info("Replaced balancer XDP program", slog.Int("old_fd", a.fd), slog.Int("fd", fd), slog.String("interface", link.Attrs().Name))
+	a.attachedLink = nil
+	n := &LinkAttacher{fd: fd, attachedLink: link}
+	n.startMonitor()
+	return n, nil
+}
+
+// Release stops monitoring without detaching: whatever is attached stays.
+func (a *LinkAttacher) Release() {
+	a.pauseMonitor()
+	a.attachedLink = nil
+}
+
+// Close stops monitoring and detaches the program from the link.
 func (a *LinkAttacher) Close() error {
+	a.pauseMonitor()
 	if a.attachedLink == nil {
 		return nil
 	}
-
-	close(a.linkCheckDone)
-	a.linkCheckTicker.Stop()
-	<-a.tickerStopped // wait for goroutine to exit
-
 	if err := netlink.LinkSetXdpFd(a.attachedLink, -1); err != nil {
 		return fmt.Errorf("Failed to detach xdp prog (should be fd: %d) from link %s: %w", a.fd, a.attachedLink.Attrs().Name, err)
 	}

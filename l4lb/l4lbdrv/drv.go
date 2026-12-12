@@ -85,7 +85,36 @@ func (l4lb *L4LB) SyncSecret(newSecret []byte, logger *slog.Logger) error {
 	return nil
 }
 
+// New loads the balancer object, programs its maps from cfg and only then attaches
+// it to cfg.InterfaceName (if set), so the program never runs on empty maps. On
+// error nothing it loaded or attached is left behind, except pins in the pin dir
+// (the crypto map, the xdpcap hook).
 func New(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig) (*L4LB, error) {
+	return build(logger, fixCfg, cfg, nil)
+}
+
+// Replace builds a driver from fixCfg that takes over prev's XDP attachment
+// without a gap: it loads the new objects and programs the new maps while prev
+// keeps running, then swaps the program on the link in one netlink request.
+//
+// On error prev keeps running (its re-attach monitor resumes) and its maps are
+// untouched. On success the new driver owns the link; the caller must then
+// Release prev — not Close it, which would detach — to free its maps and program.
+//
+// The new balancer object is loaded (ELF, layout, verifier) before the crypto
+// init runs, so a rejected lb.o never touches the pinned __crypto_ctx_map. That
+// map (per pin dir) is shared with prev: once lb.o has loaded, the crypto init
+// object rewrites it with the same key, and that stays even if a later step
+// (map sync, the swap) fails. A crypto object whose context layout differs from
+// the running one is not supported by this path: stop and start the dataplane.
+func Replace(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L4LB) (*L4LB, error) {
+	if prev == nil {
+		return nil, errors.New("l4lb: replace: no previous driver")
+	}
+	return build(logger, fixCfg, cfg, prev)
+}
+
+func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L4LB) (*L4LB, error) {
 	if err := PrepSystemForXDP(logger); err != nil {
 		return nil, fmt.Errorf("Failed to prep system for XDP: %w", err)
 	}
@@ -93,14 +122,31 @@ func New(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig) (*L4LB, e
 	if err != nil {
 		return nil, fmt.Errorf("Failed to get absolute paths: %w", err)
 	}
-	err = InitCrypto(logger, fixCfg.CryptoBin, filepath.Join(fixCfg.EBPFPinDir, "__crypto_ctx_map"), fixCfg.EBPFPinDir, cfg.SharedKey)
-	if err != nil {
-		return nil, fmt.Errorf("Failed to init crypto: %w", err)
+	initCrypto := func() error {
+		err := InitCrypto(logger, fixCfg.CryptoBin, filepath.Join(fixCfg.EBPFPinDir, "__crypto_ctx_map"), fixCfg.EBPFPinDir, cfg.SharedKey)
+		if err != nil {
+			return fmt.Errorf("Failed to init crypto: %w", err)
+		}
+		return nil
 	}
-
+	// At start the crypto init creates and pins the context map before lb.o
+	// loads against it. On a replace the map is live under prev: load lb.o first.
+	if prev == nil {
+		if err := initCrypto(); err != nil {
+			return nil, err
+		}
+	}
 	bindings, err := BindBalancer(logger, fixCfg.BinPath, fixCfg.XdpCapHookPath, fixCfg.EBPFPinDir)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to bind balancer: %w", err)
+	}
+	fail := func(err error) (*L4LB, error) {
+		return nil, multierr.Combine(err, bindings.Close())
+	}
+	if prev != nil {
+		if err := initCrypto(); err != nil {
+			return fail(err)
+		}
 	}
 
 	lb := &L4LB{
@@ -108,29 +154,37 @@ func New(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig) (*L4LB, e
 		fixConfig: fixCfg,
 		bindings:  bindings,
 	}
-
-	var link netlink.Link
-	if cfg.InterfaceName == "" {
-		logger.Info("No interface name provided, skipping link attachment.")
-	} else {
-		l, err := netlink.LinkByName(cfg.InterfaceName)
-		if err != nil {
-			return nil, fmt.Errorf("Failed to find interface %q: %w", cfg.InterfaceName, err)
-		}
-		link = l
+	// Maps before attach: the program sees the VIP, dests and port routes from
+	// its first packet.
+	if err := lb.Sync(); err != nil {
+		return fail(fmt.Errorf("Initial map sync failed: %w", err))
 	}
-	if link != nil {
-		logger.Info("Attaching to link", slog.String("interface", cfg.InterfaceName))
-		a, err := AttachToLink(logger, link, bindings.LBMain.FD())
+
+	fd := bindings.LBMain.FD()
+	if prev != nil && prev.linkAttacher != nil {
+		// The interface cannot change while running (BindInterface), so the link
+		// prev is attached to is the one cfg names.
+		a, err := prev.linkAttacher.Replace(logger, fd)
 		if err != nil {
-			return nil, multierr.Combine(err, bindings.Close())
+			return fail(err)
 		}
 		lb.linkAttacher = a
+		return lb, nil
 	}
-	if err := lb.Sync(); err != nil {
-		return nil, fmt.Errorf("Initial map sync failed: %w", err)
+	if cfg.InterfaceName == "" {
+		logger.Info("No interface name provided, skipping link attachment.")
+		return lb, nil
 	}
-
+	link, err := netlink.LinkByName(cfg.InterfaceName)
+	if err != nil {
+		return fail(fmt.Errorf("Failed to find interface %q: %w", cfg.InterfaceName, err))
+	}
+	logger.Info("Attaching to link", slog.String("interface", cfg.InterfaceName))
+	a, err := AttachToLink(logger, link, fd)
+	if err != nil {
+		return fail(err)
+	}
+	lb.linkAttacher = a
 	return lb, nil
 }
 
@@ -212,16 +266,24 @@ func (lb *L4LB) Sync() error {
 	return nil
 }
 
+// Close detaches the program from the link and frees the maps and program. The
+// re-attach monitor stops before the program fd is closed.
 func (lb *L4LB) Close() error {
-	return multierr.Combine(
-		lb.bindings.Close(),
-		func() error {
-			if lb.linkAttacher != nil {
-				return lb.linkAttacher.Close()
-			}
-			return nil
-		}(),
-	)
+	var err error
+	if lb.linkAttacher != nil {
+		err = lb.linkAttacher.Close()
+	}
+	return multierr.Combine(err, lb.bindings.Close())
+}
+
+// Release frees the maps and program without detaching: the driver that replaced
+// this one (Replace) owns the link. The kernel keeps the old program alive while
+// it is still attached; it goes away once the link runs the new one.
+func (lb *L4LB) Release() error {
+	if lb.linkAttacher != nil {
+		lb.linkAttacher.Release()
+	}
+	return lb.bindings.Close()
 }
 
 func (lb *L4LB) GetCounters() (*StatCounters, error) {

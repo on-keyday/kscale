@@ -43,7 +43,7 @@ func (d *statDriver) GetISNLsbDistribution([]uint8) (*l4lbdrv.ISNLeastSignifican
 func sampleWith(t *testing.T, d *statDriver) (src, syn *l4lbdrv.SrcIPCounts, ok bool) {
 	t.Helper()
 	d.StubDriver = StubDriver{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig) (Driver, error) {
+	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) {
 		return d, nil
 	}, nil)
 	if err := c.Start(context.Background()); err != nil {

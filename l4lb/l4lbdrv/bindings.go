@@ -71,8 +71,12 @@ type coreBindings struct {
 	PortRouteMap          *ebpf.Map     `ebpf:"port_route_map"`
 }
 
+// Close releases the programs and maps. A program still attached to a link
+// stays loaded in the kernel until it is detached or replaced there.
 func (b *Bindings) Close() error {
 	return multierr.Combine(
+		b.LBMain.Close(),
+		b.TestDecrypt.Close(),
 		b.StatCountersMap.Close(),
 		b.XdpcapHook.Close(),
 		b.DestinationArray.Close(),
@@ -145,7 +149,7 @@ func BindBalancer(logger *slog.Logger, binPath, xdpcapHookPath, cryptoPinDirPath
 				}
 			*/
 			if err := bindings.XdpcapHook.Pin(xdpcapHookPath); err != nil {
-				return nil, fmt.Errorf("Failed to pin XdpcapHook: %w", err)
+				return nil, multierr.Combine(fmt.Errorf("Failed to pin XdpcapHook: %w", err), bindings.Close())
 			}
 		}
 		logger.Info("XdpcapHook pinned", slog.String("path", xdpcapHookPath))

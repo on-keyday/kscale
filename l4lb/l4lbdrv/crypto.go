@@ -61,9 +61,15 @@ func InitCrypto(logger *slog.Logger, binPath string, cryptoMap, cryptoMapDir str
 		}
 		return fmt.Errorf("failed to bind spec: %w", err)
 	}
+	// fail closes what was loaded: a failing reload is retried on every reconnect.
+	fail := func(err error) error {
+		bindings.CryptoInit.Close()
+		bindings.CryptoCtxMap.Close()
+		return err
+	}
 
 	if len(sharedKey) != 16 {
-		return fmt.Errorf("shared key must be 16 bytes, got %d bytes", len(sharedKey))
+		return fail(fmt.Errorf("shared key must be 16 bytes, got %d bytes", len(sharedKey)))
 	}
 	var quicLBContext QuiclbSharedKey
 	copy(quicLBContext.Key[:], sharedKey)
@@ -73,13 +79,13 @@ func InitCrypto(logger *slog.Logger, binPath string, cryptoMap, cryptoMapDir str
 		Context: &quicLBContext,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to test crypto init: %w", err)
+		return fail(fmt.Errorf("failed to test crypto init: %w", err))
 	}
 
 	if !cryptoMapExists {
 		err = bindings.CryptoCtxMap.Pin(cryptoMap)
 		if err != nil {
-			return fmt.Errorf("failed to pin crypto context map %q: %w", cryptoMap, err)
+			return fail(fmt.Errorf("failed to pin crypto context map %q: %w", cryptoMap, err))
 		}
 		logger.Info("Crypto context map pinned", slog.String("path", cryptoMap))
 	} else {

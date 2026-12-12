@@ -30,7 +30,7 @@ func (d *routeDriver) UpdatePortRoutes(r []l4lbdrv.PortRoute) error {
 func TestSetPortRoutesStagedThenApplied(t *testing.T) {
 	d := &routeDriver{StubDriver: StubDriver{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
 	var builtWith []l4lbdrv.PortRoute
-	c := New(&l4lbdrv.FixedConfig{}, func(_ *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig) (Driver, error) {
+	c := New(&l4lbdrv.FixedConfig{}, func(_ *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig, _ Driver) (Driver, error) {
 		builtWith = dyn.PortRoutes
 		return d, nil
 	}, nil)

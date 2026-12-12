@@ -40,7 +40,11 @@ type Driver interface {
 	SyncSecret(secret []byte, logger *slog.Logger) error
 	UpdatePortRoutes(routes []l4lbdrv.PortRoute) error
 	Sync() error
+	// Close stops the dataplane: it detaches what the driver attached.
 	Close() error
+	// Release frees the driver without detaching: a driver the factory built with
+	// this one as prev has taken its attachment over.
+	Release() error
 }
 
 var _ Driver = (*l4lbdrv.L4LB)(nil)
@@ -69,19 +73,29 @@ var isnLsbBuckets = []uint8{
 	0x90, 0xA0, 0xB0, 0xC0, 0xD0, 0xE0, 0xF0, 0xFF,
 }
 
-// DriverFactory builds the driver from the staged config (called by Start).
-type DriverFactory func(fix *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig) (Driver, error)
+// DriverFactory builds the driver from the staged config. prev is nil at Start;
+// on a balancer-object reload it is the running driver, which the new one takes
+// over from without a gap. On error prev must still be running as before; on
+// success the caller Releases prev.
+type DriverFactory func(fix *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig, prev Driver) (Driver, error)
 
 // L4lbdrvFactory builds the real eBPF driver (needs an XDP host + eBPF objects).
 func L4lbdrvFactory(logger *slog.Logger) DriverFactory {
-	return func(fix *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig) (Driver, error) {
-		return l4lbdrv.New(logger, fix, dyn)
+	return func(fix *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig, prev Driver) (Driver, error) {
+		if prev == nil {
+			return l4lbdrv.New(logger, fix, dyn)
+		}
+		p, ok := prev.(*l4lbdrv.L4LB)
+		if !ok {
+			return nil, fmt.Errorf("l4lb: cannot take over from a %T", prev)
+		}
+		return l4lbdrv.Replace(logger, fix, dyn, p)
 	}
 }
 
 // StubFactory builds a logging stub driver (demos / non-XDP hosts).
 func StubFactory(logger *slog.Logger) DriverFactory {
-	return func(_ *l4lbdrv.FixedConfig, _ *l4lbdrv.DynamicConfig) (Driver, error) {
+	return func(_ *l4lbdrv.FixedConfig, _ *l4lbdrv.DynamicConfig, _ Driver) (Driver, error) {
 		return &StubDriver{logger: logger}, nil
 	}
 }
@@ -145,16 +159,26 @@ func fileSum(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// buildLocked creates the driver from the staged config and records what it was
-// built from. Caller holds c.mu and has cleared c.drv.
-func (c *Controller) buildLocked(why string) error {
-	id, idErr := identify(c.fix)
-	d, err := c.factory(c.fix, c.dyn)
+// buildLocked creates a driver from fix (identified as id; idErr if the files could
+// not be hashed) and makes it the running one, fix the staged config and id what
+// it was built from. With prev (the running driver) the new driver takes over
+// from it and prev is Released; if the build fails, prev stays the running driver
+// and nothing changes. Caller holds c.mu; c.drv is prev.
+func (c *Controller) buildLocked(why string, fix *l4lbdrv.FixedConfig, id objectIdentity, idErr error, prev Driver) error {
+	d, err := c.factory(fix, c.dyn, prev)
 	if err != nil {
-		c.lc.SetError()
+		if prev == nil {
+			c.lc.SetError()
+		}
 		return err
 	}
+	if prev != nil {
+		if err := prev.Release(); err != nil && c.logger != nil {
+			c.logger.Warn("l4lb: release the replaced driver", "error", err)
+		}
+	}
 	c.drv = d
+	c.fix = fix
 	c.loaded = id
 	if idErr != nil {
 		c.loaded = objectIdentity{} // unknown: the next SetBalancerObject reloads
@@ -375,7 +399,8 @@ func (c *Controller) Start(_ context.Context) error {
 	if c.drv != nil {
 		return fmt.Errorf("l4lb: already started")
 	}
-	if err := c.buildLocked("start"); err != nil {
+	id, idErr := identify(c.fix)
+	if err := c.buildLocked("start", c.fix, id, idErr, nil); err != nil {
 		return fmt.Errorf("l4lb: start: %w", err)
 	}
 	return nil
@@ -390,25 +415,40 @@ func (c *Controller) Start(_ context.Context) error {
 // reloading unconditionally re-attached XDP each time
 // (notes/bugs/bug_2026_10_15_l4lb_object_reload_on_every_connect.md). A new file
 // shipped under the same name is still picked up: its content hash differs.
+//
+// A live reload is make-before-break (dataplane.ObjectSlot's contract): the new
+// driver loads, programs its maps and swaps the XDP program while the running one
+// keeps serving the VIP. If any of that fails — an object the verifier rejects, a
+// truncated ELF — the error is returned (the CP records it as the node's
+// l4lb_object status), the running driver and the lifecycle stay as they were,
+// and the fixed config keeps naming the running objects: a later Stop -> Start
+// rebuilds those (from whatever is at their paths by then), not the rejected
+// ones. The CP re-pushes on every reconnect, so the new objects are retried then,
+// each attempt again without a gap.
 func (c *Controller) SetBalancerObject(binPath, cryptoBin, pinDir string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.fix.BinPath = binPath
-	c.fix.CryptoBin = cryptoBin
-	c.fix.EBPFPinDir = pinDir
+	next := *c.fix
+	next.BinPath = binPath
+	next.CryptoBin = cryptoBin
+	next.EBPFPinDir = pinDir
 	if c.drv == nil {
+		c.fix = &next
 		return nil // staged; applied at the next Start
 	}
-	if next, err := identify(c.fix); err == nil && next == c.loaded {
+	id, idErr := identify(&next)
+	if idErr == nil && id == c.loaded {
 		return nil // same objects as running: nothing to reload
 	}
-	if err := c.drv.Close(); err != nil && c.logger != nil {
-		c.logger.Warn("l4lb: close on balancer-object reload", "error", err)
-	}
-	c.drv = nil
-	c.loaded = objectIdentity{}
-	if err := c.buildLocked("balancer object changed"); err != nil {
-		return fmt.Errorf("l4lb: reload balancer object: %w", err)
+	if err := c.buildLocked("balancer object changed", &next, id, idErr, c.drv); err != nil {
+		if c.logger != nil {
+			c.logger.Warn("l4lb: balancer object rejected; still running the previous one",
+				"object", id.bin, "object_sha256", id.binSum, "crypto_object", id.crypto, "crypto_sha256", id.cryptoSum,
+				"running_object", c.loaded.bin, "running_object_sha256", c.loaded.binSum,
+				"running_crypto_object", c.loaded.crypto, "running_crypto_sha256", c.loaded.cryptoSum,
+				"error", err)
+		}
+		return fmt.Errorf("l4lb: reload balancer object (previous object still running): %w", err)
 	}
 	return nil
 }
@@ -512,5 +552,9 @@ func (s *StubDriver) UpdatePortRoutes(routes []l4lbdrv.PortRoute) error {
 func (s *StubDriver) Sync() error { return nil }
 func (s *StubDriver) Close() error {
 	s.logger.Info("l4lb stub: Close")
+	return nil
+}
+func (s *StubDriver) Release() error {
+	s.logger.Info("l4lb stub: Release")
 	return nil
 }
