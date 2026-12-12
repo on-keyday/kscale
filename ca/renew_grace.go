@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/on-keyday/kscale/ca/storage"
 )
@@ -28,7 +29,9 @@ import (
 // What this costs: after a renewal the previous certificate stays usable until the new one
 // is first presented (normally the next renewal or reconnect), and at the latest until the
 // previous certificate's own NotAfter, which is also the record's validity, so
-// DeleteExpired removes a record nobody used.
+// DeleteExpired removes a record nobody used. With an expired-renewal window W for the name
+// (renew_expired.go) the record is kept until NotAfter+W, and the previous certificate can
+// renew (only renew) until then, as the name's current certificate can.
 //
 // Records are blobs under prevSerialManagerID, named by the common name; the body is the
 // serial in the index's SerialNumber format.
@@ -45,8 +48,9 @@ func (ca *CA) prevSerialManagerID() storage.ManagerID {
 	return id
 }
 
-// putPrevSerial records presented's serial as commonName's previous serial. caLock held.
-func (ca *CA) putPrevSerial(commonName string, presented *x509.Certificate) error {
+// putPrevSerial records presented's serial as commonName's previous serial, kept until
+// window past presented's NotAfter. caLock held.
+func (ca *CA) putPrevSerial(commonName string, presented *x509.Certificate, window time.Duration) error {
 	sn, err := storage.SerialNumberFromBigInt(presented.SerialNumber)
 	if err != nil {
 		return err
@@ -55,7 +59,13 @@ func (ca *CA) putPrevSerial(commonName string, presented *x509.Certificate) erro
 	if err != nil {
 		return err
 	}
-	validity := storage.ValidityInfo{NotBefore: presented.NotBefore, NotAfter: presented.NotAfter}
+	// The index keeps whole seconds and floors; round up so the record does not end before
+	// the window does.
+	keepUntil := presented.NotAfter.Add(window)
+	if t := keepUntil.Truncate(time.Second); !t.Equal(keepUntil) {
+		keepUntil = t.Add(time.Second)
+	}
+	validity := storage.ValidityInfo{NotBefore: presented.NotBefore, NotAfter: keepUntil}
 	mgr := ca.prevSerialManagerID()
 	if _, err := ca.storage.GetBlobRawIndex(mgr, commonName); err == nil {
 		return ca.storage.UpdateBlob(mgr, commonName, validity, body)
@@ -98,6 +108,11 @@ func (ca *CA) checkSerial(cert *x509.Certificate) error {
 	if ca.storage == nil { // on migration, storage can be nil
 		return ErrOnMigration
 	}
+	return ca.checkSerialLocked(cert)
+}
+
+// checkSerialLocked is checkSerial with caLock held.
+func (ca *CA) checkSerialLocked(cert *x509.Certificate) error {
 	name := cert.Subject.CommonName
 	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, name)
 	if err != nil { // if fail, maybe revoked

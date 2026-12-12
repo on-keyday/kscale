@@ -87,7 +87,11 @@ type CertificateStorage interface {
 	GetBlobRawIndex(id ManagerID, name string) (*index.BlobIndex, error)
 	DeleteBlob(id ManagerID, name string) error
 
+	// DeleteExpired removes the records whose validity ended before at; a certificate record
+	// stays until ExpiredCertRetention past its NotAfter.
 	DeleteExpired(at time.Time) error
+	// ExpiredCertRetention is how long past its NotAfter a certificate record is kept.
+	ExpiredCertRetention() time.Duration
 
 	GetRecordCounter() uint64
 	GetCertificateCount(mgrID ManagerID) int

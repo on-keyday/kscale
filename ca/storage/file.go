@@ -187,6 +187,14 @@ type dirStorage struct {
 	certIndex    *os.File
 	fileCounter  uint64
 	now          func() time.Time
+	// certRetention keeps a certificate record this long past its NotAfter, in the loader
+	// and in DeleteExpired. See DirStorageOptions.
+	certRetention time.Duration
+	// staleCerts are the certificate records the loader skipped because they had expired
+	// past the retention but were never revoked on disk (the prune did not run, or the
+	// retention was lowered since). The next DeleteExpired revokes them in place, so a
+	// later, longer retention cannot load them again. Under certMapLock.
+	staleCerts []indexEntry[index.CertIndex]
 
 	certMapLock      sync.RWMutex
 	certs            CertMapPerManager
@@ -208,13 +216,35 @@ func (s *dirStorage) Close() error {
 	return nil
 }
 
+func (s *dirStorage) ExpiredCertRetention() time.Duration {
+	return s.certRetention
+}
+
 func (s *dirStorage) GetRecordCounter() uint64 {
 	s.certMapLock.RLock()
 	defer s.certMapLock.RUnlock()
 	return s.recordCounter
 }
 
+// DirStorageOptions are the optional settings of a directory storage.
+type DirStorageOptions struct {
+	// ExpiredCertRetention keeps a certificate record (IndexKind_Cert only) this long past
+	// its NotAfter: the index loader still loads it and DeleteExpired still keeps it. The
+	// CA renews an expired certificate only while its record is still there (see
+	// ca.CA.ExpiredRenewWindow), so this must be at least that window. 0 drops a record
+	// once it has expired, as the storage always did. Key pairs, private keys and blobs
+	// are not affected.
+	ExpiredCertRetention time.Duration
+}
+
 func NewDirStorage(path string, now func() time.Time, storageMasterSecret []byte) (CertificateStorage, error) {
+	return NewDirStorageWithOptions(path, now, storageMasterSecret, DirStorageOptions{})
+}
+
+func NewDirStorageWithOptions(path string, now func() time.Time, storageMasterSecret []byte, opts DirStorageOptions) (CertificateStorage, error) {
+	if opts.ExpiredCertRetention < 0 {
+		return nil, fmt.Errorf("expired certificate retention must not be negative, got %v", opts.ExpiredCertRetention)
+	}
 	dir, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
@@ -261,9 +291,10 @@ func NewDirStorage(path string, now func() time.Time, storageMasterSecret []byte
 		certIndex:        certIndexFile,
 		certFileLock:     &sync.Mutex{},
 		now:              now,
+		certRetention:    opts.ExpiredCertRetention,
 		storageMasterKey: storageMasterSecret,
 	}
-	certs, keypairs, privKeys, blobs, maxIndex, maxRecordCounter, entryCount, err := loadIndex(certIndexFile, storage.storageMasterKey, now())
+	certs, keypairs, privKeys, blobs, staleCerts, maxIndex, maxRecordCounter, entryCount, err := loadIndex(certIndexFile, storage.storageMasterKey, now(), opts.ExpiredCertRetention)
 	if err != nil {
 		certIndexFile.Close()
 		dir.Close()
@@ -275,6 +306,7 @@ func NewDirStorage(path string, now func() time.Time, storageMasterSecret []byte
 		return nil, fmt.Errorf("record counter mismatch")
 	}
 	storage.certs = certs
+	storage.staleCerts = staleCerts
 	storage.keypairs = keypairs
 	storage.privKeys = privKeys
 	storage.blobs = blobs
@@ -436,7 +468,9 @@ func MigrateDirStorage(oldStorage CertificateStorage, newPath string, newKey []b
 		newKey = copyOfKey
 	}
 
-	newStorage, err := NewDirStorage(newPath, now, newKey)
+	// The new storage keeps the old one's retention, or its first DeleteExpired would drop
+	// the expired records the old one was keeping.
+	newStorage, err := NewDirStorageWithOptions(newPath, now, newKey, DirStorageOptions{ExpiredCertRetention: old.certRetention})
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +488,7 @@ func MigrateDirStorage(oldStorage CertificateStorage, newPath string, newKey []b
 
 	for _, certsMap := range certs {
 		for name, entry := range certsMap {
-			if isGarbageRecord(&entry.Value.Common, deadline) {
+			if isGarbageRecord(&entry.Value.Common, deadline.Add(-old.certRetention)) {
 				continue // skip garbage records
 			}
 			wg.Add(1)
@@ -563,7 +597,65 @@ func isGarbageRecord(c *index.IndexCommonInfo, now time.Time) bool {
 	}).Expired(now)
 }
 
-func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time) (CertMapPerManager, KeyPairMapPerManager, PrivateKeyMapPerManager, BlobMapPerManager, uint64, uint64, uint64, error) {
+// revokeStaleCerts revokes, in place, the certificate records the loader skipped as expired
+// past the retention (see staleCerts), and removes their files. A file is kept when a loaded
+// record points at it too. certMapLock held.
+func (c *dirStorage) revokeStaleCerts() error {
+	if len(c.staleCerts) == 0 {
+		return nil
+	}
+	inUse := func(ptr uint64) bool {
+		for _, m := range c.certs {
+			for _, e := range m {
+				if e.Value.Pointer.Pointer == ptr {
+					return true
+				}
+			}
+		}
+		for _, m := range c.keypairs {
+			for _, e := range m {
+				if e.Value.Cert.Pointer.Pointer == ptr {
+					return true
+				}
+			}
+		}
+		for _, m := range c.privKeys {
+			for _, e := range m {
+				if e.Value.Pointer.Pointer == ptr {
+					return true
+				}
+			}
+		}
+		for _, m := range c.blobs {
+			for _, e := range m {
+				if e.Value.Pointer.Pointer == ptr {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var errs []error
+	var left []indexEntry[index.CertIndex]
+	for _, e := range c.staleCerts {
+		e.Value.Common.SetRevoked(true)
+		if err := c.rewriteIndex(e.FileOffset, &e.Value, index.IndexKind_Cert, e.Manager); err != nil {
+			errs = append(errs, err)
+			left = append(left, e)
+			continue
+		}
+		if ptr := e.Value.Pointer.Pointer; !inUse(ptr) {
+			c.dir.Remove(fileName(ptr))
+		}
+	}
+	c.staleCerts = left
+	return errors.Join(errs...)
+}
+
+// loadIndex reads every record of the index file. A certificate record is kept until
+// certRetention past its NotAfter (see DirStorageOptions); every other kind until its NotAfter.
+func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetention time.Duration) (CertMapPerManager, KeyPairMapPerManager, PrivateKeyMapPerManager, BlobMapPerManager, []indexEntry[index.CertIndex], uint64, uint64, uint64, error) {
+	var staleCerts []indexEntry[index.CertIndex]
 	var offset int64 = index.IndexFileHeaderSize
 	certs := make(CertMapPerManager)
 	keypairs := make(KeyPairMapPerManager)
@@ -579,66 +671,74 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time) (CertMapPe
 			break
 		}
 		if err != nil {
-			return nil, nil, nil, nil, 0, 0, 0, err
+			return nil, nil, nil, nil, nil, 0, 0, 0, err
 		}
 		commitCount++
 		offset += int64(len(recBuf))
 		if recordC > recordCounter {
 			recordCounter = recordC
 		}
+		// Every record's file number counts toward the next one, the skipped ones too: an
+		// expired record that was never pruned still has its file, and handing its number
+		// out again made the next save fail with "file exists" (the file is created O_EXCL).
 		var ptr uint64
 		if rec := loaded.Cert(); rec != nil {
-			if isGarbageRecord(&rec.Common, now) {
-				continue
-			}
 			ptr = rec.Pointer.Pointer
 			name := string(rec.Name.Name)
-			certs.Add(mgrID, name, &indexEntry[index.CertIndex]{
-				FileOffset: entryOffset,
-				Manager:    mgrID,
-				Value:      *rec,
-			})
+			if isGarbageRecord(&rec.Common, now.Add(-certRetention)) {
+				// The last record of a name is its current state: records are appended in
+				// creation order, a renewal rewrites its record in place, and a new record
+				// for a name is only created while the name has none loaded. So a garbage
+				// record also hides an earlier one of the same name. Without this, an
+				// earlier record that was already garbage when the later one was created
+				// could load again once the retention is raised, and bring back a name
+				// that was revoked since.
+				certs.Delete(mgrID, name)
+				if !rec.Common.Revoked() {
+					staleCerts = append(staleCerts, indexEntry[index.CertIndex]{FileOffset: entryOffset, Manager: mgrID, Value: *rec})
+				}
+			} else {
+				certs.Add(mgrID, name, &indexEntry[index.CertIndex]{
+					FileOffset: entryOffset,
+					Manager:    mgrID,
+					Value:      *rec,
+				})
+			}
 		} else if kp := loaded.KeyPair(); kp != nil {
-			if isGarbageRecord(&kp.Cert.Common, now) {
-				continue
-			}
 			ptr = kp.Cert.Pointer.Pointer
-			name := string(kp.Cert.Name.Name)
-			keypairs.Add(mgrID, name, &indexEntry[index.KeyPairIndex]{
-				FileOffset: entryOffset,
-				Manager:    mgrID,
-				Value:      *kp,
-			})
+			if !isGarbageRecord(&kp.Cert.Common, now) {
+				keypairs.Add(mgrID, string(kp.Cert.Name.Name), &indexEntry[index.KeyPairIndex]{
+					FileOffset: entryOffset,
+					Manager:    mgrID,
+					Value:      *kp,
+				})
+			}
 		} else if pk := loaded.Priv(); pk != nil {
-			if isGarbageRecord(&pk.Common, now) {
-				continue
-			}
 			ptr = pk.Pointer.Pointer
-			name := string(pk.Name.Name)
-			privKeys.Add(mgrID, name, &indexEntry[index.PrivateKeyIndex]{
-				FileOffset: entryOffset,
-				Manager:    mgrID,
-				Value:      *pk,
-			})
-		} else if blob := loaded.Blob(); blob != nil {
-			if isGarbageRecord(&blob.Common, now) {
-				continue
+			if !isGarbageRecord(&pk.Common, now) {
+				privKeys.Add(mgrID, string(pk.Name.Name), &indexEntry[index.PrivateKeyIndex]{
+					FileOffset: entryOffset,
+					Manager:    mgrID,
+					Value:      *pk,
+				})
 			}
+		} else if blob := loaded.Blob(); blob != nil {
 			ptr = blob.Pointer.Pointer
-			name := string(blob.Name.Name)
-			blobs.Add(mgrID, name, &indexEntry[index.BlobIndex]{
-				FileOffset: entryOffset,
-				Manager:    mgrID,
-				Value:      *blob,
-			})
+			if !isGarbageRecord(&blob.Common, now) {
+				blobs.Add(mgrID, string(blob.Name.Name), &indexEntry[index.BlobIndex]{
+					FileOffset: entryOffset,
+					Manager:    mgrID,
+					Value:      *blob,
+				})
+			}
 		} else {
-			return nil, nil, nil, nil, 0, 0, 0, fmt.Errorf("unknown index kind")
+			return nil, nil, nil, nil, nil, 0, 0, 0, fmt.Errorf("unknown index kind")
 		}
 		if ptr >= maxID {
 			maxID = ptr + 1
 		}
 	}
-	return certs, keypairs, privKeys, blobs, maxID, recordCounter, commitCount, nil
+	return certs, keypairs, privKeys, blobs, staleCerts, maxID, recordCounter, commitCount, nil
 }
 
 func fileOffset(certIndex *os.File) (int64, error) {
@@ -1281,13 +1381,14 @@ func (c *dirStorage) DeleteExpired(at time.Time) error {
 	c.certMapLock.Lock()
 	defer c.certMapLock.Unlock()
 	var errs []error
+	errs = append(errs, c.revokeStaleCerts())
 	for mgrID, certs := range c.certs {
 		for name, entry := range certs {
 			validity := &ValidityInfo{
 				NotBefore: time.Unix(int64(entry.Value.Common.NotBefore.Seconds), 0),
 				NotAfter:  time.Unix(int64(entry.Value.Common.NotAfter.Seconds), 0),
 			}
-			if validity.Expired(at) {
+			if validity.Expired(at.Add(-c.certRetention)) {
 				err := c.deleteCertificate(mgrID, name, entry)
 				if err != nil {
 					errs = append(errs, err)

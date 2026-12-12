@@ -30,9 +30,15 @@ type graceEnv struct {
 	statePath   string
 	secret      []byte
 	certStorage storage.CertificateStorage
+	retention   time.Duration // storage.DirStorageOptions.ExpiredCertRetention
 }
 
 func newGraceEnv(t *testing.T) *graceEnv {
+	t.Helper()
+	return newGraceEnvWithRetention(t, 0)
+}
+
+func newGraceEnvWithRetention(t *testing.T, retention time.Duration) *graceEnv {
 	t.Helper()
 	tmp := t.TempDir()
 	secret := make([]byte, 32)
@@ -44,7 +50,7 @@ func newGraceEnv(t *testing.T) *graceEnv {
 		t.Fatal(err)
 	}
 	// NewDirStorage and the CA may wipe the slice they are given; hand them copies.
-	st, err := storage.NewDirStorage(storageDir, time.Now, clone(secret))
+	st, err := storage.NewDirStorageWithOptions(storageDir, time.Now, clone(secret), storage.DirStorageOptions{ExpiredCertRetention: retention})
 	if err != nil {
 		t.Fatalf("storage: %v", err)
 	}
@@ -53,7 +59,9 @@ func newGraceEnv(t *testing.T) *graceEnv {
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(tmp, "ca_state.dat")
-	c, err := NewSelfSignedCA(priv, "Test CA", st, statePath, clone(secret))
+	// Created two days back, so a test can set the CA's clock back to issue a certificate
+	// that is already expired and the CA certificate still predates it.
+	c, err := newSelfSignedCAAt(priv, "Test CA", st, statePath, clone(secret), DefaultCAValidity, time.Now().Add(-48*time.Hour))
 	if err != nil {
 		t.Fatalf("CA: %v", err)
 	}
@@ -69,7 +77,7 @@ func newGraceEnv(t *testing.T) *graceEnv {
 			conn.Close()
 		}
 	}()
-	return &graceEnv{ca: c, sess: self, skew: skew, storageDir: storageDir, statePath: statePath, secret: secret, certStorage: st}
+	return &graceEnv{ca: c, sess: self, skew: skew, storageDir: storageDir, statePath: statePath, secret: secret, certStorage: st, retention: retention}
 }
 
 func (e *graceEnv) cid(t *testing.T) objproto.ConnectionID {
@@ -153,10 +161,11 @@ func (e *graceEnv) restart(t *testing.T) *CA {
 		t.Fatalf("load CA state file: %v", err)
 	}
 	e.certStorage.Close()
-	st, err := storage.NewDirStorage(e.storageDir, time.Now, clone(e.secret))
+	st, err := storage.NewDirStorageWithOptions(e.storageDir, time.Now, clone(e.secret), storage.DirStorageOptions{ExpiredCertRetention: e.retention})
 	if err != nil {
 		t.Fatalf("reopen storage: %v", err)
 	}
+	e.certStorage = st
 	t.Cleanup(func() { st.Close() })
 	c, err := NewFromCAState(state, st, e.statePath, clone(e.secret))
 	if err != nil {
