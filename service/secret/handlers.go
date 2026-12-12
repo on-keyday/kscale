@@ -14,6 +14,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/objtrsf/objproto"
@@ -36,6 +37,7 @@ type Store struct {
 	mu     sync.Mutex
 	byName map[string]entry
 	notify func()
+	gen    uint64 // desired-state generation, bumped under mu with every change
 }
 
 func NewStore() *Store { return &Store{byName: map[string]entry{}} }
@@ -46,6 +48,14 @@ func (s *Store) changed() {
 	if s.notify != nil {
 		s.notify()
 	}
+}
+
+// Generation returns the desired-state generation. A reconcile push reads it BEFORE
+// Desired(), so the set it sends includes every change up to it.
+func (s *Store) Generation() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
 }
 
 // Desired returns the generated secret VALUES to reconcile onto the dataplane.
@@ -60,18 +70,24 @@ func (s *Store) Desired() []string {
 	return out
 }
 
-func (s *Store) set(name string, e entry) {
+func (s *Store) set(name string, e entry) uint64 {
 	s.mu.Lock()
 	s.byName[name] = e
+	s.gen = desiredstate.NextGeneration(s.gen)
+	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
+	return gen
 }
 
-func (s *Store) del(name string) {
+func (s *Store) del(name string) uint64 {
 	s.mu.Lock()
 	delete(s.byName, name)
+	s.gen = desiredstate.NextGeneration(s.gen)
+	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
+	return gen
 }
 
 func (s *Store) snapshot() map[string]entry {
@@ -87,10 +103,11 @@ func (s *Store) snapshot() map[string]entry {
 type Handlers struct {
 	pb.UnimplementedSecretServiceServer
 	Store *Store
-	// ConfirmPush, set by the control plane, returns the resource's current per-node
-	// reconcile push error (nil if all good). Called right after notify() so apply
-	// reports a failed push synchronously instead of a silent OK. Optional.
-	ConfirmPush func() error
+	// ConfirmPush, set by the control plane, returns the per-node reconcile push
+	// errors of generation gen or later (nil if all good). Called right after the
+	// change with its generation, so apply reports its failed push synchronously
+	// instead of a silent OK. Optional.
+	ConfirmPush func(gen uint64) error
 }
 
 var _ pb.SecretServiceServer = (*Handlers)(nil)
@@ -123,11 +140,11 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceSecretAction
 	if err != nil {
 		return nil, err
 	}
-	h.Store.set(req.Name, entry{value: val, length: uint32(len(val))})
+	gen := h.Store.set(req.Name, entry{value: val, length: uint32(len(val))})
 	// Write-only: the generated value is never returned.
 	resp := &pbaccess.ResourceSecretActionApplyResponseDTO{Name: req.Name, Length: uint32(len(val))}
 	if h.ConfirmPush != nil {
-		return resp, h.ConfirmPush()
+		return resp, h.ConfirmPush(gen)
 	}
 	return resp, nil
 }

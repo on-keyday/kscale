@@ -25,21 +25,63 @@ type Entry struct {
 	OK      bool
 	Message string // the error, when !OK
 	Time    time.Time
+	// Generation is the desired-state generation the push sent: the resource's
+	// generation read before the push read its desired state, so the state sent
+	// includes every change up to it. 0 for a writer that does not track generations.
+	Generation uint64
+	// Unconfirmed marks an entry that is not a push outcome: a push of Generation
+	// was queued behind a slow earlier push and its result was not known in time.
+	Unconfirmed bool
 }
 
 func NewStatus() *Status { return &Status{m: map[statusKey]Entry{}} }
 
-// Record stores the outcome of pushing resource's config to node (err == nil means OK).
-// now is passed in so callers can stamp a real time (the generated reconcile loops pass
-// time.Now()).
-func (s *Status) Record(resource, node string, now time.Time, err error) {
-	e := Entry{OK: err == nil, Time: now}
+// Record stores the outcome of pushing generation gen of resource's config to node
+// (err == nil means OK). now is passed in so callers can stamp a real time (the
+// generated reconcile loops pass time.Now()). An outcome older than the one already
+// recorded (a lower generation) is dropped: a push that read an older desired state
+// and finished late must not overwrite the result of a newer one.
+func (s *Status) Record(resource, node string, gen uint64, now time.Time, err error) {
+	e := Entry{OK: err == nil, Time: now, Generation: gen}
 	if err != nil {
 		e.Message = err.Error()
 	}
+	k := statusKey{resource, node}
 	s.mu.Lock()
-	s.m[statusKey{resource, node}] = e
+	if cur, ok := s.m[k]; !ok || gen >= cur.Generation {
+		s.m[k] = e
+	}
 	s.mu.Unlock()
+}
+
+// recordUnconfirmed marks (resource, node) as not confirmed at gen, unless an entry of
+// gen or later is already recorded (that outcome already covers gen).
+func (s *Status) recordUnconfirmed(resource, node string, gen uint64, err error) {
+	k := statusKey{resource, node}
+	s.mu.Lock()
+	if cur, ok := s.m[k]; !ok || gen > cur.Generation {
+		s.m[k] = Entry{Time: time.Now(), Message: err.Error(), Generation: gen, Unconfirmed: true}
+	}
+	s.mu.Unlock()
+}
+
+// settleUnconfirmed drops a "not confirmed" mark of generation gen or older: a push
+// that read the state at gen or later has finished without recording an outcome.
+func (s *Status) settleUnconfirmed(resource, node string, gen uint64) {
+	k := statusKey{resource, node}
+	s.mu.Lock()
+	if cur, ok := s.m[k]; ok && cur.Unconfirmed && cur.Generation <= gen {
+		delete(s.m, k)
+	}
+	s.mu.Unlock()
+}
+
+// Get returns the recorded outcome for one (resource, node).
+func (s *Status) Get(resource, node string) (Entry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.m[statusKey{resource, node}]
+	return e, ok
 }
 
 // ClearNode drops all status entries for a node — called when it disconnects, so its
@@ -90,13 +132,22 @@ func (s *Status) NodeError(resource, node string) error {
 }
 
 // ResourceError combines the current per-node failures of one resource into a single
-// error (nil when every node's last push of it succeeded), for synchronous apply feedback.
+// error (nil when every node's last push of it succeeded).
 func (s *Status) ResourceError(resource string) error {
+	return s.ResourceErrorSince(resource, 0)
+}
+
+// ResourceErrorSince is ResourceError limited to outcomes of generation gen or later —
+// the synchronous feedback of an apply whose change got generation gen. An older
+// outcome is about a desired state the apply already replaced (or, on a node the
+// current state no longer targets, one nothing pushes any more), so it is not the
+// apply's result; an outcome of a later generation includes the apply's change.
+func (s *Status) ResourceErrorSince(resource string, gen uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var parts []string
 	for k, e := range s.m {
-		if k.resource == resource && !e.OK {
+		if k.resource == resource && !e.OK && e.Generation >= gen {
 			parts = append(parts, k.node+": "+e.Message)
 		}
 	}

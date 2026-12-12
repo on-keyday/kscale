@@ -578,13 +578,13 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// (applied_on) is observed from the actual VIP set the dataplane reports.
 	vipStore := vip.NewStore()
 	vipObserver := reconcile.NewVipObserver(statCache, broker)
-	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, ConfirmPush: func() error { return reconcileStatus.ResourceError("vip") }})
+	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("vip", gen) }})
 	secretStore := secret.NewStore()
-	service.RegisterSecret(mgr, gd, &secret.Handlers{Store: secretStore, ConfirmPush: func() error { return reconcileStatus.ResourceError("secret") }})
+	service.RegisterSecret(mgr, gd, &secret.Handlers{Store: secretStore, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("secret", gen) }})
 	// interface: the XDP interface l4lb nodes attach to, reconciled via BindInterface.
 	ifaceStore := iface.NewStore()
 	ifaceObserver := reconcile.NewInterfaceObserver(statCache, broker)
-	service.RegisterInterface(mgr, gd, &iface.Handlers{Store: ifaceStore, Observer: ifaceObserver, Broker: broker, ConfirmPush: func() error { return reconcileStatus.ResourceError("interface") }})
+	service.RegisterInterface(mgr, gd, &iface.Handlers{Store: ifaceStore, Observer: ifaceObserver, Broker: broker, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("interface", gen) }})
 	// expected_node: the declared node inventory (written by the deploy tooling)
 	// plus each node's desired run-state (written by `node start`/`stop`). Feeds
 	// dataplane_node's NotConnected fold-in below; the run-state is converged by
@@ -793,18 +793,18 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// the apply handler can read back this resource's current per-node push status and
 	// return any error — surfacing a failed push at `<resource> apply` instead of a
 	// silent OK (the reconcile loop still retries on reconnect / future change).
-	wasmStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("wasm_module") }
-	popcacheConfigStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("popcache_config") }
-	routerConfigStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("router_config") }
-	dnsConfigStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("dns_config") }
-	mtuStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("mtu") }
-	openPortStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("open_port") }
-	nodeFileStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("node_file") }
-	containerStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("container") }
-	l4lbObjectStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("l4lb_object") }
-	l4RouteStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("l4_route") }
-	netdpObjectStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("workload_netdp_object") }
-	dpObjectStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("dp_object") }
+	wasmStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("wasm_module", gen) }
+	popcacheConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("popcache_config", gen) }
+	routerConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("router_config", gen) }
+	dnsConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dns_config", gen) }
+	mtuStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("mtu", gen) }
+	openPortStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("open_port", gen) }
+	nodeFileStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("node_file", gen) }
+	containerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }
+	l4lbObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4lb_object", gen) }
+	l4RouteStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4_route", gen) }
+	netdpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("workload_netdp_object", gen) }
+	dpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dp_object", gen) }
 
 	srv := peer.NewServer(ep, demo.PingInterval, access.NewContextCollector())
 	// Dataplane peers (app = a dp type) are registered in the broker for the

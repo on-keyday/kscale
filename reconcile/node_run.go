@@ -210,7 +210,7 @@ func (c *NodeRunController) Evaluate(ctx context.Context) {
 					// Same gate the imperative start had: don't start a node whose
 					// declarative config failed to push. Not a failed attempt — it
 					// retries every tick and unblocks the moment the config heals.
-					c.status.Record(NodeRunResource, cn, now, fmt.Errorf("start blocked by reconcile errors (pass force=true to override): %s", strings.Join(rerrs, "; ")))
+					c.status.Record(NodeRunResource, cn, 0, now, fmt.Errorf("start blocked by reconcile errors (pass force=true to override): %s", strings.Join(rerrs, "; ")))
 					continue
 				}
 				c.pushLocked(ctx, st, p, cn, true, now)
@@ -226,7 +226,7 @@ func (c *NodeRunController) Evaluate(ctx context.Context) {
 				c.pushLocked(ctx, st, p, cn, false, now)
 			}
 		default:
-			c.status.Record(NodeRunResource, cn, now, fmt.Errorf("unknown desired_run %q (want %q or %q)", d.DesiredRun, RunStateRunning, RunStateStopped))
+			c.status.Record(NodeRunResource, cn, 0, now, fmt.Errorf("unknown desired_run %q (want %q or %q)", d.DesiredRun, RunStateRunning, RunStateStopped))
 		}
 	}
 }
@@ -239,7 +239,7 @@ func (c *NodeRunController) converged(st *nodeRunState, cn string, now time.Time
 	st.attempts = 0
 	st.held = false
 	st.forceOnce = false
-	c.status.Record(NodeRunResource, cn, now, nil)
+	c.status.Record(NodeRunResource, cn, 0, now, nil)
 }
 
 // pushDue reports whether a push may go out now (not held, past backoff, and
@@ -268,14 +268,14 @@ func (c *NodeRunController) pushLocked(ctx context.Context, st *nodeRunState, p 
 		st.held = false
 		st.forceOnce = false
 		st.pushedAt = now
-		c.status.Record(NodeRunResource, cn, now, nil)
+		c.status.Record(NodeRunResource, cn, 0, now, nil)
 		c.logger.Info("reconcile node_run: pushed", "node", cn, "op", verb)
 		return
 	}
 	st.attempts++
 	if st.attempts >= nodeRunMaxAttempts {
 		st.held = true
-		c.status.Record(NodeRunResource, cn, now, fmt.Errorf("%s held after %d failed attempts (last: %v) — re-run `node %s`, fix the node, or wait for it to reconnect", verb, st.attempts, err, verb))
+		c.status.Record(NodeRunResource, cn, 0, now, fmt.Errorf("%s held after %d failed attempts (last: %v) — re-run `node %s`, fix the node, or wait for it to reconnect", verb, st.attempts, err, verb))
 		c.logger.Error("reconcile node_run: holding after repeated failures", "node", cn, "op", verb, "attempts", st.attempts, "error", err)
 		return
 	}
@@ -284,6 +284,6 @@ func (c *NodeRunController) pushLocked(ctx context.Context, st *nodeRunState, p 
 		backoff = nodeRunMaxBackoff
 	}
 	st.nextTry = now.Add(backoff)
-	c.status.Record(NodeRunResource, cn, now, fmt.Errorf("%s failed (attempt %d/%d, retry in %s): %v", verb, st.attempts, nodeRunMaxAttempts, backoff, err))
+	c.status.Record(NodeRunResource, cn, 0, now, fmt.Errorf("%s failed (attempt %d/%d, retry in %s): %v", verb, st.attempts, nodeRunMaxAttempts, backoff, err))
 	c.logger.Warn("reconcile node_run: push failed", "node", cn, "op", verb, "attempt", st.attempts, "backoff", backoff, "error", err)
 }

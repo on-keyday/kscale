@@ -1,6 +1,10 @@
 package secret
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/on-keyday/kscale/desiredstate"
+)
 
 // persistedSecret is the on-disk form of an entry: the unexported value/length need
 // exported fields to marshal. The desiredstate file is encrypted, so the generated
@@ -64,5 +68,6 @@ func (s *Store) Restore(raw json.RawMessage) error {
 	for k, p := range m {
 		s.byName[k] = entry{value: string(p.Value), length: p.Length}
 	}
+	s.gen = desiredstate.NextGeneration(s.gen)
 	return nil
 }

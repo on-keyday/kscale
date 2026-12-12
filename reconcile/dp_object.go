@@ -23,6 +23,7 @@ import (
 type DpObjectDesired interface {
 	Desired() []*pbaccess.ResourceDpObjectActionGetResponseDTO
 	OnChange(func())
+	Generation() uint64
 }
 
 // DpObject wires the dp_object reconcile loop: each node gets its FULL desired set —
@@ -32,8 +33,11 @@ type DpObjectDesired interface {
 // node whose set can't be built completely (an ambiguous slot, an unreadable file)
 // gets NO push and keeps running what it runs; the failure goes to status. An empty
 // set to an agent that predates SyncObjects is not an error (nothing to converge).
+// Pushes to one node run one at a time (pushQueue): the agent replaces its set with
+// each push, so a stale set landing late would unload what a newer one loaded.
 func DpObject(ctx context.Context, store DpObjectDesired, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
-	push := func(dpType string, p *peer.Peer) {
+	q := newPushQueue("dp_object", status, store.Generation, func(dpType string, p *peer.Peer) {
+		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
 		sel, err := dpObjectsForNode(store.Desired(), dpType, p.CommonName())
 		var req *pb.DataplaneServiceSyncObjectsRequest
 		if err == nil {
@@ -46,16 +50,16 @@ func DpObject(ctx context.Context, store DpObjectDesired, broker *dpbroker.Broke
 				err = nil
 			}
 		}
-		status.Record("dp_object", p.CommonName(), time.Now(), err)
+		status.Record("dp_object", p.CommonName(), gen, time.Now(), err)
 		if err != nil {
 			logger.Error("reconcile dp_object: push failed", "node", p.CommonName(), "error", err)
 		}
-	}
-	store.OnChange(func() { broker.ForEachNode(push) })
-	broker.OnConnect(push)
+	})
+	store.OnChange(func() { broker.ForEachNode(q.Push) })
+	broker.OnConnect(q.Push)
 	onCPFileUpload(func(name string) {
 		if len(DpObjectReferences(store.Desired(), name)) > 0 {
-			broker.ForEachNode(push)
+			broker.ForEachNode(q.Push)
 		}
 	})
 }

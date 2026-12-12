@@ -8,6 +8,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -18,10 +19,12 @@ type Handlers struct {
 	mu       sync.Mutex
 	store    map[string]*pbaccess.ResourceDnsConfigActionGetResponseDTO
 	onChange []func()
-	// ConfirmPush, set by the control plane, returns the resource's current per-node
-	// reconcile push error (nil if all good); called right after notify() so apply
-	// reports a failed push synchronously instead of a silent OK. Optional.
-	ConfirmPush func() error
+	gen      uint64 // desired-state generation, bumped under mu with every change
+	// ConfirmPush, set by the control plane, returns the per-node reconcile push
+	// errors of generation gen or later (nil if all good); called right after
+	// notify() with the generation of apply's own change, so apply reports its
+	// failed push synchronously instead of a silent OK. Optional.
+	ConfirmPush func(gen uint64) error
 }
 
 var _ pb.DnsConfigServiceServer = (*Handlers)(nil)
@@ -59,6 +62,8 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigAct
 		ApiZoneId: req.ApiZoneId,
 	}
 	h.store[req.Name] = obj
+	h.gen = desiredstate.NextGeneration(h.gen)
+	gen := h.gen
 	resp := &pbaccess.ResourceDnsConfigActionApplyResponseDTO{
 		Name:      req.Name,
 		Port:      req.Port,
@@ -69,7 +74,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigAct
 	h.mu.Unlock()
 	h.notify()
 	if h.ConfirmPush != nil {
-		return resp, h.ConfirmPush()
+		return resp, h.ConfirmPush(gen)
 	}
 	return resp, nil
 }
@@ -130,6 +135,14 @@ func (h *Handlers) Desired() []*pbaccess.ResourceDnsConfigActionGetResponseDTO {
 	return out
 }
 
+// Generation returns the desired-state generation. A reconcile push reads it
+// BEFORE Desired(), so the set it sends includes every change up to it.
+func (h *Handlers) Generation() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.gen
+}
+
 // Snapshot/Restore persist the desired state (desiredstate.Store). The full map
 // (including sensitive fields) is serialized; the desiredstate file is encrypted.
 func (h *Handlers) Snapshot() (json.RawMessage, error) {
@@ -149,5 +162,6 @@ func (h *Handlers) Restore(raw json.RawMessage) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.store = m
+	h.gen = desiredstate.NextGeneration(h.gen)
 	return nil
 }

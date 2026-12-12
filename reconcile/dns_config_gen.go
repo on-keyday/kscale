@@ -17,30 +17,36 @@ import (
 type DnsConfigDesired interface {
 	Desired() []*pbaccess.ResourceDnsConfigActionGetResponseDTO
 	OnChange(func())
+	// Generation is the desired state's generation, bumped with every change.
+	Generation() uint64
 }
 
 // DnsConfig wires the reconcile loop: push the desired dns_config set to every "dns"
 // dataplane node via DnsControlService.ApplyConfig, on desired change and on node connect.
+// Pushes to one node run one at a time (pushQueue).
 func DnsConfig(ctx context.Context, store DnsConfigDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	push := func(p *peer.Peer) {
+	q := newPushQueue("dns_config", status, store.Generation, func(_ string, p *peer.Peer) {
+		// Read before Desired(): the set sent includes every change up to gen.
+		gen := store.Generation()
+		items := store.Desired()
 		c := pb.NewDnsControlServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
-		for _, item := range store.Desired() {
+		for _, item := range items {
 			if _, err := c.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: item.Port, Domain: item.Domain, Mail: item.Mail, ApiToken: item.ApiToken, ApiZoneId: item.ApiZoneId}); err != nil {
 				logger.Error("reconcile dns_config: ApplyConfig failed", "item", item.Name, "error", err)
 				pushErr = err
 			}
 		}
-		status.Record("dns_config", p.CommonName(), time.Now(), pushErr)
-	}
+		status.Record("dns_config", p.CommonName(), gen, time.Now(), pushErr)
+	})
 	store.OnChange(func() {
 		for _, p := range broker.List("dns") {
-			push(p)
+			q.Push("dns", p)
 		}
 	})
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpbroker.Matches("dns", dpType) {
-			push(p) // converge the new node to current desired state
+			q.Push(dpType, p) // converge the new node to current desired state
 		}
 	})
 }

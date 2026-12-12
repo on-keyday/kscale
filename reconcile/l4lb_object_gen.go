@@ -17,17 +17,22 @@ import (
 type L4LbObjectDesired interface {
 	Desired() []*pbaccess.ResourceL4LbObjectActionGetResponseDTO
 	OnChange(func())
+	// Generation is the desired state's generation, bumped with every change.
+	Generation() uint64
 }
 
 // L4LbObject wires the per-node reconcile loop: each desired item targets nodes via a
 // selector (node: a node, a "<dp_type>/*" group, or "*"). Each node gets the
 // value of its MOST SPECIFIC matching selector (node > group > *) via DataplaneService.SetBalancerObject,
-// on desired change and on node connect.
+// on desired change and on node connect. Pushes to one node run one at a time
+// (pushQueue).
 func L4LbObject(ctx context.Context, store L4LbObjectDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	apply := func(dpType string, p *peer.Peer) {
+	q := newPushQueue("l4lb_object", status, store.Generation, func(dpType string, p *peer.Peer) {
 		if !dpbroker.Matches("l4lb", dpType) {
 			return
 		}
+		// Read before Desired(): the value sent includes every change up to gen.
+		gen := store.Generation()
 		// most-specific matching selector wins (node > group > *).
 		var best *pbaccess.ResourceL4LbObjectActionGetResponseDTO
 		bestSpec := 0
@@ -41,11 +46,11 @@ func L4LbObject(ctx context.Context, store L4LbObjectDesired, broker *dpbroker.B
 		}
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		_, err := c.SetBalancerObject(ctx, &pb.DataplaneServiceSetBalancerObjectRequest{Object: best.Object, CryptoObject: best.CryptoObject, PinDir: best.PinDir})
-		status.Record("l4lb_object", p.CommonName(), time.Now(), err)
+		status.Record("l4lb_object", p.CommonName(), gen, time.Now(), err)
 		if err != nil {
 			logger.Error("reconcile l4lb_object: SetBalancerObject failed", "node", best.Node, "error", err)
 		}
-	}
-	store.OnChange(func() { broker.ForEachNode(apply) })
-	broker.OnConnect(apply)
+	})
+	store.OnChange(func() { broker.ForEachNode(q.Push) })
+	broker.OnConnect(q.Push)
 }

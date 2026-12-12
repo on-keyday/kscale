@@ -8,6 +8,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -18,10 +19,12 @@ type Handlers struct {
 	mu       sync.Mutex
 	store    map[string]*pbaccess.ResourceL4LbObjectActionGetResponseDTO
 	onChange []func()
-	// ConfirmPush, set by the control plane, returns the resource's current per-node
-	// reconcile push error (nil if all good); called right after notify() so apply
-	// reports a failed push synchronously instead of a silent OK. Optional.
-	ConfirmPush func() error
+	gen      uint64 // desired-state generation, bumped under mu with every change
+	// ConfirmPush, set by the control plane, returns the per-node reconcile push
+	// errors of generation gen or later (nil if all good); called right after
+	// notify() with the generation of apply's own change, so apply reports its
+	// failed push synchronously instead of a silent OK. Optional.
+	ConfirmPush func(gen uint64) error
 }
 
 var _ pb.L4LbObjectServiceServer = (*Handlers)(nil)
@@ -41,6 +44,8 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4LbObjectAc
 		PinDir:       req.PinDir,
 	}
 	h.store[req.Node] = obj
+	h.gen = desiredstate.NextGeneration(h.gen)
+	gen := h.gen
 	resp := &pbaccess.ResourceL4LbObjectActionApplyResponseDTO{
 		Node:         req.Node,
 		Object:       req.Object,
@@ -50,7 +55,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4LbObjectAc
 	h.mu.Unlock()
 	h.notify()
 	if h.ConfirmPush != nil {
-		return resp, h.ConfirmPush()
+		return resp, h.ConfirmPush(gen)
 	}
 	return resp, nil
 }
@@ -86,6 +91,7 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceL4LbObjectActio
 func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceL4LbObjectActionDeleteArgsDTO) (*pbaccess.ResourceL4LbObjectActionDeleteResponseDTO, error) {
 	h.mu.Lock()
 	delete(h.store, req.Node)
+	h.gen = desiredstate.NextGeneration(h.gen)
 	h.mu.Unlock()
 	h.notify()
 	return &pbaccess.ResourceL4LbObjectActionDeleteResponseDTO{Node: req.Node}, nil
@@ -120,6 +126,14 @@ func (h *Handlers) Desired() []*pbaccess.ResourceL4LbObjectActionGetResponseDTO 
 	return out
 }
 
+// Generation returns the desired-state generation. A reconcile push reads it
+// BEFORE Desired(), so the set it sends includes every change up to it.
+func (h *Handlers) Generation() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.gen
+}
+
 // Snapshot/Restore persist the desired state (desiredstate.Store). The full map
 // (including sensitive fields) is serialized; the desiredstate file is encrypted.
 func (h *Handlers) Snapshot() (json.RawMessage, error) {
@@ -139,5 +153,6 @@ func (h *Handlers) Restore(raw json.RawMessage) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.store = m
+	h.gen = desiredstate.NextGeneration(h.gen)
 	return nil
 }

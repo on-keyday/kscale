@@ -2,6 +2,8 @@ package vip
 
 import (
 	"encoding/json"
+
+	"github.com/on-keyday/kscale/desiredstate"
 )
 
 // Snapshot/Restore persist the desired VIP set (desiredstate.Store) as a
@@ -34,5 +36,6 @@ func (s *Store) Restore(raw json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.vips = m
+	s.gen = desiredstate.NextGeneration(s.gen)
 	return nil
 }

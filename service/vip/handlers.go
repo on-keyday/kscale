@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -22,6 +23,7 @@ type Store struct {
 	mu     sync.Mutex
 	vips   map[string]bool // vip -> icmp_echo
 	notify func()
+	gen    uint64 // desired-state generation, bumped under mu with every change
 }
 
 func NewStore() *Store { return &Store{vips: map[string]bool{}} }
@@ -33,6 +35,14 @@ func (s *Store) changed() {
 	if s.notify != nil {
 		s.notify()
 	}
+}
+
+// Generation returns the desired-state generation. A reconcile push reads it BEFORE
+// Desired(), so the set it sends includes every change up to it.
+func (s *Store) Generation() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
 }
 
 // Desired returns the current desired VIP set (sorted by VIP, for determinism)
@@ -76,18 +86,24 @@ func (s *Store) icmpEcho(vip string) bool {
 	return s.vips[vip]
 }
 
-func (s *Store) apply(vip string, icmpEcho bool) {
+func (s *Store) apply(vip string, icmpEcho bool) uint64 {
 	s.mu.Lock()
 	s.vips[vip] = icmpEcho
+	s.gen = desiredstate.NextGeneration(s.gen)
+	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
+	return gen
 }
 
-func (s *Store) delete(vip string) {
+func (s *Store) delete(vip string) uint64 {
 	s.mu.Lock()
 	delete(s.vips, vip)
+	s.gen = desiredstate.NextGeneration(s.gen)
+	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
+	return gen
 }
 
 // Observer reports the observed/actual state behind a VIP: the nodes whose
@@ -104,10 +120,11 @@ type Handlers struct {
 	pb.UnimplementedVipServiceServer
 	Store    *Store
 	Observer Observer
-	// ConfirmPush, set by the control plane, returns the resource's current per-node
-	// reconcile push error (nil if all good). Called right after notify() so apply
-	// reports a failed push synchronously instead of a silent OK. Optional.
-	ConfirmPush func() error
+	// ConfirmPush, set by the control plane, returns the per-node reconcile push
+	// errors of generation gen or later (nil if all good). Called right after the
+	// change with its generation, so apply reports its failed push synchronously
+	// instead of a silent OK. Optional.
+	ConfirmPush func(gen uint64) error
 }
 
 var _ pb.VipServiceServer = (*Handlers)(nil)
@@ -120,10 +137,10 @@ func (h *Handlers) appliedOn(vip string) []string {
 }
 
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApplyArgsDTO) (*pbaccess.ResourceVipActionApplyResponseDTO, error) {
-	h.Store.apply(req.Vip, req.IcmpEcho)
+	gen := h.Store.apply(req.Vip, req.IcmpEcho)
 	resp := &pbaccess.ResourceVipActionApplyResponseDTO{Vip: req.Vip, IcmpEcho: req.IcmpEcho}
 	if h.ConfirmPush != nil {
-		return resp, h.ConfirmPush()
+		return resp, h.ConfirmPush(gen)
 	}
 	return resp, nil
 }

@@ -18,17 +18,22 @@ import (
 type InterfaceDesired interface {
 	Desired() []*pbaccess.ResourceInterfaceActionGetResponseDTO
 	OnChange(func())
+	// Generation is the desired state's generation, bumped with every change.
+	Generation() uint64
 }
 
 // Interface wires the per-node reconcile loop: each desired item targets nodes via a
 // selector (node: a node, a "<dp_type>/*" group, or "*"). Each node gets the
 // value of its MOST SPECIFIC matching selector (node > group > *) via DataplaneService.BindInterface,
-// on desired change and on node connect.
+// on desired change and on node connect. Pushes to one node run one at a time
+// (pushQueue).
 func Interface(ctx context.Context, store InterfaceDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	apply := func(dpType string, p *peer.Peer) {
+	q := newPushQueue("interface", status, store.Generation, func(dpType string, p *peer.Peer) {
 		if !dpbroker.Matches("*", dpType) {
 			return
 		}
+		// Read before Desired(): the value sent includes every change up to gen.
+		gen := store.Generation()
 		// most-specific matching selector wins (node > group > *).
 		var best *pbaccess.ResourceInterfaceActionGetResponseDTO
 		bestSpec := 0
@@ -42,13 +47,13 @@ func Interface(ctx context.Context, store InterfaceDesired, broker *dpbroker.Bro
 		}
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		_, err := c.BindInterface(ctx, &pb.DataplaneServiceBindInterfaceRequest{Interface: best.Interface})
-		status.Record("interface", p.CommonName(), time.Now(), err)
+		status.Record("interface", p.CommonName(), gen, time.Now(), err)
 		if err != nil {
 			logger.Error("reconcile interface: BindInterface failed", "node", best.Node, "item", best.Interface, "error", err)
 		}
-	}
-	store.OnChange(func() { broker.ForEachNode(apply) })
-	broker.OnConnect(apply)
+	})
+	store.OnChange(func() { broker.ForEachNode(q.Push) })
+	broker.OnConnect(q.Push)
 }
 
 // InterfaceStatSource is the per-node stat snapshot the observer reads.

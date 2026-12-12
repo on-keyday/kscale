@@ -6,6 +6,7 @@
 package expectednode
 
 import (
+	"github.com/on-keyday/kscale/desiredstate"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
 
@@ -34,6 +35,7 @@ func (h *Handlers) SetDesiredRun(nodes map[string]string, run string) {
 		obj.RunGeneration++
 		h.store[cn] = obj
 	}
+	h.gen = desiredstate.NextGeneration(h.gen)
 	h.mu.Unlock()
 	h.notify()
 }

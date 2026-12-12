@@ -18,30 +18,36 @@ import (
 type VipDesired interface {
 	Desired() []*pbaccess.ResourceVipActionGetResponseDTO
 	OnChange(func())
+	// Generation is the desired state's generation, bumped with every change.
+	Generation() uint64
 }
 
 // Vip wires the reconcile loop: push the desired vip set to every "*"
 // dataplane node via DataplaneService.UpdateVip, on desired change and on node connect.
+// Pushes to one node run one at a time (pushQueue).
 func Vip(ctx context.Context, store VipDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	push := func(p *peer.Peer) {
+	q := newPushQueue("vip", status, store.Generation, func(_ string, p *peer.Peer) {
+		// Read before Desired(): the set sent includes every change up to gen.
+		gen := store.Generation()
+		items := store.Desired()
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
-		for _, item := range store.Desired() {
+		for _, item := range items {
 			if _, err := c.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: item.Vip, IcmpEcho: item.IcmpEcho}); err != nil {
 				logger.Error("reconcile vip: UpdateVip failed", "item", item.Vip, "error", err)
 				pushErr = err
 			}
 		}
-		status.Record("vip", p.CommonName(), time.Now(), pushErr)
-	}
+		status.Record("vip", p.CommonName(), gen, time.Now(), pushErr)
+	})
 	store.OnChange(func() {
 		for _, p := range broker.List("*") {
-			push(p)
+			q.Push("*", p)
 		}
 	})
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpbroker.Matches("*", dpType) {
-			push(p) // converge the new node to current desired state
+			q.Push(dpType, p) // converge the new node to current desired state
 		}
 	})
 }

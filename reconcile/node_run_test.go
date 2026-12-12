@@ -197,7 +197,7 @@ func TestNodeRunGateAndForce(t *testing.T) {
 	obs := map[string]consts.AppStatus{"s1": consts.AppStatusInitialized}
 	c, calls, status := newTestController(t, store, broker, obs, nil)
 
-	status.Record("vip", "s1", time.Now(), errors.New("push failed"))
+	status.Record("vip", "s1", 1, time.Now(), errors.New("push failed"))
 	c.Evaluate(context.Background())
 	if len(*calls) != 0 {
 		t.Fatalf("started a misconfigured node: %+v", *calls)
@@ -214,9 +214,9 @@ func TestNodeRunGateAndForce(t *testing.T) {
 
 	// The config error healing unblocks without force.
 	c2, calls2, status2 := newTestController(t, store, broker, obs, nil)
-	status2.Record("vip", "s1", time.Now(), errors.New("push failed"))
+	status2.Record("vip", "s1", 1, time.Now(), errors.New("push failed"))
 	c2.Evaluate(context.Background())
-	status2.Record("vip", "s1", time.Now(), nil)
+	status2.Record("vip", "s1", 1, time.Now(), nil)
 	c2.Evaluate(context.Background())
 	if len(*calls2) != 1 {
 		t.Fatalf("healed config did not unblock: %+v", *calls2)

@@ -19,6 +19,7 @@ import (
 type OpenPortDesired interface {
 	Desired() []*pbaccess.ResourceOpenPortActionGetResponseDTO
 	OnChange(func())
+	Generation() uint64
 }
 
 // OpenPort wires the open_port reconcile loop: push every desired ACL's ports to every
@@ -27,9 +28,11 @@ type OpenPortDesired interface {
 // []string "proto:port" ports must be parsed into the southbound []*PortInfo — a
 // conversion the generated field-copy emitter can't express. Like the other reconcilers
 // this is additive: an ACL dropped from desired is no longer pushed, but not removed
-// from the device (RouterService has no whole-ACL delete).
+// from the device (RouterService has no whole-ACL delete). Pushes to one node run one
+// at a time (pushQueue).
 func OpenPort(ctx context.Context, store OpenPortDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	push := func(p *peer.Peer) {
+	q := newPushQueue("open_port", status, store.Generation, func(_ string, p *peer.Peer) {
+		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
 		c := pb.NewRouterServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
 		for _, item := range store.Desired() {
@@ -44,16 +47,16 @@ func OpenPort(ctx context.Context, store OpenPortDesired, broker *dpbroker.Broke
 				pushErr = err
 			}
 		}
-		status.Record("open_port", p.CommonName(), time.Now(), pushErr)
-	}
+		status.Record("open_port", p.CommonName(), gen, time.Now(), pushErr)
+	})
 	store.OnChange(func() {
 		for _, p := range broker.List("router") {
-			push(p)
+			q.Push("router", p)
 		}
 	})
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpbroker.Matches("router", dpType) {
-			push(p) // converge the new node to current desired state
+			q.Push(dpType, p) // converge the new node to current desired state
 		}
 	})
 }

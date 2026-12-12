@@ -18,6 +18,7 @@ import (
 type NodeFileDesired interface {
 	Desired() []*pbaccess.ResourceNodeFileActionGetResponseDTO
 	OnChange(func())
+	Generation() uint64
 }
 
 // NodeFile wires the node_file reconcile loop: for each desired entry, read the named
@@ -30,53 +31,57 @@ type NodeFileDesired interface {
 // changed — an explicit re-apply, or the node's next reconnect (CP restart included),
 // since the CP re-pushes l4lb_object on every connect. So a new object staged here goes
 // live at the latest on the next reconnect; stage it only when it is meant to run.
+//
+// A push sends a node EVERY entry that targets it (also when only one cplane_file was
+// re-uploaded), through a pushQueue, so two pushes to a node never overlap and an older
+// version of a file cannot land after a newer one. The node's status is the push's
+// outcome as a whole: an error if any of its files failed.
 func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
-	send := func(item *pbaccess.ResourceNodeFileActionGetResponseDTO, p *peer.Peer) {
-		content, err := readCPFile(item.CplaneFile)
-		if err != nil {
-			logger.Error("reconcile node_file: read cplane file", "cplane_file", item.CplaneFile, "error", err)
-			status.Record("node_file", p.CommonName(), time.Now(), err)
-			return
-		}
-		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
-		_, err = c.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: item.SaveAs, SaveAs: item.SaveAs, Content: content})
-		status.Record("node_file", p.CommonName(), time.Now(), err)
-		if err != nil {
-			logger.Error("reconcile node_file: SendFile failed", "node", p.CommonName(), "save_as", item.SaveAs, "error", err)
-		}
-	}
-	store.OnChange(func() {
+	q := newPushQueue("node_file", status, store.Generation, func(dpType string, p *peer.Peer) {
+		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
+		var pushErr error
+		sent := false
 		for _, item := range store.Desired() {
-			peers, err := broker.ResolveAll(item.Node)
-			if err != nil {
+			if !nodeFileTargets(broker, item.Node, dpType, p) {
 				continue
 			}
-			for _, p := range peers {
-				send(item, p)
+			sent = true
+			content, err := readCPFile(item.CplaneFile)
+			if err != nil {
+				logger.Error("reconcile node_file: read cplane file", "cplane_file", item.CplaneFile, "error", err)
+				pushErr = err
+				continue
+			}
+			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
+			if _, err := c.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: item.SaveAs, SaveAs: item.SaveAs, Content: content}); err != nil {
+				logger.Error("reconcile node_file: SendFile failed", "node", p.CommonName(), "save_as", item.SaveAs, "error", err)
+				pushErr = err
 			}
 		}
-	})
-	broker.OnConnect(func(dpType string, p *peer.Peer) {
-		for _, item := range store.Desired() {
-			if broker.MatchSpecificity(item.Node, dpType, p) > 0 {
-				send(item, p) // converge the (re)connected node to its desired files
-			}
+		if sent {
+			status.Record("node_file", p.CommonName(), gen, time.Now(), pushErr)
 		}
 	})
+	store.OnChange(func() { broker.ForEachNode(q.Push) })
+	broker.OnConnect(q.Push) // converge the (re)connected node to its desired files
 	onCPFileUpload(func(name string) {
-		// The staged cplane_file `name` was (re)uploaded; re-ship it to every node whose
-		// node_file entry sources from it so the new bytes land on the node.
-		for _, item := range store.Desired() {
-			if item.CplaneFile != name {
-				continue
+		// The staged cplane_file `name` was (re)uploaded; re-push every node with a
+		// node_file entry sourced from it so the new bytes land on the node.
+		items := store.Desired()
+		broker.ForEachNode(func(dpType string, p *peer.Peer) {
+			for _, item := range items {
+				if item.CplaneFile == name && nodeFileTargets(broker, item.Node, dpType, p) {
+					q.Push(dpType, p)
+					return
+				}
 			}
-			peers, err := broker.ResolveAll(item.Node)
-			if err != nil {
-				continue
-			}
-			for _, p := range peers {
-				send(item, p)
-			}
-		}
+		})
 	})
+}
+
+// nodeFileTargets reports whether a node_file selector targets p. Besides the per-node
+// reconcile selectors it accepts "*/*", which broker.ResolveAll (what the change path
+// used before pushes were per node) treats as every node.
+func nodeFileTargets(broker *dpbroker.Broker, selector, dpType string, p *peer.Peer) bool {
+	return selector == "*/*" || broker.MatchSpecificity(selector, dpType, p) > 0
 }

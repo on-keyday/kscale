@@ -17,17 +17,22 @@ import (
 type WorkloadNetdpObjectDesired interface {
 	Desired() []*pbaccess.ResourceWorkloadNetdpObjectActionGetResponseDTO
 	OnChange(func())
+	// Generation is the desired state's generation, bumped with every change.
+	Generation() uint64
 }
 
 // WorkloadNetdpObject wires the per-node reconcile loop: each desired item targets nodes via a
 // selector (node: a node, a "<dp_type>/*" group, or "*"). Each node gets the
 // value of its MOST SPECIFIC matching selector (node > group > *) via WorkloadService.SetNetdpObject,
-// on desired change and on node connect.
+// on desired change and on node connect. Pushes to one node run one at a time
+// (pushQueue).
 func WorkloadNetdpObject(ctx context.Context, store WorkloadNetdpObjectDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	apply := func(dpType string, p *peer.Peer) {
+	q := newPushQueue("workload_netdp_object", status, store.Generation, func(dpType string, p *peer.Peer) {
 		if !dpbroker.Matches("workload", dpType) {
 			return
 		}
+		// Read before Desired(): the value sent includes every change up to gen.
+		gen := store.Generation()
 		// most-specific matching selector wins (node > group > *).
 		var best *pbaccess.ResourceWorkloadNetdpObjectActionGetResponseDTO
 		bestSpec := 0
@@ -41,11 +46,11 @@ func WorkloadNetdpObject(ctx context.Context, store WorkloadNetdpObjectDesired, 
 		}
 		c := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		_, err := c.SetNetdpObject(ctx, &pb.WorkloadServiceSetNetdpObjectRequest{Object: best.Object})
-		status.Record("workload_netdp_object", p.CommonName(), time.Now(), err)
+		status.Record("workload_netdp_object", p.CommonName(), gen, time.Now(), err)
 		if err != nil {
 			logger.Error("reconcile workload_netdp_object: SetNetdpObject failed", "node", best.Node, "error", err)
 		}
-	}
-	store.OnChange(func() { broker.ForEachNode(apply) })
-	broker.OnConnect(apply)
+	})
+	store.OnChange(func() { broker.ForEachNode(q.Push) })
+	broker.OnConnect(q.Push)
 }

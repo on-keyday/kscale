@@ -23,6 +23,7 @@ import (
 type L4RouteDesired interface {
 	Desired() []*pbaccess.ResourceL4RouteActionGetResponseDTO
 	OnChange(func())
+	Generation() uint64
 }
 
 // L4Route pushes every l4lb node its FULL port-route set
@@ -34,7 +35,9 @@ type L4RouteDesired interface {
 // That is NOT recorded as the l4lb's error: the status feeds node_run's start
 // gate, and a workload node being down must not keep the l4lb from starting.
 // `l4-route apply` and `l4-route diff` report unresolved routes instead; the
-// status carries only SetPortRoutes push failures.
+// status carries only SetPortRoutes push failures. The whole loop runs under one
+// lock, so its pushes never overlap (a slow l4lb holds up the others; the set is
+// small).
 func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
 	var mu sync.Mutex
 	pushed := map[string]string{} // l4lb CN -> fingerprint of the last successful push
@@ -43,7 +46,8 @@ func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource
 		mu.Lock()
 		defer mu.Unlock()
 		req := &pb.DataplaneServiceSetPortRoutesRequest{}
-		var unresolved []string // logged once per change of the set
+		var unresolved []string   // logged once per change of the set
+		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
 		items := store.Desired()
 		sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 		for _, it := range items {
@@ -66,7 +70,7 @@ func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource
 			}
 			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 			_, err := c.SetPortRoutes(ctx, req)
-			status.Record("l4_route", cn, time.Now(), err)
+			status.Record("l4_route", cn, gen, time.Now(), err)
 			if err != nil {
 				delete(pushed, cn) // retried on the next tick
 				logger.Error("reconcile l4_route: SetPortRoutes failed", "node", cn, "routes", len(req.Routes), "error", err)

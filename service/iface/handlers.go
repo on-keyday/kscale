@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -23,6 +24,7 @@ type Store struct {
 	mu     sync.Mutex
 	byNode map[string]string // node selector -> interface
 	notify func()
+	gen    uint64 // desired-state generation, bumped under mu with every change
 }
 
 func NewStore() *Store { return &Store{byNode: map[string]string{}} }
@@ -33,6 +35,14 @@ func (s *Store) changed() {
 	if s.notify != nil {
 		s.notify()
 	}
+}
+
+// Generation returns the desired-state generation. A reconcile push reads it BEFORE
+// Desired(), so the set it sends includes every change up to it.
+func (s *Store) Generation() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
 }
 
 // Desired returns one DTO per node (Node + Interface); the reconcile reads the
@@ -52,18 +62,24 @@ func (s *Store) Desired() []*pbaccess.ResourceInterfaceActionGetResponseDTO {
 	return out
 }
 
-func (s *Store) apply(node, iface string) {
+func (s *Store) apply(node, iface string) uint64 {
 	s.mu.Lock()
 	s.byNode[node] = iface
+	s.gen = desiredstate.NextGeneration(s.gen)
+	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
+	return gen
 }
 
-func (s *Store) delete(node string) {
+func (s *Store) delete(node string) uint64 {
 	s.mu.Lock()
 	delete(s.byNode, node)
+	s.gen = desiredstate.NextGeneration(s.gen)
+	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
+	return gen
 }
 
 // DriftLister adapts the per-node store to reconcile.WatchDrift, whose Desired()
@@ -107,10 +123,11 @@ type Handlers struct {
 	// declaration that targets it (see attributeAppliedOn). Without it applied_on
 	// falls back to "every node binding an interface of this name".
 	Broker NodeLister
-	// ConfirmPush, set by the control plane, returns the resource's current per-node
-	// reconcile push error (nil if all good). Called right after notify() so apply
-	// reports a failed push synchronously instead of a silent OK. Optional.
-	ConfirmPush func() error
+	// ConfirmPush, set by the control plane, returns the per-node reconcile push
+	// errors of generation gen or later (nil if all good). Called right after the
+	// change with its generation, so apply reports its failed push synchronously
+	// instead of a silent OK. Optional.
+	ConfirmPush func(gen uint64) error
 }
 
 func (h *Handlers) appliedOn(iface string) []string {
@@ -123,10 +140,10 @@ func (h *Handlers) appliedOn(iface string) []string {
 var _ pb.InterfaceServiceServer = (*Handlers)(nil)
 
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceInterfaceActionApplyArgsDTO) (*pbaccess.ResourceInterfaceActionApplyResponseDTO, error) {
-	h.Store.apply(req.Node, req.Interface)
+	gen := h.Store.apply(req.Node, req.Interface)
 	resp := &pbaccess.ResourceInterfaceActionApplyResponseDTO{Node: req.Node, Interface: req.Interface}
 	if h.ConfirmPush != nil {
-		return resp, h.ConfirmPush()
+		return resp, h.ConfirmPush(gen)
 	}
 	return resp, nil
 }

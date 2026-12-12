@@ -18,8 +18,11 @@ type ReconcileFile struct {
 // logger) that pushes the desired set to every dataplane node of the spec's
 // dp_type — on a desired-state change (store.OnChange) and when a node connects
 // (broker.OnConnect) — via the southbound service RPC. Idempotent: the full
-// desired set is re-pushed each time. This is the generated wiring; the desired
-// store stays hand-written (service/<r>), mirroring the gate/business split.
+// desired set is re-pushed each time. The pushes to one node go through a
+// pushQueue (reconcile/push_queue.go), so they never overlap and a stale set
+// cannot land after a newer one; each push records the store generation it sent
+// in Status. This is the generated wiring; the desired store stays hand-written
+// (service/<r>), mirroring the gate/business split.
 func GenerateReconcile(input *Input) []ReconcileFile {
 	var files []ReconcileFile
 	for i := range input.Definition.Resources {
@@ -84,6 +87,8 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 	w.Indented(func(w *Writer) {
 		w.Printf("Desired() []%s\n", elemType)
 		w.Printf("OnChange(func())\n")
+		w.Printf("// Generation is the desired state's generation, bumped with every change.\n")
+		w.Printf("Generation() uint64\n")
 	})
 	w.Printf("}\n\n")
 
@@ -97,10 +102,14 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 
 	w.Printf("// %s wires the reconcile loop: push the desired %s set to every %q\n", svc, r.Name, rec.DpType)
 	w.Printf("// dataplane node via %s.%s, on desired change and on node connect.\n", rec.Service, rec.Method)
+	w.Printf("// Pushes to one node run one at a time (pushQueue).\n")
 	w.Printf("func %s(ctx context.Context, store %sDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {\n", svc, svc)
 	w.Indented(func(w *Writer) {
-		w.Printf("push := func(p *peer.Peer) {\n")
+		w.Printf("q := newPushQueue(%q, status, store.Generation, func(_ string, p *peer.Peer) {\n", r.Name)
 		w.Indented(func(w *Writer) {
+			w.Printf("// Read before Desired(): the set sent includes every change up to gen.\n")
+			w.Printf("gen := store.Generation()\n")
+			w.Printf("items := store.Desired()\n")
 			w.Printf("c := pb.New%sClient(rpc.NewTrsfStreamSource(p.Streams(), logger))\n", rec.Service)
 			itemExpr := "item"
 			if rec.RequestBytes {
@@ -117,7 +126,7 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 				itemLog = "item." + keyCamel
 			}
 			w.Printf("var pushErr error\n")
-			w.Printf("for _, item := range store.Desired() {\n")
+			w.Printf("for _, item := range items {\n")
 			w.Indented(func(w *Writer) {
 				w.Printf("if _, err := c.%s(ctx, &%s{%s}); err != nil {\n", rec.Method, reqType, reqArgs)
 				w.Indented(func(w *Writer) {
@@ -130,20 +139,20 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 			if rec.Prune != nil {
 				emitPrune(w, r, keyType)
 			}
-			w.Printf("status.Record(%q, p.CommonName(), time.Now(), pushErr)\n", r.Name)
+			w.Printf("status.Record(%q, p.CommonName(), gen, time.Now(), pushErr)\n", r.Name)
 		})
-		w.Printf("}\n")
+		w.Printf("})\n")
 		w.Printf("store.OnChange(func() {\n")
 		w.Indented(func(w *Writer) {
 			w.Printf("for _, p := range broker.List(%q) {\n", rec.DpType)
-			w.Indented(func(w *Writer) { w.Printf("push(p)\n") })
+			w.Indented(func(w *Writer) { w.Printf("q.Push(%q, p)\n", rec.DpType) })
 			w.Printf("}\n")
 		})
 		w.Printf("})\n")
 		w.Printf("broker.OnConnect(func(dpType string, p *peer.Peer) {\n")
 		w.Indented(func(w *Writer) {
 			w.Printf("if dpbroker.Matches(%q, dpType) {\n", rec.DpType)
-			w.Indented(func(w *Writer) { w.Printf("push(p) // converge the new node to current desired state\n") })
+			w.Indented(func(w *Writer) { w.Printf("q.Push(dpType, p) // converge the new node to current desired state\n") })
 			w.Printf("}\n")
 		})
 		w.Printf("})\n")
@@ -184,14 +193,17 @@ func emitPerNodeController(w *Writer, r *ResourceTemplate, svc, reqType, reqFiel
 	w.Printf("// %s wires the per-node reconcile loop: each desired item targets nodes via a\n", svc)
 	w.Printf("// selector (%s: a node, a \"<dp_type>/*\" group, or \"*\"). Each node gets the\n", rec.NodeField)
 	w.Printf("// value of its MOST SPECIFIC matching selector (node > group > *) via %s.%s,\n", rec.Service, rec.Method)
-	w.Printf("// on desired change and on node connect.\n")
+	w.Printf("// on desired change and on node connect. Pushes to one node run one at a time\n")
+	w.Printf("// (pushQueue).\n")
 	w.Printf("func %s(ctx context.Context, store %sDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {\n", svc, svc)
 	w.Indented(func(w *Writer) {
-		w.Printf("apply := func(dpType string, p *peer.Peer) {\n")
+		w.Printf("q := newPushQueue(%q, status, store.Generation, func(dpType string, p *peer.Peer) {\n", r.Name)
 		w.Indented(func(w *Writer) {
 			w.Printf("if !dpbroker.Matches(%q, dpType) {\n", rec.DpType)
 			w.Indented(func(w *Writer) { w.Printf("return\n") })
 			w.Printf("}\n")
+			w.Printf("// Read before Desired(): the value sent includes every change up to gen.\n")
+			w.Printf("gen := store.Generation()\n")
 			w.Printf("// most-specific matching selector wins (node > group > *).\n")
 			w.Printf("var best %s\n", elemType)
 			w.Printf("bestSpec := 0\n")
@@ -207,16 +219,16 @@ func emitPerNodeController(w *Writer, r *ResourceTemplate, svc, reqType, reqFiel
 			w.Printf("}\n")
 			w.Printf("c := pb.New%sClient(rpc.NewTrsfStreamSource(p.Streams(), logger))\n", rec.Service)
 			w.Printf("_, err := c.%s(ctx, &%s{%s})\n", rec.Method, reqType, reqArgs)
-			w.Printf("status.Record(%q, p.CommonName(), time.Now(), err)\n", r.Name)
+			w.Printf("status.Record(%q, p.CommonName(), gen, time.Now(), err)\n", r.Name)
 			w.Printf("if err != nil {\n")
 			w.Indented(func(w *Writer) {
 				w.Printf("logger.Error(%q, \"node\", best.%s, %s\"error\", err)\n", "reconcile "+r.Name+": "+rec.Method+" failed", nodeCamel, logExtra)
 			})
 			w.Printf("}\n")
 		})
-		w.Printf("}\n")
-		w.Printf("store.OnChange(func() { broker.ForEachNode(apply) })\n")
-		w.Printf("broker.OnConnect(apply)\n")
+		w.Printf("})\n")
+		w.Printf("store.OnChange(func() { broker.ForEachNode(q.Push) })\n")
+		w.Printf("broker.OnConnect(q.Push)\n")
 	})
 	w.Printf("}\n")
 }
@@ -235,7 +247,7 @@ func emitPrune(w *Writer, r *ResourceTemplate, keyType string) {
 	removeFieldCamel := toCamelCase(p.RemoveField)
 	w.Printf("// prune: remove anything on the node no longer in the desired set.\n")
 	w.Printf("desired := map[%s]bool{}\n", keyType)
-	w.Printf("for _, item := range store.Desired() {\n")
+	w.Printf("for _, item := range items {\n")
 	w.Indented(func(w *Writer) { w.Printf("desired[item.%s] = true\n", keyCamel) })
 	w.Printf("}\n")
 	w.Printf("if resp, err := c.%s(ctx, &wkt.Empty{}); err == nil {\n", p.ListMethod)

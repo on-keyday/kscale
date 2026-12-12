@@ -17,30 +17,36 @@ import (
 type PopcacheConfigDesired interface {
 	Desired() []*pbaccess.ResourcePopcacheConfigActionGetResponseDTO
 	OnChange(func())
+	// Generation is the desired state's generation, bumped with every change.
+	Generation() uint64
 }
 
 // PopcacheConfig wires the reconcile loop: push the desired popcache_config set to every "popcache"
 // dataplane node via PopcacheControlService.ApplyConfig, on desired change and on node connect.
+// Pushes to one node run one at a time (pushQueue).
 func PopcacheConfig(ctx context.Context, store PopcacheConfigDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	push := func(p *peer.Peer) {
+	q := newPushQueue("popcache_config", status, store.Generation, func(_ string, p *peer.Peer) {
+		// Read before Desired(): the set sent includes every change up to gen.
+		gen := store.Generation()
+		items := store.Desired()
 		c := pb.NewPopcacheControlServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
-		for _, item := range store.Desired() {
+		for _, item := range items {
 			if _, err := c.ApplyConfig(ctx, &pb.PopcacheControlServiceApplyConfigRequest{Origin: item.Origin, Port: item.HttpPort, HttpsPort: item.HttpsPort, Http3Port: item.Http3Port, QlogEnabled: item.QlogEnabled, WasmComputeDefaultMs: item.WasmComputeDefaultMs, WasmComputeMaxMs: item.WasmComputeMaxMs, CertPath: item.CertPath, KeyPath: item.KeyPath}); err != nil {
 				logger.Error("reconcile popcache_config: ApplyConfig failed", "item", item.Name, "error", err)
 				pushErr = err
 			}
 		}
-		status.Record("popcache_config", p.CommonName(), time.Now(), pushErr)
-	}
+		status.Record("popcache_config", p.CommonName(), gen, time.Now(), pushErr)
+	})
 	store.OnChange(func() {
 		for _, p := range broker.List("popcache") {
-			push(p)
+			q.Push("popcache", p)
 		}
 	})
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpbroker.Matches("popcache", dpType) {
-			push(p) // converge the new node to current desired state
+			q.Push(dpType, p) // converge the new node to current desired state
 		}
 	})
 }

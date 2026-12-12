@@ -18,15 +18,21 @@ import (
 type WasmModuleDesired interface {
 	Desired() []*pbaccess.ResourceWasmModuleActionGetResponseDTO
 	OnChange(func())
+	// Generation is the desired state's generation, bumped with every change.
+	Generation() uint64
 }
 
 // WasmModule wires the reconcile loop: push the desired wasm_module set to every "popcache"
 // dataplane node via WasmService.Register, on desired change and on node connect.
+// Pushes to one node run one at a time (pushQueue).
 func WasmModule(ctx context.Context, store WasmModuleDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	push := func(p *peer.Peer) {
+	q := newPushQueue("wasm_module", status, store.Generation, func(_ string, p *peer.Peer) {
+		// Read before Desired(): the set sent includes every change up to gen.
+		gen := store.Generation()
+		items := store.Desired()
 		c := pb.NewWasmServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
-		for _, item := range store.Desired() {
+		for _, item := range items {
 			if _, err := c.Register(ctx, &pb.WasmServiceRegisterRequest{Id: item.ModuleId, BinaryPath: item.FilePath, Method: item.Method, Path: item.Path, MatchType: item.MatchType, AllowedHosts: item.AllowedHosts, ComputeBudgetMs: item.ComputeBudgetMs, Answers: item.Answers}); err != nil {
 				logger.Error("reconcile wasm_module: Register failed", "item", item.ModuleId, "error", err)
 				pushErr = err
@@ -34,7 +40,7 @@ func WasmModule(ctx context.Context, store WasmModuleDesired, broker *dpbroker.B
 		}
 		// prune: remove anything on the node no longer in the desired set.
 		desired := map[uint32]bool{}
-		for _, item := range store.Desired() {
+		for _, item := range items {
 			desired[item.ModuleId] = true
 		}
 		if resp, err := c.ListAttached(ctx, &wkt.Empty{}); err == nil {
@@ -46,16 +52,16 @@ func WasmModule(ctx context.Context, store WasmModuleDesired, broker *dpbroker.B
 				}
 			}
 		}
-		status.Record("wasm_module", p.CommonName(), time.Now(), pushErr)
-	}
+		status.Record("wasm_module", p.CommonName(), gen, time.Now(), pushErr)
+	})
 	store.OnChange(func() {
 		for _, p := range broker.List("popcache") {
-			push(p)
+			q.Push("popcache", p)
 		}
 	})
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpbroker.Matches("popcache", dpType) {
-			push(p) // converge the new node to current desired state
+			q.Push(dpType, p) // converge the new node to current desired state
 		}
 	})
 }

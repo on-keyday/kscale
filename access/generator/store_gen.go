@@ -16,7 +16,7 @@ type StoreFile struct {
 // GenerateStore emits, for every declarative resource opted in via
 // schema.generated_store, a synthesized backing store into service/<pkg>/store_gen.go:
 // the map[key]*DTO that apply upserts and get/list/delete read, plus (when the resource
-// is reconciled) OnChange/notify/Desired + a ConfirmPush hook, plus Snapshot/Restore for
+// is reconciled) OnChange/notify/Desired/Generation + a ConfirmPush hook, plus Snapshot/Restore for
 // desired-state persistence. `sensitive` fields are blanked from northbound responses by
 // a generated redacted() (kept full in Desired, which feeds the reconcile push). This
 // replaces the hand-written service/<pkg>/handlers.go + persist.go (gate/business split:
@@ -92,6 +92,9 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 		w.Printf("%q\n", "sort")
 		w.Printf("%q\n", "sync")
 		w.Printf("\n")
+		if reconciled {
+			w.Printf("%q\n", "github.com/on-keyday/kscale/desiredstate")
+		}
 		w.Printf("pb %q\n", "github.com/on-keyday/kscale/protobuf/proto")
 		w.Printf("pbaccess %q\n", "github.com/on-keyday/kscale/protobuf/proto/access")
 	})
@@ -106,10 +109,12 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 		w.Printf("store %s\n", mapType)
 		if reconciled {
 			w.Printf("onChange []func()\n")
-			w.Printf("// ConfirmPush, set by the control plane, returns the resource's current per-node\n")
-			w.Printf("// reconcile push error (nil if all good); called right after notify() so apply\n")
-			w.Printf("// reports a failed push synchronously instead of a silent OK. Optional.\n")
-			w.Printf("ConfirmPush func() error\n")
+			w.Printf("gen      uint64 // desired-state generation, bumped under mu with every change\n")
+			w.Printf("// ConfirmPush, set by the control plane, returns the per-node reconcile push\n")
+			w.Printf("// errors of generation gen or later (nil if all good); called right after\n")
+			w.Printf("// notify() with the generation of apply's own change, so apply reports its\n")
+			w.Printf("// failed push synchronously instead of a silent OK. Optional.\n")
+			w.Printf("ConfirmPush func(gen uint64) error\n")
 		}
 	})
 	w.Printf("}\n\n")
@@ -152,7 +157,7 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 	if reconciled {
 		emitStoreReconcileSurface(w, getDTO)
 	}
-	emitStorePersist(w, mapType)
+	emitStorePersist(w, mapType, reconciled)
 }
 
 // itemExpr wraps a stored *GetDTO in redacted() for northbound responses when the
@@ -207,6 +212,10 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 			w.Printf("}\n")
 		}
 		w.Printf("h.store[req.%s] = obj\n", keyCamel)
+		if reconciled {
+			w.Printf("h.gen = desiredstate.NextGeneration(h.gen)\n")
+			w.Printf("gen := h.gen\n")
+		}
 		// The response is built while still locked: readonly fields read from obj,
 		// which stays reachable through the store map and may be replaced/updated
 		// concurrently once the lock is released.
@@ -228,7 +237,7 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 		}
 		if reconciled {
 			w.Printf("if h.ConfirmPush != nil {\n")
-			w.Indented(func(w *Writer) { w.Printf("return resp, h.ConfirmPush()\n") })
+			w.Indented(func(w *Writer) { w.Printf("return resp, h.ConfirmPush(gen)\n") })
 			w.Printf("}\n")
 		}
 		w.Printf("return resp, nil\n")
@@ -303,6 +312,7 @@ func emitStoreDelete(w *Writer, dto, keyCamel string, reconciled bool) {
 		}
 		w.Printf("delete(h.store, req.%s)\n", keyCamel)
 		if reconciled {
+			w.Printf("h.gen = desiredstate.NextGeneration(h.gen)\n")
 			w.Printf("h.mu.Unlock()\n")
 			w.Printf("h.notify()\n")
 		}
@@ -348,11 +358,21 @@ func emitStoreReconcileSurface(w *Writer, getDTO string) {
 		w.Printf("return out\n")
 	})
 	w.Printf("}\n\n")
+
+	w.Printf("// Generation returns the desired-state generation. A reconcile push reads it\n")
+	w.Printf("// BEFORE Desired(), so the set it sends includes every change up to it.\n")
+	w.Printf("func (h *Handlers) Generation() uint64 {\n")
+	w.Indented(func(w *Writer) {
+		w.Printf("h.mu.Lock()\n")
+		w.Printf("defer h.mu.Unlock()\n")
+		w.Printf("return h.gen\n")
+	})
+	w.Printf("}\n\n")
 }
 
 // emitStorePersist emits Snapshot/Restore (desiredstate.Store) over the whole store map,
 // INCLUDING sensitive fields — the desiredstate file is encrypted, so they round-trip.
-func emitStorePersist(w *Writer, mapType string) {
+func emitStorePersist(w *Writer, mapType string, reconciled bool) {
 	w.Printf("// Snapshot/Restore persist the desired state (desiredstate.Store). The full map\n")
 	w.Printf("// (including sensitive fields) is serialized; the desiredstate file is encrypted.\n")
 	w.Printf("func (h *Handlers) Snapshot() (json.RawMessage, error) {\n")
@@ -375,6 +395,9 @@ func emitStorePersist(w *Writer, mapType string) {
 		w.Printf("h.mu.Lock()\n")
 		w.Printf("defer h.mu.Unlock()\n")
 		w.Printf("h.store = m\n")
+		if reconciled {
+			w.Printf("h.gen = desiredstate.NextGeneration(h.gen)\n")
+		}
 		w.Printf("return nil\n")
 	})
 	w.Printf("}\n")

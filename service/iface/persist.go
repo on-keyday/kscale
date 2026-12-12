@@ -1,6 +1,10 @@
 package iface
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/on-keyday/kscale/desiredstate"
+)
 
 // Snapshot/Restore persist the per-node desired interface map (desiredstate.Store).
 func (s *Store) Snapshot() (json.RawMessage, error) {
@@ -20,5 +24,6 @@ func (s *Store) Restore(raw json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.byNode = m
+	s.gen = desiredstate.NextGeneration(s.gen)
 	return nil
 }
