@@ -204,6 +204,28 @@ type dirStorage struct {
 	storageMasterKey []byte
 
 	recordCounter uint64
+	// highestSerials is, per manager, the highest serial any certificate or key pair
+	// record has held, revoked and expired records included. Under certMapLock.
+	highestSerials serialsPerManager
+}
+
+// serialsPerManager keeps the highest serial seen per manager.
+type serialsPerManager map[index.ManagerID]SerialNumber
+
+func (m serialsPerManager) note(mgrID index.ManagerID, sn SerialNumber) {
+	if cur, ok := m[mgrID]; !ok || bytes.Compare(sn.Serial[:], cur.Serial[:]) > 0 {
+		m[mgrID] = sn
+	}
+}
+
+// HighestSerial returns the highest serial a certificate or key pair record of mgrID has
+// held, revoked and expired records included, and whether there was any. It covers what
+// this index has recorded since it was created: a migration copies only the live records.
+func (s *dirStorage) HighestSerial(mgrID ManagerID) (SerialNumber, bool) {
+	s.certMapLock.RLock()
+	defer s.certMapLock.RUnlock()
+	sn, ok := s.highestSerials[mgrID]
+	return sn, ok
 }
 
 func (s *dirStorage) Close() error {
@@ -294,7 +316,8 @@ func NewDirStorageWithOptions(path string, now func() time.Time, storageMasterSe
 		certRetention:    opts.ExpiredCertRetention,
 		storageMasterKey: storageMasterSecret,
 	}
-	certs, keypairs, privKeys, blobs, staleCerts, maxIndex, maxRecordCounter, entryCount, err := loadIndex(certIndexFile, storage.storageMasterKey, now(), opts.ExpiredCertRetention)
+	storage.highestSerials = make(serialsPerManager)
+	certs, keypairs, privKeys, blobs, staleCerts, maxIndex, maxRecordCounter, entryCount, err := loadIndex(certIndexFile, storage.storageMasterKey, now(), opts.ExpiredCertRetention, storage.highestSerials)
 	if err != nil {
 		certIndexFile.Close()
 		dir.Close()
@@ -654,7 +677,9 @@ func (c *dirStorage) revokeStaleCerts() error {
 
 // loadIndex reads every record of the index file. A certificate record is kept until
 // certRetention past its NotAfter (see DirStorageOptions); every other kind until its NotAfter.
-func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetention time.Duration) (CertMapPerManager, KeyPairMapPerManager, PrivateKeyMapPerManager, BlobMapPerManager, []indexEntry[index.CertIndex], uint64, uint64, uint64, error) {
+// serials receives the highest serial of every certificate and key pair record, the
+// records it does not keep included.
+func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetention time.Duration, serials serialsPerManager) (CertMapPerManager, KeyPairMapPerManager, PrivateKeyMapPerManager, BlobMapPerManager, []indexEntry[index.CertIndex], uint64, uint64, uint64, error) {
 	var staleCerts []indexEntry[index.CertIndex]
 	var offset int64 = index.IndexFileHeaderSize
 	certs := make(CertMapPerManager)
@@ -684,6 +709,7 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetent
 		var ptr uint64
 		if rec := loaded.Cert(); rec != nil {
 			ptr = rec.Pointer.Pointer
+			serials.note(mgrID, rec.SerialNumber)
 			name := string(rec.Name.Name)
 			if isGarbageRecord(&rec.Common, now.Add(-certRetention)) {
 				// The last record of a name is its current state: records are appended in
@@ -706,6 +732,7 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetent
 			}
 		} else if kp := loaded.KeyPair(); kp != nil {
 			ptr = kp.Cert.Pointer.Pointer
+			serials.note(mgrID, kp.Cert.SerialNumber)
 			if !isGarbageRecord(&kp.Cert.Common, now) {
 				keypairs.Add(mgrID, string(kp.Cert.Name.Name), &indexEntry[index.KeyPairIndex]{
 					FileOffset: entryOffset,
@@ -867,16 +894,29 @@ func rewriteRecord(locker sync.Locker, file *os.File, offset int64, idx encoder,
 	return rewriteData(locker, file, offset, encoded, record_counter, baseKey)
 }
 
+// commitIndex and rewriteIndex take the next record counter and give it back when the write
+// fails. Keeping it raised made the CA save a state with a counter the index header never
+// reached, and the control plane then refused to start because the storage looked older
+// than the state. Given back, a failed write that never reached the header leaves both at
+// the old value; one that did reach it leaves the storage ahead, which the CA accepts.
 func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.ManagerID) (int64, error) {
 	c.recordCounter++ // first state is 0, so increment before use
 	counter := c.recordCounter
-	return commitRecord(c.certFileLock, c.certIndex, idx, kind, mgrID, counter, c.storageMasterKey)
+	off, err := commitRecord(c.certFileLock, c.certIndex, idx, kind, mgrID, counter, c.storageMasterKey)
+	if err != nil {
+		c.recordCounter--
+	}
+	return off, err
 }
 
 func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID) error {
 	c.recordCounter++
 	counter := c.recordCounter
-	return rewriteRecord(c.certFileLock, c.certIndex, offset, idx, kind, mgrID, counter, c.storageMasterKey)
+	err := rewriteRecord(c.certFileLock, c.certIndex, offset, idx, kind, mgrID, counter, c.storageMasterKey)
+	if err != nil {
+		c.recordCounter--
+	}
+	return err
 }
 
 func fileName(fileNumber uint64) string {
@@ -1057,6 +1097,7 @@ func load[T any](c *dirStorage, locker *sync.RWMutex, mgrMaps MapPerManager[T], 
 
 func (c *dirStorage) SaveCertificate(id ManagerID, name string, serial SerialNumber, valid ValidityInfo, data []byte) error {
 	return save(c, &c.certMapLock, c.certs, index.IndexKind_Cert, id, name, valid, data, func(now time.Time, fileNumber uint64, hashKey []byte) (*index.CertIndex, error) {
+		c.highestSerials.note(id, serial)
 		return CertInformation(name, data, serial, now, valid, fileNumber, hashKey)
 	})
 }
@@ -1065,6 +1106,7 @@ func (c *dirStorage) UpdateCertificate(id ManagerID, name string, serial SerialN
 	return update(c, &c.certMapLock, c.certs, index.IndexKind_Cert, id, name, validity, data, func(entry *indexEntry[index.CertIndex]) uint64 {
 		return entry.Value.Pointer.Pointer
 	}, func(now time.Time, fileNumber uint64, hashKey []byte) (*index.CertIndex, error) {
+		c.highestSerials.note(id, serial)
 		return CertInformation(name, data, serial, now, validity, fileNumber, hashKey)
 	})
 }
@@ -1096,6 +1138,7 @@ func (c *dirStorage) LoadCertificate(id ManagerID, name string) ([]byte, error) 
 
 func (c *dirStorage) SaveKeyPair(id ManagerID, name string, serial SerialNumber, valid ValidityInfo, privData, certData []byte) error {
 	return save(c, &c.certMapLock, c.keypairs, index.IndexKind_Keypair, id, name, valid, append(privData, certData...), func(now time.Time, fileNumber uint64, hashKey []byte) (*index.KeyPairIndex, error) {
+		c.highestSerials.note(id, serial)
 		return KeyPairInformation(name, now, valid, serial, privData, certData, fileNumber, fileNumber, hashKey)
 	})
 }
@@ -1125,6 +1168,7 @@ func (c *dirStorage) UpdateKeyPair(id ManagerID, name string, serial SerialNumbe
 	return update(c, &c.certMapLock, c.keypairs, index.IndexKind_Keypair, id, name, validity, append(privData, certData...), func(entry *indexEntry[index.KeyPairIndex]) uint64 {
 		return entry.Value.Cert.Pointer.Pointer
 	}, func(now time.Time, fileNumber uint64, hashKey []byte) (*index.KeyPairIndex, error) {
+		c.highestSerials.note(id, serial)
 		return KeyPairInformation(name, now, validity, serial, privData, certData, fileNumber, fileNumber, hashKey)
 	})
 }

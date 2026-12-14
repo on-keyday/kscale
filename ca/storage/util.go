@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage/index"
@@ -121,18 +123,63 @@ func SaveAESEncryptedDataToFile(path string, data []byte, key []byte) error {
 	return saveToFile(path, encData)
 }
 
+// saveToFile replaces path with data so that, whenever the process or the machine stops,
+// path holds either the previous content or the new one, never a mix or a truncated file.
+// It used to rewrite path in place (O_TRUNC), and a crash in the middle left an AES-GCM blob
+// that no longer authenticated: the CA state could not be read and the control plane did
+// not start. The data goes to a temporary file in the same directory, which is synced,
+// renamed over path, and then the directory is synced so the rename itself is durable
+// (rename alone orders nothing on some file systems; Pillai et al., OSDI '14).
+//
+// A crash can leave the temporary file (".<name>.tmp-*") behind; it is never read.
 func saveToFile(path string, data []byte) error {
-	// force sync write
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = f.Write(data)
+	renamed := false
+	defer func() {
+		if !renamed {
+			os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := writeTemp(tmp, data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	renamed = true
+	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
-	return f.Sync()
+	defer d.Close()
+	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		// The new content is in place, but the rename may not survive a power loss.
+		return err
+	}
+	return nil
+}
+
+// writeTemp writes the new content to the temporary file. Tests replace it to stop the
+// write part way, as a crash or a full disk does.
+var writeTemp = func(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
 }
 
 func LoadPasswordEncryptedDataFromFile(path string, password string) ([]byte, error) {

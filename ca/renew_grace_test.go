@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage"
+	"github.com/on-keyday/kscale/ca/storage/index"
 	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/objproto/packet"
@@ -153,7 +154,9 @@ func (e *graceEnv) renewAndDiscard(t *testing.T, cn string, boot *BootstrapInfo)
 }
 
 // restart reloads the CA from the state file and storage on disk, as a control plane
-// restart does, so a storage write without a following saveCAState fails here.
+// restart does. A storage write without a following saveCAState fails here: the control
+// plane recovers from that (newFromCAStateAt catches the state up), but every code path is
+// still meant to save the state after it writes.
 func (e *graceEnv) restart(t *testing.T) *CA {
 	t.Helper()
 	state, err := storage.LoadAESEncryptedDataFromFile(e.statePath, clone(e.secret))
@@ -164,6 +167,13 @@ func (e *graceEnv) restart(t *testing.T) *CA {
 	st, err := storage.NewDirStorageWithOptions(e.storageDir, time.Now, clone(e.secret), storage.DirStorageOptions{ExpiredCertRetention: e.retention})
 	if err != nil {
 		t.Fatalf("reopen storage: %v", err)
+	}
+	var saved index.CAState
+	if err := saved.DecodeExact(state); err != nil {
+		t.Fatalf("decode CA state: %v", err)
+	}
+	if got := st.GetRecordCounter(); got != saved.RecordCounter {
+		t.Fatalf("storage was written without saving the CA state after it: record counter %d, state %d", got, saved.RecordCounter)
 	}
 	e.certStorage = st
 	t.Cleanup(func() { st.Close() })

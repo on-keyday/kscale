@@ -94,6 +94,9 @@ type CertificateStorage interface {
 	ExpiredCertRetention() time.Duration
 
 	GetRecordCounter() uint64
+	// HighestSerial is the highest serial a certificate or key pair record of mgrID has
+	// held, revoked and expired ones included, and whether there was one.
+	HighestSerial(mgrID ManagerID) (SerialNumber, bool)
 	GetCertificateCount(mgrID ManagerID) int
 	GetKeyPairCount(mgrID ManagerID) int
 	GetPrivateKeyCount(mgrID ManagerID) int

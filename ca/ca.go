@@ -214,8 +214,23 @@ func newFromCAStateAt(data []byte, c storage.CertificateStorage, caStatePath str
 		return nil, fmt.Errorf("%w (not after %s): the storage no longer loads its key pair; every node must re-enroll, or the CA must be rolled over before it expires (docs/ca-rollover.md)", ErrCAExpired, caNotAfter.UTC().Format(time.RFC3339))
 	}
 	serial := new(big.Int).SetBytes(s.CurrentSerial[:])
-	if ca.storage.GetRecordCounter() != s.RecordCounter {
-		return nil, fmt.Errorf("storage record counter is not equal to CA state record counter, %d != %d", ca.storage.GetRecordCounter(), s.RecordCounter)
+	// Every change writes the storage first and the CA state after it, so a crash, or a
+	// state save that fails, in between leaves the storage ahead of the state. That is
+	// accepted (see checkRecordCounter); the storage being behind is not.
+	storageAhead, err := checkRecordCounter(ca.storage.GetRecordCounter(), s.RecordCounter)
+	if err != nil {
+		return nil, err
+	}
+	// The next serial must be above every serial the storage has recorded for this CA.
+	// The state's serial can be behind it after the crash above; handing it out again
+	// would give a re-enrolled name the serial of the certificate it held before the
+	// revoke, and that certificate would pass checkSerial again.
+	serialRaised := false
+	if hs, ok := ca.storage.HighestSerial(s.ManagerID); ok {
+		if floor := new(big.Int).Add(new(big.Int).SetBytes(hs.Serial[:]), big.NewInt(1)); floor.Cmp(serial) > 0 {
+			serial = floor
+			serialRaised = true
+		}
 	}
 	rawIndex, err := ca.storage.GetKeyPairRawIndex(s.ManagerID, string(s.Ca.Cert.Name.Name))
 	if err != nil {
@@ -247,7 +262,39 @@ func newFromCAStateAt(data []byte, c storage.CertificateStorage, caStatePath str
 	ca.caCert = parsedCert
 	ca.serialNum = serial
 	ca.mgrID = s.ManagerID
+	if storageAhead || serialRaised {
+		slog.Warn("CA state was behind its storage (a crash or a failed save after a storage write); catching the state up",
+			"storage_record_counter", ca.storage.GetRecordCounter(), "state_record_counter", s.RecordCounter,
+			"state_serial", new(big.Int).SetBytes(s.CurrentSerial[:]).String(), "next_serial", serial.String())
+		if err := ca.saveCAState(); err != nil {
+			return nil, fmt.Errorf("failed to save the caught-up CA state: %w", err)
+		}
+	}
 	return ca, nil
+}
+
+// checkRecordCounter compares the storage's record counter with the one the CA state was
+// saved with, and reports whether the storage is ahead.
+//
+// Ahead: the state was saved before the storage's last writes. Every CA change writes the
+// storage first and saves the state after it, so a crash or a failed save in between leaves
+// exactly this. It used to be refused like the opposite case, and nothing could undo it: the
+// control plane never started again. The storage's records cannot be made without the
+// storage key, so being ahead does not mean they were forged. The caller raises the next
+// serial above the storage's and saves the state again.
+//
+// Behind: the storage holds fewer writes than the state recorded. The index was replaced by
+// an older copy (a partial restore, or a rollback that would bring back revoked
+// certificates), or writes to it were lost. Refused.
+func checkRecordCounter(storageCounter, stateCounter uint64) (ahead bool, err error) {
+	if storageCounter < stateCounter {
+		return false, fmt.Errorf("CA storage is older than the CA state (storage record counter %d < state record counter %d): "+
+			"the storage's index.dat was replaced by an older copy or lost writes (or a storage migration stopped before the state was saved), and loading it could bring back revoked certificates. "+
+			"Restore the storage directory and ca_state.dat from the same backup (a state saved at or before the storage's backup is accepted); "+
+			"without a usable storage, the CA has to be created again and every node enrolled again",
+			storageCounter, stateCounter)
+	}
+	return storageCounter > stateCounter, nil
 }
 
 // DefaultCAValidity is how long a newly created root CA is valid. It was 365 days,
@@ -411,14 +458,15 @@ func (ca *CA) SaveOrUpdateKeyPair(mgrID storage.ManagerID, serialNumber index.Se
 		return ErrOnMigration
 	}
 	err = ca.storage.SaveKeyPair(mgrID, commonName, serialNumber, validityInfo, privBytes, certDER)
-	if err != nil {
-		if errors.Is(err, storage.ErrExist) {
-			err = ca.storage.UpdateKeyPair(mgrID, commonName, serialNumber, validityInfo, privBytes, certDER)
-			if err != nil {
-				return fmt.Errorf("failed to update key pair: %w", err)
-			}
+	if errors.Is(err, storage.ErrExist) {
+		// An existing pair is replaced. This used to return "failed to save key pair" even
+		// when the update succeeded, without saving the CA state after the write.
+		err = ca.storage.UpdateKeyPair(mgrID, commonName, serialNumber, validityInfo, privBytes, certDER)
+		if err != nil {
+			return errors.Join(fmt.Errorf("failed to update key pair: %w", err), ca.saveCAState())
 		}
-		return fmt.Errorf("failed to save key pair: %w", err)
+	} else if err != nil {
+		return errors.Join(fmt.Errorf("failed to save key pair: %w", err), ca.saveCAState())
 	}
 	return ca.saveCAState()
 }
@@ -601,8 +649,14 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 	if err != nil {
 		return nil, err
 	}
+	// The serial is used up here, whatever happens to the certificate: a write that fails
+	// part way can still leave a record with it in the storage, so it is never handed out
+	// again. (The template used to share ca.serialNum's *big.Int, so the serial returned
+	// after the increment was the next one.)
+	serial := new(big.Int).Set(ca.serialNum)
+	ca.serialNum.Add(ca.serialNum, big.NewInt(1))
 	return &x509.Certificate{
-		SerialNumber: ca.serialNum,
+		SerialNumber: serial,
 		Subject: pkix.Name{
 			CommonName:         commonName,
 			OrganizationalUnit: []string{appName},
@@ -689,7 +743,6 @@ func (ca *CA) renewCertificate(commonName string, pubKey any, appName string, ex
 		// The record above was written; the saved state must match storage's counter.
 		return nil, nil, errors.Join(fmt.Errorf("failed to update certificate: %w", err), ca.saveCAState())
 	}
-	ca.serialNum.Add(ca.serialNum, big.NewInt(1))
 	return certDER, template.SerialNumber, ca.saveCAState()
 }
 
@@ -738,7 +791,6 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 		// dropPrevSerial above may have written; the saved state must match storage's counter.
 		return nil, errors.Join(fmt.Errorf("failed to save issued certificate: %w", err), ca.saveCAState())
 	}
-	ca.serialNum.Add(ca.serialNum, big.NewInt(1))
 	if err := ca.saveCAState(); err != nil {
 		return nil, fmt.Errorf("failed to save CA state: %w", err)
 	}

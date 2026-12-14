@@ -123,3 +123,48 @@ func loadDecoded(t *testing.T, path string) map[string]string {
 	}
 	return dst.data
 }
+
+// desired.dat is replaced, not rewritten in place: a save that is cut part way (a crash, a
+// full disk) leaves the previous version readable. The cut itself is tested where the write
+// is, in ca/storage (TestSaveToFileCutWriteKeepsPreviousVersion); here: the file is a new one
+// after a save, and what a crash leaves behind (the partial temporary file) does not change
+// what Load reads.
+func TestSaveReplacesFileAndCrashLeftoverIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "desired.dat")
+	src := &fakeStore{data: map[string]string{"a": "1"}}
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", src)
+	if err := m.save(); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	fi1, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.data["a"] = "2"
+	if err := m.save(); err != nil {
+		t.Fatalf("save2: %v", err)
+	}
+	fi2, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(fi1, fi2) {
+		t.Fatal("desired.dat was rewritten in place; a cut write would leave it unreadable")
+	}
+
+	// A crash in the middle of the next save leaves its temporary file, cut short.
+	if err := os.WriteFile(filepath.Join(dir, ".desired.dat.tmp-123"), []byte("cut"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := &fakeStore{data: map[string]string{}}
+	m2 := NewManager(path, key32(), discardLogger())
+	m2.Register("r", dst)
+	if err := m2.Load(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if dst.data["a"] != "2" {
+		t.Fatalf("load after a cut save: got %+v, want the previous version", dst.data)
+	}
+}
