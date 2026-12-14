@@ -6463,6 +6463,324 @@ func (p *DataplaneServiceSetPortRoutesRequest) Append(w []byte) ([]byte, error) 
 	return w, nil
 }
 
+type SourceBlock struct {
+	Prefix      string `json:"prefix,omitempty"`
+	ExpiresUnix int64  `json:"expires_unix,omitempty"`
+}
+
+func (p *SourceBlock) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Prefix unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Prefix = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpiresUnix unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpiresUnix = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *SourceBlock) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Prefix unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Prefix = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpiresUnix unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpiresUnix = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *SourceBlock) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Prefix unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Prefix = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpiresUnix unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpiresUnix = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *SourceBlock) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Prefix) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Prefix))})
+		field.SetValueData([]byte(p.Prefix))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpiresUnix != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpiresUnix)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *SourceBlock) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Prefix) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Prefix))})
+		field.SetValueData([]byte(p.Prefix))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpiresUnix != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpiresUnix)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *SourceBlock) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Prefix) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Prefix))})
+		field.SetValueData([]byte(p.Prefix))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpiresUnix != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpiresUnix)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type DataplaneServiceSetSourceBlocksRequest struct {
+	Blocks []*SourceBlock `json:"blocks,omitempty"`
+}
+
+func (p *DataplaneServiceSetSourceBlocksRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Blocks unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *SourceBlock
+				tmp = new(SourceBlock)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Blocks = append(p.Blocks, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetSourceBlocksRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Blocks unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *SourceBlock
+				tmp = new(SourceBlock)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Blocks = append(p.Blocks, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetSourceBlocksRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Blocks unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *SourceBlock
+				tmp = new(SourceBlock)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Blocks = append(p.Blocks, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceSetSourceBlocksRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Blocks {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetSourceBlocksRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Blocks {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetSourceBlocksRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Blocks {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type DataplaneServiceServer interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -6485,6 +6803,7 @@ type DataplaneServiceServer interface {
 	TailLogs(context.Context, *DataplaneServiceTailLogsRequest) (*DataplaneServiceTailLogsResponse, error)
 	StreamStats(context.Context, *wkt.Empty, *DataplaneServiceStreamStatsServerStream) error
 	SetPortRoutes(context.Context, *DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error)
+	SetSourceBlocks(context.Context, *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error)
 }
 
 type DataplaneServiceStreamLogsClientStream = wire.ReceiveStream[wkt.Empty, LogRecord, *wkt.Empty, *LogRecord]
@@ -6578,6 +6897,10 @@ func (s *UnimplementedDataplaneServiceServer) SetPortRoutes(context.Context, *Da
 	return nil, errors.New("method ksdk.rpc.DataplaneService.SetPortRoutes not implemented")
 }
 
+func (s *UnimplementedDataplaneServiceServer) SetSourceBlocks(context.Context, *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneService.SetSourceBlocks not implemented")
+}
+
 type DataplaneServiceClient interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -6600,6 +6923,7 @@ type DataplaneServiceClient interface {
 	TailLogs(context.Context, *DataplaneServiceTailLogsRequest) (*DataplaneServiceTailLogsResponse, error)
 	StreamStats(context.Context, *wkt.Empty) (*DataplaneServiceStreamStatsClientStream, error)
 	SetPortRoutes(context.Context, *DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error)
+	SetSourceBlocks(context.Context, *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error)
 }
 
 type DefaultDataplaneServiceClient struct {
@@ -6688,6 +7012,10 @@ func (c *DefaultDataplaneServiceClient) StreamStats(arg0 context.Context, arg1 *
 
 func (c *DefaultDataplaneServiceClient) SetPortRoutes(arg0 context.Context, arg1 *DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error) {
 	return wire.NewCall[DataplaneServiceSetPortRoutesRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "SetPortRoutes", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneServiceClient) SetSourceBlocks(arg0 context.Context, arg1 *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error) {
+	return wire.NewCall[DataplaneServiceSetSourceBlocksRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "SetSourceBlocks", c.stream, arg1)
 }
 
 func NewDataplaneServiceClient(stream *wire.StreamSource) DataplaneServiceClient {
@@ -6936,6 +7264,18 @@ func RegisterDataplaneServiceServer(reg rpc.Registry, impl DataplaneServiceServe
 				return nil, err
 			}
 			resp, err := impl.SetPortRoutes(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneService", "SetSourceBlocks",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &DataplaneServiceSetSourceBlocksRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SetSourceBlocks(ctx, req)
 			if err != nil {
 				return nil, err
 			}

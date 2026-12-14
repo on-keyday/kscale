@@ -13,13 +13,14 @@ import (
 // Source: ../c/lb.c
 
 const (
-	DESTINATIONS_SIZE         = 255 // ../c/lb.c:141
-	PORT_ROUTE_ACTION_FORWARD = 1   // ../c/lb.c:162
-	PORT_ROUTE_MAP_SIZE       = 256 // ../c/lb.c:163
-	PORT_ROUTE_POOL_MAX       = 16  // ../c/lb.c:167
-	PORT_ROUTE_VALUE_SIZE     = 232 // ../c/lb.c:184
-	IP_KEY_FAMILY_IPV4        = 0   // ../c/lb.c:916
-	IP_KEY_FAMILY_IPV6        = 1   // ../c/lb.c:917
+	DESTINATIONS_SIZE         = 255  // ../c/lb.c:142
+	PORT_ROUTE_ACTION_FORWARD = 1    // ../c/lb.c:163
+	PORT_ROUTE_MAP_SIZE       = 256  // ../c/lb.c:164
+	PORT_ROUTE_POOL_MAX       = 16   // ../c/lb.c:168
+	PORT_ROUTE_VALUE_SIZE     = 232  // ../c/lb.c:185
+	SOURCE_BLOCK_MAP_SIZE     = 1024 // ../c/lb.c:215
+	IP_KEY_FAMILY_IPV4        = 0    // ../c/lb.c:988
+	IP_KEY_FAMILY_IPV6        = 1    // ../c/lb.c:989
 )
 
 type StatCounters struct { // ../c/lb.c:42
@@ -75,6 +76,7 @@ type StatCounters struct { // ../c/lb.c:42
 	IcmpEchoReplyTotal              uint64 // ../c/lb.c:94
 	IcmpDroppedTotal                uint64 // ../c/lb.c:95
 	PortRouteForwardTotal           uint64 // ../c/lb.c:96
+	SrcBlockDropTotal               uint64 // ../c/lb.c:97
 }
 
 func StatCountersAssertLayout(s *DWARFStruct) error {
@@ -346,6 +348,11 @@ func StatCountersAssertLayout(s *DWARFStruct) error {
 	if goff != uintptr(doff) {
 		return fmt.Errorf("offset mismatch: go PortRouteForwardTotal: %d, dwarf port_route_forward_total: %d", goff, doff)
 	}
+	goff = unsafe.Offsetof(StatCounters{}.SrcBlockDropTotal)
+	doff = fs["src_block_drop_total"].Offset
+	if goff != uintptr(doff) {
+		return fmt.Errorf("offset mismatch: go SrcBlockDropTotal: %d, dwarf src_block_drop_total: %d", goff, doff)
+	}
 
 	return nil
 }
@@ -402,6 +409,7 @@ func (c *StatCounters) Add(other *StatCounters) {
 	c.IcmpEchoReplyTotal += other.IcmpEchoReplyTotal
 	c.IcmpDroppedTotal += other.IcmpDroppedTotal
 	c.PortRouteForwardTotal += other.PortRouteForwardTotal
+	c.SrcBlockDropTotal += other.SrcBlockDropTotal
 }
 
 func (c *StatCounters) String() string {
@@ -560,6 +568,9 @@ func (c *StatCounters) String() string {
 	if c.PortRouteForwardTotal != 0 {
 		buf.WriteString(fmt.Sprintf("PortRouteForwardTotal=%d, ", c.PortRouteForwardTotal))
 	}
+	if c.SrcBlockDropTotal != 0 {
+		buf.WriteString(fmt.Sprintf("SrcBlockDropTotal=%d, ", c.SrcBlockDropTotal))
+	}
 	if strings.HasSuffix(buf.String(), ", ") {
 		buf.Truncate(buf.Len() - 2)
 	}
@@ -567,15 +578,15 @@ func (c *StatCounters) String() string {
 	return buf.String()
 }
 
-type LbConfig struct { // ../c/lb.c:109
+type LbConfig struct { // ../c/lb.c:110
 	_               structs.HostLayout
-	VipAddress      uint32    // ../c/lb.c:110
-	NumDests        uint32    // ../c/lb.c:111
-	Mtu             uint16    // ../c/lb.c:112
-	QuicDestPort    uint16    // ../c/lb.c:113
-	Flags           uint32    // ../c/lb.c:114
-	ServerIdHashKey uint32    // ../c/lb.c:115
-	Vipv6Address    [16]uint8 // ../c/lb.c:116
+	VipAddress      uint32    // ../c/lb.c:111
+	NumDests        uint32    // ../c/lb.c:112
+	Mtu             uint16    // ../c/lb.c:113
+	QuicDestPort    uint16    // ../c/lb.c:114
+	Flags           uint32    // ../c/lb.c:115
+	ServerIdHashKey uint32    // ../c/lb.c:116
+	Vipv6Address    [16]uint8 // ../c/lb.c:117
 }
 
 func LbConfigAssertLayout(s *DWARFStruct) error {
@@ -631,12 +642,12 @@ func LbConfigAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type PortRouteKey struct { // ../c/lb.c:169
+type PortRouteKey struct { // ../c/lb.c:170
 	_     structs.HostLayout
-	Vip   [16]uint8 // ../c/lb.c:170
-	Port  uint16    // ../c/lb.c:171
-	Proto uint8     // ../c/lb.c:172
-	Pad   uint8     // ../c/lb.c:173
+	Vip   [16]uint8 // ../c/lb.c:171
+	Port  uint16    // ../c/lb.c:172
+	Proto uint8     // ../c/lb.c:173
+	Pad   uint8     // ../c/lb.c:174
 }
 
 func PortRouteKeyAssertLayout(s *DWARFStruct) error {
@@ -677,11 +688,85 @@ func PortRouteKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type TestDecrypt struct { // ../c/lb.c:754
+type SourceBlockKey struct { // ../c/lb.c:217
+	_         structs.HostLayout
+	Prefixlen uint32    // ../c/lb.c:218
+	Addr      [16]uint8 // ../c/lb.c:219
+}
+
+func SourceBlockKeyAssertLayout(s *DWARFStruct) error {
+	if s == nil {
+		return fmt.Errorf("DWARFStruct is nil")
+	}
+
+	gosize := unsafe.Sizeof(SourceBlockKey{})
+	if gosize != uintptr(s.Size) {
+		return fmt.Errorf("size mismatch: go: %d, dwarf: %d", gosize, s.Size)
+	}
+
+	fs := s.Fields
+
+	var goff uintptr
+	var doff int64
+	goff = unsafe.Offsetof(SourceBlockKey{}.Prefixlen)
+	doff = fs["prefixlen"].Offset
+	if goff != uintptr(doff) {
+		return fmt.Errorf("offset mismatch: go Prefixlen: %d, dwarf prefixlen: %d", goff, doff)
+	}
+	goff = unsafe.Offsetof(SourceBlockKey{}.Addr)
+	doff = fs["addr"].Offset
+	if goff != uintptr(doff) {
+		return fmt.Errorf("offset mismatch: go Addr: %d, dwarf addr: %d", goff, doff)
+	}
+
+	return nil
+}
+
+type SourceBlockValue struct { // ../c/lb.c:222
+	_             structs.HostLayout
+	ExpiresMonoNs uint64 // ../c/lb.c:223
+	Index         uint32 // ../c/lb.c:224
+	Pad           uint32 // ../c/lb.c:225
+}
+
+func SourceBlockValueAssertLayout(s *DWARFStruct) error {
+	if s == nil {
+		return fmt.Errorf("DWARFStruct is nil")
+	}
+
+	gosize := unsafe.Sizeof(SourceBlockValue{})
+	if gosize != uintptr(s.Size) {
+		return fmt.Errorf("size mismatch: go: %d, dwarf: %d", gosize, s.Size)
+	}
+
+	fs := s.Fields
+
+	var goff uintptr
+	var doff int64
+	goff = unsafe.Offsetof(SourceBlockValue{}.ExpiresMonoNs)
+	doff = fs["expires_mono_ns"].Offset
+	if goff != uintptr(doff) {
+		return fmt.Errorf("offset mismatch: go ExpiresMonoNs: %d, dwarf expires_mono_ns: %d", goff, doff)
+	}
+	goff = unsafe.Offsetof(SourceBlockValue{}.Index)
+	doff = fs["index"].Offset
+	if goff != uintptr(doff) {
+		return fmt.Errorf("offset mismatch: go Index: %d, dwarf index: %d", goff, doff)
+	}
+	goff = unsafe.Offsetof(SourceBlockValue{}.Pad)
+	doff = fs["pad"].Offset
+	if goff != uintptr(doff) {
+		return fmt.Errorf("offset mismatch: go Pad: %d, dwarf pad: %d", goff, doff)
+	}
+
+	return nil
+}
+
+type TestDecrypt struct { // ../c/lb.c:826
 	_               structs.HostLayout
-	ConnectionId    [20]uint8 // ../c/lb.c:755
-	Len             uint8     // ../c/lb.c:756
-	IsShortServerId uint8     // ../c/lb.c:757
+	ConnectionId    [20]uint8 // ../c/lb.c:827
+	Len             uint8     // ../c/lb.c:828
+	IsShortServerId uint8     // ../c/lb.c:829
 }
 
 func TestDecryptAssertLayout(s *DWARFStruct) error {
@@ -717,13 +802,13 @@ func TestDecryptAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type IpKeyT struct { // ../c/lb.c:919
+type IpKeyT struct { // ../c/lb.c:991
 	_          structs.HostLayout
-	Family     uint8    // ../c/lb.c:920
-	Protocol   uint8    // ../c/lb.c:921
-	DestPort   uint16   // ../c/lb.c:922
-	Pad        uint32   // ../c/lb.c:923
-	AddrPrefix [8]uint8 // ../c/lb.c:924
+	Family     uint8    // ../c/lb.c:992
+	Protocol   uint8    // ../c/lb.c:993
+	DestPort   uint16   // ../c/lb.c:994
+	Pad        uint32   // ../c/lb.c:995
+	AddrPrefix [8]uint8 // ../c/lb.c:996
 }
 
 func IpKeyTAssertLayout(s *DWARFStruct) error {
@@ -778,6 +863,12 @@ func LbAssertLayout(m map[string]*DWARFStruct) error {
 	}
 	if err := PortRouteKeyAssertLayout(m["port_route_key"]); err != nil {
 		return fmt.Errorf("port_route_key: %v", err)
+	}
+	if err := SourceBlockKeyAssertLayout(m["source_block_key"]); err != nil {
+		return fmt.Errorf("source_block_key: %v", err)
+	}
+	if err := SourceBlockValueAssertLayout(m["source_block_value"]); err != nil {
+		return fmt.Errorf("source_block_value: %v", err)
 	}
 	if err := TestDecryptAssertLayout(m["test_decrypt"]); err != nil {
 		return fmt.Errorf("test_decrypt: %v", err)

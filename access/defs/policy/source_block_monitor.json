@@ -1,0 +1,26 @@
+{
+    "name": "SourceBlockMonitor",
+    "policy": "Allow",
+    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: declared source blocks (list/get) and what keeps them from taking effect (diff, a read-only query); apply/delete stay admin-only in SourceBlockManager.",
+    "resource": "source_block",
+    "action": [
+        "list",
+        "get",
+        "diff"
+    ],
+    "or": [
+        {
+            "name": "CanSourceBlockMonitor",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                }
+            ]
+        }
+    ]
+}

@@ -63,6 +63,13 @@ func (h *restoreHooks) SetPortRoutes(rs []PortRoute) error {
 	}
 	return h.call("SetPortRoutes", s)
 }
+func (h *restoreHooks) SetSourceBlocks(bs []SourceBlock) error {
+	var s []string
+	for _, b := range bs {
+		s = append(s, fmt.Sprintf("%s@%s", b.Prefix, b.Expires.UTC().Format(time.RFC3339)))
+	}
+	return h.call("SetSourceBlocks", s)
+}
 func (h *restoreHooks) SetBalancerObject(bin, crypto, pin string) error {
 	return h.call("SetBalancerObject", filepath.Base(bin), " ", filepath.Base(crypto), " ", pin)
 }
@@ -173,6 +180,13 @@ func pushAll(t *testing.T, s *dpService) {
 			return err
 		},
 		func() error {
+			_, err := s.SetSourceBlocks(bg, &pb.DataplaneServiceSetSourceBlocksRequest{Blocks: []*pb.SourceBlock{
+				{Prefix: "203.0.113.0/24", ExpiresUnix: 4102444800},
+				{Prefix: "2001:db8:1::/48", ExpiresUnix: 4102444800},
+			}})
+			return err
+		},
+		func() error {
 			_, err := s.SetBalancerObject(bg, &pb.DataplaneServiceSetBalancerObjectRequest{Object: "lb.o", CryptoObject: "crypto.o", PinDir: "/pin"})
 			return err
 		},
@@ -195,6 +209,7 @@ var wantReplay = []string{
 	"UpdateDestinations [7@198.51.100.7/02:00:00:00:00:07]",
 	"UpdateRemote [8@198.51.100.8/02:00:00:00:00:08]",
 	"SetPortRoutes [tcp/22->198.51.100.9]",
+	"SetSourceBlocks [203.0.113.0/24@2100-01-01T00:00:00Z 2001:db8:1::/48@2100-01-01T00:00:00Z]",
 	"SetBalancerObject lb.o crypto.o /pin",
 	"Start",
 }

@@ -105,6 +105,13 @@ func Resources() []access.ResourceTemplate {
 			ResourceL4RouteActionDelete,
 			ResourceL4RouteActionDiff,
 		}),
+		access.NewResourceTemplate("source_block", nil, []access.Attribute{}, []access.Action{
+			ResourceSourceBlockActionApply,
+			ResourceSourceBlockActionGet,
+			ResourceSourceBlockActionList,
+			ResourceSourceBlockActionDelete,
+			ResourceSourceBlockActionDiff,
+		}),
 		access.NewResourceTemplate("l4lb_object", nil, []access.Attribute{}, []access.Action{
 			ResourceL4LbObjectActionApply,
 			ResourceL4LbObjectActionGet,
@@ -556,6 +563,28 @@ const ResourceL4RouteActionDeleteArgName = "name"
 const ResourceL4RouteActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceL4RouteActionDiff = access.NewAction("diff", []string{})
+
+const ResourceSourceBlock = "source_block"
+
+var ResourceSourceBlockActionApply = access.NewAction("apply", []string{"prefix", "expires_at", "reason", "expect_revision", "expect_absent"})
+
+const ResourceSourceBlockActionApplyArgPrefix = "prefix"
+const ResourceSourceBlockActionApplyArgExpiresAt = "expires_at"
+const ResourceSourceBlockActionApplyArgReason = "reason"
+const ResourceSourceBlockActionApplyArgExpectRevision = "expect_revision"
+const ResourceSourceBlockActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceSourceBlockActionGet = access.NewAction("get", []string{"prefix"})
+
+const ResourceSourceBlockActionGetArgPrefix = "prefix"
+
+var ResourceSourceBlockActionList = access.NewAction("list", []string{})
+var ResourceSourceBlockActionDelete = access.NewAction("delete", []string{"prefix", "expect_revision"})
+
+const ResourceSourceBlockActionDeleteArgPrefix = "prefix"
+const ResourceSourceBlockActionDeleteArgExpectRevision = "expect_revision"
+
+var ResourceSourceBlockActionDiff = access.NewAction("diff", []string{})
 
 const ResourceL4LbObject = "l4lb_object"
 
@@ -1686,6 +1715,38 @@ var PolicyAllowGetSelfInfo = policy.NewAndPolicy("AllowGetSelfInfo",
 	),
 )
 
+var PolicySourceBlockManager = policy.NewAndPolicy("SourceBlockManager",
+	policy.MustParsePolicy("ResourceIsSourceBlock", "$resource.name == `source_block`"),
+	policy.NewOrPolicy("SourceBlockManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("SourceBlockManager",
+		policy.NewAndPolicy("CanManageSourceBlocks",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicySourceBlockMonitor = policy.NewAndPolicy("SourceBlockMonitor",
+	policy.MustParsePolicy("ResourceIsSourceBlock", "$resource.name == `source_block`"),
+	policy.NewOrPolicy("SourceBlockMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("SourceBlockMonitor",
+		policy.NewAndPolicy("CanSourceBlockMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 var PolicyStatsManager = policy.NewAndPolicy("StatsManager",
 	policy.MustParsePolicy("ResourceIsStats", "$resource.name == `stats`"),
 	policy.NewOrPolicy("StatsManagerActions",
@@ -1881,6 +1942,8 @@ func AllowPolicies() []access.Policy {
 		PolicyRouterManager,
 		PolicySecretManager,
 		PolicyAllowGetSelfInfo,
+		PolicySourceBlockManager,
+		PolicySourceBlockMonitor,
 		PolicyStatsManager,
 		PolicyStatsMonitor,
 		PolicyVipManager,
@@ -2598,6 +2661,41 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyAllowGetSelfInfo,
+			},
+		},
+	},
+	"source_block": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicySourceBlockManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicySourceBlockManager,
+				PolicySourceBlockMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicySourceBlockManager,
+				PolicySourceBlockMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicySourceBlockManager,
+			},
+		},
+		"diff": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicySourceBlockManager,
+				PolicySourceBlockMonitor,
 			},
 		},
 	},

@@ -865,6 +865,60 @@ resources:
                 fields:
                     - name: entries
                       type: "[]string"
+    # source_block: drop VIP-destined packets from one source prefix in the
+    # l4lb's XDP until an expiry (IPv4 without IP options, any protocol; IPv6
+    # TCP/UDP: the l4lb passes other IPv6 to the kernel before the check) — the place a scanner or an attacker found by
+    # observation (and later a popcache wasm verdict) is cut off at the entrance.
+    # Keyed by prefix ("203.0.113.0/24", "2001:db8::/48"; a bare address is /32 or
+    # /128; stored in canonical masked form, so re-applying a prefix updates its
+    # expiry and reason). expires_at is required: an RFC 3339 time, or a duration
+    # from now ("1h", "72h"); at most 30 days ahead. The l4lb enforces the expiry
+    # itself (XDP compares a monotonic deadline computed from its wall clock when
+    # it programs the entry), so a block ends even when the control plane cannot
+    # reach the l4lb, as long as the l4lb's clock is right; the control plane
+    # deletes expired declarations. diff lists blocks it does not push (one that
+    # overlaps a range added to --source-block-protect after it was declared). reason (required) says why, for whoever reads the list later.
+    # Only packets bound for a VIP are dropped: traffic to a node's own address
+    # (ssh, the control plane's connection) is never affected. Refused at apply:
+    # IPv4 wider than /16, IPv6 wider than /32 (or covering ::ffff:0:0/96), a
+    # prefix that overlaps another block, one that overlaps a non-global range
+    # (private, CGNAT, loopback, link-local, multicast, reserved, ULA) or a range
+    # the control plane protects (--source-block-protect: the router,
+    # administrators, the out-of-band path), and more than 1024 blocks.
+    # Every l4lb gets the FULL set (DataplaneService.SetSourceBlocks ->
+    # source_block_map). Custom reconcile (reconcile/sourceblock.go).
+    - name: source_block
+      description: Drop VIP-destined packets from a source prefix in every l4lb's XDP until an expiry (declarative; reconciled to every l4lb's source_block_map)
+      command_name: source-block
+      monitor:
+          list: "List declared source blocks (prefix, expiry, reason)."
+          get: "Get one declared source block by prefix."
+          diff: "Show source blocks that are expired but not yet removed, and the last failed push to the l4lbs."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: prefix
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          reconcile:
+              custom: true
+              dp_type: l4lb
+          fields:
+              - name: prefix
+                type: string
+              # expires_at: stored as RFC 3339 (UTC); apply also takes a duration.
+              - name: expires_at
+                type: string
+              - name: reason
+                type: string
+      actions:
+          - name: diff
+            command_name: diff
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
     # l4lb_object: which eBPF objects an l4lb node loads (by file name in the node's file
     # store, put there via node_file). Generated per-node reconcile pushes object/crypto/
     # pin to the node via DataplaneService.SetBalancerObject, which (re)loads the driver.

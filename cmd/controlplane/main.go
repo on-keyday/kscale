@@ -74,6 +74,7 @@ import (
 	"github.com/on-keyday/kscale/service/popcacheconfig"
 	"github.com/on-keyday/kscale/service/routerconfig"
 	"github.com/on-keyday/kscale/service/secret"
+	"github.com/on-keyday/kscale/service/sourceblock"
 	"github.com/on-keyday/kscale/service/stats"
 	"github.com/on-keyday/kscale/service/userhierarchyauthority"
 	"github.com/on-keyday/kscale/service/vip"
@@ -298,11 +299,16 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	expiredRenewWindow := fs.Duration("expired-renew-window", 0, "how long after its expiry a machine (system.*) or monitor certificate may still RENEW (update_cert only; nothing else accepts an expired certificate), as long as it is not revoked and its name was not enrolled again. Lets the fleet renew by itself after a control-plane outage longer than the certificate lifetime. The CA storage keeps an expired certificate's record this long. 0 (default) disables it. A node taken out of service must then be revoked, not left to expire.")
 	auditTrace := fs.Bool("audit", false, "print the full ABAC policy evaluation (resolved attribute values + per-condition results + decision) to stderr — use to see why a request is allowed/denied")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain: the authority-tree root + cert CommonName suffix. MUST match every client and dataplane agent's --ca-domain.")
+	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected.")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag // configure the shared CA domain before it's used below
 
 	if *expiredRenewWindow < 0 {
 		return fmt.Errorf("--expired-renew-window must not be negative")
+	}
+	sourceBlockProtected, err := sourceblock.ParseProtected(*sourceBlockProtect)
+	if err != nil {
+		return fmt.Errorf("--source-block-protect: %w", err)
 	}
 	caObj, err := setupCAWithRetention(*dataDir, *expiredRenewWindow)
 	if err != nil {
@@ -569,6 +575,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: openPortStore,
 		PushError: func() error { return reconcileStatus.ResourceError("l4_route") }, Logger: logger,
 	})
+	// source_block: source prefixes every l4lb drops (VIP-destined) until an expiry.
+	// The Service wrapper adds the apply-time bounds (width, non-global and
+	// --source-block-protect ranges, overlap, count) and Diff.
+	sourceBlockStore := sourceblock.New()
+	service.RegisterSourceBlock(mgr, gd, &sourceblock.Service{
+		Handlers: sourceBlockStore, Protected: sourceBlockProtected,
+		PushError: func() error { return reconcileStatus.ResourceError("source_block") }, Logger: logger,
+	})
 	netdpObjectStore := workloadnetdpobject.New()
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
 	dpObjectStore := dpobject.New()
@@ -740,6 +754,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("workload_secret", workloadSecretStore)
 	desiredMgr.Register("l4lb_object", l4lbObjectStore)
 	desiredMgr.Register("l4_route", l4RouteStore)
+	desiredMgr.Register("source_block", sourceBlockStore)
 	desiredMgr.Register("workload_netdp_object", netdpObjectStore)
 	desiredMgr.Register("dp_object", dpObjectStore)
 	desiredMgr.Register("agent_memory", agentMemoryStore)
@@ -791,6 +806,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.L4LbObject(ctx, l4lbObjectStore, broker, reconcileStatus, logger)
 	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes).
 	reconcile.L4Route(ctx, l4RouteStore, statCache, broker, reconcileStatus, logger)
+	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
+	// and delete expired declarations.
+	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
 	reconcile.WorkloadNetdpObject(ctx, netdpObjectStore, broker, reconcileStatus, logger)
 	// Reconcile dp_object: each node's full set of slot load units, file contents read
 	// from the CP store and pushed inline (DataplaneService.SyncObjects).
@@ -821,6 +839,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	workloadSecretStore.InUse = func(name string) []string { return reconcile.ContainersUsingSecret(containerStore.Desired(), name) }
 	l4lbObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4lb_object", gen) }
 	l4RouteStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4_route", gen) }
+	sourceBlockStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("source_block", gen) }
 	netdpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("workload_netdp_object", gen) }
 	dpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dp_object", gen) }
 

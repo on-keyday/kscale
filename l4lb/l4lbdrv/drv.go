@@ -61,11 +61,12 @@ type DynamicConfig struct {
 	VIP           netip.Addr
 	VIPv6         netip.Addr // IPv6 VIP, if applicable
 	Dests         DestinationEntries
-	SharedKey     []byte      // Shared key for QUIC connection ID generation
-	MTU           uint16      // Maximum Transmission Unit
-	RoutingRandom [4]byte     // Random bytes for load balancing
-	IcmpEcho      bool        // answer VIP-destined ICMPv4 echo requests in XDP
-	PortRoutes    []PortRoute // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
+	SharedKey     []byte        // Shared key for QUIC connection ID generation
+	MTU           uint16        // Maximum Transmission Unit
+	RoutingRandom [4]byte       // Random bytes for load balancing
+	IcmpEcho      bool          // answer VIP-destined ICMPv4 echo requests in XDP
+	PortRoutes    []PortRoute   // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
+	SourceBlocks  []SourceBlock // source prefixes whose VIP-destined packets are dropped (sourceblock.go)
 }
 
 type L4LB struct {
@@ -74,6 +75,9 @@ type L4LB struct {
 
 	bindings     *Bindings
 	linkAttacher *LinkAttacher
+	// blocks is what source_block_map holds: each programmed prefix and its
+	// slot in source_block_dropped_map (sourceblock.go).
+	blocks sourceBlockSlots
 }
 
 func (l4lb *L4LB) SyncSecret(newSecret []byte, logger *slog.Logger) error {
@@ -158,6 +162,11 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	// its first packet.
 	if err := lb.Sync(); err != nil {
 		return fail(fmt.Errorf("Initial map sync failed: %w", err))
+	}
+	// Source blocks are synced on their own (not in Sync), so an error in them
+	// does not fail a VIP or destination update whose maps were written.
+	if err := lb.syncSourceBlocks(); err != nil {
+		return fail(fmt.Errorf("Initial source block sync failed: %w", err))
 	}
 
 	fd := bindings.LBMain.FD()

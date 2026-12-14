@@ -74,14 +74,18 @@ type AppliedConfig struct {
 	MTU       *uint16 `json:"mtu,omitempty"`
 	// Secret is the pre-config-ID form (one key, config 0); readCheckpoint moves
 	// it into Secrets, and it is never written.
-	Secret         *[]byte         `json:"secret,omitempty"`
-	Secrets        []AppliedSecret `json:"secrets,omitempty"` // in push order, one entry per config ID, the active one last
-	Vips           []AppliedVip    `json:"vips,omitempty"`    // in push order, one entry per VIP, latest push last
-	Dests          *[]AppliedDest  `json:"dests,omitempty"`
-	Remotes        *[]AppliedDest  `json:"remotes,omitempty"`
-	PortRoutes     *[]AppliedRoute `json:"port_routes,omitempty"`
-	BalancerObject *AppliedObject  `json:"balancer_object,omitempty"`
-	Run            string          `json:"run,omitempty"` // runRunning / runStopped / "" (not started or stopped)
+	Secret     *[]byte         `json:"secret,omitempty"`
+	Secrets    []AppliedSecret `json:"secrets,omitempty"` // in push order, one entry per config ID, the active one last
+	Vips       []AppliedVip    `json:"vips,omitempty"`    // in push order, one entry per VIP, latest push last
+	Dests      *[]AppliedDest  `json:"dests,omitempty"`
+	Remotes    *[]AppliedDest  `json:"remotes,omitempty"`
+	PortRoutes *[]AppliedRoute `json:"port_routes,omitempty"`
+	// SourceBlocks carry wall-clock expiries, so a replay after a reboot drops
+	// only until the declared time as the node's clock reads it (an expired one
+	// is not programmed).
+	SourceBlocks   *[]AppliedSourceBlock `json:"source_blocks,omitempty"`
+	BalancerObject *AppliedObject        `json:"balancer_object,omitempty"`
+	Run            string                `json:"run,omitempty"` // runRunning / runStopped / "" (not started or stopped)
 }
 
 // AppliedSecret is one SyncSecret push (a SecretConfig).
@@ -111,6 +115,12 @@ type AppliedRoute struct {
 	Dest  AppliedDest `json:"dest"`
 }
 
+// AppliedSourceBlock is one SourceBlock.
+type AppliedSourceBlock struct {
+	Prefix  netip.Prefix `json:"prefix"`
+	Expires time.Time    `json:"expires"`
+}
+
 // AppliedObject is a SetBalancerObject push as the control plane sent it: names
 // in the file store (resolved again on replay) and the pin dir.
 type AppliedObject struct {
@@ -132,6 +142,7 @@ const (
 	fieldPortRoutes
 	fieldObject
 	fieldRun
+	fieldSourceBlocks
 )
 
 // copyField sets dst's f to src's.
@@ -151,6 +162,8 @@ func (dst *AppliedConfig) copyField(src *AppliedConfig, f field) {
 		dst.Remotes = src.Remotes
 	case fieldPortRoutes:
 		dst.PortRoutes = src.PortRoutes
+	case fieldSourceBlocks:
+		dst.SourceBlocks = src.SourceBlocks
 	case fieldObject:
 		dst.BalancerObject = src.BalancerObject
 	case fieldRun:
@@ -214,7 +227,7 @@ func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 // empty reports whether nothing is recorded.
 func (c *AppliedConfig) empty() bool {
 	return c.Interface == nil && c.MTU == nil && len(c.Secrets) == 0 && len(c.Vips) == 0 && c.Dests == nil &&
-		c.Remotes == nil && c.PortRoutes == nil && c.BalancerObject == nil && c.Run == ""
+		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.BalancerObject == nil && c.Run == ""
 }
 
 // body is the content without SavedAt: what "changed" is compared on.
@@ -583,7 +596,7 @@ func (c *checkpoint) waitAndRestore(ctx context.Context, timeout <-chan time.Tim
 }
 
 // restoreOrder replays ac into hooks: interface, MTU, secrets, VIPs,
-// destinations, remotes, port routes, balancer object, then Start when the
+// destinations, remotes, port routes, source blocks, balancer object, then Start when the
 // checkpoint says running. The first failing step stops the replay before Start,
 // so a partly restored config is never started.
 func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedConfig) error {
@@ -631,6 +644,19 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedC
 		}
 		if err := setter.SetPortRoutes(routes); err != nil {
 			return fmt.Errorf("restore port routes: %w", err)
+		}
+	}
+	if ac.SourceBlocks != nil {
+		setter, ok := hooks.(sourceBlockSetter)
+		if !ok {
+			return fmt.Errorf("restore source blocks: this node does not support source blocks")
+		}
+		blocks := make([]SourceBlock, len(*ac.SourceBlocks))
+		for i, b := range *ac.SourceBlocks {
+			blocks[i] = SourceBlock{Prefix: b.Prefix, Expires: b.Expires}
+		}
+		if err := setter.SetSourceBlocks(blocks); err != nil {
+			return fmt.Errorf("restore source blocks: %w", err)
 		}
 	}
 	if o := ac.BalancerObject; o != nil {

@@ -94,6 +94,7 @@ struct stat_counters { /* go:Add,String */
   uint64_t icmp_echo_reply_total; // HELP Number of ICMPv4 echo replies sent for VIP-destined echo requests.
   uint64_t icmp_dropped_total; // HELP Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every non-echo ICMP to the VIP).
   uint64_t port_route_forward_total; // HELP Number of VIP-destined packets forwarded by a port route (port_route_map) instead of the consistent hash / QUIC-LB.
+  uint64_t src_block_drop_total; // HELP Number of VIP-destined packets dropped because their source is in a declared source block (source_block_map).
 } ALIGN8;
 // clang-format on
 
@@ -199,6 +200,77 @@ struct {
   __type(key, struct port_route_key);
   __type(value, struct port_route_value);
 } port_route_map SEC(".maps");
+
+// source_block_map drops VIP-destined packets by source prefix (the
+// source_block resource): a longest-prefix match on the source address, IPv4
+// stored v4-mapped (::ffff:a.b.c.d, prefixlen 96 + bits) so one trie and one
+// lookup serve both families. An entry drops until its deadline, a
+// bpf_ktime_get_ns() value (CLOCK_MONOTONIC) l4lbdrv computes from the
+// declaration's wall-clock expiry when it programs the entry: the expiry holds
+// even if the control plane can no longer reach this node to remove it. Each
+// entry owns one slot of source_block_dropped_map (index), the per-CPU count of
+// packets it dropped. The control plane refuses overlapping declarations, so an
+// address matches at most one entry and an expired entry never hides a live
+// wider one.
+#define SOURCE_BLOCK_MAP_SIZE 1024 /* go: */
+
+struct source_block_key { /* go: */
+  uint32_t prefixlen; // host order: the leading bits of addr that must match
+  uint8_t addr[16];   // network order; IPv4 as ::ffff:a.b.c.d
+};
+
+struct source_block_value { /* go: */
+  uint64_t expires_mono_ns; // drops while bpf_ktime_get_ns() is below it
+  uint32_t index;           // slot in source_block_dropped_map
+  uint32_t pad;             // always 0
+};
+
+_Static_assert(sizeof(struct source_block_key) == 20, "source_block_key is mirrored in l4lbdrv");
+_Static_assert(sizeof(struct source_block_value) == 16, "source_block_value is mirrored in l4lbdrv");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LPM_TRIE);
+  __uint(max_entries, SOURCE_BLOCK_MAP_SIZE);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+  __type(key, struct source_block_key);
+  __type(value, struct source_block_value);
+} source_block_map SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, SOURCE_BLOCK_MAP_SIZE);
+  __type(key, uint32_t);
+  __type(value, __u64);
+} source_block_dropped_map SEC(".maps");
+
+// source_blocked reports whether a live source_block_map entry covers the
+// source address, and counts the packet against it (and in
+// src_block_drop_total) when it does.
+__always_inline bool source_blocked(const uint8_t* src_addr, bool src_is_v6, struct stat_counters* c) {
+  struct source_block_key key = {};
+  key.prefixlen = 128;
+  if (src_is_v6) {
+    __builtin_memcpy(key.addr, src_addr, 16);
+  } else {
+    key.addr[10] = 0xff;
+    key.addr[11] = 0xff;
+    __builtin_memcpy(&key.addr[12], src_addr, 4);
+  }
+  struct source_block_value* v = bpf_map_lookup_elem(&source_block_map, &key);
+  if (!v) {
+    return false;
+  }
+  if (bpf_ktime_get_ns() >= v->expires_mono_ns) {
+    return false; // expired: l4lbdrv or the control plane removes it later
+  }
+  uint32_t index = v->index;
+  __u64* dropped = bpf_map_lookup_elem(&source_block_dropped_map, &index);
+  if (dropped) {
+    *dropped += 1; // per-CPU slot
+  }
+  ++c->src_block_drop_total;
+  return true;
+}
 
 // mix32 is the MurmurHash3 32-bit finalizer: a bijection with full avalanche,
 // so mix32(flow ^ key) for different keys behaves like independent hashes.
@@ -1405,6 +1477,16 @@ int lb_main(struct xdp_md* ctx) {
         EXIT(XDP_PASS);
       }
 
+      // A declared source block drops what it covers that is bound for the
+      // VIP, whatever the protocol (IPv4 with options has passed above). Only
+      // VIP-destined packets: traffic to the node's own address (its
+      // management, the control plane's connection) has passed above, so a
+      // block cannot cut this node off. The source was still counted
+      // (count_src_ip) so the per-source view keeps showing it.
+      if (source_blocked((const uint8_t*)&ip->saddr, false, c)) {
+        EXIT(XDP_DROP);
+      }
+
       // VIP-destined ICMPv4 echo request: answer it here (echo-reply mode) or drop
       // it. The VIP is not assigned on this host, so passing it to the kernel would
       // just be a wasted round-trip to the same no-response. Handled before
@@ -1459,6 +1541,12 @@ int lb_main(struct xdp_md* ctx) {
       if (!ipv6_addr_equal(ipv6->ip6_dst.s6_addr, config->vipv6_address)) {
         ++c->no_vip_match_total;
         EXIT(XDP_PASS);
+      }
+
+      // Source blocks, as for IPv4 (VIP-destined only; what is not TCP/UDP has
+      // passed above).
+      if (source_blocked(ipv6->ip6_src.s6_addr, true, c)) {
+        EXIT(XDP_DROP);
       }
 
       int err = handle_transport(ctx, htons(ETH_P_IPV6), &dest, ipv6 + 1, (uint8_t*)&ipv6->ip6_src, config->vipv6_address, sizeof(struct ethhdr) + sizeof(struct ip6_hdr), ipv6->ip6_nxt, config, c);

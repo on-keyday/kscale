@@ -39,6 +39,7 @@ type Driver interface {
 	UpdateDestinations(dests l4lbdrv.DestinationEntries) error
 	SyncSecret(secret []byte, logger *slog.Logger) error
 	UpdatePortRoutes(routes []l4lbdrv.PortRoute) error
+	UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error
 	Sync() error
 	// Close stops the dataplane: it detaches what the driver attached.
 	Close() error
@@ -253,6 +254,27 @@ func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute) error {
 		return nil
 	}
 	return c.drv.UpdatePortRoutes(out)
+}
+
+// SetSourceBlocks stages (before start) or applies (after) the source blocks:
+// source prefixes whose VIP-destined packets XDP drops until each one's expiry
+// (the source_block resource). Like the port routes, the staged set is part of
+// the dynamic config, so a rebuilt driver programs it too.
+func (c *Controller) SetSourceBlocks(blocks []dataplane.SourceBlock) error {
+	out := make([]l4lbdrv.SourceBlock, 0, len(blocks))
+	for _, b := range blocks {
+		out = append(out, l4lbdrv.SourceBlock{Prefix: b.Prefix, Expires: b.Expires})
+	}
+	if err := l4lbdrv.ValidateSourceBlocks(out); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dyn.SourceBlocks = out
+	if c.drv == nil {
+		return nil
+	}
+	return c.drv.UpdateSourceBlocks(out)
 }
 
 // New returns a Controller staged with the original's defaults (MTU 1500, fixed
@@ -554,6 +576,10 @@ func (s *StubDriver) SyncSecret(secret []byte, _ *slog.Logger) error {
 }
 func (s *StubDriver) UpdatePortRoutes(routes []l4lbdrv.PortRoute) error {
 	s.logger.Info("l4lb stub: UpdatePortRoutes", "routes", routes)
+	return nil
+}
+func (s *StubDriver) UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error {
+	s.logger.Info("l4lb stub: UpdateSourceBlocks", "blocks", blocks)
 	return nil
 }
 func (s *StubDriver) Sync() error { return nil }

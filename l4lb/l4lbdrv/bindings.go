@@ -69,6 +69,8 @@ type coreBindings struct {
 	PacketSizeMap         *ebpf.Map     `ebpf:"packet_size_map"`
 	ISNLsbDistributionMap *ebpf.Map     `ebpf:"isn_lsb_distribution_map"`
 	PortRouteMap          *ebpf.Map     `ebpf:"port_route_map"`
+	SourceBlockMap        *ebpf.Map     `ebpf:"source_block_map"`
+	SourceBlockDropped    *ebpf.Map     `ebpf:"source_block_dropped_map"`
 }
 
 // Close releases the programs and maps. A program still attached to a link
@@ -86,6 +88,8 @@ func (b *Bindings) Close() error {
 		b.PacketSizeMap.Close(),
 		b.ISNLsbDistributionMap.Close(),
 		b.PortRouteMap.Close(),
+		b.SourceBlockMap.Close(),
+		b.SourceBlockDropped.Close(),
 		b.SrcIPSynCounters.Close(),
 	)
 }

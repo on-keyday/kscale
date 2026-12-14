@@ -1412,6 +1412,136 @@ func RegisterL4RouteServiceServer(reg rpc.Registry, impl L4RouteServiceServer) {
 		})
 }
 
+type SourceBlockServiceServer interface {
+	Apply(context.Context, *access.ResourceSourceBlockActionApplyArgsDTO) (*access.ResourceSourceBlockActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceSourceBlockActionGetArgsDTO) (*access.ResourceSourceBlockActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceSourceBlockActionListArgsDTO) (*access.ResourceSourceBlockActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceSourceBlockActionDeleteArgsDTO) (*access.ResourceSourceBlockActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceSourceBlockActionDiffArgsDTO) (*access.ResourceSourceBlockActionDiffResponseDTO, error)
+}
+
+type UnimplementedSourceBlockServiceServer struct {
+}
+
+func (s *UnimplementedSourceBlockServiceServer) Apply(context.Context, *access.ResourceSourceBlockActionApplyArgsDTO) (*access.ResourceSourceBlockActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.SourceBlockService.Apply not implemented")
+}
+
+func (s *UnimplementedSourceBlockServiceServer) Get(context.Context, *access.ResourceSourceBlockActionGetArgsDTO) (*access.ResourceSourceBlockActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.SourceBlockService.Get not implemented")
+}
+
+func (s *UnimplementedSourceBlockServiceServer) List(context.Context, *access.ResourceSourceBlockActionListArgsDTO) (*access.ResourceSourceBlockActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.SourceBlockService.List not implemented")
+}
+
+func (s *UnimplementedSourceBlockServiceServer) Delete(context.Context, *access.ResourceSourceBlockActionDeleteArgsDTO) (*access.ResourceSourceBlockActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.SourceBlockService.Delete not implemented")
+}
+
+func (s *UnimplementedSourceBlockServiceServer) Diff(context.Context, *access.ResourceSourceBlockActionDiffArgsDTO) (*access.ResourceSourceBlockActionDiffResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.SourceBlockService.Diff not implemented")
+}
+
+type SourceBlockServiceClient interface {
+	Apply(context.Context, *access.ResourceSourceBlockActionApplyArgsDTO) (*access.ResourceSourceBlockActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceSourceBlockActionGetArgsDTO) (*access.ResourceSourceBlockActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceSourceBlockActionListArgsDTO) (*access.ResourceSourceBlockActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceSourceBlockActionDeleteArgsDTO) (*access.ResourceSourceBlockActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceSourceBlockActionDiffArgsDTO) (*access.ResourceSourceBlockActionDiffResponseDTO, error)
+}
+
+type DefaultSourceBlockServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultSourceBlockServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceSourceBlockActionApplyArgsDTO) (*access.ResourceSourceBlockActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceSourceBlockActionApplyArgsDTO, access.ResourceSourceBlockActionApplyResponseDTO](arg0, "ksdk.rpc.SourceBlockService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultSourceBlockServiceClient) Get(arg0 context.Context, arg1 *access.ResourceSourceBlockActionGetArgsDTO) (*access.ResourceSourceBlockActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceSourceBlockActionGetArgsDTO, access.ResourceSourceBlockActionGetResponseDTO](arg0, "ksdk.rpc.SourceBlockService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultSourceBlockServiceClient) List(arg0 context.Context, arg1 *access.ResourceSourceBlockActionListArgsDTO) (*access.ResourceSourceBlockActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceSourceBlockActionListArgsDTO, access.ResourceSourceBlockActionListResponseDTO](arg0, "ksdk.rpc.SourceBlockService", "List", c.stream, arg1)
+}
+
+func (c *DefaultSourceBlockServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceSourceBlockActionDeleteArgsDTO) (*access.ResourceSourceBlockActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceSourceBlockActionDeleteArgsDTO, access.ResourceSourceBlockActionDeleteResponseDTO](arg0, "ksdk.rpc.SourceBlockService", "Delete", c.stream, arg1)
+}
+
+func (c *DefaultSourceBlockServiceClient) Diff(arg0 context.Context, arg1 *access.ResourceSourceBlockActionDiffArgsDTO) (*access.ResourceSourceBlockActionDiffResponseDTO, error) {
+	return wire.NewCall[access.ResourceSourceBlockActionDiffArgsDTO, access.ResourceSourceBlockActionDiffResponseDTO](arg0, "ksdk.rpc.SourceBlockService", "Diff", c.stream, arg1)
+}
+
+func NewSourceBlockServiceClient(stream *wire.StreamSource) SourceBlockServiceClient {
+	return &DefaultSourceBlockServiceClient{stream: stream}
+}
+
+func RegisterSourceBlockServiceServer(reg rpc.Registry, impl SourceBlockServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.SourceBlockService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceSourceBlockActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.SourceBlockService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceSourceBlockActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.SourceBlockService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceSourceBlockActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.SourceBlockService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceSourceBlockActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.SourceBlockService", "Diff",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceSourceBlockActionDiffArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Diff(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type L4LbObjectServiceServer interface {
 	Apply(context.Context, *access.ResourceL4LbObjectActionApplyArgsDTO) (*access.ResourceL4LbObjectActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceL4LbObjectActionGetArgsDTO) (*access.ResourceL4LbObjectActionGetResponseDTO, error)

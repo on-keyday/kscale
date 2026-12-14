@@ -775,6 +775,49 @@ func (s *dpService) SetPortRoutes(ctx context.Context, req *pb.DataplaneServiceS
 	return &wkt.Empty{}, nil
 }
 
+// SourceBlock is one source prefix whose VIP-destined packets the l4lb drops
+// until Expires (SetSourceBlocks).
+type SourceBlock struct {
+	Prefix  netip.Prefix
+	Expires time.Time
+}
+
+// sourceBlockSetter is the optional l4lb capability behind SetSourceBlocks.
+type sourceBlockSetter interface {
+	SetSourceBlocks(blocks []SourceBlock) error
+}
+
+// SetSourceBlocks replaces this l4lb node's source blocks with the pushed full
+// set.
+func (s *dpService) SetSourceBlocks(ctx context.Context, req *pb.DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error) {
+	setter, ok := s.hooks.(sourceBlockSetter)
+	if !ok {
+		return nil, fmt.Errorf("this node does not support source blocks")
+	}
+	blocks := make([]SourceBlock, 0, len(req.Blocks))
+	for _, b := range req.Blocks {
+		p, err := netip.ParsePrefix(b.Prefix)
+		if err != nil {
+			return nil, fmt.Errorf("dataplane: source block %q: %w", b.Prefix, err)
+		}
+		if b.ExpiresUnix <= 0 {
+			return nil, fmt.Errorf("dataplane: source block %s: no expiry", p)
+		}
+		blocks = append(blocks, SourceBlock{Prefix: p, Expires: time.Unix(b.ExpiresUnix, 0).UTC()})
+	}
+	err := s.apply(fieldSourceBlocks, func() error { return setter.SetSourceBlocks(blocks) }, func(c *AppliedConfig) {
+		out := make([]AppliedSourceBlock, len(blocks))
+		for i, b := range blocks {
+			out[i] = AppliedSourceBlock{Prefix: b.Prefix, Expires: b.Expires}
+		}
+		c.SourceBlocks = &out
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &wkt.Empty{}, nil
+}
+
 // SyncObjects converges this node's dp_object slots to the pushed full set.
 func (s *dpService) SyncObjects(ctx context.Context, req *pb.DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error) {
 	if err := s.objects.Sync(req.Objects); err != nil {

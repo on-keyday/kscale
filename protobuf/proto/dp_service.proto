@@ -238,6 +238,20 @@ message DataplaneServiceSetPortRoutesRequest {
     repeated PortRoute routes = 1;
 }
 
+// SourceBlock drops VIP-destined packets from one source prefix until
+// expires_unix (source_block resource; XDP source_block_map). Packets to the
+// node's own address are not affected.
+message SourceBlock {
+    string prefix = 1;       // "203.0.113.0/24", "2001:db8::/48"
+    int64 expires_unix = 2;  // wall clock, seconds since the Unix epoch
+}
+
+// SetSourceBlocks carries an l4lb node's FULL source-block set; blocks absent
+// from it are removed.
+message DataplaneServiceSetSourceBlocksRequest {
+    repeated SourceBlock blocks = 1;
+}
+
 service DataplaneService {
     rpc ListFiles(DataplaneServiceListFilesRequest) returns (DataplaneServiceListFilesResponse);
     rpc RemoveFile(DataplaneServiceRemoveFileRequest) returns (google.protobuf.Empty);
@@ -282,4 +296,7 @@ service DataplaneService {
     // SetPortRoutes replaces an l4lb node's port routes (l4_route resource). Errors
     // on non-l4lb nodes.
     rpc SetPortRoutes(DataplaneServiceSetPortRoutesRequest) returns (google.protobuf.Empty);
+    // SetSourceBlocks replaces an l4lb node's source blocks (source_block
+    // resource). Errors on non-l4lb nodes.
+    rpc SetSourceBlocks(DataplaneServiceSetSourceBlocksRequest) returns (google.protobuf.Empty);
 }

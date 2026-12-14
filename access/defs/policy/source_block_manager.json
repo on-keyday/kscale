@@ -1,0 +1,28 @@
+{
+    "name": "SourceBlockManager",
+    "policy": "Allow",
+    "description": "Declare source blocks (source prefixes whose VIP-destined packets every l4lb drops in XDP until an expiry). Admin only: a wrong block drops legitimate clients.",
+    "resource": "source_block",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete",
+        "diff"
+    ],
+    "or": [
+        {
+            "name": "CanManageSourceBlocks",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

@@ -99,6 +99,14 @@ service L4RouteService {
     rpc Diff(ksdk.access.ResourceL4RouteActionDiffArgsDTO) returns (ksdk.access.ResourceL4RouteActionDiffResponseDTO);
 }
 
+service SourceBlockService {
+    rpc Apply(ksdk.access.ResourceSourceBlockActionApplyArgsDTO) returns (ksdk.access.ResourceSourceBlockActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceSourceBlockActionGetArgsDTO) returns (ksdk.access.ResourceSourceBlockActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceSourceBlockActionListArgsDTO) returns (ksdk.access.ResourceSourceBlockActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceSourceBlockActionDeleteArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDeleteResponseDTO);
+    rpc Diff(ksdk.access.ResourceSourceBlockActionDiffArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDiffResponseDTO);
+}
+
 service L4LbObjectService {
     rpc Apply(ksdk.access.ResourceL4LbObjectActionApplyArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceL4LbObjectActionGetArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionGetResponseDTO);

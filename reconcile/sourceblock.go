@@ -1,0 +1,110 @@
+package reconcile
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/internal/safe"
+	"github.com/on-keyday/kscale/peer"
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/kscale/service/sourceblock"
+)
+
+// SourceBlocks pushes every l4lb node its FULL set of live source blocks
+// (DataplaneService.SetSourceBlocks; sourceblock.Pushable, which re-checks
+// protected) on a declaration change, on l4lb (re)connect and on a tick; a node
+// gets a push only when its set changed. The tick also deletes expired
+// declarations from the store. The l4lb does not need that to stop dropping
+// (its XDP compares each entry's deadline), so an l4lb the control plane cannot
+// reach still stops at the expiry as its own clock reads it; the deletion keeps
+// the declared list to what is in force.
+// A failed push is recorded as the l4lb's "source_block" status, which the
+// apply of a declaration returns (ConfirmPush). The whole loop runs under one
+// lock, so its pushes never overlap.
+func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, protected []netip.Prefix, broker *dpbroker.Broker, status *Status, logger *slog.Logger, now func() time.Time, tick time.Duration) {
+	if now == nil {
+		now = time.Now
+	}
+	var mu sync.Mutex
+	pushed := map[string]string{} // l4lb CN -> fingerprint of the last successful push
+
+	reconcile := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		gen := store.Generation() // before Desired(): the set sent includes every change up to gen
+		req := sourceBlockRequest(store, protected, now())
+		fp := sourceBlockFingerprint(req)
+		for _, p := range broker.List("l4lb") {
+			cn := p.CommonName()
+			if last, ok := pushed[cn]; ok && last == fp {
+				continue
+			}
+			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
+			_, err := c.SetSourceBlocks(ctx, req)
+			status.Record("source_block", cn, gen, time.Now(), err)
+			if err != nil {
+				delete(pushed, cn) // retried on the next tick
+				logger.Error("reconcile source_block: SetSourceBlocks failed", "node", cn, "blocks", len(req.Blocks), "error", err)
+				continue
+			}
+			pushed[cn] = fp
+			logger.Info("reconcile source_block: pushed source blocks", "node", cn, "blocks", len(req.Blocks))
+		}
+	}
+
+	store.OnChange(reconcile)
+	broker.OnConnect(func(dpType string, p *peer.Peer) {
+		if dpType != "l4lb" {
+			return
+		}
+		mu.Lock()
+		delete(pushed, p.CommonName()) // a reconnected l4lb may have restarted: push again
+		mu.Unlock()
+		reconcile()
+	})
+
+	safe.Go(logger, "source_block", func() {
+		t := time.NewTicker(tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				// A deletion notifies the store, which runs reconcile; the
+				// explicit call covers a tick with nothing to delete (an entry
+				// that expired since the last push is left out of the set by
+				// sourceBlockRequest either way).
+				if removed := sourceblock.RemoveExpired(ctx, store, now()); len(removed) > 0 {
+					logger.Info("reconcile source_block: removed expired blocks", "prefixes", removed)
+				}
+				reconcile()
+			}
+		}
+	})
+}
+
+// sourceBlockRequest is the push: the blocks live and pushable at now.
+func sourceBlockRequest(store *sourceblock.Handlers, protected []netip.Prefix, now time.Time) *pb.DataplaneServiceSetSourceBlocksRequest {
+	live, _ := sourceblock.Pushable(store.Desired(), now, protected)
+	req := &pb.DataplaneServiceSetSourceBlocksRequest{}
+	for _, b := range live {
+		req.Blocks = append(req.Blocks, &pb.SourceBlock{Prefix: b.Prefix.String(), ExpiresUnix: b.Expires.Unix()})
+	}
+	return req
+}
+
+func sourceBlockFingerprint(req *pb.DataplaneServiceSetSourceBlocksRequest) string {
+	var b strings.Builder
+	for _, s := range req.Blocks {
+		fmt.Fprintf(&b, "%s@%d;", s.Prefix, s.ExpiresUnix)
+	}
+	return b.String()
+}

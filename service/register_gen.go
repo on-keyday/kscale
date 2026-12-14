@@ -150,6 +150,17 @@ func RegisterL4Route(mgr *rpc.RPCManager, gd GateDeps, inner pb.L4RouteServiceSe
 	})
 }
 
+// RegisterSourceBlock wraps inner in SourceBlockGated (authz + audit) and registers it.
+func RegisterSourceBlock(mgr *rpc.RPCManager, gd GateDeps, inner pb.SourceBlockServiceServer) {
+	pb.RegisterSourceBlockServiceServer(mgr, &SourceBlockGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceSourceBlock],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterL4LbObject wraps inner in L4LbObjectGated (authz + audit) and registers it.
 func RegisterL4LbObject(mgr *rpc.RPCManager, gd GateDeps, inner pb.L4LbObjectServiceServer) {
 	pb.RegisterL4LbObjectServiceServer(mgr, &L4LbObjectGated{

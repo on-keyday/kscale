@@ -525,6 +525,29 @@ message ResourceSessionManagementActionTerminateSessionArgsDTO {
     string session_kind = 2;
 }
 
+message ResourceSourceBlockActionApplyArgsDTO {
+    string prefix = 1;
+    string expires_at = 2;
+    string reason = 3;
+    uint64 expect_revision = 4;
+    bool expect_absent = 5;
+}
+
+message ResourceSourceBlockActionDeleteArgsDTO {
+    string prefix = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceSourceBlockActionDiffArgsDTO {
+}
+
+message ResourceSourceBlockActionGetArgsDTO {
+    string prefix = 1;
+}
+
+message ResourceSourceBlockActionListArgsDTO {
+}
+
 message ResourceStatsActionGetArgsDTO {
     string common_name = 1;
 }
@@ -1184,6 +1207,32 @@ message ResourceSessionManagementActionListSessionsResponseDTO {
 message ResourceSessionManagementActionSelfInfoResponseDTO {
     string connection_id = 1;
     string common_name = 2;
+}
+
+message ResourceSourceBlockActionApplyResponseDTO {
+    string prefix = 1;
+    string expires_at = 2;
+    string reason = 3;
+    uint64 revision = 4;
+}
+
+message ResourceSourceBlockActionDeleteResponseDTO {
+    string prefix = 1;
+}
+
+message ResourceSourceBlockActionDiffResponseDTO {
+    repeated string entries = 1;
+}
+
+message ResourceSourceBlockActionGetResponseDTO {
+    string prefix = 1;
+    string expires_at = 2;
+    string reason = 3;
+    uint64 revision = 4;
+}
+
+message ResourceSourceBlockActionListResponseDTO {
+    repeated ResourceSourceBlockActionGetResponseDTO items = 1;
 }
 
 message ResourceStatsActionScrapeMetricsResponseDTO {
