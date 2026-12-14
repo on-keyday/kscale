@@ -12,7 +12,8 @@ func (f fakeSecrets) Lookup(name string) (string, string, bool) {
 	v, ok := f[name]
 	return v, "tag-" + name, ok
 }
-func (fakeSecrets) OnChange(func()) {}
+func (fakeSecrets) OnChange(func())    {}
+func (fakeSecrets) Generation() uint64 { return 0 }
 
 // A node's request carries the secrets its own containers reference, once each,
 // and no other: a secret only a container on another node references stays off

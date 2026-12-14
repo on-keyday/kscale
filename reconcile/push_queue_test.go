@@ -334,3 +334,81 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// fakeSecretStore behaves like the workload_secret store: a change bumps the
+// generation under the lock, then the OnChange callbacks run synchronously.
+type fakeSecretStore struct {
+	mu  sync.Mutex
+	gen uint64
+	cbs []func()
+}
+
+func (f *fakeSecretStore) Lookup(string) (string, string, bool) { return "", "", false }
+func (f *fakeSecretStore) OnChange(cb func())                   { f.cbs = append(f.cbs, cb) }
+func (f *fakeSecretStore) Generation() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gen
+}
+
+func (f *fakeSecretStore) apply() uint64 {
+	f.mu.Lock()
+	f.gen = desiredstate.NextGeneration(f.gen)
+	gen := f.gen
+	f.mu.Unlock()
+	for _, cb := range f.cbs {
+		cb()
+	}
+	return gen
+}
+
+// TestSecretPushNotConfirmedIsReported: a secret apply whose push waits behind a
+// stuck one past pushWaitLimit must not read as confirmed. A secret change does not
+// move the container store's generation, so the "not confirmed" mark has to be
+// stamped with the secret's; otherwise it is dropped and the node's earlier OK
+// answers the apply. Once the stuck push ends, the owed push confirms it.
+func TestSecretPushNotConfirmedIsReported(t *testing.T) {
+	saved := pushWaitLimit
+	pushWaitLimit = 50 * time.Millisecond
+	defer func() { pushWaitLimit = saved }()
+
+	store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}}
+	secrets := &fakeSecretStore{}
+	nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
+	status := NewStatus()
+
+	var calls atomic.Int32
+	release := make(chan struct{})
+	blocked := make(chan struct{})
+	send := func(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error {
+		if calls.Add(1) == 1 {
+			close(blocked)
+			<-release
+		}
+		return nil
+	}
+	containerLoop(context.Background(), store, secrets, nodes, status, slog.Default(), send)
+
+	aDone := make(chan struct{})
+	go func() { store.apply("a"); close(aDone) }()
+	<-blocked
+
+	genS := secrets.apply() // waits behind the stuck push, gives up after pushWaitLimit
+	if err := status.ResourceErrorSince("container", genS); err == nil {
+		t.Fatal("secret apply confirmed while its push never ran")
+	}
+
+	close(release)
+	<-aDone
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if e, ok := status.Get("container", ""); ok && e.OK && e.Generation >= genS {
+			break
+		}
+		if time.Now().After(deadline) {
+			e, ok := status.Get("container", "")
+			t.Fatalf("status = %+v (ok=%v), want OK at generation >= %d after the owed push", e, ok, genS)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

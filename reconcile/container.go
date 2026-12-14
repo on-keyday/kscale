@@ -36,6 +36,7 @@ type containerNodes interface {
 type ContainerSecrets interface {
 	Lookup(name string) (value, tag string, ok bool)
 	OnChange(func())
+	Generation() uint64
 }
 
 // containerRequest builds one node's ApplyContainers request: every desired
@@ -129,8 +130,16 @@ func containerLoop(ctx context.Context, store ContainerDesired, secrets Containe
 	// reference). Always called for workload peers, even with an empty set. A secret
 	// change re-pushes through the same queue, so a rotation racing a container apply
 	// or a reconnect cannot deliver the older snapshot last.
-	q := newPushQueue("container", status, store.Generation, func(_ string, p *peer.Peer) {
-		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
+	// A push is stamped with the larger of the two stores' generations (both come from
+	// desiredstate.NextGeneration, so they are comparable): a secret change moves it
+	// too, so a secret apply can confirm its own push, and a push it gave up waiting for
+	// is marked not confirmed instead of hiding behind the last outcome.
+	gen := store.Generation
+	if secrets != nil {
+		gen = func() uint64 { return max(store.Generation(), secrets.Generation()) }
+	}
+	q := newPushQueue("container", status, gen, func(_ string, p *peer.Peer) {
+		gen := gen() // read before Desired() and the secrets: the request includes every change up to gen
 		req := containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
 			return broker.MatchSpecificity(item.Node, "workload", p) > 0
 		}, secrets)

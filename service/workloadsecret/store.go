@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/workload"
@@ -51,11 +52,17 @@ type Store struct {
 	tagKey   []byte
 	onChange []func()
 	now      func() time.Time
+	// gen is bumped (desiredstate.NextGeneration) with every change of a value
+	// or of the set of names. The container reconcile pushes at the larger of
+	// the container store's generation and this one, so a push that carries a
+	// secret change is told apart from the pushes before it. Not persisted.
+	gen uint64
 
 	// ConfirmPush, set by the control plane, returns the container reconcile's
-	// current push error: applying a secret re-pushes every workload node, and a
-	// node refusing (a container whose create now fails) is reported to the caller.
-	ConfirmPush func() error
+	// push errors of generation gen or later: applying a secret re-pushes every
+	// workload node, and a node refusing (a container whose create now fails) or
+	// a push not confirmed in time is reported to the caller.
+	ConfirmPush func(gen uint64) error
 	// InUse, set by the control plane, names the declared containers that
 	// reference a secret; Delete refuses while there are any. Optional.
 	InUse func(name string) []string
@@ -79,6 +86,13 @@ func (s *Store) OnChange(f func()) {
 	s.mu.Lock()
 	s.onChange = append(s.onChange, f)
 	s.mu.Unlock()
+}
+
+// Generation is the generation of the latest change (0 before any).
+func (s *Store) Generation() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
 }
 
 func (s *Store) notify() {
@@ -135,13 +149,15 @@ func (s *Store) Apply(ctx context.Context, req *pbaccess.ResourceWorkloadSecretA
 	if !ok || e.value != value {
 		e = entry{value: value, version: e.version + 1, updatedAt: s.now()}
 		s.byName[req.Name] = e
+		s.gen = desiredstate.NextGeneration(s.gen)
 	}
+	gen := s.gen
 	i := info(req.Name, e)
 	s.mu.Unlock()
 	s.notify()
 	resp := &pbaccess.ResourceWorkloadSecretActionApplyResponseDTO{Name: i.Name, Version: i.Version, UpdatedAt: i.UpdatedAt}
 	if s.ConfirmPush != nil {
-		return resp, s.ConfirmPush()
+		return resp, s.ConfirmPush(gen)
 	}
 	return resp, nil
 }
@@ -184,7 +200,10 @@ func (s *Store) Delete(ctx context.Context, req *pbaccess.ResourceWorkloadSecret
 		}
 	}
 	s.mu.Lock()
-	delete(s.byName, req.Name)
+	if _, ok := s.byName[req.Name]; ok {
+		delete(s.byName, req.Name)
+		s.gen = desiredstate.NextGeneration(s.gen)
+	}
 	s.mu.Unlock()
 	s.notify()
 	return &pbaccess.ResourceWorkloadSecretActionDeleteResponseDTO{Name: req.Name}, nil

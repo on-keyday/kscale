@@ -808,9 +808,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	openPortStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("open_port", gen) }
 	nodeFileStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("node_file", gen) }
 	containerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }
-	// A secret apply re-pushes the container reconcile but does not move the container
-	// store's generation, so it reads every current container push outcome.
-	workloadSecretStore.ConfirmPush = func() error { return reconcileStatus.ResourceError("container") }
+	// A secret apply re-pushes the container reconcile, whose pushes carry the larger of
+	// the container and secret generations, so it confirms like a container apply.
+	workloadSecretStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }
 	workloadSecretStore.InUse = func(name string) []string { return reconcile.ContainersUsingSecret(containerStore.Desired(), name) }
 	l4lbObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4lb_object", gen) }
 	l4RouteStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4_route", gen) }
