@@ -692,12 +692,15 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	})
 	// control_plane: the CP's own build (`cplane version`), to compare with the nodes'.
 	service.RegisterControlPlane(mgr, gd, &controlplane.Handlers{})
-	// cplane_store replaces the flat cplane_files directory: its files are imported
-	// on open and removed from there once the store's index holds them.
+	// cplane_store keeps content by digest with history; cplane_files, the store of
+	// control planes before it, stays holding every file's current content so a
+	// rollback to such a binary serves the same files, and what that binary changed
+	// there is taken in on the next start here.
 	cplaneFiles, err := cplanefile.NewStore(filepath.Join(*dataDir, "cplane_store"), cplanefile.Options{
 		MaxFileBytes:  *cplaneFileMaxBytes,
 		MaxTotalBytes: *cplaneFileMaxTotalBytes,
-		LegacyDir:     filepath.Join(*dataDir, "cplane_files"),
+		FlatDir:       filepath.Join(*dataDir, "cplane_files"),
+		Logger:        logger,
 	})
 	if err != nil {
 		return err

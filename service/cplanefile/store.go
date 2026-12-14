@@ -23,19 +23,36 @@ import (
 //	blobs/sha256/<hex>   content, named by its sha256; written once, never modified
 //	index.json           name -> current descriptor + previous versions
 //
-// A write puts the content into blobs/ first (temp file, fsync, rename, fsync of the
-// directory), then replaces index.json the same way. The rename of index.json is the
-// commit point: before it, readers (and a restarted CP) see the previous index, whose
-// blobs are untouched; once it has happened the write counts as done, even if the
-// fsync of the directory after it fails. A blob no index entry references (an upload
-// that failed after its blob landed, a version pushed out of the history) is removed
-// under the lock and again on open, as are temp files a crash left behind.
+// and, when Options.FlatDir is set, the flat directory of the store's previous
+// format (one file per name, as control planes before this layout read and write
+// it), kept holding every name's current content so a control plane rolled back to
+// such a binary serves what this one served (see syncFlat for the way back).
+//
+// A write puts the content into blobs/ (temp file, fsync, rename, fsync of the
+// directory), then into the flat directory the same way, then replaces index.json the
+// same way. The rename of index.json is the commit point for readers: a failure before
+// it undoes the flat file and the blob and leaves the index as it was; once it has
+// happened the write counts as done, even if the fsync of the directory after it
+// fails. A crash after the flat file changed but before the index rename is completed
+// on the next open, which takes the flat file in (syncFlat). A blob no index entry
+// references is removed under the lock and again on open, as are temp files a crash
+// left behind.
 
 const (
 	indexFile    = "index.json"
 	blobsDir     = "blobs/sha256"
 	tempPrefix   = ".tmp-"
 	indexVersion = 1
+	// flatTempPrefix names this store's temp files in the flat directory, where any
+	// other name may be a stored file; CleanName refuses names that start with it.
+	flatTempPrefix = ".cplane-store-tmp-"
+	// flatMarkDir/flatMarkFile, inside the flat directory, mark it as complete and
+	// kept by this store, so a name missing there was deleted there. A non-empty
+	// directory: the previous binary lists only files, and can neither upload over
+	// nor delete it. Created last when the flat directory is (re)built, removed when
+	// the flat directory may no longer match the index.
+	flatMarkDir  = ".cplane-store"
+	flatMarkFile = "in-sync"
 	// DigestPrefix starts every digest the store reports (the OCI descriptor form).
 	DigestPrefix = "sha256:"
 
@@ -50,7 +67,7 @@ type Descriptor struct {
 	Size       int64     `json:"size"`
 	UploadedAt time.Time `json:"uploaded_at"`
 	// UploadedBy is the CommonName of the caller that made this content current
-	// (upload or restore); empty when unknown (imported from the old flat store).
+	// (upload or restore); empty when unknown (taken from the flat directory).
 	UploadedBy string `json:"uploaded_by,omitempty"`
 }
 
@@ -74,12 +91,11 @@ type Options struct {
 	// An upload over it first drops the oldest previous versions of its own name, and
 	// is refused only when the current contents alone would not fit.
 	MaxTotalBytes int64
-	// LegacyDir is the flat directory of the store before this layout (one file per
-	// name). On open, each of its files whose name the index lacks is imported, and
-	// the directory is then renamed to LegacyDir + ".imported" (kept for a manual
-	// rollback). Empty: nothing to import.
-	LegacyDir string
-	Logger    *slog.Logger
+	// FlatDir is the directory of the store's previous format (one file per name).
+	// Every write keeps it holding each name's current content, and open takes in
+	// what an older binary changed there (syncFlat). Empty: no flat directory.
+	FlatDir string
+	Logger  *slog.Logger
 }
 
 // PutCondition is an upload's precondition on the name's current content.
@@ -115,7 +131,7 @@ type Store struct {
 }
 
 // NewStore opens (creating if needed) the store in dir, drops what an interrupted
-// write left behind, and imports opts.LegacyDir.
+// write left behind, and brings the index and opts.FlatDir in line (syncFlat).
 func NewStore(dir string, opts Options) (*Store, error) {
 	if opts.HistoryDepth <= 0 {
 		opts.HistoryDepth = DefaultHistoryDepth
@@ -152,9 +168,17 @@ func NewStore(dir string, opts Options) (*Store, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.removeTemps()
-	if opts.LegacyDir != "" {
-		if err := s.importLegacy(opts.LegacyDir); err != nil {
-			return nil, fmt.Errorf("cplane_file: import %s: %w", opts.LegacyDir, err)
+	if _, err := os.Stat(filepath.Join(dir, indexFile)); errors.Is(err, fs.ErrNotExist) {
+		// A fresh store gets its (empty) index before anything else, so a crash during
+		// the first import leaves stray blobs next to an index (collected on the next
+		// open), never blobs without one (which open refuses).
+		if _, err := s.writeAtomic(filepath.Join(dir, indexFile), mustMarshal(idx), tempPrefix); err != nil {
+			return nil, err
+		}
+	}
+	if opts.FlatDir != "" {
+		if err := s.syncFlat(); err != nil {
+			return nil, fmt.Errorf("cplane_file: flat directory %s: %w", opts.FlatDir, err)
 		}
 	}
 	s.gc()
@@ -180,10 +204,11 @@ func (s *Store) notifyUpload(name string) {
 }
 
 // CleanName reduces a caller's file name to the stored name (its last path element,
-// as before) and refuses names with no file in them.
+// as before) and refuses names with no file in them, and the names of the store's
+// temp files in the flat directory.
 func CleanName(name string) (string, error) {
 	base := filepath.Base(name)
-	if base == "." || base == ".." || base == string(filepath.Separator) {
+	if base == "." || base == ".." || base == string(filepath.Separator) || strings.HasPrefix(base, flatTempPrefix) || base == flatMarkDir {
 		return "", fmt.Errorf("cplane_file: invalid file name %q", name)
 	}
 	return base, nil
@@ -208,6 +233,8 @@ func validDigest(d string) bool {
 func (s *Store) blobPath(digest string) string {
 	return filepath.Join(s.dir, blobsDir, strings.TrimPrefix(digest, DigestPrefix))
 }
+
+func (s *Store) flatPath(name string) string { return filepath.Join(s.opts.FlatDir, name) }
 
 // Read returns name's current content (name reduced to its last path element, as
 // upload stores it), checked against its descriptor, so a damaged blob is an error
@@ -330,11 +357,19 @@ func (s *Store) put(name string, content []byte, by string, cond PutCondition, g
 		return PutResult{}, &ConflictError{Name: name, Current: cur, ExpectDigest: cond.ExpectDigest, ExpectAbsent: cond.ExpectAbsent}
 	}
 	if exists && cur == digest {
-		// Unchanged. A damaged blob is rewritten from the uploaded bytes, so an
-		// upload of the right content repairs it.
+		// Unchanged. A damaged blob, or a flat file that lost its content, is
+		// rewritten from the uploaded bytes, so an upload of the right content
+		// repairs them.
 		if !s.blobIntact(old.Current) {
-			if renamed, err := s.writeAtomic(s.blobPath(digest), content); !renamed {
+			if _, err := s.writeAtomic(s.blobPath(digest), content, tempPrefix); err != nil {
 				return PutResult{}, err
+			}
+		}
+		if s.opts.FlatDir != "" {
+			if b, err := os.ReadFile(s.flatPath(name)); err != nil || Digest(b) != digest {
+				if _, err := s.writeAtomic(s.flatPath(name), content, flatTempPrefix); err != nil {
+					return PutResult{}, err
+				}
 			}
 		}
 		return PutResult{Current: old.Current}, nil
@@ -355,10 +390,13 @@ func (s *Store) put(name string, content []byte, by string, cond PutCondition, g
 	for next.totalBytes() > s.opts.MaxTotalBytes && len(e.History) > 0 {
 		e.History = e.History[:len(e.History)-1]
 	}
-	if total := next.totalBytes(); total > s.opts.MaxTotalBytes {
+	// Refused only when this upload grows a store that is over the limit (it can be,
+	// after an older binary's files were taken in): a replacement that does not add
+	// bytes always goes through.
+	if total := next.totalBytes(); total > s.opts.MaxTotalBytes && total > s.idx.totalBytes() {
 		return PutResult{}, fmt.Errorf("cplane_file %q: the store would hold %d bytes, over the limit of %d (delete unused files)", name, total, s.opts.MaxTotalBytes)
 	}
-	if err := s.commit(next, desc, content); err != nil {
+	if err := s.commit(name, next, desc, content, true); err != nil {
 		return PutResult{}, err
 	}
 	return PutResult{Current: desc, Changed: true, Replaced: cur}, nil
@@ -425,28 +463,49 @@ func (s *Store) Delete(name string, inUse func(name string) error) error {
 	}
 	next := s.idx.clone()
 	delete(next.Files, name)
-	return s.commit(next, Descriptor{}, nil)
+	return s.commit(name, next, Descriptor{}, nil, true)
 }
 
-// commit writes content as blob d (when given and not already stored intact), then
-// the index next, and makes next current. A failure before the index rename leaves
-// the in-memory index unchanged and removes a blob written here again. Caller holds
-// s.mu.
-func (s *Store) commit(next *index, d Descriptor, content []byte) error {
+// commit makes next current for name: d's content becomes name's (d.Digest empty:
+// name is deleted). In order: the blob (when not already stored intact), the flat
+// file (when flat), the index. Each step's directory fsync must succeed before the
+// next starts, so the committed index never points at a blob whose directory entry
+// is not durable. A failure before the index rename puts the flat file back to the
+// previous content, removes a blob written here, and leaves the in-memory index
+// unchanged. Caller holds s.mu.
+func (s *Store) commit(name string, next *index, d Descriptor, content []byte, flat bool) error {
+	prev := s.idx.Files[name]
+	flat = flat && s.opts.FlatDir != ""
 	wroteBlob := false
+	undo := func(flatTouched bool) {
+		if flatTouched {
+			s.restoreFlat(name, prev)
+		}
+		if wroteBlob && !s.idx.references(d.Digest) {
+			os.Remove(s.blobPath(d.Digest))
+		}
+	}
 	if d.Digest != "" && !s.blobIntact(d) {
-		// A blob already renamed into place is complete (fsynced before the rename)
-		// even if the directory sync after it failed; the index sync below covers it.
-		if renamed, err := s.writeAtomic(s.blobPath(d.Digest), content); !renamed {
+		renamed, err := s.writeAtomic(s.blobPath(d.Digest), content, tempPrefix)
+		wroteBlob = renamed
+		if err != nil {
+			undo(false)
 			return err
 		}
-		wroteBlob = true
 	}
-	data, err := json.MarshalIndent(next, "", "  ")
-	if err != nil {
-		return err
+	if flat {
+		var err error
+		if d.Digest != "" {
+			_, err = s.writeAtomic(s.flatPath(name), content, flatTempPrefix)
+		} else {
+			err = s.removeFlat(name)
+		}
+		if err != nil {
+			undo(true)
+			return err
+		}
 	}
-	renamed, err := s.writeAtomic(filepath.Join(s.dir, indexFile), data)
+	renamed, err := s.writeAtomic(filepath.Join(s.dir, indexFile), mustMarshal(next), tempPrefix)
 	if renamed {
 		// Committed: the index on disk is next. Only its durability is in doubt.
 		if err != nil {
@@ -456,19 +515,71 @@ func (s *Store) commit(next *index, d Descriptor, content []byte) error {
 		s.gc()
 		return nil
 	}
-	if wroteBlob && !s.idx.references(d.Digest) {
-		os.Remove(s.blobPath(d.Digest))
-	}
+	undo(flat)
 	return err
 }
 
-// writeAtomic replaces path with data: a temp file in the same directory, fsync,
-// rename over path, fsync of the directory (so the rename itself survives a crash).
-// renamed reports whether path now holds data; the temp file never outlives a
-// failure.
-func (s *Store) writeAtomic(path string, data []byte) (renamed bool, err error) {
+// restoreFlat puts name's flat file back to prev's content (prev nil: no file). If
+// it cannot, the flat directory no longer matches the index: the mark is removed so
+// the next open deletes nothing for a missing file (a failed delete does not take
+// effect), and it is logged as an error, since the next open takes a changed file in
+// (a failed upload would). Caller holds s.mu.
+func (s *Store) restoreFlat(name string, prev *Entry) {
+	b, rerr := os.ReadFile(s.flatPath(name))
+	switch {
+	case prev == nil && errors.Is(rerr, fs.ErrNotExist):
+		return // already as before
+	case prev != nil && rerr == nil && Digest(b) == prev.Current.Digest:
+		return
+	}
+	var err error
+	restored := false
+	if prev == nil {
+		if err = os.Remove(s.flatPath(name)); err == nil || errors.Is(err, fs.ErrNotExist) {
+			restored, err = true, s.syncDir(s.opts.FlatDir)
+		}
+	} else {
+		var b []byte
+		if b, err = s.readBlob(prev.Current); err == nil {
+			restored, err = s.writeAtomic(s.flatPath(name), b, flatTempPrefix)
+		}
+	}
+	switch {
+	case err == nil:
+	case restored:
+		s.logger.Warn("cplane_file: flat copy put back, but syncing its directory failed", "file", s.flatPath(name), "error", err)
+	default:
+		os.RemoveAll(filepath.Join(s.opts.FlatDir, flatMarkDir))
+		s.logger.Error("cplane_file: could not put the flat copy back after a failed write; the next start takes the file there as the current content", "file", s.flatPath(name), "error", err)
+	}
+}
+
+func mustMarshal(idx *index) []byte {
+	b, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		panic(err) // plain structs of strings, numbers and times
+	}
+	return b
+}
+
+func (s *Store) flatMarkPath() string {
+	return filepath.Join(s.opts.FlatDir, flatMarkDir, flatMarkFile)
+}
+
+func (s *Store) removeFlat(name string) error {
+	if err := os.Remove(s.flatPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return s.syncDir(s.opts.FlatDir)
+}
+
+// writeAtomic replaces path with data: a temp file (named prefix*) in the same
+// directory, fsync, rename over path, fsync of the directory (so the rename itself
+// survives a crash). renamed reports whether path now holds data; the temp file
+// never outlives a failure.
+func (s *Store) writeAtomic(path string, data []byte, prefix string) (renamed bool, err error) {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, tempPrefix+"*")
+	tmp, err := os.CreateTemp(dir, prefix+"*")
 	if err != nil {
 		return false, err
 	}
@@ -539,69 +650,135 @@ func (s *Store) loadIndex() (*index, error) {
 	return &idx, nil
 }
 
-// importLegacy brings the files of the old flat store into the index: each file whose
-// name the index lacks becomes that name's content (uploaded_at = the file's mtime,
-// uploader unknown). A name the index already has keeps its content: the index is
-// newer than any file left there. When every file has been looked at, the directory
-// is renamed out of the way, its files untouched, so a rollback can move it back; an
-// interrupted import repeats on the next open. Caller holds s.mu.
-func (s *Store) importLegacy(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+// syncFlat brings the index in line with the flat directory on open. While this
+// store runs, the flat directory holds exactly the index's current contents, so a
+// difference found here was made by something else: a control plane rolled back to a
+// binary from before this layout, which reads and writes that directory as its whole
+// store (or, the first time, the files that store left), or a write of this store
+// that a crash cut off after the flat file changed. Either way the flat directory is
+// what nodes were served last, so it wins:
+//
+//   - a file whose name the index lacks: imported;
+//   - a file with other content than the index's current: that content becomes
+//     current (the index's goes to the history);
+//   - an index name with no file: deleted, but only while the flat directory carries
+//     this store's mark (flatMarkDir). Without it — the directory was just created
+//     (by this store, or empty by an older binary), a rebuild was cut off, or a write
+//     could not be undone — a missing file is written from the index instead.
+//
+// uploaded_at is the file's mtime and the uploader unknown. An unreadable file is
+// logged and left alone: its name keeps what the index has (or stays absent), and the
+// mark is not set, so its name is never deleted for it. Caller holds s.mu.
+func (s *Store) syncFlat() error {
+	dir := s.opts.FlatDir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
 	}
+	if err := syncDir(filepath.Dir(dir)); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
+	_, merr := os.Stat(s.flatMarkPath())
+	marked := merr == nil
+	complete := true // every index name ends up with its file in the flat directory
+	present := map[string]bool{}
 	for _, de := range entries {
-		if de.IsDir() {
-			continue
-		}
 		name := de.Name()
-		if _, ok := s.idx.Files[name]; ok {
-			s.logger.Warn("cplane_file: not importing a legacy file whose name the store already has", "file", filepath.Join(dir, name))
+		if de.IsDir() || strings.HasPrefix(name, flatTempPrefix) {
 			continue
 		}
-		p := filepath.Join(dir, name)
+		present[name] = true
+		p := s.flatPath(name)
 		content, err := os.ReadFile(p) // follows a symlink, as the old store's reads did
 		if err != nil {
-			s.logger.Warn("cplane_file: legacy file unreadable, not imported", "file", p, "error", err)
+			s.logger.Error("cplane_file: a file in the flat directory is unreadable; left as is", "file", p, "error", err)
+			complete = false
 			continue
 		}
 		info, err := os.Stat(p)
 		if err != nil {
 			return err
 		}
-		next := s.idx.clone()
 		d := Descriptor{Digest: Digest(content), Size: int64(len(content)), UploadedAt: info.ModTime().UTC()}
-		next.Files[name] = &Entry{Current: d}
-		if err := s.commit(next, d, content); err != nil {
+		old, ok := s.idx.Files[name]
+		if ok && old.Current.Digest == d.Digest {
+			continue
+		}
+		next := s.idx.clone()
+		e := &Entry{Current: d}
+		if ok {
+			e.History = pushHistory(old, d.Digest, s.opts.HistoryDepth)
+			s.logger.Warn("cplane_file: the flat directory holds other content than the index; taking it (an older control plane wrote it, or a write here was cut off)", "file", name, "was", old.Current.Digest, "now", d.Digest)
+		} else {
+			s.logger.Info("cplane_file: imported a file of the flat directory", "file", name, "digest", d.Digest)
+		}
+		next.Files[name] = e
+		if err := s.commit(name, next, d, content, false); err != nil {
 			return err
 		}
-		s.logger.Info("cplane_file: imported legacy file", "file", name, "digest", d.Digest)
 	}
-	to := dir + ".imported"
-	for i := 1; ; i++ {
-		if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
-			break
+	var missing []string
+	for name := range s.idx.Files {
+		if !present[name] {
+			missing = append(missing, name)
 		}
-		to = fmt.Sprintf("%s.imported.%d", dir, i)
 	}
-	if err := os.Rename(dir, to); err != nil {
+	sort.Strings(missing)
+	for _, name := range missing {
+		e := s.idx.Files[name]
+		if marked {
+			s.logger.Warn("cplane_file: deleting a file that is gone from the flat directory (an older control plane deleted it, or a delete here was cut off)", "file", name, "was", e.Current.Digest)
+			next := s.idx.clone()
+			delete(next.Files, name)
+			if err := s.commit(name, next, Descriptor{}, nil, false); err != nil {
+				return err
+			}
+			continue
+		}
+		b, err := s.readBlob(e.Current)
+		if err == nil {
+			_, err = s.writeAtomic(s.flatPath(name), b, flatTempPrefix)
+		}
+		if err != nil {
+			s.logger.Error("cplane_file: could not write a file into the flat directory", "file", name, "error", err)
+			complete = false
+			continue
+		}
+		s.logger.Info("cplane_file: wrote a missing file into the unmarked flat directory", "file", name)
+	}
+	if marked || !complete {
+		return nil
+	}
+	// Every file is in place: mark the directory, last.
+	if err := os.MkdirAll(filepath.Dir(s.flatMarkPath()), 0o755); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(dir))
+	if _, err := s.writeAtomic(s.flatMarkPath(), []byte("this directory holds the current content of every cplane_file\n"), flatTempPrefix); err != nil {
+		return err
+	}
+	return syncDir(dir)
 }
 
 // removeTemps deletes temp files an interrupted write left. Caller holds s.mu.
 func (s *Store) removeTemps() {
-	for _, dir := range []string{s.dir, filepath.Join(s.dir, blobsDir)} {
+	clean := func(dir, prefix string) {
 		entries, _ := os.ReadDir(dir)
 		for _, de := range entries {
-			if strings.HasPrefix(de.Name(), tempPrefix) {
+			if strings.HasPrefix(de.Name(), prefix) {
 				os.Remove(filepath.Join(dir, de.Name()))
+				if dir == s.opts.FlatDir {
+					s.logger.Info("cplane_file: removed a temp file an interrupted write left", "file", filepath.Join(dir, de.Name()))
+				}
 			}
 		}
+	}
+	clean(s.dir, tempPrefix)
+	clean(filepath.Join(s.dir, blobsDir), tempPrefix)
+	if s.opts.FlatDir != "" {
+		clean(s.opts.FlatDir, flatTempPrefix)
 	}
 }
 

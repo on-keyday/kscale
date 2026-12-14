@@ -244,7 +244,8 @@ func TestUploadLimits(t *testing.T) {
 
 func TestUploadRefusesANameWithoutAFile(t *testing.T) {
 	h := newTestHandlers(t, nil)
-	for _, n := range []string{"", ".", "..", "/", "a/.."} {
+	// ...and the names of the store's own temp files in the flat directory.
+	for _, n := range []string{"", ".", "..", "/", "a/..", flatTempPrefix + "x"} {
 		if _, err := upload(h, n, "x"); err == nil {
 			t.Errorf("upload %q succeeded", n)
 		}
