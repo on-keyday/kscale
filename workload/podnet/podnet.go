@@ -29,9 +29,12 @@ func idPrefix(sandboxID string) (string, error) {
 	if len(sandboxID) < idPrefixLen {
 		return "", fmt.Errorf("sandbox id %q: shorter than %d chars", sandboxID, idPrefixLen)
 	}
+	// Lowercase only: every name made from it must pass IsHostVethName, or the
+	// node-wide sweeps (EnsureGuards, WiredSandboxes) would not see the veth
+	// and would treat a live pod as gone.
 	p := sandboxID[:idPrefixLen]
-	if _, err := hex.DecodeString(p); err != nil {
-		return "", fmt.Errorf("sandbox id %q: not hex", sandboxID)
+	if !IsHostVethName(HostVethPrefix + p) {
+		return "", fmt.Errorf("sandbox id %q: not lowercase hex", sandboxID)
 	}
 	return p, nil
 }

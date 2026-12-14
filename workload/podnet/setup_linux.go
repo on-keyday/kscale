@@ -179,6 +179,31 @@ func Check(sandboxID string) error {
 	return CheckGuard(hostName, link.Attrs().Index)
 }
 
+// WiredSandboxes lists the links on the node once and returns a predicate:
+// whether a sandbox ID has its host veth among them. It is what the plugin
+// gives IPAM.Reclaim as live. The pod's IP is on the pod end of that veth pair,
+// and deleting either end deletes both, so a sandbox without its host veth
+// holds no pod IP on any interface. An ID that HostVethName rejects is never
+// wired (Setup fails on it). Two IDs that share the 12 hex chars the name keeps
+// both count as wired while that veth exists: a lease is kept, never wrongly
+// freed.
+func WiredSandboxes() (func(sandboxID string) bool, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, fmt.Errorf("list links: %w", err)
+	}
+	present := map[string]bool{}
+	for _, l := range links {
+		if name := l.Attrs().Name; IsHostVethName(name) {
+			present[name] = true
+		}
+	}
+	return func(sandboxID string) bool {
+		name, err := HostVethName(sandboxID)
+		return err == nil && present[name]
+	}, nil
+}
+
 // LoopbackUp brings lo up in the netns at netnsPath (the "loopback" CNI plugin
 // containerd runs for every pod sandbox).
 func LoopbackUp(netnsPath string) error {

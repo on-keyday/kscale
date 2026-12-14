@@ -2,6 +2,9 @@ package podnet
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -27,7 +30,7 @@ func TestNames(t *testing.T) {
 	if hmac[0]&0x01 != 0 || hmac[0]&0x02 == 0 {
 		t.Fatalf("HostMAC %v must be unicast + locally administered", hmac)
 	}
-	for _, bad := range []string{"", "0123", "zzzzzzzzzzzzzzzz"} {
+	for _, bad := range []string{"", "0123", "zzzzzzzzzzzzzzzz", "0123456789AB0000"} {
 		if _, err := HostVethName(bad); err == nil {
 			t.Errorf("HostVethName(%q): expected error", bad)
 		}
@@ -104,6 +107,56 @@ func TestIPAMConcurrent(t *testing.T) {
 			t.Fatalf("IP %v handed out twice", ip)
 		}
 		seen[ip] = true
+	}
+}
+
+// A subnet used up by leases whose owners are gone (their DEL never came):
+// Reclaim frees exactly those, keeps the live owners' leases, and the next
+// Allocate gets an IP again.
+func TestIPAMReclaimExhausted(t *testing.T) {
+	m := newTestIPAM(t, "198.51.100.0/29") // .2-.6 usable
+	owners := []string{"live1", "gone1", "live2", "gone2", "gone3"}
+	ips := map[string]netip.Addr{}
+	for _, id := range owners {
+		ip, err := m.Allocate(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ips[id] = ip
+	}
+	// A lease whose owner was never written: the plugin died inside Allocate.
+	if err := os.Remove(filepath.Join(m.dir, ips["gone3"].String())); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.dir, ips["gone3"].String()), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Allocate("new"); err == nil {
+		t.Fatal("expected exhaustion before Reclaim")
+	}
+	live := func(id string) bool { return id == "live1" || id == "live2" }
+	freed, err := m.Reclaim(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Addr{ips["gone1"], ips["gone2"], ips["gone3"]}
+	slices.SortFunc(freed, netip.Addr.Compare)
+	slices.SortFunc(want, netip.Addr.Compare)
+	if !slices.Equal(freed, want) {
+		t.Fatalf("freed %v, want %v", freed, want)
+	}
+	for _, id := range []string{"live1", "live2"} {
+		if ip, ok, err := m.Lookup(id); err != nil || !ok || ip != ips[id] {
+			t.Fatalf("live %s: lease %v %v %v, want %v kept", id, ip, ok, err, ips[id])
+		}
+	}
+	ip, err := m.Allocate("new")
+	if err != nil || ip != ips["gone1"] {
+		t.Fatalf("Allocate after Reclaim = %v, %v; want the lowest freed %v", ip, err, ips["gone1"])
+	}
+	// Nothing left to free: the new pod's lease is live from here on.
+	if freed, err := m.Reclaim(func(id string) bool { return live(id) || id == "new" }); err != nil || len(freed) != 0 {
+		t.Fatalf("second Reclaim freed %v, %v", freed, err)
 	}
 }
 

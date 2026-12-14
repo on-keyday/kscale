@@ -13,6 +13,11 @@
 // any other pod veth that lost it. DEL removes the pod's guard; CHECK requires
 // it. The node needs a bpffs at /sys/fs/bpf and a kernel with tcx (6.6+).
 //
+// An ADD also frees the IP leases of sandboxes that have no host veth any more
+// (their DEL never came), so missed DELs do not exhaust the subnet. It does not
+// wait for CNI 1.1's GC: containerd's CRI plugin (through go-cni) does not send
+// one.
+//
 // Implements CNI spec 1.0.0 (ADD / DEL / CHECK / VERSION) by hand, without
 // libcni. Its only inputs are the network config on stdin (from the root-owned
 // conf_dir) and the CNI_* environment containerd sets.
@@ -150,8 +155,9 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 	netnsPath := os.Getenv("CNI_NETNS")
 
 	// One CNI command at a time on the node: an ADD heals the other pods'
-	// guards (EnsureGuards), which must not race another ADD wiring its veth or
-	// a DEL removing one.
+	// guards (EnsureGuards) and reclaims leases whose veth is gone, neither of
+	// which may race another ADD between its Allocate and its veth, or a DEL
+	// removing one.
 	unlock, err := lockNode(conf.DataDir)
 	if err != nil {
 		return fail(errIO, "%v", err)
@@ -170,6 +176,13 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 		// reported (containerd logs the plugin's stderr) and the ADD goes on.
 		if err := podnet.EnsureGuards(); err != nil {
 			fmt.Fprintf(os.Stderr, "kscale-cni: pod guard: healing other pods: %v\n", err)
+		}
+		// Likewise, take back the IPs of sandboxes whose DEL never came, before
+		// this pod allocates: on an exhausted subnet they are what lets it in.
+		if wired, err := podnet.WiredSandboxes(); err != nil {
+			fmt.Fprintf(os.Stderr, "kscale-cni: ipam: not reclaiming leases: %v\n", err)
+		} else {
+			reclaimLeases(os.Stderr, ipam, wired)
 		}
 		return add(stdout, conf, ipam, id, ifName, netnsPath)
 	case "DEL":
@@ -221,6 +234,20 @@ func add(stdout io.Writer, conf netConf, ipam *podnet.IPAM, id, ifName, netnsPat
 		},
 		"dns": map[string]any{},
 	})
+}
+
+// reclaimLeases frees the leases whose owner is not wired (IPAM.Reclaim) and
+// reports what it freed, or failed to, on log. The caller holds the node lock.
+// Another pod's lease is not this pod's ADD: a failure is reported, not
+// returned.
+func reclaimLeases(log io.Writer, ipam *podnet.IPAM, wired func(sandboxID string) bool) {
+	freed, err := ipam.Reclaim(wired)
+	if len(freed) > 0 {
+		fmt.Fprintf(log, "kscale-cni: ipam: reclaimed %v (no host veth: their DEL never came)\n", freed)
+	}
+	if err != nil {
+		fmt.Fprintf(log, "kscale-cni: ipam: reclaiming leases: %v\n", err)
+	}
 }
 
 // loopbackVersions: containerd's built-in loopback network config says 0.3.1.

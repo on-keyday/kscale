@@ -114,6 +114,53 @@ func (m *IPAM) Release(id string) error {
 	return os.Remove(filepath.Join(m.dir, ip.String()))
 }
 
+// Reclaim frees every lease whose owner live reports as not wired, and returns
+// the IPs it freed. Apart from this, only a DEL frees a lease, and a DEL does
+// not always come (containerd or the node stopped between ADD and DEL, a
+// sandbox removed without one): such leases would stay until the subnet is
+// exhausted and every ADD fails.
+//
+// live judges from what exists now, so a lease taken by an ADD that has not
+// wired its owner yet would look dead. The caller must therefore keep every
+// other CNI command out while Reclaim runs: the plugin calls it under the
+// node's CNI lock, which each command holds from before its Allocate until
+// after it has wired the pod or released the lease. A lease with no owner
+// written (the plugin died inside Allocate) has no owner that could be live,
+// and is freed.
+func (m *IPAM) Reclaim(live func(owner string) bool) ([]netip.Addr, error) {
+	unlock, err := m.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	entries, err := os.ReadDir(m.dir)
+	if err != nil {
+		return nil, err
+	}
+	var freed []netip.Addr
+	var errs []error
+	for _, e := range entries {
+		ip, err := netip.ParseAddr(e.Name())
+		if err != nil {
+			continue // the lock file
+		}
+		b, err := os.ReadFile(filepath.Join(m.dir, e.Name()))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if live(strings.TrimSpace(string(b))) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(m.dir, e.Name())); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		freed = append(freed, ip)
+	}
+	return freed, errors.Join(errs...)
+}
+
 // Lookup reports id's IP without allocating (CHECK).
 func (m *IPAM) Lookup(id string) (netip.Addr, bool, error) {
 	unlock, err := m.lock()

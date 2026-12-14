@@ -31,8 +31,10 @@
 #     heals the first pod's guard (and, as a control, the new pod is not fenced
 #     without its pins); a retried ADD puts both pods' guards back after both
 #     were removed; its CNI DEL removes the veth, the IP and its own guard, and
-#     leaves the other pod's; the agent started again (netdp at the head of the
-#     chain) steers the VIP and relays local_ports as before;
+#     leaves the other pod's; a sandbox gone without its DEL (netns and veth
+#     deleted) leaves its lease, and the next ADD reclaims that IP and gets it
+#     while the live pod's lease stays; the agent started again (netdp at the
+#     head of the chain) steers the VIP and relays local_ports as before;
 #   - stopping the agent removes its host routes, and a restarted agent publishes
 #     the port again;
 #   - deleting the container removes the listener and the host route to the pod.
@@ -251,6 +253,27 @@ if ex workloadnode "grep -rl $SBX /var/lib/kscale-cni/kscale" 2>/dev/null | grep
 del_guard="$(guardpin $NVETH) $(guardpin $VETH)"
 echo "guards pinned after DEL (new pod, first pod): $del_guard"
 [ "$del_guard" = "0 1" ] || del_ok=0
+
+echo "--- a sandbox gone without its CNI DEL: the next ADD reclaims its IP, keeps the live pod's ---"
+LEAK=deadbeef00000000000000000000000000000000000000000000000000000000
+LVETH=kscdeadbeef0000
+LEASES=/var/lib/kscale-cni/kscale
+cniid() { ex workloadnode "CNI_COMMAND=$1 CNI_CONTAINERID=$2 CNI_NETNS=/var/run/netns/$3 CNI_IFNAME=eth0 CNI_PATH=/opt/cni/bin /opt/cni/bin/kscale-cni < /tmp/p12-cni.json"; }
+reclaim_ok=0
+ex workloadnode "ip netns del p12leak 2>/dev/null; ip netns add p12leak"
+owner_before=$(ex workloadnode "cat $LEASES/$POD_IP 2>/dev/null; true")
+LIP=$(cniid ADD $LEAK p12leak | grep -oE '10\.200\.0\.[0-9]+/32' | head -1 | cut -d/ -f1 || true)
+# The sandbox goes, its DEL never comes: the netns and the veth pair are gone,
+# the lease stays.
+ex workloadnode "ip link del $LVETH; ip netns del p12leak; true"
+leaked=$(ex workloadnode "grep -l $LEAK $LEASES/* 2>/dev/null | wc -l")
+RIP=$(cniid ADD $SBX p12guard | grep -oE '10\.200\.0\.[0-9]+/32' | head -1 | cut -d/ -f1 || true)
+left=$(ex workloadnode "grep -l $LEAK $LEASES/* 2>/dev/null | wc -l")
+owner_after=$(ex workloadnode "cat $LEASES/$POD_IP 2>/dev/null; true")
+live=0; [ -n "$owner_before" ] && [ "$owner_after" = "$owner_before" ] && live=1
+echo "leaked lease ${LIP:-<none>} (files before the ADD: $leaked, after: $left); next ADD got ${RIP:-<none>}; live pod's $POD_IP lease kept: $live"
+[ -n "$LIP" ] && [ "$leaked" = 1 ] && [ "$left" = 0 ] && [ "$RIP" = "$LIP" ] && [ "$live" = 1 ] && reclaim_ok=1
+cniid DEL $SBX p12guard >/dev/null || echo "CNI DEL after the reclaim check failed" >&2
 ex workloadnode "ip netns del p12guard; true"
 ex client "ip route del 10.200.0.0/24 via $POP_IP; true"
 ex workloadnode "echo $fwd_was > /proc/sys/net/ipv4/ip_forward"
@@ -313,6 +336,7 @@ fail=0
 [ "$control_ok" -eq 1 ] && echo "PASS: control: the probes arrive without the guard" || { echo "FAIL: control probes did not arrive (the probes prove nothing)"; fail=1; }
 [ "$addguard_ok" -eq 1 ] && echo "PASS: bare CNI ADD fences the new pod and heals the first; a retried ADD restores both guards" || { echo "FAIL: pod from a bare CNI ADD not fenced, or guards not restored"; fail=1; }
 [ "$del_ok" -eq 1 ] && echo "PASS: CNI DEL removed veth, IP and its guard, kept the other pod's" || { echo "FAIL: CNI DEL leftovers or guards changed"; fail=1; }
+[ "$reclaim_ok" -eq 1 ] && echo "PASS: next ADD reclaimed the IP of a sandbox gone without DEL, kept the live pod's" || { echo "FAIL: leaked lease not reclaimed, or a live lease lost"; fail=1; }
 [ "$back_ok" -eq 1 ] && echo "PASS: agent back: relay and VIP steering work again" || { echo "FAIL: relay/VIP not back after the agent restart"; fail=1; }
 [ "$stop_ok" -eq 1 ] && echo "PASS: agent stop removed its host routes" || { echo "FAIL: routes outlived the agent"; fail=1; }
 [ "$restart_ok" -eq 1 ] && echo "PASS: restarted agent published the port again" || { echo "FAIL: port not back after restart"; fail=1; }
