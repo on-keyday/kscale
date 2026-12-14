@@ -128,11 +128,8 @@ func (e *Engine) finishPull(image string, err error) {
 	e.pmu.Unlock()
 	if err == nil {
 		// Wake the owner's converge loop so the container starts now, not on the
-		// next tick. Non-blocking: one pending kick covers any number of pulls.
-		select {
-		case e.pullDone <- struct{}{}:
-		default:
-		}
+		// next tick.
+		e.kick()
 	}
 }
 
@@ -184,12 +181,14 @@ func (e *Engine) pullInfo(image string) PullInfo {
 	}
 }
 
-// PullDone signals after a background pull succeeds; the owner should Converge so
-// the waiting container starts without waiting for its next periodic tick.
-func (e *Engine) PullDone() <-chan struct{} { return e.pullDone }
-
-// Close cancels in-flight pulls and waits for their goroutines to exit.
+// Close cancels in-flight pulls and waits for their goroutines to exit, and
+// stops the crash-loop backoff timer.
 func (e *Engine) Close() {
 	e.pullCancel()
 	e.pullWG.Wait()
+	e.mu.Lock()
+	if e.wakeTimer != nil {
+		e.wakeTimer.Stop()
+	}
+	e.mu.Unlock()
 }

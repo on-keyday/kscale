@@ -270,6 +270,14 @@ type Status struct {
 	// could not be read or the last in-place update failed ("" = neither).
 	Limits      Limits
 	LimitsError string
+	// Restarts is how many times the agent recreated this container after it
+	// exited (restart=always, same spec). LastExit is its own exit when it is
+	// EXITED, else the exit of the container it replaced (zero = none).
+	// RestartAt is when an exited container leaves its crash-loop backoff
+	// (zero = not waiting).
+	Restarts  int
+	LastExit  Exit
+	RestartAt time.Time
 }
 
 // Engine converges a desired container set onto a Runtime. Safe for concurrent
@@ -292,13 +300,21 @@ type Engine struct {
 	// limitErrs is the last failure to read or apply a container's limits, by
 	// name (guarded by mu; cleared on success).
 	limitErrs map[string]string
+	// pending is the lineage of a restart torn down but not yet recreated, by
+	// name (restart.go; guarded by mu).
+	pending map[string]pendingLineage
 
 	puller     Puller
 	pullSem    chan struct{}
 	pullCtx    context.Context
 	pullCancel context.CancelFunc
 	pullWG     sync.WaitGroup
-	pullDone   chan struct{}
+	// wake is Wake's channel: a pull landed or a crash-loop backoff expired.
+	wake chan struct{}
+	// wakeTimer fires wake at wakeAtT, the earliest end of a crash-loop backoff
+	// (restart.go; guarded by mu).
+	wakeTimer  *time.Timer
+	wakeAtT    time.Time
 	pmu        sync.Mutex // guards pulls; never held across a CRI call
 	pulls      map[string]*pullState
 	now        func() time.Time
@@ -322,8 +338,8 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	e := &Engine{
-		rt: rt, logger: logger, desired: map[string]Spec{}, limitErrs: map[string]string{},
-		puller: rt, pullSem: make(chan struct{}, 2), pullDone: make(chan struct{}, 1),
+		rt: rt, logger: logger, desired: map[string]Spec{}, limitErrs: map[string]string{}, pending: map[string]pendingLineage{},
+		puller: rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
@@ -336,7 +352,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 // Apply replaces the desired set with specs and converges once. specs is the
 // whole set: an empty one removes every managed container. It does not wait for
 // image pulls: a container whose image is still downloading starts on a later
-// converge (see PullDone).
+// converge (see Wake).
 func (e *Engine) Apply(ctx context.Context, specs []Spec) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -433,6 +449,11 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 			delete(e.limitErrs, name)
 		}
 	}
+	for name := range e.pending {
+		if _, ok := e.desired[name]; !ok {
+			delete(e.pending, name)
+		}
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("converge: %w", errors.Join(errs...))
@@ -451,6 +472,9 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		return err
 	}
 	hash := specHash(spec)
+	// lin is what the new container inherits: nothing on a first create or a
+	// spec change, the crash-loop lineage on a restart (restart.go).
+	var lin lineage
 	if ctr != nil && ctr.Labels[labelSpecHash] == hash {
 		switch ctr.State {
 		case criapi.ContainerState_CONTAINER_RUNNING:
@@ -459,8 +483,22 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 			if spec.Restart != "always" {
 				return nil // intentionally stopped; leave it
 			}
+			next, at, wait, err := e.restartOf(ctx, ctr)
+			if err != nil {
+				return err
+			}
+			if wait {
+				e.wakeAt(at)
+				return nil // crash-loop backoff: recreated once it expires
+			}
+			lin = next
+		default:
+			// CREATED: never started (a start that failed without the runtime
+			// marking it exited); retried as the same attempt.
+			lin = lineageOf(ctr.Annotations)
 		}
-		// CREATED, or EXITED+restart=always → recreate below.
+	} else if p, ok := e.pending[spec.Name]; ok && ctr == nil && p.hash == hash {
+		lin = p.lin // the last recreate tore the exited container down, then failed
 	}
 
 	if ok, err := e.imageReady(ctx, spec.Image); err != nil || !ok {
@@ -500,6 +538,11 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	injected := append(fileEnv, secretEnv...)
 
 	// Recreate: tear down the stale container and sandbox for this name.
+	if lin != (lineage{}) {
+		e.pending[spec.Name] = pendingLineage{hash: hash, lin: lin}
+	} else {
+		delete(e.pending, spec.Name)
+	}
 	if ctr != nil {
 		if err := e.teardownContainer(ctx, ctr.Id, stopTimeout(spec)); err != nil {
 			return err
@@ -519,7 +562,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 
 	created, err := e.rt.CreateContainer(ctx, &criapi.CreateContainerRequest{
 		PodSandboxId:  run.PodSandboxId,
-		Config:        e.containerConfig(spec, hash, mounts, injected),
+		Config:        e.containerConfig(spec, hash, mounts, injected, lin),
 		SandboxConfig: sandboxConfig,
 	})
 	if err != nil {
@@ -527,12 +570,18 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		_ = e.teardownSandbox(ctx, run.PodSandboxId)
 		return fmt.Errorf("create container: %w", err)
 	}
+	delete(e.pending, spec.Name) // the new container carries lin now
 
 	if _, err := e.rt.StartContainer(ctx, &criapi.StartContainerRequest{ContainerId: created.ContainerId}); err != nil {
 		return fmt.Errorf("start container: %w", err)
 	}
 	delete(e.limitErrs, spec.Name) // created with the spec's limits
-	e.logger.Info("workload: container converged", "name", spec.Name, "image", spec.Image, "container_id", created.ContainerId)
+	if lin.restarts > 0 {
+		e.logger.Info("workload: container restarted", "name", spec.Name, "container_id", created.ContainerId,
+			"restarts", lin.restarts, "exit_code", lin.last.Code, "reason", lin.last.Reason)
+	} else {
+		e.logger.Info("workload: container converged", "name", spec.Name, "image", spec.Image, "container_id", created.ContainerId)
+	}
 	return nil
 }
 
@@ -556,22 +605,23 @@ func (e *Engine) sandboxConfig(spec Spec) *criapi.PodSandboxConfig {
 }
 
 // injected are the env entries resolved on the node (env_files, then secret_env),
-// appended after the declared env.
-func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount, injected []*criapi.KeyValue) *criapi.ContainerConfig {
+// appended after the declared env. lin is the crash-loop lineage it inherits.
+func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount, injected []*criapi.KeyValue, lin lineage) *criapi.ContainerConfig {
 	envs := parseEnv(spec.Env)
 	if len(injected) > 0 {
 		envs = append(envs, injected...)
 	}
 	return &criapi.ContainerConfig{
-		Metadata:   &criapi.ContainerMetadata{Name: spec.Name},
-		Image:      &criapi.ImageSpec{Image: spec.Image},
-		Command:    spec.Command,
-		Args:       spec.Args,
-		Envs:       envs,
-		Mounts:     mounts,
-		CDIDevices: cdiDevices(spec.Devices),
-		Linux:      linuxConfig(spec.Capabilities, createResources(spec.Limits())),
-		Labels:     map[string]string{labelManaged: "true", labelSpecHash: hash},
+		Metadata:    &criapi.ContainerMetadata{Name: spec.Name},
+		Image:       &criapi.ImageSpec{Image: spec.Image},
+		Command:     spec.Command,
+		Args:        spec.Args,
+		Envs:        envs,
+		Mounts:      mounts,
+		CDIDevices:  cdiDevices(spec.Devices),
+		Linux:       linuxConfig(spec.Capabilities, createResources(spec.Limits())),
+		Labels:      map[string]string{labelManaged: "true", labelSpecHash: hash},
+		Annotations: lin.annotations(),
 	}
 }
 
@@ -626,13 +676,24 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 			State:        stateString(c.State),
 			PodSandboxID: c.PodSandboxId,
 		}
-		if spec, ok := e.desired[name]; ok && spec.Image != image {
+		spec, desired := e.desired[name]
+		if desired && spec.Image != image {
 			st.Pull = e.pullInfo(spec.Image)
 		}
-		if lim, err := e.observedLimits(ctx, c.Id); err != nil {
+		lin := lineageOf(c.Annotations)
+		st.Restarts, st.LastExit = lin.restarts, lin.last
+		if cs, err := e.containerStatus(ctx, c.Id); err != nil {
 			st.LimitsError = err.Error()
 		} else {
-			st.Limits = lim
+			st.Limits = limitsOf(cs)
+			if c.State == criapi.ContainerState_CONTAINER_EXITED {
+				st.LastExit = exitOf(cs)
+				if desired && spec.Restart == "always" && c.Labels[labelSpecHash] == specHash(spec) {
+					if _, at := nextRestart(lin, cs); e.now().Before(at) {
+						st.RestartAt = at
+					}
+				}
+			}
 		}
 		if msg := e.limitErrs[name]; msg != "" {
 			st.LimitsError = msg

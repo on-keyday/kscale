@@ -32,6 +32,7 @@ type fakeRuntime struct {
 	creates  int
 	removes  int
 	startErr error                                   // if set, StartContainer fails once
+	runErr   error                                   // if set, RunPodSandbox fails once
 	modes    map[string]criapi.NamespaceMode         // sandbox id -> requested network mode
 	mounts   map[string][]*criapi.Mount              // container id -> requested mounts
 	cdi      map[string][]*criapi.CDIDevice          // container id -> requested CDI devices
@@ -47,6 +48,9 @@ type fakeRuntime struct {
 	updateErr error // if set, UpdateContainerResources fails with it
 	statusErr error // if set, ContainerStatus fails with it
 	noRes     bool  // if set, ContainerStatus reports no resources (an older runtime)
+	// exits are the exit details ContainerStatus reports, by container id (set by
+	// crash).
+	exits map[string]*criapi.ContainerStatus
 }
 
 func newFake() *fakeRuntime {
@@ -54,7 +58,16 @@ func newFake() *fakeRuntime {
 		images: map[string]bool{}, modes: map[string]criapi.NamespaceMode{}, podIPs: map[string]string{},
 		mounts: map[string][]*criapi.Mount{}, cdi: map[string][]*criapi.CDIDevice{}, cgroups: map[string]string{},
 		linux: map[string]*criapi.LinuxContainerConfig{}, envs: map[string][]*criapi.KeyValue{},
-		res: map[string]*criapi.LinuxContainerResources{}}
+		res: map[string]*criapi.LinuxContainerResources{}, exits: map[string]*criapi.ContainerStatus{}}
+}
+
+// crash makes the named container exit with code/reason after running from
+// started to finished, as the runtime would report it.
+func (f *fakeRuntime) crash(name string, code int32, reason string, started, finished time.Time) *criapi.Container {
+	c := f.byName(name)
+	c.State = criapi.ContainerState_CONTAINER_EXITED
+	f.exits[c.Id] = &criapi.ContainerStatus{StartedAt: started.UnixNano(), FinishedAt: finished.UnixNano(), ExitCode: code, Reason: reason}
+	return c
 }
 
 func (f *fakeRuntime) id(prefix string) string {
@@ -127,6 +140,11 @@ func applySettled(ctx context.Context, e *Engine, specs []Spec) error {
 }
 
 func (f *fakeRuntime) RunPodSandbox(_ context.Context, r *criapi.RunPodSandboxRequest) (*criapi.RunPodSandboxResponse, error) {
+	if f.runErr != nil {
+		err := f.runErr
+		f.runErr = nil
+		return nil, err
+	}
 	id := f.id("pod")
 	f.pods[id] = &criapi.PodSandbox{Id: id, Metadata: &criapi.PodSandboxMetadata{Name: r.Config.Metadata.Name}, Labels: r.Config.Labels, State: criapi.PodSandboxState_SANDBOX_READY}
 	f.modes[id] = r.Config.Linux.SecurityContext.NamespaceOptions.Network
@@ -194,6 +212,7 @@ func (f *fakeRuntime) CreateContainer(_ context.Context, r *criapi.CreateContain
 		Metadata:     &criapi.ContainerMetadata{Name: r.Config.Metadata.Name},
 		Image:        r.Config.Image,
 		Labels:       r.Config.Labels,
+		Annotations:  r.Config.Annotations,
 		State:        criapi.ContainerState_CONTAINER_CREATED,
 	}
 	return &criapi.CreateContainerResponse{ContainerId: id}, nil
@@ -264,9 +283,11 @@ func (f *fakeRuntime) ContainerStatus(_ context.Context, r *criapi.ContainerStat
 		return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: r.ContainerId}}, nil
 	}
 	cp := *rec
-	return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{
-		Id: r.ContainerId, Resources: &criapi.ContainerResources{Linux: &cp},
-	}}, nil
+	st := &criapi.ContainerStatus{Id: r.ContainerId, Resources: &criapi.ContainerResources{Linux: &cp}}
+	if x := f.exits[r.ContainerId]; x != nil {
+		st.StartedAt, st.FinishedAt, st.ExitCode, st.Reason = x.StartedAt, x.FinishedAt, x.ExitCode, x.Reason
+	}
+	return &criapi.ContainerStatusResponse{Status: st}, nil
 }
 
 func (f *fakeRuntime) UpdateContainerResources(_ context.Context, r *criapi.UpdateContainerResourcesRequest) (*criapi.UpdateContainerResourcesResponse, error) {
@@ -682,9 +703,9 @@ func TestApplyDoesNotWaitForPull(t *testing.T) {
 	}
 	close(f.pullGate)
 	select {
-	case <-e.PullDone():
+	case <-e.Wake():
 	case <-time.After(5 * time.Second):
-		t.Fatal("PullDone never fired")
+		t.Fatal("Wake never fired")
 	}
 	if err := e.Converge(ctx); err != nil {
 		t.Fatal(err)

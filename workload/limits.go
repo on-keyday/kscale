@@ -167,12 +167,17 @@ func (e *Engine) syncLimits(ctx context.Context, spec Spec, ctrID string) error 
 // re-send a declared limit on every converge — harmless (the write is
 // idempotent) and the diff still shows the limit as unconfirmed.
 func (e *Engine) observedLimits(ctx context.Context, ctrID string) (Limits, error) {
-	st, err := e.rt.ContainerStatus(ctx, &criapi.ContainerStatusRequest{ContainerId: ctrID})
+	st, err := e.containerStatus(ctx, ctrID)
 	if err != nil {
-		return Limits{}, fmt.Errorf("container status: %w", err)
+		return Limits{}, err
 	}
-	if st.Status == nil || st.Status.Resources == nil {
-		return Limits{}, nil
+	return limitsOf(st), nil
+}
+
+// limitsOf reads the limits out of a container's CRI status.
+func limitsOf(st *criapi.ContainerStatus) Limits {
+	if st.Resources == nil {
+		return Limits{}
 	}
-	return limitsFromCRI(st.Status.Resources.Linux), nil
+	return limitsFromCRI(st.Resources.Linux)
 }

@@ -45,7 +45,7 @@ func TestRealConverge(t *testing.T) {
 	}
 
 	// Poll until the container reports RUNNING. The pull runs in the background, so
-	// converge each round (what the agent's loop does on PullDone / its ticker).
+	// converge each round (what the agent's loop does on Wake / its ticker).
 	var final workload.Status
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {

@@ -1589,19 +1589,24 @@ func (p *WorkloadServiceApplyContainersRequest) Append(w []byte) ([]byte, error)
 }
 
 type WorkloadServiceContainerStatus struct {
-	Name              string `json:"name,omitempty"`
-	ContainerId       string `json:"container_id,omitempty"`
-	Image             string `json:"image,omitempty"`
-	State             string `json:"state,omitempty"`
-	PodSandboxId      string `json:"pod_sandbox_id,omitempty"`
-	PullState         string `json:"pull_state,omitempty"`
-	PullImage         string `json:"pull_image,omitempty"`
-	PullError         string `json:"pull_error,omitempty"`
-	PullRetryAtUnixMs int64  `json:"pull_retry_at_unix_ms,omitempty"`
-	CpuQuota          int64  `json:"cpu_quota,omitempty"`
-	CpuPeriod         int64  `json:"cpu_period,omitempty"`
-	MemoryLimitBytes  int64  `json:"memory_limit_bytes,omitempty"`
-	LimitsError       string `json:"limits_error,omitempty"`
+	Name                 string `json:"name,omitempty"`
+	ContainerId          string `json:"container_id,omitempty"`
+	Image                string `json:"image,omitempty"`
+	State                string `json:"state,omitempty"`
+	PodSandboxId         string `json:"pod_sandbox_id,omitempty"`
+	PullState            string `json:"pull_state,omitempty"`
+	PullImage            string `json:"pull_image,omitempty"`
+	PullError            string `json:"pull_error,omitempty"`
+	PullRetryAtUnixMs    int64  `json:"pull_retry_at_unix_ms,omitempty"`
+	CpuQuota             int64  `json:"cpu_quota,omitempty"`
+	CpuPeriod            int64  `json:"cpu_period,omitempty"`
+	MemoryLimitBytes     int64  `json:"memory_limit_bytes,omitempty"`
+	LimitsError          string `json:"limits_error,omitempty"`
+	RestartCount         uint32 `json:"restart_count,omitempty"`
+	LastExitCode         int32  `json:"last_exit_code,omitempty"`
+	LastExitReason       string `json:"last_exit_reason,omitempty"`
+	LastFinishedAtUnixMs int64  `json:"last_finished_at_unix_ms,omitempty"`
+	RestartAtUnixMs      int64  `json:"restart_at_unix_ms,omitempty"`
 }
 
 func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
@@ -1693,6 +1698,36 @@ func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
 				return fmt.Errorf("field LimitsError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.LimitsError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RestartCount unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RestartCount = uint32((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastExitCode unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastExitCode = int32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastExitReason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastExitReason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastFinishedAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastFinishedAtUnixMs = int64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RestartAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RestartAtUnixMs = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1788,6 +1823,36 @@ func (p *WorkloadServiceContainerStatus) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field LimitsError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.LimitsError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RestartCount unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RestartCount = uint32((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastExitCode unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastExitCode = int32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastExitReason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastExitReason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastFinishedAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastFinishedAtUnixMs = int64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RestartAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RestartAtUnixMs = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1880,6 +1945,36 @@ func (p *WorkloadServiceContainerStatus) Decode(data []byte) error {
 				return fmt.Errorf("field LimitsError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.LimitsError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RestartCount unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RestartCount = uint32((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastExitCode unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastExitCode = int32((*val).Value)
+		case 16:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastExitReason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastExitReason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastFinishedAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastFinishedAtUnixMs = int64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RestartAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RestartAtUnixMs = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -2003,6 +2098,47 @@ func (p *WorkloadServiceContainerStatus) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(14)
+	if p.RestartCount != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RestartCount)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.LastExitCode != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(int32(p.LastExitCode))})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if len(p.LastExitReason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastExitReason))})
+		field.SetValueData([]byte(p.LastExitReason))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.LastFinishedAtUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastFinishedAtUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.RestartAtUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RestartAtUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
@@ -2116,6 +2252,47 @@ func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.LimitsError))})
 		field.SetValueData([]byte(p.LimitsError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.RestartCount != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RestartCount)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.LastExitCode != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(int32(p.LastExitCode))})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if len(p.LastExitReason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastExitReason))})
+		field.SetValueData([]byte(p.LastExitReason))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.LastFinishedAtUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastFinishedAtUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.RestartAtUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RestartAtUnixMs)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -2257,6 +2434,57 @@ func (p *WorkloadServiceContainerStatus) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.LimitsError))})
 		field.SetValueData([]byte(p.LimitsError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.RestartCount != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RestartCount)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.LastExitCode != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(int32(p.LastExitCode))})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	if len(p.LastExitReason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastExitReason))})
+		field.SetValueData([]byte(p.LastExitReason))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.LastFinishedAtUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastFinishedAtUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.RestartAtUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RestartAtUnixMs)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

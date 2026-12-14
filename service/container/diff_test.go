@@ -49,3 +49,20 @@ func TestLimitsNotes(t *testing.T) {
 		t.Fatalf("unlimited container reported: %v", got)
 	}
 }
+
+func TestExitNote(t *testing.T) {
+	if got := exitNote(&pb.WorkloadServiceContainerStatus{State: "EXITED"}); got != "" {
+		t.Fatalf("no exit reported, note = %q", got)
+	}
+	looping := &pb.WorkloadServiceContainerStatus{
+		State: "EXITED", LastExitCode: 3, LastExitReason: "Error", LastFinishedAtUnixMs: time.Now().UnixMilli(),
+		RestartCount: 2, RestartAtUnixMs: time.Now().Add(37 * time.Second).UnixMilli(),
+	}
+	if got := exitNote(looping); !strings.HasPrefix(got, "exit 3 Error, restarts=2, restart in ") {
+		t.Fatalf("crash-loop note = %q", got)
+	}
+	done := &pb.WorkloadServiceContainerStatus{State: "EXITED", LastFinishedAtUnixMs: 1, LastExitReason: "Completed"}
+	if got := exitNote(done); got != "exit 0 Completed" {
+		t.Fatalf("completed note = %q", got)
+	}
+}

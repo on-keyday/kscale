@@ -36,7 +36,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //
 //	<node> <name>: +missing (desired, not present[; pulling X | ; pull of X failed: E, retry in Ns])
 //	<node> <name>: -extra   (kscale-managed but not desired — pending removal)
-//	<node> <name>: state=EXITED [image desired=X actual=Y] [(pulling X)]   (present but not RUNNING / image drift / its replacement image still pulling)
+//	<node> <name>: state=EXITED [(exit 3 Error, restarts=N, restart in Ns)] [image desired=X actual=Y] [(pulling X)]   (present but not RUNNING / image drift / its replacement image still pulling)
 //	<node> <name>: limits desired=cpu=500m memory=N actual=none [(limits: E)]   (running without the declared CPU / memory limits)
 //
 // The limits line catches every way a declared limit is not in force: an agent
@@ -87,6 +87,9 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionD
 				var notes []string
 				if a.State != "RUNNING" {
 					notes = append(notes, "state="+a.State)
+					if n := exitNote(a); n != "" {
+						notes = append(notes, "("+n+")")
+					}
 				}
 				if d.Image != a.Image {
 					notes = append(notes, fmt.Sprintf("image desired=%s actual=%s", d.Image, a.Image))
@@ -136,6 +139,28 @@ func pullNote(a *pb.WorkloadServiceContainerStatus) string {
 		note += fmt.Sprintf(", retry in %s", in)
 	}
 	return note
+}
+
+// exitNote renders a stopped container's last exit and crash-loop state:
+// "exit 3 Error, restarts=2, restart in 37s". Empty when the node reports none
+// (an agent that predates them, or a container that never ran).
+func exitNote(a *pb.WorkloadServiceContainerStatus) string {
+	var parts []string
+	if a.LastFinishedAtUnixMs > 0 {
+		e := fmt.Sprintf("exit %d", a.LastExitCode)
+		if a.LastExitReason != "" {
+			e += " " + a.LastExitReason
+		}
+		parts = append(parts, e)
+	}
+	if a.RestartCount > 0 {
+		parts = append(parts, fmt.Sprintf("restarts=%d", a.RestartCount))
+	}
+	if a.RestartAtUnixMs > 0 {
+		in := max(time.Until(time.UnixMilli(a.RestartAtUnixMs)), 0).Round(time.Second)
+		parts = append(parts, fmt.Sprintf("restart in %s", in))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // unionSortedNames returns the sorted union of keys across the desired and actual maps,

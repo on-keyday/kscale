@@ -83,6 +83,19 @@ message WorkloadServiceContainerStatus {
     int64 memory_limit_bytes = 12;
     // Why the limits could not be read or applied ("" = they were).
     string limits_error = 13;
+    // How many times the agent recreated this container after it exited
+    // (restart "always", same spec; a spec change starts again from 0).
+    uint32 restart_count = 14;
+    // The last exit: the container's own when state is EXITED, else the one the
+    // running container replaced. last_finished_at_unix_ms 0 = no exit known
+    // (then code and reason are unset). reason is CRI's: "Completed", "Error",
+    // "OOMKilled", "StartError", ...
+    int32 last_exit_code = 15;
+    string last_exit_reason = 16;
+    int64 last_finished_at_unix_ms = 17;
+    // Crash-loop backoff: when this exited container will be recreated (0 = not
+    // waiting).
+    int64 restart_at_unix_ms = 18;
 }
 
 message WorkloadServiceListContainersResponse {

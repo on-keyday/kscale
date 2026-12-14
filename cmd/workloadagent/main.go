@@ -112,7 +112,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-			case <-engine.PullDone():
+			case <-engine.Wake():
 			}
 			if err := engine.Converge(ctx); err != nil {
 				logger.Warn("workload: periodic converge", "error", err)
@@ -415,9 +415,19 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 			CpuPeriod:        st.Limits.CPUPeriod,
 			MemoryLimitBytes: st.Limits.Memory,
 			LimitsError:      st.LimitsError,
+
+			RestartCount: uint32(st.Restarts),
 		}
 		if !st.Pull.RetryAt.IsZero() {
 			cs.PullRetryAtUnixMs = st.Pull.RetryAt.UnixMilli()
+		}
+		if !st.LastExit.FinishedAt.IsZero() {
+			cs.LastExitCode = st.LastExit.Code
+			cs.LastExitReason = st.LastExit.Reason
+			cs.LastFinishedAtUnixMs = st.LastExit.FinishedAt.UnixMilli()
+		}
+		if !st.RestartAt.IsZero() {
+			cs.RestartAtUnixMs = st.RestartAt.UnixMilli()
 		}
 		resp.Containers = append(resp.Containers, cs)
 	}
