@@ -85,6 +85,11 @@ type Spec struct {
 	// published on the node's 127.0.0.1:<host port> only, relayed by the agent
 	// (workload/localport). Only for Network "pod". Not part of the spec hash.
 	LocalPorts []string
+	// Egress are "proto:<IPv4 CIDR>[:port]": what the container may start on
+	// its own, SNATed to the node's address by the datapath (egress.go). Only
+	// for Network "pod"; without it the pod starts nothing. Not part of the
+	// spec hash: the datapath follows a change without recreating the container.
+	Egress []string
 	// CPULimitMillicores and MemoryLimitBytes are the container's ceiling (0 =
 	// none; limits.go). Not part of the spec hash: a change is applied in place.
 	CPULimitMillicores uint32
@@ -218,12 +223,18 @@ func (s Spec) Validate() error {
 		if len(s.LocalPorts) > 0 {
 			return fmt.Errorf("local_ports need network %q (host network already shares the node's loopback)", NetworkPod)
 		}
+		if len(s.Egress) > 0 {
+			return fmt.Errorf("egress needs network %q (host network is not filtered)", NetworkPod)
+		}
 	case NetworkPod:
 		vip, err := ParsePorts(s.Ports)
 		if err != nil {
 			return err
 		}
 		if err := validateLocalPorts(s.LocalPorts, vip); err != nil {
+			return err
+		}
+		if _, err := ParseEgress(s.Egress); err != nil {
 			return err
 		}
 	default:
@@ -241,6 +252,8 @@ type Endpoint struct {
 	Ports     []Port
 	// LocalPorts are published on the node's 127.0.0.1 by the agent's relay.
 	LocalPorts []LocalPort
+	// Egress is what the pod may start on its own (SNATed to the node).
+	Egress []EgressRule
 }
 
 // Status is the observed state of one managed container. A desired container
@@ -667,6 +680,10 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 		if err != nil {
 			continue // likewise
 		}
+		egress, err := ParseEgress(spec.Egress)
+		if err != nil {
+			continue // likewise
+		}
 		st, err := e.rt.PodSandboxStatus(ctx, &criapi.PodSandboxStatusRequest{PodSandboxId: p.Id})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sandbox status %q: %w", name, err))
@@ -680,7 +697,7 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 			errs = append(errs, fmt.Errorf("sandbox %q: no IPv4 pod IP yet", name))
 			continue
 		}
-		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local})
+		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local, Egress: egress})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, errors.Join(errs...)

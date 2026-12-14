@@ -106,6 +106,10 @@ type PromMetrics struct {
 	WorkloadNetdpOutLocalTotal              uint64
 	WorkloadNetdpOutDeniedTotal             uint64
 	WorkloadNetdpOutNoFlowTotal             uint64
+	WorkloadNetdpOutEgressTotal             uint64
+	WorkloadNetdpOutEgressFullTotal         uint64
+	WorkloadNetdpInEgressTotal              uint64
+	WorkloadNetdpInEgressStaleTotal         uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -240,6 +244,10 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpOutLocalTotal = uint64(stat.NetdpStats.OutLocalTotal)
 	s.WorkloadNetdpOutDeniedTotal = uint64(stat.NetdpStats.OutDeniedTotal)
 	s.WorkloadNetdpOutNoFlowTotal = uint64(stat.NetdpStats.OutNoFlowTotal)
+	s.WorkloadNetdpOutEgressTotal = uint64(stat.NetdpStats.OutEgressTotal)
+	s.WorkloadNetdpOutEgressFullTotal = uint64(stat.NetdpStats.OutEgressFullTotal)
+	s.WorkloadNetdpInEgressTotal = uint64(stat.NetdpStats.InEgressTotal)
+	s.WorkloadNetdpInEgressStaleTotal = uint64(stat.NetdpStats.InEgressStaleTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -600,6 +608,18 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_no_flow_total", "Packets a pod sent from a VIP port to a client no flow in the flow table matches, or whose flow expired (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutNoFlowTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_total", "Packets a pod started to a destination its egress declaration allows, SNATed to the node's address and sent out of the bound interface.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_full_total", "New egress sessions dropped: no free SNAT source port for the destination, a full session table, or the pod over its session quota.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressFullTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_egress_total", "Replies to a pod's egress session, DNATed back to the pod and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInEgressTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_egress_stale_total", "Packets to a reserved SNAT port whose session expired or moved (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInEgressStaleTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

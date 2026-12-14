@@ -20,6 +20,10 @@ type NetdpMetrics struct {
     OutLocalTotal uint64
     OutDeniedTotal uint64
     OutNoFlowTotal uint64
+    OutEgressTotal uint64
+    OutEgressFullTotal uint64
+    InEgressTotal uint64
+    InEgressStaleTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -217,6 +221,86 @@ func (p *NetdpMetricsWithLock) IncrementOutNoFlowTotal() {
     p.metrics.IncrementOutNoFlowTotal()
 }
 
+func (p *NetdpMetrics) AddOutEgressTotal(v uint64) {
+    atomic.AddUint64(&p.OutEgressTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementOutEgressTotal() {
+    p.AddOutEgressTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddOutEgressTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddOutEgressTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementOutEgressTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementOutEgressTotal()
+}
+
+func (p *NetdpMetrics) AddOutEgressFullTotal(v uint64) {
+    atomic.AddUint64(&p.OutEgressFullTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementOutEgressFullTotal() {
+    p.AddOutEgressFullTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddOutEgressFullTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddOutEgressFullTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementOutEgressFullTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementOutEgressFullTotal()
+}
+
+func (p *NetdpMetrics) AddInEgressTotal(v uint64) {
+    atomic.AddUint64(&p.InEgressTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementInEgressTotal() {
+    p.AddInEgressTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddInEgressTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddInEgressTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementInEgressTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementInEgressTotal()
+}
+
+func (p *NetdpMetrics) AddInEgressStaleTotal(v uint64) {
+    atomic.AddUint64(&p.InEgressStaleTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementInEgressStaleTotal() {
+    p.AddInEgressStaleTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddInEgressStaleTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddInEgressStaleTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementInEgressStaleTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementInEgressStaleTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -237,6 +321,14 @@ type NetdpMetricsMetricsInterface interface {
     IncrementOutDeniedTotal()
     AddOutNoFlowTotal(v uint64)
     IncrementOutNoFlowTotal()
+    AddOutEgressTotal(v uint64)
+    IncrementOutEgressTotal()
+    AddOutEgressFullTotal(v uint64)
+    IncrementOutEgressFullTotal()
+    AddInEgressTotal(v uint64)
+    IncrementInEgressTotal()
+    AddInEgressStaleTotal(v uint64)
+    IncrementInEgressStaleTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -281,6 +373,22 @@ func (p *NetdpMetrics) String() string {
  if p.OutNoFlowTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("OutNoFlowTotal: %v", p.OutNoFlowTotal))
+ }
+ if p.OutEgressTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("OutEgressTotal: %v", p.OutEgressTotal))
+ }
+ if p.OutEgressFullTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("OutEgressFullTotal: %v", p.OutEgressFullTotal))
+ }
+ if p.InEgressTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("InEgressTotal: %v", p.InEgressTotal))
+ }
+ if p.InEgressStaleTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("InEgressStaleTotal: %v", p.InEgressStaleTotal))
  }
     buf.WriteString("}")
     return buf.String()

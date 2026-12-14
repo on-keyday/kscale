@@ -324,6 +324,13 @@ func (s *endpointSync) run(ctx context.Context) {
 	if err := s.dp.SetEndpoints(eps); err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
 	}
+	// Free the egress sessions that are over (the tables are not LRU) and
+	// apply the per-pod session quota.
+	if st, err := s.dp.SweepSNAT(); err != nil {
+		s.logger.Warn("netdp: egress session sweep", "error", err)
+	} else if st.OverQuota > 0 {
+		s.logger.Warn("netdp: pods over their egress session quota open no new session", "pods", st.OverQuota, "sessions", st.Live)
+	}
 	// After the datapath sync, so the egress fence is attached before any host
 	// route or relay exists (LocalReady checks it per pod).
 	if s.local != nil {
@@ -371,6 +378,7 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 			EnvFiles:     c.EnvFiles,
 			StopTimeout:  c.StopTimeout,
 			LocalPorts:   c.LocalPorts,
+			Egress:       c.Egress,
 
 			CPULimitMillicores: c.CpuLimitMillicores,
 			MemoryLimitBytes:   c.MemoryLimitBytes,

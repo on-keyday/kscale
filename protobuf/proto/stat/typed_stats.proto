@@ -144,6 +144,10 @@ message WorkloadStat {
     uint64 out_local_total = 8;
     uint64 out_denied_total = 9;
     uint64 out_no_flow_total = 10;
+    uint64 out_egress_total = 11;
+    uint64 out_egress_full_total = 12;
+    uint64 in_egress_total = 13;
+    uint64 in_egress_stale_total = 14;
 }
 
 message DpObjectStat {

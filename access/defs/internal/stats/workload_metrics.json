@@ -159,6 +159,70 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_out_egress_total",
+            "help": "Packets a pod started to a destination its egress declaration allows, SNATed to the node's address and sent out of the bound interface.",
+            "long_name": "WorkloadNetdpOutEgressTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.OutEgressTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_out_egress_full_total",
+            "help": "New egress sessions dropped: no free SNAT source port for the destination, a full session table, or the pod over its session quota.",
+            "long_name": "WorkloadNetdpOutEgressFullTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.OutEgressFullTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_in_egress_total",
+            "help": "Replies to a pod's egress session, DNATed back to the pod and redirected into it.",
+            "long_name": "WorkloadNetdpInEgressTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.InEgressTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_in_egress_stale_total",
+            "help": "Packets to a reserved SNAT port whose session expired or moved (left to the kernel).",
+            "long_name": "WorkloadNetdpInEgressStaleTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.InEgressStaleTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

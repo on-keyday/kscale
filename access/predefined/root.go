@@ -485,7 +485,7 @@ const ResourceWorkloadSecretActionDeleteArgName = "name"
 
 const ResourceContainer = "container"
 
-var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes", "secret_env"})
+var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes", "secret_env", "egress"})
 
 const ResourceContainerActionApplyArgName = "name"
 const ResourceContainerActionApplyArgNode = "node"
@@ -506,6 +506,7 @@ const ResourceContainerActionApplyArgLocalPorts = "local_ports"
 const ResourceContainerActionApplyArgCpuLimitMillicores = "cpu_limit_millicores"
 const ResourceContainerActionApplyArgMemoryLimitBytes = "memory_limit_bytes"
 const ResourceContainerActionApplyArgSecretEnv = "secret_env"
+const ResourceContainerActionApplyArgEgress = "egress"
 
 var ResourceContainerActionGet = access.NewAction("get", []string{"name"})
 

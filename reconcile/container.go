@@ -68,6 +68,7 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 			EnvFiles:     item.EnvFiles,
 			StopTimeout:  item.StopTimeout,
 			LocalPorts:   item.LocalPorts,
+			Egress:       item.Egress,
 
 			CpuLimitMillicores: item.CpuLimitMillicores,
 			MemoryLimitBytes:   item.MemoryLimitBytes,

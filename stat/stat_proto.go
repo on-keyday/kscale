@@ -426,6 +426,10 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.OutLocalTotal = s.NetdpStats.OutLocalTotal
 	out.OutDeniedTotal = s.NetdpStats.OutDeniedTotal
 	out.OutNoFlowTotal = s.NetdpStats.OutNoFlowTotal
+	out.OutEgressTotal = s.NetdpStats.OutEgressTotal
+	out.OutEgressFullTotal = s.NetdpStats.OutEgressFullTotal
+	out.InEgressTotal = s.NetdpStats.InEgressTotal
+	out.InEgressStaleTotal = s.NetdpStats.InEgressStaleTotal
 	return out
 }
 
@@ -443,6 +447,10 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.OutLocalTotal = in.OutLocalTotal
 	s.NetdpStats.OutDeniedTotal = in.OutDeniedTotal
 	s.NetdpStats.OutNoFlowTotal = in.OutNoFlowTotal
+	s.NetdpStats.OutEgressTotal = in.OutEgressTotal
+	s.NetdpStats.OutEgressFullTotal = in.OutEgressFullTotal
+	s.NetdpStats.InEgressTotal = in.InEgressTotal
+	s.NetdpStats.InEgressStaleTotal = in.InEgressStaleTotal
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

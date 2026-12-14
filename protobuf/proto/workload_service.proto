@@ -38,6 +38,7 @@ message WorkloadServiceContainerSpec {
     uint32 cpu_limit_millicores = 16; // 0 = no CPU limit; a CFS quota over a 100ms period
     uint64 memory_limit_bytes = 17; // 0 = no memory limit; memory.max, swap held at 0
     repeated string secret_env = 18; // "KEY=<secret name>", resolved against the request's secrets
+    repeated string egress = 19; // "tcp|udp:<IPv4 CIDR>[:port]"; what the pod may start (SNATed); network "pod" only
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

@@ -124,6 +124,7 @@ message ResourceContainerActionApplyArgsDTO {
     uint32 cpu_limit_millicores = 17;
     uint64 memory_limit_bytes = 18;
     repeated string secret_env = 19;
+    repeated string egress = 20;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -729,6 +730,7 @@ message ResourceContainerActionApplyResponseDTO {
     uint32 cpu_limit_millicores = 17;
     uint64 memory_limit_bytes = 18;
     repeated string secret_env = 19;
+    repeated string egress = 20;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -759,6 +761,7 @@ message ResourceContainerActionGetResponseDTO {
     uint32 cpu_limit_millicores = 17;
     uint64 memory_limit_bytes = 18;
     repeated string secret_env = 19;
+    repeated string egress = 20;
 }
 
 message ResourceContainerActionListResponseDTO {

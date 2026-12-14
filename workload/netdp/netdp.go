@@ -2,8 +2,9 @@
 // workload/netdp/c/netdp.c): it attaches the ingress program to the bound NIC and
 // the egress program to each pod's host-side veth (tcx), and keeps the maps in
 // step with what the agent learns — the VIP (UpdateVip), the l4lb fronts allowed
-// to send IPIP (UpdateRemote), and the pod endpoints and their ports (the
-// workload engine). It runs in workloadagent, non-root, with CAP_BPF +
+// to send IPIP (UpdateRemote), and the pod endpoints with their ports and
+// egress allows (the workload engine). A pod's declared egress leaves SNATed to
+// the bound NIC's address; everything else a pod starts is dropped. It runs in workloadagent, non-root, with CAP_BPF +
 // CAP_NET_ADMIN; it never enters a pod netns (the CNI plugin wired that), so it
 // needs no CAP_SYS_ADMIN.
 //
@@ -23,13 +24,17 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/kscale/workload/netdp/netdpmetrics"
@@ -83,6 +88,131 @@ var defaultFlowCfg = flowCfg{
 	UDPTimeoutNs: uint64((5 * time.Minute).Nanoseconds()),
 }
 
+// egressAllowKey mirrors struct egress_allow_key (an LPM trie key: Prefixlen
+// is host order and counts the bits after it that must match).
+type egressAllowKey struct {
+	Prefixlen uint32
+	PodIP     [4]byte
+	Proto     uint8
+	Pad       uint8
+	Port      [2]byte // 0 = every port
+	Dst       [4]byte
+}
+
+// egressAllowFixedBits is the pod IP, proto and port part of an allow key,
+// always matched whole.
+const egressAllowFixedBits = 64
+
+// egressAllowMax is netdp_egress_allow's max_entries.
+const egressAllowMax = 8192
+
+type egressExceptKey struct {
+	Prefixlen uint32
+	Dst       [4]byte
+}
+
+type egressExcept struct {
+	Hard uint8
+	Bits uint8
+}
+
+// snatCfg mirrors struct snat_cfg: the egress SNAT source (network order), its
+// source port range (host order) and the timeouts of sessions that are not
+// established.
+type snatCfg struct {
+	SNATIP          [4]byte
+	PortLo          uint16
+	PortHi          uint16
+	TCPTransitoryNs uint64
+	UDPUnrepliedNs  uint64
+}
+
+// Timeouts of egress sessions that are not established (established ones use
+// flowCfg): a TCP session before its first reply or once a FIN or RST was
+// seen, 4m (RFC 5382 REQ-5, the transitory idle timeout); a UDP session before
+// its first reply, 2m (RFC 4787 REQ-5, the least a mapping may live).
+const (
+	defaultTCPTransitory = 4 * time.Minute
+	defaultUDPUnreplied  = 2 * time.Minute
+)
+
+// snatKey, snatVal, snatRevKey and snatRev mirror the egress session tables
+// (netdp_snat, netdp_snat_rev), for the sweep.
+type snatKey struct {
+	PodIP      [4]byte
+	RemoteIP   [4]byte
+	PodPort    [2]byte
+	RemotePort [2]byte
+	Proto      uint8
+	Pad        [3]byte
+}
+
+type snatVal struct {
+	Seen     uint64
+	SNATPort [2]byte
+	State    uint8
+	Pad      [5]byte
+}
+
+const snatReplied = 1 // SNAT_REPLIED
+
+type snatRevKey struct {
+	RemoteIP   [4]byte
+	SNATIP     [4]byte
+	RemotePort [2]byte
+	SNATPort   [2]byte
+	Proto      uint8
+	Pad        [3]byte
+}
+
+type snatRev struct {
+	PodIP   [4]byte
+	Ifindex uint32
+	PodPort [2]byte
+	PodMAC  [6]byte
+	HostMAC [6]byte
+	Pad     [2]byte
+}
+
+// Egress session quotas, enforced by the sweep (netdp_snat_over): a pod over
+// either opens no new session until it is back under. The tables hold 65536
+// sessions, a remote endpoint has as many ports as the SNAT range.
+var (
+	snatQuotaPod      = 4096
+	snatQuotaEndpoint = 1024
+)
+
+// Default egress SNAT source port range: above the kernel's default
+// ip_local_port_range (32768-60999), so a reply to the node's own sockets and
+// a reply to a pod's session never carry the same destination port. (A reply
+// is matched on its whole 4-tuple as well, so an overlap would have to repeat
+// the remote endpoint too to mix them up.)
+const (
+	defaultSNATPortLo = 61000
+	defaultSNATPortHi = 65535
+)
+
+// egressExceptMap is workload.EgressExcepts as netdp_egress_except holds them.
+// A range inside a hard range is hard too: the datapath reads only the longest
+// matching range.
+func egressExceptMap() map[egressExceptKey]egressExcept {
+	out := map[egressExceptKey]egressExcept{}
+	for _, r := range workload.EgressExcepts {
+		hard := r.Hard
+		for _, o := range workload.EgressExcepts {
+			if o.Hard && o.Prefix.Bits() <= r.Prefix.Bits() && o.Prefix.Contains(r.Prefix.Addr()) {
+				hard = true
+			}
+		}
+		e := egressExcept{Bits: uint8(r.Prefix.Bits())}
+		if hard {
+			e.Hard = 1
+		}
+		out[egressExceptKey{Prefixlen: uint32(r.Prefix.Bits()), Dst: r.Prefix.Masked().Addr().As4()}] = e
+	}
+	return out
+}
+
 const (
 	ipprotoTCP = 6
 	ipprotoUDP = 17
@@ -101,7 +231,8 @@ func protoNumber(p string) (uint8, error) {
 }
 
 // Counter names, in the C enum's order.
-var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow"}
+var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
+	"out_egress", "out_egress_full", "in_egress", "in_egress_stale"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -123,6 +254,11 @@ type Datapath struct {
 	// accepts that IP as a source only on that veth.
 	podVeth map[[4]byte]uint32
 	veths   map[string]int // host veth name -> ifindex
+	// egress holds every pod's egress allows (netdp_egress_allow).
+	egress map[egressAllowKey]uint8
+	// snat is the egress SNAT source and port range; SNATIP follows the bound
+	// NIC's primary IPv4 address (zero: no egress SNAT).
+	snat snatCfg
 
 	// Loaded object (nil until LoadObject and after Unload) and its attachments.
 	coll      *ebpf.Collection
@@ -141,6 +277,7 @@ func New(logger *slog.Logger) *Datapath {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	warnLocalPortOverlap(logger, defaultSNATPortLo, defaultSNATPortHi)
 	return &Datapath{
 		logger:     logger,
 		flow:       defaultFlowCfg,
@@ -151,8 +288,14 @@ func New(logger *slog.Logger) *Datapath {
 		localAddrs: map[[4]byte]bool{},
 		podVeth:    map[[4]byte]uint32{},
 		veths:      map[string]int{},
-		vethLinks:  map[string]link.Link{},
-		vethIdx:    map[string]int{},
+		egress:     map[egressAllowKey]uint8{},
+		snat: snatCfg{
+			PortLo: defaultSNATPortLo, PortHi: defaultSNATPortHi,
+			TCPTransitoryNs: uint64(defaultTCPTransitory.Nanoseconds()),
+			UDPUnrepliedNs:  uint64(defaultUDPUnreplied.Nanoseconds()),
+		},
+		vethLinks: map[string]link.Link{},
+		vethIdx:   map[string]int{},
 	}
 }
 
@@ -240,8 +383,10 @@ func (d *Datapath) LoadObject(objPath string) error {
 	return nil
 }
 
-// flowTables are the maps the ingress program fills as clients arrive.
-var flowTables = []string{"netdp_flows", "netdp_flows_syn"}
+// flowTables are the maps the programs fill as traffic arrives: the VIP flows
+// (ingress) and the egress SNAT sessions (egress). Carrying the sessions keeps
+// the pods' outbound connections alive across a swap.
+var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev"}
 
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
@@ -393,7 +538,92 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncLocal(coll, d.local, d.localAddrs),
 		syncPodVeth(coll, d.podVeth),
 		writeFlowCfg(coll, d.flow),
+		syncEgress(coll, d.egress),
+		writeSNATCfg(coll, d.snat),
 	)
+}
+
+// syncEgress fills the egress allows and the built-in except ranges when the
+// object has them. An object built before egress SNAT lets no pod out.
+func syncEgress(coll *ebpf.Collection, egress map[egressAllowKey]uint8) error {
+	a, e := coll.Maps["netdp_egress_allow"], coll.Maps["netdp_egress_except"]
+	if a == nil || e == nil {
+		return nil
+	}
+	// The except ranges first: an allow never runs without them.
+	return errors.Join(syncMap(e, egressExceptMap()), syncMap(a, egress))
+}
+
+// writeSNATCfg sets the egress SNAT source and port range in an object that has
+// netdp_snat_cfg.
+func writeSNATCfg(coll *ebpf.Collection, sc snatCfg) error {
+	m := coll.Maps["netdp_snat_cfg"]
+	if m == nil {
+		return nil
+	}
+	return m.Put(uint32(0), sc)
+}
+
+// refreshSNATLocked points the egress SNAT at the bound NIC's primary IPv4
+// address (the first non-secondary, global-scope one that is not the VIP), the
+// address replies come back to. No NIC or no such address: no SNAT.
+func (d *Datapath) refreshSNATLocked() error {
+	var want [4]byte
+	if d.nic != "" {
+		l, err := netlink.LinkByName(d.nic)
+		if err != nil {
+			return fmt.Errorf("netdp: snat source: interface %q: %w", d.nic, err)
+		}
+		addrs, err := netlink.AddrList(l, netlink.FAMILY_V4)
+		if err != nil {
+			return fmt.Errorf("netdp: snat source: addresses of %q: %w", d.nic, err)
+		}
+		want = primaryIPv4(addrs, d.cfg.VIP)
+	}
+	if want == d.snat.SNATIP {
+		return nil
+	}
+	d.snat.SNATIP = want
+	d.logger.Info("netdp: egress snat source", "interface", d.nic, "address", net.IP(want[:]))
+	if d.coll == nil {
+		return nil
+	}
+	return writeSNATCfg(d.coll, d.snat)
+}
+
+// primaryIPv4 picks the egress SNAT source among an interface's addresses.
+func primaryIPv4(addrs []netlink.Addr, vip [4]byte) [4]byte {
+	for _, a := range addrs {
+		ip := a.IP.To4()
+		if ip == nil || a.Flags&unix.IFA_F_SECONDARY != 0 || a.Scope != unix.RT_SCOPE_UNIVERSE {
+			continue
+		}
+		if v := [4]byte(ip); v != vip {
+			return v
+		}
+	}
+	return [4]byte{}
+}
+
+// warnLocalPortOverlap logs when the node's ip_local_port_range overlaps the
+// egress SNAT port range (best effort: the file may be unreadable).
+func warnLocalPortOverlap(logger *slog.Logger, lo, hi uint16) {
+	b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
+	if err != nil {
+		return
+	}
+	f := strings.Fields(string(b))
+	if len(f) != 2 {
+		return
+	}
+	klo, err1 := strconv.Atoi(f[0])
+	khi, err2 := strconv.Atoi(f[1])
+	if err1 != nil || err2 != nil {
+		return
+	}
+	if klo <= int(hi) && int(lo) <= khi {
+		logger.Warn("netdp: ip_local_port_range overlaps the egress SNAT port range", "local", string(b[:len(b)-1]), "snat_lo", lo, "snat_hi", hi)
+	}
 }
 
 // syncPodVeth fills netdp_pod_veth when the object has it. An object built
@@ -428,6 +658,19 @@ func (d *Datapath) setFlowTimeouts(tcp, udp time.Duration) error {
 	return writeFlowCfg(d.coll, d.flow)
 }
 
+// setSNATTimeouts changes the timeouts of egress sessions that are not
+// established (tests use it to expire them without waiting minutes).
+func (d *Datapath) setSNATTimeouts(tcpTransitory, udpUnreplied time.Duration) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.snat.TCPTransitoryNs = uint64(tcpTransitory.Nanoseconds())
+	d.snat.UDPUnrepliedNs = uint64(udpUnreplied.Nanoseconds())
+	if d.coll == nil {
+		return nil
+	}
+	return writeSNATCfg(d.coll, d.snat)
+}
+
 // syncLocal fills netdp_local_out when the object has it. An object built
 // before local_ports has no such map: VIP steering still works on it, and
 // LocalReady reports every local_ports endpoint as not ready (fail closed).
@@ -451,10 +694,12 @@ func (d *Datapath) SetLocalAddrs(addrs []netip.Addr) error {
 		}
 	}
 	d.localAddrs = want
+	// The NIC's address may have changed too: follow it.
+	snatErr := d.refreshSNATLocked()
 	if d.coll == nil {
-		return nil
+		return snatErr
 	}
-	return syncLocal(d.coll, d.local, d.localAddrs)
+	return errors.Join(snatErr, syncLocal(d.coll, d.local, d.localAddrs))
 }
 
 // LocalReady reports whether the pod of sandboxID is fenced: an object with
@@ -521,8 +766,9 @@ func (d *Datapath) BindInterface(name string) error {
 	}
 	d.nic = name
 	d.cfg.NICIfindex = uint32(l.Attrs().Index)
+	snatErr := d.refreshSNATLocked()
 	if d.coll == nil {
-		return nil
+		return snatErr
 	}
 	if d.nicLink != nil {
 		_ = d.nicLink.Close()
@@ -531,7 +777,7 @@ func (d *Datapath) BindInterface(name string) error {
 	if err := d.attachNICLocked(); err != nil {
 		return err
 	}
-	return d.writeConfig()
+	return errors.Join(snatErr, d.writeConfig())
 }
 
 func (d *Datapath) attachNICLocked() error {
@@ -594,6 +840,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	ipOwner := map[[4]byte]string{}
 	veths := map[string]int{}
 	owner := map[portKey]string{}
+	egress := map[egressAllowKey]uint8{}
 	for _, ep := range eps {
 		name, err := podnet.HostVethName(ep.SandboxID)
 		if err != nil {
@@ -621,6 +868,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		for _, lp := range ep.LocalPorts {
 			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
 		}
+		if err := claimEgress(egress, ep.Name, dest.PodIP, ep.Egress); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	// Fence every pod veth on the node, not only the endpoints the engine
 	// reported this time: a pod whose status read failed (or that the engine
@@ -632,7 +882,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	} else {
 		errs = append(errs, fmt.Errorf("list links: %w", err))
 	}
-	d.in, d.out, d.local, d.podVeth, d.veths = in, out, local, podVeth, veths
+	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
 			errs = append(errs, d.attachVethsLocked())
@@ -656,7 +906,38 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := syncPodVeth(d.coll, d.podVeth); err != nil {
 		errs = append(errs, err)
 	}
+	if err := syncEgress(d.coll, d.egress); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
+}
+
+// claimEgress adds one endpoint's egress allows to the desired map: all of
+// them, or, when they would overflow netdp_egress_allow, none (reported).
+func claimEgress(egress map[egressAllowKey]uint8, name string, podIP [4]byte, rules []workload.EgressRule) error {
+	add := map[egressAllowKey]uint8{}
+	for _, r := range rules {
+		proto, err := protoNumber(r.Proto)
+		if err != nil {
+			return fmt.Errorf("%s: egress %v: %w", name, r, err)
+		}
+		p := r.Prefix.Masked()
+		if !p.Addr().Is4() {
+			return fmt.Errorf("%s: egress %v: only IPv4", name, r)
+		}
+		k := egressAllowKey{
+			Prefixlen: egressAllowFixedBits + uint32(p.Bits()),
+			PodIP:     podIP, Proto: proto, Port: be16(r.Port), Dst: p.Addr().As4(),
+		}
+		add[k] = uint8(p.Bits())
+	}
+	if len(egress)+len(add) > egressAllowMax {
+		return fmt.Errorf("%s: %d egress rules do not fit (netdp_egress_allow holds %d, %d in use)", name, len(add), egressAllowMax, len(egress))
+	}
+	for k, v := range add {
+		egress[k] = v
+	}
+	return nil
 }
 
 // claimPodIP binds dest's pod IP to dest's veth. An IP already in owner stays
@@ -792,16 +1073,20 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		return netdpmetrics.NetdpMetrics{}, err
 	}
 	return netdpmetrics.NetdpMetrics{
-		InSteeredTotal:  c["in_steered"],
-		InNotLbSrcTotal: c["in_not_lb_src"],
-		InNoPortTotal:   c["in_no_port"],
-		InErrTotal:      c["in_err"],
-		OutSnatTotal:    c["out_snat"],
-		OutErrTotal:     c["out_err"],
-		OutLocalTotal:   c["out_local"],
-		OutDeniedTotal:  c["out_denied"],
-		OutNoFlowTotal:  c["out_no_flow"],
-		SteeredPorts:    uint64(len(ports)),
+		InSteeredTotal:     c["in_steered"],
+		InNotLbSrcTotal:    c["in_not_lb_src"],
+		InNoPortTotal:      c["in_no_port"],
+		InErrTotal:         c["in_err"],
+		OutSnatTotal:       c["out_snat"],
+		OutErrTotal:        c["out_err"],
+		OutLocalTotal:      c["out_local"],
+		OutDeniedTotal:     c["out_denied"],
+		OutNoFlowTotal:     c["out_no_flow"],
+		OutEgressTotal:     c["out_egress"],
+		OutEgressFullTotal: c["out_egress_full"],
+		InEgressTotal:      c["in_egress"],
+		InEgressStaleTotal: c["in_egress_stale"],
+		SteeredPorts:       uint64(len(ports)),
 	}, nil
 }
 

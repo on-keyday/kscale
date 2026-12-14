@@ -57,6 +57,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		CpuLimitMillicores: req.CpuLimitMillicores,
 		MemoryLimitBytes:   req.MemoryLimitBytes,
 		SecretEnv:          req.SecretEnv,
+		Egress:             req.Egress,
 	}
 	h.store[req.Name] = obj
 	h.gen = desiredstate.NextGeneration(h.gen)
@@ -81,6 +82,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		CpuLimitMillicores: req.CpuLimitMillicores,
 		MemoryLimitBytes:   req.MemoryLimitBytes,
 		SecretEnv:          req.SecretEnv,
+		Egress:             req.Egress,
 	}
 	h.mu.Unlock()
 	h.notify()

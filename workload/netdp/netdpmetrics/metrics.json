@@ -50,6 +50,26 @@
             "name": "out_no_flow_total",
             "type": "uint64",
             "help": "Packets a pod sent from a VIP port to a client no flow in the flow table matches, or whose flow expired (dropped)."
+        },
+        {
+            "name": "out_egress_total",
+            "type": "uint64",
+            "help": "Packets a pod started to a destination its egress declaration allows, SNATed to the node's address and sent out of the bound interface."
+        },
+        {
+            "name": "out_egress_full_total",
+            "type": "uint64",
+            "help": "New egress sessions dropped: no free SNAT source port for the destination, a full session table, or the pod over its session quota."
+        },
+        {
+            "name": "in_egress_total",
+            "type": "uint64",
+            "help": "Replies to a pod's egress session, DNATed back to the pod and redirected into it."
+        },
+        {
+            "name": "in_egress_stale_total",
+            "type": "uint64",
+            "help": "Packets to a reserved SNAT port whose session expired or moved (left to the kernel)."
         }
     ]
 }

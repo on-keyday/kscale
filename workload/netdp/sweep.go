@@ -1,0 +1,156 @@
+package netdp
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/cilium/ebpf"
+	"golang.org/x/sys/unix"
+)
+
+// SweepStats is what one SweepSNAT pass saw and did.
+type SweepStats struct {
+	Live       int // sessions still valid
+	Expired    int // sessions removed
+	Orphans    int // reservations removed (no session, or the session moved to another port)
+	OverQuota  int // pods that may open no new session until the next sweep
+	SNATLoaded bool
+}
+
+// SweepSNAT removes the egress sessions that are over and the port reservations
+// they leave behind, and marks the pods over their session quota. The session
+// tables are plain hashes (an entry is never pushed out by others' traffic), so
+// this sweep is what frees them; the datapath itself only takes over an expired
+// port it happens to draw. It runs after every endpoint sync.
+//
+// An entry is checked again right before it is deleted: the datapath may have
+// refreshed a session, or recorded the session of a reservation it had just
+// made, since the scan.
+func (d *Datapath) SweepSNAT() (SweepStats, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var st SweepStats
+	if d.coll == nil {
+		return st, nil
+	}
+	fwd, rev, over := d.coll.Maps["netdp_snat"], d.coll.Maps["netdp_snat_rev"], d.coll.Maps["netdp_snat_over"]
+	if fwd == nil || rev == nil || over == nil {
+		return st, nil // an object built before egress SNAT
+	}
+	st.SNATLoaded = true
+	now, err := ktimeCoarse()
+	if err != nil {
+		return st, err
+	}
+	expired := func(k snatKey, v snatVal) bool {
+		return int64(now-v.Seen) >= int64(d.sessionTimeout(k.Proto, v.State))
+	}
+
+	type endpoint struct {
+		pod, remote [4]byte
+		port        [2]byte
+		proto       uint8
+	}
+	perPod := map[[4]byte]int{}
+	perEndpoint := map[endpoint]int{}
+	var stale []snatKey
+	var k snatKey
+	var v snatVal
+	it := fwd.Iterate()
+	for it.Next(&k, &v) {
+		if expired(k, v) {
+			stale = append(stale, k)
+			continue
+		}
+		st.Live++
+		perPod[k.PodIP]++
+		perEndpoint[endpoint{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}]++
+	}
+	var errs []error
+	if err := it.Err(); err != nil {
+		errs = append(errs, fmt.Errorf("scan netdp_snat: %w", err))
+	}
+	for _, k := range stale {
+		if err := fwd.Lookup(k, &v); err != nil || !expired(k, v) {
+			continue
+		}
+		if err := fwd.Delete(k); err == nil {
+			st.Expired++
+		} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
+			errs = append(errs, err)
+		}
+	}
+
+	// A reservation whose session is gone, or points at another port.
+	orphan := func(rk snatRevKey, rv snatRev) bool {
+		fk := snatKey{PodIP: rv.PodIP, RemoteIP: rk.RemoteIP, PodPort: rv.PodPort, RemotePort: rk.RemotePort, Proto: rk.Proto}
+		var fv snatVal
+		if err := fwd.Lookup(fk, &fv); err != nil {
+			return true
+		}
+		return fv.SNATPort != rk.SNATPort
+	}
+	var orphans []snatRevKey
+	var rk snatRevKey
+	var rv snatRev
+	rit := rev.Iterate()
+	for rit.Next(&rk, &rv) {
+		if orphan(rk, rv) {
+			orphans = append(orphans, rk)
+		}
+	}
+	if err := rit.Err(); err != nil {
+		errs = append(errs, fmt.Errorf("scan netdp_snat_rev: %w", err))
+	}
+	for _, rk := range orphans {
+		if err := rev.Lookup(rk, &rv); err != nil || !orphan(rk, rv) {
+			continue
+		}
+		if err := rev.Delete(rk); err == nil {
+			st.Orphans++
+		} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
+			errs = append(errs, err)
+		}
+	}
+
+	want := map[[4]byte]bool{}
+	for pod, n := range perPod {
+		if n > snatQuotaPod {
+			want[pod] = true
+		}
+	}
+	for e, n := range perEndpoint {
+		if n > snatQuotaEndpoint {
+			want[e.pod] = true
+		}
+	}
+	st.OverQuota = len(want)
+	if err := syncSet(over, want, uint8(1)); err != nil {
+		errs = append(errs, fmt.Errorf("netdp_snat_over: %w", err))
+	}
+	return st, errors.Join(errs...)
+}
+
+// sessionTimeout mirrors session_timeout in netdp.c.
+func (d *Datapath) sessionTimeout(proto, state uint8) uint64 {
+	switch {
+	case state == snatReplied && proto == ipprotoTCP:
+		return d.flow.TCPTimeoutNs
+	case state == snatReplied:
+		return d.flow.UDPTimeoutNs
+	case proto == ipprotoTCP:
+		return d.snat.TCPTransitoryNs
+	default:
+		return d.snat.UDPUnrepliedNs
+	}
+}
+
+// ktimeCoarse reads the clock bpf_ktime_get_coarse_ns reads (CLOCK_MONOTONIC,
+// coarse), so a session's stamp compares with it.
+func ktimeCoarse() (uint64, error) {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC_COARSE, &ts); err != nil {
+		return 0, fmt.Errorf("netdp: clock: %w", err)
+	}
+	return uint64(ts.Nano()), nil
+}

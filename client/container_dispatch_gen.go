@@ -122,6 +122,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.SecretEnv = l
 		}
+		if v, ok := args["egress"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg egress: %w", err)
+			}
+			dto.Egress = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err
