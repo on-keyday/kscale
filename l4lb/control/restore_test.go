@@ -35,7 +35,7 @@ func (d *recordingDriver) UpdateDestinations(dests l4lbdrv.DestinationEntries) e
 // interface is refused, since XDP cannot move once attached.
 func TestRestoredL4lbYieldsToTheControlPlane(t *testing.T) {
 	var drv *recordingDriver
-	c := New(&l4lbdrv.FixedConfig{}, func(_ *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig) (Driver, error) {
+	c := New(&l4lbdrv.FixedConfig{}, func(_ *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig, _ Driver) (Driver, error) {
 		drv = &recordingDriver{built: *dyn}
 		return drv, nil
 	}, nil)
@@ -93,7 +93,7 @@ func (errCloseDriver) Close() error { return errors.New("detach failed") }
 // TestStopSucceedsOnceTornDown: Stop reports success when the driver is gone even
 // if its Close errored, so the caller does not keep believing it runs.
 func TestStopSucceedsOnceTornDown(t *testing.T) {
-	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig) (Driver, error) {
+	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) {
 		return errCloseDriver{&StubDriver{}}, nil
 	}, nil)
 	if err := c.Start(context.Background()); err != nil {
