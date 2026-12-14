@@ -1,0 +1,59 @@
+package reconcile
+
+import (
+	"context"
+	"testing"
+
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service/secret"
+)
+
+// TestSecretRequestsAcceptOnlyFirst: the requests carry each secret's config ID, the
+// accept-only ones first and the active (last applied) one last, whatever order the
+// store lists them in.
+func TestSecretRequestsAcceptOnlyFirst(t *testing.T) {
+	store := secret.NewStore()
+	h := &secret.Handlers{Store: store}
+	for _, n := range []string{"a", "b", "c", "a"} { // a's re-apply is the active one
+		if _, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	desired := store.Desired()
+	var active secret.Config
+	for _, c := range desired {
+		if !c.AcceptOnly {
+			active = c
+		}
+	}
+	reqs := secretRequests(desired)
+	if len(reqs) != 3 {
+		t.Fatalf("%d requests, want 3", len(reqs))
+	}
+	seen := map[uint32]bool{}
+	for i, r := range reqs {
+		last := i == len(reqs)-1
+		if r.AcceptOnly == last {
+			t.Fatalf("request %d: accept_only=%v; want the active config only last", i, r.AcceptOnly)
+		}
+		if seen[r.ConfigId] {
+			t.Fatalf("config ID %d sent twice", r.ConfigId)
+		}
+		seen[r.ConfigId] = true
+		if len(r.SharedSecret) != 16 {
+			t.Fatalf("request %d: %d-byte key", i, len(r.SharedSecret))
+		}
+		if i > 0 && !last && reqs[i-1].ConfigId > r.ConfigId {
+			t.Fatal("accept-only configs not in config ID order")
+		}
+	}
+	if got := reqs[len(reqs)-1].ConfigId; got != uint32(active.ConfigID) {
+		t.Fatalf("last request carries config %d, want the active %d", got, active.ConfigID)
+	}
+}
+
+func TestSecretRequestsEmpty(t *testing.T) {
+	if reqs := secretRequests(nil); len(reqs) != 0 {
+		t.Fatalf("%d requests for no secret", len(reqs))
+	}
+}

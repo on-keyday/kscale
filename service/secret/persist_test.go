@@ -13,7 +13,9 @@ func TestPersistRoundTripRawBytes(t *testing.T) {
 	// Deliberately invalid UTF-8: lone continuation / overlong / 0xff bytes.
 	raw := string([]byte{0x80, 0xff, 0xc0, 0x00, 0x01, 0xfe, 0x9f, 0xa2, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88})
 	s := NewStore()
-	s.set("quic-lb-key", entry{value: raw, length: 16})
+	if _, err := s.set("quic-lb-key", raw); err != nil {
+		t.Fatal(err)
+	}
 
 	snap, err := s.Snapshot()
 	if err != nil {

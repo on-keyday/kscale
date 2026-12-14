@@ -1,6 +1,7 @@
 package lbconnid
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -12,13 +13,30 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+// QUICLBConnIDGenerator issues QUIC-LB connection IDs (draft-ietf-quic-load-balancers)
+// for the active config: the first 3 bits carry the config ID (the "config rotation"
+// codepoint) and the rest is the server ID + nonce, encrypted with that config's key.
+// The control plane assigns the config ID together with the key (SetConfig), so every
+// node issues the same codepoint for the same key and the load balancer can pick the
+// key by it. Without a config the codepoint is 0b111 and the CID is not encrypted.
 type QUICLBConnIDGenerator struct {
 	rw        sync.RWMutex // Ensure thread-safe access to the generator
 	serverID  uint32
-	sharedKey cipher.Block // maybe nil, if no shared key is used
+	sharedKey cipher.Block // nil until SetConfig
+	rawKey    []byte       // the key sharedKey was made from, to make a repeated SetConfig a no-op
+	configID  uint8        // the active config's codepoint; meaningful only while sharedKey != nil
 	connIDLen uint8
-	rotation  uint8 // Rotation counter for the first byte
 }
+
+// MaxConfigID is the highest config ID a config may use; UnconfiguredConfigID (0b111)
+// is reserved for CIDs issued without a config (draft-ietf-quic-load-balancers §3.1).
+const (
+	MaxConfigID          = 6
+	UnconfiguredConfigID = 7
+)
+
+// KeyLen is the only key length the load balancer accepts: its decrypt is AES-128.
+const KeyLen = 16
 
 const QUICLB_DEBUG_ENV = "QUICLB_DEBUG"
 
@@ -36,24 +54,15 @@ const MaxConnectionIDSize = 20
 
 var _ [MaxConnectionIDSize - MinConnectionIDSize]uint8 // must be positive
 
-func NewQUICLBConnIDGenerator(serverID uint32, sharedKey []byte, connIDLen uint8) *QUICLBConnIDGenerator {
+// NewQUICLBConnIDGenerator returns a generator with no config: it issues 0b111 CIDs
+// until SetConfig.
+func NewQUICLBConnIDGenerator(serverID uint32, connIDLen uint8) *QUICLBConnIDGenerator {
 	if connIDLen < MinConnectionIDSize || connIDLen > MaxConnectionIDSize {
 		panic(fmt.Errorf("connIDLen must be between 9 and 20, got %d", connIDLen))
 	}
-	printDebugInfo("DEBUG: AES key: %x\n", sharedKey)
-	var block cipher.Block
-	if len(sharedKey) != 0 {
-		var err error
-		block, err = aes.NewCipher(sharedKey)
-		if err != nil {
-			panic(fmt.Errorf("failed to create AES cipher: %w", err))
-		}
-	}
 	return &QUICLBConnIDGenerator{
 		serverID:  serverID,
-		sharedKey: block,
 		connIDLen: connIDLen,
-		rotation:  0, // Initial rotation value
 	}
 }
 
@@ -164,17 +173,18 @@ func (g *QUICLBConnIDGenerator) GenerateConnectionID() (quic.ConnectionID, error
 		return quic.ConnectionID{}, fmt.Errorf("generating conn ID failed: %w", err)
 	}
 	g.rw.RLock()
-	rotation := g.rotation
+	configID := g.configID
 	sharedKey := g.sharedKey
+	serverID := g.serverID
 	g.rw.RUnlock()
 	if sharedKey == nil {
 		printDebugInfo("DEBUG: No shared key, set rotation bit 0b111\n")
-		rotation = 7 // Set rotation to 0b111 if no shared key is used
+		configID = UnconfiguredConfigID
 	}
 	v := &LBConnectionIDHead{}
 	v.Decode(cid[:])
-	v.FirstByte.SetConfigRotation(rotation)
-	v.ServerId = g.serverID
+	v.FirstByte.SetConfigRotation(configID)
+	v.ServerId = serverID
 	plainCIDHead := v.MustEncode()
 	copy(cid[:], plainCIDHead)
 	cipherCID, err := generateConnectionID(sharedKey, cid[:g.connIDLen])
@@ -200,63 +210,43 @@ func (g *QUICLBConnIDGenerator) ServerID() uint32 {
 	return g.serverID
 }
 
-func (g *QUICLBConnIDGenerator) Rotation() uint8 {
-	return g.rotation
-}
-
-func (g *QUICLBConnIDGenerator) NextRotation() uint8 {
-	// Return the next rotation value, which is incremented by 1 and wraps around at 7
-	return (g.rotation + 1) % 7
-}
-
-// Caller must guarantee the rotated shared key is shared with the LB.
-// and the new shared key must be the same length as the original one.
-func (g *QUICLBConnIDGenerator) RotateKey(newSharedKey []byte) error {
-	if g.sharedKey != nil {
-		g.rw.RLock()
-		sharedKey := g.sharedKey
-		g.rw.RUnlock()
-		if len(newSharedKey) != sharedKey.BlockSize() {
-			return fmt.Errorf("new shared key must be %d bytes long", sharedKey.BlockSize())
-		}
+// ConfigID returns the codepoint new CIDs carry: the active config's ID, or
+// UnconfiguredConfigID before SetConfig.
+func (g *QUICLBConnIDGenerator) ConfigID() uint8 {
+	g.rw.RLock()
+	defer g.rw.RUnlock()
+	if g.sharedKey == nil {
+		return UnconfiguredConfigID
 	}
-	block, err := aes.NewCipher(newSharedKey)
-	if err != nil {
-		return fmt.Errorf("failed to create new AES cipher: %w", err)
+	return g.configID
+}
+
+// SetConfig makes (id, key) the active config: every CID issued after it carries id
+// and is encrypted with key, and none is issued with the previous config (draft §3.1,
+// MUST NOT). The load balancers must already accept (id, key) (§3.1: configs go to
+// load balancers before servers); the control plane does not order that yet. The
+// same (id, key) again changes nothing (the control plane re-sends the set on every
+// reconnect) and reports changed=false. id 7 (0b111) is reserved and refused.
+func (g *QUICLBConnIDGenerator) SetConfig(id uint8, key []byte) (changed bool, err error) {
+	if id > MaxConfigID {
+		return false, fmt.Errorf("QUIC-LB config ID %d out of range 0..%d (%d is reserved)", id, MaxConfigID, UnconfiguredConfigID)
+	}
+	if len(key) != KeyLen {
+		return false, fmt.Errorf("QUIC-LB key must be %d bytes long, got %d", KeyLen, len(key))
 	}
 	g.rw.Lock()
+	defer g.rw.Unlock()
+	if g.sharedKey != nil && g.configID == id && bytes.Equal(g.rawKey, key) {
+		return false, nil
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return false, fmt.Errorf("failed to create AES cipher: %w", err)
+	}
 	g.sharedKey = block
-	/*
-		   spec says
-			```
-			2.2.  Configuration Failover
-
-			A server that is configured to use QUIC-LB might be forced to accept
-			new connections without having received a current configuration.  A
-			server without QUIC-LB configuration can accept connections, but it
-			SHOULD generate initial connection IDs with the config rotation bits
-			set to 0b111 and avoid sending the client connection IDs in
-			NEW_CONNECTION_ID frames or the preferred_address transport
-			parameter.  Servers in this state SHOULD use the
-			"disable_active_migration" transport parameter until a valid
-			configuration is received.
-
-			A load balancer that sees a connection ID with config rotation bits
-			set to 0b111 MUST route using an algorithm based solely on the
-			address/port 4-tuple, which is consistent well beyond the QUIC
-			handshake.  However, a load balancer MAY observe the connection IDs
-			used during the handshake and populate a connection ID table that
-			allows the connection to survive a NAT rebinding, and reduces the
-			probability of connection failure due to a change in the number of
-			servers.
-			```
-			so rotation bit should be less than 7= 0b111
-	*/
-	newRotation := g.NextRotation()
-	g.rotation = newRotation
-	g.rw.Unlock()
-	printDebugInfo("DEBUG: New AES key: %x rotation: %d\n", newSharedKey, newRotation)
-	return nil
+	g.rawKey = append([]byte(nil), key...)
+	g.configID = id
+	return true, nil
 }
 
 var _ quic.ConnectionIDGenerator = &QUICLBConnIDGenerator{}

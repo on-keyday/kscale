@@ -17,6 +17,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/on-keyday/kscale/dataplane"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/router/dev"
 	"github.com/on-keyday/kscale/stat"
@@ -84,7 +85,7 @@ func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb
 
 // SyncSecret / BindInterface / UpdateMtu are l4lb-specific and have no meaning for
 // router; they are no-ops so the shared DataplaneService surface stays uniform.
-func (c *Controller) SyncSecret(_ []byte) error                   { return nil }
+func (c *Controller) SyncSecret(dataplane.SecretConfig) error     { return nil }
 func (c *Controller) BindInterface(_ string) error                { return nil }
 func (c *Controller) UpdateMtu(_ uint16) error                    { return nil }
 func (c *Controller) UpdateDestinations(_ []stat.DestEntry) error { return nil } // l4lb-only

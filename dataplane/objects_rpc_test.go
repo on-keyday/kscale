@@ -20,7 +20,7 @@ func (nopHooks) DpType() string                            { return "test" }
 func (nopHooks) Start(context.Context) error               { return nil }
 func (nopHooks) Stop() error                               { return nil }
 func (nopHooks) UpdateVip(netip.Addr, bool) error          { return nil }
-func (nopHooks) SyncSecret([]byte) error                   { return nil }
+func (nopHooks) SyncSecret(SecretConfig) error             { return nil }
 func (nopHooks) BindInterface(string) error                { return nil }
 func (nopHooks) UpdateMtu(uint16) error                    { return nil }
 func (nopHooks) SetServerID(uint32)                        {}

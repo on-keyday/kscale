@@ -442,7 +442,7 @@ type workloadHooks struct {
 func (h *workloadHooks) DpType() string                            { return "workload" }
 func (h *workloadHooks) Start(ctx context.Context) error           { h.lc.SetRunning(); return nil }
 func (h *workloadHooks) Stop() error                               { h.lc.SetStopped(); return nil }
-func (h *workloadHooks) SyncSecret([]byte) error                   { return nil }
+func (h *workloadHooks) SyncSecret(dataplane.SecretConfig) error   { return nil }
 func (h *workloadHooks) UpdateMtu(uint16) error                    { return nil }
 func (h *workloadHooks) SetServerID(uint32)                        {}
 func (h *workloadHooks) UpdateDestinations([]stat.DestEntry) error { return nil }

@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/on-keyday/kscale/consts"
+	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/popcache/server"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/stat"
@@ -173,8 +174,16 @@ func (c *Controller) SetWasmComputeBudgets(defaultMs, maxMs uint32) {
 // ReloadTlsCert re-reads the cert/key from disk and swaps the live certificate.
 func (c *Controller) ReloadTlsCert() error { return c.srv.ReloadTlsCert() }
 
-// SyncSecret rotates the QUIC-LB shared secret.
-func (c *Controller) SyncSecret(secret []byte) error { return c.srv.SyncSecret(secret) }
+// SyncSecret makes an active QUIC-LB config the one new connection IDs are issued
+// with. An accept-only config is for the load balancers alone: a server never issues
+// with it, and the QUIC stack finds its own connections by the CIDs it issued, so
+// there is nothing to do.
+func (c *Controller) SyncSecret(cfg dataplane.SecretConfig) error {
+	if cfg.AcceptOnly {
+		return nil
+	}
+	return c.srv.SetQUICLBConfig(cfg.ConfigID, cfg.Key)
+}
 
 // SetServerID updates the server ID used by the connection-ID generator and
 // records it for the peering-identity report (LbId).

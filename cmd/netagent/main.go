@@ -63,7 +63,7 @@ func newNetHooks(logger *slog.Logger) *netHooks {
 func (h *netHooks) DpType() string                            { return "net" }
 func (h *netHooks) Start(context.Context) error               { h.lc.SetRunning(); return nil }
 func (h *netHooks) Stop() error                               { h.lc.SetStopped(); return nil }
-func (h *netHooks) SyncSecret([]byte) error                   { return nil }
+func (h *netHooks) SyncSecret(dataplane.SecretConfig) error   { return nil }
 func (h *netHooks) UpdateMtu(uint16) error                    { return nil }
 func (h *netHooks) SetServerID(uint32)                        {}
 func (h *netHooks) UpdateDestinations([]stat.DestEntry) error { return nil }

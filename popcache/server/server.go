@@ -320,7 +320,7 @@ func NewServer(config Config, logger *slog.Logger) (*Server, error) {
 		Config:       config,
 		cache:        c,
 		ec:           ec,
-		sharedSecret: lbconnid.NewQUICLBConnIDGenerator(config.ServerID, []byte{}, 17),
+		sharedSecret: lbconnid.NewQUICLBConnIDGenerator(config.ServerID, 17),
 		logger:       logger,
 		promMetrics:  &stat.PromMetrics{},
 		geo:          geo,
@@ -1291,13 +1291,16 @@ func (s *Server) OnFileDownloaded(fileName string) {
 	s.tryReloadTLSCert(fileName)
 }
 
-// SyncSecret rotates the QUIC-LB shared secret used by the connection-ID
-// generator (the HTTP/3 listener's ConnectionIDGenerator).
-func (s *Server) SyncSecret(secret []byte) error {
-	if err := s.sharedSecret.RotateKey(secret); err != nil {
-		return fmt.Errorf("popcache server: failed to rotate shared secret: %w", err)
+// SetQUICLBConfig makes (configID, key) the QUIC-LB config the HTTP/3 listener's
+// connection-ID generator issues new CIDs with. The same config again is a no-op.
+func (s *Server) SetQUICLBConfig(configID uint8, key []byte) error {
+	changed, err := s.sharedSecret.SetConfig(configID, key)
+	if err != nil {
+		return fmt.Errorf("popcache server: QUIC-LB config: %w", err)
 	}
-	s.logger.Info("Synchronized shared secret")
+	if changed {
+		s.logger.Info("QUIC-LB config active", "config_id", configID)
+	}
 	return nil
 }
 

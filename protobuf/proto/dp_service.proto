@@ -117,8 +117,15 @@ message DataplaneServiceUpdateRemoteRequest {
 }
 
 // SyncSecret は QUIC-LB connection ID 用の派生共有鍵を運ぶ (旧 AgentControl_SyncSecret)。
+// config_id は CID 先頭 3 bit (config rotation codepoint) の値 0..6 で、CP が鍵の
+// 世代ごとに割り当てる (7 = 0b111 は config 無しの予約値なので不可)。accept_only の
+// 鍵は LB が受理用に持つだけで、server はそれで CID を発行しない。CP は accept_only を
+// 先、active を最後に送る。config_id/accept_only を送らない旧 CP の要求は config 0 の
+// active になる。
 message DataplaneServiceSyncSecretRequest {
     bytes shared_secret = 1;
+    uint32 config_id = 2;
+    bool accept_only = 3;
 }
 
 // 旧 GenericControl の複数 DP 共通 command。bind-interface は L4LB+Popcache、

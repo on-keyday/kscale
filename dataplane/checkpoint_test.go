@@ -45,7 +45,9 @@ func (h *restoreHooks) Stop() error                 { return h.call("Stop") }
 func (h *restoreHooks) UpdateVip(v netip.Addr, echo bool) error {
 	return h.call("UpdateVip", v, " ", echo)
 }
-func (h *restoreHooks) SyncSecret(s []byte) error    { return h.call("SyncSecret", string(s)) }
+func (h *restoreHooks) SyncSecret(c SecretConfig) error {
+	return h.call("SyncSecret", c.ConfigID, " ", string(c.Key), " ", c.AcceptOnly)
+}
 func (h *restoreHooks) BindInterface(i string) error { return h.call("BindInterface", i) }
 func (h *restoreHooks) UpdateMtu(m uint16) error     { return h.call("UpdateMtu", m) }
 func (h *restoreHooks) UpdateDestinations(d []stat.DestEntry) error {
@@ -141,7 +143,7 @@ func pushAll(t *testing.T, s *dpService) {
 		},
 		func() error { _, err := s.UpdateMtu(bg, &pb.DataplaneServiceUpdateMtuRequest{Mtu: "9000"}); return err },
 		func() error {
-			_, err := s.SyncSecret(bg, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("s3cret")})
+			_, err := s.SyncSecret(bg, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("s3cret"), ConfigId: 2})
 			return err
 		},
 		func() error {
@@ -187,7 +189,7 @@ func pushAll(t *testing.T, s *dpService) {
 var wantReplay = []string{
 	"BindInterface eth1",
 	"UpdateMtu 9000",
-	"SyncSecret s3cret",
+	"SyncSecret 2 s3cret false",
 	"UpdateVip 203.0.113.10 true",
 	"UpdateVip 2001:db8::10 false",
 	"UpdateDestinations [7@198.51.100.7/02:00:00:00:00:07]",
@@ -238,7 +240,8 @@ func TestCheckpointRecordsEveryHandlerAndRoundTrips(t *testing.T) {
 	if !reflect.DeepEqual(*got, cp.cur) {
 		t.Fatalf("round trip:\n got %+v\nwant %+v", *got, cp.cur)
 	}
-	if got.Run != runRunning || *got.Interface != "eth1" || *got.MTU != 9000 || string(*got.Secret) != "s3cret" ||
+	if got.Run != runRunning || *got.Interface != "eth1" || *got.MTU != 9000 || got.Secret != nil ||
+		len(got.Secrets) != 1 || got.Secrets[0].ConfigID != 2 || string(got.Secrets[0].Key) != "s3cret" || got.Secrets[0].AcceptOnly ||
 		len(got.Vips) != 2 || len(*got.Dests) != 1 || len(*got.Remotes) != 1 || len(*got.PortRoutes) != 1 ||
 		got.BalancerObject.Object != "lb.o" {
 		t.Fatalf("checkpoint content = %+v", got)
@@ -450,7 +453,7 @@ func TestBriefConnectionKeepsTheCheckpointAndTheRestore(t *testing.T) {
 	cp.markDisconnected(gen)
 
 	got := f.read(t)
-	if got.Run != runRunning || got.Secret == nil || len(got.Vips) != 2 || *got.Interface != "eth2" {
+	if got.Run != runRunning || len(got.Secrets) != 1 || len(got.Vips) != 2 || *got.Interface != "eth2" {
 		t.Fatalf("checkpoint after a brief connection = %+v", got)
 	}
 	if !got.SavedAt.Equal(savedAt) {
@@ -669,5 +672,83 @@ func TestRefreshInterval(t *testing.T) {
 		if got := refreshInterval(c.maxAge); got != c.want {
 			t.Errorf("refreshInterval(%s) = %s, want %s", c.maxAge, got, c.want)
 		}
+	}
+}
+
+// TestLegacySecretCheckpointRestoresAsConfig0: a checkpoint written before config IDs
+// holds one key; it is restored as config 0, active (what an old control plane's push
+// means), and never written back in the old form.
+func TestLegacySecretCheckpointRestoresAsConfig0(t *testing.T) {
+	f := newCPFixture(t)
+	legacy := `{"version":1,"dp_type":"test","saved_at":"2026-01-02T03:04:05Z","secret":"czNjcmV0","run":"running"}`
+	if err := os.WriteFile(f.path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ac := f.read(t)
+	if ac.Secret != nil || len(ac.Secrets) != 1 || ac.Secrets[0].ConfigID != 0 || string(ac.Secrets[0].Key) != "s3cret" || ac.Secrets[0].AcceptOnly {
+		t.Fatalf("legacy secret read as %+v / %+v", ac.Secret, ac.Secrets)
+	}
+	h := &restoreHooks{}
+	cp, _ := f.process(h)
+	if !f.restore(cp, h) {
+		t.Fatal("legacy checkpoint not restored")
+	}
+	if want := []string{"SyncSecret 0 s3cret false", "Start"}; !reflect.DeepEqual(h.calls, want) {
+		t.Fatalf("replay = %q, want %q", h.calls, want)
+	}
+}
+
+// TestSecretsReplayActiveLast: one entry per config ID, and an active push leaves the
+// others accept-only, so the replay ends on the config that was active.
+func TestSecretsReplayActiveLast(t *testing.T) {
+	f := newCPFixture(t)
+	_, s := f.process(&restoreHooks{})
+	for _, r := range []*pb.DataplaneServiceSyncSecretRequest{
+		{SharedSecret: []byte("k1"), ConfigId: 1},
+		{SharedSecret: []byte("k1"), ConfigId: 1, AcceptOnly: true},
+		{SharedSecret: []byte("k2"), ConfigId: 2},
+		{SharedSecret: []byte("k5"), ConfigId: 5, AcceptOnly: true}, // a later accept-only push
+	} {
+		if _, err := s.SyncSecret(bg, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.SyncSecret(bg, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k"), ConfigId: 7}); err == nil {
+		t.Fatal("config_id 7 accepted")
+	}
+	if _, err := s.StartDataplane(bg, nil); err != nil {
+		t.Fatal(err)
+	}
+	h2 := &restoreHooks{}
+	cp2, _ := f.process(h2)
+	if !f.restore(cp2, h2) {
+		t.Fatal("not restored")
+	}
+	want := []string{"SyncSecret 1 k1 true", "SyncSecret 5 k5 true", "SyncSecret 2 k2 false", "Start"}
+	if !reflect.DeepEqual(h2.calls, want) {
+		t.Fatalf("replay = %q, want %q", h2.calls, want)
+	}
+}
+
+// TestAcceptOnlyPushKeepsTheActiveConfig: the control plane demotes the active
+// config (accept-only) before it pushes the new one; if that push fails, the node
+// still issues with the old config, and the checkpoint must replay it as active.
+func TestAcceptOnlyPushKeepsTheActiveConfig(t *testing.T) {
+	f := newCPFixture(t)
+	h := &restoreHooks{}
+	_, s := f.process(h)
+	if _, err := s.SyncSecret(bg, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("ka"), ConfigId: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SyncSecret(bg, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("ka"), ConfigId: 0, AcceptOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.fail = "SyncSecret"
+	if _, err := s.SyncSecret(bg, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("kb"), ConfigId: 1}); err == nil {
+		t.Fatal("the failing push succeeded")
+	}
+	got := f.read(t).Secrets
+	if want := []AppliedSecret{{ConfigID: 0, Key: []byte("ka")}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("secrets = %+v, want %+v", got, want)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"syscall"
 	"time"
@@ -69,15 +70,25 @@ type AppliedConfig struct {
 	// content. Writes before a connection settles keep it.
 	SavedAt time.Time `json:"saved_at"`
 
-	Interface      *string         `json:"interface,omitempty"`
-	MTU            *uint16         `json:"mtu,omitempty"`
+	Interface *string `json:"interface,omitempty"`
+	MTU       *uint16 `json:"mtu,omitempty"`
+	// Secret is the pre-config-ID form (one key, config 0); readCheckpoint moves
+	// it into Secrets, and it is never written.
 	Secret         *[]byte         `json:"secret,omitempty"`
-	Vips           []AppliedVip    `json:"vips,omitempty"` // in push order, one entry per VIP, latest push last
+	Secrets        []AppliedSecret `json:"secrets,omitempty"` // in push order, one entry per config ID, the active one last
+	Vips           []AppliedVip    `json:"vips,omitempty"`    // in push order, one entry per VIP, latest push last
 	Dests          *[]AppliedDest  `json:"dests,omitempty"`
 	Remotes        *[]AppliedDest  `json:"remotes,omitempty"`
 	PortRoutes     *[]AppliedRoute `json:"port_routes,omitempty"`
 	BalancerObject *AppliedObject  `json:"balancer_object,omitempty"`
 	Run            string          `json:"run,omitempty"` // runRunning / runStopped / "" (not started or stopped)
+}
+
+// AppliedSecret is one SyncSecret push (a SecretConfig).
+type AppliedSecret struct {
+	ConfigID   uint8  `json:"config_id"`
+	Key        []byte `json:"key"`
+	AcceptOnly bool   `json:"accept_only,omitempty"`
 }
 
 // AppliedVip is one UpdateVip push.
@@ -131,7 +142,7 @@ func (dst *AppliedConfig) copyField(src *AppliedConfig, f field) {
 	case fieldMTU:
 		dst.MTU = src.MTU
 	case fieldSecret:
-		dst.Secret = src.Secret
+		dst.Secrets = append([]AppliedSecret(nil), src.Secrets...)
 	case fieldVips:
 		dst.Vips = append([]AppliedVip(nil), src.Vips...)
 	case fieldDests:
@@ -163,6 +174,33 @@ func fromApplied(ds []AppliedDest) []stat.DestEntry {
 	return out
 }
 
+// setSecret records a SyncSecret push: it replaces the entry of the same config ID
+// and goes last. An active push leaves every other entry accept-only, as a node
+// has one active config, so a replay ends on the config that was active. An
+// accept-only push does not change which config is active: one for the active
+// entry's ID leaves that entry as it is (the push of the new active config that
+// should follow may fail, and the node keeps issuing with the old one).
+func (c *AppliedConfig) setSecret(cfg SecretConfig) {
+	if cfg.AcceptOnly {
+		for _, e := range c.Secrets {
+			if e.ConfigID == cfg.ConfigID && !e.AcceptOnly {
+				return
+			}
+		}
+	}
+	secrets := make([]AppliedSecret, 0, len(c.Secrets)+1)
+	for _, e := range c.Secrets {
+		if e.ConfigID == cfg.ConfigID {
+			continue
+		}
+		if !cfg.AcceptOnly {
+			e.AcceptOnly = true
+		}
+		secrets = append(secrets, e)
+	}
+	c.Secrets = append(secrets, AppliedSecret{ConfigID: cfg.ConfigID, Key: append([]byte(nil), cfg.Key...), AcceptOnly: cfg.AcceptOnly})
+}
+
 func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 	vips := make([]AppliedVip, 0, len(c.Vips)+1)
 	for _, v := range c.Vips {
@@ -175,7 +213,7 @@ func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 
 // empty reports whether nothing is recorded.
 func (c *AppliedConfig) empty() bool {
-	return c.Interface == nil && c.MTU == nil && c.Secret == nil && len(c.Vips) == 0 && c.Dests == nil &&
+	return c.Interface == nil && c.MTU == nil && len(c.Secrets) == 0 && len(c.Vips) == 0 && c.Dests == nil &&
 		c.Remotes == nil && c.PortRoutes == nil && c.BalancerObject == nil && c.Run == ""
 }
 
@@ -273,9 +311,9 @@ func (c *checkpoint) record(f field, call func() error, update func(*AppliedConf
 	update(&c.cur)
 	if c.connected {
 		update(&c.session)
-		// VIPs are pushed one per call: another VIP's success does not undo a
-		// refused one, so a failed VIP keeps every applied VIP at settle.
-		if f != fieldVips {
+		// VIPs and secrets are pushed one per call: another one's success does
+		// not undo a refused one, so a failed one keeps every applied one at settle.
+		if f != fieldVips && f != fieldSecret {
 			delete(c.failed, f)
 		}
 	}
@@ -430,6 +468,18 @@ func readCheckpoint(path, dpType string) (*AppliedConfig, error) {
 	if ac.SavedAt.IsZero() {
 		return nil, fmt.Errorf("%s: no saved_at", path)
 	}
+	if ac.Secret != nil {
+		// Written before config IDs: the one key was config 0, active.
+		if len(ac.Secrets) == 0 {
+			ac.setSecret(SecretConfig{ConfigID: 0, Key: *ac.Secret})
+		}
+		ac.Secret = nil
+	}
+	for _, e := range ac.Secrets {
+		if e.ConfigID > MaxSecretConfigID {
+			return nil, fmt.Errorf("%s: secret config_id %d out of range", path, e.ConfigID)
+		}
+	}
 	if o := ac.BalancerObject; o != nil {
 		for _, name := range []string{o.Object, o.CryptoObject} {
 			if name != "" && !filepath.IsLocal(name) {
@@ -532,7 +582,7 @@ func (c *checkpoint) waitAndRestore(ctx context.Context, timeout <-chan time.Tim
 	}
 }
 
-// restoreOrder replays ac into hooks: interface, MTU, secret, VIPs,
+// restoreOrder replays ac into hooks: interface, MTU, secrets, VIPs,
 // destinations, remotes, port routes, balancer object, then Start when the
 // checkpoint says running. The first failing step stops the replay before Start,
 // so a partly restored config is never started.
@@ -547,9 +597,12 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedC
 			return fmt.Errorf("restore mtu: %w", err)
 		}
 	}
-	if ac.Secret != nil {
-		if err := hooks.SyncSecret(*ac.Secret); err != nil {
-			return fmt.Errorf("restore secret: %w", err)
+	// Accept-only configs first and the active one last, as the control plane sends them.
+	secrets := append([]AppliedSecret(nil), ac.Secrets...)
+	sort.SliceStable(secrets, func(i, j int) bool { return secrets[i].AcceptOnly && !secrets[j].AcceptOnly })
+	for _, e := range secrets {
+		if err := hooks.SyncSecret(SecretConfig{ConfigID: e.ConfigID, Key: e.Key, AcceptOnly: e.AcceptOnly}); err != nil {
+			return fmt.Errorf("restore secret config %d: %w", e.ConfigID, err)
 		}
 	}
 	for _, v := range ac.Vips {

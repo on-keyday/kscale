@@ -491,15 +491,21 @@ func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 	return c.drv.UpdateVIP(vip, icmpEcho)
 }
 
-// SyncSecret stages or applies the QUIC shared secret.
-func (c *Controller) SyncSecret(secret []byte) error {
+// SyncSecret stages or applies the active QUIC-LB config's key. The XDP program
+// holds one key and does not read the CID's config codepoint yet, so an accept-only
+// config is ignored: installing it would decrypt the active config's CIDs with the
+// wrong key until the active push that follows.
+func (c *Controller) SyncSecret(cfg dataplane.SecretConfig) error {
+	if cfg.AcceptOnly {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.drv == nil {
-		c.dyn.SharedKey = secret
+		c.dyn.SharedKey = cfg.Key
 		return nil
 	}
-	return c.drv.SyncSecret(secret, c.logger)
+	return c.drv.SyncSecret(cfg.Key, c.logger)
 }
 
 // BindInterface stages the interface to attach XDP to (only valid before start).

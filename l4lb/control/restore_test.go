@@ -45,10 +45,15 @@ func TestRestoredL4lbYieldsToTheControlPlane(t *testing.T) {
 	ac := &dataplane.AppliedConfig{
 		Interface: &iface,
 		MTU:       &mtu,
-		Secret:    &secret,
-		Vips:      []dataplane.AppliedVip{{Vip: netip.MustParseAddr("203.0.113.10")}},
-		Dests:     &restoredDests,
-		Run:       "running",
+		// The l4lb holds one key: it ends on the active config's, not the
+		// accept-only one listed after it.
+		Secrets: []dataplane.AppliedSecret{
+			{ConfigID: 3, Key: secret},
+			{ConfigID: 1, Key: []byte("fedcba9876543210"), AcceptOnly: true},
+		},
+		Vips:  []dataplane.AppliedVip{{Vip: netip.MustParseAddr("203.0.113.10")}},
+		Dests: &restoredDests,
+		Run:   "running",
 	}
 	if err := dataplane.RestoreCheckpoint(context.Background(), c, t.TempDir(), ac); err != nil {
 		t.Fatal(err)
@@ -104,5 +109,21 @@ func TestStopSucceedsOnceTornDown(t *testing.T) {
 	}
 	if err := c.Start(context.Background()); err != nil {
 		t.Fatalf("Start after Stop: %v", err)
+	}
+}
+
+// TestAcceptOnlyConfigLeavesTheKey: the l4lb holds one key, so an accept-only config
+// (pushed before the active one, or after it on a later round) must not replace it.
+func TestAcceptOnlyConfigLeavesTheKey(t *testing.T) {
+	c := New(&l4lbdrv.FixedConfig{}, nil, nil)
+	active := []byte("0123456789abcdef")
+	if err := c.SyncSecret(dataplane.SecretConfig{ConfigID: 2, Key: active}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SyncSecret(dataplane.SecretConfig{ConfigID: 1, Key: []byte("fedcba9876543210"), AcceptOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if string(c.dyn.SharedKey) != string(active) {
+		t.Fatalf("staged key %q, want the active config's", c.dyn.SharedKey)
 	}
 }

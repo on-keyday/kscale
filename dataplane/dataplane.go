@@ -61,7 +61,7 @@ type Hooks interface {
 	Start(ctx context.Context) error                 // StartDataplane
 	Stop() error                                     // StopDataplane
 	UpdateVip(vip netip.Addr, icmpEcho bool) error   // l4lb: XDP VIP (+ICMPv4 echo-reply mode); popcache: assign VIP to lo for IPIP decap; dns/router: real (icmpEcho ignored off-l4lb)
-	SyncSecret(secret []byte) error                  // rotate the QUIC-LB shared secret
+	SyncSecret(cfg SecretConfig) error               // install one QUIC-LB config (see SecretConfig)
 	BindInterface(iface string) error                // l4lb: stage the XDP interface; popcache: record serving iface
 	UpdateMtu(mtu uint16) error                      // l4lb: re-sync MTU; popcache: no-op
 	SetServerID(id uint32)                           // CP-assigned ServerID (QUIC-LB routing + reported as LbId)
@@ -70,6 +70,21 @@ type Hooks interface {
 	Stats() []*pbstat.Stats                          // per-dp extra Stats entries for StreamStats (may be nil)
 	PromMetrics() *stat.PromMetrics                  // for /metrics-over-transport (nil -> no /metrics)
 }
+
+// SecretConfig is one QUIC-LB config the control plane sends (SyncSecret): the key
+// and the config ID (the CID's config rotation codepoint, 0..MaxSecretConfigID) it
+// goes with. AcceptOnly marks a config a load balancer keeps to route CIDs issued
+// under it while a server must not issue new CIDs with it; the control plane sends
+// those first and the active config (AcceptOnly false) last.
+type SecretConfig struct {
+	ConfigID   uint8
+	Key        []byte
+	AcceptOnly bool
+}
+
+// MaxSecretConfigID is the highest config ID; 7 (0b111) marks a CID issued without a
+// config (draft-ietf-quic-load-balancers §3.1) and is never assigned.
+const MaxSecretConfigID = 6
 
 // ResolveFileDir is the node-local file store Run serves the file plane from:
 // cfg.FileDir, or <DataDir>/dp_files when unset. Agents that resolve names sent
@@ -940,8 +955,11 @@ func (s *dpService) UpdateRemote(ctx context.Context, req *pb.DataplaneServiceUp
 }
 
 func (s *dpService) SyncSecret(ctx context.Context, req *pb.DataplaneServiceSyncSecretRequest) (*wkt.Empty, error) {
-	secret := append([]byte(nil), req.SharedSecret...)
-	return &wkt.Empty{}, s.apply(fieldSecret, func() error { return s.hooks.SyncSecret(secret) }, func(c *AppliedConfig) { c.Secret = &secret })
+	if req.ConfigId > MaxSecretConfigID {
+		return nil, fmt.Errorf("dataplane: QUIC-LB config_id %d out of range 0..%d", req.ConfigId, MaxSecretConfigID)
+	}
+	cfg := SecretConfig{ConfigID: uint8(req.ConfigId), Key: append([]byte(nil), req.SharedSecret...), AcceptOnly: req.AcceptOnly}
+	return &wkt.Empty{}, s.apply(fieldSecret, func() error { return s.hooks.SyncSecret(cfg) }, func(c *AppliedConfig) { c.setSecret(cfg) })
 }
 
 func (s *dpService) BindInterface(ctx context.Context, req *pb.DataplaneServiceBindInterfaceRequest) (*wkt.Empty, error) {

@@ -5,6 +5,14 @@
 // internally keyed by name, and the reconcile loop pushes the value to every dataplane
 // via DataplaneService.SyncSecret. The value is never a schema field, so it is never
 // apply-able, returned, or logged.
+//
+// Each apply also assigns the secret a QUIC-LB config ID: the codepoint (0..6) in the
+// first 3 bits of every connection ID issued with it (draft-ietf-quic-load-balancers
+// §3.1), which lets a load balancer pick the key a CID was made with. The control
+// plane assigns it, not the nodes, so every node and every restart agrees on it. The
+// last applied secret is the active config the servers issue with; the others are
+// accept-only, for load balancers to keep routing the CIDs issued with them (the
+// l4lb holds one key and does not read the codepoint yet).
 package secret
 
 import (
@@ -26,9 +34,24 @@ import (
 // generated values every dataplane rejected.
 const quicLBSecretLen = 16
 
+// MaxConfigID is the highest QUIC-LB config ID; 7 (0b111) is reserved for CIDs
+// issued without a config, so there are 7 IDs and at most 7 secrets.
+const MaxConfigID = 6
+
 type entry struct {
-	value  string
-	length uint32
+	value    string
+	length   uint32
+	configID uint8
+	// seq orders the applies: the entry with the highest is the active config.
+	seq uint64
+}
+
+// Config is one secret as the reconcile loop sends it: the key, its config ID, and
+// whether it is accept-only (every secret but the last applied).
+type Config struct {
+	ConfigID   uint8
+	Key        []byte
+	AcceptOnly bool
 }
 
 // Store holds the GENERATED shared secrets keyed by name; Desired() exposes only the
@@ -36,6 +59,10 @@ type entry struct {
 type Store struct {
 	mu     sync.Mutex
 	byName map[string]entry
+	seq    uint64 // the highest entry.seq handed out
+	// next is where the search for a free config ID starts: one past the last ID
+	// handed out. Restore derives it from the active secret.
+	next   uint8
 	notify func()
 	gen    uint64 // desired-state generation, bumped under mu with every change
 }
@@ -58,26 +85,69 @@ func (s *Store) Generation() uint64 {
 	return s.gen
 }
 
-// Desired returns the generated secret VALUES to reconcile onto the dataplane.
-func (s *Store) Desired() []string {
+// Desired returns every secret with its config ID, ordered by config ID. Exactly
+// one, the last applied, is active (AcceptOnly false); none when there is none.
+func (s *Store) Desired() []Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]string, 0, len(s.byName))
-	for _, e := range s.byName {
-		out = append(out, e.value)
+	var active string
+	var top uint64
+	found := false
+	for n, e := range s.byName {
+		if !found || e.seq > top {
+			active, top, found = n, e.seq, true
+		}
 	}
-	sort.Strings(out)
+	out := make([]Config, 0, len(s.byName))
+	for n, e := range s.byName {
+		out = append(out, Config{ConfigID: e.configID, Key: []byte(e.value), AcceptOnly: n != active})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ConfigID < out[j].ConfigID })
 	return out
 }
 
-func (s *Store) set(name string, e entry) uint64 {
+// set stores value under name with a newly assigned config ID and makes it the
+// active (last applied) secret.
+func (s *Store) set(name, value string) (uint64, error) {
 	s.mu.Lock()
-	s.byName[name] = e
+	id, err := s.allocLocked(name)
+	if err != nil {
+		s.mu.Unlock()
+		return 0, err
+	}
+	s.seq++
+	s.byName[name] = entry{value: value, length: uint32(len(value)), configID: id, seq: s.seq}
 	s.gen = desiredstate.NextGeneration(s.gen)
 	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
-	return gen
+	return gen, nil
+}
+
+// allocLocked picks the config ID for a new value of name: one no other secret
+// holds and not the one name's current value holds, so a CID never names two keys
+// at once and a re-apply always changes the codepoint (a load balancer that keeps a
+// key per codepoint can still read the old value's CIDs until that codepoint is
+// given out again; the store itself keeps only the new value). Among the free IDs it
+// takes the first after the last one handed out, deleted or not, so a freed ID is
+// reused as late as possible (draft-ietf-quic-load-balancers §3.1: a codepoint
+// SHOULD NOT be reused while connections that use it remain).
+func (s *Store) allocLocked(name string) (uint8, error) {
+	var used [MaxConfigID + 1]bool
+	for _, e := range s.byName {
+		used[e.configID] = true // name's own current ID included
+	}
+	for i := uint8(0); i <= MaxConfigID; i++ {
+		id := (s.next + i) % (MaxConfigID + 1)
+		if !used[id] {
+			s.next = (id + 1) % (MaxConfigID + 1)
+			return id, nil
+		}
+	}
+	if _, ok := s.byName[name]; ok {
+		return 0, fmt.Errorf("no free QUIC-LB config ID for a new value of secret %q: the %d IDs are held by the other secrets and this one's current value; delete a secret first", name, MaxConfigID+1)
+	}
+	return 0, fmt.Errorf("no free QUIC-LB config ID for secret %q: all %d are in use; delete a secret first", name, MaxConfigID+1)
 }
 
 func (s *Store) del(name string) uint64 {
@@ -140,7 +210,10 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceSecretAction
 	if err != nil {
 		return nil, err
 	}
-	gen := h.Store.set(req.Name, entry{value: val, length: uint32(len(val))})
+	gen, err := h.Store.set(req.Name, val)
+	if err != nil {
+		return nil, err
+	}
 	// Write-only: the generated value is never returned.
 	resp := &pbaccess.ResourceSecretActionApplyResponseDTO{Name: req.Name, Length: uint32(len(val))}
 	if h.ConfirmPush != nil {
