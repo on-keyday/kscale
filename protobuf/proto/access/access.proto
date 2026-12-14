@@ -140,6 +140,9 @@ message ResourceContainerActionGetArgsDTO {
 message ResourceContainerActionListArgsDTO {
 }
 
+message ResourceControlPlaneActionVersionArgsDTO {
+}
+
 message ResourceCplaneFileActionDeleteArgsDTO {
     string file_name = 1;
 }
@@ -762,6 +765,13 @@ message ResourceContainerActionListResponseDTO {
     repeated ResourceContainerActionGetResponseDTO items = 1;
 }
 
+message ResourceControlPlaneActionVersionResponseDTO {
+    string revision = 1;
+    string revision_time = 2;
+    bool modified = 3;
+    string go_version = 4;
+}
+
 message ResourceCplaneFileActionDeleteResponseDTO {
     string file_name = 1;
 }
@@ -781,6 +791,9 @@ message ResourceDataplaneNodeActionGetResponseDTO {
     string remote_address = 4;
     string app_status = 5;
     repeated string reconcile_errors = 6;
+    string revision = 7;
+    string revision_time = 8;
+    bool modified = 9;
 }
 
 message ResourceDataplaneNodeActionListResponseDTO {
@@ -802,6 +815,9 @@ message ResourceDataplaneNodeActionWatchResponseDTO {
     string remote_address = 4;
     string app_status = 5;
     repeated string reconcile_errors = 6;
+    string revision = 7;
+    string revision_time = 8;
+    bool modified = 9;
 }
 
 message ResourceDnsConfigActionApplyResponseDTO {

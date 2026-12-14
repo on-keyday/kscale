@@ -344,6 +344,25 @@ func TestDpObjectStatProtoRoundTrip(t *testing.T) {
 		t.Errorf("FromProto did not round-trip")
 	}
 }
+func TestBuildStatProtoRoundTrip(t *testing.T) {
+	s := &BuildStat{}
+	s.Revision = "sample0"
+
+	s.VcsTime = "sample0"
+
+	s.Modified = true
+	s.GoVersion = "sample0"
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &BuildStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
 func TestL4lbStatAppendString(t *testing.T) {
 	s := &L4lbStat{}
 	s.SourceIPPacketCount = l4lbdrv.SrcIPCounts{
@@ -739,6 +758,32 @@ func TestDpObjectStatAppendString(t *testing.T) {
 	output := buf.String()
 	if !strings.Contains(output, "Loaded Objects: ") {
 		t.Errorf("AppendString output missing metric Loaded Objects")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestBuildStatAppendString(t *testing.T) {
+	s := &BuildStat{}
+	s.Revision = "sample0"
+
+	s.VcsTime = "sample0"
+
+	s.Modified = true
+	s.GoVersion = "sample0"
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Revision: ") {
+		t.Errorf("AppendString output missing metric Revision")
+	}
+	if !strings.Contains(output, "Revision Time: ") {
+		t.Errorf("AppendString output missing metric Revision Time")
+	}
+	if !strings.Contains(output, "Modified: ") {
+		t.Errorf("AppendString output missing metric Modified")
+	}
+	if !strings.Contains(output, "Go Version: ") {
+		t.Errorf("AppendString output missing metric Go Version")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

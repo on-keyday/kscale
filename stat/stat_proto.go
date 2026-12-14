@@ -459,3 +459,22 @@ func (s *DpObjectStat) FromProto(in *pbstat.DpObjectStat) {
 		s.LoadedObjects = append([]string(nil), in.LoadedObjects.Items...)
 	}
 }
+
+func (s *BuildStat) ToProto() *pbstat.BuildStat {
+	out := &pbstat.BuildStat{}
+	out.Revision = s.Revision
+	out.VcsTime = s.VcsTime
+	out.Modified = s.Modified
+	out.GoVersion = s.GoVersion
+	return out
+}
+
+func (s *BuildStat) FromProto(in *pbstat.BuildStat) {
+	if in == nil {
+		return
+	}
+	s.Revision = in.Revision
+	s.VcsTime = in.VcsTime
+	s.Modified = in.Modified
+	s.GoVersion = in.GoVersion
+}

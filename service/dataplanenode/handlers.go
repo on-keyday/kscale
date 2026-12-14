@@ -19,6 +19,7 @@ import (
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 )
@@ -34,6 +35,11 @@ type Handlers struct {
 	// ReconcileErrors returns the declarative resources whose last reconcile push to a
 	// node failed ("<resource>: <error>"). Optional — nil yields none.
 	ReconcileErrors func(commonName string) []string
+	// Build returns the build a node's agent reported on its stat stream over the
+	// given connection (Stats.build), or nil when it reported none there: an agent
+	// from before the field, or one whose first stat on this connection has not
+	// arrived. Optional — nil leaves the revision empty (unknown).
+	Build func(commonName, connID string) *pbstat.BuildStat
 	// ExpectedNodes returns the DECLARED node inventory (expected_node resource,
 	// common_name -> dp_type). Declared nodes with no live connection are folded into
 	// list/get/watch with app_status "NotConnected", making absence visible — both a
@@ -81,14 +87,20 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 		if h.ReconcileErrors != nil {
 			rerrs = h.ReconcileErrors(n.CommonName)
 		}
-		out = append(out, &pbaccess.ResourceDataplaneNodeActionGetResponseDTO{
+		row := &pbaccess.ResourceDataplaneNodeActionGetResponseDTO{
 			CommonName:      n.CommonName,
 			DpType:          n.DpType,
 			ConnectionId:    n.ConnID,
 			RemoteAddress:   n.RemoteAddr,
 			AppStatus:       status,
 			ReconcileErrors: rerrs,
-		})
+		}
+		if h.Build != nil {
+			if b := h.Build(n.CommonName, n.ConnID); b != nil {
+				row.Revision, row.RevisionTime, row.Modified = b.Revision, b.VcsTime, b.Modified
+			}
+		}
+		out = append(out, row)
 	}
 	if h.ExpectedNodes != nil {
 		declared := h.ExpectedNodes()
@@ -125,18 +137,26 @@ func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceDataplaneNodeA
 
 func (h *Handlers) Watch(ctx context.Context, _ *pbaccess.ResourceDataplaneNodeActionWatchArgsDTO, stream *pb.DataplaneNodeServiceWatchServerStream) error {
 	for _, n := range h.snapshot() {
-		if err := stream.Send(&pbaccess.ResourceDataplaneNodeActionWatchResponseDTO{
-			CommonName:      n.CommonName,
-			DpType:          n.DpType,
-			ConnectionId:    n.ConnectionId,
-			RemoteAddress:   n.RemoteAddress,
-			AppStatus:       n.AppStatus,
-			ReconcileErrors: n.ReconcileErrors,
-		}); err != nil {
+		if err := stream.Send(watchRow(n)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// watchRow is a list/get row in Watch's response type (same fields).
+func watchRow(n *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) *pbaccess.ResourceDataplaneNodeActionWatchResponseDTO {
+	return &pbaccess.ResourceDataplaneNodeActionWatchResponseDTO{
+		CommonName:      n.CommonName,
+		DpType:          n.DpType,
+		ConnectionId:    n.ConnectionId,
+		RemoteAddress:   n.RemoteAddress,
+		AppStatus:       n.AppStatus,
+		ReconcileErrors: n.ReconcileErrors,
+		Revision:        n.Revision,
+		RevisionTime:    n.RevisionTime,
+		Modified:        n.Modified,
+	}
 }
 
 // matchSelector mirrors the broker's selector grammar for a node known only by

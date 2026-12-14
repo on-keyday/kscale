@@ -31,6 +31,7 @@ import (
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/consts"
+	"github.com/on-keyday/kscale/internal/buildinfo"
 	"github.com/on-keyday/kscale/internal/epclean"
 	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/logbuf"
@@ -566,20 +567,19 @@ func storePath(fileDir, name string) string {
 }
 
 // StreamStats streams a StatBatch every 2s until the control plane closes it. The
-// base Stats carries node identity + host realtime (and the latest RTT if a Pong
-// has been observed); the Hooks supply any per-dp extra Stats entries.
+// base Stats carries node identity + this binary's build + host realtime (and the
+// latest RTT if a Pong has been observed); the Hooks supply any per-dp extra Stats
+// entries.
 func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.DataplaneServiceStreamStatsServerStream) error {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	build := buildStat(buildinfo.Read())
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			base := &pbstat.Stats{
-				CommonName: s.cn,
-				DpType:     s.hooks.DpType(),
-			}
+			base := s.identityStats(build)
 			// Realtime host metrics (CPU / mem / load + uptime). On error fall back to
 			// uptime-only so the batch still flows.
 			if hr, err := stat.GetMachineStat(); err != nil {
@@ -612,6 +612,21 @@ func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.Da
 			}
 		}
 	}
+}
+
+// identityStats is the start of every batch's base Stats entry: who is reporting
+// (CommonName, DpType) and which build it runs.
+func (s *dpService) identityStats(build *pbstat.BuildStat) *pbstat.Stats {
+	return &pbstat.Stats{CommonName: s.cn, DpType: s.hooks.DpType(), Build: build}
+}
+
+// buildStat is the wire form of the agent's build. Sent on every batch rather
+// than once per connection: the CP's stat cache keeps only the latest batch, and
+// the value cannot change while the process runs (a new binary needs a restart),
+// so repeating it costs a few dozen bytes and never goes stale. An empty revision
+// (no VCS stamp) is sent as is; the CP shows it as unknown.
+func buildStat(b buildinfo.Info) *pbstat.BuildStat {
+	return &pbstat.BuildStat{Revision: b.Revision, VcsTime: b.Time, Modified: b.Modified, GoVersion: b.GoVersion}
 }
 
 // StreamLogs subscribes to this node's structured log buffer and streams each

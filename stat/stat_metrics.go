@@ -119,6 +119,14 @@ const StatNetdpStats = "netdp_stats"
 
 const StatLoadedObjects = "loaded_objects"
 
+const StatRevision = "revision"
+
+const StatVcsTime = "vcs_time"
+
+const StatModified = "modified"
+
+const StatGoVersion = "go_version"
+
 const StatSourceIPSynCount = "src_syn_ips"
 
 var StatMetricsL4lb = []string{
@@ -218,6 +226,13 @@ var StatMetricsWorkload = []string{
 
 var StatMetricsDpObject = []string{
 	StatLoadedObjects,
+}
+
+var StatMetricsBuild = []string{
+	StatRevision,
+	StatVcsTime,
+	StatModified,
+	StatGoVersion,
 }
 
 func AppendSourceIPPacketCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
@@ -579,6 +594,34 @@ func AppendLoadedObjectsString(buf *strings.Builder, indent string, value []stri
 	buf.WriteString("\n")
 }
 
+func AppendRevisionString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Revision: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendVcsTimeString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Revision Time: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendModifiedString(buf *strings.Builder, indent string, value bool) {
+	buf.WriteString(indent)
+	buf.WriteString("Modified: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendGoVersionString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Go Version: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendSourceIPSynCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
 	buf.WriteString(indent)
 	buf.WriteString("Src IP Pure SYN Count: ")
@@ -683,6 +726,13 @@ type WorkloadStat struct {
 
 type DpObjectStat struct {
 	LoadedObjects []string `json:"loaded_objects"`
+}
+
+type BuildStat struct {
+	Revision  string `json:"revision"`
+	VcsTime   string `json:"vcs_time"`
+	Modified  bool   `json:"modified"`
+	GoVersion string `json:"go_version"`
 }
 
 func (s *L4lbStat) Equal(other *L4lbStat) bool {
@@ -1102,4 +1152,30 @@ func (s *DpObjectStat) Equal(other *DpObjectStat) bool {
 
 func (s *DpObjectStat) AppendString(buf *strings.Builder, indent string) {
 	AppendLoadedObjectsString(buf, indent, s.LoadedObjects)
+}
+
+func (s *BuildStat) Equal(other *BuildStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.Revision != other.Revision {
+		return false
+	}
+	if s.VcsTime != other.VcsTime {
+		return false
+	}
+	if s.Modified != other.Modified {
+		return false
+	}
+	if s.GoVersion != other.GoVersion {
+		return false
+	}
+	return true
+}
+
+func (s *BuildStat) AppendString(buf *strings.Builder, indent string) {
+	AppendRevisionString(buf, indent, s.Revision)
+	AppendVcsTimeString(buf, indent, s.VcsTime)
+	AppendModifiedString(buf, indent, s.Modified)
+	AppendGoVersionString(buf, indent, s.GoVersion)
 }

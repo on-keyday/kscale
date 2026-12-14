@@ -62,6 +62,26 @@ func (c *Cache) Get(commonName string) *pbstat.StatBatch {
 	return &pbstat.StatBatch{}
 }
 
+// Build returns the build a node reported in its latest batch (Stats.build), or
+// nil when it reported none — an agent from before the field, or no batch yet on
+// connection connID. The batch must come from connID (the collector stamps it
+// into Connection.ConnId): the cache is keyed by common name and a reconnect
+// keeps the old connection's batch until the new one reports, so without this an
+// agent restarted on a new binary would show its OLD build until then — or for
+// good, if its new stat stream never opens.
+func (c *Cache) Build(commonName, connID string) *pbstat.BuildStat {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if b := c.latest[commonName]; b != nil {
+		for _, st := range b.Stats {
+			if st != nil && st.Build != nil && st.Connection != nil && st.Connection.ConnId == connID {
+				return st.Build
+			}
+		}
+	}
+	return nil
+}
+
 // All merges every node's latest batch into one (sorted by node for stability).
 func (c *Cache) All() *pbstat.StatBatch {
 	c.mu.Lock()

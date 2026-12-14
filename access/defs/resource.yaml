@@ -1274,7 +1274,7 @@ resources:
       command_name: node
       monitor:
           list: "List every dataplane node with its dp_type, connection state, and lifecycle status (RUNNING/STOPPED). Start here for 'which servers/nodes are up', 'is X connected', or fleet inventory."
-          get: "Get one dataplane node's inventory, connection, and lifecycle status by common_name."
+          get: "Get one dataplane node's inventory, connection, lifecycle status, and the build revision its agent runs, by common_name."
       kind: resource
       rpc_service: true
       schema:
@@ -1301,6 +1301,21 @@ resources:
               # config is visible here instead of only in the logs. Empty = all clean.
               - name: reconcile_errors
                 type: "[]string"
+              # the build the node's agent runs, as it reports itself on the stat
+              # stream (Stats.build): the commit Go stamped into the binary
+              # (vcs.revision), that commit's time (vcs.time), and whether the
+              # working tree had uncommitted or untracked files (vcs.modified).
+              # Taken only from a stat sent over the node's CURRENT connection, so a
+              # restarted agent never shows its previous binary's build. Empty
+              # revision = unknown: an agent from before this field, one that has
+              # not sent a stat on this connection yet, or a binary built without
+              # the VCS stamp. modified means something only when revision is set.
+              - name: revision
+                type: string
+              - name: revision_time
+                type: string
+              - name: modified
+                type: bool
       actions:
           # common_name is a node selector: a node, "<dp_type>/*", or "*"/"*/*" for all.
           # nodes lists the nodes actually started/stopped (fan-out).
@@ -1332,6 +1347,30 @@ resources:
           # edge runtime compiles it for (method, path).
           # configure a popcache node over PopcacheControlService (CP-driven): set
           # the cache origin (live) and HTTP listen port. Empty fields are skipped.
+    # control_plane: the control plane process itself. version is its own build,
+    # read from the VCS stamp Go embeds (the fields and the empty = unknown rule of
+    # dataplane_node's revision), so a deploy can compare the CP with every node.
+    - name: control_plane
+      description: The control plane process itself (its own build)
+      command_name: cplane
+      kind: resource
+      rpc_service: true
+      actions:
+          - name: version
+            command_name: version
+            args: []
+            response:
+                fields:
+                    # empty = the binary carries no VCS stamp (built outside the
+                    # repository, with -buildvcs=false, or a test binary)
+                    - name: revision
+                      type: string
+                    - name: revision_time
+                      type: string
+                    - name: modified
+                      type: bool
+                    - name: go_version
+                      type: string
     # connection: EVERY live transport connection on the control plane endpoint
     # (ep.ListActiveConnections()), not the one-per-node broker view that
     # dataplane_node gives. Multiple connections per node are normal — the main

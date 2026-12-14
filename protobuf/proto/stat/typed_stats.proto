@@ -150,6 +150,13 @@ message DpObjectStat {
     StringList loaded_objects = 1;
 }
 
+message BuildStat {
+    string revision = 1;
+    string vcs_time = 2;
+    bool modified = 3;
+    string go_version = 4;
+}
+
 // Stats is the wire envelope for the `stats` admin response.
 // Each sub-message is optional; the broker populates only the
 // categories that apply to the dataplane type being reported.
@@ -175,5 +182,6 @@ message Stats {
     string dp_type = 15;
     WorkloadStat workload = 16;
     DpObjectStat dp_object = 17;
+    BuildStat build = 18;
 }
 

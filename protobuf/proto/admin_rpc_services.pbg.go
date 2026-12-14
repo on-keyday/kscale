@@ -2749,6 +2749,48 @@ func RegisterDataplaneNodeServiceServer(reg rpc.Registry, impl DataplaneNodeServ
 		})
 }
 
+type ControlPlaneServiceServer interface {
+	Version(context.Context, *access.ResourceControlPlaneActionVersionArgsDTO) (*access.ResourceControlPlaneActionVersionResponseDTO, error)
+}
+
+type UnimplementedControlPlaneServiceServer struct {
+}
+
+func (s *UnimplementedControlPlaneServiceServer) Version(context.Context, *access.ResourceControlPlaneActionVersionArgsDTO) (*access.ResourceControlPlaneActionVersionResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ControlPlaneService.Version not implemented")
+}
+
+type ControlPlaneServiceClient interface {
+	Version(context.Context, *access.ResourceControlPlaneActionVersionArgsDTO) (*access.ResourceControlPlaneActionVersionResponseDTO, error)
+}
+
+type DefaultControlPlaneServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultControlPlaneServiceClient) Version(arg0 context.Context, arg1 *access.ResourceControlPlaneActionVersionArgsDTO) (*access.ResourceControlPlaneActionVersionResponseDTO, error) {
+	return wire.NewCall[access.ResourceControlPlaneActionVersionArgsDTO, access.ResourceControlPlaneActionVersionResponseDTO](arg0, "ksdk.rpc.ControlPlaneService", "Version", c.stream, arg1)
+}
+
+func NewControlPlaneServiceClient(stream *wire.StreamSource) ControlPlaneServiceClient {
+	return &DefaultControlPlaneServiceClient{stream: stream}
+}
+
+func RegisterControlPlaneServiceServer(reg rpc.Registry, impl ControlPlaneServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.ControlPlaneService", "Version",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceControlPlaneActionVersionArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Version(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type ConnectionServiceServer interface {
 	List(context.Context, *access.ResourceConnectionActionListArgsDTO) (*access.ResourceConnectionActionListResponseDTO, error)
 	Get(context.Context, *access.ResourceConnectionActionGetArgsDTO) (*access.ResourceConnectionActionGetResponseDTO, error)

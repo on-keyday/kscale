@@ -1,5 +1,5 @@
 {
-    "appended_categories": ["workload", "dp_object"],
+    "appended_categories": ["workload", "dp_object", "build"],
     "nested_categories": [
         "interface_spec"
     ],
@@ -423,6 +423,35 @@
             "type": "[]string",
             "category": "dp_object",
             "proto_presence": true
+        },
+        {
+            "name": "revision",
+            "display_name": "Revision",
+            "long_name": "Revision",
+            "type": "string",
+            "category": "build"
+        },
+        {
+            "name": "vcs_time",
+            "display_name": "Revision Time",
+            "long_name": "VcsTime",
+            "type": "string",
+            "category": "build"
+        },
+        {
+            "name": "modified",
+            "display_name": "Modified",
+            "long_name": "Modified",
+            "type": "bool",
+            "category": "build",
+            "sample_value": ["true", "false"]
+        },
+        {
+            "name": "go_version",
+            "display_name": "Go Version",
+            "long_name": "GoVersion",
+            "type": "string",
+            "category": "build"
         }
     ],
     "prometheus": [

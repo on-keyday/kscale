@@ -293,6 +293,17 @@ func RegisterDataplaneNode(mgr *rpc.RPCManager, gd GateDeps, inner pb.DataplaneN
 	})
 }
 
+// RegisterControlPlane wraps inner in ControlPlaneGated (authz + audit) and registers it.
+func RegisterControlPlane(mgr *rpc.RPCManager, gd GateDeps, inner pb.ControlPlaneServiceServer) {
+	pb.RegisterControlPlaneServiceServer(mgr, &ControlPlaneGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceControlPlane],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterConnection wraps inner in ConnectionGated (authz + audit) and registers it.
 func RegisterConnection(mgr *rpc.RPCManager, gd GateDeps, inner pb.ConnectionServiceServer) {
 	pb.RegisterConnectionServiceServer(mgr, &ConnectionGated{

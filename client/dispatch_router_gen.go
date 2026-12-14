@@ -64,6 +64,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchSecret(ctx, pb.NewSecretServiceClient(src), action, args)
 	case "node":
 		return DispatchDataplaneNode(ctx, pb.NewDataplaneNodeServiceClient(src), action, args)
+	case "cplane":
+		return DispatchControlPlane(ctx, pb.NewControlPlaneServiceClient(src), action, args)
 	case "connection":
 		return DispatchConnection(ctx, pb.NewConnectionServiceClient(src), action, args)
 	case "alert":

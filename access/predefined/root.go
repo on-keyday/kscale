@@ -180,6 +180,9 @@ func Resources() []access.ResourceTemplate {
 			ResourceDataplaneNodeActionStart,
 			ResourceDataplaneNodeActionStop,
 		}),
+		access.NewResourceTemplate("control_plane", nil, []access.Attribute{}, []access.Action{
+			ResourceControlPlaneActionVersion,
+		}),
 		access.NewResourceTemplate("connection", nil, []access.Attribute{}, []access.Action{
 			ResourceConnectionActionList,
 			ResourceConnectionActionGet,
@@ -747,6 +750,10 @@ var ResourceDataplaneNodeActionStop = access.NewAction("stop", []string{"common_
 
 const ResourceDataplaneNodeActionStopArgCommonName = "common_name"
 
+const ResourceControlPlane = "control_plane"
+
+var ResourceControlPlaneActionVersion = access.NewAction("version", []string{})
+
 const ResourceConnection = "connection"
 
 var ResourceConnectionActionList = access.NewAction("list", []string{})
@@ -987,6 +994,20 @@ var PolicyContainerMonitor = policy.NewAndPolicy("ContainerMonitor",
 		policy.NewAndPolicy("CanContainerMonitor",
 			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
 			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
+var PolicyControlPlaneViewer = policy.NewAndPolicy("ControlPlaneViewer",
+	policy.MustParsePolicy("ResourceIsControlPlane", "$resource.name == `control_plane`"),
+	policy.MustParsePolicy("ActionIsVersion", "$action.name == `version`"),
+	policy.NewOrPolicy("ControlPlaneViewer",
+		policy.NewAndPolicy("CanViewControlPlane",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.NewOrPolicy("UserHasManagerRole",
+				policy.MustParsePolicy("AdminRole", "$user.roles list_contains `admin`"),
+				policy.MustParsePolicy("MonitorRole", "$user.roles list_contains `monitor`"),
+			),
 		),
 	),
 )
@@ -1778,6 +1799,7 @@ func AllowPolicies() []access.Policy {
 		PolicyConnectionViewer,
 		PolicyContainerManager,
 		PolicyContainerMonitor,
+		PolicyControlPlaneViewer,
 		PolicyCplaneFileManager,
 		PolicyAllowCreateAuthority,
 		PolicyDataplaneNodeManager,
@@ -2002,6 +2024,14 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Allow: []access.Policy{
 				PolicyContainerManager,
 				PolicyContainerMonitor,
+			},
+		},
+	},
+	"control_plane": map[string]*access.PolicyList{
+		"version": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyControlPlaneViewer,
 			},
 		},
 	},

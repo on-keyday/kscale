@@ -1,0 +1,33 @@
+{
+    "name": "ControlPlaneViewer",
+    "policy": "Allow",
+    "description": "Read the control plane's own build (version). Read-only; granted to the manager roles that can already list the nodes' builds.",
+    "resource": "control_plane",
+    "action": [
+        "version"
+    ],
+    "or": [
+        {
+            "name": "CanViewControlPlane",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasManagerRole",
+                    "or": [
+                        {
+                            "name": "AdminRole",
+                            "condition": "$user.roles list_contains `admin`"
+                        },
+                        {
+                            "name": "MonitorRole",
+                            "condition": "$user.roles list_contains `monitor`"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

@@ -187,6 +187,10 @@ service DataplaneNodeService {
     rpc Stop(ksdk.access.ResourceDataplaneNodeActionStopArgsDTO) returns (ksdk.access.ResourceDataplaneNodeActionStopResponseDTO);
 }
 
+service ControlPlaneService {
+    rpc Version(ksdk.access.ResourceControlPlaneActionVersionArgsDTO) returns (ksdk.access.ResourceControlPlaneActionVersionResponseDTO);
+}
+
 service ConnectionService {
     rpc List(ksdk.access.ResourceConnectionActionListArgsDTO) returns (ksdk.access.ResourceConnectionActionListResponseDTO);
     rpc Get(ksdk.access.ResourceConnectionActionGetArgsDTO) returns (ksdk.access.ResourceConnectionActionGetResponseDTO);

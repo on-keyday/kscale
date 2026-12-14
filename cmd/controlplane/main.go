@@ -35,6 +35,7 @@ import (
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/desiredstate"
 	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/internal/buildinfo"
 	"github.com/on-keyday/kscale/internal/demo"
 	"github.com/on-keyday/kscale/internal/epclean"
 	"github.com/on-keyday/kscale/internal/safe"
@@ -55,6 +56,7 @@ import (
 	"github.com/on-keyday/kscale/service/certificate"
 	"github.com/on-keyday/kscale/service/connection"
 	"github.com/on-keyday/kscale/service/container"
+	"github.com/on-keyday/kscale/service/controlplane"
 	"github.com/on-keyday/kscale/service/cplanefile"
 	"github.com/on-keyday/kscale/service/dataplanenode"
 	"github.com/on-keyday/kscale/service/dnsconfig"
@@ -620,6 +622,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// cache, so `node list/get` shows current state alongside start/stop.
 		AppStatus:       func(cn string) string { return appStatusOf(cn).String() },
 		ReconcileErrors: reconcileStatus.ErrorsForNode,
+		// the build each node's agent reports on its stat stream (Stats.build), so
+		// `node list/get` shows which commit every node really runs.
+		Build: statCache.Build,
 		// start/stop as declarative sugar: write desired_run + generation bump,
 		// then read back the inline node_run push outcome per node.
 		SetDesiredRun:  expectedNodeStore.SetDesiredRun,
@@ -643,6 +648,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			return m
 		},
 	})
+	// control_plane: the CP's own build (`cplane version`), to compare with the nodes'.
+	service.RegisterControlPlane(mgr, gd, &controlplane.Handlers{})
 	cplaneFiles, err := cplanefile.NewStore(filepath.Join(*dataDir, "cplane_files"))
 	if err != nil {
 		return err
@@ -903,6 +910,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 	})
 
+	if b := buildinfo.Read(); b.Revision != "" {
+		logger.Info("control plane build", "revision", b.Revision, "revision_time", b.Time, "modified", b.Modified)
+	} else {
+		logger.Warn("control plane build: no VCS stamp in the binary (revision unknown)")
+	}
 	fmt.Fprintf(os.Stderr, "serving on udp :%d\n", *port)
 	return srv.Serve(ctx, logger)
 }
