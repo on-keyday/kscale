@@ -213,6 +213,8 @@ func Resources() []access.ResourceTemplate {
 		}),
 		access.NewResourceTemplate("cplane_file", nil, []access.Attribute{}, []access.Action{
 			ResourceCplaneFileActionUpload,
+			ResourceCplaneFileActionGet,
+			ResourceCplaneFileActionRestore,
 			ResourceCplaneFileActionList,
 			ResourceCplaneFileActionDelete,
 		}),
@@ -897,10 +899,22 @@ const ResourceAlertActionGetArgNode = "node"
 
 const ResourceCplaneFile = "cplane_file"
 
-var ResourceCplaneFileActionUpload = access.NewAction("upload", []string{"file_name", "content"})
+var ResourceCplaneFileActionUpload = access.NewAction("upload", []string{"file_name", "content", "expect_digest", "expect_absent"})
 
 const ResourceCplaneFileActionUploadArgFileName = "file_name"
 const ResourceCplaneFileActionUploadArgContent = "content"
+const ResourceCplaneFileActionUploadArgExpectDigest = "expect_digest"
+const ResourceCplaneFileActionUploadArgExpectAbsent = "expect_absent"
+
+var ResourceCplaneFileActionGet = access.NewAction("get", []string{"file_name"})
+
+const ResourceCplaneFileActionGetArgFileName = "file_name"
+
+var ResourceCplaneFileActionRestore = access.NewAction("restore", []string{"file_name", "sha256", "expect_digest"})
+
+const ResourceCplaneFileActionRestoreArgFileName = "file_name"
+const ResourceCplaneFileActionRestoreArgSha256 = "sha256"
+const ResourceCplaneFileActionRestoreArgExpectDigest = "expect_digest"
 
 var ResourceCplaneFileActionList = access.NewAction("list", []string{})
 var ResourceCplaneFileActionDelete = access.NewAction("delete", []string{"file_name"})
@@ -1173,6 +1187,8 @@ var PolicyCplaneFileManager = policy.NewAndPolicy("CplaneFileManager",
 	policy.MustParsePolicy("ResourceIsCplaneFile", "$resource.name == `cplane_file`"),
 	policy.NewOrPolicy("CplaneFileManagerActions",
 		policy.MustParsePolicy("ActionIsUpload", "$action.name == `upload`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsRestore", "$action.name == `restore`"),
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
 	),
@@ -2298,6 +2314,18 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 	},
 	"cplane_file": map[string]*access.PolicyList{
 		"upload": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyCplaneFileManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyCplaneFileManager,
+			},
+		},
+		"restore": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyCplaneFileManager,

@@ -1085,7 +1085,8 @@ resources:
     # (reconcile/dp_object.go): the CP reads the files from its store and pushes each
     # node's full set inline via DataplaneService.SyncObjects; the agent loads a slot's
     # set at once, unloads slots no entry declares, and garbage-collects object files
-    # nothing loaded references. A cplane_file a dp_object references can't be deleted.
+    # nothing loaded references. A cplane_file a dp_object references can't be deleted,
+    # nor can its content change (a new object is a new cplane_file name).
     # See notes/ai/2026_10_26_packet_observation_design.md.
     - name: dp_object
       description: An eBPF object set a dataplane node loads into one slot (per-node; reconciled via DataplaneService.SyncObjects)
@@ -1613,6 +1614,11 @@ resources:
     # then pushed to a node via DpFile.send. Operations (not CRUD) so list returns
     # only names, never content. upload's `content` is []byte bound from a local
     # path on the client (--arg content=/path), exercising []byte arg support.
+    # The store (service/cplanefile/store.go) keeps content by its sha256 and
+    # commits each write atomically; every name keeps its last few previous
+    # versions. A name a dp_object references keeps its content: upload the new
+    # content under a new name and re-apply the dp_object. Digests are
+    # "sha256:<64 hex>"; a node reports a loaded file as "<name>@sha256:<12 hex>".
     - name: cplane_file
       description: A file staged in the control plane's local store
       command_name: cplane-file
@@ -1626,9 +1632,67 @@ resources:
                   type: string
                 - name: content
                   type: "[]byte"
+                # precondition: write only while the name's current content has
+                # this digest (If-Match). Empty = none.
+                - name: expect_digest
+                  type: string
+                # precondition: write only if the name does not exist yet
+                # (If-None-Match: *). Exclusive with expect_digest.
+                - name: expect_absent
+                  type: bool
             response:
                 fields:
                     - name: file_name
+                      type: string
+                    - name: sha256
+                      type: string
+                    - name: size
+                      type: uint64
+                    # the digest this upload replaced; empty when the name was new
+                    # or already held this content (then nothing was written).
+                    - name: replaced
+                      type: string
+          # get: a file's current digest and size, who made it current and when, and
+          # its previous versions, newest first, each
+          # "sha256:<hex> size=<n> uploaded_at=<RFC 3339> uploaded_by=<CN>".
+          - name: get
+            command_name: get
+            args:
+                - name: file_name
+                  type: string
+            response:
+                fields:
+                    - name: file_name
+                      type: string
+                    - name: sha256
+                      type: string
+                    - name: size
+                      type: uint64
+                    - name: uploaded_at
+                      type: string
+                    - name: uploaded_by
+                      type: string
+                    - name: history
+                      type: "[]string"
+          # restore: make a previous version (a digest from get's history) current
+          # again, as uploading that content would: the same refusals apply, and the
+          # content it replaces goes to the history.
+          - name: restore
+            command_name: restore
+            args:
+                - name: file_name
+                  type: string
+                - name: sha256
+                  type: string
+                - name: expect_digest
+                  type: string
+            response:
+                fields:
+                    - name: file_name
+                      type: string
+                    - name: sha256
+                      type: string
+                    - name: replaced
                       type: string
           - name: list
             command_name: list

@@ -176,12 +176,24 @@ message ResourceCplaneFileActionDeleteArgsDTO {
     string file_name = 1;
 }
 
+message ResourceCplaneFileActionGetArgsDTO {
+    string file_name = 1;
+}
+
 message ResourceCplaneFileActionListArgsDTO {
+}
+
+message ResourceCplaneFileActionRestoreArgsDTO {
+    string file_name = 1;
+    string sha256 = 2;
+    string expect_digest = 3;
 }
 
 message ResourceCplaneFileActionUploadArgsDTO {
     string file_name = 1;
     bytes content = 2;
+    string expect_digest = 3;
+    bool expect_absent = 4;
 }
 
 message ResourceDataplaneNodeActionGetArgsDTO {
@@ -917,12 +929,30 @@ message ResourceCplaneFileActionDeleteResponseDTO {
     string file_name = 1;
 }
 
+message ResourceCplaneFileActionGetResponseDTO {
+    string file_name = 1;
+    string sha256 = 2;
+    uint64 size = 3;
+    string uploaded_at = 4;
+    string uploaded_by = 5;
+    repeated string history = 6;
+}
+
 message ResourceCplaneFileActionListResponseDTO {
     repeated string files = 1;
 }
 
+message ResourceCplaneFileActionRestoreResponseDTO {
+    string file_name = 1;
+    string sha256 = 2;
+    string replaced = 3;
+}
+
 message ResourceCplaneFileActionUploadResponseDTO {
     string file_name = 1;
+    string sha256 = 2;
+    uint64 size = 3;
+    string replaced = 4;
 }
 
 message ResourceDataplaneNodeActionGetResponseDTO {

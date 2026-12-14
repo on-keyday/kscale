@@ -51,10 +51,24 @@ func (s *CplaneFileGated) authorize(ctx context.Context, action string, args []a
 }
 
 func (s *CplaneFileGated) Upload(ctx context.Context, req *pbaccess.ResourceCplaneFileActionUploadArgsDTO) (*pbaccess.ResourceCplaneFileActionUploadResponseDTO, error) {
-	if err := s.authorize(ctx, "upload", []access.Attribute{access.NewAttribute("file_name", req.FileName)}); err != nil {
+	if err := s.authorize(ctx, "upload", []access.Attribute{access.NewAttribute("file_name", req.FileName), access.NewAttribute("expect_digest", req.ExpectDigest)}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Upload(ctx, req)
+}
+
+func (s *CplaneFileGated) Get(ctx context.Context, req *pbaccess.ResourceCplaneFileActionGetArgsDTO) (*pbaccess.ResourceCplaneFileActionGetResponseDTO, error) {
+	if err := s.authorize(ctx, "get", []access.Attribute{access.NewAttribute("file_name", req.FileName)}); err != nil {
+		return nil, err
+	}
+	return s.Inner.Get(ctx, req)
+}
+
+func (s *CplaneFileGated) Restore(ctx context.Context, req *pbaccess.ResourceCplaneFileActionRestoreArgsDTO) (*pbaccess.ResourceCplaneFileActionRestoreResponseDTO, error) {
+	if err := s.authorize(ctx, "restore", []access.Attribute{access.NewAttribute("file_name", req.FileName), access.NewAttribute("sha256", req.Sha256), access.NewAttribute("expect_digest", req.ExpectDigest)}); err != nil {
+		return nil, err
+	}
+	return s.Inner.Restore(ctx, req)
 }
 
 func (s *CplaneFileGated) List(ctx context.Context, req *pbaccess.ResourceCplaneFileActionListArgsDTO) (*pbaccess.ResourceCplaneFileActionListResponseDTO, error) {

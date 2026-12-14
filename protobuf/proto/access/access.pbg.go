@@ -5510,6 +5510,120 @@ func (p *ResourceCplaneFileActionDeleteArgsDTO) Append(w []byte) ([]byte, error)
 	return w, nil
 }
 
+type ResourceCplaneFileActionGetArgsDTO struct {
+	FileName string `json:"file_name,omitempty"`
+}
+
+func (p *ResourceCplaneFileActionGetArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceCplaneFileActionGetArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceCplaneFileActionListArgsDTO struct {
 }
 
@@ -5573,9 +5687,221 @@ func (p *ResourceCplaneFileActionListArgsDTO) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type ResourceCplaneFileActionRestoreArgsDTO struct {
+	FileName     string `json:"file_name,omitempty"`
+	Sha256       string `json:"sha256,omitempty"`
+	ExpectDigest string `json:"expect_digest,omitempty"`
+}
+
+func (p *ResourceCplaneFileActionRestoreArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpectDigest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ExpectDigest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpectDigest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ExpectDigest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpectDigest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ExpectDigest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceCplaneFileActionRestoreArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.ExpectDigest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ExpectDigest))})
+		field.SetValueData([]byte(p.ExpectDigest))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.ExpectDigest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ExpectDigest))})
+		field.SetValueData([]byte(p.ExpectDigest))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.ExpectDigest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ExpectDigest))})
+		field.SetValueData([]byte(p.ExpectDigest))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceCplaneFileActionUploadArgsDTO struct {
-	FileName string `json:"file_name,omitempty"`
-	Content  []byte `json:"content,omitempty"`
+	FileName     string `json:"file_name,omitempty"`
+	Content      []byte `json:"content,omitempty"`
+	ExpectDigest string `json:"expect_digest,omitempty"`
+	ExpectAbsent bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceCplaneFileActionUploadArgsDTO) Read(data io.Reader) error {
@@ -5601,6 +5927,18 @@ func (p *ResourceCplaneFileActionUploadArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpectDigest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ExpectDigest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -5630,6 +5968,18 @@ func (p *ResourceCplaneFileActionUploadArgsDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpectDigest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ExpectDigest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -5656,6 +6006,18 @@ func (p *ResourceCplaneFileActionUploadArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpectDigest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ExpectDigest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -5684,6 +6046,29 @@ func (p *ResourceCplaneFileActionUploadArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if len(p.ExpectDigest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ExpectDigest))})
+		field.SetValueData([]byte(p.ExpectDigest))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceCplaneFileActionUploadArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -5702,6 +6087,29 @@ func (p *ResourceCplaneFileActionUploadArgsDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Content))})
 		field.SetValueData(p.Content)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.ExpectDigest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ExpectDigest))})
+		field.SetValueData([]byte(p.ExpectDigest))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -5726,6 +6134,33 @@ func (p *ResourceCplaneFileActionUploadArgsDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Content))})
 		field.SetValueData(p.Content)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.ExpectDigest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ExpectDigest))})
+		field.SetValueData([]byte(p.ExpectDigest))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -30947,6 +31382,369 @@ func (p *ResourceCplaneFileActionDeleteResponseDTO) Append(w []byte) ([]byte, er
 	return w, nil
 }
 
+type ResourceCplaneFileActionGetResponseDTO struct {
+	FileName   string   `json:"file_name,omitempty"`
+	Sha256     string   `json:"sha256,omitempty"`
+	Size       uint64   `json:"size,omitempty"`
+	UploadedAt string   `json:"uploaded_at,omitempty"`
+	UploadedBy string   `json:"uploaded_by,omitempty"`
+	History    []string `json:"history,omitempty"`
+}
+
+func (p *ResourceCplaneFileActionGetResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Size unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Size = uint64((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UploadedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UploadedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UploadedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UploadedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field History unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.History = append(p.History, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Size unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Size = uint64((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UploadedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UploadedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UploadedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UploadedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field History unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.History = append(p.History, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Size unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Size = uint64((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UploadedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UploadedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UploadedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UploadedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field History unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.History = append(p.History, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceCplaneFileActionGetResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Size != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Size)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.UploadedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UploadedAt))})
+		field.SetValueData([]byte(p.UploadedAt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.UploadedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UploadedBy))})
+		field.SetValueData([]byte(p.UploadedBy))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.History {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Size != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Size)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.UploadedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UploadedAt))})
+		field.SetValueData([]byte(p.UploadedAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.UploadedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UploadedBy))})
+		field.SetValueData([]byte(p.UploadedBy))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.History {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionGetResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Size != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Size)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.UploadedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UploadedAt))})
+		field.SetValueData([]byte(p.UploadedAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.UploadedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UploadedBy))})
+		field.SetValueData([]byte(p.UploadedBy))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.History {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceCplaneFileActionListResponseDTO struct {
 	Files []string `json:"files,omitempty"`
 }
@@ -31073,8 +31871,221 @@ func (p *ResourceCplaneFileActionListResponseDTO) Append(w []byte) ([]byte, erro
 	return w, nil
 }
 
+type ResourceCplaneFileActionRestoreResponseDTO struct {
+	FileName string `json:"file_name,omitempty"`
+	Sha256   string `json:"sha256,omitempty"`
+	Replaced string `json:"replaced,omitempty"`
+}
+
+func (p *ResourceCplaneFileActionRestoreResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Replaced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Replaced = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Replaced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Replaced = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Replaced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Replaced = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceCplaneFileActionRestoreResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Replaced) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Replaced))})
+		field.SetValueData([]byte(p.Replaced))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Replaced) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Replaced))})
+		field.SetValueData([]byte(p.Replaced))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceCplaneFileActionRestoreResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.FileName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
+		field.SetValueData([]byte(p.FileName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Replaced) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Replaced))})
+		field.SetValueData([]byte(p.Replaced))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceCplaneFileActionUploadResponseDTO struct {
 	FileName string `json:"file_name,omitempty"`
+	Sha256   string `json:"sha256,omitempty"`
+	Size     uint64 `json:"size,omitempty"`
+	Replaced string `json:"replaced,omitempty"`
 }
 
 func (p *ResourceCplaneFileActionUploadResponseDTO) Read(data io.Reader) error {
@@ -31094,6 +32105,24 @@ func (p *ResourceCplaneFileActionUploadResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Size unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Size = uint64((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Replaced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Replaced = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -31117,6 +32146,24 @@ func (p *ResourceCplaneFileActionUploadResponseDTO) ReadBuffer(data *bytes.Reade
 				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Size unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Size = uint64((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Replaced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Replaced = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -31137,6 +32184,24 @@ func (p *ResourceCplaneFileActionUploadResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field FileName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.FileName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sha256 = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Size unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Size = uint64((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Replaced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Replaced = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -31156,6 +32221,32 @@ func (p *ResourceCplaneFileActionUploadResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Size != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Size)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Replaced) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Replaced))})
+		field.SetValueData([]byte(p.Replaced))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceCplaneFileActionUploadResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -31169,6 +32260,32 @@ func (p *ResourceCplaneFileActionUploadResponseDTO) EncodeBuffer(w *bytes.Buffer
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Size != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Size)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Replaced) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Replaced))})
+		field.SetValueData([]byte(p.Replaced))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceCplaneFileActionUploadResponseDTO) Append(w []byte) ([]byte, error) {
@@ -31178,6 +32295,38 @@ func (p *ResourceCplaneFileActionUploadResponseDTO) Append(w []byte) ([]byte, er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.FileName))})
 		field.SetValueData([]byte(p.FileName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sha256))})
+		field.SetValueData([]byte(p.Sha256))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Size != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Size)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Replaced) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Replaced))})
+		field.SetValueData([]byte(p.Replaced))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

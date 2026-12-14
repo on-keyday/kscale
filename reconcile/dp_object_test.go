@@ -117,6 +117,12 @@ func TestDpObjectReferencesFindsEveryEntryUsingAFile(t *testing.T) {
 	if got := DpObjectReferences(items, "unused.o"); len(got) != 0 {
 		t.Fatalf("refs = %v, want none", got)
 	}
+	// The store reads a file by its last path element, so a spec spelled with a
+	// directory still uses (and protects) that file.
+	dotted := []*pbaccess.ResourceDpObjectActionGetResponseDTO{dpObj("d", "*", "netdp", "main=./x/d.o")}
+	if got := DpObjectReferences(dotted, "d.o"); len(got) != 1 {
+		t.Fatalf("refs = %v, want [d]", got)
+	}
 }
 
 func TestIsUnimplementedRecognizesTheRPCStatus(t *testing.T) {

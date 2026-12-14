@@ -226,6 +226,8 @@ service AlertService {
 
 service CplaneFileService {
     rpc Upload(ksdk.access.ResourceCplaneFileActionUploadArgsDTO) returns (ksdk.access.ResourceCplaneFileActionUploadResponseDTO);
+    rpc Get(ksdk.access.ResourceCplaneFileActionGetArgsDTO) returns (ksdk.access.ResourceCplaneFileActionGetResponseDTO);
+    rpc Restore(ksdk.access.ResourceCplaneFileActionRestoreArgsDTO) returns (ksdk.access.ResourceCplaneFileActionRestoreResponseDTO);
     rpc List(ksdk.access.ResourceCplaneFileActionListArgsDTO) returns (ksdk.access.ResourceCplaneFileActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceCplaneFileActionDeleteArgsDTO) returns (ksdk.access.ResourceCplaneFileActionDeleteResponseDTO);
 }

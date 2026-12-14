@@ -27,7 +27,39 @@ func DispatchCplaneFile(ctx context.Context, c pb.CplaneFileServiceClient, actio
 			}
 			dto.Content = b
 		}
+		dto.ExpectDigest = args["expect_digest"]
+		if v, ok := args["expect_absent"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.ExpectAbsent); err != nil {
+				return "", fmt.Errorf("arg expect_absent: %w", err)
+			}
+		}
 		resp, err := c.Upload(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "get":
+		dto := &pbaccess.ResourceCplaneFileActionGetArgsDTO{}
+		dto.FileName = args["file_name"]
+		resp, err := c.Get(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "restore":
+		dto := &pbaccess.ResourceCplaneFileActionRestoreArgsDTO{}
+		dto.FileName = args["file_name"]
+		dto.Sha256 = args["sha256"]
+		dto.ExpectDigest = args["expect_digest"]
+		resp, err := c.Restore(ctx, dto)
 		if err != nil {
 			return "", err
 		}

@@ -303,6 +303,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	auditTrace := fs.Bool("audit", false, "print the full ABAC policy evaluation (resolved attribute values + per-condition results + decision) to stderr — use to see why a request is allowed/denied")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain: the authority-tree root + cert CommonName suffix. MUST match every client and dataplane agent's --ca-domain.")
 	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected.")
+	cplaneFileMaxBytes := fs.Int64("cplane-file-max-bytes", cplanefile.DefaultMaxFileBytes, "largest file one cplane-file upload may carry, in bytes")
+	cplaneFileMaxTotalBytes := fs.Int64("cplane-file-max-total-bytes", cplanefile.DefaultMaxTotalBytes, "most bytes the cplane-file store may hold, counting each distinct content once (previous versions included); an upload that would exceed it is refused")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag // configure the shared CA domain before it's used below
 
@@ -690,7 +692,13 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	})
 	// control_plane: the CP's own build (`cplane version`), to compare with the nodes'.
 	service.RegisterControlPlane(mgr, gd, &controlplane.Handlers{})
-	cplaneFiles, err := cplanefile.NewStore(filepath.Join(*dataDir, "cplane_files"))
+	// cplane_store replaces the flat cplane_files directory: its files are imported
+	// on open and removed from there once the store's index holds them.
+	cplaneFiles, err := cplanefile.NewStore(filepath.Join(*dataDir, "cplane_store"), cplanefile.Options{
+		MaxFileBytes:  *cplaneFileMaxBytes,
+		MaxTotalBytes: *cplaneFileMaxTotalBytes,
+		LegacyDir:     filepath.Join(*dataDir, "cplane_files"),
+	})
 	if err != nil {
 		return err
 	}

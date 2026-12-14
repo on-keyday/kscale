@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -134,12 +135,14 @@ func buildSyncObjects(sel map[string]*pbaccess.ResourceDpObjectActionGetResponse
 }
 
 // DpObjectReferences returns the (sorted) names of the dp_object entries whose files
-// use the cplane_file name — the guard against deleting a file still in use.
+// use the cplane_file name — the guard against deleting a file still in use or
+// changing its content. A file is compared by its last path element, as the store
+// reads it, so "main=./lb.o" uses lb.o too.
 func DpObjectReferences(items []*pbaccess.ResourceDpObjectActionGetResponseDTO, name string) []string {
 	var refs []string
 	for _, item := range items {
 		for _, spec := range item.Files {
-			if _, file, ok := strings.Cut(spec, "="); ok && file == name {
+			if _, file, ok := strings.Cut(spec, "="); ok && file != "" && filepath.Base(file) == filepath.Base(name) {
 				refs = append(refs, item.Name)
 				break
 			}

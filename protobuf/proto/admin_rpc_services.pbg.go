@@ -3289,6 +3289,8 @@ func RegisterAlertServiceServer(reg rpc.Registry, impl AlertServiceServer) {
 
 type CplaneFileServiceServer interface {
 	Upload(context.Context, *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error)
+	Get(context.Context, *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error)
+	Restore(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error)
 	List(context.Context, *access.ResourceCplaneFileActionListArgsDTO) (*access.ResourceCplaneFileActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceCplaneFileActionDeleteArgsDTO) (*access.ResourceCplaneFileActionDeleteResponseDTO, error)
 }
@@ -3298,6 +3300,14 @@ type UnimplementedCplaneFileServiceServer struct {
 
 func (s *UnimplementedCplaneFileServiceServer) Upload(context.Context, *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error) {
 	return nil, errors.New("method ksdk.rpc.CplaneFileService.Upload not implemented")
+}
+
+func (s *UnimplementedCplaneFileServiceServer) Get(context.Context, *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.CplaneFileService.Get not implemented")
+}
+
+func (s *UnimplementedCplaneFileServiceServer) Restore(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.CplaneFileService.Restore not implemented")
 }
 
 func (s *UnimplementedCplaneFileServiceServer) List(context.Context, *access.ResourceCplaneFileActionListArgsDTO) (*access.ResourceCplaneFileActionListResponseDTO, error) {
@@ -3310,6 +3320,8 @@ func (s *UnimplementedCplaneFileServiceServer) Delete(context.Context, *access.R
 
 type CplaneFileServiceClient interface {
 	Upload(context.Context, *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error)
+	Get(context.Context, *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error)
+	Restore(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error)
 	List(context.Context, *access.ResourceCplaneFileActionListArgsDTO) (*access.ResourceCplaneFileActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceCplaneFileActionDeleteArgsDTO) (*access.ResourceCplaneFileActionDeleteResponseDTO, error)
 }
@@ -3320,6 +3332,14 @@ type DefaultCplaneFileServiceClient struct {
 
 func (c *DefaultCplaneFileServiceClient) Upload(arg0 context.Context, arg1 *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error) {
 	return wire.NewCall[access.ResourceCplaneFileActionUploadArgsDTO, access.ResourceCplaneFileActionUploadResponseDTO](arg0, "ksdk.rpc.CplaneFileService", "Upload", c.stream, arg1)
+}
+
+func (c *DefaultCplaneFileServiceClient) Get(arg0 context.Context, arg1 *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceCplaneFileActionGetArgsDTO, access.ResourceCplaneFileActionGetResponseDTO](arg0, "ksdk.rpc.CplaneFileService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultCplaneFileServiceClient) Restore(arg0 context.Context, arg1 *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error) {
+	return wire.NewCall[access.ResourceCplaneFileActionRestoreArgsDTO, access.ResourceCplaneFileActionRestoreResponseDTO](arg0, "ksdk.rpc.CplaneFileService", "Restore", c.stream, arg1)
 }
 
 func (c *DefaultCplaneFileServiceClient) List(arg0 context.Context, arg1 *access.ResourceCplaneFileActionListArgsDTO) (*access.ResourceCplaneFileActionListResponseDTO, error) {
@@ -3342,6 +3362,30 @@ func RegisterCplaneFileServiceServer(reg rpc.Registry, impl CplaneFileServiceSer
 				return nil, err
 			}
 			resp, err := impl.Upload(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.CplaneFileService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceCplaneFileActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.CplaneFileService", "Restore",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceCplaneFileActionRestoreArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Restore(ctx, req)
 			if err != nil {
 				return nil, err
 			}

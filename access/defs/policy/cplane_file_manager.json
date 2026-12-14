@@ -2,7 +2,7 @@
     "name": "CplaneFileManager",
     "policy": "Allow",
     "resource": "cplane_file",
-    "action": ["upload", "list", "delete"],
+    "action": ["upload", "get", "restore", "list", "delete"],
     "or": [
         {
             "name": "CanManageCplaneFiles",
