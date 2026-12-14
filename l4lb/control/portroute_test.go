@@ -52,6 +52,14 @@ func TestSetPortRoutesStagedThenApplied(t *testing.T) {
 	if len(d.got) != 1 || len(d.got[0]) != 1 {
 		t.Fatalf("live updates = %+v", d.got)
 	}
+	// A pool: one (proto, port) to two nodes.
+	dest2 := stat.DestEntry{IPAddr: netip.MustParseAddr("198.51.100.10"), HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 10}}
+	if err := c.SetPortRoutes([]dataplane.PortRoute{routes[0], {Proto: "tcp", Port: 8443, Dest: dest2}}); err != nil {
+		t.Fatalf("pool refused: %v", err)
+	}
+	if len(d.got) != 2 || len(d.got[1]) != 2 {
+		t.Fatalf("live updates = %+v", d.got)
+	}
 	for _, bad := range [][]dataplane.PortRoute{
 		{{Proto: "icmp", Port: 1, Dest: dest}},
 		{{Proto: "tcp", Port: 8443, Dest: stat.DestEntry{IPAddr: netip.MustParseAddr("2001:db8::9"), HardwareAddr: dest.HardwareAddr}}},
@@ -61,7 +69,7 @@ func TestSetPortRoutesStagedThenApplied(t *testing.T) {
 			t.Errorf("%+v accepted", bad)
 		}
 	}
-	if len(d.got) != 1 {
+	if len(d.got) != 2 {
 		t.Fatalf("a refused set reached the driver: %+v", d.got)
 	}
 }

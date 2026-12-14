@@ -2,11 +2,19 @@ package l4route
 
 import (
 	"context"
+	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 
+	"github.com/on-keyday/kscale/access"
+	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/l4lb/l4lbdrv"
+	"github.com/on-keyday/kscale/peer"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
+	"github.com/on-keyday/objtrsf/objproto"
+	"github.com/on-keyday/objtrsf/trsf"
 )
 
 func TestParsePort(t *testing.T) {
@@ -22,19 +30,63 @@ func TestParsePort(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
-	if err := Validate("r", "tcp:8443", "workload/g1"); err != nil {
+	for _, c := range []struct {
+		node  string
+		nodes []string
+	}{
+		{"workload/g1", nil},
+		{"", []string{"net/g1", "net/g2"}},
+		{"net/g1", []string{"net/g2", "net/g3"}},
+		{"net/g1", []string{""}}, // an empty entry is skipped
+	} {
+		if err := Validate("r", "tcp:8443", c.node, c.nodes); err != nil {
+			t.Errorf("%q %q: %v", c.node, c.nodes, err)
+		}
+	}
+	tooMany := make([]string, MaxNodes+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("net/g%d", i)
+	}
+	if err := Validate("r", "tcp:8443", "", tooMany[:MaxNodes]); err != nil {
+		t.Errorf("%d nodes refused: %v", MaxNodes, err)
+	}
+	for _, c := range []struct {
+		name, port, node string
+		nodes            []string
+	}{
+		{"", "tcp:8443", "g1", nil},
+		{"r", "tcp:8443", "", nil},
+		{"r", "tcp:8443", "", []string{""}},
+		{"r", "tcp:8443", "*", nil},
+		{"r", "tcp:8443", "workload/*", nil},
+		{"r", "tcp:8443", "g1", []string{"workload/*"}},
+		{"r", "tcp:8443", "g1", []string{"g2", "g1"}},
+		{"r", "tcp:8443", "", tooMany},
+		{"r", "8443", "g1", nil},
+	} {
+		if err := Validate(c.name, c.port, c.node, c.nodes); err == nil {
+			t.Errorf("%+v accepted", c)
+		}
+	}
+}
+
+// TestLimitsAreTheL4LBs: the CP refuses what the XDP tables cannot hold.
+func TestLimitsAreTheL4LBs(t *testing.T) {
+	if MaxNodes != l4lbdrv.PORT_ROUTE_POOL_MAX {
+		t.Fatalf("MaxNodes = %d, lb.c PORT_ROUTE_POOL_MAX = %d", MaxNodes, l4lbdrv.PORT_ROUTE_POOL_MAX)
+	}
+	if MaxRoutes != l4lbdrv.PORT_ROUTE_MAP_SIZE/2 {
+		t.Fatalf("MaxRoutes = %d, l4lbdrv accepts %d", MaxRoutes, l4lbdrv.PORT_ROUTE_MAP_SIZE/2)
+	}
+	var items []*pbaccess.ResourceL4RouteActionGetResponseDTO
+	for i := 0; i <= MaxRoutes; i++ {
+		items = append(items, &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: fmt.Sprintf("r%d", i), Port: fmt.Sprintf("tcp:%d", 1000+i), Node: "g1"})
+	}
+	if err := ValidateSet(items[:MaxRoutes]); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range [][3]string{
-		{"", "tcp:8443", "g1"},
-		{"r", "tcp:8443", ""},
-		{"r", "tcp:8443", "*"},
-		{"r", "tcp:8443", "workload/*"},
-		{"r", "8443", "g1"},
-	} {
-		if err := Validate(c[0], c[1], c[2]); err == nil {
-			t.Errorf("%v accepted", c)
-		}
+	if err := ValidateSet(items); err == nil {
+		t.Fatalf("%d routes accepted", len(items))
 	}
 }
 
@@ -104,6 +156,7 @@ func TestApplyRefusesBeforeStoring(t *testing.T) {
 		{Name: "b", Port: "tcp:8443", Node: "s2"},
 		{Name: "c", Port: "tcp", Node: "s2"},
 		{Name: "d", Port: "tcp:9000", Node: "*"},
+		{Name: "e", Port: "tcp:9001", Node: "g1", Nodes: []string{"g1"}},
 	} {
 		if _, err := s.Apply(ctx, req); err == nil {
 			t.Errorf("%+v accepted", req)
@@ -111,5 +164,123 @@ func TestApplyRefusesBeforeStoring(t *testing.T) {
 	}
 	if d := s.Handlers.Desired(); len(d) != 1 || d[0].Name != "a" {
 		t.Fatalf("store = %+v", d)
+	}
+}
+
+// fakeConn is the minimum of objproto.Connection the broker touches (ID, Done).
+type fakeConn struct {
+	objproto.Connection
+	done chan struct{}
+}
+
+func (c *fakeConn) ConnectionID() objproto.ConnectionID {
+	return objproto.NewConnectionID("test", netip.AddrPort{}, 0)
+}
+func (c *fakeConn) Done() <-chan struct{} { return c.done }
+
+type fakeClient struct{ conn *fakeConn }
+
+func (c fakeClient) Connection() objproto.Connection { return c.conn }
+func (c fakeClient) Streams() trsf.Multiplexer       { return nil }
+
+func connectedPeer(t *testing.T, cn string) *peer.Peer {
+	fc := &fakeConn{done: make(chan struct{})}
+	t.Cleanup(func() { close(fc.done) })
+	policy := access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(cn), nil))
+	return peer.NewPeer(fakeClient{fc}, policy)
+}
+
+type statMap map[string]*pbstat.StatBatch
+
+func (m statMap) Get(cn string) *pbstat.StatBatch { return m[cn] }
+
+func reported(ip string) *pbstat.StatBatch {
+	return &pbstat.StatBatch{Stats: []*pbstat.Stats{spec("eth0", "02:00:00:00:00:09", ip+"/24"), bound("eth0")}}
+}
+
+// PoolFixture is a broker with net agents g1..g4 connected — g1, g2 and g4
+// report an address (g4 the same one as g1), g3 none — and g5 not connected.
+func poolFixture(t *testing.T) (*dpbroker.Broker, statMap) {
+	b := dpbroker.New()
+	cache := statMap{}
+	for i := 1; i <= 4; i++ {
+		b.Add("net", connectedPeer(t, fmt.Sprintf("g%d.net.dp.system.kscale.local", i)))
+	}
+	cache["g1.net.dp.system.kscale.local"] = reported("198.51.100.1")
+	cache["g2.net.dp.system.kscale.local"] = reported("198.51.100.2")
+	cache["g4.net.dp.system.kscale.local"] = reported("198.51.100.1")
+	return b, cache
+}
+
+// TestResolvePool: the members that resolve make the target, in declaration
+// order; each one that does not (not connected, no address, an address another
+// member has) is left out with its reason, and a second selector for the same
+// node adds nothing. Only when none resolves is it an error.
+func TestResolvePool(t *testing.T) {
+	b, cache := poolFixture(t)
+	it := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "udp:9443", Node: "net/g2",
+		Nodes: []string{"net/g1", "net/g3", "net/g5", "g2", "net/g4"}}
+	tg, err := Resolve(it, b, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tg.Proto != "udp" || tg.Port != 9443 || len(tg.Members) != 2 ||
+		tg.Members[0].Node != "g2.net.dp.system.kscale.local" || tg.Members[0].Dest.IPAddr.String() != "198.51.100.2" ||
+		tg.Members[1].Node != "g1.net.dp.system.kscale.local" || tg.Members[1].Dest.IPAddr.String() != "198.51.100.1" {
+		t.Fatalf("target = %+v", tg)
+	}
+	if len(tg.Unresolved) != 3 || !strings.HasPrefix(tg.Unresolved[0], "net/g3: ") ||
+		!strings.HasPrefix(tg.Unresolved[1], "net/g5: ") || !strings.HasPrefix(tg.Unresolved[2], "net/g4: ") {
+		t.Fatalf("unresolved = %q", tg.Unresolved)
+	}
+
+	// The single-node form resolves as before.
+	tg, err = Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "one", Port: "tcp:8443", Node: "net/g1"}, b, cache)
+	if err != nil || len(tg.Members) != 1 || len(tg.Unresolved) != 0 {
+		t.Fatalf("single node: %+v %v", tg, err)
+	}
+
+	_, err = Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "none", Port: "tcp:8443", Nodes: []string{"net/g3", "net/g5"}}, b, cache)
+	if err == nil || !strings.Contains(err.Error(), "net/g3") || !strings.Contains(err.Error(), "net/g5") {
+		t.Fatalf("no member resolves: %v", err)
+	}
+}
+
+// TestDiffPool: diff names each member left out, and a route none of whose
+// members resolves.
+func TestDiffPool(t *testing.T) {
+	b, cache := poolFixture(t)
+	s := &Service{Handlers: New(), Broker: b, Cache: cache}
+	ctx := context.Background()
+	for _, req := range []*pbaccess.ResourceL4RouteActionApplyArgsDTO{
+		{Name: "pool", Port: "tcp:8443", Nodes: []string{"net/g1", "net/g2", "net/g3"}},
+		{Name: "down", Port: "tcp:8444", Node: "net/g5"},
+	} {
+		if _, err := s.Handlers.Apply(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp, err := s.Diff(ctx, &pbaccess.ResourceL4RouteActionDiffArgsDTO{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(resp.Entries, "\n")
+	for _, want := range []string{
+		"pool tcp:8443: node unresolved: net/g3: ",
+		"down tcp:8444: node unresolved: net/g5: ",
+		"down tcp:8444: no node resolves",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diff lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "pool tcp:8443: no node resolves") ||
+		strings.Contains(got, "unresolved: net/g1") || strings.Contains(got, "unresolved: net/g2") {
+		t.Errorf("diff flags a resolving member:\n%s", got)
+	}
+	// Apply says when only part of a pool is programmed.
+	_, err = s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "pool", Port: "tcp:8443", Nodes: []string{"net/g1", "net/g3"}})
+	if err == nil || !strings.Contains(err.Error(), "programmed to 1 node(s); left out: net/g3: ") {
+		t.Fatalf("partial apply: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -36,10 +37,10 @@ var _ pb.L4RouteServiceServer = (*Service)(nil)
 // Apply refuses a malformed declaration, or one whose proto:port another route
 // already owns, before it is stored.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActionApplyArgsDTO) (*pbaccess.ResourceL4RouteActionApplyResponseDTO, error) {
-	if err := Validate(req.Name, req.Port, req.Node); err != nil {
+	if err := Validate(req.Name, req.Port, req.Node, req.Nodes); err != nil {
 		return nil, fmt.Errorf("l4_route %q: %w", req.Name, err)
 	}
-	next := []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: req.Name, Port: req.Port, Node: req.Node}}
+	next := []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: req.Name, Port: req.Port, Node: req.Node, Nodes: req.Nodes}}
 	for _, it := range s.Handlers.Desired() {
 		if it.Name != req.Name {
 			next = append(next, it)
@@ -52,21 +53,28 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 	if err != nil {
 		return resp, err
 	}
-	// Stored either way (the node may join later); say so when it cannot be
-	// programmed yet, instead of a silent OK.
-	if _, rerr := Resolve(next[0], s.Broker, s.Cache); rerr != nil {
+	// Stored either way (the nodes may join later); say so when it cannot be
+	// programmed yet, or only for some of its nodes, instead of a silent OK.
+	t, rerr := Resolve(next[0], s.Broker, s.Cache)
+	if rerr != nil {
 		return resp, fmt.Errorf("l4_route %q stored, but not programmed yet: %w (see l4-route diff)", req.Name, rerr)
+	}
+	if len(t.Unresolved) > 0 {
+		return resp, fmt.Errorf("l4_route %q stored and programmed to %d node(s); left out: %s (see l4-route diff)",
+			req.Name, len(t.Members), strings.Join(t.Unresolved, "; "))
 	}
 	return resp, nil
 }
 
 // Diff reports what keeps a declared route from working, one line per problem:
 //
-//	<name> <proto:port>: node unresolved: <why>          (no connected node / no address: not programmed)
+//	<name> <proto:port>: node unresolved: <selector>: <why>  (no connected node / no address: that node gets no traffic)
+//	<name> <proto:port>: no node resolves                 (not programmed: the port falls back to the popcache hash)
 //	<name> <proto:port>: not opened by open_port          (the router ACL drops it before the l4lb)
 //	l4lb push: <error>                                    (the last SetPortRoutes push failed)
 //
-// Empty means every route resolves, its port is open, and the l4lbs took the set.
+// Empty means every route's every node resolves, its port is open, and the l4lbs
+// took the set.
 // Read-only.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceL4RouteActionDiffArgsDTO) (*pbaccess.ResourceL4RouteActionDiffResponseDTO, error) {
 	open := map[string]bool{}
@@ -89,8 +97,12 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceL4RouteActionDif
 			continue
 		}
 		key := fmt.Sprintf("%s:%d", proto, port)
-		if _, err := Resolve(it, s.Broker, s.Cache); err != nil {
-			entries = append(entries, fmt.Sprintf("%s %s: node unresolved: %v", it.Name, key, err))
+		t, err := Resolve(it, s.Broker, s.Cache)
+		for _, u := range t.Unresolved {
+			entries = append(entries, fmt.Sprintf("%s %s: node unresolved: %s", it.Name, key, u))
+		}
+		if err != nil {
+			entries = append(entries, fmt.Sprintf("%s %s: no node resolves", it.Name, key))
 		}
 		if !open[key] {
 			entries = append(entries, fmt.Sprintf("%s %s: not opened by open_port", it.Name, key))

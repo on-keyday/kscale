@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sort"
 	"syscall"
 
 	"github.com/cilium/ebpf"
 )
 
-// PortRoute pins VIP-destined traffic for one (Proto, Port) to Dest instead of
-// spreading it over the popcache backends (lb.c port_route_map). It applies to
-// every VIP this l4lb serves; the map key carries the VIP so that several VIPs
-// can later get different routes (B8).
+// PortRoute sends VIP-destined traffic for one (Proto, Port) to Dest instead of
+// spreading it over the popcache backends (lb.c port_route_map). Several
+// PortRoutes with the same (Proto, Port) and different Dests make a pool: the
+// XDP program picks one member per flow (rendezvous hashing, lb.c
+// pick_pool_member). It applies to every VIP this l4lb serves; the map key
+// carries the VIP so that several VIPs can later get different routes (B8).
 type PortRoute struct {
 	Proto uint8  // syscall.IPPROTO_TCP or syscall.IPPROTO_UDP
 	Port  uint16 // host byte order
@@ -28,9 +31,17 @@ func (r PortRoute) String() string {
 	return fmt.Sprintf("%s:%d->%s", proto, r.Port, r.Dest.IPAddr)
 }
 
-// ValidatePortRoutes rejects routes the XDP program cannot honour.
+type protoPort struct {
+	proto uint8
+	port  uint16
+}
+
+// ValidatePortRoutes rejects routes the XDP program cannot honour: a bad
+// protocol, port or destination, a destination listed twice for one (proto,
+// port), a pool larger than PORT_ROUTE_POOL_MAX, or more (proto, port)s than the
+// map holds for both VIPs.
 func ValidatePortRoutes(routes []PortRoute) error {
-	seen := map[[2]uint16]bool{}
+	members := map[protoPort]map[netip.Addr]bool{}
 	for _, r := range routes {
 		if r.Proto != syscall.IPPROTO_TCP && r.Proto != syscall.IPPROTO_UDP {
 			return fmt.Errorf("port route %v: protocol %d is not tcp or udp", r, r.Proto)
@@ -44,35 +55,92 @@ func ValidatePortRoutes(routes []PortRoute) error {
 		if len(r.Dest.HardwareAddr) != 6 {
 			return fmt.Errorf("port route %v: destination MAC %v is not 6 bytes", r, r.Dest.HardwareAddr)
 		}
-		k := [2]uint16{uint16(r.Proto), r.Port}
-		if seen[k] {
-			return fmt.Errorf("port route %v: (proto, port) listed twice", r)
+		k := protoPort{r.Proto, r.Port}
+		if members[k] == nil {
+			members[k] = map[netip.Addr]bool{}
 		}
-		seen[k] = true
+		if members[k][r.Dest.IPAddr] {
+			return fmt.Errorf("port route %v: destination listed twice for this (proto, port)", r)
+		}
+		members[k][r.Dest.IPAddr] = true
+		if len(members[k]) > PORT_ROUTE_POOL_MAX {
+			return fmt.Errorf("port route %v: more than %d destinations for one (proto, port)", r, PORT_ROUTE_POOL_MAX)
+		}
 	}
-	if len(routes) > PORT_ROUTE_MAP_SIZE {
-		return fmt.Errorf("%d port routes exceed the map size %d", len(routes), PORT_ROUTE_MAP_SIZE)
+	// Every (proto, port) takes one entry per VIP, and an l4lb serves an IPv4
+	// and an IPv6 VIP.
+	if len(members) > PORT_ROUTE_MAP_SIZE/2 {
+		return fmt.Errorf("%d routed (proto, port)s exceed %d (the map size %d over two VIPs)", len(members), PORT_ROUTE_MAP_SIZE/2, PORT_ROUTE_MAP_SIZE)
 	}
 	return nil
 }
 
-// portRouteValue is struct port_route_value: a destination_entry followed by the
-// action, packed (PORT_ROUTE_VALUE_SIZE bytes).
+// mix32 mirrors lb.c mix32 (the MurmurHash3 32-bit finalizer).
+func mix32(h uint32) uint32 {
+	h ^= h >> 16
+	h *= 0x85ebca6b
+	h ^= h >> 13
+	h *= 0xc2b2ae35
+	h ^= h >> 16
+	return h
+}
+
+// fnv1a32 is 32-bit FNV-1a.
+func fnv1a32(b []byte) uint32 {
+	h := uint32(2166136261)
+	for _, c := range b {
+		h ^= uint32(c)
+		h *= 16777619
+	}
+	return h
+}
+
+// poolMemberKey is a pool member's rendezvous key (destination_entry.hash_key in
+// port_route_value): it depends on the member's address alone, so a member
+// keeps its key — and the flows it wins — whatever else joins or leaves the
+// pool, and every l4lb front computes the same key.
+func poolMemberKey(ip netip.Addr) uint32 {
+	a := ip.As4()
+	return mix32(fnv1a32(a[:]))
+}
+
+// portRouteValue is struct port_route_value: the action, the member count and
+// PORT_ROUTE_POOL_MAX destination_entry slots, packed (PORT_ROUTE_VALUE_SIZE
+// bytes). members is in canonical order (sortPoolMembers).
 type portRouteValue struct {
-	dest   DestinationEntry
-	action uint32
+	action  uint32
+	members []DestinationEntry
 }
 
 func (v portRouteValue) MarshalBinary() ([]byte, error) {
-	b, err := DestinationEntries{v.dest}.MarshalBinary()
+	if len(v.members) == 0 || len(v.members) > PORT_ROUTE_POOL_MAX {
+		return nil, fmt.Errorf("port route value has %d members, want 1..%d", len(v.members), PORT_ROUTE_POOL_MAX)
+	}
+	b := make([]byte, 8, PORT_ROUTE_VALUE_SIZE)
+	binary.NativeEndian.PutUint32(b[0:4], v.action)
+	binary.NativeEndian.PutUint32(b[4:8], uint32(len(v.members)))
+	m, err := DestinationEntries(v.members).MarshalBinary()
 	if err != nil {
 		return nil, err
 	}
-	b = binary.NativeEndian.AppendUint32(b, v.action)
+	b = append(b, m...)
+	b = append(b, make([]byte, (PORT_ROUTE_POOL_MAX-len(v.members))*DestinationEntrySize)...)
 	if len(b) != PORT_ROUTE_VALUE_SIZE {
 		return nil, fmt.Errorf("port route value is %d bytes, want %d", len(b), PORT_ROUTE_VALUE_SIZE)
 	}
 	return b, nil
+}
+
+// sortPoolMembers puts members in the order every l4lb front uses: by
+// rendezvous key, then address. The order only matters on a score tie (the
+// first member wins), but it must not depend on the order routes were pushed.
+func sortPoolMembers(ms []DestinationEntry) {
+	sort.Slice(ms, func(i, j int) bool {
+		if ms[i].ServerID != ms[j].ServerID {
+			return ms[i].ServerID < ms[j].ServerID
+		}
+		return ms[i].IPAddr.Less(ms[j].IPAddr)
+	})
 }
 
 // portRouteKey builds the map key for vip: IPv4 is stored v4-mapped, the port in
@@ -87,18 +155,30 @@ func portRouteKey(vip netip.Addr, proto uint8, port uint16) PortRouteKey {
 	}
 }
 
+// poolsOf groups routes into one pool per (proto, port), each member carrying
+// its rendezvous key, in canonical order.
+func poolsOf(routes []PortRoute) map[protoPort][]DestinationEntry {
+	pools := map[protoPort][]DestinationEntry{}
+	for _, r := range routes {
+		k := protoPort{r.Proto, r.Port}
+		pools[k] = append(pools[k], DestinationEntry{IPAddr: r.Dest.IPAddr, HardwareAddr: r.Dest.HardwareAddr, ServerID: poolMemberKey(r.Dest.IPAddr)})
+	}
+	for _, ms := range pools {
+		sortPoolMembers(ms)
+	}
+	return pools
+}
+
 // desiredPortRoutes expands routes over the configured VIPs.
 func desiredPortRoutes(cfg *DynamicConfig) map[PortRouteKey]portRouteValue {
 	out := map[PortRouteKey]portRouteValue{}
+	pools := poolsOf(cfg.PortRoutes)
 	for _, vip := range []netip.Addr{cfg.VIP, cfg.VIPv6} {
 		if !vip.IsValid() || vip.IsUnspecified() {
 			continue
 		}
-		for _, r := range cfg.PortRoutes {
-			out[portRouteKey(vip, r.Proto, r.Port)] = portRouteValue{
-				dest:   DestinationEntry{IPAddr: r.Dest.IPAddr, HardwareAddr: r.Dest.HardwareAddr},
-				action: PORT_ROUTE_ACTION_FORWARD,
-			}
+		for k, ms := range pools {
+			out[portRouteKey(vip, k.proto, k.port)] = portRouteValue{action: PORT_ROUTE_ACTION_FORWARD, members: ms}
 		}
 	}
 	return out

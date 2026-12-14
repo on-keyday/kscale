@@ -221,9 +221,11 @@ message DataplaneServiceSyncObjectsRequest {
     repeated DesiredObject objects = 1;
 }
 
-// PortRoute pins VIP-destined traffic for one (proto, port) to one node: the l4lb
+// PortRoute sends VIP-destined traffic for one (proto, port) to one node: the l4lb
 // IPIP-encapsulates it to dest instead of spreading it over the popcache backends
-// (l4_route resource; XDP port_route_map). Applies to every VIP the l4lb serves.
+// (l4_route resource; XDP port_route_map). Several PortRoutes with the same
+// (proto, port) and different dests are a pool: the l4lb picks one per flow.
+// Applies to every VIP the l4lb serves.
 message PortRoute {
     string proto = 1; // "tcp" | "udp"
     uint32 port = 2;

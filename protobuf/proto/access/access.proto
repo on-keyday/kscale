@@ -312,6 +312,7 @@ message ResourceL4RouteActionApplyArgsDTO {
     string name = 1;
     string port = 2;
     string node = 3;
+    repeated string nodes = 4;
 }
 
 message ResourceL4RouteActionDeleteArgsDTO {
@@ -947,6 +948,7 @@ message ResourceL4RouteActionApplyResponseDTO {
     string name = 1;
     string port = 2;
     string node = 3;
+    repeated string nodes = 4;
 }
 
 message ResourceL4RouteActionDeleteResponseDTO {
@@ -961,6 +963,7 @@ message ResourceL4RouteActionGetResponseDTO {
     string name = 1;
     string port = 2;
     string node = 3;
+    repeated string nodes = 4;
 }
 
 message ResourceL4RouteActionListResponseDTO {

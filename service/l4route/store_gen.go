@@ -38,17 +38,19 @@ func New() *Handlers {
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActionApplyArgsDTO) (*pbaccess.ResourceL4RouteActionApplyResponseDTO, error) {
 	h.mu.Lock()
 	obj := &pbaccess.ResourceL4RouteActionGetResponseDTO{
-		Name: req.Name,
-		Port: req.Port,
-		Node: req.Node,
+		Name:  req.Name,
+		Port:  req.Port,
+		Node:  req.Node,
+		Nodes: req.Nodes,
 	}
 	h.store[req.Name] = obj
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceL4RouteActionApplyResponseDTO{
-		Name: req.Name,
-		Port: req.Port,
-		Node: req.Node,
+		Name:  req.Name,
+		Port:  req.Port,
+		Node:  req.Node,
+		Nodes: req.Nodes,
 	}
 	h.mu.Unlock()
 	h.notify()

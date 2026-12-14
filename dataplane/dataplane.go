@@ -725,7 +725,8 @@ func (s *dpService) SetBalancerObject(ctx context.Context, req *pb.DataplaneServ
 	return &wkt.Empty{}, nil
 }
 
-// PortRoute is one (proto, port) the l4lb pins to Dest (SetPortRoutes).
+// PortRoute is one (proto, port) the l4lb sends to Dest (SetPortRoutes); several
+// with the same (proto, port) are a pool.
 type PortRoute struct {
 	Proto string // "tcp" | "udp"
 	Port  uint16

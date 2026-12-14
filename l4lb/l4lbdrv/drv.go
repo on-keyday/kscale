@@ -65,7 +65,7 @@ type DynamicConfig struct {
 	MTU           uint16      // Maximum Transmission Unit
 	RoutingRandom [4]byte     // Random bytes for load balancing
 	IcmpEcho      bool        // answer VIP-destined ICMPv4 echo requests in XDP
-	PortRoutes    []PortRoute // (proto, port) pinned to one node, on every VIP (portroute.go)
+	PortRoutes    []PortRoute // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
 }
 
 type L4LB struct {

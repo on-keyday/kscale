@@ -561,7 +561,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterWorkloadSecret(mgr, gd, workloadSecretStore)
 	l4lbObjectStore := l4lbobject.New()
 	service.RegisterL4LbObject(mgr, gd, l4lbObjectStore)
-	// l4_route: VIP proto:port pinned to one node (B6). The Service wrapper adds
+	// l4_route: VIP proto:port sent to one node or a pool (B6). The Service wrapper adds
 	// apply-time validation and Diff (route resolution + open_port coverage); the
 	// inner store feeds the reconcile loop, persistence and ConfirmPush.
 	l4RouteStore := l4route.New()

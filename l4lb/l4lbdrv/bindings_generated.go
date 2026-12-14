@@ -14,11 +14,12 @@ import (
 
 const (
 	DESTINATIONS_SIZE         = 255 // ../c/lb.c:141
-	PORT_ROUTE_ACTION_FORWARD = 1   // ../c/lb.c:161
-	PORT_ROUTE_MAP_SIZE       = 256 // ../c/lb.c:162
-	PORT_ROUTE_VALUE_SIZE     = 18  // ../c/lb.c:174
-	IP_KEY_FAMILY_IPV4        = 0   // ../c/lb.c:829
-	IP_KEY_FAMILY_IPV6        = 1   // ../c/lb.c:830
+	PORT_ROUTE_ACTION_FORWARD = 1   // ../c/lb.c:162
+	PORT_ROUTE_MAP_SIZE       = 256 // ../c/lb.c:163
+	PORT_ROUTE_POOL_MAX       = 16  // ../c/lb.c:167
+	PORT_ROUTE_VALUE_SIZE     = 232 // ../c/lb.c:184
+	IP_KEY_FAMILY_IPV4        = 0   // ../c/lb.c:916
+	IP_KEY_FAMILY_IPV6        = 1   // ../c/lb.c:917
 )
 
 type StatCounters struct { // ../c/lb.c:42
@@ -630,12 +631,12 @@ func LbConfigAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type PortRouteKey struct { // ../c/lb.c:164
+type PortRouteKey struct { // ../c/lb.c:169
 	_     structs.HostLayout
-	Vip   [16]uint8 // ../c/lb.c:165
-	Port  uint16    // ../c/lb.c:166
-	Proto uint8     // ../c/lb.c:167
-	Pad   uint8     // ../c/lb.c:168
+	Vip   [16]uint8 // ../c/lb.c:170
+	Port  uint16    // ../c/lb.c:171
+	Proto uint8     // ../c/lb.c:172
+	Pad   uint8     // ../c/lb.c:173
 }
 
 func PortRouteKeyAssertLayout(s *DWARFStruct) error {
@@ -676,11 +677,11 @@ func PortRouteKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type TestDecrypt struct { // ../c/lb.c:667
+type TestDecrypt struct { // ../c/lb.c:754
 	_               structs.HostLayout
-	ConnectionId    [20]uint8 // ../c/lb.c:668
-	Len             uint8     // ../c/lb.c:669
-	IsShortServerId uint8     // ../c/lb.c:670
+	ConnectionId    [20]uint8 // ../c/lb.c:755
+	Len             uint8     // ../c/lb.c:756
+	IsShortServerId uint8     // ../c/lb.c:757
 }
 
 func TestDecryptAssertLayout(s *DWARFStruct) error {
@@ -716,13 +717,13 @@ func TestDecryptAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type IpKeyT struct { // ../c/lb.c:832
+type IpKeyT struct { // ../c/lb.c:919
 	_          structs.HostLayout
-	Family     uint8    // ../c/lb.c:833
-	Protocol   uint8    // ../c/lb.c:834
-	DestPort   uint16   // ../c/lb.c:835
-	Pad        uint32   // ../c/lb.c:836
-	AddrPrefix [8]uint8 // ../c/lb.c:837
+	Family     uint8    // ../c/lb.c:920
+	Protocol   uint8    // ../c/lb.c:921
+	DestPort   uint16   // ../c/lb.c:922
+	Pad        uint32   // ../c/lb.c:923
+	AddrPrefix [8]uint8 // ../c/lb.c:924
 }
 
 func IpKeyTAssertLayout(s *DWARFStruct) error {

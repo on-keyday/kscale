@@ -224,7 +224,8 @@ func (c *Controller) UpdateDestinations(dests []stat.DestEntry) error {
 }
 
 // SetPortRoutes stages (before start) or applies (after) the port routes: the
-// (proto, port)s pinned to one node instead of the popcache backends (the
+// (proto, port)s sent to one node, or per flow to a pool of nodes (several
+// routes with the same (proto, port)), instead of the popcache backends (the
 // l4_route resource). The staged set is part of the dynamic config, so a driver
 // rebuilt by Start or SetBalancerObject programs it too.
 func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute) error {

@@ -790,25 +790,36 @@ resources:
                 fields:
                     - name: entries
                       type: "[]string"
-    # l4_route: pin VIP-destined traffic for one (proto, port) to ONE node instead of
-    # spreading it over every popcache backend (B6, notes/ai/2026_11_06_l4_route.md).
-    # port is "tcp:8443" / "udp:9443" (the open_port syntax); node is a node selector
-    # resolving to exactly one connected node (CN, "<dp_type>/<node>" or "<node>")
-    # whose bound interface address becomes the IPIP destination — the node's net
-    # agent ("net/<node>", which owns the decap and the VIP on lo) for host
-    # processes, or a popcache node. Every l4lb gets the FULL route set
+    # l4_route: send VIP-destined traffic for one (proto, port) to ONE node, or
+    # spread it per flow over a pool of nodes, instead of spreading it over every
+    # popcache backend (B6, notes/ai/2026_11_06_l4_route.md).
+    # port is "tcp:8443" / "udp:9443" (the open_port syntax). node and nodes are
+    # node selectors, each resolving to exactly one connected node (CN,
+    # "<dp_type>/<node>" or "<node>"), whose bound interface address becomes an
+    # IPIP destination — the node's net agent ("net/<node>", which owns the decap
+    # and the VIP on lo) for host processes, or a popcache node. The route's
+    # members are node plus nodes (at most 16, no wildcards): with one member every
+    # packet goes there; with more the l4lb picks a member per flow by rendezvous
+    # hashing on the source address and port, so a flow keeps its node; a member
+    # leaving moves only its own flows and one joining takes about 1/N of the
+    # others (the TCP connections moved break: the l4lb keeps no connection
+    # table). At most 128 routes. Upgrade every l4lb before declaring a route with
+    # more than one node: an older l4lb refuses the whole set. A member that does
+    # not resolve (not connected, no address) is left out and the rest share the
+    # port; when none resolves the port falls back to the popcache hash. Every
+    # l4lb gets the FULL route set
     # (DataplaneService.SetPortRoutes -> XDP port_route_map, keyed by (VIP, proto,
     # port) for every VIP it serves). The router ACL is still open_port's job; diff
-    # shows a route whose port open_port does not open, and routes that do not
+    # shows a route whose port open_port does not open, and members that do not
     # resolve. Custom reconcile (reconcile/l4route.go): the destination address
     # comes from the target node's reported stats, not from the declaration.
     - name: l4_route
-      description: Pin VIP traffic for one proto:port to one node (declarative; reconciled to every l4lb's XDP port table)
+      description: Send VIP traffic for one proto:port to one node or a per-flow pool of nodes (declarative; reconciled to every l4lb's XDP port table)
       command_name: l4-route
       monitor:
-          list: "List declared L4 port routes (proto:port -> node)."
+          list: "List declared L4 port routes (proto:port -> node or pool of nodes)."
           get: "Get one declared L4 port route by name."
-          diff: "Show per route whether its node resolves to an address and whether open_port opens its port."
+          diff: "Show per route which of its nodes do not resolve to an address and whether open_port opens its port."
       kind: resource
       rpc_service: true
       schema:
@@ -826,6 +837,10 @@ resources:
                 type: string
               - name: node
                 type: string
+              # nodes: more members of the pool, besides node (either may be empty,
+              # not both).
+              - name: nodes
+                type: "[]string"
       actions:
           - name: diff
             command_name: diff

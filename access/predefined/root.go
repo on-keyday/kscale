@@ -521,11 +521,12 @@ var ResourceContainerActionDiff = access.NewAction("diff", []string{})
 
 const ResourceL4Route = "l4_route"
 
-var ResourceL4RouteActionApply = access.NewAction("apply", []string{"name", "port", "node"})
+var ResourceL4RouteActionApply = access.NewAction("apply", []string{"name", "port", "node", "nodes"})
 
 const ResourceL4RouteActionApplyArgName = "name"
 const ResourceL4RouteActionApplyArgPort = "port"
 const ResourceL4RouteActionApplyArgNode = "node"
+const ResourceL4RouteActionApplyArgNodes = "nodes"
 
 var ResourceL4RouteActionGet = access.NewAction("get", []string{"name"})
 

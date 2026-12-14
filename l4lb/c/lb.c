@@ -152,14 +152,19 @@ struct {
 } destinations_map SEC(".maps");
 
 // port_route_map pins VIP-destined traffic for one (VIP, proto, port) to one
-// node, bypassing the consistent hash (TCP) and QUIC-LB (UDP). Programmed from
-// the l4_route resource (B6: a service that lives on one node, not on every
-// popcache backend). The key carries the VIP so the same table serves several
-// VIPs later (B8); an IPv4 VIP is stored v4-mapped (::ffff:a.b.c.d). The value
-// is an action plus the encap destination; its first fields are laid out exactly
-// like destination_entry, so a hit is used as the encap destination as is.
+// node, or spreads it over a small pool of nodes, bypassing the consistent hash
+// (TCP) and QUIC-LB (UDP). Programmed from the l4_route resource (B6: a service
+// that lives on some nodes, not on every popcache backend). The key carries the
+// VIP so the same table serves several VIPs later (B8); an IPv4 VIP is stored
+// v4-mapped (::ffff:a.b.c.d). The value is an action plus the pool's members,
+// each laid out exactly like destination_entry, so the chosen member is used as
+// the encap destination as is.
 #define PORT_ROUTE_ACTION_FORWARD 1 /* go: */
 #define PORT_ROUTE_MAP_SIZE 256 /* go: */
+// The most nodes one (VIP, proto, port) can spread over. Every packet of a pool
+// hashes once per member (pick_pool_member), so this bounds the per-packet work
+// as well as the value size.
+#define PORT_ROUTE_POOL_MAX 16 /* go: */
 
 struct port_route_key { /* go: */
   uint8_t vip[16];
@@ -168,21 +173,25 @@ struct port_route_key { /* go: */
   uint8_t pad; // always 0 (part of the hash key)
 } PACKED;
 
-// Packed (to start like destination_entry), so it is not a go: struct: Go's
-// layout would pad mac_address. l4lbdrv marshals it by hand (portRouteValue),
-// against PORT_ROUTE_VALUE_SIZE.
-#define PORT_ROUTE_VALUE_SIZE 18 /* go: */
+// Packed (members are destination_entry, packed), so it is not a go: struct:
+// Go's layout would pad mac_address. l4lbdrv marshals it by hand
+// (portRouteValue), against PORT_ROUTE_VALUE_SIZE.
+//
+// members[0, num_members) are the pool, sorted by l4lbdrv (hash_key, then
+// address) so every l4lb front holds the same order; hash_key is the member's
+// rendezvous key (l4lbdrv poolMemberKey, derived from its address). Unused
+// members are zero.
+#define PORT_ROUTE_VALUE_SIZE 232 /* go: */
 struct port_route_value {
-  uint32_t ip_address;
-  uint8_t mac_address[6];
-  uint32_t hash_key;
   uint32_t action;
+  uint32_t num_members; // 1..PORT_ROUTE_POOL_MAX
+  struct destination_entry members[PORT_ROUTE_POOL_MAX];
 } PACKED;
 
+_Static_assert(sizeof(struct destination_entry) == 14, "destination_entry size is mirrored in l4lbdrv (DestinationEntrySize)");
 _Static_assert(sizeof(struct port_route_value) == PORT_ROUTE_VALUE_SIZE, "port_route_value size is mirrored in l4lbdrv");
-_Static_assert(__builtin_offsetof(struct port_route_value, ip_address) == __builtin_offsetof(struct destination_entry, ip_address), "port_route_value must start like destination_entry");
-_Static_assert(__builtin_offsetof(struct port_route_value, mac_address) == __builtin_offsetof(struct destination_entry, mac_address), "port_route_value must start like destination_entry");
-_Static_assert(__builtin_offsetof(struct port_route_value, hash_key) == __builtin_offsetof(struct destination_entry, hash_key), "port_route_value must start like destination_entry");
+_Static_assert(__builtin_offsetof(struct port_route_value, num_members) == 4, "port_route_value layout is mirrored in l4lbdrv (portRouteValue)");
+_Static_assert(__builtin_offsetof(struct port_route_value, members) == 8, "port_route_value layout is mirrored in l4lbdrv (portRouteValue)");
 
 struct {
   __uint(type, BPF_MAP_TYPE_HASH);
@@ -191,10 +200,84 @@ struct {
   __type(value, struct port_route_value);
 } port_route_map SEC(".maps");
 
-// lookup_port_route returns the pinned destination for (vip16, proto, port_be),
-// or NULL when no route forwards it (the caller falls back to its normal
-// balancing).
-__always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16, uint16_t port_be, uint8_t proto, struct stat_counters* c) {
+// mix32 is the MurmurHash3 32-bit finalizer: a bijection with full avalanche,
+// so mix32(flow ^ key) for different keys behaves like independent hashes.
+// Mirrored in l4lbdrv (mix32).
+__always_inline uint32_t mix32(uint32_t h) {
+  h ^= h >> 16;
+  h *= 0x85ebca6bU;
+  h ^= h >> 13;
+  h *= 0xc2b2ae35U;
+  h ^= h >> 16;
+  return h;
+}
+
+// pool_flow_hash identifies a flow to a port-route pool: FNV-1a over the source
+// address (16 bytes, IPv4 v4-mapped), the source port as on the wire, and the
+// routing salt (lb_config.server_id_hash_key, big-endian) — the same salt on
+// every l4lb front, so every front picks the same member for a flow without
+// sharing state. The destination (VIP, proto, port) is the pool's key, so it
+// adds nothing. Mirrored in l4lbdrv's tests (poolFlowHash).
+__always_inline uint32_t pool_flow_hash(const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be) {
+  uint8_t buf[16 + 2 + 4] = {};
+  if (src_is_v6) {
+    __builtin_memcpy(buf, src_addr, 16);
+  } else {
+    buf[10] = 0xff;
+    buf[11] = 0xff;
+    __builtin_memcpy(&buf[12], src_addr, 4);
+  }
+  __builtin_memcpy(&buf[16], &src_port_be, 2);
+  buf[18] = (config->server_id_hash_key >> 24) & 0xff;
+  buf[19] = (config->server_id_hash_key >> 16) & 0xff;
+  buf[20] = (config->server_id_hash_key >> 8) & 0xff;
+  buf[21] = config->server_id_hash_key & 0xff;
+  uint32_t h = 2166136261U; // FNV-1a 32-bit offset basis
+  for (int i = 0; i < (int)sizeof(buf); ++i) {
+    h ^= buf[i];
+    h *= 16777619U; // FNV-1a 32-bit prime
+  }
+  return h;
+}
+
+// pick_pool_member chooses the flow's member by rendezvous (highest random
+// weight) hashing: every member scores mix32(flow ^ hash_key) and the highest
+// wins, the first in array order on a tie. A member's score does not depend on
+// the other members, so removing a member moves only the flows it had won, and
+// adding one moves only the flows it now wins (each about 1/N); the rest keep
+// their node, which matters because the l4lb keeps no connection table. A
+// one-member pool is the pinned route of before: no hashing at all.
+__always_inline struct destination_entry* pick_pool_member(struct port_route_value* v, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be) {
+  uint32_t n = v->num_members;
+  if (n == 0) {
+    return NULL;
+  }
+  if (n == 1) {
+    return &v->members[0];
+  }
+  uint32_t flow = pool_flow_hash(config, src_addr, src_is_v6, src_port_be);
+  uint32_t best = 0;
+  uint32_t best_score = mix32(flow ^ v->members[0].hash_key);
+  for (uint32_t i = 1; i < PORT_ROUTE_POOL_MAX; ++i) {
+    if (i >= n) {
+      break;
+    }
+    uint32_t score = mix32(flow ^ v->members[i].hash_key);
+    if (score > best_score) {
+      best = i;
+      best_score = score;
+    }
+  }
+  if (best >= PORT_ROUTE_POOL_MAX) { // for the verifier
+    return NULL;
+  }
+  return &v->members[best];
+}
+
+// lookup_port_route returns the destination a port route gives this packet
+// ((vip16, proto, port_be) from the source src_addr:src_port_be), or NULL when
+// no route forwards it (the caller falls back to its normal balancing).
+__always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16, uint16_t port_be, uint8_t proto, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, struct stat_counters* c) {
   struct port_route_key key = {};
   __builtin_memcpy(key.vip, vip16, sizeof(key.vip));
   key.port = port_be;
@@ -203,8 +286,12 @@ __always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16
   if (!v || v->action != PORT_ROUTE_ACTION_FORWARD) {
     return NULL;
   }
+  struct destination_entry* dest = pick_pool_member(v, config, src_addr, src_is_v6, src_port_be);
+  if (!dest) {
+    return NULL;
+  }
   ++c->port_route_forward_total;
-  return (struct destination_entry*)v;
+  return dest;
 }
 
 #if DEBUG_LB_MAIN
@@ -1086,9 +1173,10 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
         EXIT(XDP_PASS);
       }
 
-      // A port route pins this (VIP, tcp, port) to one node; otherwise spread by
-      // the consistent hash over the popcache backends.
-      *dest = lookup_port_route(vip16, tcp->dest, IPPROTO_TCP, c);
+      // A port route sends this (VIP, tcp, port) to its node (or a node of its
+      // pool, per flow); otherwise spread by the consistent hash over the
+      // popcache backends.
+      *dest = lookup_port_route(vip16, tcp->dest, IPPROTO_TCP, config, src_addr, ether_type == htons(ETH_P_IPV6), tcp->source, c);
       if (!*dest) {
         *dest = search_consistent_hash_based_destination(config, hash_server_id(config, src_addr, ntohs(tcp->source), 0x55));
       }
@@ -1110,9 +1198,10 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       }
       struct udphdr* udp = (struct udphdr*)(next_ptr);
 
-      // A port route pins this (VIP, udp, port) to one node and skips QUIC-LB
-      // entirely: the payload need not be QUIC (it may even be empty).
-      *dest = lookup_port_route(vip16, udp->dest, IPPROTO_UDP, c);
+      // A port route sends this (VIP, udp, port) to its node (or a node of its
+      // pool, per 5-tuple) and skips QUIC-LB entirely: the payload need not be
+      // QUIC (it may even be empty).
+      *dest = lookup_port_route(vip16, udp->dest, IPPROTO_UDP, config, src_addr, ether_type == htons(ETH_P_IPV6), udp->source, c);
       if (*dest) {
         return XDP_TX;
       }

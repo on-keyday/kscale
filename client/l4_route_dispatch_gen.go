@@ -21,6 +21,13 @@ func DispatchL4Route(ctx context.Context, c pb.L4RouteServiceClient, action stri
 		dto.Name = args["name"]
 		dto.Port = args["port"]
 		dto.Node = args["node"]
+		if v, ok := args["nodes"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg nodes: %w", err)
+			}
+			dto.Nodes = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err
