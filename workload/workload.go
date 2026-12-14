@@ -269,6 +269,13 @@ type Engine struct {
 
 	mu      sync.Mutex
 	desired map[string]Spec
+	// known is set by the first Apply: from then on desired is the control
+	// plane's set. Until then desired is empty only because nothing has
+	// arrived (a restarted agent before its CP connects), and converge must not
+	// read that as "remove every managed container" (guarded by mu).
+	known bool
+	// waitLogged: Converge has said once that it waits for the first Apply.
+	waitLogged bool
 	// limitErrs is the last failure to read or apply a container's limits, by
 	// name (guarded by mu; cleared on success).
 	limitErrs map[string]string
@@ -313,8 +320,9 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 	return e
 }
 
-// Apply replaces the desired set with specs and converges once. It does not wait
-// for image pulls: a container whose image is still downloading starts on a later
+// Apply replaces the desired set with specs and converges once. specs is the
+// whole set: an empty one removes every managed container. It does not wait for
+// image pulls: a container whose image is still downloading starts on a later
 // converge (see PullDone).
 func (e *Engine) Apply(ctx context.Context, specs []Spec) error {
 	e.mu.Lock()
@@ -324,15 +332,25 @@ func (e *Engine) Apply(ctx context.Context, specs []Spec) error {
 		next[s.Name] = s
 	}
 	e.desired = next
+	e.known = true
 	return e.convergeLocked(ctx)
 }
 
 // Converge reconciles the runtime to the current desired set. Called on a timer
 // so exited containers with restart=always come back and crashed sandboxes are
-// rebuilt without a fresh Apply.
+// rebuilt without a fresh Apply. Before the first Apply it does nothing: the
+// managed containers a previous agent process left keep running (none is
+// removed, none restarted) until the control plane sends the set.
 func (e *Engine) Converge(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if !e.known {
+		if !e.waitLogged {
+			e.logger.Info("workload: no desired set from the control plane yet; managed containers are left as they are")
+			e.waitLogged = true
+		}
+		return nil
+	}
 	return e.convergeLocked(ctx)
 }
 

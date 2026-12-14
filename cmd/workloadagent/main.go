@@ -98,8 +98,12 @@ func main() {
 	epSync := &endpointSync{engine: engine, dp: dp, local: local, logger: logger}
 
 	// Periodic converge: honour restart=always + heal crashed sandboxes using the
-	// last-applied desired set, independent of control-plane pushes. A finished
-	// image pull triggers one at once so its container starts without waiting a tick.
+	// last-applied desired set, independent of control-plane pushes. Until the first
+	// ApplyContainers arrives the engine leaves the runtime alone, so a restart while
+	// the CP is out of reach keeps the node's containers running. Their pod-network
+	// ports are not steered (nor local_ports published) until then: the endpoints
+	// come from the desired specs. A finished image pull
+	// triggers one at once so its container starts without waiting a tick.
 	safe.Go(logger, "workload-converge", func() {
 		t := time.NewTicker(*convergeEvery)
 		defer t.Stop()

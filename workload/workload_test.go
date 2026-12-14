@@ -388,6 +388,52 @@ func TestUndesiredIsRemoved(t *testing.T) {
 	}
 }
 
+// A restarted agent's engine has not been told the desired set yet: its periodic
+// converge must not take the empty set as "remove everything". Only an Apply —
+// the control plane's set, empty included — may remove what the last process ran.
+func TestConvergeBeforeApplyKeepsManaged(t *testing.T) {
+	f := newFake()
+	ctx := context.Background()
+	// The previous agent process ran these.
+	prev := NewEngine(f, nil)
+	if err := applySettled(ctx, prev, []Spec{nginx(), {Name: "api", Image: "api:1", Restart: "never", Network: NetworkPod}}); err != nil {
+		t.Fatal(err)
+	}
+	prev.Close()
+	stops, removes, creates := len(f.stops), f.removes, f.creates
+
+	e := NewEngine(f, nil)
+	defer e.Close()
+	for i := 0; i < 2; i++ {
+		if err := e.Converge(ctx); err != nil {
+			t.Fatalf("Converge: %v", err)
+		}
+	}
+	if len(f.stops) != stops || f.removes != removes || f.creates != creates {
+		t.Fatalf("converge before any Apply touched the runtime: stops %d->%d removes %d->%d creates %d->%d",
+			stops, len(f.stops), removes, f.removes, creates, f.creates)
+	}
+	for _, name := range []string{"web", "api"} {
+		c := f.byName(name)
+		if c == nil || c.State != criapi.ContainerState_CONTAINER_RUNNING {
+			t.Fatalf("%s not left running: %+v", name, c)
+		}
+	}
+	for id, p := range f.pods {
+		if p.State != criapi.PodSandboxState_SANDBOX_READY {
+			t.Fatalf("sandbox %s stopped before any Apply", id)
+		}
+	}
+
+	// The control plane's empty set is authoritative: everything goes.
+	if err := e.Apply(ctx, nil); err != nil {
+		t.Fatalf("Apply(nil): %v", err)
+	}
+	if len(f.ctrs) != 0 || len(f.pods) != 0 {
+		t.Fatalf("Apply(nil) left %d containers, %d sandboxes", len(f.ctrs), len(f.pods))
+	}
+}
+
 func TestRestartAlwaysRecreatesExited(t *testing.T) {
 	f := newFake()
 	e := NewEngine(f, nil)
