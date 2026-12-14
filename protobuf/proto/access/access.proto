@@ -107,6 +107,27 @@ message ResourceConnectionActionGetArgsDTO {
 message ResourceConnectionActionListArgsDTO {
 }
 
+message ResourceConnectorActionApplyArgsDTO {
+    string name = 1;
+    string service = 2;
+    string node = 3;
+    string state = 4;
+    uint64 expect_revision = 5;
+    bool expect_absent = 6;
+}
+
+message ResourceConnectorActionDeleteArgsDTO {
+    string name = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceConnectorActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceConnectorActionListArgsDTO {
+}
+
 message ResourceContainerActionApplyArgsDTO {
     string name = 1;
     string node = 2;
@@ -401,6 +422,29 @@ message ResourceMtuActionGetArgsDTO {
 }
 
 message ResourceMtuActionListArgsDTO {
+}
+
+message ResourceNetServiceActionApplyArgsDTO {
+    string name = 1;
+    string acl_name = 2;
+    repeated string ports = 3;
+    uint64 expect_revision = 4;
+    bool expect_absent = 5;
+}
+
+message ResourceNetServiceActionDeleteArgsDTO {
+    string name = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceNetServiceActionDiffArgsDTO {
+}
+
+message ResourceNetServiceActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceNetServiceActionListArgsDTO {
 }
 
 message ResourceNodeFileActionApplyArgsDTO {
@@ -776,6 +820,30 @@ message ResourceConnectionActionListResponseDTO {
     repeated ResourceConnectionActionGetResponseDTO items = 1;
 }
 
+message ResourceConnectorActionApplyResponseDTO {
+    string name = 1;
+    string service = 2;
+    string node = 3;
+    string state = 4;
+    uint64 revision = 5;
+}
+
+message ResourceConnectorActionDeleteResponseDTO {
+    string name = 1;
+}
+
+message ResourceConnectorActionGetResponseDTO {
+    string name = 1;
+    string service = 2;
+    string node = 3;
+    string state = 4;
+    uint64 revision = 5;
+}
+
+message ResourceConnectorActionListResponseDTO {
+    repeated ResourceConnectorActionGetResponseDTO items = 1;
+}
+
 message ResourceContainerActionApplyResponseDTO {
     string name = 1;
     string node = 2;
@@ -1080,6 +1148,32 @@ message ResourceMtuActionGetResponseDTO {
 
 message ResourceMtuActionListResponseDTO {
     repeated ResourceMtuActionGetResponseDTO items = 1;
+}
+
+message ResourceNetServiceActionApplyResponseDTO {
+    string name = 1;
+    string acl_name = 2;
+    repeated string ports = 3;
+    uint64 revision = 4;
+}
+
+message ResourceNetServiceActionDeleteResponseDTO {
+    string name = 1;
+}
+
+message ResourceNetServiceActionDiffResponseDTO {
+    repeated string entries = 1;
+}
+
+message ResourceNetServiceActionGetResponseDTO {
+    string name = 1;
+    string acl_name = 2;
+    repeated string ports = 3;
+    uint64 revision = 4;
+}
+
+message ResourceNetServiceActionListResponseDTO {
+    repeated ResourceNetServiceActionGetResponseDTO items = 1;
 }
 
 message ResourceNodeFileActionApplyResponseDTO {

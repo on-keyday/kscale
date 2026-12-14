@@ -1,0 +1,173 @@
+package netservice
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"sync"
+
+	"github.com/on-keyday/kscale/dpbroker"
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service/l4route"
+	"github.com/on-keyday/kscale/service/openport"
+)
+
+// Lister is the Desired surface of a store the Service reads.
+type Lister[T any] interface{ Desired() []T }
+
+// Service composes the generated store with apply-time validation, the delete
+// guard and the Diff action. The control plane registers it in place of the
+// bare store; the inner *Handlers feeds the reconcile sources, persistence and
+// ConfirmPush.
+type Service struct {
+	*Handlers
+	Connectors Lister[*connectorDTO]
+	L4Routes   Lister[*routeDTO]
+	OpenPorts  Lister[*aclDTO]
+	Broker     *dpbroker.Broker
+	Cache      l4route.StatSource
+	// PushError reports the last push failures of the loops the services feed
+	// (router ACL, l4lb routes). Optional.
+	PushError func() error
+	// Lock, shared with the l4_route and connector Services, makes each apply's
+	// check and store one step against the others' (two concurrent applies
+	// could otherwise both pass and store a conflict). Optional.
+	Lock *sync.Mutex
+}
+
+var _ pb.NetServiceServiceServer = (*Service)(nil)
+
+// Apply refuses a malformed declaration, a port another service or an l4_route
+// already has, and a set the l4lb cannot take, before it is stored.
+func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceActionApplyArgsDTO) (*pbaccess.ResourceNetServiceActionApplyResponseDTO, error) {
+	if err := Validate(req.Name, req.AclName, req.Ports); err != nil {
+		return nil, fmt.Errorf("net_service %q: %w", req.Name, err)
+	}
+	if s.Lock != nil {
+		s.Lock.Lock()
+		defer s.Lock.Unlock()
+	}
+	var others []*serviceDTO
+	for _, it := range s.Handlers.Desired() {
+		if it.Name != req.Name {
+			others = append(others, it)
+		}
+	}
+	set := Claims(others)
+	if s.L4Routes != nil {
+		set = append(set, s.L4Routes.Desired()...)
+	}
+	owner := map[string]string{}
+	for _, r := range set {
+		if proto, port, err := l4route.ParsePort(r.Port); err == nil {
+			owner[fmt.Sprintf("%s:%d", proto, port)] = r.Name
+		}
+	}
+	mine := Claims([]*serviceDTO{{Name: req.Name, AclName: req.AclName, Ports: req.Ports}})
+	for _, r := range mine {
+		if o := owner[r.Port]; o != "" {
+			return nil, fmt.Errorf("net_service %q: %s is already routed by %q", req.Name, r.Port, o)
+		}
+	}
+	if n := len(set) + len(mine); n > l4route.MaxRoutes {
+		return nil, fmt.Errorf("net_service %q: %d routes with it: the l4lb takes at most %d", req.Name, n, l4route.MaxRoutes)
+	}
+	return s.Handlers.Apply(ctx, req)
+}
+
+// Delete refuses while a connector names the service: cut or delete the
+// connectors first, so the router ACL is closed through the service's own
+// acl_name before the declaration goes.
+func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceActionDeleteArgsDTO) (*pbaccess.ResourceNetServiceActionDeleteResponseDTO, error) {
+	if s.Lock != nil {
+		s.Lock.Lock()
+		defer s.Lock.Unlock()
+	}
+	if s.Connectors != nil {
+		var users []string
+		for _, c := range s.Connectors.Desired() {
+			if c.Service == req.Name {
+				users = append(users, c.Name)
+			}
+		}
+		if len(users) > 0 {
+			sort.Strings(users)
+			return nil, fmt.Errorf("net_service %q: still named by connector(s) %v: delete them first", req.Name, users)
+		}
+	}
+	return s.Handlers.Delete(ctx, req)
+}
+
+// Diff reports what keeps a declared service from working, one line per problem:
+//
+//	<service>: no connected connector: ports closed
+//	net_service/<service> <proto:port>: denied by policy | already routed by <x> | ...: not routed
+//	net_service/<service> <proto:port>: node unresolved: <selector>: <why>
+//	net_service/<service> <proto:port>: no node resolves (the port falls back to the popcache hash)
+//	<service> <proto:port>: also opened by open_port <acl>: cutting the connectors does not close it
+//	push: <error>
+//
+// Empty means every service has a connected connector whose node resolves, and
+// its ports are opened and routed by it alone. Read-only.
+func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceNetServiceActionDiffArgsDTO) (*pbaccess.ResourceNetServiceActionDiffResponseDTO, error) {
+	services := s.Handlers.Desired()
+	var conns []*connectorDTO
+	if s.Connectors != nil {
+		conns = s.Connectors.Desired()
+	}
+	var l4 []*routeDTO
+	if s.L4Routes != nil {
+		l4 = s.L4Routes.Desired()
+	}
+	var entries []string
+	connected := connectedNodes(conns)
+	for _, svc := range services {
+		if len(connected[svc.Name]) == 0 {
+			entries = append(entries, fmt.Sprintf("%s: no connected connector: ports closed", svc.Name))
+		}
+	}
+	routes, problems := Routes(l4, services, conns)
+	entries = append(entries, problems...)
+	for _, r := range routes[len(l4):] {
+		if s.Broker == nil || s.Cache == nil {
+			break
+		}
+		t, err := l4route.Resolve(r, s.Broker, s.Cache)
+		for _, u := range t.Unresolved {
+			entries = append(entries, fmt.Sprintf("%s %s: node unresolved: %s", r.Name, r.Port, u))
+		}
+		if err != nil {
+			entries = append(entries, fmt.Sprintf("%s %s: no node resolves (the port falls back to the popcache hash)", r.Name, r.Port))
+		}
+	}
+	if s.OpenPorts != nil {
+		opened := map[string][]string{} // acl -> canonical ports open_port lists there
+		for _, a := range s.OpenPorts.Desired() {
+			ports, err := openport.ParsePorts(a.Ports)
+			if err != nil {
+				continue
+			}
+			for _, p := range ports {
+				if p.Source == "" {
+					opened[a.AclName] = append(opened[a.AclName], fmt.Sprintf("%s:%d", p.Protocol, p.Port))
+				}
+			}
+		}
+		for _, svc := range services {
+			ports, _ := ParsePorts(svc.Ports)
+			for _, p := range ports {
+				if contains(opened[svc.AclName], p) {
+					entries = append(entries, fmt.Sprintf("%s %s: also opened by open_port %s: cutting the connectors does not close it", svc.Name, p, svc.AclName))
+				}
+			}
+		}
+	}
+	sort.Strings(entries)
+	if s.PushError != nil {
+		if err := s.PushError(); err != nil {
+			entries = append(entries, fmt.Sprintf("push: %v", err))
+		}
+	}
+	return &pbaccess.ResourceNetServiceActionDiffResponseDTO{Entries: entries}, nil
+}

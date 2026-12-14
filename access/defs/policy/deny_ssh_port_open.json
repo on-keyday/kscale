@@ -1,7 +1,10 @@
 {
     "name": "DenySSHPortOpen",
     "policy": "Deny",
-    "resource": "open_port",
+    "resources": [
+        "open_port",
+        "net_service"
+    ],
     "action": [
         "apply"
     ],

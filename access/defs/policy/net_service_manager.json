@@ -1,0 +1,28 @@
+{
+    "name": "NetServiceManager",
+    "policy": "Allow",
+    "description": "Declare net services (router ACL + ports on the VIP). Admin only, as open_port: a service's ports are opened in the router ACL.",
+    "resource": "net_service",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete",
+        "diff"
+    ],
+    "or": [
+        {
+            "name": "CanManageNetServices",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

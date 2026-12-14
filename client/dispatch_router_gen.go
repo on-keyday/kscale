@@ -40,6 +40,10 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchL4Route(ctx, pb.NewL4RouteServiceClient(src), action, args)
 	case "source-block":
 		return DispatchSourceBlock(ctx, pb.NewSourceBlockServiceClient(src), action, args)
+	case "net-service":
+		return DispatchNetService(ctx, pb.NewNetServiceServiceClient(src), action, args)
+	case "connector":
+		return DispatchConnector(ctx, pb.NewConnectorServiceClient(src), action, args)
 	case "l4lb-object":
 		return DispatchL4LbObject(ctx, pb.NewL4LbObjectServiceClient(src), action, args)
 	case "workload-netdp-object":

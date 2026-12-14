@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -55,6 +56,7 @@ import (
 	"github.com/on-keyday/kscale/service/bootstraptoken"
 	"github.com/on-keyday/kscale/service/certificate"
 	"github.com/on-keyday/kscale/service/connection"
+	"github.com/on-keyday/kscale/service/connector"
 	"github.com/on-keyday/kscale/service/container"
 	"github.com/on-keyday/kscale/service/controlplane"
 	"github.com/on-keyday/kscale/service/cplanefile"
@@ -69,6 +71,7 @@ import (
 	"github.com/on-keyday/kscale/service/logs"
 	"github.com/on-keyday/kscale/service/monitorchat"
 	"github.com/on-keyday/kscale/service/mtu"
+	"github.com/on-keyday/kscale/service/netservice"
 	"github.com/on-keyday/kscale/service/nodefile"
 	"github.com/on-keyday/kscale/service/openport"
 	"github.com/on-keyday/kscale/service/popcacheconfig"
@@ -546,10 +549,20 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	mtuStore := mtu.New()
 	service.RegisterMtu(mgr, gd, mtuStore)
 	openPortStore := openport.New()
+	// net_service + connector: a published service (router ACL, ports) and its
+	// backend nodes, connected or cut. They are not reconciled on their own: the
+	// router ACL and the l4lb routes are derived from them, merged into open_port's
+	// and l4_route's sets (aclSource / routeSource below feed those loops).
+	netServiceStore := netservice.New()
+	connectorStore := connector.New()
+	// One lock over the applies of l4_route, net_service and connector: each checks
+	// the others' stores before it stores, and two at once could both pass.
+	publishLock := &sync.Mutex{}
+	aclSource := &netservice.ACLSource{OpenPorts: openPortStore, Services: netServiceStore, Connectors: connectorStore}
 	// Register the Service wrapper (generated store + hand-written Diff action, which
-	// needs the broker to query routers); the inner store is still used for reconcile,
-	// persistence, and ConfirmPush below.
-	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger})
+	// needs the broker to query routers; it dry-runs the merged ACL set); the inner
+	// store is still used for persistence and ConfirmPush below.
+	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired})
 	nodeFileStore := nodefile.New()
 	service.RegisterNodeFile(mgr, gd, nodeFileStore)
 	// container: declarative container workloads reconciled to nodes over CRI. The
@@ -572,7 +585,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// inner store feeds the reconcile loop, persistence and ConfirmPush.
 	l4RouteStore := l4route.New()
 	service.RegisterL4Route(mgr, gd, &l4route.Service{
-		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: openPortStore,
+		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: aclSource,
+		Lock: publishLock,
+		Claimed: func() []*pbaccess.ResourceL4RouteActionGetResponseDTO {
+			return netservice.Claims(netServiceStore.Desired())
+		},
 		PushError: func() error { return reconcileStatus.ResourceError("l4_route") }, Logger: logger,
 	})
 	// source_block: source prefixes every l4lb drops (VIP-destined) until an expiry.
@@ -583,6 +600,15 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Handlers: sourceBlockStore, Protected: sourceBlockProtected,
 		PushError: func() error { return reconcileStatus.ResourceError("source_block") }, Logger: logger,
 	})
+	routeSource := &netservice.RouteSource{Routes: l4RouteStore, Services: netServiceStore, Connectors: connectorStore}
+	service.RegisterNetService(mgr, gd, &netservice.Service{
+		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore,
+		Broker: broker, Cache: statCache, Lock: publishLock,
+		PushError: func() error {
+			return errors.Join(reconcileStatus.ResourceError("open_port"), reconcileStatus.ResourceError("l4_route"))
+		},
+	})
+	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Lock: publishLock})
 	netdpObjectStore := workloadnetdpobject.New()
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
 	dpObjectStore := dpobject.New()
@@ -755,6 +781,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("l4lb_object", l4lbObjectStore)
 	desiredMgr.Register("l4_route", l4RouteStore)
 	desiredMgr.Register("source_block", sourceBlockStore)
+	desiredMgr.Register("net_service", netServiceStore)
+	desiredMgr.Register("connector", connectorStore)
 	desiredMgr.Register("workload_netdp_object", netdpObjectStore)
 	desiredMgr.Register("dp_object", dpObjectStore)
 	desiredMgr.Register("agent_memory", agentMemoryStore)
@@ -791,11 +819,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// MTU (replace ksdk's GenericControl set-dns-* and update-mtu ops).
 	reconcile.DnsConfig(ctx, dnsConfigStore, broker, reconcileStatus, logger)
 	reconcile.Mtu(ctx, mtuStore, broker, reconcileStatus, logger)
-	// Reconcile desired router ACLs (open_port) onto router nodes via
-	// RouterService.DesireOpenPort — hand-written (reconcile/open_port.go) to parse the
-	// "proto:port" strings into PortInfo. This is what makes open-port actually converge
-	// the device instead of being a disconnected desired-state store.
-	reconcile.OpenPort(ctx, openPortStore, broker, reconcileStatus, logger)
+	// Reconcile desired router ACLs (open_port, with the net_services' ports merged in)
+	// onto router nodes via RouterService.DesireOpenPort — hand-written
+	// (reconcile/open_port.go) to parse the "proto:port" strings into PortInfo. This is
+	// what makes open-port actually converge the device instead of being a disconnected
+	// desired-state store.
+	reconcile.OpenPort(ctx, aclSource, broker, reconcileStatus, logger)
 	// Reconcile desired node files: ship each declared cplane_file to its node as save_as
 	// (the declarative counterpart of the imperative dp-file send).
 	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
@@ -804,8 +833,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger)
 	// Reconcile which eBPF objects each l4lb node loads (DataplaneService.SetBalancerObject).
 	reconcile.L4LbObject(ctx, l4lbObjectStore, broker, reconcileStatus, logger)
-	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes).
-	reconcile.L4Route(ctx, l4RouteStore, statCache, broker, reconcileStatus, logger)
+	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes): the
+	// l4_routes plus a route per port of each net_service with a connected connector.
+	reconcile.L4Route(ctx, routeSource, statCache, broker, reconcileStatus, logger)
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
 	// and delete expired declarations.
 	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
@@ -831,6 +861,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	dnsConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dns_config", gen) }
 	mtuStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("mtu", gen) }
 	openPortStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("open_port", gen) }
+	// A net_service or connector apply re-pushes the router ACL and the l4lb routes,
+	// stamped with the newest generation of the stores merged (aclSource /
+	// routeSource), so it confirms against both.
+	confirmDerived := func(gen uint64) error {
+		return errors.Join(reconcileStatus.ResourceErrorSince("open_port", gen), reconcileStatus.ResourceErrorSince("l4_route", gen))
+	}
+	netServiceStore.ConfirmPush = confirmDerived
+	connectorStore.ConfirmPush = confirmDerived
 	nodeFileStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("node_file", gen) }
 	containerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }
 	// A secret apply re-pushes the container reconcile, whose pushes carry the larger of

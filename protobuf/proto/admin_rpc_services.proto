@@ -107,6 +107,21 @@ service SourceBlockService {
     rpc Diff(ksdk.access.ResourceSourceBlockActionDiffArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDiffResponseDTO);
 }
 
+service NetServiceService {
+    rpc Apply(ksdk.access.ResourceNetServiceActionApplyArgsDTO) returns (ksdk.access.ResourceNetServiceActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceNetServiceActionGetArgsDTO) returns (ksdk.access.ResourceNetServiceActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceNetServiceActionListArgsDTO) returns (ksdk.access.ResourceNetServiceActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceNetServiceActionDeleteArgsDTO) returns (ksdk.access.ResourceNetServiceActionDeleteResponseDTO);
+    rpc Diff(ksdk.access.ResourceNetServiceActionDiffArgsDTO) returns (ksdk.access.ResourceNetServiceActionDiffResponseDTO);
+}
+
+service ConnectorService {
+    rpc Apply(ksdk.access.ResourceConnectorActionApplyArgsDTO) returns (ksdk.access.ResourceConnectorActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceConnectorActionGetArgsDTO) returns (ksdk.access.ResourceConnectorActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceConnectorActionListArgsDTO) returns (ksdk.access.ResourceConnectorActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceConnectorActionDeleteArgsDTO) returns (ksdk.access.ResourceConnectorActionDeleteResponseDTO);
+}
+
 service L4LbObjectService {
     rpc Apply(ksdk.access.ResourceL4LbObjectActionApplyArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceL4LbObjectActionGetArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionGetResponseDTO);

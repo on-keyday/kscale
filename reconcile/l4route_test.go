@@ -1,8 +1,10 @@
 package reconcile
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,6 +14,9 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
+	"github.com/on-keyday/kscale/service/connector"
+	"github.com/on-keyday/kscale/service/l4route"
+	"github.com/on-keyday/kscale/service/netservice"
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/trsf"
 )
@@ -90,5 +95,63 @@ func TestL4RouteRequestPool(t *testing.T) {
 	unresolved = nil
 	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, &unresolved); len(routes) != 0 || len(unresolved) != 1 {
 		t.Fatalf("bad port: routes %v, unresolved %q", routes, unresolved)
+	}
+}
+
+// TestL4RouteFromNetService: a net_service with two connected connectors reaches
+// the l4lb as one PortRoute per node for its port (a pool of two), through the
+// route set the l4_route loop reads (netservice.RouteSource); cutting one leaves
+// one, and the l4_route declared beside it is pushed as before.
+func TestL4RouteFromNetService(t *testing.T) {
+	b := dpbroker.New()
+	cache := l4Stats{}
+	for i := 1; i <= 2; i++ {
+		cn := fmt.Sprintf("g%d.net.dp.system.kscale.local", i)
+		fc := &l4Conn{done: make(chan struct{})}
+		t.Cleanup(func() { close(fc.done) })
+		b.Add("net", peer.NewPeer(l4Client{fc}, access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(cn), nil))))
+		cache[cn] = &pbstat.StatBatch{Stats: []*pbstat.Stats{
+			{NetworkSpec: &pbstat.NetworkSpecStat{Interfaces: []*pbstat.InterfaceSpecStat{{Name: "eth0", Mac: fmt.Sprintf("02:00:00:00:00:0%d", i), Ips: []string{fmt.Sprintf("198.51.100.%d/24", i)}}}}},
+			{CdnAppRealtime: &pbstat.CdnAppRealtimeStat{BoundIfaces: &pbstat.StringList{Items: []string{"eth0"}}}},
+		}}
+	}
+	ctx := context.Background()
+	routes, services, conns := l4route.New(), netservice.New(), connector.New()
+	must := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(routes.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "gpu", Port: "udp:7443", Node: "net/g2"}))
+	must(services.Apply(ctx, &pbaccess.ResourceNetServiceActionApplyArgsDTO{Name: "web", AclName: "edge", Ports: []string{"tcp:8443"}}))
+	must(conns.Apply(ctx, &pbaccess.ResourceConnectorActionApplyArgsDTO{Name: "web-g1", Service: "web", Node: "net/g1", State: "connected"}))
+	must(conns.Apply(ctx, &pbaccess.ResourceConnectorActionApplyArgsDTO{Name: "web-g2", Service: "web", Node: "net/g2", State: "connected"}))
+	src := &netservice.RouteSource{Routes: routes, Services: services, Connectors: conns}
+
+	push := func() map[string][]string {
+		out := map[string][]string{}
+		var unresolved []string
+		for _, it := range src.Desired() {
+			for _, r := range l4routeRequest(it, b, cache, &unresolved) {
+				k := fmt.Sprintf("%s:%d", r.Proto, r.Port)
+				out[k] = append(out[k], r.Dest.IpAddr)
+			}
+		}
+		if len(unresolved) != 0 {
+			t.Fatalf("unresolved = %q", unresolved)
+		}
+		return out
+	}
+	if got, want := push(), map[string][]string{"tcp:8443": {"198.51.100.1", "198.51.100.2"}, "udp:7443": {"198.51.100.2"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("connected: pushed %v, want %v", got, want)
+	}
+	gen := src.Generation()
+	must(conns.Apply(ctx, &pbaccess.ResourceConnectorActionApplyArgsDTO{Name: "web-g1", Service: "web", Node: "net/g1", State: "cut"}))
+	if src.Generation() <= gen {
+		t.Error("a connector change did not move the merged generation")
+	}
+	if got, want := push(), map[string][]string{"tcp:8443": {"198.51.100.2"}, "udp:7443": {"198.51.100.2"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("one cut: pushed %v, want %v", got, want)
 	}
 }

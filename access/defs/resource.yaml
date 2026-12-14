@@ -827,7 +827,7 @@ resources:
     # l4lb gets the FULL route set
     # (DataplaneService.SetPortRoutes -> XDP port_route_map, keyed by (VIP, proto,
     # port) for every VIP it serves). The router ACL is still open_port's job; diff
-    # shows a route whose port open_port does not open, and members that do not
+    # shows a route whose port neither open_port nor a net_service opens, and members that do not
     # resolve. Custom reconcile (reconcile/l4route.go): the destination address
     # comes from the target node's reported stats, not from the declaration.
     - name: l4_route
@@ -919,6 +919,97 @@ resources:
                 fields:
                     - name: entries
                       type: "[]string"
+    # net_service: one thing published on the VIP — its name, the router ACL it is
+    # opened in (acl_name) and its ports ("tcp:8443", "udp:9443"; the open_port
+    # syntax, tcp/udp only, no "@<ip>" source). Where it goes is not here: each
+    # backend is a connector. The service is the one place its ports are declared;
+    # the router ACL and the l4lb port table are derived from it and its
+    # connectors (service/netservice):
+    #   - router ACL: acl_name (letters, digits, '_', '-', '.') gets the service's
+    #     ports while at least one of its connectors is connected, added to
+    #     whatever open_port declares for that ACL; with none connected (all cut
+    #     or deleted) the ports are closed. The CP does not touch the ACL for a
+    #     service no connector has named yet. An ACL a service shares with
+    #     open_port stays pushed while the service has connectors, so deleting
+    #     the open_port entry then closes open_port's ports too.
+    #   - l4lb: each port is a route whose pool is the nodes of the connected
+    #     connectors, resolved like an l4_route's nodes.
+    # A proto:port belongs to one route: apply refuses a port another net_service
+    # or an l4_route already has (and l4_route apply refuses one a net_service
+    # has). The open_port deny policies (control ports, ssh) apply to net_service
+    # apply as well (policy "resources"), and the derivation drops a port they
+    # deny. No VIP field yet: the router and the l4lb route take every VIP alike.
+    # Delete is refused while a connector names the service. Custom reconcile:
+    # the open_port and l4_route loops read the merged sets.
+    - name: net_service
+      description: A published service — router ACL and ports on the VIP — whose backends are connectors (declarative; derives the router ACL and the l4lb port routes)
+      command_name: net-service
+      monitor:
+          list: "List declared net services (ACL and ports); their backends are connectors."
+          get: "Get one declared net service by name."
+          diff: "Show per net service whether its ports are open, which connected nodes do not resolve, and ports another declaration also opens or routes."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          reconcile:
+              custom: true
+              dp_type: l4lb
+          fields:
+              - name: name
+                type: string
+              - name: acl_name
+                type: string
+              - name: ports
+                type: "[]string"
+                # The same canonical "proto:port" view the open_port gate gives
+                # the deny policies, which apply to both resources.
+                policy_value: openport.PolicyPorts
+      actions:
+          - name: diff
+            command_name: diff
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
+    # connector: one backend of a net_service — (service, node) — with a state:
+    # "connected" (the default) puts the node in the service's pool and, for the
+    # first one, opens the service's ports in the router ACL; "cut" takes the node
+    # out but keeps the declaration, so it can be connected again with one apply.
+    # node is one node selector (no wildcard) resolving like an l4_route node:
+    # "net/<node>" for host processes, or a popcache node. At most one connector
+    # per (service, node), at most 16 connected per service (the l4lb pool).
+    # apply refuses a service that is not declared, or whose ports the deny
+    # policies refuse. Custom reconcile: read by the open_port and l4_route loops.
+    - name: connector
+      description: One backend (node) of a net_service, connected or cut (declarative; feeds the router ACL and the l4lb pool)
+      command_name: connector
+      monitor:
+          list: "List declared connectors (service, node, connected or cut)."
+          get: "Get one declared connector by name."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          reconcile:
+              custom: true
+              dp_type: l4lb
+          fields:
+              - name: name
+                type: string
+              - name: service
+                type: string
+              - name: node
+                type: string
+              # state: "connected" (default when empty) or "cut".
+              - name: state
+                type: string
     # l4lb_object: which eBPF objects an l4lb node loads (by file name in the node's file
     # store, put there via node_file). Generated per-node reconcile pushes object/crypto/
     # pin to the node via DataplaneService.SetBalancerObject, which (re)loads the driver.

@@ -1,0 +1,27 @@
+{
+    "name": "ConnectorManager",
+    "policy": "Allow",
+    "description": "Declare, connect and cut the backends of net services. Admin only, as open_port: connecting the first backend opens the service's ports in the router ACL.",
+    "resource": "connector",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete"
+    ],
+    "or": [
+        {
+            "name": "CanManageConnectors",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

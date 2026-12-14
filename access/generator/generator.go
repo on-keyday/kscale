@@ -491,8 +491,21 @@ type Policy struct {
 	Not       *Policy    `json:"not,omitempty"`
 	Policy    string     `json:"policy"` // Allow or Deny
 	Resource  string     `json:"resource,omitempty"`
-	Action    []string   `json:"action,omitempty"`
-	Role      []string   `json:"role,omitempty"`
+	// Resources is the alternative to Resource for a root policy that applies to
+	// several resources alike (one of the two, not both): e.g. a deny list of ports
+	// held once for every resource whose apply opens a port, so the lists cannot
+	// drift apart.
+	Resources []string `json:"resources,omitempty"`
+	Action    []string `json:"action,omitempty"`
+	Role      []string `json:"role,omitempty"`
+}
+
+// ResourceNames is the resources a root policy applies to: Resource, or Resources.
+func (p *Policy) ResourceNames() []string {
+	if p.Resource != "" {
+		return []string{p.Resource}
+	}
+	return p.Resources
 }
 
 type Writer struct {
@@ -597,8 +610,18 @@ func (p *Policy) Validate(root bool) error {
 		if p.Policy != "Allow" && p.Policy != "Deny" {
 			return fmt.Errorf("policy %q: invalid policy value %q, must be 'Allow' or 'Deny'", p.Name, p.Policy)
 		}
-		if p.Resource == "" {
+		if p.Resource == "" && len(p.Resources) == 0 {
 			return fmt.Errorf("policy %q: resource must be specified for root policies", p.Name)
+		}
+		if p.Resource != "" && len(p.Resources) > 0 {
+			return fmt.Errorf("policy %q: set resource or resources, not both", p.Name)
+		}
+		seen := map[string]bool{}
+		for _, r := range p.Resources {
+			if r == "" || seen[r] {
+				return fmt.Errorf("policy %q: resources must be distinct and non-empty", p.Name)
+			}
+			seen[r] = true
 		}
 		if len(p.Action) == 0 {
 			return fmt.Errorf("policy %q: at least one action must be specified for root policies", p.Name)
@@ -653,7 +676,17 @@ func generatePolicyUnchecked(w *Writer, p *Policy, root bool) {
 	if root {
 		w.Printf("policy.NewAndPolicy(%q,\n", p.Name)
 		w.Indented(func(w *Writer) {
-			w.Printf("policy.MustParsePolicy(\"ResourceIs%s\",\"$resource.name == `%s`\"),\n", toCamelCase(p.Resource), p.Resource)
+			if res := p.ResourceNames(); len(res) == 1 {
+				w.Printf("policy.MustParsePolicy(\"ResourceIs%s\",\"$resource.name == `%s`\"),\n", toCamelCase(res[0]), res[0])
+			} else {
+				w.Printf("policy.NewOrPolicy(%q,\n", p.Name+"Resources")
+				w.Indented(func(w *Writer) {
+					for _, r := range res {
+						w.Printf("policy.MustParsePolicy(\"ResourceIs%s\",\"$resource.name == `%s`\"),\n", toCamelCase(r), r)
+					}
+				})
+				w.Printf("),\n")
+			}
 			if len(p.Action) == 1 {
 				w.Printf("policy.MustParsePolicy(\"ActionIs%s\",\"$action.name == `%s`\"),\n", toCamelCase(p.Action[0]), p.Action[0])
 			} else {
@@ -839,12 +872,14 @@ func GenerateDefinition(w *Writer, d *Input) {
 			panic(err)
 		}
 		// Check for valid resource and action names
-		if _, ok := resourceActionMap[p.Resource]; !ok {
-			panic(fmt.Errorf("policy %q: unknown resource %q", p.Name, p.Resource))
-		}
-		for _, a := range p.Action {
-			if _, ok := resourceActionMap[p.Resource][a]; !ok {
-				panic(fmt.Errorf("policy %q: unknown action %q for resource %q", p.Name, a, p.Resource))
+		for _, res := range p.ResourceNames() {
+			if _, ok := resourceActionMap[res]; !ok {
+				panic(fmt.Errorf("policy %q: unknown resource %q", p.Name, res))
+			}
+			for _, a := range p.Action {
+				if _, ok := resourceActionMap[res][a]; !ok {
+					panic(fmt.Errorf("policy %q: unknown action %q for resource %q", p.Name, a, res))
+				}
 			}
 		}
 	}
@@ -899,22 +934,24 @@ func GenerateDefinition(w *Writer, d *Input) {
 		actionOrderPerResource := make(map[string][]string)
 		resourceOrder := make([]string, 0)
 		for _, p := range d.Definition.Policies {
-			if _, ok := resourcePolicyMap[p.Resource]; !ok {
-				resourcePolicyMap[p.Resource] = make(map[string]*PolicyList)
-				actionOrderPerResource[p.Resource] = make([]string, 0)
-				resourceOrder = append(resourceOrder, p.Resource)
-			}
-			pl := resourcePolicyMap[p.Resource]
-			for _, a := range p.Action {
-				if _, ok := pl[a]; !ok {
-					pl[a] = &PolicyList{}
-					actionOrderPerResource[p.Resource] = append(actionOrderPerResource[p.Resource], a)
+			for _, res := range p.ResourceNames() {
+				if _, ok := resourcePolicyMap[res]; !ok {
+					resourcePolicyMap[res] = make(map[string]*PolicyList)
+					actionOrderPerResource[res] = make([]string, 0)
+					resourceOrder = append(resourceOrder, res)
 				}
-				switch p.Policy {
-				case "Allow":
-					pl[a].Allow = append(pl[a].Allow, &p)
-				case "Deny":
-					pl[a].Deny = append(pl[a].Deny, &p)
+				pl := resourcePolicyMap[res]
+				for _, a := range p.Action {
+					if _, ok := pl[a]; !ok {
+						pl[a] = &PolicyList{}
+						actionOrderPerResource[res] = append(actionOrderPerResource[res], a)
+					}
+					switch p.Policy {
+					case "Allow":
+						pl[a].Allow = append(pl[a].Allow, &p)
+					case "Deny":
+						pl[a].Deny = append(pl[a].Deny, &p)
+					}
 				}
 			}
 		}

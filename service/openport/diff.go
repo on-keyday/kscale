@@ -21,6 +21,10 @@ type Service struct {
 	*Handlers
 	Broker *dpbroker.Broker
 	Logger *slog.Logger
+	// ACLs, when set, is the ACL set the reconcile loop pushes (open_port merged
+	// with the net_services, netservice.ACLSource); Diff dry-runs that set, so a
+	// port a service opens is not reported as one the router would remove.
+	ACLs func() []*pbaccess.ResourceOpenPortActionGetResponseDTO
 }
 
 var _ pb.OpenPortServiceServer = (*Service)(nil)
@@ -30,6 +34,9 @@ var _ pb.OpenPortServiceServer = (*Service)(nil)
 // is already in sync with the desired open_port state. Read-only: dry run makes no change.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceOpenPortActionDiffArgsDTO) (*pbaccess.ResourceOpenPortActionDiffResponseDTO, error) {
 	desired := s.Handlers.Desired()
+	if s.ACLs != nil {
+		desired = s.ACLs()
+	}
 	var entries []string
 	for _, p := range s.Broker.List("router") {
 		node := p.CommonName()

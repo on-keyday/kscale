@@ -161,6 +161,28 @@ func RegisterSourceBlock(mgr *rpc.RPCManager, gd GateDeps, inner pb.SourceBlockS
 	})
 }
 
+// RegisterNetService wraps inner in NetServiceGated (authz + audit) and registers it.
+func RegisterNetService(mgr *rpc.RPCManager, gd GateDeps, inner pb.NetServiceServiceServer) {
+	pb.RegisterNetServiceServiceServer(mgr, &NetServiceGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceNetService],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
+// RegisterConnector wraps inner in ConnectorGated (authz + audit) and registers it.
+func RegisterConnector(mgr *rpc.RPCManager, gd GateDeps, inner pb.ConnectorServiceServer) {
+	pb.RegisterConnectorServiceServer(mgr, &ConnectorGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceConnector],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterL4LbObject wraps inner in L4LbObjectGated (authz + audit) and registers it.
 func RegisterL4LbObject(mgr *rpc.RPCManager, gd GateDeps, inner pb.L4LbObjectServiceServer) {
 	pb.RegisterL4LbObjectServiceServer(mgr, &L4LbObjectGated{

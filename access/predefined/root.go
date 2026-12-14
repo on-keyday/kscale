@@ -112,6 +112,19 @@ func Resources() []access.ResourceTemplate {
 			ResourceSourceBlockActionDelete,
 			ResourceSourceBlockActionDiff,
 		}),
+		access.NewResourceTemplate("net_service", nil, []access.Attribute{}, []access.Action{
+			ResourceNetServiceActionApply,
+			ResourceNetServiceActionGet,
+			ResourceNetServiceActionList,
+			ResourceNetServiceActionDelete,
+			ResourceNetServiceActionDiff,
+		}),
+		access.NewResourceTemplate("connector", nil, []access.Attribute{}, []access.Action{
+			ResourceConnectorActionApply,
+			ResourceConnectorActionGet,
+			ResourceConnectorActionList,
+			ResourceConnectorActionDelete,
+		}),
 		access.NewResourceTemplate("l4lb_object", nil, []access.Attribute{}, []access.Action{
 			ResourceL4LbObjectActionApply,
 			ResourceL4LbObjectActionGet,
@@ -586,6 +599,49 @@ const ResourceSourceBlockActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceSourceBlockActionDiff = access.NewAction("diff", []string{})
 
+const ResourceNetService = "net_service"
+
+var ResourceNetServiceActionApply = access.NewAction("apply", []string{"name", "acl_name", "ports", "expect_revision", "expect_absent"})
+
+const ResourceNetServiceActionApplyArgName = "name"
+const ResourceNetServiceActionApplyArgAclName = "acl_name"
+const ResourceNetServiceActionApplyArgPorts = "ports"
+const ResourceNetServiceActionApplyArgExpectRevision = "expect_revision"
+const ResourceNetServiceActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceNetServiceActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceNetServiceActionGetArgName = "name"
+
+var ResourceNetServiceActionList = access.NewAction("list", []string{})
+var ResourceNetServiceActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
+
+const ResourceNetServiceActionDeleteArgName = "name"
+const ResourceNetServiceActionDeleteArgExpectRevision = "expect_revision"
+
+var ResourceNetServiceActionDiff = access.NewAction("diff", []string{})
+
+const ResourceConnector = "connector"
+
+var ResourceConnectorActionApply = access.NewAction("apply", []string{"name", "service", "node", "state", "expect_revision", "expect_absent"})
+
+const ResourceConnectorActionApplyArgName = "name"
+const ResourceConnectorActionApplyArgService = "service"
+const ResourceConnectorActionApplyArgNode = "node"
+const ResourceConnectorActionApplyArgState = "state"
+const ResourceConnectorActionApplyArgExpectRevision = "expect_revision"
+const ResourceConnectorActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceConnectorActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceConnectorActionGetArgName = "name"
+
+var ResourceConnectorActionList = access.NewAction("list", []string{})
+var ResourceConnectorActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
+
+const ResourceConnectorActionDeleteArgName = "name"
+const ResourceConnectorActionDeleteArgExpectRevision = "expect_revision"
+
 const ResourceL4LbObject = "l4lb_object"
 
 var ResourceL4LbObjectActionApply = access.NewAction("apply", []string{"node", "object", "crypto_object", "pin_dir", "expect_revision", "expect_absent"})
@@ -1037,6 +1093,36 @@ var PolicyConnectionViewer = policy.NewAndPolicy("ConnectionViewer",
 	),
 )
 
+var PolicyConnectorManager = policy.NewAndPolicy("ConnectorManager",
+	policy.MustParsePolicy("ResourceIsConnector", "$resource.name == `connector`"),
+	policy.NewOrPolicy("ConnectorManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("ConnectorManager",
+		policy.NewAndPolicy("CanManageConnectors",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyConnectorMonitor = policy.NewAndPolicy("ConnectorMonitor",
+	policy.MustParsePolicy("ResourceIsConnector", "$resource.name == `connector`"),
+	policy.NewOrPolicy("ConnectorMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+	),
+	policy.NewOrPolicy("ConnectorMonitor",
+		policy.NewAndPolicy("CanConnectorMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 var PolicyContainerManager = policy.NewAndPolicy("ContainerManager",
 	policy.MustParsePolicy("ResourceIsContainer", "$resource.name == `container`"),
 	policy.NewOrPolicy("ContainerManagerActions",
@@ -1175,7 +1261,10 @@ var PolicyDenyAgentMemoryUnscopedName = policy.NewAndPolicy("DenyAgentMemoryUnsc
 )
 
 var PolicyDenyControlPortOpen = policy.NewAndPolicy("DenyControlPortOpen",
-	policy.MustParsePolicy("ResourceIsOpenPort", "$resource.name == `open_port`"),
+	policy.NewOrPolicy("DenyControlPortOpenResources",
+		policy.MustParsePolicy("ResourceIsOpenPort", "$resource.name == `open_port`"),
+		policy.MustParsePolicy("ResourceIsNetService", "$resource.name == `net_service`"),
+	),
 	policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
 	policy.NewOrPolicy("DenyControlPortOpen",
 		policy.NewOrPolicy("ContainsControlPortOpen",
@@ -1188,7 +1277,10 @@ var PolicyDenyControlPortOpen = policy.NewAndPolicy("DenyControlPortOpen",
 )
 
 var PolicyDenySSHPortOpen = policy.NewAndPolicy("DenySSHPortOpen",
-	policy.MustParsePolicy("ResourceIsOpenPort", "$resource.name == `open_port`"),
+	policy.NewOrPolicy("DenySSHPortOpenResources",
+		policy.MustParsePolicy("ResourceIsOpenPort", "$resource.name == `open_port`"),
+		policy.MustParsePolicy("ResourceIsNetService", "$resource.name == `net_service`"),
+	),
 	policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
 	policy.NewOrPolicy("DenySSHPortOpen",
 		policy.NewOrPolicy("ContainsSSHPortOpen",
@@ -1532,6 +1624,38 @@ var PolicyMtuMonitor = policy.NewAndPolicy("MtuMonitor",
 	policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 	policy.NewOrPolicy("MtuMonitor",
 		policy.NewAndPolicy("CanMtuMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
+var PolicyNetServiceManager = policy.NewAndPolicy("NetServiceManager",
+	policy.MustParsePolicy("ResourceIsNetService", "$resource.name == `net_service`"),
+	policy.NewOrPolicy("NetServiceManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("NetServiceManager",
+		policy.NewAndPolicy("CanManageNetServices",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyNetServiceMonitor = policy.NewAndPolicy("NetServiceMonitor",
+	policy.MustParsePolicy("ResourceIsNetService", "$resource.name == `net_service`"),
+	policy.NewOrPolicy("NetServiceMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("NetServiceMonitor",
+		policy.NewAndPolicy("CanNetServiceMonitor",
 			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
 			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
 		),
@@ -1900,6 +2024,8 @@ func AllowPolicies() []access.Policy {
 		PolicyAllowIssueBootstrapToken,
 		PolicyCertificateManager,
 		PolicyConnectionViewer,
+		PolicyConnectorManager,
+		PolicyConnectorMonitor,
 		PolicyContainerManager,
 		PolicyContainerMonitor,
 		PolicyControlPlaneViewer,
@@ -1930,6 +2056,8 @@ func AllowPolicies() []access.Policy {
 		PolicyMonitorChatAdmin,
 		PolicyMtuManager,
 		PolicyMtuMonitor,
+		PolicyNetServiceManager,
+		PolicyNetServiceMonitor,
 		PolicyNodeFileManager,
 		PolicyOpenPortMonitor,
 		PolicyPopcacheConfigManager,
@@ -2094,6 +2222,34 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyConnectionViewer,
+			},
+		},
+	},
+	"connector": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyConnectorManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyConnectorManager,
+				PolicyConnectorMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyConnectorManager,
+				PolicyConnectorMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyConnectorManager,
 			},
 		},
 	},
@@ -2267,6 +2423,44 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyRouterManager,
+			},
+		},
+	},
+	"net_service": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{
+				PolicyDenyControlPortOpen,
+				PolicyDenySSHPortOpen,
+			},
+			Allow: []access.Policy{
+				PolicyNetServiceManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyNetServiceManager,
+				PolicyNetServiceMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyNetServiceManager,
+				PolicyNetServiceMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyNetServiceManager,
+			},
+		},
+		"diff": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyNetServiceManager,
+				PolicyNetServiceMonitor,
 			},
 		},
 	},

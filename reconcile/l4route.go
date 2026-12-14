@@ -52,7 +52,14 @@ func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource
 		var unresolved []string   // logged once per change of the set
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
 		items := store.Desired()
-		sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+		// (Name, Port): a net_service's routes share one name, one per port, and the
+		// fingerprint (which decides whether to push) depends on this order.
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Name != items[j].Name {
+				return items[i].Name < items[j].Name
+			}
+			return items[i].Port < items[j].Port
+		})
 		for _, it := range items {
 			req.Routes = append(req.Routes, l4routeRequest(it, broker, cache, &unresolved)...)
 		}

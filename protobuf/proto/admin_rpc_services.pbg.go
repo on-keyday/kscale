@@ -1542,6 +1542,244 @@ func RegisterSourceBlockServiceServer(reg rpc.Registry, impl SourceBlockServiceS
 		})
 }
 
+type NetServiceServiceServer interface {
+	Apply(context.Context, *access.ResourceNetServiceActionApplyArgsDTO) (*access.ResourceNetServiceActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceNetServiceActionGetArgsDTO) (*access.ResourceNetServiceActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceNetServiceActionListArgsDTO) (*access.ResourceNetServiceActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceNetServiceActionDeleteArgsDTO) (*access.ResourceNetServiceActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceNetServiceActionDiffArgsDTO) (*access.ResourceNetServiceActionDiffResponseDTO, error)
+}
+
+type UnimplementedNetServiceServiceServer struct {
+}
+
+func (s *UnimplementedNetServiceServiceServer) Apply(context.Context, *access.ResourceNetServiceActionApplyArgsDTO) (*access.ResourceNetServiceActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.NetServiceService.Apply not implemented")
+}
+
+func (s *UnimplementedNetServiceServiceServer) Get(context.Context, *access.ResourceNetServiceActionGetArgsDTO) (*access.ResourceNetServiceActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.NetServiceService.Get not implemented")
+}
+
+func (s *UnimplementedNetServiceServiceServer) List(context.Context, *access.ResourceNetServiceActionListArgsDTO) (*access.ResourceNetServiceActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.NetServiceService.List not implemented")
+}
+
+func (s *UnimplementedNetServiceServiceServer) Delete(context.Context, *access.ResourceNetServiceActionDeleteArgsDTO) (*access.ResourceNetServiceActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.NetServiceService.Delete not implemented")
+}
+
+func (s *UnimplementedNetServiceServiceServer) Diff(context.Context, *access.ResourceNetServiceActionDiffArgsDTO) (*access.ResourceNetServiceActionDiffResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.NetServiceService.Diff not implemented")
+}
+
+type NetServiceServiceClient interface {
+	Apply(context.Context, *access.ResourceNetServiceActionApplyArgsDTO) (*access.ResourceNetServiceActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceNetServiceActionGetArgsDTO) (*access.ResourceNetServiceActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceNetServiceActionListArgsDTO) (*access.ResourceNetServiceActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceNetServiceActionDeleteArgsDTO) (*access.ResourceNetServiceActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceNetServiceActionDiffArgsDTO) (*access.ResourceNetServiceActionDiffResponseDTO, error)
+}
+
+type DefaultNetServiceServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultNetServiceServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceNetServiceActionApplyArgsDTO) (*access.ResourceNetServiceActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceNetServiceActionApplyArgsDTO, access.ResourceNetServiceActionApplyResponseDTO](arg0, "ksdk.rpc.NetServiceService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultNetServiceServiceClient) Get(arg0 context.Context, arg1 *access.ResourceNetServiceActionGetArgsDTO) (*access.ResourceNetServiceActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceNetServiceActionGetArgsDTO, access.ResourceNetServiceActionGetResponseDTO](arg0, "ksdk.rpc.NetServiceService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultNetServiceServiceClient) List(arg0 context.Context, arg1 *access.ResourceNetServiceActionListArgsDTO) (*access.ResourceNetServiceActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceNetServiceActionListArgsDTO, access.ResourceNetServiceActionListResponseDTO](arg0, "ksdk.rpc.NetServiceService", "List", c.stream, arg1)
+}
+
+func (c *DefaultNetServiceServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceNetServiceActionDeleteArgsDTO) (*access.ResourceNetServiceActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceNetServiceActionDeleteArgsDTO, access.ResourceNetServiceActionDeleteResponseDTO](arg0, "ksdk.rpc.NetServiceService", "Delete", c.stream, arg1)
+}
+
+func (c *DefaultNetServiceServiceClient) Diff(arg0 context.Context, arg1 *access.ResourceNetServiceActionDiffArgsDTO) (*access.ResourceNetServiceActionDiffResponseDTO, error) {
+	return wire.NewCall[access.ResourceNetServiceActionDiffArgsDTO, access.ResourceNetServiceActionDiffResponseDTO](arg0, "ksdk.rpc.NetServiceService", "Diff", c.stream, arg1)
+}
+
+func NewNetServiceServiceClient(stream *wire.StreamSource) NetServiceServiceClient {
+	return &DefaultNetServiceServiceClient{stream: stream}
+}
+
+func RegisterNetServiceServiceServer(reg rpc.Registry, impl NetServiceServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.NetServiceService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceNetServiceActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.NetServiceService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceNetServiceActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.NetServiceService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceNetServiceActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.NetServiceService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceNetServiceActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.NetServiceService", "Diff",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceNetServiceActionDiffArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Diff(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
+type ConnectorServiceServer interface {
+	Apply(context.Context, *access.ResourceConnectorActionApplyArgsDTO) (*access.ResourceConnectorActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceConnectorActionGetArgsDTO) (*access.ResourceConnectorActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceConnectorActionListArgsDTO) (*access.ResourceConnectorActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceConnectorActionDeleteArgsDTO) (*access.ResourceConnectorActionDeleteResponseDTO, error)
+}
+
+type UnimplementedConnectorServiceServer struct {
+}
+
+func (s *UnimplementedConnectorServiceServer) Apply(context.Context, *access.ResourceConnectorActionApplyArgsDTO) (*access.ResourceConnectorActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ConnectorService.Apply not implemented")
+}
+
+func (s *UnimplementedConnectorServiceServer) Get(context.Context, *access.ResourceConnectorActionGetArgsDTO) (*access.ResourceConnectorActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ConnectorService.Get not implemented")
+}
+
+func (s *UnimplementedConnectorServiceServer) List(context.Context, *access.ResourceConnectorActionListArgsDTO) (*access.ResourceConnectorActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ConnectorService.List not implemented")
+}
+
+func (s *UnimplementedConnectorServiceServer) Delete(context.Context, *access.ResourceConnectorActionDeleteArgsDTO) (*access.ResourceConnectorActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ConnectorService.Delete not implemented")
+}
+
+type ConnectorServiceClient interface {
+	Apply(context.Context, *access.ResourceConnectorActionApplyArgsDTO) (*access.ResourceConnectorActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceConnectorActionGetArgsDTO) (*access.ResourceConnectorActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceConnectorActionListArgsDTO) (*access.ResourceConnectorActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceConnectorActionDeleteArgsDTO) (*access.ResourceConnectorActionDeleteResponseDTO, error)
+}
+
+type DefaultConnectorServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultConnectorServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceConnectorActionApplyArgsDTO) (*access.ResourceConnectorActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceConnectorActionApplyArgsDTO, access.ResourceConnectorActionApplyResponseDTO](arg0, "ksdk.rpc.ConnectorService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultConnectorServiceClient) Get(arg0 context.Context, arg1 *access.ResourceConnectorActionGetArgsDTO) (*access.ResourceConnectorActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceConnectorActionGetArgsDTO, access.ResourceConnectorActionGetResponseDTO](arg0, "ksdk.rpc.ConnectorService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultConnectorServiceClient) List(arg0 context.Context, arg1 *access.ResourceConnectorActionListArgsDTO) (*access.ResourceConnectorActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceConnectorActionListArgsDTO, access.ResourceConnectorActionListResponseDTO](arg0, "ksdk.rpc.ConnectorService", "List", c.stream, arg1)
+}
+
+func (c *DefaultConnectorServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceConnectorActionDeleteArgsDTO) (*access.ResourceConnectorActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceConnectorActionDeleteArgsDTO, access.ResourceConnectorActionDeleteResponseDTO](arg0, "ksdk.rpc.ConnectorService", "Delete", c.stream, arg1)
+}
+
+func NewConnectorServiceClient(stream *wire.StreamSource) ConnectorServiceClient {
+	return &DefaultConnectorServiceClient{stream: stream}
+}
+
+func RegisterConnectorServiceServer(reg rpc.Registry, impl ConnectorServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.ConnectorService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceConnectorActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ConnectorService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceConnectorActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ConnectorService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceConnectorActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ConnectorService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceConnectorActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type L4LbObjectServiceServer interface {
 	Apply(context.Context, *access.ResourceL4LbObjectActionApplyArgsDTO) (*access.ResourceL4LbObjectActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceL4LbObjectActionGetArgsDTO) (*access.ResourceL4LbObjectActionGetResponseDTO, error)

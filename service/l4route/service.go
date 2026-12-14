@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -27,6 +28,12 @@ type Service struct {
 	Broker    *dpbroker.Broker
 	Cache     StatSource
 	OpenPorts OpenPorts
+	// Claimed is the ports other declarations route (the net_services',
+	// netservice.Claims): apply refuses a route on one of them. Optional.
+	Claimed func() []*pbaccess.ResourceL4RouteActionGetResponseDTO
+	// Lock, shared with the net_service and connector Services, makes apply's
+	// check and store one step against theirs. Optional.
+	Lock *sync.Mutex
 	// PushError reports the last SetPortRoutes push failures (reconcile status).
 	PushError func() error
 	Logger    *slog.Logger
@@ -40,13 +47,22 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 	if err := Validate(req.Name, req.Port, req.Node, req.Nodes); err != nil {
 		return nil, fmt.Errorf("l4_route %q: %w", req.Name, err)
 	}
+	if s.Lock != nil {
+		s.Lock.Lock()
+		defer s.Lock.Unlock()
+	}
 	next := []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: req.Name, Port: req.Port, Node: req.Node, Nodes: req.Nodes}}
 	for _, it := range s.Handlers.Desired() {
 		if it.Name != req.Name {
 			next = append(next, it)
 		}
 	}
-	if err := ValidateSet(next); err != nil {
+	var claimed []*pbaccess.ResourceL4RouteActionGetResponseDTO
+	if s.Claimed != nil {
+		claimed = s.Claimed()
+	}
+	// The claims first: a conflict names the net_service that has the port.
+	if err := ValidateSet(append(claimed, next...)); err != nil {
 		return nil, err
 	}
 	resp, err := s.Handlers.Apply(ctx, req)
@@ -70,7 +86,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 //
 //	<name> <proto:port>: node unresolved: <selector>: <why>  (no connected node / no address: that node gets no traffic)
 //	<name> <proto:port>: no node resolves                 (not programmed: the port falls back to the popcache hash)
-//	<name> <proto:port>: not opened by open_port          (the router ACL drops it before the l4lb)
+//	<name> <proto:port>: not opened by open_port          (the router ACL drops it before the l4lb; OpenPorts may include the net_services' ports)
 //	l4lb push: <error>                                    (the last SetPortRoutes push failed)
 //
 // Empty means every route's every node resolves, its port is open, and the l4lbs
