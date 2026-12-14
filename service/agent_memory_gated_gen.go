@@ -51,7 +51,7 @@ func (s *AgentMemoryGated) authorize(ctx context.Context, action string, args []
 }
 
 func (s *AgentMemoryGated) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionApplyArgsDTO) (*pbaccess.ResourceAgentMemoryActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("text", req.Text), access.NewAttribute("writer", req.Writer), access.NewAttribute("verified_at", req.VerifiedAt), access.NewAttribute("verified_by", req.VerifiedBy)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("text", req.Text), access.NewAttribute("writer", req.Writer), access.NewAttribute("verified_at", req.VerifiedAt), access.NewAttribute("verified_by", req.VerifiedBy), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -72,7 +72,7 @@ func (s *AgentMemoryGated) List(ctx context.Context, req *pbaccess.ResourceAgent
 }
 
 func (s *AgentMemoryGated) Delete(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionDeleteArgsDTO) (*pbaccess.ResourceAgentMemoryActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

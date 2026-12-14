@@ -49,10 +49,13 @@ message ResourceAgentMemoryActionApplyArgsDTO {
     string writer = 3;
     string verified_at = 4;
     string verified_by = 5;
+    uint64 expect_revision = 6;
+    bool expect_absent = 7;
 }
 
 message ResourceAgentMemoryActionDeleteArgsDTO {
     string name = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceAgentMemoryActionGetArgsDTO {
@@ -125,10 +128,13 @@ message ResourceContainerActionApplyArgsDTO {
     uint64 memory_limit_bytes = 18;
     repeated string secret_env = 19;
     repeated string egress = 20;
+    uint64 expect_revision = 21;
+    bool expect_absent = 22;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
     string name = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceContainerActionDiffArgsDTO {
@@ -182,6 +188,8 @@ message ResourceDnsConfigActionApplyArgsDTO {
     string mail = 4;
     string api_token = 5;
     string api_zone_id = 6;
+    uint64 expect_revision = 7;
+    bool expect_absent = 8;
 }
 
 message ResourceDnsConfigActionGetArgsDTO {
@@ -212,10 +220,13 @@ message ResourceDpObjectActionApplyArgsDTO {
     string node = 2;
     string slot = 3;
     repeated string files = 4;
+    uint64 expect_revision = 5;
+    bool expect_absent = 6;
 }
 
 message ResourceDpObjectActionDeleteArgsDTO {
     string name = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceDpObjectActionGetArgsDTO {
@@ -248,10 +259,13 @@ message ResourceDpOperationsActionReportStatusArgsDTO {
 message ResourceExpectedNodeActionApplyArgsDTO {
     string common_name = 1;
     string dp_type = 2;
+    uint64 expect_revision = 3;
+    bool expect_absent = 4;
 }
 
 message ResourceExpectedNodeActionDeleteArgsDTO {
     string common_name = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceExpectedNodeActionGetArgsDTO {
@@ -295,10 +309,13 @@ message ResourceL4LbObjectActionApplyArgsDTO {
     string object = 2;
     string crypto_object = 3;
     string pin_dir = 4;
+    uint64 expect_revision = 5;
+    bool expect_absent = 6;
 }
 
 message ResourceL4LbObjectActionDeleteArgsDTO {
     string node = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceL4LbObjectActionGetArgsDTO {
@@ -313,10 +330,13 @@ message ResourceL4RouteActionApplyArgsDTO {
     string port = 2;
     string node = 3;
     repeated string nodes = 4;
+    uint64 expect_revision = 5;
+    bool expect_absent = 6;
 }
 
 message ResourceL4RouteActionDeleteArgsDTO {
     string name = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceL4RouteActionDiffArgsDTO {
@@ -366,10 +386,13 @@ message ResourceMonitorChatActionSendArgsDTO {
 message ResourceMtuActionApplyArgsDTO {
     string node = 1;
     string mtu = 2;
+    uint64 expect_revision = 3;
+    bool expect_absent = 4;
 }
 
 message ResourceMtuActionDeleteArgsDTO {
     string node = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceMtuActionGetArgsDTO {
@@ -384,10 +407,13 @@ message ResourceNodeFileActionApplyArgsDTO {
     string node = 2;
     string save_as = 3;
     string cplane_file = 4;
+    uint64 expect_revision = 5;
+    bool expect_absent = 6;
 }
 
 message ResourceNodeFileActionDeleteArgsDTO {
     string name = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceNodeFileActionGetArgsDTO {
@@ -400,10 +426,13 @@ message ResourceNodeFileActionListArgsDTO {
 message ResourceOpenPortActionApplyArgsDTO {
     string acl_name = 1;
     repeated string ports = 2;
+    uint64 expect_revision = 3;
+    bool expect_absent = 4;
 }
 
 message ResourceOpenPortActionDeleteArgsDTO {
     string acl_name = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceOpenPortActionDiffArgsDTO {
@@ -427,6 +456,8 @@ message ResourcePopcacheConfigActionApplyArgsDTO {
     uint32 wasm_compute_max_ms = 8;
     string cert_path = 9;
     string key_path = 10;
+    uint64 expect_revision = 11;
+    bool expect_absent = 12;
 }
 
 message ResourcePopcacheConfigActionGetArgsDTO {
@@ -455,6 +486,8 @@ message ResourceRouterConfigActionApplyArgsDTO {
     string hostname = 2;
     string username = 3;
     string password = 4;
+    uint64 expect_revision = 5;
+    bool expect_absent = 6;
 }
 
 message ResourceRouterConfigActionGetArgsDTO {
@@ -555,10 +588,13 @@ message ResourceWasmModuleActionApplyArgsDTO {
     repeated string allowed_hosts = 6;
     uint32 compute_budget_ms = 7;
     bool answers = 8;
+    uint64 expect_revision = 9;
+    bool expect_absent = 10;
 }
 
 message ResourceWasmModuleActionDeleteArgsDTO {
     uint32 module_id = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceWasmModuleActionDiffArgsDTO {
@@ -574,10 +610,13 @@ message ResourceWasmModuleActionListArgsDTO {
 message ResourceWorkloadNetdpObjectActionApplyArgsDTO {
     string node = 1;
     string object = 2;
+    uint64 expect_revision = 3;
+    bool expect_absent = 4;
 }
 
 message ResourceWorkloadNetdpObjectActionDeleteArgsDTO {
     string node = 1;
+    uint64 expect_revision = 2;
 }
 
 message ResourceWorkloadNetdpObjectActionGetArgsDTO {
@@ -632,6 +671,7 @@ message ResourceAgentMemoryActionApplyResponseDTO {
     string writer = 3;
     string verified_at = 4;
     string verified_by = 5;
+    uint64 revision = 6;
 }
 
 message ResourceAgentMemoryActionDeleteResponseDTO {
@@ -644,6 +684,7 @@ message ResourceAgentMemoryActionGetResponseDTO {
     string writer = 3;
     string verified_at = 4;
     string verified_by = 5;
+    uint64 revision = 6;
 }
 
 message ResourceAgentMemoryActionListResponseDTO {
@@ -732,6 +773,7 @@ message ResourceContainerActionApplyResponseDTO {
     uint64 memory_limit_bytes = 18;
     repeated string secret_env = 19;
     repeated string egress = 20;
+    uint64 revision = 21;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -763,6 +805,7 @@ message ResourceContainerActionGetResponseDTO {
     uint64 memory_limit_bytes = 18;
     repeated string secret_env = 19;
     repeated string egress = 20;
+    uint64 revision = 21;
 }
 
 message ResourceContainerActionListResponseDTO {
@@ -831,6 +874,7 @@ message ResourceDnsConfigActionApplyResponseDTO {
     string mail = 4;
     string api_token = 5;
     string api_zone_id = 6;
+    uint64 revision = 7;
 }
 
 message ResourceDnsConfigActionGetResponseDTO {
@@ -840,6 +884,7 @@ message ResourceDnsConfigActionGetResponseDTO {
     string mail = 4;
     string api_token = 5;
     string api_zone_id = 6;
+    uint64 revision = 7;
 }
 
 message ResourceDnsConfigActionListResponseDTO {
@@ -863,6 +908,7 @@ message ResourceDpObjectActionApplyResponseDTO {
     string node = 2;
     string slot = 3;
     repeated string files = 4;
+    uint64 revision = 5;
 }
 
 message ResourceDpObjectActionDeleteResponseDTO {
@@ -874,6 +920,7 @@ message ResourceDpObjectActionGetResponseDTO {
     string node = 2;
     string slot = 3;
     repeated string files = 4;
+    uint64 revision = 5;
 }
 
 message ResourceDpObjectActionListResponseDTO {
@@ -885,6 +932,7 @@ message ResourceExpectedNodeActionApplyResponseDTO {
     string dp_type = 2;
     string desired_run = 3;
     uint64 run_generation = 4;
+    uint64 revision = 5;
 }
 
 message ResourceExpectedNodeActionDeleteResponseDTO {
@@ -896,6 +944,7 @@ message ResourceExpectedNodeActionGetResponseDTO {
     string dp_type = 2;
     string desired_run = 3;
     uint64 run_generation = 4;
+    uint64 revision = 5;
 }
 
 message ResourceExpectedNodeActionListResponseDTO {
@@ -927,6 +976,7 @@ message ResourceL4LbObjectActionApplyResponseDTO {
     string object = 2;
     string crypto_object = 3;
     string pin_dir = 4;
+    uint64 revision = 5;
 }
 
 message ResourceL4LbObjectActionDeleteResponseDTO {
@@ -938,6 +988,7 @@ message ResourceL4LbObjectActionGetResponseDTO {
     string object = 2;
     string crypto_object = 3;
     string pin_dir = 4;
+    uint64 revision = 5;
 }
 
 message ResourceL4LbObjectActionListResponseDTO {
@@ -949,6 +1000,7 @@ message ResourceL4RouteActionApplyResponseDTO {
     string port = 2;
     string node = 3;
     repeated string nodes = 4;
+    uint64 revision = 5;
 }
 
 message ResourceL4RouteActionDeleteResponseDTO {
@@ -964,6 +1016,7 @@ message ResourceL4RouteActionGetResponseDTO {
     string port = 2;
     string node = 3;
     repeated string nodes = 4;
+    uint64 revision = 5;
 }
 
 message ResourceL4RouteActionListResponseDTO {
@@ -986,6 +1039,7 @@ message ResourceLogsActionTailResponseDTO {
 message ResourceMtuActionApplyResponseDTO {
     string node = 1;
     string mtu = 2;
+    uint64 revision = 3;
 }
 
 message ResourceMtuActionDeleteResponseDTO {
@@ -995,6 +1049,7 @@ message ResourceMtuActionDeleteResponseDTO {
 message ResourceMtuActionGetResponseDTO {
     string node = 1;
     string mtu = 2;
+    uint64 revision = 3;
 }
 
 message ResourceMtuActionListResponseDTO {
@@ -1006,6 +1061,7 @@ message ResourceNodeFileActionApplyResponseDTO {
     string node = 2;
     string save_as = 3;
     string cplane_file = 4;
+    uint64 revision = 5;
 }
 
 message ResourceNodeFileActionDeleteResponseDTO {
@@ -1017,6 +1073,7 @@ message ResourceNodeFileActionGetResponseDTO {
     string node = 2;
     string save_as = 3;
     string cplane_file = 4;
+    uint64 revision = 5;
 }
 
 message ResourceNodeFileActionListResponseDTO {
@@ -1026,6 +1083,7 @@ message ResourceNodeFileActionListResponseDTO {
 message ResourceOpenPortActionApplyResponseDTO {
     string acl_name = 1;
     repeated string ports = 2;
+    uint64 revision = 3;
 }
 
 message ResourceOpenPortActionDeleteResponseDTO {
@@ -1039,6 +1097,7 @@ message ResourceOpenPortActionDiffResponseDTO {
 message ResourceOpenPortActionGetResponseDTO {
     string acl_name = 1;
     repeated string ports = 2;
+    uint64 revision = 3;
 }
 
 message ResourceOpenPortActionListResponseDTO {
@@ -1056,6 +1115,7 @@ message ResourcePopcacheConfigActionApplyResponseDTO {
     uint32 wasm_compute_max_ms = 8;
     string cert_path = 9;
     string key_path = 10;
+    uint64 revision = 11;
 }
 
 message ResourcePopcacheConfigActionGetResponseDTO {
@@ -1069,6 +1129,7 @@ message ResourcePopcacheConfigActionGetResponseDTO {
     uint32 wasm_compute_max_ms = 8;
     string cert_path = 9;
     string key_path = 10;
+    uint64 revision = 11;
 }
 
 message ResourcePopcacheConfigActionListResponseDTO {
@@ -1080,6 +1141,7 @@ message ResourceRouterConfigActionApplyResponseDTO {
     string hostname = 2;
     string username = 3;
     string password = 4;
+    uint64 revision = 5;
 }
 
 message ResourceRouterConfigActionGetResponseDTO {
@@ -1087,6 +1149,7 @@ message ResourceRouterConfigActionGetResponseDTO {
     string hostname = 2;
     string username = 3;
     string password = 4;
+    uint64 revision = 5;
 }
 
 message ResourceRouterConfigActionListResponseDTO {
@@ -1185,6 +1248,7 @@ message ResourceWasmModuleActionApplyResponseDTO {
     repeated string allowed_hosts = 6;
     uint32 compute_budget_ms = 7;
     bool answers = 8;
+    uint64 revision = 9;
 }
 
 message ResourceWasmModuleActionDeleteResponseDTO {
@@ -1204,6 +1268,7 @@ message ResourceWasmModuleActionGetResponseDTO {
     repeated string allowed_hosts = 6;
     uint32 compute_budget_ms = 7;
     bool answers = 8;
+    uint64 revision = 9;
 }
 
 message ResourceWasmModuleActionListResponseDTO {
@@ -1213,6 +1278,7 @@ message ResourceWasmModuleActionListResponseDTO {
 message ResourceWorkloadNetdpObjectActionApplyResponseDTO {
     string node = 1;
     string object = 2;
+    uint64 revision = 3;
 }
 
 message ResourceWorkloadNetdpObjectActionDeleteResponseDTO {
@@ -1222,6 +1288,7 @@ message ResourceWorkloadNetdpObjectActionDeleteResponseDTO {
 message ResourceWorkloadNetdpObjectActionGetResponseDTO {
     string node = 1;
     string object = 2;
+    uint64 revision = 3;
 }
 
 message ResourceWorkloadNetdpObjectActionListResponseDTO {

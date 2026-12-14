@@ -79,6 +79,7 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 	keyCamel := toCamelCase(key.Name)
 	keyType := goTypeOf(key.Type)
 	reconciled := r.Schema.Reconcile != nil
+	rev := r.Schema.hasRevision()
 	sensitive := len(sensitiveFields(r.Schema)) > 0
 	mapType := fmt.Sprintf("map[%s]*%s", keyType, getDTO)
 
@@ -92,7 +93,7 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 		w.Printf("%q\n", "sort")
 		w.Printf("%q\n", "sync")
 		w.Printf("\n")
-		if reconciled {
+		if reconciled || rev {
 			w.Printf("%q\n", "github.com/on-keyday/kscale/desiredstate")
 		}
 		w.Printf("pb %q\n", "github.com/on-keyday/kscale/protobuf/proto")
@@ -107,6 +108,10 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 		w.Printf("pb.Unimplemented%sServiceServer\n", svc)
 		w.Printf("mu    sync.Mutex\n")
 		w.Printf("store %s\n", mapType)
+		if rev {
+			w.Printf("// rev is the last object revision issued (desiredstate.NextRevision), under mu.\n")
+			w.Printf("rev uint64\n")
+		}
 		if reconciled {
 			w.Printf("onChange []func()\n")
 			w.Printf("gen      uint64 // desired-state generation, bumped under mu with every change\n")
@@ -138,13 +143,16 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 					fc := toCamelCase(f.Name)
 					w.Printf("%s: c.%s,\n", fc, fc)
 				}
+				if rev {
+					w.Printf("Revision: c.Revision,\n")
+				}
 			})
 			w.Printf("}\n")
 		})
 		w.Printf("}\n\n")
 	}
 
-	emitStoreApply(w, r, svc, dto, getDTO, keyCamel, reconciled, sensitive)
+	emitStoreApply(w, r, svc, dto, getDTO, keyCamel, reconciled, rev, sensitive)
 	if hasCRUD(r, "get") {
 		emitStoreGet(w, r, dto, getDTO, keyCamel, keyType, sensitive)
 	}
@@ -152,12 +160,22 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 		emitStoreList(w, r, dto, getDTO, keyType, sensitive)
 	}
 	if hasCRUD(r, "delete") {
-		emitStoreDelete(w, dto, keyCamel, reconciled)
+		emitStoreDelete(w, r.Name, dto, keyCamel, reconciled, rev)
 	}
 	if reconciled {
 		emitStoreReconcileSurface(w, getDTO)
 	}
-	emitStorePersist(w, mapType, reconciled)
+	if rev {
+		w.Printf("// nextRevisionLocked issues the next object revision; for hand-written writers\n")
+		w.Printf("// in this package that store an object themselves. Call with h.mu held.\n")
+		w.Printf("func (h *Handlers) nextRevisionLocked() uint64 {\n")
+		w.Indented(func(w *Writer) {
+			w.Printf("h.rev = desiredstate.NextRevision(h.rev)\n")
+			w.Printf("return h.rev\n")
+		})
+		w.Printf("}\n\n")
+	}
+	emitStorePersist(w, mapType, reconciled, rev)
 }
 
 // itemExpr wraps a stored *GetDTO in redacted() for northbound responses when the
@@ -169,26 +187,40 @@ func itemExpr(expr string, sensitive bool) string {
 	return expr
 }
 
-func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel string, reconciled, sensitive bool) {
+func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel string, reconciled, rev, sensitive bool) {
 	applyArgs := dto + "ApplyArgsDTO"
 	applyResp := dto + "ApplyResponseDTO"
-	respFields := r.Schema.Fields
+	respFields := objectFields(r.Schema)
 	if sensitive {
 		respFields = nonSensitiveFields(r.Schema)
+		if rev {
+			respFields = append(respFields, revisionField)
+		}
 	}
 	readonly := readonlyFields(r.Schema)
-	w.Printf("// Apply idempotently upserts one %s by %s.\n", r.Name, keyCamel)
+	if rev {
+		w.Printf("// Apply upserts one %s by %s. With expect_revision or expect_absent set, the\n", r.Name, keyCamel)
+		w.Printf("// write happens only if the entry is still at that revision (or still absent);\n")
+		w.Printf("// otherwise nothing changes and a *desiredstate.ConflictError is returned.\n")
+	} else {
+		w.Printf("// Apply idempotently upserts one %s by %s.\n", r.Name, keyCamel)
+	}
 	w.Printf("func (h *Handlers) Apply(ctx context.Context, req *%s) (*%s, error) {\n", applyArgs, applyResp)
 	w.Indented(func(w *Writer) {
 		w.Printf("h.mu.Lock()\n")
 		if !reconciled {
 			w.Printf("defer h.mu.Unlock()\n")
 		}
-		if len(readonly) > 0 {
-			w.Printf("// readonly fields are not client-settable: carry them over from any\n")
-			w.Printf("// existing entry so a re-apply (e.g. deploy tooling rewriting the\n")
-			w.Printf("// inventory) doesn't wipe internally-managed state.\n")
+		if len(readonly) > 0 || rev {
+			if len(readonly) > 0 {
+				w.Printf("// readonly fields are not client-settable: carry them over from any\n")
+				w.Printf("// existing entry so a re-apply (e.g. deploy tooling rewriting the\n")
+				w.Printf("// inventory) doesn't wipe internally-managed state.\n")
+			}
 			w.Printf("prev := h.store[req.%s]\n", keyCamel)
+		}
+		if rev {
+			emitPrecondition(w, r.Name, keyCamel, "req.ExpectAbsent", reconciled)
 		}
 		w.Printf("obj := &%s{\n", getDTO)
 		w.Indented(func(w *Writer) {
@@ -210,6 +242,10 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 				}
 			})
 			w.Printf("}\n")
+		}
+		if rev {
+			w.Printf("h.rev = desiredstate.NextRevision(h.rev)\n")
+			w.Printf("obj.Revision = h.rev\n")
 		}
 		w.Printf("h.store[req.%s] = obj\n", keyCamel)
 		if reconciled {
@@ -243,6 +279,24 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 		w.Printf("return resp, nil\n")
 	})
 	w.Printf("}\n\n")
+}
+
+// emitPrecondition emits the write-precondition check against prev (the entry under
+// the key, nil if absent), under h.mu: a failed one returns before anything changes
+// (unlocking first when the caller did not defer it).
+func emitPrecondition(w *Writer, name, keyCamel, expectAbsent string, reconciled bool) {
+	w.Printf("var prevRev uint64\n")
+	w.Printf("if prev != nil {\n")
+	w.Indented(func(w *Writer) { w.Printf("prevRev = prev.Revision\n") })
+	w.Printf("}\n")
+	w.Printf("if err := desiredstate.CheckPrecondition(%q, req.%s, prev != nil, prevRev, req.ExpectRevision, %s); err != nil {\n", name, keyCamel, expectAbsent)
+	w.Indented(func(w *Writer) {
+		if reconciled {
+			w.Printf("h.mu.Unlock()\n")
+		}
+		w.Printf("return nil, err\n")
+	})
+	w.Printf("}\n")
 }
 
 // readonlyFields returns the schema fields marked readonly (computed/internally
@@ -302,13 +356,22 @@ func emitStoreList(w *Writer, r *ResourceTemplate, dto, getDTO, keyType string, 
 	w.Printf("}\n\n")
 }
 
-func emitStoreDelete(w *Writer, dto, keyCamel string, reconciled bool) {
-	w.Printf("// Delete removes one entry by %s.\n", keyCamel)
+func emitStoreDelete(w *Writer, name, dto, keyCamel string, reconciled, rev bool) {
+	if rev {
+		w.Printf("// Delete removes one entry by %s. With expect_revision set, only if the entry\n", keyCamel)
+		w.Printf("// is still at that revision; otherwise a *desiredstate.ConflictError.\n")
+	} else {
+		w.Printf("// Delete removes one entry by %s.\n", keyCamel)
+	}
 	w.Printf("func (h *Handlers) Delete(ctx context.Context, req *%sDeleteArgsDTO) (*%sDeleteResponseDTO, error) {\n", dto, dto)
 	w.Indented(func(w *Writer) {
 		w.Printf("h.mu.Lock()\n")
 		if !reconciled {
 			w.Printf("defer h.mu.Unlock()\n")
+		}
+		if rev {
+			w.Printf("prev := h.store[req.%s]\n", keyCamel)
+			emitPrecondition(w, name, keyCamel, "false", reconciled)
 		}
 		w.Printf("delete(h.store, req.%s)\n", keyCamel)
 		if reconciled {
@@ -372,7 +435,7 @@ func emitStoreReconcileSurface(w *Writer, getDTO string) {
 
 // emitStorePersist emits Snapshot/Restore (desiredstate.Store) over the whole store map,
 // INCLUDING sensitive fields — the desiredstate file is encrypted, so they round-trip.
-func emitStorePersist(w *Writer, mapType string, reconciled bool) {
+func emitStorePersist(w *Writer, mapType string, reconciled, rev bool) {
 	w.Printf("// Snapshot/Restore persist the desired state (desiredstate.Store). The full map\n")
 	w.Printf("// (including sensitive fields) is serialized; the desiredstate file is encrypted.\n")
 	w.Printf("func (h *Handlers) Snapshot() (json.RawMessage, error) {\n")
@@ -394,10 +457,30 @@ func emitStorePersist(w *Writer, mapType string, reconciled bool) {
 		w.Printf("}\n")
 		w.Printf("h.mu.Lock()\n")
 		w.Printf("defer h.mu.Unlock()\n")
-		w.Printf("h.store = m\n")
+		if rev {
+			w.Printf("// Continue past every restored revision, and give an entry from a snapshot\n")
+			w.Printf("// that predates revisions one of its own (0 would read as \"no precondition\").\n")
+			w.Printf("var maxRev uint64\n")
+			w.Printf("for _, o := range m {\n")
+			w.Indented(func(w *Writer) {
+				w.Printf("if o != nil && o.Revision > maxRev {\n")
+				w.Indented(func(w *Writer) { w.Printf("maxRev = o.Revision\n") })
+				w.Printf("}\n")
+			})
+			w.Printf("}\n")
+			w.Printf("h.rev = desiredstate.RestoredRevision(h.rev, maxRev)\n")
+			w.Printf("for _, o := range m {\n")
+			w.Indented(func(w *Writer) {
+				w.Printf("if o != nil && o.Revision == 0 {\n")
+				w.Indented(func(w *Writer) { w.Printf("o.Revision = h.rev\n") })
+				w.Printf("}\n")
+			})
+			w.Printf("}\n")
+		}
 		if reconciled {
 			w.Printf("h.gen = desiredstate.NextGeneration(h.gen)\n")
 		}
+		w.Printf("h.store = m\n")
 		w.Printf("return nil\n")
 	})
 	w.Printf("}\n")

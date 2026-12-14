@@ -51,7 +51,7 @@ func (s *ExpectedNodeGated) authorize(ctx context.Context, action string, args [
 }
 
 func (s *ExpectedNodeGated) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNodeActionApplyArgsDTO) (*pbaccess.ResourceExpectedNodeActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("dp_type", req.DpType)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("dp_type", req.DpType), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -65,7 +65,7 @@ func (s *ExpectedNodeGated) List(ctx context.Context, req *pbaccess.ResourceExpe
 }
 
 func (s *ExpectedNodeGated) Delete(ctx context.Context, req *pbaccess.ResourceExpectedNodeActionDeleteArgsDTO) (*pbaccess.ResourceExpectedNodeActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

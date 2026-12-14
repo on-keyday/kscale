@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -22,6 +23,18 @@ func DispatchL4LbObject(ctx context.Context, c pb.L4LbObjectServiceClient, actio
 		dto.Object = args["object"]
 		dto.CryptoObject = args["crypto_object"]
 		dto.PinDir = args["pin_dir"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
+		if v, ok := args["expect_absent"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.ExpectAbsent); err != nil {
+				return "", fmt.Errorf("arg expect_absent: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err
@@ -57,6 +70,13 @@ func DispatchL4LbObject(ctx context.Context, c pb.L4LbObjectServiceClient, actio
 	case "delete":
 		dto := &pbaccess.ResourceL4LbObjectActionDeleteArgsDTO{}
 		dto.Node = args["node"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
 		resp, err := c.Delete(ctx, dto)
 		if err != nil {
 			return "", err

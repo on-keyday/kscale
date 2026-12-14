@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/wire"
@@ -29,13 +30,23 @@ type MemoryEntry struct {
 	Writer     string `json:"writer,omitempty"`
 	VerifiedAt string `json:"verified_at,omitempty"`
 	VerifiedBy string `json:"verified_by,omitempty"` // "written", or the evidence of the last verify
+	// Revision is the CP's revision of the entry as read (List); Put ignores it.
+	Revision uint64 `json:"revision,omitempty"`
+}
+
+// PutCondition is the precondition of a Put: Revision != 0 writes only over the
+// entry at that revision, Absent only if there is no entry; the zero value writes
+// unconditionally. A failed one is a conflict (desiredstate.IsConflict).
+type PutCondition struct {
+	Revision uint64
+	Absent   bool
 }
 
 // MemoryStore reads and writes agent_memory. The CP's policy, not this interface,
 // is what keeps an agent out of op/.
 type MemoryStore interface {
 	List(ctx context.Context) ([]MemoryEntry, error)
-	Put(ctx context.Context, e MemoryEntry) error
+	Put(ctx context.Context, e MemoryEntry, cond PutCondition) error
 	Delete(ctx context.Context, name string) error
 }
 
@@ -246,16 +257,38 @@ func (t *verifyTool) Exec(ctx context.Context, raw json.RawMessage) (string, err
 	if err := checkEvidence(ctx, a.Evidence); err != nil {
 		return "", err
 	}
-	prev, ok := t.m.lookup(ctx, name)
-	if !ok {
-		return "", &RetryableError{Msg: fmt.Sprintf("no note %s to verify", name)}
+	// Read-modify-write of the stamp only: the Put is conditional on the revision
+	// read, so a text another writer put in between is not overwritten with the old
+	// one. On a conflict, re-read once: if only the stamp moved (another verify), stamp
+	// again; if the text changed, the model checked a note that is no longer there.
+	var first string
+	for attempt := 0; ; attempt++ {
+		prev, ok, err := t.m.lookup(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", &RetryableError{Msg: fmt.Sprintf("no note %s to verify", name)}
+		}
+		if attempt == 0 {
+			first = prev.Text
+		} else if prev.Text != first {
+			return "", &RetryableError{Msg: fmt.Sprintf("%s was rewritten by another writer while being verified (now: %s); verify it again only if the new text holds", name, prev.Text)}
+		}
+		cond := PutCondition{Revision: prev.Revision}
+		prev.VerifiedAt = t.m.now().UTC().Format(time.RFC3339)
+		prev.VerifiedBy = clipEvidence(strings.TrimSpace(a.Evidence))
+		err = t.m.Store.Put(ctx, prev, cond)
+		if err == nil {
+			return "verified " + name, nil
+		}
+		if !desiredstate.IsConflict(err) {
+			return "", err
+		}
+		if attempt == 1 {
+			return "", &RetryableError{Msg: fmt.Sprintf("%s kept changing while being verified (%v); leave it for now", name, err)}
+		}
 	}
-	prev.VerifiedAt = t.m.now().UTC().Format(time.RFC3339)
-	prev.VerifiedBy = clipEvidence(strings.TrimSpace(a.Evidence))
-	if err := t.m.Store.Put(ctx, prev); err != nil {
-		return "", err
-	}
-	return "verified " + name, nil
 }
 
 type rememberTool struct{ m *Memory }
@@ -287,10 +320,38 @@ func (t *rememberTool) Exec(ctx context.Context, raw json.RawMessage) (string, e
 	if len(text) > t.m.MaxText {
 		return "", &RetryableError{Msg: fmt.Sprintf("note is %d bytes; keep it under %d", len(text), t.m.MaxText)}
 	}
-	prev, had := t.m.lookup(ctx, name)
 	e := MemoryEntry{Name: name, Text: text, Writer: t.m.Writer, VerifiedAt: t.m.now().UTC().Format(time.RFC3339), VerifiedBy: "written"}
-	if err := t.m.Store.Put(ctx, e); err != nil {
-		return "", err
+	// The Put is conditional on what was read, so prev (and the notice built from
+	// it) is what was really replaced; on a conflict, re-read once and write again.
+	var prev MemoryEntry
+	var had bool
+	for attempt := 0; ; attempt++ {
+		var lerr error
+		prev, had, lerr = t.m.lookup(ctx, name)
+		var cond PutCondition
+		switch {
+		case lerr != nil && attempt > 0:
+			// The first Put conflicted: there is an entry this write must not
+			// blindly replace.
+			return "", lerr
+		case lerr != nil:
+			// Listing failed: still write the note (unconditionally); only the
+			// notice wording is affected.
+		case had:
+			cond.Revision = prev.Revision
+		default:
+			cond.Absent = true
+		}
+		err := t.m.Store.Put(ctx, e, cond)
+		if err == nil {
+			break
+		}
+		if !desiredstate.IsConflict(err) {
+			return "", err
+		}
+		if attempt == 1 {
+			return "", &RetryableError{Msg: fmt.Sprintf("%s kept changing while being written (%v); read the memory again before remembering", name, err)}
+		}
 	}
 	switch {
 	case !had:
@@ -306,19 +367,18 @@ func (t *rememberTool) Exec(ctx context.Context, raw json.RawMessage) (string, e
 	}
 }
 
-// lookup finds the current entry for name; a listing failure reads as "absent"
-// (the note is still written; only the notice wording is affected).
-func (m *Memory) lookup(ctx context.Context, name string) (MemoryEntry, bool) {
+// lookup finds the current entry for name.
+func (m *Memory) lookup(ctx context.Context, name string) (MemoryEntry, bool, error) {
 	entries, err := m.Store.List(ctx)
 	if err != nil {
-		return MemoryEntry{}, false
+		return MemoryEntry{}, false, err
 	}
 	for _, e := range entries {
 		if e.Name == name {
-			return e, true
+			return e, true, nil
 		}
 	}
-	return MemoryEntry{}, false
+	return MemoryEntry{}, false, nil
 }
 
 type forgetTool struct{ m *Memory }
@@ -385,18 +445,21 @@ func (s *KscaleMemoryStore) List(ctx context.Context) ([]MemoryEntry, error) {
 	out := make([]MemoryEntry, 0, len(resp.Items))
 	for _, it := range resp.Items {
 		if it != nil {
-			out = append(out, MemoryEntry{Name: it.Name, Text: it.Text, Writer: it.Writer, VerifiedAt: it.VerifiedAt, VerifiedBy: it.VerifiedBy})
+			out = append(out, MemoryEntry{Name: it.Name, Text: it.Text, Writer: it.Writer, VerifiedAt: it.VerifiedAt, VerifiedBy: it.VerifiedBy, Revision: it.Revision})
 		}
 	}
 	return out, nil
 }
 
-func (s *KscaleMemoryStore) Put(ctx context.Context, e MemoryEntry) error {
+func (s *KscaleMemoryStore) Put(ctx context.Context, e MemoryEntry, cond PutCondition) error {
 	c, err := s.client()
 	if err != nil {
 		return err
 	}
-	_, err = c.Apply(ctx, &pbaccess.ResourceAgentMemoryActionApplyArgsDTO{Name: e.Name, Text: e.Text, Writer: e.Writer, VerifiedAt: e.VerifiedAt, VerifiedBy: e.VerifiedBy})
+	_, err = c.Apply(ctx, &pbaccess.ResourceAgentMemoryActionApplyArgsDTO{
+		Name: e.Name, Text: e.Text, Writer: e.Writer, VerifiedAt: e.VerifiedAt, VerifiedBy: e.VerifiedBy,
+		ExpectRevision: cond.Revision, ExpectAbsent: cond.Absent,
+	})
 	return err
 }
 

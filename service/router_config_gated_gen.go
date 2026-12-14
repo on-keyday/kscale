@@ -51,7 +51,7 @@ func (s *RouterConfigGated) authorize(ctx context.Context, action string, args [
 }
 
 func (s *RouterConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceRouterConfigActionApplyArgsDTO) (*pbaccess.ResourceRouterConfigActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("hostname", req.Hostname), access.NewAttribute("username", req.Username)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("hostname", req.Hostname), access.NewAttribute("username", req.Username), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)

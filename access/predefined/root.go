@@ -388,7 +388,7 @@ const ResourceAcmeActionDeleteAccountArgCaDirUrl = "ca_dir_url"
 
 const ResourceWasmModule = "wasm_module"
 
-var ResourceWasmModuleActionApply = access.NewAction("apply", []string{"module_id", "file_path", "method", "path", "match_type", "allowed_hosts", "compute_budget_ms", "answers"})
+var ResourceWasmModuleActionApply = access.NewAction("apply", []string{"module_id", "file_path", "method", "path", "match_type", "allowed_hosts", "compute_budget_ms", "answers", "expect_revision", "expect_absent"})
 
 const ResourceWasmModuleActionApplyArgModuleId = "module_id"
 const ResourceWasmModuleActionApplyArgFilePath = "file_path"
@@ -398,11 +398,14 @@ const ResourceWasmModuleActionApplyArgMatchType = "match_type"
 const ResourceWasmModuleActionApplyArgAllowedHosts = "allowed_hosts"
 const ResourceWasmModuleActionApplyArgComputeBudgetMs = "compute_budget_ms"
 const ResourceWasmModuleActionApplyArgAnswers = "answers"
+const ResourceWasmModuleActionApplyArgExpectRevision = "expect_revision"
+const ResourceWasmModuleActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceWasmModuleActionList = access.NewAction("list", []string{})
-var ResourceWasmModuleActionDelete = access.NewAction("delete", []string{"module_id"})
+var ResourceWasmModuleActionDelete = access.NewAction("delete", []string{"module_id", "expect_revision"})
 
 const ResourceWasmModuleActionDeleteArgModuleId = "module_id"
+const ResourceWasmModuleActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceWasmModuleActionGet = access.NewAction("get", []string{"module_id"})
 
@@ -412,7 +415,7 @@ var ResourceWasmModuleActionDiff = access.NewAction("diff", []string{})
 
 const ResourcePopcacheConfig = "popcache_config"
 
-var ResourcePopcacheConfigActionApply = access.NewAction("apply", []string{"name", "origin", "http_port", "https_port", "http3_port", "qlog_enabled", "wasm_compute_default_ms", "wasm_compute_max_ms", "cert_path", "key_path"})
+var ResourcePopcacheConfigActionApply = access.NewAction("apply", []string{"name", "origin", "http_port", "https_port", "http3_port", "qlog_enabled", "wasm_compute_default_ms", "wasm_compute_max_ms", "cert_path", "key_path", "expect_revision", "expect_absent"})
 
 const ResourcePopcacheConfigActionApplyArgName = "name"
 const ResourcePopcacheConfigActionApplyArgOrigin = "origin"
@@ -424,6 +427,8 @@ const ResourcePopcacheConfigActionApplyArgWasmComputeDefaultMs = "wasm_compute_d
 const ResourcePopcacheConfigActionApplyArgWasmComputeMaxMs = "wasm_compute_max_ms"
 const ResourcePopcacheConfigActionApplyArgCertPath = "cert_path"
 const ResourcePopcacheConfigActionApplyArgKeyPath = "key_path"
+const ResourcePopcacheConfigActionApplyArgExpectRevision = "expect_revision"
+const ResourcePopcacheConfigActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourcePopcacheConfigActionGet = access.NewAction("get", []string{"name"})
 
@@ -433,15 +438,18 @@ var ResourcePopcacheConfigActionList = access.NewAction("list", []string{})
 
 const ResourceOpenPort = "open_port"
 
-var ResourceOpenPortActionApply = access.NewAction("apply", []string{"acl_name", "ports"})
+var ResourceOpenPortActionApply = access.NewAction("apply", []string{"acl_name", "ports", "expect_revision", "expect_absent"})
 
 const ResourceOpenPortActionApplyArgAclName = "acl_name"
 const ResourceOpenPortActionApplyArgPorts = "ports"
+const ResourceOpenPortActionApplyArgExpectRevision = "expect_revision"
+const ResourceOpenPortActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceOpenPortActionList = access.NewAction("list", []string{})
-var ResourceOpenPortActionDelete = access.NewAction("delete", []string{"acl_name"})
+var ResourceOpenPortActionDelete = access.NewAction("delete", []string{"acl_name", "expect_revision"})
 
 const ResourceOpenPortActionDeleteArgAclName = "acl_name"
+const ResourceOpenPortActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceOpenPortActionGet = access.NewAction("get", []string{"acl_name"})
 
@@ -451,17 +459,20 @@ var ResourceOpenPortActionDiff = access.NewAction("diff", []string{})
 
 const ResourceNodeFile = "node_file"
 
-var ResourceNodeFileActionApply = access.NewAction("apply", []string{"name", "node", "save_as", "cplane_file"})
+var ResourceNodeFileActionApply = access.NewAction("apply", []string{"name", "node", "save_as", "cplane_file", "expect_revision", "expect_absent"})
 
 const ResourceNodeFileActionApplyArgName = "name"
 const ResourceNodeFileActionApplyArgNode = "node"
 const ResourceNodeFileActionApplyArgSaveAs = "save_as"
 const ResourceNodeFileActionApplyArgCplaneFile = "cplane_file"
+const ResourceNodeFileActionApplyArgExpectRevision = "expect_revision"
+const ResourceNodeFileActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceNodeFileActionList = access.NewAction("list", []string{})
-var ResourceNodeFileActionDelete = access.NewAction("delete", []string{"name"})
+var ResourceNodeFileActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
 
 const ResourceNodeFileActionDeleteArgName = "name"
+const ResourceNodeFileActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceNodeFileActionGet = access.NewAction("get", []string{"name"})
 
@@ -485,7 +496,7 @@ const ResourceWorkloadSecretActionDeleteArgName = "name"
 
 const ResourceContainer = "container"
 
-var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes", "secret_env", "egress"})
+var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes", "secret_env", "egress", "expect_revision", "expect_absent"})
 
 const ResourceContainerActionApplyArgName = "name"
 const ResourceContainerActionApplyArgNode = "node"
@@ -507,108 +518,126 @@ const ResourceContainerActionApplyArgCpuLimitMillicores = "cpu_limit_millicores"
 const ResourceContainerActionApplyArgMemoryLimitBytes = "memory_limit_bytes"
 const ResourceContainerActionApplyArgSecretEnv = "secret_env"
 const ResourceContainerActionApplyArgEgress = "egress"
+const ResourceContainerActionApplyArgExpectRevision = "expect_revision"
+const ResourceContainerActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceContainerActionGet = access.NewAction("get", []string{"name"})
 
 const ResourceContainerActionGetArgName = "name"
 
 var ResourceContainerActionList = access.NewAction("list", []string{})
-var ResourceContainerActionDelete = access.NewAction("delete", []string{"name"})
+var ResourceContainerActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
 
 const ResourceContainerActionDeleteArgName = "name"
+const ResourceContainerActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceContainerActionDiff = access.NewAction("diff", []string{})
 
 const ResourceL4Route = "l4_route"
 
-var ResourceL4RouteActionApply = access.NewAction("apply", []string{"name", "port", "node", "nodes"})
+var ResourceL4RouteActionApply = access.NewAction("apply", []string{"name", "port", "node", "nodes", "expect_revision", "expect_absent"})
 
 const ResourceL4RouteActionApplyArgName = "name"
 const ResourceL4RouteActionApplyArgPort = "port"
 const ResourceL4RouteActionApplyArgNode = "node"
 const ResourceL4RouteActionApplyArgNodes = "nodes"
+const ResourceL4RouteActionApplyArgExpectRevision = "expect_revision"
+const ResourceL4RouteActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceL4RouteActionGet = access.NewAction("get", []string{"name"})
 
 const ResourceL4RouteActionGetArgName = "name"
 
 var ResourceL4RouteActionList = access.NewAction("list", []string{})
-var ResourceL4RouteActionDelete = access.NewAction("delete", []string{"name"})
+var ResourceL4RouteActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
 
 const ResourceL4RouteActionDeleteArgName = "name"
+const ResourceL4RouteActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceL4RouteActionDiff = access.NewAction("diff", []string{})
 
 const ResourceL4LbObject = "l4lb_object"
 
-var ResourceL4LbObjectActionApply = access.NewAction("apply", []string{"node", "object", "crypto_object", "pin_dir"})
+var ResourceL4LbObjectActionApply = access.NewAction("apply", []string{"node", "object", "crypto_object", "pin_dir", "expect_revision", "expect_absent"})
 
 const ResourceL4LbObjectActionApplyArgNode = "node"
 const ResourceL4LbObjectActionApplyArgObject = "object"
 const ResourceL4LbObjectActionApplyArgCryptoObject = "crypto_object"
 const ResourceL4LbObjectActionApplyArgPinDir = "pin_dir"
+const ResourceL4LbObjectActionApplyArgExpectRevision = "expect_revision"
+const ResourceL4LbObjectActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceL4LbObjectActionGet = access.NewAction("get", []string{"node"})
 
 const ResourceL4LbObjectActionGetArgNode = "node"
 
 var ResourceL4LbObjectActionList = access.NewAction("list", []string{})
-var ResourceL4LbObjectActionDelete = access.NewAction("delete", []string{"node"})
+var ResourceL4LbObjectActionDelete = access.NewAction("delete", []string{"node", "expect_revision"})
 
 const ResourceL4LbObjectActionDeleteArgNode = "node"
+const ResourceL4LbObjectActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceWorkloadNetdpObject = "workload_netdp_object"
 
-var ResourceWorkloadNetdpObjectActionApply = access.NewAction("apply", []string{"node", "object"})
+var ResourceWorkloadNetdpObjectActionApply = access.NewAction("apply", []string{"node", "object", "expect_revision", "expect_absent"})
 
 const ResourceWorkloadNetdpObjectActionApplyArgNode = "node"
 const ResourceWorkloadNetdpObjectActionApplyArgObject = "object"
+const ResourceWorkloadNetdpObjectActionApplyArgExpectRevision = "expect_revision"
+const ResourceWorkloadNetdpObjectActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceWorkloadNetdpObjectActionGet = access.NewAction("get", []string{"node"})
 
 const ResourceWorkloadNetdpObjectActionGetArgNode = "node"
 
 var ResourceWorkloadNetdpObjectActionList = access.NewAction("list", []string{})
-var ResourceWorkloadNetdpObjectActionDelete = access.NewAction("delete", []string{"node"})
+var ResourceWorkloadNetdpObjectActionDelete = access.NewAction("delete", []string{"node", "expect_revision"})
 
 const ResourceWorkloadNetdpObjectActionDeleteArgNode = "node"
+const ResourceWorkloadNetdpObjectActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceDpObject = "dp_object"
 
-var ResourceDpObjectActionApply = access.NewAction("apply", []string{"name", "node", "slot", "files"})
+var ResourceDpObjectActionApply = access.NewAction("apply", []string{"name", "node", "slot", "files", "expect_revision", "expect_absent"})
 
 const ResourceDpObjectActionApplyArgName = "name"
 const ResourceDpObjectActionApplyArgNode = "node"
 const ResourceDpObjectActionApplyArgSlot = "slot"
 const ResourceDpObjectActionApplyArgFiles = "files"
+const ResourceDpObjectActionApplyArgExpectRevision = "expect_revision"
+const ResourceDpObjectActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceDpObjectActionGet = access.NewAction("get", []string{"name"})
 
 const ResourceDpObjectActionGetArgName = "name"
 
 var ResourceDpObjectActionList = access.NewAction("list", []string{})
-var ResourceDpObjectActionDelete = access.NewAction("delete", []string{"name"})
+var ResourceDpObjectActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
 
 const ResourceDpObjectActionDeleteArgName = "name"
+const ResourceDpObjectActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceAgentMemory = "agent_memory"
 
-var ResourceAgentMemoryActionApply = access.NewAction("apply", []string{"name", "text", "writer", "verified_at", "verified_by"})
+var ResourceAgentMemoryActionApply = access.NewAction("apply", []string{"name", "text", "writer", "verified_at", "verified_by", "expect_revision", "expect_absent"})
 
 const ResourceAgentMemoryActionApplyArgName = "name"
 const ResourceAgentMemoryActionApplyArgText = "text"
 const ResourceAgentMemoryActionApplyArgWriter = "writer"
 const ResourceAgentMemoryActionApplyArgVerifiedAt = "verified_at"
 const ResourceAgentMemoryActionApplyArgVerifiedBy = "verified_by"
+const ResourceAgentMemoryActionApplyArgExpectRevision = "expect_revision"
+const ResourceAgentMemoryActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceAgentMemoryActionGet = access.NewAction("get", []string{"name"})
 
 const ResourceAgentMemoryActionGetArgName = "name"
 
 var ResourceAgentMemoryActionList = access.NewAction("list", []string{})
-var ResourceAgentMemoryActionDelete = access.NewAction("delete", []string{"name"})
+var ResourceAgentMemoryActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
 
 const ResourceAgentMemoryActionDeleteArgName = "name"
+const ResourceAgentMemoryActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceBootstrapToken = "bootstrap_token"
 
@@ -625,15 +654,18 @@ const ResourceBootstrapTokenActionRevokeArgToken = "token"
 
 const ResourceExpectedNode = "expected_node"
 
-var ResourceExpectedNodeActionApply = access.NewAction("apply", []string{"common_name", "dp_type"})
+var ResourceExpectedNodeActionApply = access.NewAction("apply", []string{"common_name", "dp_type", "expect_revision", "expect_absent"})
 
 const ResourceExpectedNodeActionApplyArgCommonName = "common_name"
 const ResourceExpectedNodeActionApplyArgDpType = "dp_type"
+const ResourceExpectedNodeActionApplyArgExpectRevision = "expect_revision"
+const ResourceExpectedNodeActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceExpectedNodeActionList = access.NewAction("list", []string{})
-var ResourceExpectedNodeActionDelete = access.NewAction("delete", []string{"common_name"})
+var ResourceExpectedNodeActionDelete = access.NewAction("delete", []string{"common_name", "expect_revision"})
 
 const ResourceExpectedNodeActionDeleteArgCommonName = "common_name"
+const ResourceExpectedNodeActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceExpectedNodeActionGet = access.NewAction("get", []string{"common_name"})
 
@@ -673,12 +705,14 @@ const ResourceInterfaceActionGetArgNode = "node"
 
 const ResourceRouterConfig = "router_config"
 
-var ResourceRouterConfigActionApply = access.NewAction("apply", []string{"node", "hostname", "username", "password"})
+var ResourceRouterConfigActionApply = access.NewAction("apply", []string{"node", "hostname", "username", "password", "expect_revision", "expect_absent"})
 
 const ResourceRouterConfigActionApplyArgNode = "node"
 const ResourceRouterConfigActionApplyArgHostname = "hostname"
 const ResourceRouterConfigActionApplyArgUsername = "username"
 const ResourceRouterConfigActionApplyArgPassword = "password"
+const ResourceRouterConfigActionApplyArgExpectRevision = "expect_revision"
+const ResourceRouterConfigActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceRouterConfigActionGet = access.NewAction("get", []string{"node"})
 
@@ -688,7 +722,7 @@ var ResourceRouterConfigActionList = access.NewAction("list", []string{})
 
 const ResourceDnsConfig = "dns_config"
 
-var ResourceDnsConfigActionApply = access.NewAction("apply", []string{"name", "port", "domain", "mail", "api_token", "api_zone_id"})
+var ResourceDnsConfigActionApply = access.NewAction("apply", []string{"name", "port", "domain", "mail", "api_token", "api_zone_id", "expect_revision", "expect_absent"})
 
 const ResourceDnsConfigActionApplyArgName = "name"
 const ResourceDnsConfigActionApplyArgPort = "port"
@@ -696,6 +730,8 @@ const ResourceDnsConfigActionApplyArgDomain = "domain"
 const ResourceDnsConfigActionApplyArgMail = "mail"
 const ResourceDnsConfigActionApplyArgApiToken = "api_token"
 const ResourceDnsConfigActionApplyArgApiZoneId = "api_zone_id"
+const ResourceDnsConfigActionApplyArgExpectRevision = "expect_revision"
+const ResourceDnsConfigActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceDnsConfigActionGet = access.NewAction("get", []string{"name"})
 
@@ -705,15 +741,18 @@ var ResourceDnsConfigActionList = access.NewAction("list", []string{})
 
 const ResourceMtu = "mtu"
 
-var ResourceMtuActionApply = access.NewAction("apply", []string{"node", "mtu"})
+var ResourceMtuActionApply = access.NewAction("apply", []string{"node", "mtu", "expect_revision", "expect_absent"})
 
 const ResourceMtuActionApplyArgNode = "node"
 const ResourceMtuActionApplyArgMtu = "mtu"
+const ResourceMtuActionApplyArgExpectRevision = "expect_revision"
+const ResourceMtuActionApplyArgExpectAbsent = "expect_absent"
 
 var ResourceMtuActionList = access.NewAction("list", []string{})
-var ResourceMtuActionDelete = access.NewAction("delete", []string{"node"})
+var ResourceMtuActionDelete = access.NewAction("delete", []string{"node", "expect_revision"})
 
 const ResourceMtuActionDeleteArgNode = "node"
+const ResourceMtuActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceMtuActionGet = access.NewAction("get", []string{"node"})
 

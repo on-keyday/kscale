@@ -33,6 +33,9 @@ func (h *Handlers) SetDesiredRun(nodes map[string]string, run string) {
 		}
 		obj.DesiredRun = run
 		obj.RunGeneration++
+		// A changed object gets a new revision, so a write conditional on the one
+		// read before this change conflicts.
+		obj.Revision = h.nextRevisionLocked()
 		h.store[cn] = obj
 	}
 	h.gen = desiredstate.NextGeneration(h.gen)

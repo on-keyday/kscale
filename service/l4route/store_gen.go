@@ -16,8 +16,10 @@ import (
 // Handlers is the generated l4_route desired-state store.
 type Handlers struct {
 	pb.UnimplementedL4RouteServiceServer
-	mu       sync.Mutex
-	store    map[string]*pbaccess.ResourceL4RouteActionGetResponseDTO
+	mu    sync.Mutex
+	store map[string]*pbaccess.ResourceL4RouteActionGetResponseDTO
+	// rev is the last object revision issued (desiredstate.NextRevision), under mu.
+	rev      uint64
 	onChange []func()
 	gen      uint64 // desired-state generation, bumped under mu with every change
 	// ConfirmPush, set by the control plane, returns the per-node reconcile push
@@ -34,23 +36,37 @@ func New() *Handlers {
 	return &Handlers{store: map[string]*pbaccess.ResourceL4RouteActionGetResponseDTO{}}
 }
 
-// Apply idempotently upserts one l4_route by Name.
+// Apply upserts one l4_route by Name. With expect_revision or expect_absent set, the
+// write happens only if the entry is still at that revision (or still absent);
+// otherwise nothing changes and a *desiredstate.ConflictError is returned.
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActionApplyArgsDTO) (*pbaccess.ResourceL4RouteActionApplyResponseDTO, error) {
 	h.mu.Lock()
+	prev := h.store[req.Name]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("l4_route", req.Name, prev != nil, prevRev, req.ExpectRevision, req.ExpectAbsent); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
 	obj := &pbaccess.ResourceL4RouteActionGetResponseDTO{
 		Name:  req.Name,
 		Port:  req.Port,
 		Node:  req.Node,
 		Nodes: req.Nodes,
 	}
+	h.rev = desiredstate.NextRevision(h.rev)
+	obj.Revision = h.rev
 	h.store[req.Name] = obj
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceL4RouteActionApplyResponseDTO{
-		Name:  req.Name,
-		Port:  req.Port,
-		Node:  req.Node,
-		Nodes: req.Nodes,
+		Name:     req.Name,
+		Port:     req.Port,
+		Node:     req.Node,
+		Nodes:    req.Nodes,
+		Revision: obj.Revision,
 	}
 	h.mu.Unlock()
 	h.notify()
@@ -87,9 +103,19 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceL4RouteActionLi
 	return &pbaccess.ResourceL4RouteActionListResponseDTO{Items: items}, nil
 }
 
-// Delete removes one entry by Name.
+// Delete removes one entry by Name. With expect_revision set, only if the entry
+// is still at that revision; otherwise a *desiredstate.ConflictError.
 func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceL4RouteActionDeleteArgsDTO) (*pbaccess.ResourceL4RouteActionDeleteResponseDTO, error) {
 	h.mu.Lock()
+	prev := h.store[req.Name]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("l4_route", req.Name, prev != nil, prevRev, req.ExpectRevision, false); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
 	delete(h.store, req.Name)
 	h.gen = desiredstate.NextGeneration(h.gen)
 	h.mu.Unlock()
@@ -134,6 +160,13 @@ func (h *Handlers) Generation() uint64 {
 	return h.gen
 }
 
+// nextRevisionLocked issues the next object revision; for hand-written writers
+// in this package that store an object themselves. Call with h.mu held.
+func (h *Handlers) nextRevisionLocked() uint64 {
+	h.rev = desiredstate.NextRevision(h.rev)
+	return h.rev
+}
+
 // Snapshot/Restore persist the desired state (desiredstate.Store). The full map
 // (including sensitive fields) is serialized; the desiredstate file is encrypted.
 func (h *Handlers) Snapshot() (json.RawMessage, error) {
@@ -152,7 +185,21 @@ func (h *Handlers) Restore(raw json.RawMessage) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.store = m
+	// Continue past every restored revision, and give an entry from a snapshot
+	// that predates revisions one of its own (0 would read as "no precondition").
+	var maxRev uint64
+	for _, o := range m {
+		if o != nil && o.Revision > maxRev {
+			maxRev = o.Revision
+		}
+	}
+	h.rev = desiredstate.RestoredRevision(h.rev, maxRev)
+	for _, o := range m {
+		if o != nil && o.Revision == 0 {
+			o.Revision = h.rev
+		}
+	}
 	h.gen = desiredstate.NextGeneration(h.gen)
+	h.store = m
 	return nil
 }

@@ -57,7 +57,7 @@ func (s *OpenPortGated) Apply(ctx context.Context, req *pbaccess.ResourceOpenPor
 		err = fmt.Errorf("permission denied: %s: %w", "ports", err)
 		return nil, err
 	}
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("acl_name", req.AclName), access.NewAttribute("ports", pvPorts)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("acl_name", req.AclName), access.NewAttribute("ports", pvPorts), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -71,7 +71,7 @@ func (s *OpenPortGated) List(ctx context.Context, req *pbaccess.ResourceOpenPort
 }
 
 func (s *OpenPortGated) Delete(ctx context.Context, req *pbaccess.ResourceOpenPortActionDeleteArgsDTO) (*pbaccess.ResourceOpenPortActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("acl_name", req.AclName)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("acl_name", req.AclName), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

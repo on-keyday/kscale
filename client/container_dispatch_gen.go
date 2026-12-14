@@ -129,6 +129,18 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.Egress = l
 		}
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
+		if v, ok := args["expect_absent"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.ExpectAbsent); err != nil {
+				return "", fmt.Errorf("arg expect_absent: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err
@@ -164,6 +176,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 	case "delete":
 		dto := &pbaccess.ResourceContainerActionDeleteArgsDTO{}
 		dto.Name = args["name"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
 		resp, err := c.Delete(ctx, dto)
 		if err != nil {
 			return "", err

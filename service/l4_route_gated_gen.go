@@ -51,7 +51,7 @@ func (s *L4RouteGated) authorize(ctx context.Context, action string, args []acce
 }
 
 func (s *L4RouteGated) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActionApplyArgsDTO) (*pbaccess.ResourceL4RouteActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", req.Port), access.NewAttribute("node", req.Node), access.NewAttribute("nodes", req.Nodes)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", req.Port), access.NewAttribute("node", req.Node), access.NewAttribute("nodes", req.Nodes), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -72,7 +72,7 @@ func (s *L4RouteGated) List(ctx context.Context, req *pbaccess.ResourceL4RouteAc
 }
 
 func (s *L4RouteGated) Delete(ctx context.Context, req *pbaccess.ResourceL4RouteActionDeleteArgsDTO) (*pbaccess.ResourceL4RouteActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

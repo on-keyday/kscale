@@ -63,6 +63,18 @@ func DispatchPopcacheConfig(ctx context.Context, c pb.PopcacheConfigServiceClien
 		}
 		dto.CertPath = args["cert_path"]
 		dto.KeyPath = args["key_path"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
+		if v, ok := args["expect_absent"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.ExpectAbsent); err != nil {
+				return "", fmt.Errorf("arg expect_absent: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

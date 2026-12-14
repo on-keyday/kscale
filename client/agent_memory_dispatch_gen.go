@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -23,6 +24,18 @@ func DispatchAgentMemory(ctx context.Context, c pb.AgentMemoryServiceClient, act
 		dto.Writer = args["writer"]
 		dto.VerifiedAt = args["verified_at"]
 		dto.VerifiedBy = args["verified_by"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
+		if v, ok := args["expect_absent"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.ExpectAbsent); err != nil {
+				return "", fmt.Errorf("arg expect_absent: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err
@@ -58,6 +71,13 @@ func DispatchAgentMemory(ctx context.Context, c pb.AgentMemoryServiceClient, act
 	case "delete":
 		dto := &pbaccess.ResourceAgentMemoryActionDeleteArgsDTO{}
 		dto.Name = args["name"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
 		resp, err := c.Delete(ctx, dto)
 		if err != nil {
 			return "", err

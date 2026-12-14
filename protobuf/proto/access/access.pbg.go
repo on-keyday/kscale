@@ -933,11 +933,13 @@ func (p *ResourceAcmeActionObtainArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceAgentMemoryActionApplyArgsDTO struct {
-	Name       string `json:"name,omitempty"`
-	Text       string `json:"text,omitempty"`
-	Writer     string `json:"writer,omitempty"`
-	VerifiedAt string `json:"verified_at,omitempty"`
-	VerifiedBy string `json:"verified_by,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Text           string `json:"text,omitempty"`
+	Writer         string `json:"writer,omitempty"`
+	VerifiedAt     string `json:"verified_at,omitempty"`
+	VerifiedBy     string `json:"verified_by,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceAgentMemoryActionApplyArgsDTO) Read(data io.Reader) error {
@@ -981,6 +983,18 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -1028,6 +1042,18 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -1072,6 +1098,18 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -1127,6 +1165,28 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -1172,6 +1232,28 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
 		field.SetValueData([]byte(p.VerifiedBy))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1235,11 +1317,38 @@ func (p *ResourceAgentMemoryActionApplyArgsDTO) Append(w []byte) ([]byte, error)
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(6)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceAgentMemoryActionDeleteArgsDTO struct {
-	Name string `json:"name,omitempty"`
+	Name           string `json:"name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceAgentMemoryActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -1259,6 +1368,12 @@ func (p *ResourceAgentMemoryActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1282,6 +1397,12 @@ func (p *ResourceAgentMemoryActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1302,6 +1423,12 @@ func (p *ResourceAgentMemoryActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1321,6 +1448,14 @@ func (p *ResourceAgentMemoryActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -1334,6 +1469,14 @@ func (p *ResourceAgentMemoryActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) e
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -1343,6 +1486,16 @@ func (p *ResourceAgentMemoryActionDeleteArgsDTO) Append(w []byte) ([]byte, error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
 		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -2771,6 +2924,8 @@ type ResourceContainerActionApplyArgsDTO struct {
 	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 	SecretEnv          []string `json:"secret_env,omitempty"`
 	Egress             []string `json:"egress,omitempty"`
+	ExpectRevision     uint64   `json:"expect_revision,omitempty"`
+	ExpectAbsent       bool     `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
@@ -2952,6 +3107,18 @@ func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -3137,6 +3304,18 @@ func (p *ResourceContainerActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) err
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -3319,6 +3498,18 @@ func (p *ResourceContainerActionApplyArgsDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -3506,6 +3697,28 @@ func (p *ResourceContainerActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(21)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -3683,6 +3896,28 @@ func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -3908,11 +4143,38 @@ func (p *ResourceContainerActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(21)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceContainerActionDeleteArgsDTO struct {
-	Name string `json:"name,omitempty"`
+	Name           string `json:"name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceContainerActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -3932,6 +4194,12 @@ func (p *ResourceContainerActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3955,6 +4223,12 @@ func (p *ResourceContainerActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3975,6 +4249,12 @@ func (p *ResourceContainerActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3994,6 +4274,14 @@ func (p *ResourceContainerActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -4007,6 +4295,14 @@ func (p *ResourceContainerActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) err
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -4016,6 +4312,16 @@ func (p *ResourceContainerActionDeleteArgsDTO) Append(w []byte) ([]byte, error) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
 		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -5199,12 +5505,14 @@ func (p *ResourceDataplaneNodeActionWatchArgsDTO) Append(w []byte) ([]byte, erro
 }
 
 type ResourceDnsConfigActionApplyArgsDTO struct {
-	Name      string `json:"name,omitempty"`
-	Port      uint32 `json:"port,omitempty"`
-	Domain    string `json:"domain,omitempty"`
-	Mail      string `json:"mail,omitempty"`
-	ApiToken  string `json:"api_token,omitempty"`
-	ApiZoneId string `json:"api_zone_id,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Port           uint32 `json:"port,omitempty"`
+	Domain         string `json:"domain,omitempty"`
+	Mail           string `json:"mail,omitempty"`
+	ApiToken       string `json:"api_token,omitempty"`
+	ApiZoneId      string `json:"api_zone_id,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceDnsConfigActionApplyArgsDTO) Read(data io.Reader) error {
@@ -5254,6 +5562,18 @@ func (p *ResourceDnsConfigActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -5307,6 +5627,18 @@ func (p *ResourceDnsConfigActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -5357,6 +5689,18 @@ func (p *ResourceDnsConfigActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -5420,6 +5764,28 @@ func (p *ResourceDnsConfigActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(7)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDnsConfigActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -5473,6 +5839,28 @@ func (p *ResourceDnsConfigActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApiZoneId))})
 		field.SetValueData([]byte(p.ApiZoneId))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -5540,6 +5928,32 @@ func (p *ResourceDnsConfigActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApiZoneId))})
 		field.SetValueData([]byte(p.ApiZoneId))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -6261,10 +6675,12 @@ func (p *ResourceDpFileActionSendArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceDpObjectActionApplyArgsDTO struct {
-	Name  string   `json:"name,omitempty"`
-	Node  string   `json:"node,omitempty"`
-	Slot  string   `json:"slot,omitempty"`
-	Files []string `json:"files,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Slot           string   `json:"slot,omitempty"`
+	Files          []string `json:"files,omitempty"`
+	ExpectRevision uint64   `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool     `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceDpObjectActionApplyArgsDTO) Read(data io.Reader) error {
@@ -6306,6 +6722,18 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -6351,6 +6779,18 @@ func (p *ResourceDpObjectActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) erro
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -6393,6 +6833,18 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -6439,6 +6891,28 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -6475,6 +6949,28 @@ func (p *ResourceDpObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -6527,11 +7023,38 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceDpObjectActionDeleteArgsDTO struct {
-	Name string `json:"name,omitempty"`
+	Name           string `json:"name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceDpObjectActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -6551,6 +7074,12 @@ func (p *ResourceDpObjectActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6574,6 +7103,12 @@ func (p *ResourceDpObjectActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6594,6 +7129,12 @@ func (p *ResourceDpObjectActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6613,6 +7154,14 @@ func (p *ResourceDpObjectActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -6626,6 +7175,14 @@ func (p *ResourceDpObjectActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -6635,6 +7192,16 @@ func (p *ResourceDpObjectActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
 		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -7530,8 +8097,10 @@ func (p *ResourceDpOperationsActionReportStatusArgsDTO) Append(w []byte) ([]byte
 }
 
 type ResourceExpectedNodeActionApplyArgsDTO struct {
-	CommonName string `json:"common_name,omitempty"`
-	DpType     string `json:"dp_type,omitempty"`
+	CommonName     string `json:"common_name,omitempty"`
+	DpType         string `json:"dp_type,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceExpectedNodeActionApplyArgsDTO) Read(data io.Reader) error {
@@ -7557,6 +8126,18 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field DpType unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DpType = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -7586,6 +8167,18 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field DpType unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DpType = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -7612,6 +8205,18 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field DpType unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DpType = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -7640,6 +8245,28 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -7658,6 +8285,28 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) e
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.DpType))})
 		field.SetValueData([]byte(p.DpType))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -7688,11 +8337,38 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Append(w []byte) ([]byte, error
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceExpectedNodeActionDeleteArgsDTO struct {
-	CommonName string `json:"common_name,omitempty"`
+	CommonName     string `json:"common_name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceExpectedNodeActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -7712,6 +8388,12 @@ func (p *ResourceExpectedNodeActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field CommonName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CommonName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -7735,6 +8417,12 @@ func (p *ResourceExpectedNodeActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field CommonName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CommonName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -7755,6 +8443,12 @@ func (p *ResourceExpectedNodeActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field CommonName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CommonName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -7774,6 +8468,14 @@ func (p *ResourceExpectedNodeActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -7787,6 +8489,14 @@ func (p *ResourceExpectedNodeActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) 
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -7796,6 +8506,16 @@ func (p *ResourceExpectedNodeActionDeleteArgsDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.CommonName))})
 		field.SetValueData([]byte(p.CommonName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -8916,10 +9636,12 @@ func (p *ResourceInterfaceActionListArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceL4LbObjectActionApplyArgsDTO struct {
-	Node         string `json:"node,omitempty"`
-	Object       string `json:"object,omitempty"`
-	CryptoObject string `json:"crypto_object,omitempty"`
-	PinDir       string `json:"pin_dir,omitempty"`
+	Node           string `json:"node,omitempty"`
+	Object         string `json:"object,omitempty"`
+	CryptoObject   string `json:"crypto_object,omitempty"`
+	PinDir         string `json:"pin_dir,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceL4LbObjectActionApplyArgsDTO) Read(data io.Reader) error {
@@ -8957,6 +9679,18 @@ func (p *ResourceL4LbObjectActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -8998,6 +9732,18 @@ func (p *ResourceL4LbObjectActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -9036,6 +9782,18 @@ func (p *ResourceL4LbObjectActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -9082,6 +9840,28 @@ func (p *ResourceL4LbObjectActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4LbObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -9118,6 +9898,28 @@ func (p *ResourceL4LbObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.PinDir))})
 		field.SetValueData([]byte(p.PinDir))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -9170,11 +9972,38 @@ func (p *ResourceL4LbObjectActionApplyArgsDTO) Append(w []byte) ([]byte, error) 
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceL4LbObjectActionDeleteArgsDTO struct {
-	Node string `json:"node,omitempty"`
+	Node           string `json:"node,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceL4LbObjectActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -9194,6 +10023,12 @@ func (p *ResourceL4LbObjectActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -9217,6 +10052,12 @@ func (p *ResourceL4LbObjectActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -9237,6 +10078,12 @@ func (p *ResourceL4LbObjectActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -9256,6 +10103,14 @@ func (p *ResourceL4LbObjectActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4LbObjectActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -9269,6 +10124,14 @@ func (p *ResourceL4LbObjectActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) er
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4LbObjectActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -9278,6 +10141,16 @@ func (p *ResourceL4LbObjectActionDeleteArgsDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
 		field.SetValueData([]byte(p.Node))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -9465,10 +10338,12 @@ func (p *ResourceL4LbObjectActionListArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceL4RouteActionApplyArgsDTO struct {
-	Name  string   `json:"name,omitempty"`
-	Port  string   `json:"port,omitempty"`
-	Node  string   `json:"node,omitempty"`
-	Nodes []string `json:"nodes,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Port           string   `json:"port,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Nodes          []string `json:"nodes,omitempty"`
+	ExpectRevision uint64   `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool     `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceL4RouteActionApplyArgsDTO) Read(data io.Reader) error {
@@ -9510,6 +10385,18 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -9555,6 +10442,18 @@ func (p *ResourceL4RouteActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) error
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -9597,6 +10496,18 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -9643,6 +10554,28 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -9679,6 +10612,28 @@ func (p *ResourceL4RouteActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -9731,11 +10686,38 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceL4RouteActionDeleteArgsDTO struct {
-	Name string `json:"name,omitempty"`
+	Name           string `json:"name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceL4RouteActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -9755,6 +10737,12 @@ func (p *ResourceL4RouteActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -9778,6 +10766,12 @@ func (p *ResourceL4RouteActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) erro
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -9798,6 +10792,12 @@ func (p *ResourceL4RouteActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -9817,6 +10817,14 @@ func (p *ResourceL4RouteActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -9830,6 +10838,14 @@ func (p *ResourceL4RouteActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -9839,6 +10855,16 @@ func (p *ResourceL4RouteActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
 		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -11250,8 +12276,10 @@ func (p *ResourceMonitorChatActionSendArgsDTO) Append(w []byte) ([]byte, error) 
 }
 
 type ResourceMtuActionApplyArgsDTO struct {
-	Node string `json:"node,omitempty"`
-	Mtu  string `json:"mtu,omitempty"`
+	Node           string `json:"node,omitempty"`
+	Mtu            string `json:"mtu,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceMtuActionApplyArgsDTO) Read(data io.Reader) error {
@@ -11277,6 +12305,18 @@ func (p *ResourceMtuActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -11306,6 +12346,18 @@ func (p *ResourceMtuActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -11332,6 +12384,18 @@ func (p *ResourceMtuActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -11360,6 +12424,28 @@ func (p *ResourceMtuActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceMtuActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -11378,6 +12464,28 @@ func (p *ResourceMtuActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Mtu))})
 		field.SetValueData([]byte(p.Mtu))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -11408,11 +12516,38 @@ func (p *ResourceMtuActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceMtuActionDeleteArgsDTO struct {
-	Node string `json:"node,omitempty"`
+	Node           string `json:"node,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceMtuActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -11432,6 +12567,12 @@ func (p *ResourceMtuActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -11455,6 +12596,12 @@ func (p *ResourceMtuActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -11475,6 +12622,12 @@ func (p *ResourceMtuActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -11494,6 +12647,14 @@ func (p *ResourceMtuActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceMtuActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -11507,6 +12668,14 @@ func (p *ResourceMtuActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceMtuActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -11516,6 +12685,16 @@ func (p *ResourceMtuActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
 		field.SetValueData([]byte(p.Node))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -11703,10 +12882,12 @@ func (p *ResourceMtuActionListArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceNodeFileActionApplyArgsDTO struct {
-	Name       string `json:"name,omitempty"`
-	Node       string `json:"node,omitempty"`
-	SaveAs     string `json:"save_as,omitempty"`
-	CplaneFile string `json:"cplane_file,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Node           string `json:"node,omitempty"`
+	SaveAs         string `json:"save_as,omitempty"`
+	CplaneFile     string `json:"cplane_file,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceNodeFileActionApplyArgsDTO) Read(data io.Reader) error {
@@ -11744,6 +12925,18 @@ func (p *ResourceNodeFileActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -11785,6 +12978,18 @@ func (p *ResourceNodeFileActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) erro
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -11823,6 +13028,18 @@ func (p *ResourceNodeFileActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -11869,6 +13086,28 @@ func (p *ResourceNodeFileActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceNodeFileActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -11905,6 +13144,28 @@ func (p *ResourceNodeFileActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.CplaneFile))})
 		field.SetValueData([]byte(p.CplaneFile))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -11957,11 +13218,38 @@ func (p *ResourceNodeFileActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceNodeFileActionDeleteArgsDTO struct {
-	Name string `json:"name,omitempty"`
+	Name           string `json:"name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceNodeFileActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -11981,6 +13269,12 @@ func (p *ResourceNodeFileActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -12004,6 +13298,12 @@ func (p *ResourceNodeFileActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -12024,6 +13324,12 @@ func (p *ResourceNodeFileActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -12043,6 +13349,14 @@ func (p *ResourceNodeFileActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceNodeFileActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -12056,6 +13370,14 @@ func (p *ResourceNodeFileActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceNodeFileActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -12065,6 +13387,16 @@ func (p *ResourceNodeFileActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
 		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -12252,8 +13584,10 @@ func (p *ResourceNodeFileActionListArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceOpenPortActionApplyArgsDTO struct {
-	AclName string   `json:"acl_name,omitempty"`
-	Ports   []string `json:"ports,omitempty"`
+	AclName        string   `json:"acl_name,omitempty"`
+	Ports          []string `json:"ports,omitempty"`
+	ExpectRevision uint64   `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool     `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceOpenPortActionApplyArgsDTO) Read(data io.Reader) error {
@@ -12283,6 +13617,18 @@ func (p *ResourceOpenPortActionApplyArgsDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -12316,6 +13662,18 @@ func (p *ResourceOpenPortActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) erro
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -12346,6 +13704,18 @@ func (p *ResourceOpenPortActionApplyArgsDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -12374,6 +13744,28 @@ func (p *ResourceOpenPortActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceOpenPortActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -12392,6 +13784,28 @@ func (p *ResourceOpenPortActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -12422,11 +13836,38 @@ func (p *ResourceOpenPortActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceOpenPortActionDeleteArgsDTO struct {
-	AclName string `json:"acl_name,omitempty"`
+	AclName        string `json:"acl_name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceOpenPortActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -12446,6 +13887,12 @@ func (p *ResourceOpenPortActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field AclName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.AclName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -12469,6 +13916,12 @@ func (p *ResourceOpenPortActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field AclName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.AclName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -12489,6 +13942,12 @@ func (p *ResourceOpenPortActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field AclName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.AclName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -12508,6 +13967,14 @@ func (p *ResourceOpenPortActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceOpenPortActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -12521,6 +13988,14 @@ func (p *ResourceOpenPortActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceOpenPortActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -12530,6 +14005,16 @@ func (p *ResourceOpenPortActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.AclName))})
 		field.SetValueData([]byte(p.AclName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -12790,6 +14275,8 @@ type ResourcePopcacheConfigActionApplyArgsDTO struct {
 	WasmComputeMaxMs     uint32 `json:"wasm_compute_max_ms,omitempty"`
 	CertPath             string `json:"cert_path,omitempty"`
 	KeyPath              string `json:"key_path,omitempty"`
+	ExpectRevision       uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent         bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourcePopcacheConfigActionApplyArgsDTO) Read(data io.Reader) error {
@@ -12863,6 +14350,18 @@ func (p *ResourcePopcacheConfigActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -12940,6 +14439,18 @@ func (p *ResourcePopcacheConfigActionApplyArgsDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -13014,6 +14525,18 @@ func (p *ResourcePopcacheConfigActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -13114,6 +14637,28 @@ func (p *ResourcePopcacheConfigActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(11)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourcePopcacheConfigActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -13204,6 +14749,28 @@ func (p *ResourcePopcacheConfigActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.KeyPath))})
 		field.SetValueData([]byte(p.KeyPath))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -13316,6 +14883,32 @@ func (p *ResourcePopcacheConfigActionApplyArgsDTO) Append(w []byte) ([]byte, err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.KeyPath))})
 		field.SetValueData([]byte(p.KeyPath))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -14043,10 +15636,12 @@ func (p *ResourceRemoteShellActionDpExecuteCommandArgsDTO) Append(w []byte) ([]b
 }
 
 type ResourceRouterConfigActionApplyArgsDTO struct {
-	Node     string `json:"node,omitempty"`
-	Hostname string `json:"hostname,omitempty"`
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
+	Node           string `json:"node,omitempty"`
+	Hostname       string `json:"hostname,omitempty"`
+	Username       string `json:"username,omitempty"`
+	Password       string `json:"password,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceRouterConfigActionApplyArgsDTO) Read(data io.Reader) error {
@@ -14084,6 +15679,18 @@ func (p *ResourceRouterConfigActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -14125,6 +15732,18 @@ func (p *ResourceRouterConfigActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -14163,6 +15782,18 @@ func (p *ResourceRouterConfigActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -14209,6 +15840,28 @@ func (p *ResourceRouterConfigActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceRouterConfigActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -14245,6 +15898,28 @@ func (p *ResourceRouterConfigActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) e
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Password))})
 		field.SetValueData([]byte(p.Password))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -14291,6 +15966,32 @@ func (p *ResourceRouterConfigActionApplyArgsDTO) Append(w []byte) ([]byte, error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Password))})
 		field.SetValueData([]byte(p.Password))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -16817,6 +18518,8 @@ type ResourceWasmModuleActionApplyArgsDTO struct {
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
 	Answers         bool     `json:"answers,omitempty"`
+	ExpectRevision  uint64   `json:"expect_revision,omitempty"`
+	ExpectAbsent    bool     `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceWasmModuleActionApplyArgsDTO) Read(data io.Reader) error {
@@ -16882,6 +18585,18 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -16951,6 +18666,18 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -17017,6 +18744,18 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -17102,6 +18841,28 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -17173,6 +18934,28 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) err
 		{
 			bVal := uint64(0)
 			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
@@ -17276,11 +19059,38 @@ func (p *ResourceWasmModuleActionApplyArgsDTO) Append(w []byte) ([]byte, error) 
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceWasmModuleActionDeleteArgsDTO struct {
-	ModuleId uint32 `json:"module_id,omitempty"`
+	ModuleId       uint32 `json:"module_id,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceWasmModuleActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -17300,6 +19110,12 @@ func (p *ResourceWasmModuleActionDeleteArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ModuleId unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ModuleId = uint32((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -17323,6 +19139,12 @@ func (p *ResourceWasmModuleActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field ModuleId unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ModuleId = uint32((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -17343,6 +19165,12 @@ func (p *ResourceWasmModuleActionDeleteArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ModuleId unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ModuleId = uint32((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -17361,6 +19189,14 @@ func (p *ResourceWasmModuleActionDeleteArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -17373,6 +19209,14 @@ func (p *ResourceWasmModuleActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) er
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -17381,6 +19225,16 @@ func (p *ResourceWasmModuleActionDeleteArgsDTO) Append(w []byte) ([]byte, error)
 	if p.ModuleId != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ModuleId)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -17628,8 +19482,10 @@ func (p *ResourceWasmModuleActionListArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceWorkloadNetdpObjectActionApplyArgsDTO struct {
-	Node   string `json:"node,omitempty"`
-	Object string `json:"object,omitempty"`
+	Node           string `json:"node,omitempty"`
+	Object         string `json:"object,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 }
 
 func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) Read(data io.Reader) error {
@@ -17655,6 +19511,18 @@ func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) Read(data io.Reader) err
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -17684,6 +19552,18 @@ func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) ReadBuffer(data *bytes.R
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -17710,6 +19590,18 @@ func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) Decode(data []byte) erro
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -17738,6 +19630,28 @@ func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) Encode(w io.Writer) erro
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -17756,6 +19670,28 @@ func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Bu
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Object))})
 		field.SetValueData([]byte(p.Object))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -17786,11 +19722,38 @@ func (p *ResourceWorkloadNetdpObjectActionApplyArgsDTO) Append(w []byte) ([]byte
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceWorkloadNetdpObjectActionDeleteArgsDTO struct {
-	Node string `json:"node,omitempty"`
+	Node           string `json:"node,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 }
 
 func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) Read(data io.Reader) error {
@@ -17810,6 +19773,12 @@ func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) Read(data io.Reader) er
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -17833,6 +19802,12 @@ func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) ReadBuffer(data *bytes.
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -17853,6 +19828,12 @@ func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) Decode(data []byte) err
 				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -17872,6 +19853,14 @@ func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) Encode(w io.Writer) err
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -17885,6 +19874,14 @@ func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) EncodeBuffer(w *bytes.B
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
@@ -17894,6 +19891,16 @@ func (p *ResourceWorkloadNetdpObjectActionDeleteArgsDTO) Append(w []byte) ([]byt
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
 		field.SetValueData([]byte(p.Node))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -19181,6 +21188,7 @@ type ResourceAgentMemoryActionApplyResponseDTO struct {
 	Writer     string `json:"writer,omitempty"`
 	VerifiedAt string `json:"verified_at,omitempty"`
 	VerifiedBy string `json:"verified_by,omitempty"`
+	Revision   uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceAgentMemoryActionApplyResponseDTO) Read(data io.Reader) error {
@@ -19224,6 +21232,12 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -19271,6 +21285,12 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) ReadBuffer(data *bytes.Reade
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -19315,6 +21335,12 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -19370,6 +21396,14 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -19415,6 +21449,14 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
 		field.SetValueData([]byte(p.VerifiedBy))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -19472,6 +21514,16 @@ func (p *ResourceAgentMemoryActionApplyResponseDTO) Append(w []byte) ([]byte, er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
 		field.SetValueData([]byte(p.VerifiedBy))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -19601,6 +21653,7 @@ type ResourceAgentMemoryActionGetResponseDTO struct {
 	Writer     string `json:"writer,omitempty"`
 	VerifiedAt string `json:"verified_at,omitempty"`
 	VerifiedBy string `json:"verified_by,omitempty"`
+	Revision   uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceAgentMemoryActionGetResponseDTO) Read(data io.Reader) error {
@@ -19644,6 +21697,12 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -19691,6 +21750,12 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -19735,6 +21800,12 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field VerifiedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.VerifiedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -19790,6 +21861,14 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceAgentMemoryActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -19835,6 +21914,14 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
 		field.SetValueData([]byte(p.VerifiedBy))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -19892,6 +21979,16 @@ func (p *ResourceAgentMemoryActionGetResponseDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.VerifiedBy))})
 		field.SetValueData([]byte(p.VerifiedBy))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -22466,6 +24563,7 @@ type ResourceContainerActionApplyResponseDTO struct {
 	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 	SecretEnv          []string `json:"secret_env,omitempty"`
 	Egress             []string `json:"egress,omitempty"`
+	Revision           uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -22647,6 +24745,12 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -22832,6 +24936,12 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -23014,6 +25124,12 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -23201,6 +25317,14 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(21)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -23378,6 +25502,14 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -23597,6 +25729,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -23867,6 +26009,7 @@ type ResourceContainerActionGetResponseDTO struct {
 	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 	SecretEnv          []string `json:"secret_env,omitempty"`
 	Egress             []string `json:"egress,omitempty"`
+	Revision           uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
@@ -24048,6 +26191,12 @@ func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -24233,6 +26382,12 @@ func (p *ResourceContainerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -24415,6 +26570,12 @@ func (p *ResourceContainerActionGetResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -24602,6 +26763,14 @@ func (p *ResourceContainerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(21)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -24779,6 +26948,14 @@ func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -24998,6 +27175,16 @@ func (p *ResourceContainerActionGetResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -27261,6 +29448,7 @@ type ResourceDnsConfigActionApplyResponseDTO struct {
 	Mail      string `json:"mail,omitempty"`
 	ApiToken  string `json:"api_token,omitempty"`
 	ApiZoneId string `json:"api_zone_id,omitempty"`
+	Revision  uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceDnsConfigActionApplyResponseDTO) Read(data io.Reader) error {
@@ -27310,6 +29498,12 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -27363,6 +29557,12 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -27413,6 +29613,12 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -27476,6 +29682,14 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(7)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDnsConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -27529,6 +29743,14 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApiZoneId))})
 		field.SetValueData([]byte(p.ApiZoneId))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -27602,6 +29824,16 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(7)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
@@ -27612,6 +29844,7 @@ type ResourceDnsConfigActionGetResponseDTO struct {
 	Mail      string `json:"mail,omitempty"`
 	ApiToken  string `json:"api_token,omitempty"`
 	ApiZoneId string `json:"api_zone_id,omitempty"`
+	Revision  uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceDnsConfigActionGetResponseDTO) Read(data io.Reader) error {
@@ -27661,6 +29894,12 @@ func (p *ResourceDnsConfigActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -27714,6 +29953,12 @@ func (p *ResourceDnsConfigActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -27764,6 +30009,12 @@ func (p *ResourceDnsConfigActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -27827,6 +30078,14 @@ func (p *ResourceDnsConfigActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(7)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDnsConfigActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -27880,6 +30139,14 @@ func (p *ResourceDnsConfigActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApiZoneId))})
 		field.SetValueData([]byte(p.ApiZoneId))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -27947,6 +30214,16 @@ func (p *ResourceDnsConfigActionGetResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApiZoneId))})
 		field.SetValueData([]byte(p.ApiZoneId))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -28470,10 +30747,11 @@ func (p *ResourceDpFileActionSendResponseDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceDpObjectActionApplyResponseDTO struct {
-	Name  string   `json:"name,omitempty"`
-	Node  string   `json:"node,omitempty"`
-	Slot  string   `json:"slot,omitempty"`
-	Files []string `json:"files,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Node     string   `json:"node,omitempty"`
+	Slot     string   `json:"slot,omitempty"`
+	Files    []string `json:"files,omitempty"`
+	Revision uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceDpObjectActionApplyResponseDTO) Read(data io.Reader) error {
@@ -28515,6 +30793,12 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -28560,6 +30844,12 @@ func (p *ResourceDpObjectActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) 
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -28602,6 +30892,12 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -28648,6 +30944,14 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -28684,6 +30988,14 @@ func (p *ResourceDpObjectActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -28730,6 +31042,16 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Append(w []byte) ([]byte, error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -28854,10 +31176,11 @@ func (p *ResourceDpObjectActionDeleteResponseDTO) Append(w []byte) ([]byte, erro
 }
 
 type ResourceDpObjectActionGetResponseDTO struct {
-	Name  string   `json:"name,omitempty"`
-	Node  string   `json:"node,omitempty"`
-	Slot  string   `json:"slot,omitempty"`
-	Files []string `json:"files,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Node     string   `json:"node,omitempty"`
+	Slot     string   `json:"slot,omitempty"`
+	Files    []string `json:"files,omitempty"`
+	Revision uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceDpObjectActionGetResponseDTO) Read(data io.Reader) error {
@@ -28899,6 +31222,12 @@ func (p *ResourceDpObjectActionGetResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -28944,6 +31273,12 @@ func (p *ResourceDpObjectActionGetResponseDTO) ReadBuffer(data *bytes.Reader) er
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -28986,6 +31321,12 @@ func (p *ResourceDpObjectActionGetResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Files = append(p.Files, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -29032,6 +31373,14 @@ func (p *ResourceDpObjectActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -29068,6 +31417,14 @@ func (p *ResourceDpObjectActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -29114,6 +31471,16 @@ func (p *ResourceDpObjectActionGetResponseDTO) Append(w []byte) ([]byte, error) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -29287,6 +31654,7 @@ type ResourceExpectedNodeActionApplyResponseDTO struct {
 	DpType        string `json:"dp_type,omitempty"`
 	DesiredRun    string `json:"desired_run,omitempty"`
 	RunGeneration uint64 `json:"run_generation,omitempty"`
+	Revision      uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceExpectedNodeActionApplyResponseDTO) Read(data io.Reader) error {
@@ -29324,6 +31692,12 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Read(data io.Reader) error 
 				return fmt.Errorf("field RunGeneration unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RunGeneration = uint64((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -29365,6 +31739,12 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) ReadBuffer(data *bytes.Read
 				return fmt.Errorf("field RunGeneration unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RunGeneration = uint64((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -29403,6 +31783,12 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field RunGeneration unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RunGeneration = uint64((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -29448,6 +31834,14 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -29483,6 +31877,14 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffe
 	if p.RunGeneration != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RunGeneration)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -29528,6 +31930,16 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Append(w []byte) ([]byte, e
 	if p.RunGeneration != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RunGeneration)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -29656,6 +32068,7 @@ type ResourceExpectedNodeActionGetResponseDTO struct {
 	DpType        string `json:"dp_type,omitempty"`
 	DesiredRun    string `json:"desired_run,omitempty"`
 	RunGeneration uint64 `json:"run_generation,omitempty"`
+	Revision      uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceExpectedNodeActionGetResponseDTO) Read(data io.Reader) error {
@@ -29693,6 +32106,12 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field RunGeneration unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RunGeneration = uint64((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -29734,6 +32153,12 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field RunGeneration unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RunGeneration = uint64((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -29772,6 +32197,12 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field RunGeneration unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RunGeneration = uint64((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -29817,6 +32248,14 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -29852,6 +32291,14 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer)
 	if p.RunGeneration != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RunGeneration)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -29897,6 +32344,16 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Append(w []byte) ([]byte, err
 	if p.RunGeneration != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RunGeneration)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -30787,6 +33244,7 @@ type ResourceL4LbObjectActionApplyResponseDTO struct {
 	Object       string `json:"object,omitempty"`
 	CryptoObject string `json:"crypto_object,omitempty"`
 	PinDir       string `json:"pin_dir,omitempty"`
+	Revision     uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceL4LbObjectActionApplyResponseDTO) Read(data io.Reader) error {
@@ -30824,6 +33282,12 @@ func (p *ResourceL4LbObjectActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -30865,6 +33329,12 @@ func (p *ResourceL4LbObjectActionApplyResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -30903,6 +33373,12 @@ func (p *ResourceL4LbObjectActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -30949,6 +33425,14 @@ func (p *ResourceL4LbObjectActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4LbObjectActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -30985,6 +33469,14 @@ func (p *ResourceL4LbObjectActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.PinDir))})
 		field.SetValueData([]byte(p.PinDir))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -31031,6 +33523,16 @@ func (p *ResourceL4LbObjectActionApplyResponseDTO) Append(w []byte) ([]byte, err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.PinDir))})
 		field.SetValueData([]byte(p.PinDir))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -31159,6 +33661,7 @@ type ResourceL4LbObjectActionGetResponseDTO struct {
 	Object       string `json:"object,omitempty"`
 	CryptoObject string `json:"crypto_object,omitempty"`
 	PinDir       string `json:"pin_dir,omitempty"`
+	Revision     uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceL4LbObjectActionGetResponseDTO) Read(data io.Reader) error {
@@ -31196,6 +33699,12 @@ func (p *ResourceL4LbObjectActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31237,6 +33746,12 @@ func (p *ResourceL4LbObjectActionGetResponseDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31275,6 +33790,12 @@ func (p *ResourceL4LbObjectActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field PinDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PinDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31321,6 +33842,14 @@ func (p *ResourceL4LbObjectActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4LbObjectActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -31357,6 +33886,14 @@ func (p *ResourceL4LbObjectActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.PinDir))})
 		field.SetValueData([]byte(p.PinDir))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -31403,6 +33940,16 @@ func (p *ResourceL4LbObjectActionGetResponseDTO) Append(w []byte) ([]byte, error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.PinDir))})
 		field.SetValueData([]byte(p.PinDir))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -31572,10 +34119,11 @@ func (p *ResourceL4LbObjectActionListResponseDTO) Append(w []byte) ([]byte, erro
 }
 
 type ResourceL4RouteActionApplyResponseDTO struct {
-	Name  string   `json:"name,omitempty"`
-	Port  string   `json:"port,omitempty"`
-	Node  string   `json:"node,omitempty"`
-	Nodes []string `json:"nodes,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Port     string   `json:"port,omitempty"`
+	Node     string   `json:"node,omitempty"`
+	Nodes    []string `json:"nodes,omitempty"`
+	Revision uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceL4RouteActionApplyResponseDTO) Read(data io.Reader) error {
@@ -31617,6 +34165,12 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31662,6 +34216,12 @@ func (p *ResourceL4RouteActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) e
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31704,6 +34264,12 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31750,6 +34316,14 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -31786,6 +34360,14 @@ func (p *ResourceL4RouteActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -31832,6 +34414,16 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -32082,10 +34674,11 @@ func (p *ResourceL4RouteActionDiffResponseDTO) Append(w []byte) ([]byte, error) 
 }
 
 type ResourceL4RouteActionGetResponseDTO struct {
-	Name  string   `json:"name,omitempty"`
-	Port  string   `json:"port,omitempty"`
-	Node  string   `json:"node,omitempty"`
-	Nodes []string `json:"nodes,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Port     string   `json:"port,omitempty"`
+	Node     string   `json:"node,omitempty"`
+	Nodes    []string `json:"nodes,omitempty"`
+	Revision uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceL4RouteActionGetResponseDTO) Read(data io.Reader) error {
@@ -32127,6 +34720,12 @@ func (p *ResourceL4RouteActionGetResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -32172,6 +34771,12 @@ func (p *ResourceL4RouteActionGetResponseDTO) ReadBuffer(data *bytes.Reader) err
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -32214,6 +34819,12 @@ func (p *ResourceL4RouteActionGetResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nodes = append(p.Nodes, tmp)
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -32260,6 +34871,14 @@ func (p *ResourceL4RouteActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -32296,6 +34915,14 @@ func (p *ResourceL4RouteActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -32342,6 +34969,16 @@ func (p *ResourceL4RouteActionGetResponseDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -32937,8 +35574,9 @@ func (p *ResourceLogsActionTailResponseDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceMtuActionApplyResponseDTO struct {
-	Node string `json:"node,omitempty"`
-	Mtu  string `json:"mtu,omitempty"`
+	Node     string `json:"node,omitempty"`
+	Mtu      string `json:"mtu,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceMtuActionApplyResponseDTO) Read(data io.Reader) error {
@@ -32964,6 +35602,12 @@ func (p *ResourceMtuActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -32993,6 +35637,12 @@ func (p *ResourceMtuActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) error
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33019,6 +35669,12 @@ func (p *ResourceMtuActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33047,6 +35703,14 @@ func (p *ResourceMtuActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceMtuActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -33065,6 +35729,14 @@ func (p *ResourceMtuActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Mtu))})
 		field.SetValueData([]byte(p.Mtu))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -33089,6 +35761,16 @@ func (p *ResourceMtuActionApplyResponseDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Mtu))})
 		field.SetValueData([]byte(p.Mtu))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -33213,8 +35895,9 @@ func (p *ResourceMtuActionDeleteResponseDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceMtuActionGetResponseDTO struct {
-	Node string `json:"node,omitempty"`
-	Mtu  string `json:"mtu,omitempty"`
+	Node     string `json:"node,omitempty"`
+	Mtu      string `json:"mtu,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceMtuActionGetResponseDTO) Read(data io.Reader) error {
@@ -33240,6 +35923,12 @@ func (p *ResourceMtuActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33269,6 +35958,12 @@ func (p *ResourceMtuActionGetResponseDTO) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33295,6 +35990,12 @@ func (p *ResourceMtuActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Mtu unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Mtu = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33323,6 +36024,14 @@ func (p *ResourceMtuActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceMtuActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -33341,6 +36050,14 @@ func (p *ResourceMtuActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Mtu))})
 		field.SetValueData([]byte(p.Mtu))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -33365,6 +36082,16 @@ func (p *ResourceMtuActionGetResponseDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Mtu))})
 		field.SetValueData([]byte(p.Mtu))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -33538,6 +36265,7 @@ type ResourceNodeFileActionApplyResponseDTO struct {
 	Node       string `json:"node,omitempty"`
 	SaveAs     string `json:"save_as,omitempty"`
 	CplaneFile string `json:"cplane_file,omitempty"`
+	Revision   uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceNodeFileActionApplyResponseDTO) Read(data io.Reader) error {
@@ -33575,6 +36303,12 @@ func (p *ResourceNodeFileActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33616,6 +36350,12 @@ func (p *ResourceNodeFileActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33654,6 +36394,12 @@ func (p *ResourceNodeFileActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33700,6 +36446,14 @@ func (p *ResourceNodeFileActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceNodeFileActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -33736,6 +36490,14 @@ func (p *ResourceNodeFileActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.CplaneFile))})
 		field.SetValueData([]byte(p.CplaneFile))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -33782,6 +36544,16 @@ func (p *ResourceNodeFileActionApplyResponseDTO) Append(w []byte) ([]byte, error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.CplaneFile))})
 		field.SetValueData([]byte(p.CplaneFile))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -33910,6 +36682,7 @@ type ResourceNodeFileActionGetResponseDTO struct {
 	Node       string `json:"node,omitempty"`
 	SaveAs     string `json:"save_as,omitempty"`
 	CplaneFile string `json:"cplane_file,omitempty"`
+	Revision   uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceNodeFileActionGetResponseDTO) Read(data io.Reader) error {
@@ -33947,6 +36720,12 @@ func (p *ResourceNodeFileActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -33988,6 +36767,12 @@ func (p *ResourceNodeFileActionGetResponseDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34026,6 +36811,12 @@ func (p *ResourceNodeFileActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field CplaneFile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CplaneFile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34072,6 +36863,14 @@ func (p *ResourceNodeFileActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceNodeFileActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -34108,6 +36907,14 @@ func (p *ResourceNodeFileActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.CplaneFile))})
 		field.SetValueData([]byte(p.CplaneFile))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -34154,6 +36961,16 @@ func (p *ResourceNodeFileActionGetResponseDTO) Append(w []byte) ([]byte, error) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.CplaneFile))})
 		field.SetValueData([]byte(p.CplaneFile))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -34323,8 +37140,9 @@ func (p *ResourceNodeFileActionListResponseDTO) Append(w []byte) ([]byte, error)
 }
 
 type ResourceOpenPortActionApplyResponseDTO struct {
-	AclName string   `json:"acl_name,omitempty"`
-	Ports   []string `json:"ports,omitempty"`
+	AclName  string   `json:"acl_name,omitempty"`
+	Ports    []string `json:"ports,omitempty"`
+	Revision uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceOpenPortActionApplyResponseDTO) Read(data io.Reader) error {
@@ -34354,6 +37172,12 @@ func (p *ResourceOpenPortActionApplyResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34387,6 +37211,12 @@ func (p *ResourceOpenPortActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) 
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34417,6 +37247,12 @@ func (p *ResourceOpenPortActionApplyResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34445,6 +37281,14 @@ func (p *ResourceOpenPortActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceOpenPortActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -34463,6 +37307,14 @@ func (p *ResourceOpenPortActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -34487,6 +37339,16 @@ func (p *ResourceOpenPortActionApplyResponseDTO) Append(w []byte) ([]byte, error
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -34737,8 +37599,9 @@ func (p *ResourceOpenPortActionDiffResponseDTO) Append(w []byte) ([]byte, error)
 }
 
 type ResourceOpenPortActionGetResponseDTO struct {
-	AclName string   `json:"acl_name,omitempty"`
-	Ports   []string `json:"ports,omitempty"`
+	AclName  string   `json:"acl_name,omitempty"`
+	Ports    []string `json:"ports,omitempty"`
+	Revision uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceOpenPortActionGetResponseDTO) Read(data io.Reader) error {
@@ -34768,6 +37631,12 @@ func (p *ResourceOpenPortActionGetResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34801,6 +37670,12 @@ func (p *ResourceOpenPortActionGetResponseDTO) ReadBuffer(data *bytes.Reader) er
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34831,6 +37706,12 @@ func (p *ResourceOpenPortActionGetResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Ports = append(p.Ports, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -34859,6 +37740,14 @@ func (p *ResourceOpenPortActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceOpenPortActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -34877,6 +37766,14 @@ func (p *ResourceOpenPortActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -34901,6 +37798,16 @@ func (p *ResourceOpenPortActionGetResponseDTO) Append(w []byte) ([]byte, error) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -35080,6 +37987,7 @@ type ResourcePopcacheConfigActionApplyResponseDTO struct {
 	WasmComputeMaxMs     uint32 `json:"wasm_compute_max_ms,omitempty"`
 	CertPath             string `json:"cert_path,omitempty"`
 	KeyPath              string `json:"key_path,omitempty"`
+	Revision             uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourcePopcacheConfigActionApplyResponseDTO) Read(data io.Reader) error {
@@ -35153,6 +38061,12 @@ func (p *ResourcePopcacheConfigActionApplyResponseDTO) Read(data io.Reader) erro
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -35230,6 +38144,12 @@ func (p *ResourcePopcacheConfigActionApplyResponseDTO) ReadBuffer(data *bytes.Re
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -35304,6 +38224,12 @@ func (p *ResourcePopcacheConfigActionApplyResponseDTO) Decode(data []byte) error
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -35404,6 +38330,14 @@ func (p *ResourcePopcacheConfigActionApplyResponseDTO) Encode(w io.Writer) error
 			return err
 		}
 	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourcePopcacheConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -35494,6 +38428,14 @@ func (p *ResourcePopcacheConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buf
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.KeyPath))})
 		field.SetValueData([]byte(p.KeyPath))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -35612,6 +38554,16 @@ func (p *ResourcePopcacheConfigActionApplyResponseDTO) Append(w []byte) ([]byte,
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
@@ -35626,6 +38578,7 @@ type ResourcePopcacheConfigActionGetResponseDTO struct {
 	WasmComputeMaxMs     uint32 `json:"wasm_compute_max_ms,omitempty"`
 	CertPath             string `json:"cert_path,omitempty"`
 	KeyPath              string `json:"key_path,omitempty"`
+	Revision             uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourcePopcacheConfigActionGetResponseDTO) Read(data io.Reader) error {
@@ -35699,6 +38652,12 @@ func (p *ResourcePopcacheConfigActionGetResponseDTO) Read(data io.Reader) error 
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -35776,6 +38735,12 @@ func (p *ResourcePopcacheConfigActionGetResponseDTO) ReadBuffer(data *bytes.Read
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -35850,6 +38815,12 @@ func (p *ResourcePopcacheConfigActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field KeyPath unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.KeyPath = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -35950,6 +38921,14 @@ func (p *ResourcePopcacheConfigActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourcePopcacheConfigActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -36040,6 +39019,14 @@ func (p *ResourcePopcacheConfigActionGetResponseDTO) EncodeBuffer(w *bytes.Buffe
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.KeyPath))})
 		field.SetValueData([]byte(p.KeyPath))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -36152,6 +39139,16 @@ func (p *ResourcePopcacheConfigActionGetResponseDTO) Append(w []byte) ([]byte, e
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.KeyPath))})
 		field.SetValueData([]byte(p.KeyPath))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -36325,6 +39322,7 @@ type ResourceRouterConfigActionApplyResponseDTO struct {
 	Hostname string `json:"hostname,omitempty"`
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceRouterConfigActionApplyResponseDTO) Read(data io.Reader) error {
@@ -36362,6 +39360,12 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Read(data io.Reader) error 
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -36403,6 +39407,12 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) ReadBuffer(data *bytes.Read
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -36441,6 +39451,12 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -36487,6 +39503,14 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceRouterConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -36523,6 +39547,14 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffe
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Password))})
 		field.SetValueData([]byte(p.Password))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -36575,6 +39607,16 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Append(w []byte) ([]byte, e
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
@@ -36583,6 +39625,7 @@ type ResourceRouterConfigActionGetResponseDTO struct {
 	Hostname string `json:"hostname,omitempty"`
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceRouterConfigActionGetResponseDTO) Read(data io.Reader) error {
@@ -36620,6 +39663,12 @@ func (p *ResourceRouterConfigActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -36661,6 +39710,12 @@ func (p *ResourceRouterConfigActionGetResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -36699,6 +39754,12 @@ func (p *ResourceRouterConfigActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Password unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Password = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -36745,6 +39806,14 @@ func (p *ResourceRouterConfigActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceRouterConfigActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -36781,6 +39850,14 @@ func (p *ResourceRouterConfigActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Password))})
 		field.SetValueData([]byte(p.Password))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -36827,6 +39904,16 @@ func (p *ResourceRouterConfigActionGetResponseDTO) Append(w []byte) ([]byte, err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Password))})
 		field.SetValueData([]byte(p.Password))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -39839,6 +42926,7 @@ type ResourceWasmModuleActionApplyResponseDTO struct {
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
 	Answers         bool     `json:"answers,omitempty"`
+	Revision        uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceWasmModuleActionApplyResponseDTO) Read(data io.Reader) error {
@@ -39904,6 +42992,12 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -39973,6 +43067,12 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40039,6 +43139,12 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40124,6 +43230,14 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -40199,6 +43313,14 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer)
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -40292,6 +43414,16 @@ func (p *ResourceWasmModuleActionApplyResponseDTO) Append(w []byte) ([]byte, err
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -40547,6 +43679,7 @@ type ResourceWasmModuleActionGetResponseDTO struct {
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
 	Answers         bool     `json:"answers,omitempty"`
+	Revision        uint64   `json:"revision,omitempty"`
 }
 
 func (p *ResourceWasmModuleActionGetResponseDTO) Read(data io.Reader) error {
@@ -40612,6 +43745,12 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40681,6 +43820,12 @@ func (p *ResourceWasmModuleActionGetResponseDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40747,6 +43892,12 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40832,6 +43983,14 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWasmModuleActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -40907,6 +44066,14 @@ func (p *ResourceWasmModuleActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -41000,6 +44167,16 @@ func (p *ResourceWasmModuleActionGetResponseDTO) Append(w []byte) ([]byte, error
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -41169,8 +44346,9 @@ func (p *ResourceWasmModuleActionListResponseDTO) Append(w []byte) ([]byte, erro
 }
 
 type ResourceWorkloadNetdpObjectActionApplyResponseDTO struct {
-	Node   string `json:"node,omitempty"`
-	Object string `json:"object,omitempty"`
+	Node     string `json:"node,omitempty"`
+	Object   string `json:"object,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) Read(data io.Reader) error {
@@ -41196,6 +44374,12 @@ func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) Read(data io.Reader)
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -41225,6 +44409,12 @@ func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) ReadBuffer(data *byt
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -41251,6 +44441,12 @@ func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) Decode(data []byte) 
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -41279,6 +44475,14 @@ func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) Encode(w io.Writer) 
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -41297,6 +44501,14 @@ func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) EncodeBuffer(w *byte
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Object))})
 		field.SetValueData([]byte(p.Object))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -41321,6 +44533,16 @@ func (p *ResourceWorkloadNetdpObjectActionApplyResponseDTO) Append(w []byte) ([]
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Object))})
 		field.SetValueData([]byte(p.Object))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -41445,8 +44667,9 @@ func (p *ResourceWorkloadNetdpObjectActionDeleteResponseDTO) Append(w []byte) ([
 }
 
 type ResourceWorkloadNetdpObjectActionGetResponseDTO struct {
-	Node   string `json:"node,omitempty"`
-	Object string `json:"object,omitempty"`
+	Node     string `json:"node,omitempty"`
+	Object   string `json:"object,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) Read(data io.Reader) error {
@@ -41472,6 +44695,12 @@ func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) Read(data io.Reader) e
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -41501,6 +44730,12 @@ func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) ReadBuffer(data *bytes
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -41527,6 +44762,12 @@ func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) Decode(data []byte) er
 				return fmt.Errorf("field Object unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Object = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -41555,6 +44796,14 @@ func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) Encode(w io.Writer) er
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -41573,6 +44822,14 @@ func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) EncodeBuffer(w *bytes.
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Object))})
 		field.SetValueData([]byte(p.Object))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -41597,6 +44854,16 @@ func (p *ResourceWorkloadNetdpObjectActionGetResponseDTO) Append(w []byte) ([]by
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Object))})
 		field.SetValueData([]byte(p.Object))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

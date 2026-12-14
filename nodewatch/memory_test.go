@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/on-keyday/kscale/desiredstate"
 )
 
 // fakeMemoryStore is an in-memory agent_memory that, like the CP's policy, refuses
@@ -18,11 +20,17 @@ type fakeMemoryStore struct {
 	mu        sync.Mutex
 	entries   map[string]MemoryEntry
 	agentOnly bool
+	rev       uint64 // like the CP store: every write stamps the next revision
+	// beforePut, if set, runs (unlocked) at the start of every Put — a test's way
+	// to slip another writer's change in between a tool's lookup and its Put.
+	beforePut func()
 }
 
 func newFakeMemory(es ...MemoryEntry) *fakeMemoryStore {
 	s := &fakeMemoryStore{entries: map[string]MemoryEntry{}, agentOnly: true}
 	for _, e := range es {
+		s.rev++
+		e.Revision = s.rev
 		s.entries[e.Name] = e
 	}
 	return s
@@ -39,14 +47,32 @@ func (s *fakeMemoryStore) List(ctx context.Context) ([]MemoryEntry, error) {
 	return out, nil
 }
 
-func (s *fakeMemoryStore) Put(ctx context.Context, e MemoryEntry) error {
+func (s *fakeMemoryStore) Put(ctx context.Context, e MemoryEntry, cond PutCondition) error {
+	if f := s.beforePut; f != nil {
+		f()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.agentOnly && !strings.HasPrefix(e.Name, "agent/") {
 		return errors.New("permission denied")
 	}
+	cur, exists := s.entries[e.Name]
+	if err := desiredstate.CheckPrecondition("agent_memory", e.Name, exists, cur.Revision, cond.Revision, cond.Absent); err != nil {
+		return err
+	}
+	s.rev++
+	e.Revision = s.rev
 	s.entries[e.Name] = e
 	return nil
+}
+
+// write is another writer's unconditional put (e.g. the edge agent's remember).
+func (s *fakeMemoryStore) write(e MemoryEntry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rev++
+	e.Revision = s.rev
+	s.entries[e.Name] = e
 }
 
 func (s *fakeMemoryStore) Delete(ctx context.Context, name string) error {
@@ -397,5 +423,101 @@ func TestVerifyThroughAgentRun(t *testing.T) {
 	e, _ := store.get("agent/base")
 	if e.VerifiedBy != "node_list: 11 Running" || e.VerifiedAt != memNow.Format(time.RFC3339) {
 		t.Fatalf("after the run: %+v", e)
+	}
+}
+
+// verify is a read-modify-write of the stamp: when another writer rewrites the note
+// between verify's lookup and its Put, the conditional Put conflicts, verify re-reads,
+// sees the text changed under it, and refuses — the other writer's text survives,
+// and is not stamped with evidence that was about the old text.
+func TestVerifyDoesNotOverwriteConcurrentRemember(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: "old text", Writer: "nodewatch", VerifiedAt: "2026-11-01T00:00:00Z"})
+	m := newTestMemory(store)
+	ctx := withCallLog(context.Background())
+	recordCall(ctx, "node_list")
+
+	once := false
+	store.beforePut = func() {
+		if !once {
+			once = true
+			store.write(MemoryEntry{Name: "agent/base", Text: "corrected text", Writer: "edge", VerifiedAt: "2026-12-02T22:00:00Z", VerifiedBy: "written"})
+		}
+	}
+	_, err := execToolCtx(t, ctx, m.Tools(), "verify", map[string]string{"name": "base", "evidence": "node_list: all Running"})
+	var re *RetryableError
+	if !errors.As(err, &re) || !strings.Contains(err.Error(), "rewritten") {
+		t.Fatalf("verify over a concurrent rewrite: %v, want the (retryable) rewritten refusal", err)
+	}
+	if e, _ := store.get("agent/base"); e.Text != "corrected text" || e.Writer != "edge" || e.VerifiedBy != "written" {
+		t.Fatalf("the concurrent remember was lost: %+v", e)
+	}
+}
+
+// Two verifies racing: the loser's Put conflicts, it re-reads, finds the same text
+// (only the stamp moved) and stamps again — one retry, no error.
+func TestVerifyRetriesOnceOnStampOnlyConflict(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: "baseline", Writer: "edge", VerifiedAt: "2026-11-01T00:00:00Z"})
+	m := newTestMemory(store)
+	ctx := withCallLog(context.Background())
+	recordCall(ctx, "node_list")
+
+	puts := 0
+	store.beforePut = func() {
+		puts++
+		if puts == 1 {
+			store.write(MemoryEntry{Name: "agent/base", Text: "baseline", Writer: "edge", VerifiedAt: "2026-12-02T22:00:00Z", VerifiedBy: "vip_list: ok"})
+		}
+	}
+	ev := "node_list: all Running"
+	if _, err := execToolCtx(t, ctx, m.Tools(), "verify", map[string]string{"name": "base", "evidence": ev}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := store.get("agent/base"); e.Text != "baseline" || e.VerifiedBy != ev || e.VerifiedAt != memNow.Format(time.RFC3339) {
+		t.Fatalf("after the retried verify: %+v", e)
+	}
+	if puts != 2 {
+		t.Fatalf("%d Puts, want 2 (one conflict, one retry)", puts)
+	}
+
+	// A store that conflicts on every Put: verify gives up after one retry and
+	// returns the conflict to the model as a tool error.
+	puts = 0
+	store.beforePut = func() {
+		puts++
+		e, _ := store.get("agent/base")
+		store.write(e)
+	}
+	_, err := execToolCtx(t, ctx, m.Tools(), "verify", map[string]string{"name": "base", "evidence": ev})
+	var re *RetryableError
+	if !errors.As(err, &re) || !strings.Contains(err.Error(), "conflict") {
+		t.Fatalf("verify under constant conflicts: %v, want the conflict as a RetryableError", err)
+	}
+	if puts != 2 {
+		t.Fatalf("%d Puts under constant conflicts, want 2 (one retry)", puts)
+	}
+}
+
+// remember writes conditionally on what it read: a note created by another writer
+// after remember's lookup is not silently replaced as if it were new — remember
+// re-reads and reports what it actually replaced.
+func TestRememberReportsWhatItReplacedUnderRace(t *testing.T) {
+	store := newFakeMemory()
+	m := newTestMemory(store)
+	once := false
+	store.beforePut = func() {
+		if !once {
+			once = true
+			store.write(MemoryEntry{Name: "agent/x", Text: "edge's note", Writer: "edge"})
+		}
+	}
+	out, err := execTool(t, m.Tools(), "remember", map[string]string{"name": "x", "text": "nodewatch's note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "updated agent/x" {
+		t.Fatalf("remember over a concurrent create said %q, want it to report the update", out)
+	}
+	if c := m.TakeChanges(); len(c) != 1 || !strings.Contains(c[0], "(was: edge's note)") {
+		t.Fatalf("notice %q does not show the replaced text", c)
 	}
 }

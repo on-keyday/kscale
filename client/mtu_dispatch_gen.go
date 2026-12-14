@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -20,6 +21,18 @@ func DispatchMtu(ctx context.Context, c pb.MtuServiceClient, action string, args
 		dto := &pbaccess.ResourceMtuActionApplyArgsDTO{}
 		dto.Node = args["node"]
 		dto.Mtu = args["mtu"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
+		if v, ok := args["expect_absent"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.ExpectAbsent); err != nil {
+				return "", fmt.Errorf("arg expect_absent: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err
@@ -43,6 +56,13 @@ func DispatchMtu(ctx context.Context, c pb.MtuServiceClient, action string, args
 	case "delete":
 		dto := &pbaccess.ResourceMtuActionDeleteArgsDTO{}
 		dto.Node = args["node"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
 		resp, err := c.Delete(ctx, dto)
 		if err != nil {
 			return "", err

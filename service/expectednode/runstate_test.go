@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
 
@@ -58,5 +59,29 @@ func TestSetDesiredRunGenerationAndCreation(t *testing.T) {
 	got, _ = h.Get(context.Background(), &pbaccess.ResourceExpectedNodeActionGetArgsDTO{CommonName: "new.node"})
 	if got.DesiredRun != "stopped" || got.RunGeneration != 3 {
 		t.Fatalf("got %+v, want stopped/gen=3", got)
+	}
+}
+
+// SetDesiredRun changes the object, so it gives it a new revision: a write
+// conditional on the revision read before `node start/stop` conflicts, and a node
+// it creates has a revision (never 0, which would read as "no precondition").
+func TestSetDesiredRunMovesRevision(t *testing.T) {
+	h := New()
+	ctx := context.Background()
+	applied, err := h.Apply(ctx, &pbaccess.ResourceExpectedNodeActionApplyArgsDTO{CommonName: "s1", DpType: "l4lb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetDesiredRun(map[string]string{"s1": "l4lb", "s2": "l4lb"}, "stopped")
+	got, _ := h.Get(ctx, &pbaccess.ResourceExpectedNodeActionGetArgsDTO{CommonName: "s1"})
+	if got.Revision <= applied.Revision {
+		t.Fatalf("revision %d after SetDesiredRun, was %d", got.Revision, applied.Revision)
+	}
+	if _, err := h.Delete(ctx, &pbaccess.ResourceExpectedNodeActionDeleteArgsDTO{CommonName: "s1", ExpectRevision: applied.Revision}); !desiredstate.IsConflict(err) {
+		t.Fatalf("delete at the pre-stop revision: %v, want a conflict", err)
+	}
+	created, _ := h.Get(ctx, &pbaccess.ResourceExpectedNodeActionGetArgsDTO{CommonName: "s2"})
+	if created.Revision == 0 {
+		t.Fatal("a node created by SetDesiredRun has revision 0")
 	}
 }

@@ -16,8 +16,10 @@ import (
 // Handlers is the generated expected_node desired-state store.
 type Handlers struct {
 	pb.UnimplementedExpectedNodeServiceServer
-	mu       sync.Mutex
-	store    map[string]*pbaccess.ResourceExpectedNodeActionGetResponseDTO
+	mu    sync.Mutex
+	store map[string]*pbaccess.ResourceExpectedNodeActionGetResponseDTO
+	// rev is the last object revision issued (desiredstate.NextRevision), under mu.
+	rev      uint64
 	onChange []func()
 	gen      uint64 // desired-state generation, bumped under mu with every change
 	// ConfirmPush, set by the control plane, returns the per-node reconcile push
@@ -34,13 +36,23 @@ func New() *Handlers {
 	return &Handlers{store: map[string]*pbaccess.ResourceExpectedNodeActionGetResponseDTO{}}
 }
 
-// Apply idempotently upserts one expected_node by CommonName.
+// Apply upserts one expected_node by CommonName. With expect_revision or expect_absent set, the
+// write happens only if the entry is still at that revision (or still absent);
+// otherwise nothing changes and a *desiredstate.ConflictError is returned.
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNodeActionApplyArgsDTO) (*pbaccess.ResourceExpectedNodeActionApplyResponseDTO, error) {
 	h.mu.Lock()
 	// readonly fields are not client-settable: carry them over from any
 	// existing entry so a re-apply (e.g. deploy tooling rewriting the
 	// inventory) doesn't wipe internally-managed state.
 	prev := h.store[req.CommonName]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("expected_node", req.CommonName, prev != nil, prevRev, req.ExpectRevision, req.ExpectAbsent); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
 	obj := &pbaccess.ResourceExpectedNodeActionGetResponseDTO{
 		CommonName: req.CommonName,
 		DpType:     req.DpType,
@@ -49,6 +61,8 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 		obj.DesiredRun = prev.DesiredRun
 		obj.RunGeneration = prev.RunGeneration
 	}
+	h.rev = desiredstate.NextRevision(h.rev)
+	obj.Revision = h.rev
 	h.store[req.CommonName] = obj
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
@@ -57,6 +71,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 		DpType:        req.DpType,
 		DesiredRun:    obj.DesiredRun,
 		RunGeneration: obj.RunGeneration,
+		Revision:      obj.Revision,
 	}
 	h.mu.Unlock()
 	h.notify()
@@ -93,9 +108,19 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceExpectedNodeAct
 	return &pbaccess.ResourceExpectedNodeActionListResponseDTO{Items: items}, nil
 }
 
-// Delete removes one entry by CommonName.
+// Delete removes one entry by CommonName. With expect_revision set, only if the entry
+// is still at that revision; otherwise a *desiredstate.ConflictError.
 func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceExpectedNodeActionDeleteArgsDTO) (*pbaccess.ResourceExpectedNodeActionDeleteResponseDTO, error) {
 	h.mu.Lock()
+	prev := h.store[req.CommonName]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("expected_node", req.CommonName, prev != nil, prevRev, req.ExpectRevision, false); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
 	delete(h.store, req.CommonName)
 	h.gen = desiredstate.NextGeneration(h.gen)
 	h.mu.Unlock()
@@ -140,6 +165,13 @@ func (h *Handlers) Generation() uint64 {
 	return h.gen
 }
 
+// nextRevisionLocked issues the next object revision; for hand-written writers
+// in this package that store an object themselves. Call with h.mu held.
+func (h *Handlers) nextRevisionLocked() uint64 {
+	h.rev = desiredstate.NextRevision(h.rev)
+	return h.rev
+}
+
 // Snapshot/Restore persist the desired state (desiredstate.Store). The full map
 // (including sensitive fields) is serialized; the desiredstate file is encrypted.
 func (h *Handlers) Snapshot() (json.RawMessage, error) {
@@ -158,7 +190,21 @@ func (h *Handlers) Restore(raw json.RawMessage) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.store = m
+	// Continue past every restored revision, and give an entry from a snapshot
+	// that predates revisions one of its own (0 would read as "no precondition").
+	var maxRev uint64
+	for _, o := range m {
+		if o != nil && o.Revision > maxRev {
+			maxRev = o.Revision
+		}
+	}
+	h.rev = desiredstate.RestoredRevision(h.rev, maxRev)
+	for _, o := range m {
+		if o != nil && o.Revision == 0 {
+			o.Revision = h.rev
+		}
+	}
 	h.gen = desiredstate.NextGeneration(h.gen)
+	h.store = m
 	return nil
 }

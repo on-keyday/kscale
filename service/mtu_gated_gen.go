@@ -51,7 +51,7 @@ func (s *MtuGated) authorize(ctx context.Context, action string, args []access.A
 }
 
 func (s *MtuGated) Apply(ctx context.Context, req *pbaccess.ResourceMtuActionApplyArgsDTO) (*pbaccess.ResourceMtuActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("mtu", req.Mtu)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("mtu", req.Mtu), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -65,7 +65,7 @@ func (s *MtuGated) List(ctx context.Context, req *pbaccess.ResourceMtuActionList
 }
 
 func (s *MtuGated) Delete(ctx context.Context, req *pbaccess.ResourceMtuActionDeleteArgsDTO) (*pbaccess.ResourceMtuActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

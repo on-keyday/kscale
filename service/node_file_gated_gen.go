@@ -51,7 +51,7 @@ func (s *NodeFileGated) authorize(ctx context.Context, action string, args []acc
 }
 
 func (s *NodeFileGated) Apply(ctx context.Context, req *pbaccess.ResourceNodeFileActionApplyArgsDTO) (*pbaccess.ResourceNodeFileActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("save_as", req.SaveAs), access.NewAttribute("cplane_file", req.CplaneFile)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("save_as", req.SaveAs), access.NewAttribute("cplane_file", req.CplaneFile), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -65,7 +65,7 @@ func (s *NodeFileGated) List(ctx context.Context, req *pbaccess.ResourceNodeFile
 }
 
 func (s *NodeFileGated) Delete(ctx context.Context, req *pbaccess.ResourceNodeFileActionDeleteArgsDTO) (*pbaccess.ResourceNodeFileActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

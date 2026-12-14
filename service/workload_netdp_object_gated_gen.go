@@ -51,7 +51,7 @@ func (s *WorkloadNetdpObjectGated) authorize(ctx context.Context, action string,
 }
 
 func (s *WorkloadNetdpObjectGated) Apply(ctx context.Context, req *pbaccess.ResourceWorkloadNetdpObjectActionApplyArgsDTO) (*pbaccess.ResourceWorkloadNetdpObjectActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("object", req.Object)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("object", req.Object), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -72,7 +72,7 @@ func (s *WorkloadNetdpObjectGated) List(ctx context.Context, req *pbaccess.Resou
 }
 
 func (s *WorkloadNetdpObjectGated) Delete(ctx context.Context, req *pbaccess.ResourceWorkloadNetdpObjectActionDeleteArgsDTO) (*pbaccess.ResourceWorkloadNetdpObjectActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

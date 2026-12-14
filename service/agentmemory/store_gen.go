@@ -8,6 +8,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -17,6 +18,8 @@ type Handlers struct {
 	pb.UnimplementedAgentMemoryServiceServer
 	mu    sync.Mutex
 	store map[string]*pbaccess.ResourceAgentMemoryActionGetResponseDTO
+	// rev is the last object revision issued (desiredstate.NextRevision), under mu.
+	rev uint64
 }
 
 var _ pb.AgentMemoryServiceServer = (*Handlers)(nil)
@@ -26,10 +29,20 @@ func New() *Handlers {
 	return &Handlers{store: map[string]*pbaccess.ResourceAgentMemoryActionGetResponseDTO{}}
 }
 
-// Apply idempotently upserts one agent_memory by Name.
+// Apply upserts one agent_memory by Name. With expect_revision or expect_absent set, the
+// write happens only if the entry is still at that revision (or still absent);
+// otherwise nothing changes and a *desiredstate.ConflictError is returned.
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionApplyArgsDTO) (*pbaccess.ResourceAgentMemoryActionApplyResponseDTO, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	prev := h.store[req.Name]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("agent_memory", req.Name, prev != nil, prevRev, req.ExpectRevision, req.ExpectAbsent); err != nil {
+		return nil, err
+	}
 	obj := &pbaccess.ResourceAgentMemoryActionGetResponseDTO{
 		Name:       req.Name,
 		Text:       req.Text,
@@ -37,6 +50,8 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryA
 		VerifiedAt: req.VerifiedAt,
 		VerifiedBy: req.VerifiedBy,
 	}
+	h.rev = desiredstate.NextRevision(h.rev)
+	obj.Revision = h.rev
 	h.store[req.Name] = obj
 	resp := &pbaccess.ResourceAgentMemoryActionApplyResponseDTO{
 		Name:       req.Name,
@@ -44,6 +59,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryA
 		Writer:     req.Writer,
 		VerifiedAt: req.VerifiedAt,
 		VerifiedBy: req.VerifiedBy,
+		Revision:   obj.Revision,
 	}
 	return resp, nil
 }
@@ -75,12 +91,28 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceAgentMemoryActi
 	return &pbaccess.ResourceAgentMemoryActionListResponseDTO{Items: items}, nil
 }
 
-// Delete removes one entry by Name.
+// Delete removes one entry by Name. With expect_revision set, only if the entry
+// is still at that revision; otherwise a *desiredstate.ConflictError.
 func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionDeleteArgsDTO) (*pbaccess.ResourceAgentMemoryActionDeleteResponseDTO, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	prev := h.store[req.Name]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("agent_memory", req.Name, prev != nil, prevRev, req.ExpectRevision, false); err != nil {
+		return nil, err
+	}
 	delete(h.store, req.Name)
 	return &pbaccess.ResourceAgentMemoryActionDeleteResponseDTO{Name: req.Name}, nil
+}
+
+// nextRevisionLocked issues the next object revision; for hand-written writers
+// in this package that store an object themselves. Call with h.mu held.
+func (h *Handlers) nextRevisionLocked() uint64 {
+	h.rev = desiredstate.NextRevision(h.rev)
+	return h.rev
 }
 
 // Snapshot/Restore persist the desired state (desiredstate.Store). The full map
@@ -101,6 +133,20 @@ func (h *Handlers) Restore(raw json.RawMessage) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Continue past every restored revision, and give an entry from a snapshot
+	// that predates revisions one of its own (0 would read as "no precondition").
+	var maxRev uint64
+	for _, o := range m {
+		if o != nil && o.Revision > maxRev {
+			maxRev = o.Revision
+		}
+	}
+	h.rev = desiredstate.RestoredRevision(h.rev, maxRev)
+	for _, o := range m {
+		if o != nil && o.Revision == 0 {
+			o.Revision = h.rev
+		}
+	}
 	h.store = m
 	return nil
 }

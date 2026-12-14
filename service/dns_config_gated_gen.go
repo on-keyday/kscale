@@ -51,7 +51,7 @@ func (s *DnsConfigGated) authorize(ctx context.Context, action string, args []ac
 }
 
 func (s *DnsConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigActionApplyArgsDTO) (*pbaccess.ResourceDnsConfigActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", int64(req.Port)), access.NewAttribute("domain", req.Domain), access.NewAttribute("mail", req.Mail), access.NewAttribute("api_zone_id", req.ApiZoneId)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", int64(req.Port)), access.NewAttribute("domain", req.Domain), access.NewAttribute("mail", req.Mail), access.NewAttribute("api_zone_id", req.ApiZoneId), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)

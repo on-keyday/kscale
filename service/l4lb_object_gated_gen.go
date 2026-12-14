@@ -51,7 +51,7 @@ func (s *L4LbObjectGated) authorize(ctx context.Context, action string, args []a
 }
 
 func (s *L4LbObjectGated) Apply(ctx context.Context, req *pbaccess.ResourceL4LbObjectActionApplyArgsDTO) (*pbaccess.ResourceL4LbObjectActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("object", req.Object), access.NewAttribute("crypto_object", req.CryptoObject), access.NewAttribute("pin_dir", req.PinDir)}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("object", req.Object), access.NewAttribute("crypto_object", req.CryptoObject), access.NewAttribute("pin_dir", req.PinDir), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)
@@ -72,7 +72,7 @@ func (s *L4LbObjectGated) List(ctx context.Context, req *pbaccess.ResourceL4LbOb
 }
 
 func (s *L4LbObjectGated) Delete(ctx context.Context, req *pbaccess.ResourceL4LbObjectActionDeleteArgsDTO) (*pbaccess.ResourceL4LbObjectActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node)}); err != nil {
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)

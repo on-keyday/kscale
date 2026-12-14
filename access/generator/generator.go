@@ -291,18 +291,27 @@ func synthesizeCRUD(resourceName string, s *ResourceSchema) []Action {
 // list returns the objects (repeated get response), watch streams the object.
 func buildVerb(resourceName string, s *ResourceSchema, verb string) Action {
 	key := keyField(s)
+	obj := objectFields(s)
 	switch verb {
 	case "create", "apply":
-		return Action{Name: verb, CommandName: StringOrArray{verb}, Args: settableFields(s), Response: &ActionResponse{Fields: s.Fields}}
+		args := settableFields(s)
+		if verb == "apply" && s.hasRevision() {
+			args = append(args, expectRevisionArg, expectAbsentArg)
+		}
+		return Action{Name: verb, CommandName: StringOrArray{verb}, Args: args, Response: &ActionResponse{Fields: obj}}
 	case "get":
-		return Action{Name: "get", CommandName: StringOrArray{"get"}, Args: []ActionArg{key}, Response: &ActionResponse{Fields: s.Fields}}
+		return Action{Name: "get", CommandName: StringOrArray{"get"}, Args: []ActionArg{key}, Response: &ActionResponse{Fields: obj}}
 	case "delete":
-		return Action{Name: "delete", CommandName: StringOrArray{"delete"}, Args: []ActionArg{key}, Response: &ActionResponse{Fields: []ActionArg{key}}}
+		args := []ActionArg{key}
+		if s.hasRevision() {
+			args = append(args, expectRevisionArg)
+		}
+		return Action{Name: "delete", CommandName: StringOrArray{"delete"}, Args: args, Response: &ActionResponse{Fields: []ActionArg{key}}}
 	case "list":
 		objectDTO := fmt.Sprintf("Resource%sActionGetResponseDTO", toCamelCase(resourceName))
 		return Action{Name: "list", CommandName: StringOrArray{"list"}, Response: &ActionResponse{Fields: []ActionArg{{Name: "items", Type: "[]obj:" + objectDTO}}}}
 	case "watch":
-		return Action{Name: "watch", CommandName: StringOrArray{"watch"}, Response: &ActionResponse{Stream: true, Fields: s.Fields}}
+		return Action{Name: "watch", CommandName: StringOrArray{"watch"}, Response: &ActionResponse{Stream: true, Fields: obj}}
 	default:
 		panic(fmt.Errorf("buildVerb: unknown verb %q for resource %q (want create/get/list/delete/watch/apply)", verb, resourceName))
 	}
@@ -315,6 +324,39 @@ func contains(ss []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// Object revision + write precondition, synthesized for every generated store
+// (desiredstate/revision.go has the semantics): the object carries the CP-assigned
+// `revision` (readonly, appended last so existing proto field numbers stay), apply
+// takes `expect_revision` (0 = none) and `expect_absent` (create only), delete takes
+// `expect_revision`. Appended after the declared fields, so the proto numbers of the
+// declared ones do not move.
+var (
+	revisionField     = ActionArg{Name: "revision", Type: "uint64", ReadOnly: true}
+	expectRevisionArg = ActionArg{Name: "expect_revision", Type: "uint64"}
+	expectAbsentArg   = ActionArg{Name: "expect_absent", Type: "bool"}
+)
+
+// hasRevision reports whether the resource's objects carry a revision and its
+// writes take preconditions: the generated declarative stores. Hand-written stores
+// (generated_store: false) do not, yet.
+func (s *ResourceSchema) hasRevision() bool { return s.Declarative && s.GeneratedStore }
+
+// objectFields is the object shape returned by get/list/apply: the declared fields
+// plus, for a store with revisions, the revision.
+func objectFields(s *ResourceSchema) []ActionArg {
+	if !s.hasRevision() {
+		return s.Fields
+	}
+	for _, f := range s.Fields {
+		switch f.Name {
+		case revisionField.Name, expectRevisionArg.Name, expectAbsentArg.Name:
+			panic(fmt.Errorf("resource schema field %q is reserved for the generated store's revision", f.Name))
+		}
+	}
+	out := append([]ActionArg{}, s.Fields...)
+	return append(out, revisionField)
 }
 
 // settableFields returns the schema fields a client may set on create (all
