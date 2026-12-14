@@ -1,0 +1,254 @@
+package vipadvert
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/on-keyday/kscale/bgp/speaker"
+)
+
+var (
+	vip     = netip.MustParseAddr("203.0.113.10")
+	vip2    = netip.MustParseAddr("203.0.113.11")
+	vipNet  = netip.PrefixFrom(vip, 32)
+	nodeA   = netip.MustParseAddr("198.51.100.11")
+	nodeB   = netip.MustParseAddr("198.51.100.12")
+	routerI = netip.MustParseAddr("198.51.100.1")
+)
+
+// Documentation ASNs (RFC 5398).
+const (
+	routerAS = 64496
+	kscaleAS = 64497
+)
+
+func healthy(vips ...netip.Addr) Health {
+	return Health{Running: true, Serving: vips, DropsUndeclaredPorts: true}
+}
+
+func TestDecide(t *testing.T) {
+	route := func(v, nh netip.Addr, med uint32) speaker.Route {
+		return speaker.Route{Prefix: netip.PrefixFrom(v, 32), NextHop: nh, MED: med}
+	}
+	cases := []struct {
+		name    string
+		in      Input
+		want    []speaker.Route
+		leftOut []string // substrings, one per LeftOut entry
+	}{
+		{
+			name: "healthy: every served VIP, sorted, own next hop and MED",
+			in:   Input{VIPs: []netip.Addr{vip2, vip, vip}, NextHop: nodeA, MED: 10, Health: healthy(vip, vip2)},
+			want: []speaker.Route{route(vip, nodeA, 10), route(vip2, nodeA, 10)},
+		},
+		{
+			name:    "a desired VIP the balancer has not programmed is left out",
+			in:      Input{VIPs: []netip.Addr{vip, vip2}, NextHop: nodeA, Health: healthy(vip)},
+			want:    []speaker.Route{route(vip, nodeA, 0)},
+			leftOut: []string{"203.0.113.11: not programmed"},
+		},
+		{
+			name: "a served VIP that is not desired is not announced",
+			in:   Input{VIPs: []netip.Addr{vip}, NextHop: nodeA, Health: healthy(vip, vip2)},
+			want: []speaker.Route{route(vip, nodeA, 0)},
+		},
+		{
+			name:    "IPv6 VIP left out",
+			in:      Input{VIPs: []netip.Addr{netip.MustParseAddr("2001:db8::1")}, NextHop: nodeA, Health: healthy(netip.MustParseAddr("2001:db8::1"))},
+			leftOut: []string{"not IPv4"},
+		},
+		{
+			name:    "balancer not running",
+			in:      Input{VIPs: []netip.Addr{vip}, NextHop: nodeA, Health: Health{Serving: []netip.Addr{vip}, DropsUndeclaredPorts: true}},
+			leftOut: []string{"not running"},
+		},
+		{
+			name:    "undeclared ports not dropped: nothing, even when running",
+			in:      Input{VIPs: []netip.Addr{vip}, NextHop: nodeA, Health: Health{Running: true, Serving: []netip.Addr{vip}}},
+			leftOut: []string{"undeclared ports"},
+		},
+		{
+			name:    "drained",
+			in:      Input{VIPs: []netip.Addr{vip}, NextHop: nodeA, Drain: true, Health: healthy(vip)},
+			leftOut: []string{"drained"},
+		},
+		{
+			name:    "no next hop",
+			in:      Input{VIPs: []netip.Addr{vip}, Health: healthy(vip)},
+			leftOut: []string{"next hop"},
+		},
+		{
+			name: "no VIPs: nothing and nothing to explain",
+			in:   Input{NextHop: nodeA, Health: Health{}},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := Decide(c.in)
+			if !slices.Equal(d.Routes, c.want) {
+				t.Errorf("routes = %v, want %v", d.Routes, c.want)
+			}
+			if len(d.LeftOut) != len(c.leftOut) {
+				t.Fatalf("left out = %q, want %d entries like %q", d.LeftOut, len(c.leftOut), c.leftOut)
+			}
+			for i, s := range c.leftOut {
+				if !strings.Contains(d.LeftOut[i], s) {
+					t.Errorf("left out[%d] = %q, want it to mention %q", i, d.LeftOut[i], s)
+				}
+			}
+		})
+	}
+}
+
+func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// startRouter runs a Receiver standing in for the router and returns its
+// address.
+func startRouter(t *testing.T) (*speaker.Receiver, string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := speaker.NewReceiver(speaker.ReceiverConfig{LocalAS: routerAS, RouterID: routerI, HoldTime: 9, Logger: quiet()})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return r, ln.Addr().String()
+}
+
+// node is one l4lb node: its speaker and the inputs of its decision.
+type node struct {
+	t      *testing.T
+	sp     *speaker.Speaker
+	in     Input
+	cancel context.CancelFunc
+	done   chan error
+}
+
+func startNode(t *testing.T, router string, addr netip.Addr, med uint32) *node {
+	t.Helper()
+	sp := speaker.New(speaker.Config{
+		Peer: router, LocalAS: kscaleAS, PeerAS: routerAS, RouterID: addr,
+		HoldTime: 9, RetryMin: 50 * time.Millisecond, Logger: quiet(),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	n := &node{t: t, sp: sp, cancel: cancel, done: make(chan error, 1),
+		in: Input{VIPs: []netip.Addr{vip}, NextHop: addr, MED: med, Health: healthy(vip)}}
+	go func() { n.done <- sp.Run(ctx) }()
+	t.Cleanup(n.stop)
+	n.apply()
+	return n
+}
+
+func (n *node) apply() {
+	n.t.Helper()
+	if _, err := Apply(n.sp, n.in); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func (n *node) setRunning(on bool) {
+	n.t.Helper()
+	n.in.Health.Running = on
+	n.apply()
+}
+
+// stop stops the speaker: it sends Cease and the router drops its routes.
+func (n *node) stop() {
+	if n.cancel == nil {
+		return
+	}
+	n.cancel()
+	<-n.done
+	n.cancel = nil
+}
+
+// waitNextHops waits until the router forwards the VIP over exactly want.
+func waitNextHops(t *testing.T, r *speaker.Receiver, step string, want ...netip.Addr) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := r.NextHops(vipNet)
+		if slices.Equal(got, want) {
+			if len(want) == 0 && len(r.Prefixes()) != 0 {
+				t.Fatalf("%s: VIP gone but the router still has %v", step, r.Prefixes())
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: router forwards %v over %v, want %v (paths %+v)", step, vipNet, got, want, r.Paths(vipNet))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitPaths waits until the router holds n paths for the VIP.
+func waitPaths(t *testing.T, r *speaker.Receiver, step string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.Paths(vipNet)) != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: router holds %+v, want %d paths", step, r.Paths(vipNet), n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestRouterFollowsNodeHealth runs two nodes' speakers against a router
+// stand-in and checks where the router sends the VIP as the nodes' health
+// changes and as their speakers stop.
+func TestRouterFollowsNodeHealth(t *testing.T) {
+	t.Run("ECMP: equal MED", func(t *testing.T) {
+		r, addr := startRouter(t)
+		a := startNode(t, addr, nodeA, 0)
+		b := startNode(t, addr, nodeB, 0)
+
+		waitNextHops(t, r, "both healthy", nodeA, nodeB)
+		a.setRunning(false)
+		waitNextHops(t, r, "A unhealthy: A leaves the set", nodeB)
+		b.setRunning(false)
+		waitNextHops(t, r, "no healthy node: VIP withdrawn")
+
+		a.setRunning(true)
+		b.setRunning(true)
+		waitNextHops(t, r, "both healthy again", nodeA, nodeB)
+		a.stop()
+		waitNextHops(t, r, "A's speaker stopped", nodeB)
+		b.stop()
+		waitNextHops(t, r, "every speaker stopped: VIP gone")
+	})
+
+	t.Run("active/standby: distinct MED", func(t *testing.T) {
+		r, addr := startRouter(t)
+		a := startNode(t, addr, nodeA, 0)
+		b := startNode(t, addr, nodeB, 10)
+
+		waitPaths(t, r, "both healthy: the standby path is held too", 2)
+		waitNextHops(t, r, "both healthy: lowest MED is active", nodeA)
+		a.setRunning(false)
+		waitNextHops(t, r, "active unhealthy: moves to standby", nodeB)
+		b.setRunning(false)
+		waitNextHops(t, r, "no healthy node: VIP withdrawn")
+
+		a.setRunning(true)
+		b.setRunning(true)
+		waitPaths(t, r, "both healthy again: standby back", 2)
+		waitNextHops(t, r, "both healthy again", nodeA)
+		a.stop()
+		waitNextHops(t, r, "active's speaker stopped: standby", nodeB)
+		b.stop()
+		waitNextHops(t, r, "every speaker stopped: VIP gone")
+	})
+}
