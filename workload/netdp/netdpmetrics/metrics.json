@@ -70,6 +70,16 @@
             "name": "in_egress_stale_total",
             "type": "uint64",
             "help": "Packets to a reserved SNAT port whose session expired or moved (left to the kernel)."
+        },
+        {
+            "name": "peer_out_total",
+            "type": "uint64",
+            "help": "Packets a pod sent to another pod's peer port at the pods' gateway, allowed by that pod's peer_ports, DNATed to it and redirected into it."
+        },
+        {
+            "name": "peer_reply_total",
+            "type": "uint64",
+            "help": "Replies a pod sent on a peer port to the pod that dialled it, SNATed to the pods' gateway and redirected back into the dialler."
         }
     ]
 }

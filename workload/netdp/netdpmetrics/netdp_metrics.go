@@ -24,6 +24,8 @@ type NetdpMetrics struct {
     OutEgressFullTotal uint64
     InEgressTotal uint64
     InEgressStaleTotal uint64
+    PeerOutTotal uint64
+    PeerReplyTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -301,6 +303,46 @@ func (p *NetdpMetricsWithLock) IncrementInEgressStaleTotal() {
     p.metrics.IncrementInEgressStaleTotal()
 }
 
+func (p *NetdpMetrics) AddPeerOutTotal(v uint64) {
+    atomic.AddUint64(&p.PeerOutTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementPeerOutTotal() {
+    p.AddPeerOutTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddPeerOutTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddPeerOutTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementPeerOutTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementPeerOutTotal()
+}
+
+func (p *NetdpMetrics) AddPeerReplyTotal(v uint64) {
+    atomic.AddUint64(&p.PeerReplyTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementPeerReplyTotal() {
+    p.AddPeerReplyTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddPeerReplyTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddPeerReplyTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementPeerReplyTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementPeerReplyTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -329,6 +371,10 @@ type NetdpMetricsMetricsInterface interface {
     IncrementInEgressTotal()
     AddInEgressStaleTotal(v uint64)
     IncrementInEgressStaleTotal()
+    AddPeerOutTotal(v uint64)
+    IncrementPeerOutTotal()
+    AddPeerReplyTotal(v uint64)
+    IncrementPeerReplyTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -389,6 +435,14 @@ func (p *NetdpMetrics) String() string {
  if p.InEgressStaleTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("InEgressStaleTotal: %v", p.InEgressStaleTotal))
+ }
+ if p.PeerOutTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("PeerOutTotal: %v", p.PeerOutTotal))
+ }
+ if p.PeerReplyTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("PeerReplyTotal: %v", p.PeerReplyTotal))
  }
     buf.WriteString("}")
     return buf.String()

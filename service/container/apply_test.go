@@ -107,3 +107,41 @@ func TestApplySecretEnv(t *testing.T) {
 		t.Fatalf("secret_env not stored intact: %+v, %v", got, err)
 	}
 }
+
+// TestApplyRefusesContestedPeerPort: a peer port another pod container that
+// may share the node already declares is refused; on another node, or after
+// the other container gives it up, it is accepted.
+func TestApplyRefusesContestedPeerPort(t *testing.T) {
+	ctx := context.Background()
+	s := &container.Service{Handlers: container.New()}
+	apply := func(name, node string, peers ...string) error {
+		_, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
+			Name: name, Node: node, Image: "busybox:1.37", Network: "pod", PeerPorts: peers,
+		})
+		return err
+	}
+	if err := apply("db", "workload/node1", "tcp:5432:app"); err != nil {
+		t.Fatal(err)
+	}
+	// Re-applying the owner itself is fine.
+	if err := apply("db", "workload/node1", "tcp:5432:app", "tcp:5432:report"); err != nil {
+		t.Fatalf("owner re-apply: %v", err)
+	}
+	for _, node := range []string{"workload/node1", "node1", "node1.workload.dp.system.kscale.local", "*", "workload/*"} {
+		if err := apply("aaa", node, "tcp:5432:app"); err == nil || !strings.Contains(err.Error(), `already declared by container "db"`) {
+			t.Errorf("node %q: %v, want an already-declared error", node, err)
+		}
+	}
+	if err := apply("aaa", "workload/node1", "udp:5432:app"); err != nil {
+		t.Errorf("another proto: %v", err)
+	}
+	if err := apply("other", "workload/node2", "tcp:5432:app"); err != nil {
+		t.Errorf("another node: %v", err)
+	}
+	if err := apply("db", "workload/node1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply("bbb", "workload/node1", "tcp:5432:app"); err != nil {
+		t.Errorf("after the owner gave the port up: %v", err)
+	}
+}

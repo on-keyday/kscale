@@ -130,6 +130,7 @@ message ResourceContainerActionApplyArgsDTO {
     repeated string egress = 20;
     uint64 expect_revision = 21;
     bool expect_absent = 22;
+    repeated string peer_ports = 23;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -774,6 +775,7 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string secret_env = 19;
     repeated string egress = 20;
     uint64 revision = 21;
+    repeated string peer_ports = 22;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -806,6 +808,7 @@ message ResourceContainerActionGetResponseDTO {
     repeated string secret_env = 19;
     repeated string egress = 20;
     uint64 revision = 21;
+    repeated string peer_ports = 22;
 }
 
 message ResourceContainerActionListResponseDTO {

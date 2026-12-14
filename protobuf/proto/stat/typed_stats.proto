@@ -148,6 +148,8 @@ message WorkloadStat {
     uint64 out_egress_full_total = 12;
     uint64 in_egress_total = 13;
     uint64 in_egress_stale_total = 14;
+    uint64 peer_out_total = 15;
+    uint64 peer_reply_total = 16;
 }
 
 message DpObjectStat {

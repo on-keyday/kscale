@@ -90,6 +90,12 @@ type Spec struct {
 	// for Network "pod"; without it the pod starts nothing. Not part of the
 	// spec hash: the datapath follows a change without recreating the container.
 	Egress []string
+	// PeerPorts are "proto:port:<container name>": that container (pod
+	// network, same node) may reach this one's port by dialling the pods'
+	// gateway address on it (peer.go). Only for Network "pod"; without it no
+	// other pod reaches this one. Not part of the spec hash: the datapath
+	// follows a change without recreating the container.
+	PeerPorts []string
 	// CPULimitMillicores and MemoryLimitBytes are the container's ceiling (0 =
 	// none; limits.go). Not part of the spec hash: a change is applied in place.
 	CPULimitMillicores uint32
@@ -226,6 +232,9 @@ func (s Spec) Validate() error {
 		if len(s.Egress) > 0 {
 			return fmt.Errorf("egress needs network %q (host network is not filtered)", NetworkPod)
 		}
+		if len(s.PeerPorts) > 0 {
+			return fmt.Errorf("peer_ports need network %q (host network is not filtered)", NetworkPod)
+		}
 	case NetworkPod:
 		vip, err := ParsePorts(s.Ports)
 		if err != nil {
@@ -235,6 +244,9 @@ func (s Spec) Validate() error {
 			return err
 		}
 		if _, err := ParseEgress(s.Egress); err != nil {
+			return err
+		}
+		if _, err := ParsePeerPorts(s.Name, s.PeerPorts); err != nil {
 			return err
 		}
 	default:
@@ -254,6 +266,8 @@ type Endpoint struct {
 	LocalPorts []LocalPort
 	// Egress is what the pod may start on its own (SNATed to the node).
 	Egress []EgressRule
+	// PeerPorts are the ports other pods of the node may reach, and from whom.
+	PeerPorts []PeerPort
 }
 
 // Status is the observed state of one managed container. A desired container
@@ -745,6 +759,10 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 		if err != nil {
 			continue // likewise
 		}
+		peers, err := ParsePeerPorts(name, spec.PeerPorts)
+		if err != nil {
+			continue // likewise
+		}
 		st, err := e.rt.PodSandboxStatus(ctx, &criapi.PodSandboxStatusRequest{PodSandboxId: p.Id})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sandbox status %q: %w", name, err))
@@ -758,7 +776,7 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 			errs = append(errs, fmt.Errorf("sandbox %q: no IPv4 pod IP yet", name))
 			continue
 		}
-		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local, Egress: egress})
+		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local, Egress: egress, PeerPorts: peers})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, errors.Join(errs...)
@@ -835,7 +853,8 @@ func specHash(s Spec) string {
 		}
 	}
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
-	// not how it runs. LocalPorts too: the relay lives outside the container. The
+	// not how it runs. LocalPorts too: the relay lives outside the container (and
+	// Egress and PeerPorts: the datapath outside it enforces them). The
 	// CPU and memory limits too: they are changed in place (limits.go), and
 	// leaving them out keeps every container's hash from before they existed.
 	// 32 hex chars (128 bit) — collision-safe and within CRI's 63-char label limit.

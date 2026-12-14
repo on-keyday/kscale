@@ -71,6 +71,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		MemoryLimitBytes:   req.MemoryLimitBytes,
 		SecretEnv:          req.SecretEnv,
 		Egress:             req.Egress,
+		PeerPorts:          req.PeerPorts,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -99,6 +100,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		SecretEnv:          req.SecretEnv,
 		Egress:             req.Egress,
 		Revision:           obj.Revision,
+		PeerPorts:          req.PeerPorts,
 	}
 	h.mu.Unlock()
 	h.notify()

@@ -1,0 +1,38 @@
+package generator
+
+import (
+	"strings"
+	"testing"
+)
+
+// revision_after puts the synthesized revision fields after the named field,
+// so a field declared later is numbered after them; without it they go last.
+func TestRevisionAfter(t *testing.T) {
+	s := &ResourceSchema{
+		Key: "name", Declarative: true, GeneratedStore: true, RevisionAfter: "old",
+		Fields: []ActionArg{{Name: "name", Type: "string"}, {Name: "old", Type: "string"}, {Name: "new", Type: "string"}},
+	}
+	apply := buildVerb("thing", s, "apply")
+	if got, want := strings.Join(argNames(apply.Args), ","), "name,old,expect_revision,expect_absent,new"; got != want {
+		t.Errorf("apply args %s, want %s", got, want)
+	}
+	if got, want := strings.Join(argNames(apply.Response.Fields), ","), "name,old,revision,new"; got != want {
+		t.Errorf("object %s, want %s", got, want)
+	}
+	if got, want := strings.Join(argNames(buildVerb("thing", s, "delete").Args), ","), "name,expect_revision"; got != want {
+		t.Errorf("delete args %s, want %s", got, want)
+	}
+
+	s.RevisionAfter = ""
+	if got, want := strings.Join(argNames(buildVerb("thing", s, "apply").Response.Fields), ","), "name,old,new,revision"; got != want {
+		t.Errorf("object without revision_after %s, want %s", got, want)
+	}
+
+	s.RevisionAfter = "missing"
+	defer func() {
+		if recover() == nil {
+			t.Error("a revision_after naming no field did not panic")
+		}
+	}()
+	objectFields(s)
+}

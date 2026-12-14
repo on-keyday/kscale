@@ -141,6 +141,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		if v, ok := args["peer_ports"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg peer_ports: %w", err)
+			}
+			dto.PeerPorts = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

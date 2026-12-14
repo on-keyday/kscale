@@ -223,6 +223,38 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_peer_out_total",
+            "help": "Packets a pod sent to another pod's peer port at the pods' gateway, allowed by that pod's peer_ports, DNATed to it and redirected into it.",
+            "long_name": "WorkloadNetdpPeerOutTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.PeerOutTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_peer_reply_total",
+            "help": "Replies a pod sent on a peer port to the pod that dialled it, SNATed to the pods' gateway and redirected back into the dialler.",
+            "long_name": "WorkloadNetdpPeerReplyTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.PeerReplyTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

@@ -33,6 +33,7 @@ type WorkloadServiceContainerSpec struct {
 	MemoryLimitBytes   uint64   `json:"memory_limit_bytes,omitempty"`
 	SecretEnv          []string `json:"secret_env,omitempty"`
 	Egress             []string `json:"egress,omitempty"`
+	PeerPorts          []string `json:"peer_ports,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -207,6 +208,16 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
+			}
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerPorts = append(p.PeerPorts, tmp)
 			}
 		default:
 			// skip unknown
@@ -387,6 +398,16 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
 			}
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -562,6 +583,16 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Egress = append(p.Egress, tmp)
+			}
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerPorts = append(p.PeerPorts, tmp)
 			}
 		default:
 			// skip unknown
@@ -741,6 +772,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(20)
+	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -906,6 +946,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 	}
 	field.Tag.SetNumber(19)
 	for _, v := range p.Egress {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	for _, v := range p.PeerPorts {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -1114,6 +1163,17 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 	}
 	field.Tag.SetNumber(19)
 	for _, v := range p.Egress {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(20)
+	for _, v := range p.PeerPorts {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))

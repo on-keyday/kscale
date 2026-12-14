@@ -379,6 +379,7 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 			StopTimeout:  c.StopTimeout,
 			LocalPorts:   c.LocalPorts,
 			Egress:       c.Egress,
+			PeerPorts:    c.PeerPorts,
 
 			CPULimitMillicores: c.CpuLimitMillicores,
 			MemoryLimitBytes:   c.MemoryLimitBytes,

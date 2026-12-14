@@ -5839,6 +5839,8 @@ type WorkloadStat struct {
 	OutEgressFullTotal uint64 `json:"out_egress_full_total,omitempty"`
 	InEgressTotal      uint64 `json:"in_egress_total,omitempty"`
 	InEgressStaleTotal uint64 `json:"in_egress_stale_total,omitempty"`
+	PeerOutTotal       uint64 `json:"peer_out_total,omitempty"`
+	PeerReplyTotal     uint64 `json:"peer_reply_total,omitempty"`
 }
 
 func (p *WorkloadStat) Read(data io.Reader) error {
@@ -5936,6 +5938,18 @@ func (p *WorkloadStat) Read(data io.Reader) error {
 				return fmt.Errorf("field InEgressStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InEgressStaleTotal = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerOutTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerOutTotal = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerReplyTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6037,6 +6051,18 @@ func (p *WorkloadStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field InEgressStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InEgressStaleTotal = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerOutTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerOutTotal = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerReplyTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6135,6 +6161,18 @@ func (p *WorkloadStat) Decode(data []byte) error {
 				return fmt.Errorf("field InEgressStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InEgressStaleTotal = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerOutTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerOutTotal = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerReplyTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6257,6 +6295,22 @@ func (p *WorkloadStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(15)
+	if p.PeerOutTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerOutTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.PeerReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerReplyTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -6369,6 +6423,22 @@ func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.InEgressStaleTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.InEgressStaleTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.PeerOutTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerOutTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.PeerReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerReplyTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -6511,6 +6581,26 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 	if p.InEgressStaleTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.InEgressStaleTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.PeerOutTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerOutTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.PeerReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerReplyTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

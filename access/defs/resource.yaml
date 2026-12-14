@@ -682,7 +682,9 @@ resources:
     # network "pod" only) publish a container port on the node's 127.0.0.1:H alone,
     # via the agent's relay. A pod starts nothing on its own unless egress
     # ("proto:<IPv4 CIDR>[:port]", network "pod" only) allows the destination; the
-    # datapath then SNATs it to the node's address. volumes ("name:/containerPath[:ro]") are
+    # datapath then SNATs it to the node's address. Another pod of the node reaches
+    # this one only on peer_ports ("proto:port:<container>", network "pod" only),
+    # at the pods' gateway address. volumes ("name:/containerPath[:ro]") are
     # agent-managed directories under the node's volume root; mounts (raw hostPath)
     # are REJECTED — a root container with an arbitrary hostPath owns the whole node
     # (notes/ai/2026_10_14_container_hostpath_root.md). The field stays only so the
@@ -704,6 +706,10 @@ resources:
           key: name
           declarative: true
           generated_store: true
+          # The generated revision fields follow egress, the last field declared
+          # before they existed: fields added since come after them, so no proto
+          # field number moves.
+          revision_after: egress
           verbs: [apply, get, list, delete]
           reconcile:
               custom: true
@@ -775,6 +781,17 @@ resources:
               # at least as specific as that range. Without it the pod starts
               # nothing (the default). Changing it does not recreate the container.
               - name: egress
+                type: "[]string"
+              # peer_ports: "tcp|udp:<port>:<container name>" — that container
+              # (network "pod", on the same node) may reach this container's port
+              # by dialling the pods' gateway address, 169.254.1.1:<port>; the
+              # workload datapath passes those connections and their replies and
+              # nothing else between the two pods. One entry per (port, peer);
+              # network "pod" only, at most 64. A (proto, port) belongs to one
+              # container per node. Without it no other pod reaches this one (the
+              # default). Changing it does not recreate the container; removing an
+              # entry cuts that peer's live connections too.
+              - name: peer_ports
                 type: "[]string"
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the

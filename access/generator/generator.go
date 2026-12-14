@@ -157,6 +157,31 @@ type ResourceSchema struct {
 	// redacted() (kept full in Desired for reconcile). Resources with bespoke logic
 	// (vip's observed status, secret's generated value) keep this false.
 	GeneratedStore bool `json:"generated_store,omitempty"`
+	// RevisionAfter, on a resource with revisions, names the declared field the
+	// synthesized revision fields (revision; expect_revision and expect_absent on
+	// apply) follow, instead of the last one. The generators number proto fields
+	// by order, so a field declared after the revisions existed must come after
+	// them: set this to the last field declared before it, and add new fields
+	// below.
+	RevisionAfter string `json:"revision_after,omitempty"`
+}
+
+// withRevision inserts extra into fields where the revision fields go: after
+// RevisionAfter when set, otherwise at the end. A RevisionAfter that is not
+// among fields is a schema authoring error.
+func (s *ResourceSchema) withRevision(fields []ActionArg, extra ...ActionArg) []ActionArg {
+	out := make([]ActionArg, 0, len(fields)+len(extra))
+	if s.RevisionAfter == "" {
+		return append(append(out, fields...), extra...)
+	}
+	for i, f := range fields {
+		if f.Name == s.RevisionAfter {
+			out = append(out, fields[:i+1]...)
+			out = append(out, extra...)
+			return append(out, fields[i+1:]...)
+		}
+	}
+	panic(fmt.Errorf("resource schema revision_after %q is not among its fields", s.RevisionAfter))
 }
 
 // ReconcileSpec is the southbound binding for a declarative resource's reconcile
@@ -296,7 +321,7 @@ func buildVerb(resourceName string, s *ResourceSchema, verb string) Action {
 	case "create", "apply":
 		args := settableFields(s)
 		if verb == "apply" && s.hasRevision() {
-			args = append(args, expectRevisionArg, expectAbsentArg)
+			args = s.withRevision(args, expectRevisionArg, expectAbsentArg)
 		}
 		return Action{Name: verb, CommandName: StringOrArray{verb}, Args: args, Response: &ActionResponse{Fields: obj}}
 	case "get":
@@ -355,8 +380,7 @@ func objectFields(s *ResourceSchema) []ActionArg {
 			panic(fmt.Errorf("resource schema field %q is reserved for the generated store's revision", f.Name))
 		}
 	}
-	out := append([]ActionArg{}, s.Fields...)
-	return append(out, revisionField)
+	return s.withRevision(s.Fields, revisionField)
 }
 
 // settableFields returns the schema fields a client may set on create (all

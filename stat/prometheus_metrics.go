@@ -110,6 +110,8 @@ type PromMetrics struct {
 	WorkloadNetdpOutEgressFullTotal         uint64
 	WorkloadNetdpInEgressTotal              uint64
 	WorkloadNetdpInEgressStaleTotal         uint64
+	WorkloadNetdpPeerOutTotal               uint64
+	WorkloadNetdpPeerReplyTotal             uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -248,6 +250,8 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpOutEgressFullTotal = uint64(stat.NetdpStats.OutEgressFullTotal)
 	s.WorkloadNetdpInEgressTotal = uint64(stat.NetdpStats.InEgressTotal)
 	s.WorkloadNetdpInEgressStaleTotal = uint64(stat.NetdpStats.InEgressStaleTotal)
+	s.WorkloadNetdpPeerOutTotal = uint64(stat.NetdpStats.PeerOutTotal)
+	s.WorkloadNetdpPeerReplyTotal = uint64(stat.NetdpStats.PeerReplyTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -620,6 +624,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_egress_stale_total", "Packets to a reserved SNAT port whose session expired or moved (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInEgressStaleTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_peer_out_total", "Packets a pod sent to another pod's peer port at the pods' gateway, allowed by that pod's peer_ports, DNATed to it and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpPeerOutTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_peer_reply_total", "Replies a pod sent on a peer port to the pod that dialled it, SNATed to the pods' gateway and redirected back into the dialler.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpPeerReplyTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

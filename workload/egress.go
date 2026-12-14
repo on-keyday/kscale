@@ -40,7 +40,8 @@ type EgressExcept struct {
 // "tcp:0.0.0.0/0:443" reaches the internet but not them, while
 // "tcp:192.168.10.0/24:5432" still reaches that subnet. The node's own
 // addresses and the node's other pods are never reachable either (the datapath
-// checks those itself).
+// checks those itself; another pod of the node is reached only on the peer
+// ports it declares, peer.go).
 var EgressExcepts = []EgressExcept{
 	{netip.MustParsePrefix("0.0.0.0/8"), true},
 	{netip.MustParsePrefix("127.0.0.0/8"), true},

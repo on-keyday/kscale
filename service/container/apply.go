@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/workload"
@@ -20,10 +21,63 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		Mounts: req.Mounts, Restart: req.Restart, Network: req.Network, Ports: req.Ports, Volumes: req.Volumes,
 		Devices: req.Devices, Capabilities: req.Capabilities, EnvFiles: req.EnvFiles, StopTimeout: req.StopTimeout,
 		LocalPorts: req.LocalPorts, CPULimitMillicores: req.CpuLimitMillicores, MemoryLimitBytes: req.MemoryLimitBytes,
-		SecretEnv: req.SecretEnv, Egress: req.Egress,
+		SecretEnv: req.SecretEnv, Egress: req.Egress, PeerPorts: req.PeerPorts,
 	}
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
+	if err := s.peerPortConflict(req); err != nil {
+		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
 	return s.Handlers.Apply(ctx, req)
+}
+
+// peerPortConflict refuses a peer port (proto, port) that another container
+// which may land on the same node already declares: the datapath gives each
+// such port to one container per node, so a second declaration could only
+// take the port over (and its callers' connections with it) or be refused
+// there. The agent leaves a port contested anyway with no owner, so this is
+// the up-front error, not the enforcement point (two concurrent applies can
+// both pass it).
+func (s *Service) peerPortConflict(req *pbaccess.ResourceContainerActionApplyArgsDTO) error {
+	mine, err := workload.ParsePeerPorts(req.Name, req.PeerPorts)
+	if err != nil || len(mine) == 0 {
+		return err
+	}
+	for _, other := range s.Desired() {
+		if other.Name == req.Name || other.Network != workload.NetworkPod || !nodesMayOverlap(other.Node, req.Node) {
+			continue
+		}
+		theirs, err := workload.ParsePeerPorts(other.Name, other.PeerPorts)
+		if err != nil {
+			continue
+		}
+		for _, a := range mine {
+			for _, b := range theirs {
+				if a.Proto == b.Proto && a.Port == b.Port {
+					return fmt.Errorf("peer port %s:%d is already declared by container %q, which may run on the same node (selector %q)", a.Proto, a.Port, other.Name, other.Node)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// nodesMayOverlap reports whether two node selectors can pick the same
+// workload node: always when either is a group ("*", "<dp_type>/*"),
+// otherwise when they name the same node (full CommonName, "workload/<node>"
+// or the bare node label all reduce to the label).
+func nodesMayOverlap(a, b string) bool {
+	if strings.HasSuffix(a, "*") || strings.HasSuffix(b, "*") {
+		return true
+	}
+	return nodeLabel(a) == nodeLabel(b)
+}
+
+func nodeLabel(selector string) string {
+	if _, after, ok := strings.Cut(selector, "/"); ok {
+		selector = after
+	}
+	label, _, _ := strings.Cut(selector, ".")
+	return label
 }
