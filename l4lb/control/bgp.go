@@ -307,6 +307,9 @@ func (c *Controller) bgpStatLocked() *pbstat.Stats {
 		} else {
 			b.BgpSession = "connecting"
 		}
+		if st.UpdatesDiscarded > 0 {
+			b.BgpSession += fmt.Sprintf("; %d unreadable UPDATEs from the peer discarded (last: %s)", st.UpdatesDiscarded, st.LastDiscard)
+		}
 		b.BgpLastError = st.LastError
 		for _, p := range st.Advertised {
 			b.BgpAnnounced.Items = append(b.BgpAnnounced.Items, p.String())

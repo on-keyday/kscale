@@ -1,7 +1,8 @@
 // Package speaker is a minimal BGP-4 speaker (RFC 4271) that announces
 // kscale's own IPv4 routes to one peer: IPv4 unicast, 2-octet AS, each route
 // with its own NEXT_HOP and MULTI_EXIT_DISC. Routes received from the peer are
-// logged and dropped. Receiver is the passive counterpart: it accepts sessions
+// logged and dropped; so is an UPDATE it cannot read, without ending the
+// session (RFC 7606; see readPacket). Receiver is the passive counterpart: it accepts sessions
 // and keeps what they announce, the way a router would.
 //
 // Messages are encoded and decoded only through the reader / writer generated

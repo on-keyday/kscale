@@ -3,6 +3,7 @@ package speaker
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net"
@@ -223,6 +224,17 @@ func (r *Receiver) session(ctx context.Context, nc net.Conn) error {
 		case <-expired:
 			return c.notify(&NotificationError{Code: 4})
 		case m := <-msgs:
+			var me *malformedError
+			if errors.As(m.err, &me) {
+				// Unlike the speaker, the receiver keeps routes, and the
+				// generated reader's error does not say where the NLRI is, so
+				// treat-as-withdraw (RFC 7606) is out of reach: reset.
+				r.log.Warn("bgp receiver: unreadable message", "remote", nc.RemoteAddr(), "err", me.Err, "msg", hex.EncodeToString(me.Msg))
+				if me.Type == wire.BGPType_Update {
+					return c.notify(&NotificationError{Code: 3}) // UPDATE message error, unspecific
+				}
+				return c.notify(&NotificationError{Code: 5})
+			}
 			if m.err != nil {
 				return c.notify(m.err)
 			}

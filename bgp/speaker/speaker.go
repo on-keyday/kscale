@@ -1,8 +1,10 @@
 package speaker
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -60,6 +62,13 @@ type Status struct {
 	// LastError is why the last session ended or a dial failed ("" before
 	// the first failure; kept while a later session is up).
 	LastError string
+	// UpdatesDiscarded counts the UPDATEs from the peer that the generated
+	// reader refused and that were dropped with the session kept, over the
+	// speaker's lifetime (see readPacket).
+	UpdatesDiscarded uint64
+	// LastDiscard is why the last of them could not be read ("" before the
+	// first).
+	LastDiscard string
 }
 
 // Status returns the session's current state.
@@ -193,17 +202,94 @@ type readResult struct {
 	err error
 }
 
-// readPacket reads one message. The generated reader rejects a wrong marker
-// and an unknown message type itself (bgp.bgn), so either ends the session
-// with a plain error; the peer gets no NOTIFICATION 1/1 or 1/3 for it.
+// maxMessageLen is the largest BGP message (RFC 4271 4.1).
+const maxMessageLen = 4096
+
+// minMessageLen is the smallest Length each message type may carry (RFC 4271
+// 4.2-4.5); a KEEPALIVE must be exactly this long.
+var minMessageLen = map[wire.BGPType]uint16{
+	wire.BGPType_Open:         29,
+	wire.BGPType_Update:       23,
+	wire.BGPType_Notification: 21,
+	wire.BGPType_Keepalive:    headerLen,
+}
+
+// Where the header's Length and Type fields sit, to quote them back in a
+// NOTIFICATION's data (RFC 4271 6.1): the octets as received, not re-encoded.
+const (
+	lengthOff = len(marker)
+	typeOff   = lengthOff + 2
+)
+
+// malformedError is a message whose header was sound but whose body the
+// generated reader refused. The whole message was consumed, so the next one
+// starts right after it and the session may go on.
+type malformedError struct {
+	Type wire.BGPType
+	Msg  []byte // the whole message, header included
+	Err  error  // the generated reader's error
+}
+
+func (e *malformedError) Error() string {
+	return fmt.Sprintf("bgp: unreadable %v message (%d octets): %v", e.Type, len(e.Msg), e.Err)
+}
+
+func (e *malformedError) Unwrap() error { return e.Err }
+
+// readPacket reads one message and keeps the framing whatever the body holds:
+// it checks the header (RFC 4271 6.1), reads exactly Length octets, and only
+// then decodes them with the generated reader.
+//   - A header error is a *NotificationError (1/1, 1/2 or 1/3 with the data
+//     6.1 asks for) for the caller to send; where the next message starts is
+//     then unknown, so the session must end.
+//   - A body the generated reader refuses is a *malformedError carrying the
+//     header (in the returned packet) and the raw message.
+//   - Anything else is the connection's error.
 func readPacket(r io.Reader) (wire.BGPPacket, error) {
+	var hb [headerLen]byte
+	if _, err := io.ReadFull(r, hb[:]); err != nil {
+		return wire.BGPPacket{}, err
+	}
+	if !bytes.Equal(hb[:len(marker)], marker[:]) {
+		return wire.BGPPacket{}, &NotificationError{Code: 1, Subcode: 1} // connection not synchronized
+	}
+	var h wire.BGPHeader
+	if err := h.DecodeExact(hb[:]); err != nil {
+		return wire.BGPPacket{}, err // the marker was checked: not expected
+	}
+	badLength := &NotificationError{Code: 1, Subcode: 2, Data: slices.Clone(hb[lengthOff:typeOff])}
+	if h.Length < headerLen || h.Length > maxMessageLen {
+		return wire.BGPPacket{}, badLength
+	}
+	minLen, known := minMessageLen[h.Type]
+	if !known {
+		return wire.BGPPacket{}, &NotificationError{Code: 1, Subcode: 3, Data: slices.Clone(hb[typeOff:])}
+	}
+	if h.Length < minLen || (h.Type == wire.BGPType_Keepalive && h.Length != headerLen) {
+		return wire.BGPPacket{}, badLength
+	}
+	msg := make([]byte, h.Length)
+	copy(msg, hb[:])
+	if _, err := io.ReadFull(r, msg[headerLen:]); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return wire.BGPPacket{}, err
+	}
+	// DecodeExactCopy runs the generated stream reader over msg. Not
+	// DecodeExact: in the generated slice decoder a subrange that is longer
+	// than its contents is not an error (a 5-octet NEXT_HOP decodes as its
+	// first 4), where the stream reader refuses it, as it always did here.
 	var p wire.BGPPacket
-	err := p.Read(r)
-	return p, err
+	if err := p.DecodeExactCopy(msg); err != nil {
+		return wire.BGPPacket{Header: h}, &malformedError{Type: h.Type, Msg: msg, Err: err}
+	}
+	return p, nil
 }
 
 // readLoop reads messages from nc into the returned channel until a read
-// fails or done is closed. The session owner closes done, then nc, so the
+// fails or done is closed. A *malformedError does not stop it: the framing
+// survives it (readPacket). The session owner closes done, then nc, so the
 // reader never blocks on a channel nobody drains.
 func readLoop(nc net.Conn, done <-chan struct{}) <-chan readResult {
 	msgs := make(chan readResult, 8)
@@ -215,7 +301,8 @@ func readLoop(nc net.Conn, done <-chan struct{}) <-chan readResult {
 			case <-done:
 				return
 			}
-			if err != nil {
+			var me *malformedError
+			if err != nil && !errors.As(err, &me) {
 				return
 			}
 		}
@@ -261,6 +348,16 @@ func (c *conn) next(ctx context.Context, msgs <-chan readResult, timeout time.Du
 	case <-t.C:
 		return wire.BGPPacket{}, &NotificationError{Code: 4} // hold timer expired
 	case r := <-msgs:
+		var me *malformedError
+		if errors.As(r.err, &me) {
+			// Before Established only an OPEN or a KEEPALIVE is expected, and a
+			// KEEPALIVE has no body to refuse.
+			c.log.Warn("bgp: unreadable message before Established", "err", me.Err, "type", me.Type, "msg", hex.EncodeToString(me.Msg))
+			if me.Type == wire.BGPType_Open {
+				return r.pkt, &NotificationError{Code: 2} // OPEN message error, unspecific (RFC 4271 4.5)
+			}
+			return r.pkt, &NotificationError{Code: 5} // FSM error
+		}
 		if r.err != nil {
 			return r.pkt, r.err
 		}
@@ -409,6 +506,15 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 				return err
 			}
 		case r := <-msgs:
+			var me *malformedError
+			if errors.As(r.err, &me) {
+				if me.Type != wire.BGPType_Update {
+					return c.notify(&NotificationError{Code: 5}) // an OPEN in Established
+				}
+				resetHold()
+				s.discardUpdate(me)
+				continue
+			}
 			if r.err != nil {
 				return c.notify(r.err)
 			}
@@ -510,6 +616,28 @@ func describeCapabilities(opts []wire.BGPOption) []string {
 		}
 	}
 	return out
+}
+
+// discardUpdate drops an UPDATE the generated reader refused and keeps the
+// session. RFC 7606 would treat its routes as withdrawn or drop the bad
+// attribute; the speaker uses no route from the peer, so either comes to
+// the same as dropping the whole message, and unlike a session reset it keeps
+// our announcements at the peer. The message is logged whole (RFC 7606
+// section 6) at the 1st, 2nd, 4th, 8th, ... discard, so a peer that sends a
+// table full of them cannot flood the log; Status counts every one.
+func (s *Speaker) discardUpdate(me *malformedError) {
+	var n uint64
+	s.setStatus(func(st *Status) {
+		st.UpdatesDiscarded++
+		n = st.UpdatesDiscarded
+		st.LastDiscard = me.Err.Error()
+	})
+	level := slog.LevelDebug
+	if n&(n-1) == 0 {
+		level = slog.LevelWarn
+	}
+	s.log.Log(context.Background(), level, "bgp: unreadable UPDATE from the peer discarded, session kept",
+		"peer", s.cfg.Peer, "discarded_total", n, "err", me.Err, "msg", hex.EncodeToString(me.Msg))
 }
 
 // logUpdate logs what the peer sent, by count only: routes from the peer are
