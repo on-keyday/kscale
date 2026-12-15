@@ -26,6 +26,8 @@ type NetdpMetrics struct {
     InEgressStaleTotal uint64
     PeerOutTotal uint64
     PeerReplyTotal uint64
+    InEgressIcmpTotal uint64
+    InEgressIcmpStaleTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -343,6 +345,46 @@ func (p *NetdpMetricsWithLock) IncrementPeerReplyTotal() {
     p.metrics.IncrementPeerReplyTotal()
 }
 
+func (p *NetdpMetrics) AddInEgressIcmpTotal(v uint64) {
+    atomic.AddUint64(&p.InEgressIcmpTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementInEgressIcmpTotal() {
+    p.AddInEgressIcmpTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddInEgressIcmpTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddInEgressIcmpTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementInEgressIcmpTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementInEgressIcmpTotal()
+}
+
+func (p *NetdpMetrics) AddInEgressIcmpStaleTotal(v uint64) {
+    atomic.AddUint64(&p.InEgressIcmpStaleTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementInEgressIcmpStaleTotal() {
+    p.AddInEgressIcmpStaleTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddInEgressIcmpStaleTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddInEgressIcmpStaleTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementInEgressIcmpStaleTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementInEgressIcmpStaleTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -375,6 +417,10 @@ type NetdpMetricsMetricsInterface interface {
     IncrementPeerOutTotal()
     AddPeerReplyTotal(v uint64)
     IncrementPeerReplyTotal()
+    AddInEgressIcmpTotal(v uint64)
+    IncrementInEgressIcmpTotal()
+    AddInEgressIcmpStaleTotal(v uint64)
+    IncrementInEgressIcmpStaleTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -443,6 +489,14 @@ func (p *NetdpMetrics) String() string {
  if p.PeerReplyTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("PeerReplyTotal: %v", p.PeerReplyTotal))
+ }
+ if p.InEgressIcmpTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("InEgressIcmpTotal: %v", p.InEgressIcmpTotal))
+ }
+ if p.InEgressIcmpStaleTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("InEgressIcmpStaleTotal: %v", p.InEgressIcmpStaleTotal))
  }
     buf.WriteString("}")
     return buf.String()

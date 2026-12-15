@@ -642,3 +642,260 @@ func countEntries(t *testing.T, d *Datapath, name string) int {
 	}
 	return n
 }
+
+// ICMP errors about an egress session (RFC 5508 REQ-4): a router on the path
+// reports on a packet the SNAT sent, quoting it as it left the node.
+
+var pathRouter = netip.MustParseAddr("198.51.100.1") // the error's own source
+
+// icmpError is what arrives on the NIC from src: an ICMP error of typ/code
+// (rest: its 4 type-specific bytes, the next-hop MTU for Fragmentation Needed)
+// quoting the IPv4 packet the node sent from the SNAT address, sport, to
+// remote:dport. opts are IPv4 options for the quoted header (a multiple of 4).
+// quoteL4 bytes of the quoted transport header follow it.
+func icmpError(src netip.Addr, typ, code byte, rest uint32, proto byte, remote netip.Addr, sport, dport uint16,
+	opts []byte, quoteL4 int) []byte {
+	var l4 []byte
+	if proto == 17 {
+		l4 = udpDatagram(nodeIP, remote, sport, dport, []byte("query"), false)
+	} else {
+		l4 = tcpSegmentFlags(nodeIP, remote, sport, dport, 0x18, []byte("query"))
+	}
+	qh := ipHeader(nodeIP, remote, proto, len(opts)+len(l4))
+	qh[0] = 0x40 | byte((20+len(opts))/4)
+	qh[6] = 0x40 // DF
+	qh = append(qh, opts...)
+	binary.BigEndian.PutUint16(qh[10:], 0)
+	binary.BigEndian.PutUint16(qh[10:], csum(qh, 0))
+	quote := append(qh, l4[:quoteL4]...)
+	msg := make([]byte, 8, 8+len(quote))
+	msg[0], msg[1] = typ, code
+	binary.BigEndian.PutUint32(msg[4:], rest)
+	msg = append(msg, quote...)
+	binary.BigEndian.PutUint16(msg[2:], csum(msg, 0))
+	return append(eth(nicMAC, routerMAC), append(ipHeader(src, nodeIP, 1, len(msg)), msg...)...)
+}
+
+// verifyICMPError checks an error rewritten for the pod: outer from src to the
+// pod, the quote from the pod's address and port, valid IPv4 and ICMP
+// checksums, everything else as it came in.
+func verifyICMPError(t *testing.T, name string, in, pkt []byte, src netip.Addr, podPort uint16) {
+	t.Helper()
+	if got := net.HardwareAddr(pkt[0:6]); got.String() != podMAC.String() {
+		t.Errorf("%s: eth dst = %v, want pod MAC", name, got)
+	}
+	if got := net.HardwareAddr(pkt[6:12]); got.String() != hostMAC.String() {
+		t.Errorf("%s: eth src = %v, want host veth MAC", name, got)
+	}
+	ip := pkt[14:34]
+	if got := netip.AddrFrom4([4]byte(ip[12:16])); got != src {
+		t.Errorf("%s: ip src = %v, want %v", name, got, src)
+	}
+	if got := netip.AddrFrom4([4]byte(ip[16:20])); got != podIP {
+		t.Errorf("%s: ip dst = %v, want the pod %v", name, got, podIP)
+	}
+	if c := csum(ip, 0); c != 0 {
+		t.Errorf("%s: ipv4 checksum invalid (residue %#x)", name, c)
+	}
+	msg := pkt[34:len(in)]
+	if c := csum(msg, 0); c != 0 {
+		t.Errorf("%s: icmp checksum invalid (residue %#x)", name, c)
+	}
+	if string(msg[:2]) != string(in[34:36]) || string(msg[4:8]) != string(in[38:42]) {
+		t.Errorf("%s: icmp type/code/rest changed: % x, was % x", name, msg[:8], in[34:42])
+	}
+	qhl := int(msg[8]&0x0f) * 4
+	qh := msg[8 : 8+qhl]
+	if got := netip.AddrFrom4([4]byte(qh[12:16])); got != podIP {
+		t.Errorf("%s: quoted src = %v, want the pod %v", name, got, podIP)
+	}
+	if c := csum(qh, 0); c != 0 {
+		t.Errorf("%s: quoted ipv4 checksum invalid (residue %#x)", name, c)
+	}
+	if p := binary.BigEndian.Uint16(msg[8+qhl:]); p != podPort {
+		t.Errorf("%s: quoted source port %d, want the pod's %d", name, p, podPort)
+	}
+	// Only the quoted source address, its checksum and the source port change.
+	want := append([]byte{}, in[42:len(in)]...)
+	copy(want[12:16], qh[12:16])
+	copy(want[10:12], qh[10:12])
+	copy(want[qhl:qhl+2], msg[8+qhl:8+qhl+2])
+	if string(msg[8:]) != string(want) {
+		t.Errorf("%s: quote changed beyond its source:\n got % x\nwant % x", name, msg[8:], want)
+	}
+}
+
+func TestEgressICMPErrorReturnsToPod(t *testing.T) {
+	d := loadEgressForTest(t)
+	_, tcpPort := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
+	_, udpPort := sendOut(t, d, podSend(podIP, remoteDNS, 17, 50000, 53, 0, false))
+	if tcpPort == 0 || udpPort == 0 {
+		t.Fatal("no session")
+	}
+	opts := []byte{0x01, 0x01, 0x01, 0x00} // NOP NOP NOP EOL
+	cases := []struct {
+		name string
+		in   []byte
+		port uint16
+	}{
+		// From a router on the path, not the remote: frag-needed with a 1400 MTU.
+		{"tcp frag needed", icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, tcpPort, 443, nil, 20), 40001},
+		{"tcp time exceeded", icmpError(pathRouter, 11, 0, 0, 6, remoteWeb, tcpPort, 443, nil, 8), 40001},
+		{"udp port unreachable", icmpError(remoteDNS, 3, 3, 0, 17, remoteDNS, udpPort, 53, nil, 8), 50000},
+		{"quote with ip options", icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, tcpPort, 443, opts, 8), 40001},
+		{"parameter problem", icmpError(pathRouter, 12, 0, 0, 17, remoteDNS, udpPort, 53, nil, 8), 50000},
+	}
+	for _, c := range cases {
+		ret, out := run(t, d.coll.Programs["netdp_ingress"], c.in)
+		if ret != tcActRedirect {
+			t.Errorf("%s: verdict %d, want TC_ACT_REDIRECT", c.name, ret)
+			continue
+		}
+		src := netip.AddrFrom4([4]byte(c.in[26:30]))
+		verifyICMPError(t, c.name, c.in, out, src, c.port)
+	}
+	if n := counter(t, d, "in_egress_icmp"); n != uint64(len(cases)) {
+		t.Errorf("in_egress_icmp = %d, want %d", n, len(cases))
+	}
+	if n := counter(t, d, "in_egress_icmp_stale"); n != 0 {
+		t.Errorf("in_egress_icmp_stale = %d, want 0", n)
+	}
+}
+
+// An error that no live, allowed session matches stays the node's, unchanged.
+func TestEgressICMPErrorLeftAloneUnlessItsSession(t *testing.T) {
+	d := loadEgressForTest(t)
+	_, p := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
+	if p == 0 {
+		t.Fatal("no session")
+	}
+	free := snatPortLo
+	if free == p {
+		free++
+	}
+	// quoting a packet from another source than the SNAT address
+	other := icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, p, 443, nil, 8)
+	copy(other[42+12:42+16], lanNodeIP.AsSlice())
+	// a quote cut before the ports, followed by trailing bytes past the IPv4
+	// packet (as a NIC may deliver) that would read as ports
+	cut := icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, p, 443, nil, 2)
+	cut = append(cut, 0, 0, 0, 0)
+	binary.BigEndian.PutUint16(cut[42+20+2:], 443)
+	cases := []struct {
+		name  string
+		in    []byte
+		stale bool
+	}{
+		{"port with no reservation", icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, free, 443, nil, 8), true},
+		{"other remote port", icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, p, 444, nil, 8), true},
+		{"other remote address", icmpError(pathRouter, 3, 4, 1400, 6, netip.MustParseAddr("203.0.113.8"), p, 443, nil, 8), true},
+		{"other proto", icmpError(pathRouter, 3, 3, 0, 17, remoteWeb, p, 443, nil, 8), true},
+		{"port outside the range (the node's own)", icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, 22, 443, nil, 8), false},
+		{"not an error (redirect)", icmpError(pathRouter, 5, 1, 0, 6, remoteWeb, p, 443, nil, 8), false},
+		{"quote not from the SNAT address", other, false},
+		{"quote cut before the ports", icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, p, 443, nil, 2), false},
+		{"quote cut, trailing bytes after the packet", cut, false},
+		{"from one of the node's addresses", icmpError(lanNodeIP, 3, 4, 1400, 6, remoteWeb, p, 443, nil, 8), false},
+		{"from a pod of the node", icmpError(podIP2, 3, 4, 1400, 6, remoteWeb, p, 443, nil, 8), false},
+	}
+	for _, c := range cases {
+		stale := counter(t, d, "in_egress_icmp_stale")
+		ret, out := run(t, d.coll.Programs["netdp_ingress"], c.in)
+		if ret != tcActOK {
+			t.Errorf("%s: verdict %d, want TC_ACT_OK", c.name, ret)
+		}
+		if string(out[:len(c.in)]) != string(c.in) {
+			t.Errorf("%s: packet modified although it was passed through", c.name)
+		}
+		want := stale
+		if c.stale {
+			want++
+		}
+		if n := counter(t, d, "in_egress_icmp_stale"); n != want {
+			t.Errorf("%s: in_egress_icmp_stale = %d, want %d", c.name, n, want)
+		}
+	}
+	if n := counter(t, d, "in_egress_icmp"); n != 0 {
+		t.Errorf("in_egress_icmp = %d, want 0", n)
+	}
+}
+
+// An expired session, or one whose declaration was removed, gets no error.
+func TestEgressICMPErrorNeedsLiveAllowedSession(t *testing.T) {
+	d := loadEgressForTest(t)
+	_, p := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
+	if p == 0 {
+		t.Fatal("no session")
+	}
+	in := icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, p, 443, nil, 8)
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], in); ret != tcActRedirect {
+		t.Fatalf("live session: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	d.mu.Lock()
+	saved := d.egress
+	d.egress = map[egressAllowKey]uint8{}
+	err := syncEgress(d.coll, d.egress)
+	d.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], in); ret != tcActOK {
+		t.Errorf("allow removed: verdict %d, want TC_ACT_OK", ret)
+	}
+	d.mu.Lock()
+	d.egress = saved
+	err = syncEgress(d.coll, d.egress)
+	d.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], in); ret != tcActRedirect {
+		t.Fatalf("allow restored: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	// Unanswered: the transitory timeout applies.
+	if err := d.setSNATTimeouts(20*time.Millisecond, 20*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], in); ret != tcActOK {
+		t.Errorf("expired session: verdict %d, want TC_ACT_OK", ret)
+	}
+	if n := counter(t, d, "in_egress_icmp_stale"); n != 2 {
+		t.Errorf("in_egress_icmp_stale = %d, want 2", n)
+	}
+}
+
+// An error neither keeps a session alive nor moves its state (RFC 7857 §7.1).
+func TestEgressICMPErrorDoesNotRefreshSession(t *testing.T) {
+	d := loadEgressForTest(t)
+	_, p := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
+	if p == 0 {
+		t.Fatal("no session")
+	}
+	m := d.coll.Maps["netdp_snat"]
+	k := snatKey{PodIP: podIP.As4(), RemoteIP: remoteWeb.As4(), PodPort: be16(40001), RemotePort: be16(443), Proto: ipprotoTCP}
+	var v snatVal
+	if err := m.Lookup(k, &v); err != nil {
+		t.Fatal(err)
+	}
+	// Older than FLOW_REFRESH_NS, so a packet that refreshed it would move it.
+	v.Seen -= uint64(2 * time.Second)
+	if err := m.Put(k, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range [][]byte{
+		icmpError(pathRouter, 3, 4, 1400, 6, remoteWeb, p, 443, nil, 8),
+		icmpError(remoteWeb, 3, 3, 0, 6, remoteWeb, p, 443, nil, 8),
+	} {
+		if ret, _ := run(t, d.coll.Programs["netdp_ingress"], in); ret != tcActRedirect {
+			t.Fatalf("verdict %d, want TC_ACT_REDIRECT", ret)
+		}
+	}
+	var after snatVal
+	if err := m.Lookup(k, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Seen != v.Seen || after.State != v.State {
+		t.Errorf("session moved: seen %d state %d, want %d %d", after.Seen, after.State, v.Seen, v.State)
+	}
+}

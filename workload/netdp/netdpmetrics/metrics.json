@@ -80,6 +80,16 @@
             "name": "peer_reply_total",
             "type": "uint64",
             "help": "Replies a pod sent on a peer port to the pod that dialled it, SNATed to the pods' gateway and redirected back into the dialler."
+        },
+        {
+            "name": "in_egress_icmp_total",
+            "type": "uint64",
+            "help": "ICMP errors (Destination Unreachable, Time Exceeded, Parameter Problem) about a pod's egress session, rewritten back to the pod and redirected into it."
+        },
+        {
+            "name": "in_egress_icmp_stale_total",
+            "type": "uint64",
+            "help": "ICMP errors to the SNAT address quoting a SNAT port that no live, still allowed session holds (left to the kernel)."
         }
     ]
 }

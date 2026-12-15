@@ -255,6 +255,38 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_in_egress_icmp_total",
+            "help": "ICMP errors (Destination Unreachable, Time Exceeded, Parameter Problem) about a pod's egress session, rewritten back to the pod and redirected into it.",
+            "long_name": "WorkloadNetdpInEgressIcmpTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.InEgressIcmpTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_in_egress_icmp_stale_total",
+            "help": "ICMP errors to the SNAT address quoting a SNAT port that no live, still allowed session holds (left to the kernel).",
+            "long_name": "WorkloadNetdpInEgressIcmpStaleTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.InEgressIcmpStaleTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

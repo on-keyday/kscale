@@ -113,6 +113,8 @@ type PromMetrics struct {
 	WorkloadNetdpInEgressStaleTotal         uint64
 	WorkloadNetdpPeerOutTotal               uint64
 	WorkloadNetdpPeerReplyTotal             uint64
+	WorkloadNetdpInEgressIcmpTotal          uint64
+	WorkloadNetdpInEgressIcmpStaleTotal     uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -254,6 +256,8 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpInEgressStaleTotal = uint64(stat.NetdpStats.InEgressStaleTotal)
 	s.WorkloadNetdpPeerOutTotal = uint64(stat.NetdpStats.PeerOutTotal)
 	s.WorkloadNetdpPeerReplyTotal = uint64(stat.NetdpStats.PeerReplyTotal)
+	s.WorkloadNetdpInEgressIcmpTotal = uint64(stat.NetdpStats.InEgressIcmpTotal)
+	s.WorkloadNetdpInEgressIcmpStaleTotal = uint64(stat.NetdpStats.InEgressIcmpStaleTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -635,6 +639,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_peer_reply_total", "Replies a pod sent on a peer port to the pod that dialled it, SNATed to the pods' gateway and redirected back into the dialler.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpPeerReplyTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_egress_icmp_total", "ICMP errors (Destination Unreachable, Time Exceeded, Parameter Problem) about a pod's egress session, rewritten back to the pod and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInEgressIcmpTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_egress_icmp_stale_total", "ICMP errors to the SNAT address quoting a SNAT port that no live, still allowed session holds (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInEgressIcmpStaleTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

@@ -250,7 +250,8 @@ func protoNumber(p string) (uint8, error) {
 
 // Counter names, in the C enum's order.
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
-	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply"}
+	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
+	"in_egress_icmp", "in_egress_icmp_stale"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -1226,22 +1227,24 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		return netdpmetrics.NetdpMetrics{}, err
 	}
 	return netdpmetrics.NetdpMetrics{
-		InSteeredTotal:     c["in_steered"],
-		InNotLbSrcTotal:    c["in_not_lb_src"],
-		InNoPortTotal:      c["in_no_port"],
-		InErrTotal:         c["in_err"],
-		OutSnatTotal:       c["out_snat"],
-		OutErrTotal:        c["out_err"],
-		OutLocalTotal:      c["out_local"],
-		OutDeniedTotal:     c["out_denied"],
-		OutNoFlowTotal:     c["out_no_flow"],
-		OutEgressTotal:     c["out_egress"],
-		OutEgressFullTotal: c["out_egress_full"],
-		InEgressTotal:      c["in_egress"],
-		InEgressStaleTotal: c["in_egress_stale"],
-		PeerOutTotal:       c["peer_out"],
-		PeerReplyTotal:     c["peer_reply"],
-		SteeredPorts:       uint64(len(ports)),
+		InSteeredTotal:         c["in_steered"],
+		InNotLbSrcTotal:        c["in_not_lb_src"],
+		InNoPortTotal:          c["in_no_port"],
+		InErrTotal:             c["in_err"],
+		OutSnatTotal:           c["out_snat"],
+		OutErrTotal:            c["out_err"],
+		OutLocalTotal:          c["out_local"],
+		OutDeniedTotal:         c["out_denied"],
+		OutNoFlowTotal:         c["out_no_flow"],
+		OutEgressTotal:         c["out_egress"],
+		OutEgressFullTotal:     c["out_egress_full"],
+		InEgressTotal:          c["in_egress"],
+		InEgressStaleTotal:     c["in_egress_stale"],
+		PeerOutTotal:           c["peer_out"],
+		PeerReplyTotal:         c["peer_reply"],
+		InEgressIcmpTotal:      c["in_egress_icmp"],
+		InEgressIcmpStaleTotal: c["in_egress_icmp_stale"],
+		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }
 
