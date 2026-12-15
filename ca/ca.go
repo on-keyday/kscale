@@ -91,7 +91,9 @@ func (ca *CA) GetSuffixCommonNames(suffix string) ([]string, error) {
 	}
 	certIndex := ca.storage.ListCertificates(ca.mgrID)
 	certNames := make([]string, 0)
-	now := time.Now()
+	// The CA's clock, which IssueCertificate also uses to decide that a name's certificate
+	// has expired and may be replaced: a name left out here can be enrolled again.
+	now := ca.clock()
 	for _, idx := range certIndex {
 		name := string(idx.Name.Name)
 		if !strings.HasSuffix(name, suffix) {
