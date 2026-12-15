@@ -1,30 +1,67 @@
-#include <assert.h>
-#include <stdint.h>
-#include <linux/bpf.h>
-#include <linux/if_ether.h>
-#include <netinet/ip6.h>
-#include <netinet/in.h>
-#include <netinet/ip.h>
-#include <netinet/tcp.h>
-// BSD-style IPv6 version macros: glibc on some distributions (Arch) defines them
-// in <netinet/ip6.h>, others (Debian) do not.
-#ifndef IPV6_VERSION
-#define IPV6_VERSION      0x60
-#endif
-#ifndef IPV6_VERSION_MASK
-#define IPV6_VERSION_MASK 0xf0
-#endif
-#include <netinet/udp.h>
-#include <netinet/ip_icmp.h>
-#include <stdbool.h>
-
-
-#include <bpf/bpf_helpers.h>
+// Kernel uapi, libbpf and clang's own stdbool.h / stddef.h only, no glibc: see
+// the Makefile. lb.h comes first: it defines uint8_t and the other fixed-width
+// types.
 #include "lb.h"
+#include <linux/bpf.h>
+#include <linux/errno.h>
+#include <linux/if_ether.h>
+#include <linux/in.h>
+#include <linux/ip.h>
+#include <linux/ipv6.h>
+#include <linux/tcp.h>
+#include <linux/udp.h>
+#include <bpf/bpf_endian.h>
+#include <bpf/bpf_helpers.h>
 
-#include <stdint.h>
-#include <sys/types.h>
-#include <errno.h>
+#define htons(x) bpf_htons(x)
+#define ntohs(x) bpf_ntohs(x)
+#define htonl(x) bpf_htonl(x)
+#define ntohl(x) bpf_ntohl(x)
+
+// What glibc's headers used to give: the IPv4 fragment field (RFC 791), the
+// IPv6 version nibble (RFC 8200), and the TCP flags byte and the four bits in
+// front of it (RFC 9293), read as bytes. linux/ipv6.h and linux/tcp.h have them
+// only as bitfields, and how linux/tcp.h splits the four bits differs between
+// versions (res1:4, later ae:1 + res1:3).
+#define IP_DF             0x4000
+#define IP_OFFMASK        0x1fff
+#define IPV6_VERSION      0x60
+#define IPV6_VERSION_MASK 0xf0
+#define IPV6_VFC(ip6)     (*(const uint8_t*)(ip6))
+#define TCP_X2(tcp)       (((const uint8_t*)(tcp))[12] & 0x0f)
+#define TCP_FLAGS(tcp)    (((const uint8_t*)(tcp))[13])
+#define TH_FIN  0x01
+#define TH_SYN  0x02
+#define TH_RST  0x04
+#define TH_PUSH 0x08
+#define TH_ACK  0x10
+#define TH_URG  0x20
+// glibc's ENOTSUP is EOPNOTSUPP; the uapi has only the latter.
+#define ENOTSUP EOPNOTSUPP
+
+// The ICMPv4 header (RFC 792), laid out as linux/icmp.h's struct icmphdr.
+// linux/icmp.h itself is not included: it includes linux/if.h, which includes
+// glibc's sys/socket.h.
+struct icmphdr {
+  uint8_t type;
+  uint8_t code;
+  uint16_t checksum;
+  union {
+    struct {
+      uint16_t id;
+      uint16_t sequence;
+    } echo;
+    uint32_t gateway;
+    struct {
+      uint16_t unused;
+      uint16_t mtu;
+    } frag;
+  } un;
+};
+#define ICMP_ECHOREPLY    0
+#define ICMP_DEST_UNREACH 3
+#define ICMP_ECHO         8
+#define ICMP_FRAG_NEEDED  4
 
 #define PACKED __attribute__((__packed__))
 #define ALIGN8 __attribute__((aligned(8)))
@@ -883,6 +920,37 @@ struct test_decrypt { /* go: */
   uint8_t is_short_server_id; // 1 if short server id, 0 if long server id
 } PACKED;
 
+// One BPF subprogram per connection ID length. connection_id_decrypt needs its
+// length as a constant (its copies are __builtin_memcpy of fixed sizes), so the
+// test cannot pass the length at run time. Inlining all twenty lengths into
+// test_decrypt gave it one frame over the 512-byte BPF stack with newer clang
+// (each copy keeps its own bpf_printk argument arrays); as subprograms each
+// length has its own frame, and only one of them is on the stack at a time.
+#define DEFINE_TEST_DECRYPT_LEN(n) \
+  static __noinline int test_decrypt_len_##n(uint8_t* io, bool short_server_id, struct stat_counters* c) { \
+    return connection_id_decrypt(io, io, n, short_server_id, "test", c); \
+  }
+DEFINE_TEST_DECRYPT_LEN(1)
+DEFINE_TEST_DECRYPT_LEN(2)
+DEFINE_TEST_DECRYPT_LEN(3)
+DEFINE_TEST_DECRYPT_LEN(4)
+DEFINE_TEST_DECRYPT_LEN(5)
+DEFINE_TEST_DECRYPT_LEN(6)
+DEFINE_TEST_DECRYPT_LEN(7)
+DEFINE_TEST_DECRYPT_LEN(8)
+DEFINE_TEST_DECRYPT_LEN(9)
+DEFINE_TEST_DECRYPT_LEN(10)
+DEFINE_TEST_DECRYPT_LEN(11)
+DEFINE_TEST_DECRYPT_LEN(12)
+DEFINE_TEST_DECRYPT_LEN(13)
+DEFINE_TEST_DECRYPT_LEN(14)
+DEFINE_TEST_DECRYPT_LEN(15)
+DEFINE_TEST_DECRYPT_LEN(16)
+DEFINE_TEST_DECRYPT_LEN(17)
+DEFINE_TEST_DECRYPT_LEN(18)
+DEFINE_TEST_DECRYPT_LEN(19)
+DEFINE_TEST_DECRYPT_LEN(20)
+
 SEC("xdp")
 int test_decrypt(struct xdp_md* ctx) {
   void* data_raw = (void*)(uint64_t)ctx->data;
@@ -892,13 +960,21 @@ int test_decrypt(struct xdp_md* ctx) {
     return -EINVAL;
   }
   struct test_decrypt* data = (struct test_decrypt*)data_raw;
-  struct stat_counters c;
+  // The counters come from stat_counters_map, as in lb_main: a struct
+  // stat_counters on the stack would take most of the 512 bytes that this frame
+  // and the subprogram's share.
+  const uint32_t map_key_zero = 0;
+  struct stat_counters* c = bpf_map_lookup_elem(&stat_counters_map, &map_key_zero);
+  if (!c) {
+    return -ENOENT;
+  }
   uint8_t input_output[21];
   for(int i = 0; i < sizeof(data->connection_id); i++) {
     input_output[i] = data->connection_id[i];
   }
+  bool short_server_id = data->is_short_server_id;
   int res;
-#define DO_DECRYPT(n) case n: res = connection_id_decrypt(input_output, input_output,  n ,data->is_short_server_id,"test", &c);break;
+#define DO_DECRYPT(n) case n: res = test_decrypt_len_##n(input_output, short_server_id, c); break;
   switch(data->len) {
     DO_DECRYPT(1)
     DO_DECRYPT(2)
@@ -924,6 +1000,16 @@ int test_decrypt(struct xdp_md* ctx) {
       debugk("ASSERTION FAILURE: len %d is not in range [1,20]", data->len);
       return -EINVAL;
   }
+#undef DO_DECRYPT
+  // Re-derive the packet pointers, so the write-back does not depend on the
+  // verifier keeping their range across the subprogram call (it drops them after
+  // a callee that may change packet data; these do not, today).
+  data_raw = (void*)(uint64_t)ctx->data;
+  data_end = (void*)(uint64_t)ctx->data_end;
+  if (data_raw + sizeof(struct test_decrypt) > data_end) {
+    return -EINVAL;
+  }
+  data = (struct test_decrypt*)data_raw;
   for(int i = 0; i < sizeof(data->connection_id); i++) {
     data->connection_id[i] = input_output[i];
   }
@@ -1240,7 +1326,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       }
 
       struct tcphdr* tcp = (struct tcphdr*)(next_ptr);
-#define FLAG_IS(FLAG) ((tcp->th_flags & FLAG) != 0)
+#define FLAG_IS(FLAG) ((TCP_FLAGS(tcp) & FLAG) != 0)
       bool flag_found = false;
       if(FLAG_IS(TH_SYN)) {
         if(FLAG_IS(TH_ACK)) {
@@ -1248,7 +1334,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
         }
         else{
           ++c->tcp_syn_packet_total;
-          count_isn_lsb(ntohl(tcp->th_seq));
+          count_isn_lsb(ntohl(tcp->seq));
         }
         flag_found = true;
       }
@@ -1281,7 +1367,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
         flag_found = true;
       }
       if(!flag_found) {
-        if(tcp->th_x2) { /* other flags */
+        if(TCP_X2(tcp)) { /* other flags */
           ++c->tcp_other_flag_packet_total;
         } else {
           ++c->tcp_no_flag_packet_total;
@@ -1454,7 +1540,7 @@ __always_inline bool is_pure_syn(void* data, void* data_end, uint8_t protocol) {
         return false;
    }
    struct tcphdr* tcp = (struct tcphdr*)data;
-   return (tcp->th_flags & TH_SYN) != 0 && (tcp->th_flags & TH_ACK) == 0;
+   return (TCP_FLAGS(tcp) & TH_SYN) != 0 && (TCP_FLAGS(tcp) & TH_ACK) == 0;
 }
 
 SEC("xdp")
@@ -1595,41 +1681,41 @@ int lb_main(struct xdp_md* ctx) {
   }
   else if(eth->h_proto == htons(ETH_P_IPV6)) {
       // Check if the packet is long enough to contain the headers we need.
-      if (data + sizeof(struct ethhdr) + sizeof(struct ip6_hdr)  >
+      if (data + sizeof(struct ethhdr) + sizeof(struct ipv6hdr)  >
           data_end) {
         ++c->too_short_packet_total;
         EXIT(XDP_PASS);
       }
-      struct ip6_hdr* ipv6 = (struct ip6_hdr*)(eth + 1);
-      uint16_t dest_port = get_dest_port(ipv6 + 1, data_end, ipv6->ip6_nxt);
-      count_src_ip((uint8_t*)&ipv6->ip6_src, 6, ipv6->ip6_nxt, dest_port, is_pure_syn(ipv6 + 1, data_end, ipv6->ip6_nxt));
+      struct ipv6hdr* ipv6 = (struct ipv6hdr*)(eth + 1);
+      uint16_t dest_port = get_dest_port(ipv6 + 1, data_end, ipv6->nexthdr);
+      count_src_ip((uint8_t*)&ipv6->saddr, 6, ipv6->nexthdr, dest_port, is_pure_syn(ipv6 + 1, data_end, ipv6->nexthdr));
 
       // Check if the packet is IPv6, has no extension headers, is destined to the VIP,
       // and is a UDP packet.
-      if ((ipv6->ip6_vfc  & IPV6_VERSION_MASK) != IPV6_VERSION) {
+      if ((IPV6_VFC(ipv6) & IPV6_VERSION_MASK) != IPV6_VERSION) {
         ++c->non_ipv6_packet_total;
         EXIT(XDP_PASS);
       }
-      if (ipv6->ip6_nxt != IPPROTO_TCP && ipv6->ip6_nxt != IPPROTO_UDP) {
+      if (ipv6->nexthdr != IPPROTO_TCP && ipv6->nexthdr != IPPROTO_UDP) {
         ++c->non_supported_proto_packet_total;
         EXIT(XDP_PASS);
       }
-      if (!ipv6_addr_equal(ipv6->ip6_dst.s6_addr, config->vipv6_address)) {
+      if (!ipv6_addr_equal(ipv6->daddr.s6_addr, config->vipv6_address)) {
         ++c->no_vip_match_total;
         EXIT(XDP_PASS);
       }
 
       // Source blocks, as for IPv4 (VIP-destined only; what is not TCP/UDP has
       // passed above).
-      if (source_blocked(ipv6->ip6_src.s6_addr, true, c)) {
+      if (source_blocked(ipv6->saddr.s6_addr, true, c)) {
         EXIT(XDP_DROP);
       }
 
-      int err = handle_transport(ctx, htons(ETH_P_IPV6), &dest, ipv6 + 1, (uint8_t*)&ipv6->ip6_src, config->vipv6_address, sizeof(struct ethhdr) + sizeof(struct ip6_hdr), ipv6->ip6_nxt, config, c);
+      int err = handle_transport(ctx, htons(ETH_P_IPV6), &dest, ipv6 + 1, (uint8_t*)&ipv6->saddr, config->vipv6_address, sizeof(struct ethhdr) + sizeof(struct ipv6hdr), ipv6->nexthdr, config, c);
       if(err != XDP_TX) {
         return err; // if not XDP_TX, we should not continue
       }
-      total_len = ntohs(ipv6->ip6_plen) + sizeof(struct ip6_hdr);
+      total_len = ntohs(ipv6->payload_len) + sizeof(struct ipv6hdr);
   }
   else if(eth->h_proto == htons(ETH_P_ARP)) {
       // ARP packet, just pass
@@ -1715,8 +1801,8 @@ int lb_main(struct xdp_md* ctx) {
   // but a veth does not, so assuming ETH_ZLEN (as this used to) cut an unpadded
   // short packet — an option-less TCP ACK, a small UDP datagram — below its own
   // IP length, and the receiver dropped it as invalid.
-  ssize_t padding = (ssize_t)(ctx->data_end - ctx->data) -
-                    (ssize_t)(sizeof(struct ethhdr) + sizeof(struct iphdr) + total_len);
+  long padding = (long)(ctx->data_end - ctx->data) -
+                    (long)(sizeof(struct ethhdr) + sizeof(struct iphdr) + total_len);
   if (padding > 0) {
     if (bpf_xdp_adjust_tail(ctx, -padding)) {
       ++c->failed_adjust_tail_total;

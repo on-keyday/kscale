@@ -1,9 +1,5 @@
 #include "lb.h"
-#include <bpf/bpf_helpers.h>
-#include <errno.h>
-#include <bpf/bpf_tracing.h>
-#include <linux/bpf.h>
-#include <stdint.h>
+#include <linux/errno.h>
 __always_inline int crypto_ctx_insert(bpf_crypto_ctx_t * __kptr ctx)
 {
 	struct __crypto_ctx_value local, *v;

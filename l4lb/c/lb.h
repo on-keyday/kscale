@@ -1,9 +1,23 @@
 #pragma once
-#include <assert.h>
+// Kernel uapi, libbpf and clang's own stdbool.h / stddef.h only, no glibc: see
+// the Makefile.
+#include <stdbool.h>
+#include <stddef.h>
+#include <linux/types.h>
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
-#include <stdint.h>
+// The fixed-width integer types, from the uapi's. Not <stdint.h>: outside
+// -ffreestanding clang's stdint.h includes glibc's, and -ffreestanding also
+// turns off the builtins (memcpy, memset) the code relies on.
+typedef __u8 uint8_t;
+typedef __u16 uint16_t;
+typedef __u32 uint32_t;
+typedef __u64 uint64_t;
+typedef __s8 int8_t;
+typedef __s16 int16_t;
+typedef __s32 int32_t;
+typedef __s64 int64_t;
 
 struct bpf_crypto_params {
 	char type[14];
@@ -57,6 +71,9 @@ int bpf_crypto_encrypt(bpf_crypto_ctx_t *ctx, const struct bpf_dynptr *src,
             const struct bpf_dynptr *dst, const struct bpf_dynptr *iv) __ksym;
 void bpf_crypto_ctx_release(bpf_crypto_ctx_t *ctx) __ksym;
 
+// __kptr is btf_type_tag("kptr"): the tag in the object's BTF is what makes the
+// kernel treat ctx as a kptr field, which bpf_kptr_xchg needs. Clang before 15
+// leaves the tag out (the Makefile's check-kptr catches it).
 struct __crypto_ctx_value {
 	struct bpf_crypto_ctx  __kptr* ctx;
 };
