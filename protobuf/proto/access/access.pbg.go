@@ -20685,8 +20685,9 @@ func (p *ResourceUserHierarchyAuthorityActionWatchArgsDTO) Append(w []byte) ([]b
 }
 
 type ResourceVipActionApplyArgsDTO struct {
-	Vip      string `json:"vip,omitempty"`
-	IcmpEcho bool   `json:"icmp_echo,omitempty"`
+	Vip        string `json:"vip,omitempty"`
+	IcmpEcho   bool   `json:"icmp_echo,omitempty"`
+	PortFilter bool   `json:"port_filter,omitempty"`
 }
 
 func (p *ResourceVipActionApplyArgsDTO) Read(data io.Reader) error {
@@ -20712,6 +20713,12 @@ func (p *ResourceVipActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field IcmpEcho unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.IcmpEcho = (*val).Value != 0
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -20741,6 +20748,12 @@ func (p *ResourceVipActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field IcmpEcho unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.IcmpEcho = (*val).Value != 0
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -20767,6 +20780,12 @@ func (p *ResourceVipActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field IcmpEcho unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.IcmpEcho = (*val).Value != 0
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -20792,6 +20811,20 @@ func (p *ResourceVipActionApplyArgsDTO) Encode(w io.Writer) error {
 		{
 			bVal := uint64(0)
 			if p.IcmpEcho {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
@@ -20827,6 +20860,20 @@ func (p *ResourceVipActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceVipActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
@@ -20848,6 +20895,22 @@ func (p *ResourceVipActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 		{
 			bVal := uint64(0)
 			if p.IcmpEcho {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
@@ -48369,9 +48432,10 @@ func (p *ResourceUserHierarchyAuthorityActionWatchResponseDTO) Append(w []byte) 
 }
 
 type ResourceVipActionApplyResponseDTO struct {
-	Vip       string   `json:"vip,omitempty"`
-	IcmpEcho  bool     `json:"icmp_echo,omitempty"`
-	AppliedOn []string `json:"applied_on,omitempty"`
+	Vip        string   `json:"vip,omitempty"`
+	IcmpEcho   bool     `json:"icmp_echo,omitempty"`
+	AppliedOn  []string `json:"applied_on,omitempty"`
+	PortFilter bool     `json:"port_filter,omitempty"`
 }
 
 func (p *ResourceVipActionApplyResponseDTO) Read(data io.Reader) error {
@@ -48407,6 +48471,12 @@ func (p *ResourceVipActionApplyResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.AppliedOn = append(p.AppliedOn, tmp)
 			}
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -48446,6 +48516,12 @@ func (p *ResourceVipActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) error
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.AppliedOn = append(p.AppliedOn, tmp)
 			}
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -48482,6 +48558,12 @@ func (p *ResourceVipActionApplyResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.AppliedOn = append(p.AppliedOn, tmp)
 			}
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -48524,6 +48606,20 @@ func (p *ResourceVipActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(4)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceVipActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -48556,6 +48652,20 @@ func (p *ResourceVipActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -48596,6 +48706,22 @@ func (p *ResourceVipActionApplyResponseDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -48720,9 +48846,10 @@ func (p *ResourceVipActionDeleteResponseDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceVipActionGetResponseDTO struct {
-	Vip       string   `json:"vip,omitempty"`
-	IcmpEcho  bool     `json:"icmp_echo,omitempty"`
-	AppliedOn []string `json:"applied_on,omitempty"`
+	Vip        string   `json:"vip,omitempty"`
+	IcmpEcho   bool     `json:"icmp_echo,omitempty"`
+	AppliedOn  []string `json:"applied_on,omitempty"`
+	PortFilter bool     `json:"port_filter,omitempty"`
 }
 
 func (p *ResourceVipActionGetResponseDTO) Read(data io.Reader) error {
@@ -48758,6 +48885,12 @@ func (p *ResourceVipActionGetResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.AppliedOn = append(p.AppliedOn, tmp)
 			}
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -48797,6 +48930,12 @@ func (p *ResourceVipActionGetResponseDTO) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.AppliedOn = append(p.AppliedOn, tmp)
 			}
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -48833,6 +48972,12 @@ func (p *ResourceVipActionGetResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.AppliedOn = append(p.AppliedOn, tmp)
 			}
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PortFilter unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PortFilter = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -48875,6 +49020,20 @@ func (p *ResourceVipActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(4)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceVipActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -48907,6 +49066,20 @@ func (p *ResourceVipActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -48947,6 +49120,22 @@ func (p *ResourceVipActionGetResponseDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.PortFilter {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.PortFilter {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

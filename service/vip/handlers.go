@@ -18,22 +18,26 @@ import (
 
 // Store is the control-plane desired state: the desired VIP set, each carrying
 // its icmp_echo flag (answer VIP-destined ICMPv4 echo requests in the l4lb data
-// plane). It notifies a reconcile loop on every change.
+// plane) and its port_filter flag (the l4lb drops VIP-destined TCP/UDP to ports
+// no declaration opens; reconcile.PortFilter). It notifies the reconcile loops
+// on every change.
 type Store struct {
-	mu     sync.Mutex
-	vips   map[string]bool // vip -> icmp_echo
-	notify func()
-	gen    uint64 // desired-state generation, bumped under mu with every change
+	mu         sync.Mutex
+	vips       map[string]bool // vip -> icmp_echo
+	portFilter map[string]bool // vips with port_filter on (persisted apart: PortFilterPersist)
+	notify     []func()
+	gen        uint64 // desired-state generation, bumped under mu with every change
 }
 
-func NewStore() *Store { return &Store{vips: map[string]bool{}} }
+func NewStore() *Store { return &Store{vips: map[string]bool{}, portFilter: map[string]bool{}} }
 
-// OnChange registers the reconcile trigger, invoked after any mutation.
-func (s *Store) OnChange(f func()) { s.notify = f }
+// OnChange registers a reconcile trigger, invoked after any mutation. Both the
+// vip loop (UpdateVip) and the port filter loop register one.
+func (s *Store) OnChange(f func()) { s.notify = append(s.notify, f) }
 
 func (s *Store) changed() {
-	if s.notify != nil {
-		s.notify()
+	for _, f := range s.notify {
+		f()
 	}
 }
 
@@ -57,7 +61,7 @@ func (s *Store) Desired() []*pbaccess.ResourceVipActionGetResponseDTO {
 	sort.Strings(names)
 	out := make([]*pbaccess.ResourceVipActionGetResponseDTO, 0, len(names))
 	for _, v := range names {
-		out = append(out, &pbaccess.ResourceVipActionGetResponseDTO{Vip: v, IcmpEcho: s.vips[v]})
+		out = append(out, &pbaccess.ResourceVipActionGetResponseDTO{Vip: v, IcmpEcho: s.vips[v], PortFilter: s.portFilter[v]})
 	}
 	return out
 }
@@ -79,16 +83,22 @@ func (d DriftLister) Desired() []string {
 	return out
 }
 
-// icmpEcho reports the desired icmp_echo for a VIP (false if absent).
-func (s *Store) icmpEcho(vip string) bool {
+// flags reports the desired icmp_echo and port_filter for a VIP (false if
+// absent).
+func (s *Store) flags(vip string) (icmpEcho, portFilter bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.vips[vip]
+	return s.vips[vip], s.portFilter[vip]
 }
 
-func (s *Store) apply(vip string, icmpEcho bool) uint64 {
+func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 	s.mu.Lock()
 	s.vips[vip] = icmpEcho
+	if portFilter {
+		s.portFilter[vip] = true
+	} else {
+		delete(s.portFilter, vip)
+	}
 	s.gen = desiredstate.NextGeneration(s.gen)
 	gen := s.gen
 	s.mu.Unlock()
@@ -99,6 +109,7 @@ func (s *Store) apply(vip string, icmpEcho bool) uint64 {
 func (s *Store) delete(vip string) uint64 {
 	s.mu.Lock()
 	delete(s.vips, vip)
+	delete(s.portFilter, vip)
 	s.gen = desiredstate.NextGeneration(s.gen)
 	gen := s.gen
 	s.mu.Unlock()
@@ -137,8 +148,8 @@ func (h *Handlers) appliedOn(vip string) []string {
 }
 
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApplyArgsDTO) (*pbaccess.ResourceVipActionApplyResponseDTO, error) {
-	gen := h.Store.apply(req.Vip, req.IcmpEcho)
-	resp := &pbaccess.ResourceVipActionApplyResponseDTO{Vip: req.Vip, IcmpEcho: req.IcmpEcho}
+	gen := h.Store.apply(req.Vip, req.IcmpEcho, req.PortFilter)
+	resp := &pbaccess.ResourceVipActionApplyResponseDTO{Vip: req.Vip, IcmpEcho: req.IcmpEcho, PortFilter: req.PortFilter}
 	if h.ConfirmPush != nil {
 		return resp, h.ConfirmPush(gen)
 	}
@@ -146,14 +157,15 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApp
 }
 
 func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceVipActionGetArgsDTO) (*pbaccess.ResourceVipActionGetResponseDTO, error) {
-	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: h.Store.icmpEcho(req.Vip), AppliedOn: h.appliedOn(req.Vip)}, nil
+	echo, pf := h.Store.flags(req.Vip)
+	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: echo, PortFilter: pf, AppliedOn: h.appliedOn(req.Vip)}, nil
 }
 
 func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceVipActionListArgsDTO) (*pbaccess.ResourceVipActionListResponseDTO, error) {
 	desired := h.Store.Desired()
 	items := make([]*pbaccess.ResourceVipActionGetResponseDTO, 0, len(desired))
 	for _, d := range desired {
-		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, AppliedOn: h.appliedOn(d.Vip)})
+		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, PortFilter: d.PortFilter, AppliedOn: h.appliedOn(d.Vip)})
 	}
 	return &pbaccess.ResourceVipActionListResponseDTO{Items: items}, nil
 }

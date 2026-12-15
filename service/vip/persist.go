@@ -2,6 +2,7 @@ package vip
 
 import (
 	"encoding/json"
+	"sort"
 
 	"github.com/on-keyday/kscale/desiredstate"
 )
@@ -37,5 +38,43 @@ func (s *Store) Restore(raw json.RawMessage) error {
 	defer s.mu.Unlock()
 	s.vips = m
 	s.gen = desiredstate.NextGeneration(s.gen)
+	return nil
+}
+
+// PortFilterPersist persists the VIPs with port_filter on as their own
+// desired-state entry (a sorted []string), so the "vip" entry keeps the form an
+// older control plane restores. Register it after the Store. An older control
+// plane ignores the entry, and its next save drops it: port_filter is off in the
+// desired state after an upgrade back, never on by surprise. The l4lbs are a
+// different matter: an older control plane never pushes SetPortFilter, so an
+// l4lb keeps the last filter it was sent (ports opened later through the older
+// control plane stay dropped there) until it restarts. Turn port_filter off
+// before rolling the control plane back.
+type PortFilterPersist struct{ Store *Store }
+
+func (p PortFilterPersist) Snapshot() (json.RawMessage, error) {
+	p.Store.mu.Lock()
+	out := make([]string, 0, len(p.Store.portFilter))
+	for v := range p.Store.portFilter {
+		out = append(out, v)
+	}
+	p.Store.mu.Unlock()
+	sort.Strings(out)
+	return json.Marshal(out)
+}
+
+func (p PortFilterPersist) Restore(raw json.RawMessage) error {
+	var vips []string
+	if err := json.Unmarshal(raw, &vips); err != nil {
+		return err
+	}
+	m := make(map[string]bool, len(vips))
+	for _, v := range vips {
+		m[v] = true
+	}
+	p.Store.mu.Lock()
+	defer p.Store.mu.Unlock()
+	p.Store.portFilter = m
+	p.Store.gen = desiredstate.NextGeneration(p.Store.gen)
 	return nil
 }

@@ -1280,6 +1280,16 @@ resources:
               - name: applied_on
                 type: "[]string"
                 readonly: true
+              # port_filter (after applied_on: proto field numbers follow this
+              # order): the l4lb drops VIP-destined TCP/UDP on every port
+              # not declared for the router ACL (open_port, net_service) and not
+              # routed (l4_route, net_service). Off by default (every port is
+              # forwarded). Not part of UpdateVip: reconcile.PortFilter pushes it
+              # with the allowed ports in one SetPortFilter, so the switch and the
+              # set reach the l4lb together. Before turning it on, check that the
+              # declarations list every port the VIP serves.
+              - name: port_filter
+                type: bool
     # interface: the host interface each dataplane node binds to — l4lb attaches its
     # XDP balancer there; popcache records it as its serving interface so the control
     # plane can build l4lb destinations from the popcache nodes' reported MAC/IP

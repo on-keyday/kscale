@@ -41,6 +41,7 @@ func (s *L4lbStat) ToProto() *pbstat.L4LbStat {
 		out.EbpfStats = w[:]
 	}
 	out.SrcSynIps = l4lbdrv.SrcIPCountToBytes(s.SourceIPSynCount.Map)
+	out.PortFilterDropTotal = s.PortFilterDropTotal
 	return out
 }
 
@@ -65,6 +66,7 @@ func (s *L4lbStat) FromProto(in *pbstat.L4LbStat) {
 	if v, err := l4lbdrv.SrcIPCountFromBytes(in.SrcSynIps); err == nil && v != nil {
 		s.SourceIPSynCount = *v
 	}
+	s.PortFilterDropTotal = in.PortFilterDropTotal
 }
 
 func (s *ConnectionStat) ToProto() *pbstat.ConnectionStat {

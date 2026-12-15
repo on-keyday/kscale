@@ -73,6 +73,11 @@ metrics:
                 return true
             }()
         string_format: $src.String()
+    -
+        name: port_filter_drop_total
+        display_name: Port Filter Drop Total
+        type: uint64
+        category: l4lb
 
 prometheus:
     - 
@@ -101,3 +106,13 @@ prometheus:
                     }
                 } 
             }
+    -
+        metric_name: ksdk_l4lb_ebpf_port_filter_drop_total
+        help: Number of VIP-destined TCP/UDP packets the l4lb port filter dropped (their VIP proto:port is neither allowed nor routed; port_filter_drop_map, both protocols).
+        value_type: counter
+        source_metric: port_filter_drop_total
+        labels:
+            -
+                name: instance
+        optional: true
+        optional_condtition: $self.L4lbEbpfEnabled

@@ -24,6 +24,11 @@ func DispatchVip(ctx context.Context, c pb.VipServiceClient, action string, args
 				return "", fmt.Errorf("arg icmp_echo: %w", err)
 			}
 		}
+		if v, ok := args["port_filter"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.PortFilter); err != nil {
+				return "", fmt.Errorf("arg port_filter: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

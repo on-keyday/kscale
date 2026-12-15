@@ -73,6 +73,8 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 		Sum: 5000,
 	}
 
+	s.PortFilterDropTotal = uint64(10000000)
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -417,6 +419,8 @@ func TestL4lbStatAppendString(t *testing.T) {
 		Sum: 5000,
 	}
 
+	s.PortFilterDropTotal = uint64(10000000)
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -434,6 +438,9 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Src IP Pure SYN Count: ") {
 		t.Errorf("AppendString output missing metric Src IP Pure SYN Count")
+	}
+	if !strings.Contains(output, "Port Filter Drop Total: ") {
+		t.Errorf("AppendString output missing metric Port Filter Drop Total")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

@@ -761,10 +761,11 @@ const ResourceExpectedNodeActionGetArgCommonName = "common_name"
 
 const ResourceVip = "vip"
 
-var ResourceVipActionApply = access.NewAction("apply", []string{"vip", "icmp_echo"})
+var ResourceVipActionApply = access.NewAction("apply", []string{"vip", "icmp_echo", "port_filter"})
 
 const ResourceVipActionApplyArgVip = "vip"
 const ResourceVipActionApplyArgIcmpEcho = "icmp_echo"
+const ResourceVipActionApplyArgPortFilter = "port_filter"
 
 var ResourceVipActionList = access.NewAction("list", []string{})
 var ResourceVipActionDelete = access.NewAction("delete", []string{"vip"})

@@ -252,6 +252,26 @@ message DataplaneServiceSetSourceBlocksRequest {
     repeated SourceBlock blocks = 1;
 }
 
+// PortFilterVip is the port filter of one VIP: VIP-destined TCP/UDP is
+// forwarded only on these (proto, port)s and on routed ones (SetPortRoutes);
+// the rest is dropped in XDP. An empty list drops every unrouted port.
+message PortFilterVip {
+    string vip = 1;
+    repeated PortFilterPort ports = 2;
+}
+
+message PortFilterPort {
+    string proto = 1; // "tcp" | "udp"
+    uint32 port = 2;
+}
+
+// SetPortFilter carries an l4lb node's FULL port filter (B7; derived by the
+// control plane from the router ACL declarations and the vip resource's
+// port_filter). A VIP absent from it is not filtered: every port is forwarded.
+message DataplaneServiceSetPortFilterRequest {
+    repeated PortFilterVip vips = 1;
+}
+
 service DataplaneService {
     rpc ListFiles(DataplaneServiceListFilesRequest) returns (DataplaneServiceListFilesResponse);
     rpc RemoveFile(DataplaneServiceRemoveFileRequest) returns (google.protobuf.Empty);
@@ -299,4 +319,8 @@ service DataplaneService {
     // SetSourceBlocks replaces an l4lb node's source blocks (source_block
     // resource). Errors on non-l4lb nodes.
     rpc SetSourceBlocks(DataplaneServiceSetSourceBlocksRequest) returns (google.protobuf.Empty);
+    // SetPortFilter replaces an l4lb node's port filter. Errors on non-l4lb
+    // nodes, and on an l4lb whose balancer object predates the filter while the
+    // filter names one of its VIPs (it keeps the set and forwards every port).
+    rpc SetPortFilter(DataplaneServiceSetPortFilterRequest) returns (google.protobuf.Empty);
 }

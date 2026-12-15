@@ -123,6 +123,14 @@ struct lb_config { /* go: */
 // XDP_TX). When clear, they are dropped (the VIP is not kernel-assigned, so
 // passing them up just wastes a round-trip for the same no-response).
 #define LB_CONFIG_FLAG_ICMP_ECHO_REPLY (1 << 2)
+// When set, the port filter is enforced on the IPv4 (resp. IPv6) VIP: a
+// VIP-destined TCP/UDP packet whose (VIP, proto, port) has no port_route_map
+// entry (neither a route nor PORT_ROUTE_ACTION_ALLOW) is dropped and counted in
+// port_filter_drop_map. When clear, every port is balanced as before. An object
+// built before these bits ignores them (and the ALLOW entries): every port is
+// forwarded.
+#define LB_CONFIG_FLAG_PORT_FILTER_V4 (1 << 3)
+#define LB_CONFIG_FLAG_PORT_FILTER_V6 (1 << 4)
 
 struct {
   __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -160,7 +168,15 @@ struct {
 // v4-mapped (::ffff:a.b.c.d). The value is an action plus the pool's members,
 // each laid out exactly like destination_entry, so the chosen member is used as
 // the encap destination as is.
+//
+// The same table is the port filter (B7): PORT_ROUTE_ACTION_ALLOW marks a
+// (VIP, proto, port) as declared but balanced as usual (consistent hash /
+// QUIC-LB; no members). While the VIP's LB_CONFIG_FLAG_PORT_FILTER_* bit is
+// set, a packet whose (VIP, proto, port) has no entry is dropped; a FORWARD
+// entry allows its port by itself. An object that predates ALLOW treats it as
+// "no route" (the action is not FORWARD) and balances the port, as before.
 #define PORT_ROUTE_ACTION_FORWARD 1 /* go: */
+#define PORT_ROUTE_ACTION_ALLOW 2 /* go: */
 #define PORT_ROUTE_MAP_SIZE 256 /* go: */
 // The most nodes one (VIP, proto, port) can spread over. Every packet of a pool
 // hashes once per member (pick_pool_member), so this bounds the per-packet work
@@ -200,6 +216,34 @@ struct {
   __type(key, struct port_route_key);
   __type(value, struct port_route_value);
 } port_route_map SEC(".maps");
+
+// port_filter_drop_map counts the packets the port filter dropped: slot
+// PORT_FILTER_DROP_TCP / PORT_FILTER_DROP_UDP (per CPU). It is a map of its
+// own, not a stat_counters field, so stat_counters keeps the layout an older
+// agent checks; l4lbdrv also uses its presence to tell an object that enforces
+// the filter from one that predates it.
+#define PORT_FILTER_DROP_TCP 0 /* go: */
+#define PORT_FILTER_DROP_UDP 1 /* go: */
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 2);
+  __type(key, uint32_t);
+  __type(value, __u64);
+} port_filter_drop_map SEC(".maps");
+
+__always_inline void count_port_filter_drop(uint8_t proto) {
+  uint32_t slot = proto == IPPROTO_UDP ? PORT_FILTER_DROP_UDP : PORT_FILTER_DROP_TCP;
+  __u64* n = bpf_map_lookup_elem(&port_filter_drop_map, &slot);
+  if (n) {
+    *n += 1; // per-CPU slot
+  }
+}
+
+// port_filter_enforced reports whether the port filter is on for the VIP of
+// this packet's family.
+__always_inline bool port_filter_enforced(const struct lb_config* config, bool is_v6) {
+  return (config->flags & (is_v6 ? LB_CONFIG_FLAG_PORT_FILTER_V6 : LB_CONFIG_FLAG_PORT_FILTER_V4)) != 0;
+}
 
 // source_block_map drops VIP-destined packets by source prefix (the
 // source_block resource): a longest-prefix match on the source address, IPv4
@@ -348,15 +392,25 @@ __always_inline struct destination_entry* pick_pool_member(struct port_route_val
 
 // lookup_port_route returns the destination a port route gives this packet
 // ((vip16, proto, port_be) from the source src_addr:src_port_be), or NULL when
-// no route forwards it (the caller falls back to its normal balancing).
-__always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16, uint16_t port_be, uint8_t proto, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, struct stat_counters* c) {
+// no route forwards it (the caller falls back to its normal balancing). It sets
+// *filtered (and counts the drop) when the port filter is enforced on the VIP
+// and the (VIP, proto, port) has no entry: the caller drops the packet.
+__always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16, uint16_t port_be, uint8_t proto, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, struct stat_counters* c, bool* filtered) {
   struct port_route_key key = {};
   __builtin_memcpy(key.vip, vip16, sizeof(key.vip));
   key.port = port_be;
   key.proto = proto;
   struct port_route_value* v = bpf_map_lookup_elem(&port_route_map, &key);
-  if (!v || v->action != PORT_ROUTE_ACTION_FORWARD) {
+  *filtered = false;
+  if (!v) {
+    if (port_filter_enforced(config, src_is_v6)) {
+      *filtered = true;
+      count_port_filter_drop(proto);
+    }
     return NULL;
+  }
+  if (v->action != PORT_ROUTE_ACTION_FORWARD) {
+    return NULL; // ALLOW (or an action this object does not know): balance as usual
   }
   struct destination_entry* dest = pick_pool_member(v, config, src_addr, src_is_v6, src_port_be);
   if (!dest) {
@@ -1247,8 +1301,13 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
 
       // A port route sends this (VIP, tcp, port) to its node (or a node of its
       // pool, per flow); otherwise spread by the consistent hash over the
-      // popcache backends.
-      *dest = lookup_port_route(vip16, tcp->dest, IPPROTO_TCP, config, src_addr, ether_type == htons(ETH_P_IPV6), tcp->source, c);
+      // popcache backends. With the port filter on, an undeclared port is
+      // dropped here.
+      bool filtered = false;
+      *dest = lookup_port_route(vip16, tcp->dest, IPPROTO_TCP, config, src_addr, ether_type == htons(ETH_P_IPV6), tcp->source, c, &filtered);
+      if (filtered) {
+        EXIT(XDP_DROP);
+      }
       if (!*dest) {
         *dest = search_consistent_hash_based_destination(config, hash_server_id(config, src_addr, ntohs(tcp->source), 0x55));
       }
@@ -1273,7 +1332,12 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       // A port route sends this (VIP, udp, port) to its node (or a node of its
       // pool, per 5-tuple) and skips QUIC-LB entirely: the payload need not be
       // QUIC (it may even be empty).
-      *dest = lookup_port_route(vip16, udp->dest, IPPROTO_UDP, config, src_addr, ether_type == htons(ETH_P_IPV6), udp->source, c);
+      // With the port filter on, an undeclared port is dropped here.
+      bool filtered = false;
+      *dest = lookup_port_route(vip16, udp->dest, IPPROTO_UDP, config, src_addr, ether_type == htons(ETH_P_IPV6), udp->source, c, &filtered);
+      if (filtered) {
+        EXIT(XDP_DROP);
+      }
       if (*dest) {
         return XDP_TX;
       }
@@ -1505,6 +1569,18 @@ int lb_main(struct xdp_md* ctx) {
         // Everything else VIP-destined ICMP (echo with reply mode off, or any
         // non-echo type) is dropped: the kernel has no VIP, so it cannot answer.
         ++c->icmp_dropped_total;
+        EXIT(XDP_DROP);
+      }
+
+      // A non-first fragment carries no TCP/UDP header, so its port cannot be
+      // checked (handle_transport would read payload bytes as the ports). With
+      // the port filter on it is dropped, so a fragmented datagram does not get
+      // through even on an allowed port (unfiltered, such a fragment is hashed on
+      // payload bytes and rarely reaches the right node either). The first
+      // fragment, which has the ports, is filtered like any packet.
+      if ((ip->frag_off & htons(IP_OFFMASK)) != 0 && (ip->protocol == IPPROTO_TCP || ip->protocol == IPPROTO_UDP) &&
+          port_filter_enforced(config, false)) {
+        count_port_filter_drop(ip->protocol);
         EXIT(XDP_DROP);
       }
 

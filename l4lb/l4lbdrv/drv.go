@@ -53,7 +53,7 @@ func configFlags(cfg *DynamicConfig) uint32 {
 	if cfg.IcmpEcho {
 		flags |= LbConfigFlagIcmpEchoReply
 	}
-	return flags
+	return flags | portFilterFlags(cfg)
 }
 
 type DynamicConfig struct {
@@ -67,6 +67,7 @@ type DynamicConfig struct {
 	IcmpEcho      bool          // answer VIP-destined ICMPv4 echo requests in XDP
 	PortRoutes    []PortRoute   // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
 	SourceBlocks  []SourceBlock // source prefixes whose VIP-destined packets are dropped (sourceblock.go)
+	PortFilter    *PortFilter   // per VIP, the only (proto, port)s forwarded besides routed ones; nil = not filtered (portfilter.go)
 }
 
 type L4LB struct {
@@ -168,6 +169,10 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	if err := lb.syncSourceBlocks(); err != nil {
 		return fail(fmt.Errorf("Initial source block sync failed: %w", err))
 	}
+	if !lb.PortFilterSupported() && cfg.PortFilter.enforces(cfg) {
+		logger.Warn("l4lb: a port filter is set but the balancer object predates it: every port is forwarded",
+			slog.String("object", fixCfg.BinPath), slog.String("port_filter", cfg.PortFilter.String()))
+	}
 
 	fd := bindings.LBMain.FD()
 	if prev != nil && prev.linkAttacher != nil {
@@ -240,10 +245,29 @@ func (lb *L4LB) UpdateDestinations(newDestIPs DestinationEntries) error {
 	return nil
 }
 
+// Sync programs the config, the destinations and the port table (routes and
+// the port filter's ALLOW entries) from the dynamic config. The port table is
+// changed make-before-break around the config write: new and updated entries
+// first, then the config (VIP, port filter bits), then the stale entries go. So
+// turning the filter on never runs with its ALLOW entries missing, turning it
+// off never runs with them already deleted, and a VIP change keeps the old
+// VIP's routes until the config has moved. Only if the table cannot hold old and
+// new entries at once (a VIP change near its size) are the stale ones removed
+// first.
 func (lb *L4LB) Sync() error {
 	vip4, err := IPToUint32(lb.cfg.VIP)
 	if err != nil {
 		return fmt.Errorf("vip: %w", err)
+	}
+
+	want := desiredPortRoutes(lb.cfg)
+	if err := lb.putPortRoutes(want); err != nil {
+		if derr := lb.deleteStalePortRoutes(want); derr != nil {
+			return fmt.Errorf("Failed to sync port routes: %w", errors.Join(err, derr))
+		}
+		if err := lb.putPortRoutes(want); err != nil {
+			return fmt.Errorf("Failed to sync port routes: %w", err)
+		}
 	}
 
 	err = lb.bindings.ConfigMap.Update(uint32(0), &LbConfig{
@@ -269,7 +293,7 @@ func (lb *L4LB) Sync() error {
 	}
 
 	// Port routes are keyed by VIP, so a VIP change re-keys them here too.
-	if err := lb.syncPortRoutes(); err != nil {
+	if err := lb.deleteStalePortRoutes(want); err != nil {
 		return fmt.Errorf("Failed to sync port routes: %w", err)
 	}
 	return nil

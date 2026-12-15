@@ -129,12 +129,15 @@ const StatGoVersion = "go_version"
 
 const StatSourceIPSynCount = "src_syn_ips"
 
+const StatPortFilterDropTotal = "port_filter_drop_total"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
 	StatISNLeastSignificantByteDistribution,
 	StatEbpfStats,
 	StatSourceIPSynCount,
+	StatPortFilterDropTotal,
 }
 
 var StatMetricsConnection = []string{
@@ -629,12 +632,20 @@ func AppendSourceIPSynCountString(buf *strings.Builder, indent string, value l4l
 	buf.WriteString("\n")
 }
 
+func AppendPortFilterDropTotalString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Port Filter Drop Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
 	ISNLeastSignificantByteDistribution l4lbdrv.ISNLeastSignificantByteMap `json:"isn_least_significant_bytes"`
 	EbpfStats                           l4lbdrv.StatCounters               `json:"ebpf_stats"`
 	SourceIPSynCount                    l4lbdrv.SrcIPCounts                `json:"src_syn_ips"`
+	PortFilterDropTotal                 uint64                             `json:"port_filter_drop_total"`
 }
 
 type ConnectionStat struct {
@@ -809,6 +820,9 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	}()) {
 		return false
 	}
+	if s.PortFilterDropTotal != other.PortFilterDropTotal {
+		return false
+	}
 	return true
 }
 
@@ -818,6 +832,7 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendISNLeastSignificantByteDistributionString(buf, indent, s.ISNLeastSignificantByteDistribution)
 	AppendEbpfStatsString(buf, indent, s.EbpfStats)
 	AppendSourceIPSynCountString(buf, indent, s.SourceIPSynCount)
+	AppendPortFilterDropTotalString(buf, indent, s.PortFilterDropTotal)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {

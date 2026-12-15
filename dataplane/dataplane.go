@@ -818,6 +818,55 @@ func (s *dpService) SetSourceBlocks(ctx context.Context, req *pb.DataplaneServic
 	return &wkt.Empty{}, nil
 }
 
+// PortFilterVIP is the port filter of one VIP (SetPortFilter): VIP-destined
+// TCP/UDP is forwarded only on Ports and on routed (proto, port)s.
+type PortFilterVIP struct {
+	VIP   netip.Addr       `json:"vip"`
+	Ports []PortFilterPort `json:"ports"`
+}
+
+// PortFilterPort is one (proto, port) a filtered VIP accepts.
+type PortFilterPort struct {
+	Proto string `json:"proto"` // "tcp" | "udp"
+	Port  uint16 `json:"port"`
+}
+
+// portFilterSetter is the optional l4lb capability behind SetPortFilter.
+type portFilterSetter interface {
+	SetPortFilter(vips []PortFilterVIP) error
+}
+
+// SetPortFilter replaces this l4lb node's port filter with the pushed full set.
+func (s *dpService) SetPortFilter(ctx context.Context, req *pb.DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error) {
+	setter, ok := s.hooks.(portFilterSetter)
+	if !ok {
+		return nil, fmt.Errorf("this node does not support a port filter")
+	}
+	vips := make([]PortFilterVIP, 0, len(req.Vips))
+	for _, v := range req.Vips {
+		vip, err := netip.ParseAddr(v.Vip)
+		if err != nil {
+			return nil, fmt.Errorf("dataplane: port filter: invalid VIP %q: %w", v.Vip, err)
+		}
+		ports := make([]PortFilterPort, 0, len(v.Ports))
+		for _, p := range v.Ports {
+			if p.Port == 0 || p.Port > 65535 {
+				return nil, fmt.Errorf("dataplane: port filter %s: %s:%d: bad port", vip, p.Proto, p.Port)
+			}
+			ports = append(ports, PortFilterPort{Proto: p.Proto, Port: uint16(p.Port)})
+		}
+		vips = append(vips, PortFilterVIP{VIP: vip, Ports: ports})
+	}
+	err := s.apply(fieldPortFilter, func() error { return setter.SetPortFilter(vips) }, func(c *AppliedConfig) {
+		out := append([]PortFilterVIP{}, vips...)
+		c.PortFilter = &out
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &wkt.Empty{}, nil
+}
+
 // SyncObjects converges this node's dp_object slots to the pushed full set.
 func (s *dpService) SyncObjects(ctx context.Context, req *pb.DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error) {
 	if err := s.objects.Sync(req.Objects); err != nil {

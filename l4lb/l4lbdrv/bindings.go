@@ -43,6 +43,28 @@ func XdpRetValToString(retval uint32) string {
 type Bindings struct {
 	coreBindings
 	SrcIPSynCounters *ebpf.Map `ebpf:"src_ip_syn_counters_map"`
+	// portFilterMissing: the object has no port_filter_drop_map, so it predates
+	// the port filter and ignores it (PortFilterSupported).
+	portFilterMissing bool
+}
+
+const portFilterDropMapName = "port_filter_drop_map"
+
+// standInPortFilterDropMap adds an unused port_filter_drop_map to a spec whose
+// object predates the port filter, so the bindings load the same way for both;
+// it reports whether it had to.
+func standInPortFilterDropMap(spec *ebpf.CollectionSpec) bool {
+	if _, ok := spec.Maps[portFilterDropMapName]; ok {
+		return false
+	}
+	spec.Maps[portFilterDropMapName] = &ebpf.MapSpec{
+		Name:       "pf_drop_standin", // kernel object names are at most 15 bytes
+		Type:       ebpf.PerCPUArray,
+		KeySize:    4,
+		ValueSize:  8,
+		MaxEntries: 2,
+	}
+	return true
 }
 
 const srcIPSynCountersMapName = "src_ip_syn_counters_map"
@@ -71,6 +93,10 @@ type coreBindings struct {
 	PortRouteMap          *ebpf.Map     `ebpf:"port_route_map"`
 	SourceBlockMap        *ebpf.Map     `ebpf:"source_block_map"`
 	SourceBlockDropped    *ebpf.Map     `ebpf:"source_block_dropped_map"`
+	// PortFilterDrop is lb.c's port_filter_drop_map. An object that predates the
+	// port filter has none: BindBalancer then creates an unused stand-in (its
+	// counts stay zero) and sets portFilterMissing.
+	PortFilterDrop *ebpf.Map `ebpf:"port_filter_drop_map"`
 }
 
 // Close releases the programs and maps. A program still attached to a link
@@ -90,6 +116,7 @@ func (b *Bindings) Close() error {
 		b.PortRouteMap.Close(),
 		b.SourceBlockMap.Close(),
 		b.SourceBlockDropped.Close(),
+		b.PortFilterDrop.Close(),
 		b.SrcIPSynCounters.Close(),
 	)
 }
@@ -118,6 +145,11 @@ func BindBalancer(logger *slog.Logger, binPath, xdpcapHookPath, cryptoPinDirPath
 	spec.Maps["__crypto_ctx_map"].Pinning = ebpf.PinByName
 
 	var bindings Bindings
+	if standInPortFilterDropMap(spec) {
+		bindings.portFilterMissing = true
+		logger.Warn("balancer object has no port filter; a port filter pushed to this node is not enforced (every port is forwarded)",
+			slog.String("map", portFilterDropMapName))
+	}
 	assignTo := bindings.assignTarget(spec)
 	if assignTo != any(&bindings) {
 		logger.Warn("balancer object has no per-source SYN counter map; SYN counts are unavailable",

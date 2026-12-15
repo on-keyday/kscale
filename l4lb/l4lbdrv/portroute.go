@@ -113,7 +113,12 @@ type portRouteValue struct {
 }
 
 func (v portRouteValue) MarshalBinary() ([]byte, error) {
-	if len(v.members) == 0 || len(v.members) > PORT_ROUTE_POOL_MAX {
+	switch {
+	case v.action == PORT_ROUTE_ACTION_ALLOW:
+		if len(v.members) != 0 {
+			return nil, fmt.Errorf("port filter ALLOW value has %d members, want none", len(v.members))
+		}
+	case len(v.members) == 0 || len(v.members) > PORT_ROUTE_POOL_MAX:
 		return nil, fmt.Errorf("port route value has %d members, want 1..%d", len(v.members), PORT_ROUTE_POOL_MAX)
 	}
 	b := make([]byte, 8, PORT_ROUTE_VALUE_SIZE)
@@ -169,7 +174,9 @@ func poolsOf(routes []PortRoute) map[protoPort][]DestinationEntry {
 	return pools
 }
 
-// desiredPortRoutes expands routes over the configured VIPs.
+// desiredPortRoutes expands routes over the configured VIPs, and for each VIP
+// the port filter is enforced on, adds an ALLOW entry for every allowed
+// (proto, port) that has no route (a route allows its port by itself).
 func desiredPortRoutes(cfg *DynamicConfig) map[PortRouteKey]portRouteValue {
 	out := map[PortRouteKey]portRouteValue{}
 	pools := poolsOf(cfg.PortRoutes)
@@ -180,14 +187,31 @@ func desiredPortRoutes(cfg *DynamicConfig) map[PortRouteKey]portRouteValue {
 		for k, ms := range pools {
 			out[portRouteKey(vip, k.proto, k.port)] = portRouteValue{action: PORT_ROUTE_ACTION_FORWARD, members: ms}
 		}
+		allow, _ := cfg.PortFilter.allowedPorts(vip)
+		for _, p := range allow {
+			if _, routed := pools[protoPort{p.Proto, p.Port}]; routed {
+				continue
+			}
+			out[portRouteKey(vip, p.Proto, p.Port)] = portRouteValue{action: PORT_ROUTE_ACTION_ALLOW}
+		}
 	}
 	return out
 }
 
-// syncPortRoutes makes port_route_map hold exactly the desired entries: stale
-// keys (a removed route, or an old VIP) are deleted, the rest written.
-func (lb *L4LB) syncPortRoutes() error {
-	want := desiredPortRoutes(lb.cfg)
+// putPortRoutes writes every desired entry (adding and updating, deleting
+// nothing).
+func (lb *L4LB) putPortRoutes(want map[PortRouteKey]portRouteValue) error {
+	for k, v := range want {
+		if err := lb.bindings.PortRouteMap.Put(k, v); err != nil {
+			return fmt.Errorf("put port route: %w", err)
+		}
+	}
+	return nil
+}
+
+// deleteStalePortRoutes deletes every port_route_map entry not in want (a
+// removed route or allowed port, or an old VIP's).
+func (lb *L4LB) deleteStalePortRoutes(want map[PortRouteKey]portRouteValue) error {
 	var stale []PortRouteKey
 	var key PortRouteKey
 	var raw []byte
@@ -205,11 +229,6 @@ func (lb *L4LB) syncPortRoutes() error {
 			return fmt.Errorf("delete port route: %w", err)
 		}
 	}
-	for k, v := range want {
-		if err := lb.bindings.PortRouteMap.Put(k, v); err != nil {
-			return fmt.Errorf("put port route: %w", err)
-		}
-	}
 	return nil
 }
 
@@ -218,6 +237,9 @@ func (lb *L4LB) UpdatePortRoutes(routes []PortRoute) error {
 	if err := ValidatePortRoutes(routes); err != nil {
 		return err
 	}
+	if err := ValidatePortTable(routes, lb.cfg.PortFilter); err != nil {
+		return err
+	}
 	lb.cfg.PortRoutes = routes
-	return lb.syncPortRoutes()
+	return lb.Sync()
 }

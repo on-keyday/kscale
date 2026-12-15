@@ -646,6 +646,7 @@ message ResourceUserHierarchyAuthorityActionWatchArgsDTO {
 message ResourceVipActionApplyArgsDTO {
     string vip = 1;
     bool icmp_echo = 2;
+    bool port_filter = 3;
 }
 
 message ResourceVipActionDeleteArgsDTO {
@@ -1399,6 +1400,7 @@ message ResourceVipActionApplyResponseDTO {
     string vip = 1;
     bool icmp_echo = 2;
     repeated string applied_on = 3;
+    bool port_filter = 4;
 }
 
 message ResourceVipActionDeleteResponseDTO {
@@ -1409,6 +1411,7 @@ message ResourceVipActionGetResponseDTO {
     string vip = 1;
     bool icmp_echo = 2;
     repeated string applied_on = 3;
+    bool port_filter = 4;
 }
 
 message ResourceVipActionListResponseDTO {

@@ -70,6 +70,13 @@ func (h *restoreHooks) SetSourceBlocks(bs []SourceBlock) error {
 	}
 	return h.call("SetSourceBlocks", s)
 }
+func (h *restoreHooks) SetPortFilter(vs []PortFilterVIP) error {
+	var s []string
+	for _, v := range vs {
+		s = append(s, fmt.Sprintf("%s%v", v.VIP, v.Ports))
+	}
+	return h.call("SetPortFilter", s)
+}
 func (h *restoreHooks) SetBalancerObject(bin, crypto, pin string) error {
 	return h.call("SetBalancerObject", filepath.Base(bin), " ", filepath.Base(crypto), " ", pin)
 }
@@ -187,6 +194,13 @@ func pushAll(t *testing.T, s *dpService) {
 			return err
 		},
 		func() error {
+			_, err := s.SetPortFilter(bg, &pb.DataplaneServiceSetPortFilterRequest{Vips: []*pb.PortFilterVip{
+				{Vip: "203.0.113.10", Ports: []*pb.PortFilterPort{{Proto: "tcp", Port: 443}, {Proto: "udp", Port: 443}}},
+				{Vip: "2001:db8::10"},
+			}})
+			return err
+		},
+		func() error {
 			_, err := s.SetBalancerObject(bg, &pb.DataplaneServiceSetBalancerObjectRequest{Object: "lb.o", CryptoObject: "crypto.o", PinDir: "/pin"})
 			return err
 		},
@@ -210,6 +224,8 @@ var wantReplay = []string{
 	"UpdateRemote [8@198.51.100.8/02:00:00:00:00:08]",
 	"SetPortRoutes [tcp/22->198.51.100.9]",
 	"SetSourceBlocks [203.0.113.0/24@2100-01-01T00:00:00Z 2001:db8:1::/48@2100-01-01T00:00:00Z]",
+	// A VIP listed with no port (filtered, nothing allowed) survives as such.
+	"SetPortFilter [203.0.113.10[{tcp 443} {udp 443}] 2001:db8::10[]]",
 	"SetBalancerObject lb.o crypto.o /pin",
 	"Start",
 }

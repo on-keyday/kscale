@@ -6781,6 +6781,531 @@ func (p *DataplaneServiceSetSourceBlocksRequest) Append(w []byte) ([]byte, error
 	return w, nil
 }
 
+type PortFilterVip struct {
+	Vip   string            `json:"vip,omitempty"`
+	Ports []*PortFilterPort `json:"ports,omitempty"`
+}
+
+func (p *PortFilterVip) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vip unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Vip = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Ports unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PortFilterPort
+				tmp = new(PortFilterPort)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Ports = append(p.Ports, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PortFilterVip) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vip unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Vip = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Ports unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PortFilterPort
+				tmp = new(PortFilterPort)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Ports = append(p.Ports, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PortFilterVip) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vip unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Vip = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Ports unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PortFilterPort
+				tmp = new(PortFilterPort)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Ports = append(p.Ports, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *PortFilterVip) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Vip) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Vip))})
+		field.SetValueData([]byte(p.Vip))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Ports {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PortFilterVip) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Vip) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Vip))})
+		field.SetValueData([]byte(p.Vip))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Ports {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PortFilterVip) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Vip) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Vip))})
+		field.SetValueData([]byte(p.Vip))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Ports {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type PortFilterPort struct {
+	Proto string `json:"proto,omitempty"`
+	Port  uint32 `json:"port,omitempty"`
+}
+
+func (p *PortFilterPort) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Proto = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Port = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PortFilterPort) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Proto = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Port = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PortFilterPort) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Proto = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Port = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *PortFilterPort) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Proto) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Proto))})
+		field.SetValueData([]byte(p.Proto))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Port != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Port)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PortFilterPort) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Proto) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Proto))})
+		field.SetValueData([]byte(p.Proto))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Port != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Port)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PortFilterPort) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Proto) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Proto))})
+		field.SetValueData([]byte(p.Proto))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Port != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Port)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type DataplaneServiceSetPortFilterRequest struct {
+	Vips []*PortFilterVip `json:"vips,omitempty"`
+}
+
+func (p *DataplaneServiceSetPortFilterRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PortFilterVip
+				tmp = new(PortFilterVip)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetPortFilterRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PortFilterVip
+				tmp = new(PortFilterVip)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetPortFilterRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PortFilterVip
+				tmp = new(PortFilterVip)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceSetPortFilterRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetPortFilterRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetPortFilterRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type DataplaneServiceServer interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -6804,6 +7329,7 @@ type DataplaneServiceServer interface {
 	StreamStats(context.Context, *wkt.Empty, *DataplaneServiceStreamStatsServerStream) error
 	SetPortRoutes(context.Context, *DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error)
 	SetSourceBlocks(context.Context, *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error)
+	SetPortFilter(context.Context, *DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error)
 }
 
 type DataplaneServiceStreamLogsClientStream = wire.ReceiveStream[wkt.Empty, LogRecord, *wkt.Empty, *LogRecord]
@@ -6901,6 +7427,10 @@ func (s *UnimplementedDataplaneServiceServer) SetSourceBlocks(context.Context, *
 	return nil, errors.New("method ksdk.rpc.DataplaneService.SetSourceBlocks not implemented")
 }
 
+func (s *UnimplementedDataplaneServiceServer) SetPortFilter(context.Context, *DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneService.SetPortFilter not implemented")
+}
+
 type DataplaneServiceClient interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -6924,6 +7454,7 @@ type DataplaneServiceClient interface {
 	StreamStats(context.Context, *wkt.Empty) (*DataplaneServiceStreamStatsClientStream, error)
 	SetPortRoutes(context.Context, *DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error)
 	SetSourceBlocks(context.Context, *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error)
+	SetPortFilter(context.Context, *DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error)
 }
 
 type DefaultDataplaneServiceClient struct {
@@ -7016,6 +7547,10 @@ func (c *DefaultDataplaneServiceClient) SetPortRoutes(arg0 context.Context, arg1
 
 func (c *DefaultDataplaneServiceClient) SetSourceBlocks(arg0 context.Context, arg1 *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error) {
 	return wire.NewCall[DataplaneServiceSetSourceBlocksRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "SetSourceBlocks", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneServiceClient) SetPortFilter(arg0 context.Context, arg1 *DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error) {
+	return wire.NewCall[DataplaneServiceSetPortFilterRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "SetPortFilter", c.stream, arg1)
 }
 
 func NewDataplaneServiceClient(stream *wire.StreamSource) DataplaneServiceClient {
@@ -7276,6 +7811,18 @@ func RegisterDataplaneServiceServer(reg rpc.Registry, impl DataplaneServiceServe
 				return nil, err
 			}
 			resp, err := impl.SetSourceBlocks(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneService", "SetPortFilter",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &DataplaneServiceSetPortFilterRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SetPortFilter(ctx, req)
 			if err != nil {
 				return nil, err
 			}

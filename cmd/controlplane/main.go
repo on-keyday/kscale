@@ -629,7 +629,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// (applied_on) is observed from the actual VIP set the dataplane reports.
 	vipStore := vip.NewStore()
 	vipObserver := reconcile.NewVipObserver(statCache, broker)
-	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("vip", gen) }})
+	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, ConfirmPush: func(gen uint64) error {
+		// port_filter is pushed by reconcile.PortFilter, not with UpdateVip.
+		return errors.Join(reconcileStatus.ResourceErrorSince("vip", gen), reconcileStatus.ResourceErrorSince(reconcile.PortFilterResource, gen))
+	}})
 	secretStore := secret.NewStore()
 	service.RegisterSecret(mgr, gd, &secret.Handlers{Store: secretStore, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("secret", gen) }})
 	// interface: the XDP interface l4lb nodes attach to, reconciled via BindInterface.
@@ -785,6 +788,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}
 	desiredMgr := desiredstate.NewManager(filepath.Join(*dataDir, "desired.dat"), desiredKey, logger)
 	desiredMgr.Register("vip", vipStore)
+	desiredMgr.Register("vip_port_filter", vip.PortFilterPersist{Store: vipStore})
 	desiredMgr.Register("secret", secretStore)
 	desiredMgr.Register("interface", ifaceStore)
 	desiredMgr.Register("mtu", mtuStore)
@@ -858,6 +862,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
 	// and delete expired declarations.
 	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
+	// Push every l4lb its port filter (DataplaneService.SetPortFilter, B7): for each
+	// VIP with port_filter on, the TCP/UDP ports the router ACL declarations
+	// (open_port + net_service, the same aclSource the open_port loop pushes) open.
+	reconcile.PortFilter(ctx, vipStore, aclSource, broker, reconcileStatus, logger, 5*time.Second)
 	reconcile.WorkloadNetdpObject(ctx, netdpObjectStore, broker, reconcileStatus, logger)
 	// Reconcile dp_object: each node's full set of slot load units, file contents read
 	// from the CP store and pushed inline (DataplaneService.SyncObjects).

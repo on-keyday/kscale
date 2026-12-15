@@ -13,14 +13,17 @@ import (
 // Source: ../c/lb.c
 
 const (
-	DESTINATIONS_SIZE         = 255  // ../c/lb.c:142
-	PORT_ROUTE_ACTION_FORWARD = 1    // ../c/lb.c:163
-	PORT_ROUTE_MAP_SIZE       = 256  // ../c/lb.c:164
-	PORT_ROUTE_POOL_MAX       = 16   // ../c/lb.c:168
-	PORT_ROUTE_VALUE_SIZE     = 232  // ../c/lb.c:185
-	SOURCE_BLOCK_MAP_SIZE     = 1024 // ../c/lb.c:215
-	IP_KEY_FAMILY_IPV4        = 0    // ../c/lb.c:988
-	IP_KEY_FAMILY_IPV6        = 1    // ../c/lb.c:989
+	DESTINATIONS_SIZE         = 255  // ../c/lb.c:150
+	PORT_ROUTE_ACTION_FORWARD = 1    // ../c/lb.c:178
+	PORT_ROUTE_ACTION_ALLOW   = 2    // ../c/lb.c:179
+	PORT_ROUTE_MAP_SIZE       = 256  // ../c/lb.c:180
+	PORT_ROUTE_POOL_MAX       = 16   // ../c/lb.c:184
+	PORT_ROUTE_VALUE_SIZE     = 232  // ../c/lb.c:201
+	PORT_FILTER_DROP_TCP      = 0    // ../c/lb.c:225
+	PORT_FILTER_DROP_UDP      = 1    // ../c/lb.c:226
+	SOURCE_BLOCK_MAP_SIZE     = 1024 // ../c/lb.c:259
+	IP_KEY_FAMILY_IPV4        = 0    // ../c/lb.c:1042
+	IP_KEY_FAMILY_IPV6        = 1    // ../c/lb.c:1043
 )
 
 type StatCounters struct { // ../c/lb.c:42
@@ -642,12 +645,12 @@ func LbConfigAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type PortRouteKey struct { // ../c/lb.c:170
+type PortRouteKey struct { // ../c/lb.c:186
 	_     structs.HostLayout
-	Vip   [16]uint8 // ../c/lb.c:171
-	Port  uint16    // ../c/lb.c:172
-	Proto uint8     // ../c/lb.c:173
-	Pad   uint8     // ../c/lb.c:174
+	Vip   [16]uint8 // ../c/lb.c:187
+	Port  uint16    // ../c/lb.c:188
+	Proto uint8     // ../c/lb.c:189
+	Pad   uint8     // ../c/lb.c:190
 }
 
 func PortRouteKeyAssertLayout(s *DWARFStruct) error {
@@ -688,10 +691,10 @@ func PortRouteKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type SourceBlockKey struct { // ../c/lb.c:217
+type SourceBlockKey struct { // ../c/lb.c:261
 	_         structs.HostLayout
-	Prefixlen uint32    // ../c/lb.c:218
-	Addr      [16]uint8 // ../c/lb.c:219
+	Prefixlen uint32    // ../c/lb.c:262
+	Addr      [16]uint8 // ../c/lb.c:263
 }
 
 func SourceBlockKeyAssertLayout(s *DWARFStruct) error {
@@ -722,11 +725,11 @@ func SourceBlockKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type SourceBlockValue struct { // ../c/lb.c:222
+type SourceBlockValue struct { // ../c/lb.c:266
 	_             structs.HostLayout
-	ExpiresMonoNs uint64 // ../c/lb.c:223
-	Index         uint32 // ../c/lb.c:224
-	Pad           uint32 // ../c/lb.c:225
+	ExpiresMonoNs uint64 // ../c/lb.c:267
+	Index         uint32 // ../c/lb.c:268
+	Pad           uint32 // ../c/lb.c:269
 }
 
 func SourceBlockValueAssertLayout(s *DWARFStruct) error {
@@ -762,11 +765,11 @@ func SourceBlockValueAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type TestDecrypt struct { // ../c/lb.c:826
+type TestDecrypt struct { // ../c/lb.c:880
 	_               structs.HostLayout
-	ConnectionId    [20]uint8 // ../c/lb.c:827
-	Len             uint8     // ../c/lb.c:828
-	IsShortServerId uint8     // ../c/lb.c:829
+	ConnectionId    [20]uint8 // ../c/lb.c:881
+	Len             uint8     // ../c/lb.c:882
+	IsShortServerId uint8     // ../c/lb.c:883
 }
 
 func TestDecryptAssertLayout(s *DWARFStruct) error {
@@ -802,13 +805,13 @@ func TestDecryptAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type IpKeyT struct { // ../c/lb.c:991
+type IpKeyT struct { // ../c/lb.c:1045
 	_          structs.HostLayout
-	Family     uint8    // ../c/lb.c:992
-	Protocol   uint8    // ../c/lb.c:993
-	DestPort   uint16   // ../c/lb.c:994
-	Pad        uint32   // ../c/lb.c:995
-	AddrPrefix [8]uint8 // ../c/lb.c:996
+	Family     uint8    // ../c/lb.c:1046
+	Protocol   uint8    // ../c/lb.c:1047
+	DestPort   uint16   // ../c/lb.c:1048
+	Pad        uint32   // ../c/lb.c:1049
+	AddrPrefix [8]uint8 // ../c/lb.c:1050
 }
 
 func IpKeyTAssertLayout(s *DWARFStruct) error {

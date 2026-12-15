@@ -40,6 +40,8 @@ func (d *statDriver) GetISNLsbDistribution([]uint8) (*l4lbdrv.ISNLeastSignifican
 	return &l4lbdrv.ISNLeastSignificantByteMap{}, nil
 }
 
+func (d *statDriver) PortFilterDrops() (uint64, uint64, error) { return 3, 4, nil }
+
 func sampleWith(t *testing.T, d *statDriver) (src, syn *l4lbdrv.SrcIPCounts, ok bool) {
 	t.Helper()
 	d.StubDriver = StubDriver{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -96,5 +98,23 @@ func TestSampleCarriesSynCounts(t *testing.T) {
 func TestSampleDroppedOnSynReadFailure(t *testing.T) {
 	if _, _, ok := sampleWith(t, &statDriver{synErr: errors.New("map read failed")}); ok {
 		t.Fatal("a real SYN map read failure must drop the sample like the other maps do")
+	}
+}
+
+// The port filter's drop count (both protocols) rides on the L4Lb stat.
+func TestSampleCarriesPortFilterDrops(t *testing.T) {
+	d := &statDriver{syn: &l4lbdrv.SrcIPCounts{}}
+	d.StubDriver = StubDriver{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) {
+		return d, nil
+	}, nil)
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	p := c.sampleL4lbStatLocked()
+	c.mu.Unlock()
+	if p == nil || p.PortFilterDropTotal != 7 {
+		t.Fatalf("sample = %+v, want port_filter_drop_total 7", p)
 	}
 }

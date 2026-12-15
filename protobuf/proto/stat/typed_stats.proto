@@ -18,6 +18,7 @@ message L4lbStat {
     bytes isn_least_significant_bytes = 3;
     bytes ebpf_stats = 4;
     bytes src_syn_ips = 5;
+    uint64 port_filter_drop_total = 6;
 }
 
 message ConnectionStat {

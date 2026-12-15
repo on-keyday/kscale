@@ -40,6 +40,7 @@ type Driver interface {
 	SyncSecret(secret []byte, logger *slog.Logger) error
 	UpdatePortRoutes(routes []l4lbdrv.PortRoute) error
 	UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error
+	UpdatePortFilter(f *l4lbdrv.PortFilter) error
 	Sync() error
 	// Close stops the dataplane: it detaches what the driver attached.
 	Close() error
@@ -63,6 +64,14 @@ type statSource interface {
 }
 
 var _ statSource = (*l4lbdrv.L4LB)(nil)
+
+// portFilterStatSource is the port filter's drop count, read apart from
+// statSource so a source without it still reports the rest.
+type portFilterStatSource interface {
+	PortFilterDrops() (tcp, udp uint64, err error)
+}
+
+var _ portFilterStatSource = (*l4lbdrv.L4LB)(nil)
 
 // packetSizeBuckets / isnLsbBuckets are the histogram thresholds the eBPF stat
 // maps are aggregated into — copied verbatim from ksdk's sendEBPFStats so the
@@ -249,6 +258,11 @@ func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Routes and the port filter share one table: a set it cannot hold is
+	// refused before it is stored (the running driver's config is c.dyn).
+	if err := l4lbdrv.ValidatePortTable(out, c.dyn.PortFilter); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
 	c.dyn.PortRoutes = out
 	if c.drv == nil {
 		return nil
@@ -275,6 +289,52 @@ func (c *Controller) SetSourceBlocks(blocks []dataplane.SourceBlock) error {
 		return nil
 	}
 	return c.drv.UpdateSourceBlocks(out)
+}
+
+// SetPortFilter stages (before start) or applies (after) the port filter: per
+// VIP, the only (proto, port)s forwarded besides routed ones (B7; derived by
+// the control plane from the router ACL declarations, switched on per VIP by
+// the vip resource's port_filter). Part of the dynamic config like the routes,
+// so a rebuilt driver programs it too. With a balancer object that predates the
+// filter the set is still staged, and the error says every port is forwarded.
+func (c *Controller) SetPortFilter(vips []dataplane.PortFilterVIP) error {
+	f := &l4lbdrv.PortFilter{VIPs: make([]l4lbdrv.PortFilterVIP, 0, len(vips))}
+	for _, v := range vips {
+		fv := l4lbdrv.PortFilterVIP{VIP: v.VIP, Allow: make([]l4lbdrv.PortFilterPort, 0, len(v.Ports))}
+		for _, p := range v.Ports {
+			var proto uint8
+			switch p.Proto {
+			case "tcp":
+				proto = syscall.IPPROTO_TCP
+			case "udp":
+				proto = syscall.IPPROTO_UDP
+			default:
+				return fmt.Errorf("l4lb: port filter %s: %s:%d: protocol must be tcp or udp", v.VIP, p.Proto, p.Port)
+			}
+			fv.Allow = append(fv.Allow, l4lbdrv.PortFilterPort{Proto: proto, Port: p.Port})
+		}
+		f.VIPs = append(f.VIPs, fv)
+	}
+	if err := l4lbdrv.ValidatePortFilter(f); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Refused before it is stored, as for the routes (shared table).
+	if err := l4lbdrv.ValidatePortTable(c.dyn.PortRoutes, f); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
+	// Stored whatever the live driver says (as the routes are): a rebuilt
+	// driver (another object) programs it, and with an object that predates
+	// the filter it waits there for one that has it.
+	c.dyn.PortFilter = f
+	if c.drv == nil {
+		return nil
+	}
+	if err := c.drv.UpdatePortFilter(f); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
+	return nil
 }
 
 // New returns a Controller staged with the original's defaults (MTU 1500, fixed
@@ -379,12 +439,22 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		c.logf("get ISN LSB distribution", err)
 		return nil
 	}
+	var pfDrops uint64
+	if pf, ok := c.drv.(portFilterStatSource); ok {
+		tcp, udp, err := pf.PortFilterDrops()
+		if err != nil {
+			c.logf("get port filter drop counts", err)
+			return nil
+		}
+		pfDrops = tcp + udp
+	}
 	newStat := stat.L4lbStat{
 		EbpfStats:                           *counters,
 		SourceIPPacketCount:                 *ips,
 		SourceIPSynCount:                    *syns,
 		PacketSizeDistribution:              *pkts,
 		ISNLeastSignificantByteDistribution: *dist,
+		PortFilterDropTotal:                 pfDrops,
 	}
 	c.promMetrics.L4lbEbpfEnabled = true
 	c.promMetrics.UpdateL4lbStat(&newStat)
@@ -580,6 +650,10 @@ func (s *StubDriver) UpdatePortRoutes(routes []l4lbdrv.PortRoute) error {
 }
 func (s *StubDriver) UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error {
 	s.logger.Info("l4lb stub: UpdateSourceBlocks", "blocks", blocks)
+	return nil
+}
+func (s *StubDriver) UpdatePortFilter(f *l4lbdrv.PortFilter) error {
+	s.logger.Info("l4lb stub: UpdatePortFilter", "port_filter", f.String())
 	return nil
 }
 func (s *StubDriver) Sync() error { return nil }
