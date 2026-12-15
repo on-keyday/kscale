@@ -62,4 +62,17 @@ func TestPortFilterPersist(t *testing.T) {
 	if raw, _ := (PortFilterPersist{Store: r}).Snapshot(); string(raw) != `[]` {
 		t.Fatalf("after delete: %s", raw)
 	}
+
+	// The entry as an older control plane wrote it back after deleting the VIP it
+	// did not know was filtered: port_filter does not outlive the VIP.
+	gone := NewStore()
+	if err := gone.Restore([]byte(`{"2001:db8::10":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := (PortFilterPersist{Store: gone}).Restore(pfRaw); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := (PortFilterPersist{Store: gone}).Snapshot(); string(raw) != `[]` {
+		t.Fatalf("port_filter kept for a VIP that is gone: %s", raw)
+	}
 }

@@ -43,13 +43,19 @@ func (s *Store) Restore(raw json.RawMessage) error {
 
 // PortFilterPersist persists the VIPs with port_filter on as their own
 // desired-state entry (a sorted []string), so the "vip" entry keeps the form an
-// older control plane restores. Register it after the Store. An older control
-// plane ignores the entry, and its next save drops it: port_filter is off in the
-// desired state after an upgrade back, never on by surprise. The l4lbs are a
-// different matter: an older control plane never pushes SetPortFilter, so an
-// l4lb keeps the last filter it was sent (ports opened later through the older
-// control plane stay dropped there) until it restarts. Turn port_filter off
-// before rolling the control plane back.
+// older control plane restores. Register it after the Store: Restore keeps
+// port_filter only for the VIPs the Store restored.
+//
+// An older control plane does not know the entry. One that keeps what it does not
+// know (desiredstate) writes it back unchanged, so after the upgrade back
+// port_filter is on again for the VIPs that are still there (a VIP deleted under
+// the older control plane loses it; a VIP deleted and applied again under it gets
+// it back). One built before that drops the entry on its first save: port_filter
+// is off after the upgrade back. The l4lbs are a different matter: an older
+// control plane never pushes SetPortFilter, so an l4lb keeps the last filter it
+// was sent (ports opened later through the older control plane stay dropped
+// there) until it restarts. Turn port_filter off before rolling the control plane
+// back.
 type PortFilterPersist struct{ Store *Store }
 
 func (p PortFilterPersist) Snapshot() (json.RawMessage, error) {
@@ -68,12 +74,14 @@ func (p PortFilterPersist) Restore(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &vips); err != nil {
 		return err
 	}
-	m := make(map[string]bool, len(vips))
-	for _, v := range vips {
-		m[v] = true
-	}
 	p.Store.mu.Lock()
 	defer p.Store.mu.Unlock()
+	m := make(map[string]bool, len(vips))
+	for _, v := range vips {
+		if _, ok := p.Store.vips[v]; ok {
+			m[v] = true
+		}
+	}
 	p.Store.portFilter = m
 	p.Store.gen = desiredstate.NextGeneration(p.Store.gen)
 	return nil
