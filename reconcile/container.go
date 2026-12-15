@@ -2,15 +2,19 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/workload"
 )
@@ -39,42 +43,175 @@ type ContainerSecrets interface {
 	Generation() uint64
 }
 
+// legacyContainerSpecFields is the highest WorkloadServiceContainerSpec field
+// number an agent that predates Features is taken to know: every field that
+// existed when Features was added. The agents running then apply all of them,
+// and a control plane updated before its agents must not stop what those
+// agents run. An agent built before some of fields 15-20 is therefore not
+// detected; it drops them as it did before Features existed. The check covers
+// the fields added after Features.
+const legacyContainerSpecFields = 20
+
+// ContainerSpecFields is the set of WorkloadServiceContainerSpec field numbers
+// one node's agent knows (decodes and applies).
+type ContainerSpecFields map[uint64]bool
+
+// LegacyContainerSpecFields is what an agent that predates Features knows.
+func LegacyContainerSpecFields() ContainerSpecFields {
+	k := ContainerSpecFields{}
+	for n := uint64(1); n <= legacyContainerSpecFields; n++ {
+		k[n] = true
+	}
+	return k
+}
+
+// AllContainerSpecFields is every field this binary knows: what an agent built
+// from the same tree reports.
+func AllContainerSpecFields() ContainerSpecFields {
+	k := ContainerSpecFields{}
+	for n := range containerSpecFieldNames() {
+		k[n] = true
+	}
+	return k
+}
+
+// featuresClient is the part of the WorkloadService client NodeContainerSpecFields uses.
+type featuresClient interface {
+	Features(context.Context, *wkt.Empty) (*pb.WorkloadServiceFeaturesResponse, error)
+}
+
+// NodeContainerSpecFields asks a node's agent which ContainerSpec fields it
+// knows. An agent without the Features method (Unimplemented) predates it and
+// gets the legacy set; any other error is returned (the caller does not push
+// on a guess).
+func NodeContainerSpecFields(ctx context.Context, c featuresClient) (ContainerSpecFields, error) {
+	resp, err := c.Features(ctx, &wkt.Empty{})
+	if isUnimplemented(err) {
+		return LegacyContainerSpecFields(), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("Features: %w", err)
+	}
+	k := ContainerSpecFields{}
+	for _, n := range resp.ContainerSpecFields {
+		k[uint64(n)] = true
+	}
+	return k, nil
+}
+
+// containerSpecFieldNames maps each ContainerSpec field number this binary
+// knows to its proto name, for the reason a container is withheld.
+var containerSpecFieldNames = sync.OnceValue(func() map[uint64]string {
+	fields, err := pb.KnownFields[pb.WorkloadServiceContainerSpec]()
+	if err != nil {
+		panic(err) // a generated type the helper cannot read: caught by the tests
+	}
+	m := make(map[uint64]string, len(fields))
+	for _, f := range fields {
+		m[f.Number] = f.Name
+	}
+	return m
+})
+
+// Unsupported names the fields spec sets that the agent does not know, in
+// field-number order; empty when the agent can run spec as declared. A field
+// is "set" when the encoder writes it (non-zero / non-empty), so a container
+// that does not use a newer field is not affected by an agent lacking it.
+func (k ContainerSpecFields) Unsupported(spec *pb.WorkloadServiceContainerSpec) ([]string, error) {
+	b, err := spec.Append(nil)
+	if err != nil {
+		return nil, err
+	}
+	used, err := pb.PresentFields(b)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, n := range used {
+		if k[n] {
+			continue
+		}
+		name, ok := containerSpecFieldNames()[n]
+		if !ok {
+			name = fmt.Sprintf("field %d", n)
+		}
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+// withheldReason is why a container is not sent to a node whose agent does not
+// know a field it uses.
+func withheldReason(missing []string) string {
+	return "the node's workload agent does not support " + strings.Join(missing, ", ") + "; update the agent"
+}
+
+// ContainerWithheld reports whether a desired container must not be sent to a
+// node whose agent knows the fields k, and why. The agent's decoder would drop
+// the fields it does not know and run a container other than the declared one
+// (no limits, no secret env, no egress) as if it were the declared one.
+func ContainerWithheld(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFields) (string, bool) {
+	missing, err := k.Unsupported(spec)
+	if err != nil {
+		return "cannot check the spec against the node's agent: " + err.Error(), true
+	}
+	if len(missing) == 0 {
+		return "", false
+	}
+	return withheldReason(missing), true
+}
+
+// ContainerSpecOf is the wire spec of a desired container.
+func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.WorkloadServiceContainerSpec {
+	return &pb.WorkloadServiceContainerSpec{
+		Name:         item.Name,
+		Image:        item.Image,
+		Command:      item.Command,
+		Args:         item.Args,
+		Env:          item.Env,
+		Mounts:       item.Mounts,
+		Restart:      item.Restart,
+		Network:      item.Network,
+		Ports:        item.Ports,
+		Volumes:      item.Volumes,
+		Devices:      item.Devices,
+		Capabilities: item.Capabilities,
+		EnvFiles:     item.EnvFiles,
+		StopTimeout:  item.StopTimeout,
+		LocalPorts:   item.LocalPorts,
+		Egress:       item.Egress,
+		PeerPorts:    item.PeerPorts,
+
+		CpuLimitMillicores: item.CpuLimitMillicores,
+		MemoryLimitBytes:   item.MemoryLimitBytes,
+		SecretEnv:          item.SecretEnv,
+	}
+}
+
 // containerRequest builds one node's ApplyContainers request: every desired
 // container onNode accepts, plus the values of the workload_secrets THOSE
 // containers reference and no others — the scope of the Kubernetes node
 // authorizer (a kubelet reads only the secrets of pods bound to its node). A
 // referenced secret that does not exist is left out; the agent then refuses to
 // create that container and keeps a running one.
-func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO, onNode func(*pbaccess.ResourceContainerActionGetResponseDTO) bool, secrets ContainerSecrets) *pb.WorkloadServiceApplyContainersRequest {
-	req := &pb.WorkloadServiceApplyContainersRequest{}
+//
+// A container that sets a field the node's agent does not know (known) is left
+// out too, with its secrets, and named in withheld (name -> reason): the agent
+// removes it (or never creates it) rather than run it without that field.
+func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO, onNode func(*pbaccess.ResourceContainerActionGetResponseDTO) bool, secrets ContainerSecrets, known ContainerSpecFields) (req *pb.WorkloadServiceApplyContainersRequest, withheld map[string]string) {
+	req = &pb.WorkloadServiceApplyContainersRequest{}
+	withheld = map[string]string{}
 	sent := map[string]bool{}
 	for _, item := range desired {
 		if !onNode(item) {
 			continue
 		}
-		req.Containers = append(req.Containers, &pb.WorkloadServiceContainerSpec{
-			Name:         item.Name,
-			Image:        item.Image,
-			Command:      item.Command,
-			Args:         item.Args,
-			Env:          item.Env,
-			Mounts:       item.Mounts,
-			Restart:      item.Restart,
-			Network:      item.Network,
-			Ports:        item.Ports,
-			Volumes:      item.Volumes,
-			Devices:      item.Devices,
-			Capabilities: item.Capabilities,
-			EnvFiles:     item.EnvFiles,
-			StopTimeout:  item.StopTimeout,
-			LocalPorts:   item.LocalPorts,
-			Egress:       item.Egress,
-			PeerPorts:    item.PeerPorts,
-
-			CpuLimitMillicores: item.CpuLimitMillicores,
-			MemoryLimitBytes:   item.MemoryLimitBytes,
-			SecretEnv:          item.SecretEnv,
-		})
+		spec := ContainerSpecOf(item)
+		if reason, skip := ContainerWithheld(spec, known); skip {
+			withheld[item.Name] = reason
+			continue
+		}
+		req.Containers = append(req.Containers, spec)
 		if secrets == nil {
 			continue
 		}
@@ -88,7 +225,7 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 			}
 		}
 	}
-	return req
+	return req, withheld
 }
 
 // ContainersUsingSecret names the desired containers whose secret_env references
@@ -117,16 +254,35 @@ func ContainersUsingSecret(desired []*pbaccess.ResourceContainerActionGetRespons
 // after a newer one would remove the newer containers until the next change; the pushes
 // to one node therefore go through a pushQueue.
 func Container(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	containerLoop(ctx, store, secrets, broker, status, logger, func(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
-		c := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
-		_, err := c.ApplyContainers(ctx, req)
-		return err
-	})
+	containerLoop(ctx, store, secrets, broker, status, logger, workloadRPC{logger})
 }
 
-// containerLoop is Container with the RPC passed in (send), so a test can stand in for
+// containerNode is the agent side of a container push: which spec fields the
+// node's agent knows, and the push itself.
+type containerNode interface {
+	fields(context.Context, *peer.Peer) (ContainerSpecFields, error)
+	apply(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error
+}
+
+// workloadRPC is containerNode over the node's WorkloadService.
+type workloadRPC struct{ logger *slog.Logger }
+
+func (w workloadRPC) client(p *peer.Peer) pb.WorkloadServiceClient {
+	return pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), w.logger))
+}
+
+func (w workloadRPC) fields(ctx context.Context, p *peer.Peer) (ContainerSpecFields, error) {
+	return NodeContainerSpecFields(ctx, w.client(p))
+}
+
+func (w workloadRPC) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
+	_, err := w.client(p).ApplyContainers(ctx, req)
+	return err
+}
+
+// containerLoop is Container with the node's RPCs passed in, so a test can stand in for
 // the node.
-func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, send func(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error) {
+func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) {
 	// The push sends peer p its complete desired container set (every desired
 	// container whose Node selector matches p, with the secrets those containers
 	// reference). Always called for workload peers, even with an empty set. A secret
@@ -142,15 +298,35 @@ func containerLoop(ctx context.Context, store ContainerDesired, secrets Containe
 	}
 	q := newPushQueue("container", status, gen, func(_ string, p *peer.Peer) {
 		gen := gen() // read before Desired() and the secrets: the request includes every change up to gen
-		req := containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
+		// Asked on every push, not once per connection: one small round trip, and
+		// nothing to keep in step with reconnects.
+		known, err := node.fields(ctx, p)
+		if err != nil {
+			// No push on a guess: the node keeps what it runs until the next push.
+			status.Record("container", p.CommonName(), gen, time.Now(), err)
+			logger.Error("reconcile container: cannot read the agent's spec fields", "node", p.CommonName(), "error", err)
+			return
+		}
+		req, withheld := containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
 			return broker.MatchSpecificity(item.Node, "workload", p) > 0
-		}, secrets)
-		err := send(ctx, p, req)
-		status.Record("container", p.CommonName(), gen, time.Now(), err)
+		}, secrets, known)
+		err = node.apply(ctx, p, req)
 		if err != nil {
 			// The count only: the request carries secret values.
 			logger.Error("reconcile container: ApplyContainers failed", "node", p.CommonName(), "count", len(req.Containers), "error", err)
 		}
+		for name, reason := range withheld {
+			logger.Warn("reconcile container: withheld from node", "node", p.CommonName(), "container", name, "reason", reason)
+		}
+		// A withheld container is not a failed push: the node's container status
+		// stays OK, so an apply of another container (or a secret) is not answered
+		// with it. The apply of the withheld container itself, and container diff,
+		// report it (Status.Withheld). Only after a push that went through: a failed
+		// one (the node gone, its record already cleared) must not write a record back.
+		if err == nil {
+			status.SetWithheld("container", p.CommonName(), gen, withheld)
+		}
+		status.Record("container", p.CommonName(), gen, time.Now(), err)
 	})
 
 	pushAllWorkloadNodes := func() {

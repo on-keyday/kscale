@@ -101,7 +101,7 @@ func TestContainerPushesDoNotLandOutOfOrder(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}
-	containerLoop(context.Background(), store, nil, nodes, status, slog.Default(), send)
+	containerLoop(context.Background(), store, nil, nodes, status, slog.Default(), fakeAgent{send: send})
 
 	aDone := make(chan struct{})
 	go func() { store.apply("a"); close(aDone) }()
@@ -387,7 +387,7 @@ func TestSecretPushNotConfirmedIsReported(t *testing.T) {
 		}
 		return nil
 	}
-	containerLoop(context.Background(), store, secrets, nodes, status, slog.Default(), send)
+	containerLoop(context.Background(), store, secrets, nodes, status, slog.Default(), fakeAgent{send: send})
 
 	aDone := make(chan struct{})
 	go func() { store.apply("a"); close(aDone) }()

@@ -1,0 +1,85 @@
+# WorkloadService: adding a field to ContainerSpec
+
+The generated decoders skip field numbers they do not know. An agent built
+before a `WorkloadServiceContainerSpec` field existed therefore drops that
+field and runs a container that differs from the declared one: no memory
+limit, a missing secret env, no egress.
+
+The control plane prevents this for fields added after `Features`. Before each
+push it asks the agent which spec fields it knows (`WorkloadService.Features`).
+It does not send a container whose spec sets a field outside that set. The
+agent then removes that container or never creates it. The reason is reported
+against that container only:
+
+- as the error of that container's own `container apply`, when the apply's
+  push is confirmed:
+  `container "<name>" is stored but not sent to N node(s): <node>: the node's workload agent does not support <fields>; update the agent`;
+- in `container diff`, as `<node> <name>: withheld (...)`;
+- in the control plane's log, as a warning on each push.
+
+The node's `container` reconcile status stays OK. An apply of another container
+or of a `workload_secret` is not answered with the message, and the node does
+not raise a reconcile alert.
+
+A container that sets none of the newer fields is sent as before: an unset
+field is not on the wire, so the agent loses nothing. A node whose agent cannot
+answer `Features` gets no push and keeps what it runs. The exception is an
+agent without the method (Unimplemented).
+
+An agent that predates `Features` is taken to know fields 1–20, every field
+that existed when `Features` was added. Agents built just before it apply all
+of them. A control plane updated before those agents, or an agent rolled back
+to such a build, therefore keeps every container that runs today.
+
+Neither side keeps a list of fields. The agent reads its set from the
+generated Go type (`proto.KnownFields`). The control plane reads the fields a
+spec uses from its encoding (`proto.PresentFields`).
+
+## Steps
+
+1. Add the field to `workload_service.proto` with a new number. Never reuse or
+   renumber one: `./generate.sh` checks this. Run `./generate.sh`. Use a type
+   that `proto.KnownFields` can read: a scalar, string, bytes, enum, a repeated
+   one of these, or a message. Not a oneof, a map, or an `optional` scalar.
+   Otherwise the agent cannot answer `Features` and the control plane pushes
+   to it no more (the `fieldset_test.go` test fails first).
+2. In the same change, make the agent apply it: carry it into `workload.Spec`
+   in `specFromProto` (`cmd/workloadagent`) and implement it in the engine.
+   The agent reports every field of its generated type as known, so a field
+   must never land in the proto before the agent honors it.
+   `TestSpecFromProtoCarriesEveryField` fails when the field does not reach
+   `workload.Spec`. It cannot check that the engine acts on the field.
+3. Have the control plane send it: add it to `resource.yaml` (the `container`
+   resource) and to `reconcile.ContainerSpecOf`. Validate it in
+   `workload.Spec.Validate` so that `container apply` refuses a bad value.
+4. Nothing else is needed for old agents. They do not report the new number,
+   so a container that uses the field is withheld from them until they are
+   updated.
+5. Update the field counts in the tests that pin them (`fieldset_test.go`,
+   `reconcile/container_test.go`, `cmd/workloadagent/features_test.go`).
+
+Deploy agents before the control plane. When the order is broken, nothing that
+runs stops until a container is declared with the new field. That container is
+then not created on a node whose agent is not yet updated. If it was running
+there in an earlier form, it is removed there. It does not run without the
+field. Rolling an agent back below a field that a container uses has the same
+effect on that node.
+
+## Limits
+
+- **Every new field is must-understand.** If an agent lacks any field that a
+  spec sets, the container is withheld. No field is currently safe to drop.
+  The limits and `secret_env` change what runs. `egress`, `peer_ports` and
+  `local_ports` leave a container that cannot do what it declares, and nothing
+  shows why. A future field that an old agent may ignore safely, such as a
+  pure annotation, needs an explicit "ignorable" set on the control-plane side.
+  This is the ext4 compat / incompat split.
+- **Only top-level fields are checked.** A field added inside a nested message
+  would not be detected. Add a top-level field instead, or extend the check.
+- **Fields 1–20 are assumed for an agent without `Features`.** An agent built
+  before some of fields 12–20 is not detected. It drops those fields as it
+  always did. The check covers field 21 and later.
+- **A withheld container raises no alert.** It shows in its own apply, in
+  `container diff` and in the log, but not in `node get` / `node list`.
+- **The other CP → agent pushes do not have this check yet:** l4lb VIPs, the
+  netdp declarations, and `dp_object`.

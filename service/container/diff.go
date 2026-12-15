@@ -12,6 +12,7 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
+	"github.com/on-keyday/kscale/reconcile"
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/workload"
 )
@@ -25,6 +26,9 @@ type Service struct {
 	*Handlers
 	Broker *dpbroker.Broker
 	Logger *slog.Logger
+	// Withheld returns "<node>: <reason>" for each node the last container push
+	// left the named container out of (reconcile.Status.Withheld). nil = none.
+	Withheld func(name string) []string
 }
 
 var _ pb.ContainerServiceServer = (*Service)(nil)
@@ -38,13 +42,14 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: -extra   (kscale-managed but not desired — pending removal)
 //	<node> <name>: state=EXITED [(exit 3 Error, restarts=N, restart in Ns)] [image desired=X actual=Y] [(pulling X)]   (present but not RUNNING / image drift / its replacement image still pulling)
 //	<node> <name>: limits desired=cpu=500m memory=N actual=none [(limits: E)]   (running without the declared CPU / memory limits)
+//	<node> <name>: withheld (the node's workload agent does not support F, ...; update the agent)   (not sent: the agent would drop fields the spec uses)
 //
 // The limits line catches every way a declared limit is not in force: an agent
 // that predates limits (it reports none), a runtime that refused the in-place
 // update (the agent reports why), or one not yet converged.
 //
 // An empty result means every workload node is in sync with the desired state. Read-only:
-// it only queries (ListContainers), never applies — the converge loop is what reconciles.
+// it only queries (ListContainers, Features), never applies — the converge loop is what reconciles.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionDiffArgsDTO) (*pbaccess.ResourceContainerActionDiffResponseDTO, error) {
 	var entries []string
 	for _, p := range s.Broker.List("workload") {
@@ -65,48 +70,68 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionD
 			entries = append(entries, fmt.Sprintf("%s: ERROR %v", node, err))
 			continue
 		}
-		actual := map[string]*pb.WorkloadServiceContainerStatus{}
-		for _, a := range resp.Containers {
-			actual[a.Name] = a
+		// The same check the push makes: a container that uses a spec field this
+		// node's agent does not know is not sent to it.
+		known, err := reconcile.NodeContainerSpecFields(ctx, c)
+		if err != nil {
+			entries = append(entries, fmt.Sprintf("%s: ERROR %v", node, err))
+			continue
 		}
+		entries = append(entries, nodeDiff(node, desired, resp.Containers, known)...)
+	}
+	return &pbaccess.ResourceContainerActionDiffResponseDTO{Entries: entries}, nil
+}
 
-		for _, name := range unionSortedNames(desired, actual) {
-			d, wantIt := desired[name]
-			a, haveIt := actual[name]
-			switch {
-			case wantIt && (!haveIt || a.ContainerId == ""):
-				// No container yet; an entry without one only reports a pending pull.
-				reason := "desired, not present"
-				if haveIt && a.PullState != "" {
-					reason += "; " + pullNote(a)
+// nodeDiff is Diff for one node: its desired set, the containers its agent
+// reports, and the spec fields that agent knows.
+func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionGetResponseDTO, reported []*pb.WorkloadServiceContainerStatus, known reconcile.ContainerSpecFields) []string {
+	var entries []string
+	actual := map[string]*pb.WorkloadServiceContainerStatus{}
+	for _, a := range reported {
+		actual[a.Name] = a
+	}
+	for _, name := range unionSortedNames(desired, actual) {
+		d, wantIt := desired[name]
+		a, haveIt := actual[name]
+		if wantIt {
+			if reason, withheld := reconcile.ContainerWithheld(reconcile.ContainerSpecOf(d), known); withheld {
+				entries = append(entries, fmt.Sprintf("%s %s: withheld (%s)", node, name, reason))
+				continue
+			}
+		}
+		switch {
+		case wantIt && (!haveIt || a.ContainerId == ""):
+			// No container yet; an entry without one only reports a pending pull.
+			reason := "desired, not present"
+			if haveIt && a.PullState != "" {
+				reason += "; " + pullNote(a)
+			}
+			entries = append(entries, fmt.Sprintf("%s %s: +missing (%s)", node, name, reason))
+		case !wantIt && haveIt:
+			entries = append(entries, fmt.Sprintf("%s %s: -extra (present, not desired)", node, name))
+		default: // present in both — check running + image drift
+			var notes []string
+			if a.State != "RUNNING" {
+				notes = append(notes, "state="+a.State)
+				if n := exitNote(a); n != "" {
+					notes = append(notes, "("+n+")")
 				}
-				entries = append(entries, fmt.Sprintf("%s %s: +missing (%s)", node, name, reason))
-			case !wantIt && haveIt:
-				entries = append(entries, fmt.Sprintf("%s %s: -extra (present, not desired)", node, name))
-			default: // present in both — check running + image drift
-				var notes []string
-				if a.State != "RUNNING" {
-					notes = append(notes, "state="+a.State)
-					if n := exitNote(a); n != "" {
-						notes = append(notes, "("+n+")")
-					}
-				}
-				if d.Image != a.Image {
-					notes = append(notes, fmt.Sprintf("image desired=%s actual=%s", d.Image, a.Image))
-				}
-				if a.PullState != "" {
-					notes = append(notes, "("+pullNote(a)+")")
-				}
-				if a.State == "RUNNING" {
-					notes = append(notes, limitsNotes(d, a)...)
-				}
-				if len(notes) > 0 {
-					entries = append(entries, fmt.Sprintf("%s %s: %s", node, name, strings.Join(notes, " ")))
-				}
+			}
+			if d.Image != a.Image {
+				notes = append(notes, fmt.Sprintf("image desired=%s actual=%s", d.Image, a.Image))
+			}
+			if a.PullState != "" {
+				notes = append(notes, "("+pullNote(a)+")")
+			}
+			if a.State == "RUNNING" {
+				notes = append(notes, limitsNotes(d, a)...)
+			}
+			if len(notes) > 0 {
+				entries = append(entries, fmt.Sprintf("%s %s: %s", node, name, strings.Join(notes, " ")))
 			}
 		}
 	}
-	return &pbaccess.ResourceContainerActionDiffResponseDTO{Entries: entries}, nil
+	return entries
 }
 
 // limitsNotes compares a running container's declared limits with those its

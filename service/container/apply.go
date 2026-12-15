@@ -29,7 +29,28 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	if err := s.peerPortConflict(req); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
-	return s.Handlers.Apply(ctx, req)
+	resp, err := s.Handlers.Apply(ctx, req)
+	if err != nil {
+		// Refused, or its push not confirmed: the withheld record may describe
+		// an older spec.
+		return resp, err
+	}
+	return resp, s.withheldError(req.Name)
+}
+
+// withheldError reports the nodes the push just made left this container out
+// of, and why (a spec field the node's agent does not know). The container is
+// stored; the error is the feedback that it does not run there. Only this
+// container's apply gets it: the nodes' container status stays OK.
+func (s *Service) withheldError(name string) error {
+	if s.Withheld == nil {
+		return nil
+	}
+	w := s.Withheld(name)
+	if len(w) == 0 {
+		return nil
+	}
+	return fmt.Errorf("container %q is stored but not sent to %d node(s): %s", name, len(w), strings.Join(w, "; "))
 }
 
 // peerPortConflict refuses a peer port (proto, port) that another container

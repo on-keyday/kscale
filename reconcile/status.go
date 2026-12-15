@@ -16,6 +16,14 @@ import (
 type Status struct {
 	mu sync.Mutex
 	m  map[statusKey]Entry
+	// withheld: per (resource, node), the items the last push left out on
+	// purpose, and why. Not push failures: the rest of the node's set went out.
+	withheld map[statusKey]withheldEntry
+}
+
+type withheldEntry struct {
+	gen   uint64
+	items map[string]string // item name -> reason
 }
 
 type statusKey struct{ resource, node string }
@@ -34,7 +42,39 @@ type Entry struct {
 	Unconfirmed bool
 }
 
-func NewStatus() *Status { return &Status{m: map[statusKey]Entry{}} }
+func NewStatus() *Status {
+	return &Status{m: map[statusKey]Entry{}, withheld: map[statusKey]withheldEntry{}}
+}
+
+// SetWithheld records the items of resource that the push of generation gen to
+// node left out on purpose, item name -> reason (empty: none). It replaces what
+// an older push recorded; an older push finishing late is dropped, as in Record.
+// Unlike a failure, it does not put the node's resource in error: an apply of
+// an unrelated item is not answered with it (see Withheld).
+func (s *Status) SetWithheld(resource, node string, gen uint64, items map[string]string) {
+	k := statusKey{resource, node}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.withheld[k]; ok && gen < cur.gen {
+		return
+	}
+	s.withheld[k] = withheldEntry{gen: gen, items: items}
+}
+
+// Withheld returns "<node>: <reason>" for every node whose last push of
+// resource left item out, sorted.
+func (s *Status) Withheld(resource, item string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for k, e := range s.withheld {
+		if reason, ok := e.items[item]; ok && k.resource == resource {
+			out = append(out, k.node+": "+reason)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
 
 // Record stores the outcome of pushing generation gen of resource's config to node
 // (err == nil means OK). now is passed in so callers can stamp a real time (the
@@ -91,6 +131,11 @@ func (s *Status) ClearNode(node string) {
 	for k := range s.m {
 		if k.node == node {
 			delete(s.m, k)
+		}
+	}
+	for k := range s.withheld {
+		if k.node == node {
+			delete(s.withheld, k)
 		}
 	}
 	s.mu.Unlock()

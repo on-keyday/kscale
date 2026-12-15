@@ -576,7 +576,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Register the Service wrapper (generated store + hand-written Diff action, which
 	// queries each workload node's actual CRI state); containerStore is still used
 	// directly below for reconcile, desired-state, and ConfirmPush.
-	service.RegisterContainer(mgr, gd, &container.Service{Handlers: containerStore, Broker: broker, Logger: logger})
+	service.RegisterContainer(mgr, gd, &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
+		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) }})
 	// workload_secret: values containers receive by name (secret_env). Write-only
 	// northbound; the container reconcile sends each node only the ones its own
 	// containers reference.

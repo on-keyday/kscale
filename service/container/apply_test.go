@@ -2,6 +2,7 @@ package container_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -143,5 +144,33 @@ func TestApplyRefusesContestedPeerPort(t *testing.T) {
 	}
 	if err := apply("bbb", "workload/node1", "tcp:5432:app"); err != nil {
 		t.Errorf("after the owner gave the port up: %v", err)
+	}
+}
+
+// The apply of a container the push left out on some node answers with why;
+// the apply of any other container does not, and neither does an apply the
+// store refused (the record is about the stored spec, not the refused one).
+func TestApplyReportsWithheldContainer(t *testing.T) {
+	ctx := context.Background()
+	s := &container.Service{Handlers: container.New(), Withheld: func(name string) []string {
+		if name == "limited" {
+			return []string{"workload/n1: the node's workload agent does not support memory_limit_bytes; update the agent"}
+		}
+		return nil
+	}}
+	_, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "limited", Node: "*", Image: "img", MemoryLimitBytes: 64 << 20})
+	if err == nil || !strings.Contains(err.Error(), `container "limited" is stored but not sent to 1 node(s): workload/n1: `) {
+		t.Fatalf("withheld container apply: %v", err)
+	}
+	if len(s.Desired()) != 1 {
+		t.Fatal("withheld container was not stored")
+	}
+	if _, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "plain", Node: "*", Image: "img"}); err != nil {
+		t.Fatalf("unrelated apply: %v", err)
+	}
+	s.ConfirmPush = func(uint64) error { return errors.New("push not confirmed") }
+	_, err = s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "limited", Node: "*", Image: "img"})
+	if err == nil || strings.Contains(err.Error(), "not sent") {
+		t.Fatalf("unconfirmed apply answered with a possibly stale withheld record: %v", err)
 	}
 }

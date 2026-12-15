@@ -19,6 +19,10 @@ import "google/protobuf/empty.proto";
 // "hostPath:containerPath") is rejected by the agent and kept for wire
 // compatibility only. devices are CDI names ("vendor/class=name", e.g.
 // "nvidia.com/gpu=all") passed to CRI as CDI_devices.
+//
+// Adding a field: follow workload_service.md (the agent must apply it in the
+// same change; the control plane then withholds containers that use it from
+// agents that do not report it in Features).
 message WorkloadServiceContainerSpec {
     string name = 1;
     string image = 2;
@@ -109,8 +113,21 @@ message WorkloadServiceSetNetdpObjectRequest {
     string object = 1;
 }
 
+// Features is what this agent's build understands, for the control plane to
+// check a push against before sending it. container_spec_fields: every
+// WorkloadServiceContainerSpec field number the agent decodes and applies.
+// The control plane does not send a container whose spec sets a field outside
+// this set (the agent's decoder would drop it and run a container other than
+// the declared one); it reports why instead. An agent that predates Features
+// is taken to know fields 1-20 (all that existed when Features was added). See
+// workload_service.md.
+message WorkloadServiceFeaturesResponse {
+    repeated uint32 container_spec_fields = 1;
+}
+
 service WorkloadService {
     rpc ApplyContainers(WorkloadServiceApplyContainersRequest) returns (google.protobuf.Empty);
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
     rpc SetNetdpObject(WorkloadServiceSetNetdpObjectRequest) returns (google.protobuf.Empty);
+    rpc Features(google.protobuf.Empty) returns (WorkloadServiceFeaturesResponse);
 }

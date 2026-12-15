@@ -362,30 +362,7 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 				own[name] = sec
 			}
 		}
-		specs = append(specs, workload.Spec{
-			Name:         c.Name,
-			Image:        c.Image,
-			Command:      c.Command,
-			Args:         c.Args,
-			Env:          c.Env,
-			Mounts:       c.Mounts,
-			Restart:      c.Restart,
-			Network:      c.Network,
-			Ports:        c.Ports,
-			Volumes:      c.Volumes,
-			Devices:      c.Devices,
-			Capabilities: c.Capabilities,
-			EnvFiles:     c.EnvFiles,
-			StopTimeout:  c.StopTimeout,
-			LocalPorts:   c.LocalPorts,
-			Egress:       c.Egress,
-			PeerPorts:    c.PeerPorts,
-
-			CPULimitMillicores: c.CpuLimitMillicores,
-			MemoryLimitBytes:   c.MemoryLimitBytes,
-			SecretEnv:          c.SecretEnv,
-			Secrets:            own,
-		})
+		specs = append(specs, specFromProto(c, own))
 	}
 	err := s.engine.Apply(ctx, specs)
 	s.sync.run(ctx) // also after a partial failure: the converged part is live
@@ -393,6 +370,60 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 		return nil, err
 	}
 	return &wkt.Empty{}, nil
+}
+
+// specFromProto is the engine's spec for a pushed container. Every field of
+// the wire spec must reach the engine: Features reports all of them as known
+// (TestSpecFromProtoCarriesEveryField).
+func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]workload.Secret) workload.Spec {
+	return workload.Spec{
+		Name:         c.Name,
+		Image:        c.Image,
+		Command:      c.Command,
+		Args:         c.Args,
+		Env:          c.Env,
+		Mounts:       c.Mounts,
+		Restart:      c.Restart,
+		Network:      c.Network,
+		Ports:        c.Ports,
+		Volumes:      c.Volumes,
+		Devices:      c.Devices,
+		Capabilities: c.Capabilities,
+		EnvFiles:     c.EnvFiles,
+		StopTimeout:  c.StopTimeout,
+		LocalPorts:   c.LocalPorts,
+		Egress:       c.Egress,
+		PeerPorts:    c.PeerPorts,
+
+		CPULimitMillicores: c.CpuLimitMillicores,
+		MemoryLimitBytes:   c.MemoryLimitBytes,
+		SecretEnv:          c.SecretEnv,
+		Secrets:            secrets,
+	}
+}
+
+// containerSpecFields is every WorkloadServiceContainerSpec field number this
+// build's generated code decodes, read from the generated type itself.
+var containerSpecFields = sync.OnceValues(func() ([]uint32, error) {
+	fields, err := pb.KnownFields[pb.WorkloadServiceContainerSpec]()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uint32, 0, len(fields))
+	for _, f := range fields {
+		out = append(out, uint32(f.Number))
+	}
+	return out, nil
+})
+
+// Features reports what this agent understands, so the control plane does not
+// send it a container whose spec it would decode only in part.
+func (s *workloadService) Features(ctx context.Context, _ *wkt.Empty) (*pb.WorkloadServiceFeaturesResponse, error) {
+	fields, err := containerSpecFields()
+	if err != nil {
+		return nil, err
+	}
+	return &pb.WorkloadServiceFeaturesResponse{ContainerSpecFields: fields}, nil
 }
 
 func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb.WorkloadServiceListContainersResponse, error) {

@@ -7,6 +7,7 @@ import (
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/reconcile"
 )
 
 func TestPullNote(t *testing.T) {
@@ -64,5 +65,47 @@ func TestExitNote(t *testing.T) {
 	done := &pb.WorkloadServiceContainerStatus{State: "EXITED", LastFinishedAtUnixMs: 1, LastExitReason: "Completed"}
 	if got := exitNote(done); got != "exit 0 Completed" {
 		t.Fatalf("completed note = %q", got)
+	}
+}
+
+// A container that uses a field the node's agent reports it does not know
+// shows as withheld with the fields named, whether or not the node still runs
+// it; one that uses none of them is compared as before. With an agent that
+// knows every field, or one without Features, the same containers are
+// compared as before.
+func TestNodeDiffShowsWithheld(t *testing.T) {
+	desired := map[string]*pbaccess.ResourceContainerActionGetResponseDTO{
+		"limited": {Name: "limited", Image: "img", MemoryLimitBytes: 64 << 20},
+		"secret":  {Name: "secret", Image: "img", SecretEnv: []string{"K=s"}},
+		"plain":   {Name: "plain", Image: "img"},
+	}
+	running := []*pb.WorkloadServiceContainerStatus{
+		{Name: "limited", ContainerId: "c1", Image: "img", State: "RUNNING"}, // started before the push withheld it
+		{Name: "plain", ContainerId: "c2", Image: "img", State: "RUNNING"},
+	}
+	older := reconcile.ContainerSpecFields{} // an agent that reports fields 1-16
+	for n := uint64(1); n <= 16; n++ {
+		older[n] = true
+	}
+	got := nodeDiff("n", desired, running, older)
+	want := []string{
+		"n limited: withheld (the node's workload agent does not support memory_limit_bytes; update the agent)",
+		"n secret: withheld (the node's workload agent does not support secret_env; update the agent)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("older agent diff:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	got = nodeDiff("n", desired, running, reconcile.AllContainerSpecFields())
+	want = []string{
+		"n limited: limits desired=cpu=none memory=67108864 actual=none",
+		"n secret: +missing (desired, not present)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("current agent diff:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// An agent without Features is compared as before: it applies 15-20.
+	if legacy := nodeDiff("n", desired, running, reconcile.LegacyContainerSpecFields()); strings.Join(legacy, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("pre-Features agent diff:\n%s\nwant:\n%s", strings.Join(legacy, "\n"), strings.Join(want, "\n"))
 	}
 }
