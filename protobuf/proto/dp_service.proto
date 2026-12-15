@@ -272,6 +272,27 @@ message DataplaneServiceSetPortFilterRequest {
     repeated PortFilterVip vips = 1;
 }
 
+// BgpSpeaker is the BGP session an l4lb node announces its VIP/32 routes over
+// (bgp_speaker resource). peer is an IPv4 address or address:port (179 when
+// none); ASes are 2-octet; hold_time 0 means 90 s.
+message BgpSpeaker {
+    string peer = 1;
+    uint32 local_as = 2;
+    uint32 peer_as = 3;
+    uint32 hold_time = 4;
+    uint32 med = 5;
+    bool drain = 6;
+}
+
+// SetBgpSpeaker carries an l4lb node's BGP session and the desired VIP set (the
+// vip resource, IPv4 and IPv6). The VIPs travel here because UpdateVip only adds:
+// the node learns from this set that a VIP was deleted and withdraws its route.
+// No speaker: the node runs none (and stops one it runs).
+message DataplaneServiceSetBgpSpeakerRequest {
+    BgpSpeaker speaker = 1;
+    repeated string vips = 2;
+}
+
 service DataplaneService {
     rpc ListFiles(DataplaneServiceListFilesRequest) returns (DataplaneServiceListFilesResponse);
     rpc RemoveFile(DataplaneServiceRemoveFileRequest) returns (google.protobuf.Empty);
@@ -323,4 +344,8 @@ service DataplaneService {
     // nodes, and on an l4lb whose balancer object predates the filter while the
     // filter names one of its VIPs (it keeps the set and forwards every port).
     rpc SetPortFilter(DataplaneServiceSetPortFilterRequest) returns (google.protobuf.Empty);
+    // SetBgpSpeaker sets (or, without a speaker, removes) an l4lb node's BGP
+    // session and its desired VIP set (bgp_speaker resource). Errors on non-l4lb
+    // nodes.
+    rpc SetBgpSpeaker(DataplaneServiceSetBgpSpeakerRequest) returns (google.protobuf.Empty);
 }

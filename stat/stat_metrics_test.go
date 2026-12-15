@@ -365,6 +365,28 @@ func TestBuildStatProtoRoundTrip(t *testing.T) {
 		t.Errorf("FromProto did not round-trip")
 	}
 }
+func TestBgpStatProtoRoundTrip(t *testing.T) {
+	s := &BgpStat{}
+	s.BgpPeer = "sample0"
+
+	s.BgpSession = "sample0"
+
+	s.BgpLastError = "sample0"
+
+	s.BgpAnnounced = []string{"sample0"}
+
+	s.BgpLeftOut = []string{"sample0"}
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &BgpStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
 func TestL4lbStatAppendString(t *testing.T) {
 	s := &L4lbStat{}
 	s.SourceIPPacketCount = l4lbdrv.SrcIPCounts{
@@ -791,6 +813,38 @@ func TestBuildStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Go Version: ") {
 		t.Errorf("AppendString output missing metric Go Version")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestBgpStatAppendString(t *testing.T) {
+	s := &BgpStat{}
+	s.BgpPeer = "sample0"
+
+	s.BgpSession = "sample0"
+
+	s.BgpLastError = "sample0"
+
+	s.BgpAnnounced = []string{"sample0"}
+
+	s.BgpLeftOut = []string{"sample0"}
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "BGP Peer: ") {
+		t.Errorf("AppendString output missing metric BGP Peer")
+	}
+	if !strings.Contains(output, "BGP Session: ") {
+		t.Errorf("AppendString output missing metric BGP Session")
+	}
+	if !strings.Contains(output, "BGP Last Error: ") {
+		t.Errorf("AppendString output missing metric BGP Last Error")
+	}
+	if !strings.Contains(output, "BGP Announced: ") {
+		t.Errorf("AppendString output missing metric BGP Announced")
+	}
+	if !strings.Contains(output, "BGP Left Out: ") {
+		t.Errorf("AppendString output missing metric BGP Left Out")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

@@ -1780,6 +1780,114 @@ func RegisterConnectorServiceServer(reg rpc.Registry, impl ConnectorServiceServe
 		})
 }
 
+type BgpSpeakerServiceServer interface {
+	Apply(context.Context, *access.ResourceBgpSpeakerActionApplyArgsDTO) (*access.ResourceBgpSpeakerActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceBgpSpeakerActionGetArgsDTO) (*access.ResourceBgpSpeakerActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceBgpSpeakerActionListArgsDTO) (*access.ResourceBgpSpeakerActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceBgpSpeakerActionDeleteArgsDTO) (*access.ResourceBgpSpeakerActionDeleteResponseDTO, error)
+}
+
+type UnimplementedBgpSpeakerServiceServer struct {
+}
+
+func (s *UnimplementedBgpSpeakerServiceServer) Apply(context.Context, *access.ResourceBgpSpeakerActionApplyArgsDTO) (*access.ResourceBgpSpeakerActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.BgpSpeakerService.Apply not implemented")
+}
+
+func (s *UnimplementedBgpSpeakerServiceServer) Get(context.Context, *access.ResourceBgpSpeakerActionGetArgsDTO) (*access.ResourceBgpSpeakerActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.BgpSpeakerService.Get not implemented")
+}
+
+func (s *UnimplementedBgpSpeakerServiceServer) List(context.Context, *access.ResourceBgpSpeakerActionListArgsDTO) (*access.ResourceBgpSpeakerActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.BgpSpeakerService.List not implemented")
+}
+
+func (s *UnimplementedBgpSpeakerServiceServer) Delete(context.Context, *access.ResourceBgpSpeakerActionDeleteArgsDTO) (*access.ResourceBgpSpeakerActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.BgpSpeakerService.Delete not implemented")
+}
+
+type BgpSpeakerServiceClient interface {
+	Apply(context.Context, *access.ResourceBgpSpeakerActionApplyArgsDTO) (*access.ResourceBgpSpeakerActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceBgpSpeakerActionGetArgsDTO) (*access.ResourceBgpSpeakerActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceBgpSpeakerActionListArgsDTO) (*access.ResourceBgpSpeakerActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceBgpSpeakerActionDeleteArgsDTO) (*access.ResourceBgpSpeakerActionDeleteResponseDTO, error)
+}
+
+type DefaultBgpSpeakerServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultBgpSpeakerServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceBgpSpeakerActionApplyArgsDTO) (*access.ResourceBgpSpeakerActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceBgpSpeakerActionApplyArgsDTO, access.ResourceBgpSpeakerActionApplyResponseDTO](arg0, "ksdk.rpc.BgpSpeakerService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultBgpSpeakerServiceClient) Get(arg0 context.Context, arg1 *access.ResourceBgpSpeakerActionGetArgsDTO) (*access.ResourceBgpSpeakerActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceBgpSpeakerActionGetArgsDTO, access.ResourceBgpSpeakerActionGetResponseDTO](arg0, "ksdk.rpc.BgpSpeakerService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultBgpSpeakerServiceClient) List(arg0 context.Context, arg1 *access.ResourceBgpSpeakerActionListArgsDTO) (*access.ResourceBgpSpeakerActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceBgpSpeakerActionListArgsDTO, access.ResourceBgpSpeakerActionListResponseDTO](arg0, "ksdk.rpc.BgpSpeakerService", "List", c.stream, arg1)
+}
+
+func (c *DefaultBgpSpeakerServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceBgpSpeakerActionDeleteArgsDTO) (*access.ResourceBgpSpeakerActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceBgpSpeakerActionDeleteArgsDTO, access.ResourceBgpSpeakerActionDeleteResponseDTO](arg0, "ksdk.rpc.BgpSpeakerService", "Delete", c.stream, arg1)
+}
+
+func NewBgpSpeakerServiceClient(stream *wire.StreamSource) BgpSpeakerServiceClient {
+	return &DefaultBgpSpeakerServiceClient{stream: stream}
+}
+
+func RegisterBgpSpeakerServiceServer(reg rpc.Registry, impl BgpSpeakerServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.BgpSpeakerService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceBgpSpeakerActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.BgpSpeakerService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceBgpSpeakerActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.BgpSpeakerService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceBgpSpeakerActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.BgpSpeakerService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceBgpSpeakerActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type L4LbObjectServiceServer interface {
 	Apply(context.Context, *access.ResourceL4LbObjectActionApplyArgsDTO) (*access.ResourceL4LbObjectActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceL4LbObjectActionGetArgsDTO) (*access.ResourceL4LbObjectActionGetResponseDTO, error)

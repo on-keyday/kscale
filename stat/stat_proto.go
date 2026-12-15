@@ -496,3 +496,28 @@ func (s *BuildStat) FromProto(in *pbstat.BuildStat) {
 	s.Modified = in.Modified
 	s.GoVersion = in.GoVersion
 }
+
+func (s *BgpStat) ToProto() *pbstat.BgpStat {
+	out := &pbstat.BgpStat{}
+	out.BgpPeer = s.BgpPeer
+	out.BgpSession = s.BgpSession
+	out.BgpLastError = s.BgpLastError
+	out.BgpAnnounced = &pbstat.StringList{Items: append([]string(nil), s.BgpAnnounced...)}
+	out.BgpLeftOut = &pbstat.StringList{Items: append([]string(nil), s.BgpLeftOut...)}
+	return out
+}
+
+func (s *BgpStat) FromProto(in *pbstat.BgpStat) {
+	if in == nil {
+		return
+	}
+	s.BgpPeer = in.BgpPeer
+	s.BgpSession = in.BgpSession
+	s.BgpLastError = in.BgpLastError
+	if in.BgpAnnounced != nil {
+		s.BgpAnnounced = append([]string(nil), in.BgpAnnounced.Items...)
+	}
+	if in.BgpLeftOut != nil {
+		s.BgpLeftOut = append([]string(nil), in.BgpLeftOut.Items...)
+	}
+}

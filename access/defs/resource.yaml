@@ -1010,6 +1010,57 @@ resources:
               # state: "connected" (default when empty) or "cut".
               - name: state
                 type: string
+    # bgp_speaker: the BGP session an l4lb node keeps with the router in front of
+    # it, over which the node announces VIP/32 with its own address as the next
+    # hop while its balancer can carry the VIP (bgp/vipadvert). node is a
+    # selector (a node, "l4lb/*" or "*"); the most specific entry wins as a
+    # whole, so a per-node entry restates the session and sets that node's med
+    # or drain. peer: the router's IPv4 address (port 179) or address:port.
+    # local_as / peer_as: 2-octet ASes (private ones in practice). hold_time: 0
+    # = 90 s. med: equal on every node spreads flows (ECMP), distinct makes the
+    # lowest active and the rest standby. drain: withdraw every route while the
+    # session stays up. An l4lb with no matching entry runs no speaker. A
+    # VIP is announced only while the l4lb's port filter covers it (vip
+    # port_filter on, and an lb.o that enforces it): a VIP/32 route sends
+    # every port to the node. The session is not
+    # authenticated: the router must accept only the VIP /32s from each node,
+    # with a maximum-prefix. The port filter admits routed (l4_route) ports and
+    # source-limited open_port ports from any source, so the router keeps its
+    # inbound ACL on the VIP traffic as a filter. Session state, the routes announced and why a
+    # VIP is not are in the node's stats (bgp). Custom reconcile
+    # (reconcile/bgpspeaker.go): every l4lb gets its entry and the desired VIP
+    # set via DataplaneService.SetBgpSpeaker.
+    - name: bgp_speaker
+      description: The BGP session an l4lb node announces its VIP/32 routes over (declarative; reconciled to each l4lb)
+      command_name: bgp-speaker
+      monitor:
+          list: "List the declared BGP sessions of the l4lb nodes (peer, ASes, MED, drain). The live session state and the routes each node announces, or why not, are in the node's stats (bgp)."
+          get: "Get the BGP session declared for one node selector."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: node
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          reconcile:
+              custom: true
+              dp_type: l4lb
+          fields:
+              - name: node
+                type: string
+              - name: peer
+                type: string
+              - name: local_as
+                type: uint32
+              - name: peer_as
+                type: uint32
+              - name: hold_time
+                type: uint32
+              - name: med
+                type: uint32
+              - name: drain
+                type: bool
     # l4lb_object: which eBPF objects an l4lb node loads (by file name in the node's file
     # store, put there via node_file). Generated per-node reconcile pushes object/crypto/
     # pin to the node via DataplaneService.SetBalancerObject, which (re)loads the driver.

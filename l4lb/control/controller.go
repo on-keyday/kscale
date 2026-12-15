@@ -23,7 +23,9 @@ import (
 	"sort"
 	"sync"
 	"syscall"
+	"time"
 
+	"github.com/on-keyday/kscale/bgp/speaker"
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dataplane"
 
@@ -135,6 +137,32 @@ type Controller struct {
 	// loaded identifies the eBPF objects the running driver was built from (zero
 	// while stopped), so a SetBalancerObject naming the same objects is a no-op.
 	loaded objectIdentity
+	// servingV4 is the IPv4 VIP the running driver programmed without an error
+	// (invalid while stopped, or after a VIP update failed): what the BGP
+	// speaker may announce (bgp.go).
+	servingV4 netip.Addr
+	// portFilterLive: the running driver programmed c.dyn.PortFilter without
+	// an error (at build, or the last live SetPortFilter). The BGP speaker
+	// announces a VIP only while the filter covers it (bgp.go).
+	portFilterLive bool
+
+	// BGP speaker (bgp.go). bgpMu serializes starting and stopping bgpLoop and
+	// is never taken with mu held; the fields below it are under mu, except
+	// bgpCancel / bgpDone (under bgpMu) and bgpKick.
+	bgpMu         sync.Mutex
+	bgpCancel     context.CancelFunc
+	bgpDone       chan struct{}
+	bgpKick       chan struct{}
+	bgpSet        dataplane.BgpSpeakerSetting
+	bgpSp         *speaker.Speaker // the running speaker, nil when none
+	bgpLeftOut    []string         // the last decision's VIPs left out, and why
+	bgpNotRunning string           // why no speaker runs while one is declared
+	// ifaceAddr finds the bound interface's IPv4 address (interfaceIPv4;
+	// tests replace it), bgpPollEvery and bgpRetryMin pace the loop and the
+	// speaker's redial (0: the speaker's default).
+	ifaceAddr    func(string) (netip.Addr, error)
+	bgpPollEvery time.Duration
+	bgpRetryMin  time.Duration
 }
 
 // objectIdentity is what a driver was built from: the object paths and pin dir,
@@ -190,6 +218,12 @@ func (c *Controller) buildLocked(why string, fix *l4lbdrv.FixedConfig, id object
 	c.drv = d
 	c.fix = fix
 	c.loaded = id
+	c.servingV4 = netip.Addr{}
+	if c.dyn.VIP.Is4() {
+		c.servingV4 = c.dyn.VIP
+	}
+	c.portFilterLive = true // a built driver programmed the staged filter
+	c.kickBGP()
 	if idErr != nil {
 		c.loaded = objectIdentity{} // unknown: the next SetBalancerObject reloads
 	}
@@ -331,9 +365,12 @@ func (c *Controller) SetPortFilter(vips []dataplane.PortFilterVIP) error {
 	if c.drv == nil {
 		return nil
 	}
+	defer c.kickBGP()
 	if err := c.drv.UpdatePortFilter(f); err != nil {
+		c.portFilterLive = false // not known to be programmed: announce nothing over BGP
 		return fmt.Errorf("l4lb: %w", err)
 	}
+	c.portFilterLive = true
 	return nil
 }
 
@@ -342,13 +379,16 @@ func (c *Controller) SetPortFilter(vips []dataplane.PortFilterVIP) error {
 // programming (may be nil).
 func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *Controller {
 	return &Controller{
-		fix:         fix,
-		dyn:         &l4lbdrv.DynamicConfig{MTU: 1500, RoutingRandom: [4]byte{0xa5, 0xa5, 0xa5, 0xa5}},
-		factory:     factory,
-		logger:      logger,
-		appliedVips: map[string]struct{}{},
-		promMetrics: &stat.PromMetrics{},
-		lc:          stat.NewAppLifecycle(),
+		fix:          fix,
+		dyn:          &l4lbdrv.DynamicConfig{MTU: 1500, RoutingRandom: [4]byte{0xa5, 0xa5, 0xa5, 0xa5}},
+		factory:      factory,
+		logger:       logger,
+		appliedVips:  map[string]struct{}{},
+		promMetrics:  &stat.PromMetrics{},
+		lc:           stat.NewAppLifecycle(),
+		bgpKick:      make(chan struct{}, 1),
+		ifaceAddr:    interfaceIPv4,
+		bgpPollEvery: bgpPoll,
 	}
 }
 
@@ -395,6 +435,10 @@ func (c *Controller) Stats() []*pbstat.Stats {
 	// eBPF counters -> L4Lb stat + live prometheus update.
 	if l4 := c.sampleL4lbStatLocked(); l4 != nil {
 		entries = append(entries, &pbstat.Stats{L4Lb: l4})
+	}
+	// BGP session, the routes announced and why a VIP is not (bgp.go).
+	if b := c.bgpStatLocked(); b != nil {
+		entries = append(entries, b)
 	}
 	return append([]*pbstat.Stats{c.lc.Stat()}, entries...)
 }
@@ -561,7 +605,10 @@ func (c *Controller) Stop() error {
 	}
 	c.drv = nil
 	c.loaded = objectIdentity{}
+	c.servingV4 = netip.Addr{}
+	c.portFilterLive = false
 	c.lc.SetStopped()
+	c.kickBGP()
 	return nil
 }
 
@@ -573,6 +620,7 @@ func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 	defer c.mu.Unlock()
 	c.appliedVips[vip.String()] = struct{}{} // observed state for status reporting
 	c.dyn.IcmpEcho = icmpEcho
+	defer c.kickBGP()
 	if c.drv == nil {
 		if vip.Is4() {
 			c.dyn.VIP = vip
@@ -581,7 +629,21 @@ func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 		}
 		return nil
 	}
-	return c.drv.UpdateVIP(vip, icmpEcho)
+	if err := c.drv.UpdateVIP(vip, icmpEcho); err != nil {
+		if vip.Is4() {
+			c.servingV4 = netip.Addr{} // unknown: announce nothing until a VIP update succeeds
+		}
+		return err
+	}
+	// The real driver shares c.dyn and has set it already; the stub has not. A
+	// driver rebuilt later (SetBalancerObject) programs this VIP.
+	if vip.Is4() {
+		c.dyn.VIP = vip
+		c.servingV4 = vip
+	} else if vip.Is6() {
+		c.dyn.VIPv6 = vip
+	}
+	return nil
 }
 
 // SyncSecret stages or applies the active QUIC-LB config's key. The XDP program
@@ -615,6 +677,7 @@ func (c *Controller) BindInterface(iface string) error {
 		return fmt.Errorf("l4lb: cannot rebind interface %q->%q after start", c.dyn.InterfaceName, iface)
 	}
 	c.dyn.InterfaceName = iface
+	c.kickBGP()
 	return nil
 }
 

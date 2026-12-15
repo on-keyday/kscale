@@ -80,6 +80,10 @@ func main() {
 		}
 	}
 
+	// The BGP speaker (bgp_speaker resource) runs only once the control plane
+	// declares a session for this node; on the way out it sends Cease, so the
+	// router drops this node's VIP routes at once instead of at hold expiry.
+	defer ctrl.CloseBGP()
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:    *addr,
 		DataDir: *dataDir,
@@ -91,6 +95,7 @@ func main() {
 		Restore: dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("dpagent exited", "error", err)
+		ctrl.CloseBGP()
 		os.Exit(1)
 	}
 }

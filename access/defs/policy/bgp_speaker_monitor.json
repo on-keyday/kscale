@@ -1,0 +1,25 @@
+{
+    "name": "BgpSpeakerMonitor",
+    "policy": "Allow",
+    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: the declared BGP sessions of the l4lb nodes (list/get); apply/delete stay admin-only in BgpSpeakerManager.",
+    "resource": "bgp_speaker",
+    "action": [
+        "list",
+        "get"
+    ],
+    "or": [
+        {
+            "name": "CanBgpSpeakerMonitor",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                }
+            ]
+        }
+    ]
+}

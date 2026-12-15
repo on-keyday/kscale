@@ -88,7 +88,12 @@ type AppliedConfig struct {
 	// the control plane keeps filtering the VIPs it filtered.
 	PortFilter     *[]PortFilterVIP `json:"port_filter,omitempty"`
 	BalancerObject *AppliedObject   `json:"balancer_object,omitempty"`
-	Run            string           `json:"run,omitempty"` // runRunning / runStopped / "" (not started or stopped)
+	// BgpSpeaker is the last SetBgpSpeaker push that named a speaker (nil once a
+	// push names none: no speaker is the default and needs no replay). A node
+	// that restores without the control plane announces again, as it would
+	// have kept doing had it not restarted.
+	BgpSpeaker *BgpSpeakerSetting `json:"bgp_speaker,omitempty"`
+	Run        string             `json:"run,omitempty"` // runRunning / runStopped / "" (not started or stopped)
 }
 
 // AppliedSecret is one SyncSecret push (a SecretConfig).
@@ -147,6 +152,7 @@ const (
 	fieldRun
 	fieldSourceBlocks
 	fieldPortFilter
+	fieldBgpSpeaker
 )
 
 // copyField sets dst's f to src's.
@@ -172,6 +178,8 @@ func (dst *AppliedConfig) copyField(src *AppliedConfig, f field) {
 		dst.PortFilter = src.PortFilter
 	case fieldObject:
 		dst.BalancerObject = src.BalancerObject
+	case fieldBgpSpeaker:
+		dst.BgpSpeaker = src.BgpSpeaker
 	case fieldRun:
 		dst.Run = src.Run
 	}
@@ -233,7 +241,7 @@ func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 // empty reports whether nothing is recorded.
 func (c *AppliedConfig) empty() bool {
 	return c.Interface == nil && c.MTU == nil && len(c.Secrets) == 0 && len(c.Vips) == 0 && c.Dests == nil &&
-		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && c.Run == ""
+		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && c.BgpSpeaker == nil && c.Run == ""
 }
 
 // body is the content without SavedAt: what "changed" is compared on.
@@ -602,7 +610,7 @@ func (c *checkpoint) waitAndRestore(ctx context.Context, timeout <-chan time.Tim
 }
 
 // restoreOrder replays ac into hooks: interface, MTU, secrets, VIPs,
-// destinations, remotes, port routes, source blocks, port filter, balancer object, then Start when the
+// destinations, remotes, port routes, source blocks, port filter, balancer object, BGP speaker, then Start when the
 // checkpoint says running. The first failing step stops the replay before Start,
 // so a partly restored config is never started.
 func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedConfig) error {
@@ -681,6 +689,15 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedC
 		}
 		if err := setter.SetBalancerObject(storePath(fileDir, o.Object), storePath(fileDir, o.CryptoObject), o.PinDir); err != nil {
 			return fmt.Errorf("restore balancer object: %w", err)
+		}
+	}
+	if ac.BgpSpeaker != nil {
+		setter, ok := hooks.(bgpSpeakerSetter)
+		if !ok {
+			return fmt.Errorf("restore bgp speaker: this node does not support a bgp speaker")
+		}
+		if err := setter.SetBgpSpeaker(*ac.BgpSpeaker); err != nil {
+			return fmt.Errorf("restore bgp speaker: %w", err)
 		}
 	}
 	if ac.Run == runRunning {

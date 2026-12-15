@@ -44,6 +44,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchNetService(ctx, pb.NewNetServiceServiceClient(src), action, args)
 	case "connector":
 		return DispatchConnector(ctx, pb.NewConnectorServiceClient(src), action, args)
+	case "bgp-speaker":
+		return DispatchBgpSpeaker(ctx, pb.NewBgpSpeakerServiceClient(src), action, args)
 	case "l4lb-object":
 		return DispatchL4LbObject(ctx, pb.NewL4LbObjectServiceClient(src), action, args)
 	case "workload-netdp-object":

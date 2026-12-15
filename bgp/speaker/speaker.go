@@ -45,6 +45,36 @@ type Speaker struct {
 	mu      sync.Mutex
 	want    map[netip.Prefix]Route
 	changed chan struct{}
+	status  Status // under mu
+}
+
+// Status is what the speaker can tell about its session.
+type Status struct {
+	// Established: the session is in Established.
+	Established bool
+	// Since is when the session reached Established (zero when not).
+	Since time.Time
+	// Advertised is what the peer has been sent and not withdrawn in the
+	// current session, sorted (empty when not Established).
+	Advertised []netip.Prefix
+	// LastError is why the last session ended or a dial failed ("" before
+	// the first failure; kept while a later session is up).
+	LastError string
+}
+
+// Status returns the session's current state.
+func (s *Speaker) Status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.status
+	st.Advertised = slices.Clone(st.Advertised)
+	return st
+}
+
+func (s *Speaker) setStatus(f func(st *Status)) {
+	s.mu.Lock()
+	f(&s.status)
+	s.mu.Unlock()
 }
 
 func New(cfg Config) *Speaker {
@@ -121,6 +151,12 @@ func (s *Speaker) Run(ctx context.Context) error {
 	for {
 		established := false
 		err := s.session(ctx, &established)
+		s.setStatus(func(st *Status) {
+			st.Established, st.Since, st.Advertised = false, time.Time{}, nil
+			if err != nil && ctx.Err() == nil {
+				st.LastError = err.Error()
+			}
+		})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -343,8 +379,15 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 			s.log.Info("bgp update sent", "announce", add, "withdraw", del)
 		}
 		advertised = want
+		sent := make([]netip.Prefix, 0, len(want))
+		for p := range want {
+			sent = append(sent, p)
+		}
+		slices.SortFunc(sent, netip.Prefix.Compare)
+		s.setStatus(func(st *Status) { st.Advertised = sent })
 		return nil
 	}
+	s.setStatus(func(st *Status) { st.Established, st.Since = true, time.Now() })
 	if err := sync(); err != nil {
 		return err
 	}

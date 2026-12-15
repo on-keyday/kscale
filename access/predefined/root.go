@@ -125,6 +125,12 @@ func Resources() []access.ResourceTemplate {
 			ResourceConnectorActionList,
 			ResourceConnectorActionDelete,
 		}),
+		access.NewResourceTemplate("bgp_speaker", nil, []access.Attribute{}, []access.Action{
+			ResourceBgpSpeakerActionApply,
+			ResourceBgpSpeakerActionGet,
+			ResourceBgpSpeakerActionList,
+			ResourceBgpSpeakerActionDelete,
+		}),
 		access.NewResourceTemplate("l4lb_object", nil, []access.Attribute{}, []access.Action{
 			ResourceL4LbObjectActionApply,
 			ResourceL4LbObjectActionGet,
@@ -644,6 +650,30 @@ var ResourceConnectorActionDelete = access.NewAction("delete", []string{"name", 
 const ResourceConnectorActionDeleteArgName = "name"
 const ResourceConnectorActionDeleteArgExpectRevision = "expect_revision"
 
+const ResourceBgpSpeaker = "bgp_speaker"
+
+var ResourceBgpSpeakerActionApply = access.NewAction("apply", []string{"node", "peer", "local_as", "peer_as", "hold_time", "med", "drain", "expect_revision", "expect_absent"})
+
+const ResourceBgpSpeakerActionApplyArgNode = "node"
+const ResourceBgpSpeakerActionApplyArgPeer = "peer"
+const ResourceBgpSpeakerActionApplyArgLocalAs = "local_as"
+const ResourceBgpSpeakerActionApplyArgPeerAs = "peer_as"
+const ResourceBgpSpeakerActionApplyArgHoldTime = "hold_time"
+const ResourceBgpSpeakerActionApplyArgMed = "med"
+const ResourceBgpSpeakerActionApplyArgDrain = "drain"
+const ResourceBgpSpeakerActionApplyArgExpectRevision = "expect_revision"
+const ResourceBgpSpeakerActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceBgpSpeakerActionGet = access.NewAction("get", []string{"node"})
+
+const ResourceBgpSpeakerActionGetArgNode = "node"
+
+var ResourceBgpSpeakerActionList = access.NewAction("list", []string{})
+var ResourceBgpSpeakerActionDelete = access.NewAction("delete", []string{"node", "expect_revision"})
+
+const ResourceBgpSpeakerActionDeleteArgNode = "node"
+const ResourceBgpSpeakerActionDeleteArgExpectRevision = "expect_revision"
+
 const ResourceL4LbObject = "l4lb_object"
 
 var ResourceL4LbObjectActionApply = access.NewAction("apply", []string{"node", "object", "crypto_object", "pin_dir", "expect_revision", "expect_absent"})
@@ -1034,6 +1064,36 @@ var PolicyAlertViewer = policy.NewAndPolicy("AlertViewer",
 				policy.MustParsePolicy("ViewerRole", "$user.roles list_contains `viewer`"),
 				policy.MustParsePolicy("MonitorRole", "$user.roles list_contains `monitor`"),
 			),
+		),
+	),
+)
+
+var PolicyBgpSpeakerManager = policy.NewAndPolicy("BgpSpeakerManager",
+	policy.MustParsePolicy("ResourceIsBgpSpeaker", "$resource.name == `bgp_speaker`"),
+	policy.NewOrPolicy("BgpSpeakerManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("BgpSpeakerManager",
+		policy.NewAndPolicy("CanManageBgpSpeakers",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyBgpSpeakerMonitor = policy.NewAndPolicy("BgpSpeakerMonitor",
+	policy.MustParsePolicy("ResourceIsBgpSpeaker", "$resource.name == `bgp_speaker`"),
+	policy.NewOrPolicy("BgpSpeakerMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+	),
+	policy.NewOrPolicy("BgpSpeakerMonitor",
+		policy.NewAndPolicy("CanBgpSpeakerMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
 		),
 	),
 )
@@ -2038,6 +2098,8 @@ func AllowPolicies() []access.Policy {
 		PolicyAgentMemoryMonitor,
 		PolicyAgentMemoryMonitorWrite,
 		PolicyAlertViewer,
+		PolicyBgpSpeakerManager,
+		PolicyBgpSpeakerMonitor,
 		PolicyAllowIssueBootstrapToken,
 		PolicyCertificateManager,
 		PolicyConnectionViewer,
@@ -2179,6 +2241,34 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyAlertViewer,
+			},
+		},
+	},
+	"bgp_speaker": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyBgpSpeakerManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyBgpSpeakerManager,
+				PolicyBgpSpeakerMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyBgpSpeakerManager,
+				PolicyBgpSpeakerMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyBgpSpeakerManager,
 			},
 		},
 	},

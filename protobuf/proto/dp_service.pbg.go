@@ -7306,6 +7306,570 @@ func (p *DataplaneServiceSetPortFilterRequest) Append(w []byte) ([]byte, error) 
 	return w, nil
 }
 
+type BgpSpeaker struct {
+	Peer     string `json:"peer,omitempty"`
+	LocalAs  uint32 `json:"local_as,omitempty"`
+	PeerAs   uint32 `json:"peer_as,omitempty"`
+	HoldTime uint32 `json:"hold_time,omitempty"`
+	Med      uint32 `json:"med,omitempty"`
+	Drain    bool   `json:"drain,omitempty"`
+}
+
+func (p *BgpSpeaker) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Peer unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Peer = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LocalAs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LocalAs = uint32((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerAs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerAs = uint32((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field HoldTime unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.HoldTime = uint32((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Med unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Med = uint32((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Drain unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Drain = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *BgpSpeaker) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Peer unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Peer = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LocalAs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LocalAs = uint32((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerAs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerAs = uint32((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field HoldTime unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.HoldTime = uint32((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Med unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Med = uint32((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Drain unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Drain = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *BgpSpeaker) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Peer unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Peer = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LocalAs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LocalAs = uint32((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PeerAs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PeerAs = uint32((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field HoldTime unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.HoldTime = uint32((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Med unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Med = uint32((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Drain unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Drain = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *BgpSpeaker) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Peer) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Peer))})
+		field.SetValueData([]byte(p.Peer))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.LocalAs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LocalAs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.PeerAs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerAs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.HoldTime != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.HoldTime)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Med != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Med)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Drain {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Drain {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *BgpSpeaker) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Peer) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Peer))})
+		field.SetValueData([]byte(p.Peer))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.LocalAs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LocalAs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.PeerAs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerAs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.HoldTime != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.HoldTime)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Med != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Med)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Drain {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Drain {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *BgpSpeaker) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Peer) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Peer))})
+		field.SetValueData([]byte(p.Peer))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.LocalAs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LocalAs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.PeerAs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PeerAs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.HoldTime != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.HoldTime)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Med != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Med)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.Drain {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Drain {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type DataplaneServiceSetBgpSpeakerRequest struct {
+	Speaker *BgpSpeaker `json:"speaker,omitempty"`
+	Vips    []string    `json:"vips,omitempty"`
+}
+
+func (p *DataplaneServiceSetBgpSpeakerRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Speaker unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Speaker = new(BgpSpeaker)
+			if err := p.Speaker.Decode((*val)); err != nil {
+				return err
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetBgpSpeakerRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Speaker unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Speaker = new(BgpSpeaker)
+			if err := p.Speaker.Decode((*val)); err != nil {
+				return err
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetBgpSpeakerRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Speaker unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Speaker = new(BgpSpeaker)
+			if err := p.Speaker.Decode((*val)); err != nil {
+				return err
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceSetBgpSpeakerRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Speaker != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Speaker.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetBgpSpeakerRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Speaker != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Speaker.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSetBgpSpeakerRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Speaker != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Speaker.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type DataplaneServiceServer interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -7330,6 +7894,7 @@ type DataplaneServiceServer interface {
 	SetPortRoutes(context.Context, *DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error)
 	SetSourceBlocks(context.Context, *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error)
 	SetPortFilter(context.Context, *DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error)
+	SetBgpSpeaker(context.Context, *DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error)
 }
 
 type DataplaneServiceStreamLogsClientStream = wire.ReceiveStream[wkt.Empty, LogRecord, *wkt.Empty, *LogRecord]
@@ -7431,6 +7996,10 @@ func (s *UnimplementedDataplaneServiceServer) SetPortFilter(context.Context, *Da
 	return nil, errors.New("method ksdk.rpc.DataplaneService.SetPortFilter not implemented")
 }
 
+func (s *UnimplementedDataplaneServiceServer) SetBgpSpeaker(context.Context, *DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneService.SetBgpSpeaker not implemented")
+}
+
 type DataplaneServiceClient interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -7455,6 +8024,7 @@ type DataplaneServiceClient interface {
 	SetPortRoutes(context.Context, *DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error)
 	SetSourceBlocks(context.Context, *DataplaneServiceSetSourceBlocksRequest) (*wkt.Empty, error)
 	SetPortFilter(context.Context, *DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error)
+	SetBgpSpeaker(context.Context, *DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error)
 }
 
 type DefaultDataplaneServiceClient struct {
@@ -7551,6 +8121,10 @@ func (c *DefaultDataplaneServiceClient) SetSourceBlocks(arg0 context.Context, ar
 
 func (c *DefaultDataplaneServiceClient) SetPortFilter(arg0 context.Context, arg1 *DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error) {
 	return wire.NewCall[DataplaneServiceSetPortFilterRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "SetPortFilter", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneServiceClient) SetBgpSpeaker(arg0 context.Context, arg1 *DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
+	return wire.NewCall[DataplaneServiceSetBgpSpeakerRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "SetBgpSpeaker", c.stream, arg1)
 }
 
 func NewDataplaneServiceClient(stream *wire.StreamSource) DataplaneServiceClient {
@@ -7823,6 +8397,18 @@ func RegisterDataplaneServiceServer(reg rpc.Registry, impl DataplaneServiceServe
 				return nil, err
 			}
 			resp, err := impl.SetPortFilter(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneService", "SetBgpSpeaker",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &DataplaneServiceSetBgpSpeakerRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SetBgpSpeaker(ctx, req)
 			if err != nil {
 				return nil, err
 			}

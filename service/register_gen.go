@@ -183,6 +183,17 @@ func RegisterConnector(mgr *rpc.RPCManager, gd GateDeps, inner pb.ConnectorServi
 	})
 }
 
+// RegisterBgpSpeaker wraps inner in BgpSpeakerGated (authz + audit) and registers it.
+func RegisterBgpSpeaker(mgr *rpc.RPCManager, gd GateDeps, inner pb.BgpSpeakerServiceServer) {
+	pb.RegisterBgpSpeakerServiceServer(mgr, &BgpSpeakerGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceBgpSpeaker],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterL4LbObject wraps inner in L4LbObjectGated (authz + audit) and registers it.
 func RegisterL4LbObject(mgr *rpc.RPCManager, gd GateDeps, inner pb.L4LbObjectServiceServer) {
 	pb.RegisterL4LbObjectServiceServer(mgr, &L4LbObjectGated{

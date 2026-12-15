@@ -122,6 +122,13 @@ service ConnectorService {
     rpc Delete(ksdk.access.ResourceConnectorActionDeleteArgsDTO) returns (ksdk.access.ResourceConnectorActionDeleteResponseDTO);
 }
 
+service BgpSpeakerService {
+    rpc Apply(ksdk.access.ResourceBgpSpeakerActionApplyArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceBgpSpeakerActionGetArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceBgpSpeakerActionListArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceBgpSpeakerActionDeleteArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionDeleteResponseDTO);
+}
+
 service L4LbObjectService {
     rpc Apply(ksdk.access.ResourceL4LbObjectActionApplyArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceL4LbObjectActionGetArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionGetResponseDTO);

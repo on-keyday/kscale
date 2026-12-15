@@ -1,0 +1,27 @@
+{
+    "name": "BgpSpeakerManager",
+    "policy": "Allow",
+    "description": "Declare the BGP session each l4lb node announces its VIP routes over (peer, ASes, hold time, MED, drain). Admin only: a wrong session or drain moves or stops VIP traffic at the router.",
+    "resource": "bgp_speaker",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete"
+    ],
+    "or": [
+        {
+            "name": "CanManageBgpSpeakers",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

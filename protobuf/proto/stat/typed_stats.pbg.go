@@ -7165,6 +7165,378 @@ func (p *BuildStat) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type BgpStat struct {
+	BgpPeer      string      `json:"bgp_peer,omitempty"`
+	BgpSession   string      `json:"bgp_session,omitempty"`
+	BgpLastError string      `json:"bgp_last_error,omitempty"`
+	BgpAnnounced *StringList `json:"bgp_announced,omitempty"`
+	BgpLeftOut   *StringList `json:"bgp_left_out,omitempty"`
+}
+
+func (p *BgpStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpPeer unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpPeer = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpSession unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpSession = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpLastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpLastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpAnnounced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpAnnounced = new(StringList)
+			if err := p.BgpAnnounced.Decode((*val)); err != nil {
+				return err
+			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpLeftOut unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpLeftOut = new(StringList)
+			if err := p.BgpLeftOut.Decode((*val)); err != nil {
+				return err
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *BgpStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpPeer unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpPeer = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpSession unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpSession = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpLastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpLastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpAnnounced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpAnnounced = new(StringList)
+			if err := p.BgpAnnounced.Decode((*val)); err != nil {
+				return err
+			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpLeftOut unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpLeftOut = new(StringList)
+			if err := p.BgpLeftOut.Decode((*val)); err != nil {
+				return err
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *BgpStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpPeer unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpPeer = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpSession unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpSession = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpLastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpLastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpAnnounced unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpAnnounced = new(StringList)
+			if err := p.BgpAnnounced.Decode((*val)); err != nil {
+				return err
+			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field BgpLeftOut unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.BgpLeftOut = new(StringList)
+			if err := p.BgpLeftOut.Decode((*val)); err != nil {
+				return err
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *BgpStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.BgpPeer) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpPeer))})
+		field.SetValueData([]byte(p.BgpPeer))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.BgpSession) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpSession))})
+		field.SetValueData([]byte(p.BgpSession))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.BgpLastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpLastError))})
+		field.SetValueData([]byte(p.BgpLastError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.BgpAnnounced != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.BgpAnnounced.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.BgpLeftOut != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.BgpLeftOut.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *BgpStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.BgpPeer) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpPeer))})
+		field.SetValueData([]byte(p.BgpPeer))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.BgpSession) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpSession))})
+		field.SetValueData([]byte(p.BgpSession))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.BgpLastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpLastError))})
+		field.SetValueData([]byte(p.BgpLastError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.BgpAnnounced != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.BgpAnnounced.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.BgpLeftOut != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.BgpLeftOut.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *BgpStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.BgpPeer) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpPeer))})
+		field.SetValueData([]byte(p.BgpPeer))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.BgpSession) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpSession))})
+		field.SetValueData([]byte(p.BgpSession))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.BgpLastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.BgpLastError))})
+		field.SetValueData([]byte(p.BgpLastError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.BgpAnnounced != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.BgpAnnounced.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.BgpLeftOut != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.BgpLeftOut.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type Stats struct {
 	L4Lb            *L4LbStat            `json:"l4lb,omitempty"`
 	Connection      *ConnectionStat      `json:"connection,omitempty"`
@@ -7184,6 +7556,7 @@ type Stats struct {
 	Workload        *WorkloadStat        `json:"workload,omitempty"`
 	DpObject        *DpObjectStat        `json:"dp_object,omitempty"`
 	Build           *BuildStat           `json:"build,omitempty"`
+	Bgp             *BgpStat             `json:"bgp,omitempty"`
 }
 
 func (p *Stats) Read(data io.Reader) error {
@@ -7351,6 +7724,15 @@ func (p *Stats) Read(data io.Reader) error {
 			}
 			p.Build = new(BuildStat)
 			if err := p.Build.Decode((*val)); err != nil {
+				return err
+			}
+		case 19:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Bgp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Bgp = new(BgpStat)
+			if err := p.Bgp.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -7526,6 +7908,15 @@ func (p *Stats) ReadBuffer(data *bytes.Reader) error {
 			if err := p.Build.Decode((*val)); err != nil {
 				return err
 			}
+		case 19:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Bgp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Bgp = new(BgpStat)
+			if err := p.Bgp.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -7694,6 +8085,15 @@ func (p *Stats) Decode(data []byte) error {
 			}
 			p.Build = new(BuildStat)
 			if err := p.Build.Decode((*val)); err != nil {
+				return err
+			}
+		case 19:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Bgp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Bgp = new(BgpStat)
+			if err := p.Bgp.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -7996,6 +8396,23 @@ func (p *Stats) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(19)
+	if p.Bgp != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Bgp.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
@@ -8279,6 +8696,23 @@ func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.Build.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.Bgp != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Bgp.Append(mBuf); err != nil {
 				return err
 			} else {
 				mBuf = appendTmp
@@ -8607,6 +9041,25 @@ func (p *Stats) Append(w []byte) ([]byte, error) {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.Build.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.Bgp != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Bgp.Append(mBuf); err != nil {
 				return nil, err
 			} else {
 				mBuf = appendTmp

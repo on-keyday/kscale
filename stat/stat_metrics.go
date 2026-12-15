@@ -127,6 +127,16 @@ const StatModified = "modified"
 
 const StatGoVersion = "go_version"
 
+const StatBgpPeer = "bgp_peer"
+
+const StatBgpSession = "bgp_session"
+
+const StatBgpLastError = "bgp_last_error"
+
+const StatBgpAnnounced = "bgp_announced"
+
+const StatBgpLeftOut = "bgp_left_out"
+
 const StatSourceIPSynCount = "src_syn_ips"
 
 const StatPortFilterDropTotal = "port_filter_drop_total"
@@ -236,6 +246,14 @@ var StatMetricsBuild = []string{
 	StatVcsTime,
 	StatModified,
 	StatGoVersion,
+}
+
+var StatMetricsBgp = []string{
+	StatBgpPeer,
+	StatBgpSession,
+	StatBgpLastError,
+	StatBgpAnnounced,
+	StatBgpLeftOut,
 }
 
 func AppendSourceIPPacketCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
@@ -625,6 +643,41 @@ func AppendGoVersionString(buf *strings.Builder, indent string, value string) {
 	buf.WriteString("\n")
 }
 
+func AppendBgpPeerString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("BGP Peer: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendBgpSessionString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("BGP Session: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendBgpLastErrorString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("BGP Last Error: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendBgpAnnouncedString(buf *strings.Builder, indent string, value []string) {
+	buf.WriteString(indent)
+	buf.WriteString("BGP Announced: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendBgpLeftOutString(buf *strings.Builder, indent string, value []string) {
+	buf.WriteString(indent)
+	buf.WriteString("BGP Left Out: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendSourceIPSynCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
 	buf.WriteString(indent)
 	buf.WriteString("Src IP Pure SYN Count: ")
@@ -744,6 +797,14 @@ type BuildStat struct {
 	VcsTime   string `json:"vcs_time"`
 	Modified  bool   `json:"modified"`
 	GoVersion string `json:"go_version"`
+}
+
+type BgpStat struct {
+	BgpPeer      string   `json:"bgp_peer"`
+	BgpSession   string   `json:"bgp_session"`
+	BgpLastError string   `json:"bgp_last_error"`
+	BgpAnnounced []string `json:"bgp_announced"`
+	BgpLeftOut   []string `json:"bgp_left_out"`
 }
 
 func (s *L4lbStat) Equal(other *L4lbStat) bool {
@@ -1193,4 +1254,34 @@ func (s *BuildStat) AppendString(buf *strings.Builder, indent string) {
 	AppendVcsTimeString(buf, indent, s.VcsTime)
 	AppendModifiedString(buf, indent, s.Modified)
 	AppendGoVersionString(buf, indent, s.GoVersion)
+}
+
+func (s *BgpStat) Equal(other *BgpStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.BgpPeer != other.BgpPeer {
+		return false
+	}
+	if s.BgpSession != other.BgpSession {
+		return false
+	}
+	if s.BgpLastError != other.BgpLastError {
+		return false
+	}
+	if !slices.Equal(s.BgpAnnounced, other.BgpAnnounced) {
+		return false
+	}
+	if !slices.Equal(s.BgpLeftOut, other.BgpLeftOut) {
+		return false
+	}
+	return true
+}
+
+func (s *BgpStat) AppendString(buf *strings.Builder, indent string) {
+	AppendBgpPeerString(buf, indent, s.BgpPeer)
+	AppendBgpSessionString(buf, indent, s.BgpSession)
+	AppendBgpLastErrorString(buf, indent, s.BgpLastError)
+	AppendBgpAnnouncedString(buf, indent, s.BgpAnnounced)
+	AppendBgpLeftOutString(buf, indent, s.BgpLeftOut)
 }

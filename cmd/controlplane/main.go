@@ -54,6 +54,7 @@ import (
 	"github.com/on-keyday/kscale/service/acme"
 	"github.com/on-keyday/kscale/service/agentmemory"
 	alertsvc "github.com/on-keyday/kscale/service/alert"
+	"github.com/on-keyday/kscale/service/bgpspeaker"
 	"github.com/on-keyday/kscale/service/bootstraptoken"
 	"github.com/on-keyday/kscale/service/certificate"
 	"github.com/on-keyday/kscale/service/connection"
@@ -603,6 +604,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Handlers: sourceBlockStore, Protected: sourceBlockProtected,
 		PushError: func() error { return reconcileStatus.ResourceError("source_block") }, Logger: logger,
 	})
+	// bgp_speaker: the BGP session each l4lb node announces its VIP/32 routes over.
+	// The Service wrapper refuses a session the l4lb could not run.
+	bgpSpeakerStore := bgpspeaker.New()
+	service.RegisterBgpSpeaker(mgr, gd, &bgpspeaker.Service{Handlers: bgpSpeakerStore})
 	routeSource := &netservice.RouteSource{Routes: l4RouteStore, Services: netServiceStore, Connectors: connectorStore}
 	service.RegisterNetService(mgr, gd, &netservice.Service{
 		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore,
@@ -804,6 +809,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("l4lb_object", l4lbObjectStore)
 	desiredMgr.Register("l4_route", l4RouteStore)
 	desiredMgr.Register("source_block", sourceBlockStore)
+	desiredMgr.Register("bgp_speaker", bgpSpeakerStore)
 	desiredMgr.Register("net_service", netServiceStore)
 	desiredMgr.Register("connector", connectorStore)
 	desiredMgr.Register("workload_netdp_object", netdpObjectStore)
@@ -866,6 +872,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// VIP with port_filter on, the TCP/UDP ports the router ACL declarations
 	// (open_port + net_service, the same aclSource the open_port loop pushes) open.
 	reconcile.PortFilter(ctx, vipStore, aclSource, broker, reconcileStatus, logger, 5*time.Second)
+	// Push every l4lb its BGP session (or none) and the desired VIP set
+	// (DataplaneService.SetBgpSpeaker).
+	reconcile.BgpSpeakers(ctx, bgpSpeakerStore, vipStore, broker, reconcileStatus, logger, 10*time.Second)
 	reconcile.WorkloadNetdpObject(ctx, netdpObjectStore, broker, reconcileStatus, logger)
 	// Reconcile dp_object: each node's full set of slot load units, file contents read
 	// from the CP store and pushed inline (DataplaneService.SyncObjects).
@@ -905,6 +914,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	l4lbObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4lb_object", gen) }
 	l4RouteStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("l4_route", gen) }
 	sourceBlockStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("source_block", gen) }
+	bgpSpeakerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("bgp_speaker", gen) }
 	netdpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("workload_netdp_object", gen) }
 	dpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dp_object", gen) }
 

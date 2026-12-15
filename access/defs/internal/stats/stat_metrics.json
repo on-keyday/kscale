@@ -1,5 +1,5 @@
 {
-    "appended_categories": ["workload", "dp_object", "build"],
+    "appended_categories": ["workload", "dp_object", "build", "bgp"],
     "nested_categories": [
         "interface_spec"
     ],
@@ -452,6 +452,43 @@
             "long_name": "GoVersion",
             "type": "string",
             "category": "build"
+        },
+        {
+            "name": "bgp_peer",
+            "display_name": "BGP Peer",
+            "long_name": "BgpPeer",
+            "type": "string",
+            "category": "bgp"
+        },
+        {
+            "name": "bgp_session",
+            "display_name": "BGP Session",
+            "long_name": "BgpSession",
+            "type": "string",
+            "category": "bgp"
+        },
+        {
+            "name": "bgp_last_error",
+            "display_name": "BGP Last Error",
+            "long_name": "BgpLastError",
+            "type": "string",
+            "category": "bgp"
+        },
+        {
+            "name": "bgp_announced",
+            "display_name": "BGP Announced",
+            "long_name": "BgpAnnounced",
+            "type": "[]string",
+            "category": "bgp",
+            "proto_presence": true
+        },
+        {
+            "name": "bgp_left_out",
+            "display_name": "BGP Left Out",
+            "long_name": "BgpLeftOut",
+            "type": "[]string",
+            "category": "bgp",
+            "proto_presence": true
         }
     ],
     "prometheus": [

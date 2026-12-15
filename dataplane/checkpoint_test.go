@@ -77,6 +77,13 @@ func (h *restoreHooks) SetPortFilter(vs []PortFilterVIP) error {
 	}
 	return h.call("SetPortFilter", s)
 }
+func (h *restoreHooks) SetBgpSpeaker(set BgpSpeakerSetting) error {
+	if set.Speaker == nil {
+		return h.call("SetBgpSpeaker none", set.VIPs)
+	}
+	sp := set.Speaker
+	return h.call("SetBgpSpeaker", fmt.Sprintf("%s %d->%d hold=%d med=%d drain=%v", sp.Peer, sp.LocalAS, sp.PeerAS, sp.HoldTime, sp.MED, sp.Drain), " ", set.VIPs)
+}
 func (h *restoreHooks) SetBalancerObject(bin, crypto, pin string) error {
 	return h.call("SetBalancerObject", filepath.Base(bin), " ", filepath.Base(crypto), " ", pin)
 }
@@ -204,6 +211,13 @@ func pushAll(t *testing.T, s *dpService) {
 			_, err := s.SetBalancerObject(bg, &pb.DataplaneServiceSetBalancerObjectRequest{Object: "lb.o", CryptoObject: "crypto.o", PinDir: "/pin"})
 			return err
 		},
+		func() error {
+			_, err := s.SetBgpSpeaker(bg, &pb.DataplaneServiceSetBgpSpeakerRequest{
+				Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, Med: 10},
+				Vips:    []string{"203.0.113.10", "2001:db8::10"},
+			})
+			return err
+		},
 		func() error { _, err := s.StartDataplane(bg, nil); return err },
 	}
 	for i, step := range steps {
@@ -227,6 +241,7 @@ var wantReplay = []string{
 	// A VIP listed with no port (filtered, nothing allowed) survives as such.
 	"SetPortFilter [203.0.113.10[{tcp 443} {udp 443}] 2001:db8::10[]]",
 	"SetBalancerObject lb.o crypto.o /pin",
+	"SetBgpSpeaker 198.51.100.1:179 64497->64496 hold=0 med=10 drain=false [203.0.113.10 2001:db8::10]",
 	"Start",
 }
 
@@ -781,5 +796,39 @@ func TestAcceptOnlyPushKeepsTheActiveConfig(t *testing.T) {
 	got := f.read(t).Secrets
 	if want := []AppliedSecret{{ConfigID: 0, Key: []byte("ka")}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("secrets = %+v, want %+v", got, want)
+	}
+}
+
+// A push without a session removes the BGP speaker from the checkpoint (no
+// speaker is the default), and a malformed push is refused before the hook.
+func TestBgpSpeakerCheckpoint(t *testing.T) {
+	f := newCPFixture(t)
+	h := &restoreHooks{}
+	cp, s := f.process(h)
+	cp.markConnected()
+	pushAll(t, s)
+	if got := f.read(t).BgpSpeaker; got == nil || got.Speaker == nil || got.Speaker.MED != 10 || len(got.VIPs) != 2 {
+		t.Fatalf("checkpoint bgp speaker = %+v", got)
+	}
+	for _, bad := range []*pb.DataplaneServiceSetBgpSpeakerRequest{
+		{Speaker: &pb.BgpSpeaker{Peer: "router.example", LocalAs: 64497, PeerAs: 64496}},
+		{Speaker: &pb.BgpSpeaker{Peer: "2001:db8::1", LocalAs: 64497, PeerAs: 64496}},
+		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 70000, PeerAs: 64496}},
+		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, HoldTime: 2}},
+		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496}, Vips: []string{"not-an-ip"}},
+	} {
+		n := len(h.calls)
+		if _, err := s.SetBgpSpeaker(bg, bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+		if len(h.calls) != n {
+			t.Errorf("refused push reached the hook: %q", h.calls[n:])
+		}
+	}
+	if _, err := s.SetBgpSpeaker(bg, &pb.DataplaneServiceSetBgpSpeakerRequest{Vips: []string{"203.0.113.10"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t).BgpSpeaker; got != nil {
+		t.Fatalf("checkpoint keeps a removed speaker: %+v", got)
 	}
 }

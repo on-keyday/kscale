@@ -31,8 +31,9 @@ type Store struct {
 
 func NewStore() *Store { return &Store{vips: map[string]bool{}, portFilter: map[string]bool{}} }
 
-// OnChange registers a reconcile trigger, invoked after any mutation. Both the
-// vip loop (UpdateVip) and the port filter loop register one.
+// OnChange registers a reconcile trigger, invoked after any mutation. Several
+// loops follow the VIP set (the UpdateVip push, the bgp_speaker push); register
+// them all before the store changes.
 func (s *Store) OnChange(f func()) { s.notify = append(s.notify, f) }
 
 func (s *Store) changed() {

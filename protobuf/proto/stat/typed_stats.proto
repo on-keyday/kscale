@@ -166,6 +166,14 @@ message BuildStat {
     string go_version = 4;
 }
 
+message BgpStat {
+    string bgp_peer = 1;
+    string bgp_session = 2;
+    string bgp_last_error = 3;
+    StringList bgp_announced = 4;
+    StringList bgp_left_out = 5;
+}
+
 // Stats is the wire envelope for the `stats` admin response.
 // Each sub-message is optional; the broker populates only the
 // categories that apply to the dataplane type being reported.
@@ -192,5 +200,6 @@ message Stats {
     WorkloadStat workload = 16;
     DpObjectStat dp_object = 17;
     BuildStat build = 18;
+    BgpStat bgp = 19;
 }
 

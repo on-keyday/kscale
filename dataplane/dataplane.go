@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/agentserve"
+	"github.com/on-keyday/kscale/bgp/speaker"
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/consts"
@@ -860,6 +861,80 @@ func (s *dpService) SetPortFilter(ctx context.Context, req *pb.DataplaneServiceS
 	err := s.apply(fieldPortFilter, func() error { return setter.SetPortFilter(vips) }, func(c *AppliedConfig) {
 		out := append([]PortFilterVIP{}, vips...)
 		c.PortFilter = &out
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &wkt.Empty{}, nil
+}
+
+// BgpSpeakerConfig is the BGP session an l4lb node announces its VIP routes
+// over (the bgp_speaker resource as the control plane resolved it for this node).
+type BgpSpeakerConfig struct {
+	Peer     netip.AddrPort `json:"peer"`
+	LocalAS  uint16         `json:"local_as"`
+	PeerAS   uint16         `json:"peer_as"`
+	HoldTime uint16         `json:"hold_time"` // 0: the speaker's default
+	MED      uint32         `json:"med"`
+	Drain    bool           `json:"drain"`
+}
+
+// BgpSpeakerSetting is one SetBgpSpeaker push: the session (nil: run no
+// speaker) and the desired VIP set.
+type BgpSpeakerSetting struct {
+	Speaker *BgpSpeakerConfig `json:"speaker,omitempty"`
+	VIPs    []netip.Addr      `json:"vips,omitempty"`
+}
+
+// bgpSpeakerSetter is the optional l4lb capability behind SetBgpSpeaker.
+type bgpSpeakerSetter interface {
+	SetBgpSpeaker(s BgpSpeakerSetting) error
+}
+
+// ParseBgpSpeaker checks and converts a SetBgpSpeaker request.
+func ParseBgpSpeaker(req *pb.DataplaneServiceSetBgpSpeakerRequest) (BgpSpeakerSetting, error) {
+	var out BgpSpeakerSetting
+	for _, v := range req.Vips {
+		a, err := netip.ParseAddr(v)
+		if err != nil {
+			return out, fmt.Errorf("dataplane: bgp speaker vip %q: %w", v, err)
+		}
+		out.VIPs = append(out.VIPs, a)
+	}
+	sp := req.Speaker
+	if sp == nil {
+		return out, nil
+	}
+	peerAddr, err := speaker.ParsePeer(sp.Peer)
+	if err != nil {
+		return out, fmt.Errorf("dataplane: %w", err)
+	}
+	if err := speaker.CheckSession(sp.LocalAs, sp.PeerAs, sp.HoldTime); err != nil {
+		return out, fmt.Errorf("dataplane: %w", err)
+	}
+	out.Speaker = &BgpSpeakerConfig{Peer: peerAddr, LocalAS: uint16(sp.LocalAs), PeerAS: uint16(sp.PeerAs),
+		HoldTime: uint16(sp.HoldTime), MED: sp.Med, Drain: sp.Drain}
+	return out, nil
+}
+
+// SetBgpSpeaker sets this l4lb node's BGP session (or removes it) and the
+// desired VIP set its announcements are decided from.
+func (s *dpService) SetBgpSpeaker(ctx context.Context, req *pb.DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
+	setter, ok := s.hooks.(bgpSpeakerSetter)
+	if !ok {
+		return nil, fmt.Errorf("this node does not support a bgp speaker")
+	}
+	set, err := ParseBgpSpeaker(req)
+	if err != nil {
+		return nil, err
+	}
+	err = s.apply(fieldBgpSpeaker, func() error { return setter.SetBgpSpeaker(set) }, func(c *AppliedConfig) {
+		if set.Speaker == nil {
+			c.BgpSpeaker = nil
+			return
+		}
+		cp := set
+		c.BgpSpeaker = &cp
 	})
 	if err != nil {
 		return nil, err

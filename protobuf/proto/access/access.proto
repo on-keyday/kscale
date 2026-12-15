@@ -72,6 +72,30 @@ message ResourceAlertActionGetArgsDTO {
 message ResourceAlertActionListArgsDTO {
 }
 
+message ResourceBgpSpeakerActionApplyArgsDTO {
+    string node = 1;
+    string peer = 2;
+    uint32 local_as = 3;
+    uint32 peer_as = 4;
+    uint32 hold_time = 5;
+    uint32 med = 6;
+    bool drain = 7;
+    uint64 expect_revision = 8;
+    bool expect_absent = 9;
+}
+
+message ResourceBgpSpeakerActionDeleteArgsDTO {
+    string node = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceBgpSpeakerActionGetArgsDTO {
+    string node = 1;
+}
+
+message ResourceBgpSpeakerActionListArgsDTO {
+}
+
 message ResourceBootstrapTokenActionIssueArgsDTO {
     google.protobuf.Duration duration = 1 [(ksdk.hold) = "time.Duration"];
     string appName = 2;
@@ -782,6 +806,36 @@ message ResourceAlertActionGetResponseDTO {
 
 message ResourceAlertActionListResponseDTO {
     repeated ResourceAlertActionGetResponseDTO items = 1;
+}
+
+message ResourceBgpSpeakerActionApplyResponseDTO {
+    string node = 1;
+    string peer = 2;
+    uint32 local_as = 3;
+    uint32 peer_as = 4;
+    uint32 hold_time = 5;
+    uint32 med = 6;
+    bool drain = 7;
+    uint64 revision = 8;
+}
+
+message ResourceBgpSpeakerActionDeleteResponseDTO {
+    string node = 1;
+}
+
+message ResourceBgpSpeakerActionGetResponseDTO {
+    string node = 1;
+    string peer = 2;
+    uint32 local_as = 3;
+    uint32 peer_as = 4;
+    uint32 hold_time = 5;
+    uint32 med = 6;
+    bool drain = 7;
+    uint64 revision = 8;
+}
+
+message ResourceBgpSpeakerActionListResponseDTO {
+    repeated ResourceBgpSpeakerActionGetResponseDTO items = 1;
 }
 
 message ResourceBootstrapTokenActionIssueResponseDTO {
