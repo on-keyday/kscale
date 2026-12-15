@@ -52,6 +52,18 @@ declare -A MULTI_TARGET=(
     ["popcache/edge/request_info.bgn"]="go3:popcache/edge/request_info.go rust3:edge_app/api/src/api/edge.rs|zero-copy=true"
 )
 
+# Shared import: every target is sent wire/varint.bgn under the logical name
+# "varint.bgn", so a schema anywhere in the tree writes
+# `varint ::= config.import("varint.bgn")` (rpc/wire, trsf/proxy/wire,
+# l4lb/l4lbdrv/wire). The api server has no file system of ours; without this
+# such a schema fails to generate. A schema that does not import it ignores it.
+# varint.bgn itself generates nothing (each importer embeds the Varint type), so
+# --all skips it.
+SHARED_VARINT_BGN="wire/varint.bgn"
+# Read it relative to the repo, not the caller's directory (targets stay relative
+# to the caller's directory, as before).
+SHARED_VARINT_PATH="$(cd "$(dirname "$0")/.." && pwd)/${SHARED_VARINT_BGN}"
+
 # --- arg parsing ----------------------------------------------------------
 
 # Strip flags that are not .bgn targets first, so --refresh composes with
@@ -74,6 +86,7 @@ elif [ "${ARGS[0]}" = "--all" ]; then
         -not -path '*/node_modules/*' \
         -not -path '*/.harness-worktrees/*' \
         -not -path '*/.cache/*' \
+        -not -path "./${SHARED_VARINT_BGN}" \
         | sed 's|^\./||')
 else
     TARGETS=("${ARGS[@]}")
@@ -158,11 +171,12 @@ trap 'cleanup; rm -f "${REQ_FILE}" "${RESP_FILE}"' EXIT
 generate_one() {
     local bgn="$1" lang="$2" out="$3" opts="${4:-}"
     echo "==> Regenerating ${out} (lang=${lang}${opts:+, opts=${opts}})..."
-    python3 - "${bgn}" "${lang}" "${opts}" >"${REQ_FILE}" <<'PY'
+    python3 - "${bgn}" "${lang}" "${opts}" "${SHARED_VARINT_PATH}" >"${REQ_FILE}" <<'PY'
 import json, sys
 src = open(sys.argv[1]).read()
 req = {"source": src, "lang": sys.argv[2]}
-opts = sys.argv[3] if len(sys.argv) > 3 else ""
+req["imports"] = {"varint.bgn": open(sys.argv[4]).read()}
+opts = sys.argv[3]
 if opts:
     o = {}
     for kv in opts.split(","):

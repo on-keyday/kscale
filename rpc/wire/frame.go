@@ -15,24 +15,24 @@ type Varint struct {
 	Value uint64
 }
 
-func (v *Varint) Write(tmp57 io.Writer) error {
+func (v *Varint) Write(tmp24 io.Writer) error {
 	ValueCopy := v.Value
 	Counter := uint8(0)
 	for {
 		V := uint8((ValueCopy & 127))
 		ValueCopy = ValueCopy >> 7
 		if (ValueCopy == 0) && ((v.Len == 0) || ((Counter + 1) >= v.Len)) {
-			tmp75 := [1]uint8{}
-			tmp75[0] = V
-			if _, err := tmp57.Write(tmp75[:1]); err != nil {
+			tmp77 := [1]uint8{}
+			tmp77[0] = V
+			if _, err := tmp24.Write(tmp77[:1]); err != nil {
 				return err
 			}
 
 			return nil
 		}
-		tmp157 := [1]uint8{}
-		tmp157[0] = V | 128
-		if _, err := tmp57.Write(tmp157[:1]); err != nil {
+		tmp185 := [1]uint8{}
+		tmp185[0] = V | 128
+		if _, err := tmp24.Write(tmp185[:1]); err != nil {
 			return err
 		}
 
@@ -55,30 +55,30 @@ func (s *Varint) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (v *Varint) EncodeSlice(tmp57 []byte, tmp57Offset *int) error {
+func (v *Varint) EncodeSlice(tmp24 []byte, tmp24Offset *int) error {
 	ValueCopy := v.Value
 	Counter := uint8(0)
 	for {
 		V := uint8((ValueCopy & 127))
 		ValueCopy = ValueCopy >> 7
 		if (ValueCopy == 0) && ((v.Len == 0) || ((Counter + 1) >= v.Len)) {
-			tmp75 := []uint8{}
-			if len(tmp57)-*tmp57Offset < int(1) {
+			tmp77 := []uint8{}
+			if len(tmp24)-*tmp24Offset < int(1) {
 				return errors.New("not enough space to reserve data for field \"Encode\"")
 			}
-			tmp75 = tmp57[*tmp57Offset : *tmp57Offset+int(1)]
-			tmp75[0] = V
-			*tmp57Offset += int(1)
+			tmp77 = tmp24[*tmp24Offset : *tmp24Offset+int(1)]
+			tmp77[0] = V
+			*tmp24Offset += int(1)
 
 			return nil
 		}
-		tmp157 := []uint8{}
-		if len(tmp57)-*tmp57Offset < int(1) {
+		tmp185 := []uint8{}
+		if len(tmp24)-*tmp24Offset < int(1) {
 			return errors.New("not enough space to reserve data for field \"Encode\"")
 		}
-		tmp157 = tmp57[*tmp57Offset : *tmp57Offset+int(1)]
-		tmp157[0] = V | 128
-		*tmp57Offset += int(1)
+		tmp185 = tmp24[*tmp24Offset : *tmp24Offset+int(1)]
+		tmp185[0] = V | 128
+		*tmp24Offset += int(1)
 
 		Counter = Counter + 1
 	}
@@ -99,26 +99,26 @@ func (s *Varint) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (v *Varint) Append(tmp57 []byte) ([]byte, error) {
+func (v *Varint) Append(tmp24 []byte) ([]byte, error) {
 	ValueCopy := v.Value
 	Counter := uint8(0)
 	for {
 		V := uint8((ValueCopy & 127))
 		ValueCopy = ValueCopy >> 7
 		if (ValueCopy == 0) && ((v.Len == 0) || ((Counter + 1) >= v.Len)) {
-			tmp75 := [1]uint8{}
-			tmp75[0] = V
-			tmp57 = append(tmp57, tmp75[:1]...)
+			tmp77 := [1]uint8{}
+			tmp77[0] = V
+			tmp24 = append(tmp24, tmp77[:1]...)
 
-			return tmp57, nil
+			return tmp24, nil
 		}
-		tmp157 := [1]uint8{}
-		tmp157[0] = V | 128
-		tmp57 = append(tmp57, tmp157[:1]...)
+		tmp185 := [1]uint8{}
+		tmp185[0] = V | 128
+		tmp24 = append(tmp24, tmp185[:1]...)
 
 		Counter = Counter + 1
 	}
-	return tmp57, nil
+	return tmp24, nil
 }
 func (s *Varint) MustAppend(buf []byte) []byte {
 	var err error
@@ -129,20 +129,20 @@ func (s *Varint) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (v *Varint) Read(tmp109 io.Reader) error {
+func (v *Varint) Read(tmp49 io.Reader) error {
 	v.Value = 0
 	v.Len = 0
 	for {
 		if !(v.Len <= 9) {
 			return errors.New("Assertion failed")
 		}
-		tmp107 := uint8(0)
-		tmp108 := [1]uint8{}
-		if _, err := io.ReadFull(tmp109, tmp108[0:0+1]); err != nil {
+		tmp117 := uint8(0)
+		tmp116 := [1]uint8{}
+		if _, err := io.ReadFull(tmp49, tmp116[0:0+1]); err != nil {
 			return err
 		}
-		tmp107 = tmp108[0]
-		V := tmp107
+		tmp117 = tmp116[0]
+		V := tmp117
 		v.Value = v.Value | (uint64((V & 127)) << uint64((7 * v.Len)))
 		v.Len = v.Len + uint8(1)
 		if V < 128 {
@@ -169,22 +169,22 @@ func (s *Varint) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (v *Varint) DecodeSlice(tmp109 []byte, tmp109Offset *int) error {
+func (v *Varint) DecodeSlice(tmp49 []byte, tmp49Offset *int) error {
 	v.Value = 0
 	v.Len = 0
 	for {
 		if !(v.Len <= 9) {
 			return errors.New("Assertion failed")
 		}
-		tmp107 := uint8(0)
-		tmp108 := []uint8{}
-		if len(tmp109)-*tmp109Offset < 1 {
+		tmp117 := uint8(0)
+		tmp116 := []uint8{}
+		if len(tmp49)-*tmp49Offset < 1 {
 			return errors.New("not enough data to read for field \"Decode\"")
 		}
-		tmp108 = tmp109[*tmp109Offset : *tmp109Offset+1]
-		*tmp109Offset += int(1)
-		tmp107 = tmp108[0]
-		V := tmp107
+		tmp116 = tmp49[*tmp49Offset : *tmp49Offset+1]
+		*tmp49Offset += int(1)
+		tmp117 = tmp116[0]
+		V := tmp117
 		v.Value = v.Value | (uint64((V & 127)) << uint64((7 * v.Len)))
 		v.Len = v.Len + uint8(1)
 		if V < 128 {
@@ -212,6 +212,9 @@ func (s *Varint) DecodeExact(buf []byte) error {
 	return nil
 }
 
+const MAX_NAME_LEN = uint64(255)
+const MAX_BODY_LEN = uint64(134217728)
+
 type RPCStreamHeader struct {
 	ServiceLen Varint
 	Service    []uint8
@@ -219,37 +222,43 @@ type RPCStreamHeader struct {
 	Method     []uint8
 }
 
-func (r *RPCStreamHeader) SetService(tmp166 []uint8) bool {
-	r.ServiceLen.Value = uint64(len(tmp166))
-	r.Service = tmp166
+func (r *RPCStreamHeader) SetService(tmp198 []uint8) bool {
+	r.ServiceLen.Value = uint64(len(tmp198))
+	r.Service = tmp198
 	return true
 }
 
-func (r *RPCStreamHeader) SetMethod(tmp160 []uint8) bool {
-	r.MethodLen.Value = uint64(len(tmp160))
-	r.Method = tmp160
+func (r *RPCStreamHeader) SetMethod(tmp181 []uint8) bool {
+	r.MethodLen.Value = uint64(len(tmp181))
+	r.Method = tmp181
 	return true
 }
 
-func (r *RPCStreamHeader) Write(tmp40 io.Writer) error {
-	tmp146 := r.ServiceLen.Write(tmp40)
-	if tmp146 != nil {
-		return tmp146
+func (r *RPCStreamHeader) Write(tmp42 io.Writer) error {
+	tmp168 := r.ServiceLen.Write(tmp42)
+	if tmp168 != nil {
+		return tmp168
+	}
+	if !(r.ServiceLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Service) != int(int(r.ServiceLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCStreamHeader::Service\": expected %d, got %d", int(int(r.ServiceLen.Value)), len(r.Service))
 	}
-	if _, err := tmp40.Write(r.Service); err != nil {
+	if _, err := tmp42.Write(r.Service); err != nil {
 		return err
 	}
-	tmp141 := r.MethodLen.Write(tmp40)
-	if tmp141 != nil {
-		return tmp141
+	tmp160 := r.MethodLen.Write(tmp42)
+	if tmp160 != nil {
+		return tmp160
+	}
+	if !(r.MethodLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Method) != int(int(r.MethodLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCStreamHeader::Method\": expected %d, got %d", int(int(r.MethodLen.Value)), len(r.Method))
 	}
-	if _, err := tmp40.Write(r.Method); err != nil {
+	if _, err := tmp42.Write(r.Method); err != nil {
 		return err
 	}
 	return nil
@@ -269,31 +278,37 @@ func (s *RPCStreamHeader) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (r *RPCStreamHeader) EncodeSlice(tmp40 []byte, tmp40Offset *int) error {
-	tmp146 := r.ServiceLen.EncodeSlice(tmp40, tmp40Offset)
-	if tmp146 != nil {
-		return tmp146
+func (r *RPCStreamHeader) EncodeSlice(tmp42 []byte, tmp42Offset *int) error {
+	tmp168 := r.ServiceLen.EncodeSlice(tmp42, tmp42Offset)
+	if tmp168 != nil {
+		return tmp168
+	}
+	if !(r.ServiceLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Service) != int(int(r.ServiceLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCStreamHeader::Service\": expected %d, got %d", int(int(r.ServiceLen.Value)), len(r.Service))
 	}
-	if len(tmp40)-*tmp40Offset < int(0+int(r.ServiceLen.Value)) {
+	if len(tmp42)-*tmp42Offset < int(0+int(r.ServiceLen.Value)) {
 		return errors.New("not enough space to write for field \"RPCStreamHeader::Service\"")
 	}
-	copy(tmp40[*tmp40Offset:*tmp40Offset+int(int(r.ServiceLen.Value))], r.Service)
-	*tmp40Offset += int(int(r.ServiceLen.Value))
-	tmp141 := r.MethodLen.EncodeSlice(tmp40, tmp40Offset)
-	if tmp141 != nil {
-		return tmp141
+	copy(tmp42[*tmp42Offset:*tmp42Offset+int(int(r.ServiceLen.Value))], r.Service)
+	*tmp42Offset += int(int(r.ServiceLen.Value))
+	tmp160 := r.MethodLen.EncodeSlice(tmp42, tmp42Offset)
+	if tmp160 != nil {
+		return tmp160
+	}
+	if !(r.MethodLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Method) != int(int(r.MethodLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCStreamHeader::Method\": expected %d, got %d", int(int(r.MethodLen.Value)), len(r.Method))
 	}
-	if len(tmp40)-*tmp40Offset < int(0+int(r.MethodLen.Value)) {
+	if len(tmp42)-*tmp42Offset < int(0+int(r.MethodLen.Value)) {
 		return errors.New("not enough space to write for field \"RPCStreamHeader::Method\"")
 	}
-	copy(tmp40[*tmp40Offset:*tmp40Offset+int(int(r.MethodLen.Value))], r.Method)
-	*tmp40Offset += int(int(r.MethodLen.Value))
+	copy(tmp42[*tmp42Offset:*tmp42Offset+int(int(r.MethodLen.Value))], r.Method)
+	*tmp42Offset += int(int(r.MethodLen.Value))
 	return nil
 }
 func (s *RPCStreamHeader) Encode(buf []byte) ([]byte, error) {
@@ -311,28 +326,34 @@ func (s *RPCStreamHeader) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (r *RPCStreamHeader) Append(tmp40 []byte) ([]byte, error) {
-	var tmp146 error
-	tmp40, tmp146 = r.ServiceLen.Append(tmp40)
+func (r *RPCStreamHeader) Append(tmp42 []byte) ([]byte, error) {
+	var tmp168 error
+	tmp42, tmp168 = r.ServiceLen.Append(tmp42)
 
-	if tmp146 != nil {
-		return nil, tmp146
+	if tmp168 != nil {
+		return nil, tmp168
+	}
+	if !(r.ServiceLen.Value <= MAX_NAME_LEN) {
+		return nil, errors.New("Assertion failed")
 	}
 	if len(r.Service) != int(int(r.ServiceLen.Value)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"RPCStreamHeader::Service\": expected %d, got %d", int(int(r.ServiceLen.Value)), len(r.Service))
 	}
-	tmp40 = append(tmp40, r.Service...)
-	var tmp141 error
-	tmp40, tmp141 = r.MethodLen.Append(tmp40)
+	tmp42 = append(tmp42, r.Service...)
+	var tmp160 error
+	tmp42, tmp160 = r.MethodLen.Append(tmp42)
 
-	if tmp141 != nil {
-		return nil, tmp141
+	if tmp160 != nil {
+		return nil, tmp160
+	}
+	if !(r.MethodLen.Value <= MAX_NAME_LEN) {
+		return nil, errors.New("Assertion failed")
 	}
 	if len(r.Method) != int(int(r.MethodLen.Value)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"RPCStreamHeader::Method\": expected %d, got %d", int(int(r.MethodLen.Value)), len(r.Method))
 	}
-	tmp40 = append(tmp40, r.Method...)
-	return tmp40, nil
+	tmp42 = append(tmp42, r.Method...)
+	return tmp42, nil
 }
 func (s *RPCStreamHeader) MustAppend(buf []byte) []byte {
 	var err error
@@ -343,12 +364,15 @@ func (s *RPCStreamHeader) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (r *RPCStreamHeader) Read(tmp41 io.Reader) error {
-	tmp173 := r.ServiceLen.Read(tmp41)
-	if tmp173 != nil {
-		return tmp173
+func (r *RPCStreamHeader) Read(tmp43 io.Reader) error {
+	tmp177 := r.ServiceLen.Read(tmp43)
+	if tmp177 != nil {
+		return tmp177
 	}
-	if seeker, ok := tmp41.(io.Seeker); ok {
+	if !(r.ServiceLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if seeker, ok := tmp43.(io.Seeker); ok {
 		current, err := seeker.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return err
@@ -365,23 +389,26 @@ func (r *RPCStreamHeader) Read(tmp41 io.Reader) error {
 			return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(r.ServiceLen.Value)))
 		}
 		r.Service = make([]byte, int(r.ServiceLen.Value))
-		if _, err := io.ReadFull(tmp41, r.Service[0:0+int(r.ServiceLen.Value)]); err != nil {
+		if _, err := io.ReadFull(tmp43, r.Service[0:0+int(r.ServiceLen.Value)]); err != nil {
 			return err
 		}
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_368 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_368, tmp41, int64(int(r.ServiceLen.Value))); err != nil {
+		io_temp_444 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_444, tmp43, int64(int(r.ServiceLen.Value))); err != nil {
 			return err
 		}
-		r.Service = io_temp_368.Bytes()
+		r.Service = io_temp_444.Bytes()
 	}
-	tmp149 := r.MethodLen.Read(tmp41)
-	if tmp149 != nil {
-		return tmp149
+	tmp172 := r.MethodLen.Read(tmp43)
+	if tmp172 != nil {
+		return tmp172
 	}
-	if seeker, ok := tmp41.(io.Seeker); ok {
+	if !(r.MethodLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if seeker, ok := tmp43.(io.Seeker); ok {
 		current, err := seeker.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return err
@@ -398,17 +425,17 @@ func (r *RPCStreamHeader) Read(tmp41 io.Reader) error {
 			return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(r.MethodLen.Value)))
 		}
 		r.Method = make([]byte, int(r.MethodLen.Value))
-		if _, err := io.ReadFull(tmp41, r.Method[0:0+int(r.MethodLen.Value)]); err != nil {
+		if _, err := io.ReadFull(tmp43, r.Method[0:0+int(r.MethodLen.Value)]); err != nil {
 			return err
 		}
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_355 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_355, tmp41, int64(int(r.MethodLen.Value))); err != nil {
+		io_temp_425 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_425, tmp43, int64(int(r.MethodLen.Value))); err != nil {
 			return err
 		}
-		r.Method = io_temp_355.Bytes()
+		r.Method = io_temp_425.Bytes()
 	}
 	return nil
 }
@@ -430,25 +457,31 @@ func (s *RPCStreamHeader) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (r *RPCStreamHeader) DecodeSlice(tmp41 []byte, tmp41Offset *int) error {
-	tmp173 := r.ServiceLen.DecodeSlice(tmp41, tmp41Offset)
-	if tmp173 != nil {
-		return tmp173
+func (r *RPCStreamHeader) DecodeSlice(tmp43 []byte, tmp43Offset *int) error {
+	tmp177 := r.ServiceLen.DecodeSlice(tmp43, tmp43Offset)
+	if tmp177 != nil {
+		return tmp177
 	}
-	if len(tmp41)-*tmp41Offset < int(r.ServiceLen.Value) {
+	if !(r.ServiceLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if len(tmp43)-*tmp43Offset < int(r.ServiceLen.Value) {
 		return errors.New("not enough data to read for field \"RPCStreamHeader::Service\"")
 	}
-	r.Service = tmp41[*tmp41Offset : *tmp41Offset+int(r.ServiceLen.Value)]
-	*tmp41Offset += int(int(r.ServiceLen.Value))
-	tmp149 := r.MethodLen.DecodeSlice(tmp41, tmp41Offset)
-	if tmp149 != nil {
-		return tmp149
+	r.Service = tmp43[*tmp43Offset : *tmp43Offset+int(r.ServiceLen.Value)]
+	*tmp43Offset += int(int(r.ServiceLen.Value))
+	tmp172 := r.MethodLen.DecodeSlice(tmp43, tmp43Offset)
+	if tmp172 != nil {
+		return tmp172
 	}
-	if len(tmp41)-*tmp41Offset < int(r.MethodLen.Value) {
+	if !(r.MethodLen.Value <= MAX_NAME_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if len(tmp43)-*tmp43Offset < int(r.MethodLen.Value) {
 		return errors.New("not enough data to read for field \"RPCStreamHeader::Method\"")
 	}
-	r.Method = tmp41[*tmp41Offset : *tmp41Offset+int(r.MethodLen.Value)]
-	*tmp41Offset += int(int(r.MethodLen.Value))
+	r.Method = tmp43[*tmp43Offset : *tmp43Offset+int(r.MethodLen.Value)]
+	*tmp43Offset += int(int(r.MethodLen.Value))
 	return nil
 }
 func (s *RPCStreamHeader) Decode(buf []byte) ([]byte, error) {
@@ -475,21 +508,24 @@ type RPCMessage struct {
 	Body    []uint8
 }
 
-func (r *RPCMessage) SetBody(tmp154 []uint8) bool {
-	r.BodyLen.Value = uint64(len(tmp154))
-	r.Body = tmp154
+func (r *RPCMessage) SetBody(tmp139 []uint8) bool {
+	r.BodyLen.Value = uint64(len(tmp139))
+	r.Body = tmp139
 	return true
 }
 
-func (r *RPCMessage) Write(tmp62 io.Writer) error {
-	tmp132 := r.BodyLen.Write(tmp62)
-	if tmp132 != nil {
-		return tmp132
+func (r *RPCMessage) Write(tmp65 io.Writer) error {
+	tmp147 := r.BodyLen.Write(tmp65)
+	if tmp147 != nil {
+		return tmp147
+	}
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Body) != int(int(r.BodyLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCMessage::Body\": expected %d, got %d", int(int(r.BodyLen.Value)), len(r.Body))
 	}
-	if _, err := tmp62.Write(r.Body); err != nil {
+	if _, err := tmp65.Write(r.Body); err != nil {
 		return err
 	}
 	return nil
@@ -509,19 +545,22 @@ func (s *RPCMessage) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (r *RPCMessage) EncodeSlice(tmp62 []byte, tmp62Offset *int) error {
-	tmp132 := r.BodyLen.EncodeSlice(tmp62, tmp62Offset)
-	if tmp132 != nil {
-		return tmp132
+func (r *RPCMessage) EncodeSlice(tmp65 []byte, tmp65Offset *int) error {
+	tmp147 := r.BodyLen.EncodeSlice(tmp65, tmp65Offset)
+	if tmp147 != nil {
+		return tmp147
+	}
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Body) != int(int(r.BodyLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCMessage::Body\": expected %d, got %d", int(int(r.BodyLen.Value)), len(r.Body))
 	}
-	if len(tmp62)-*tmp62Offset < int(0+int(r.BodyLen.Value)) {
+	if len(tmp65)-*tmp65Offset < int(0+int(r.BodyLen.Value)) {
 		return errors.New("not enough space to write for field \"RPCMessage::Body\"")
 	}
-	copy(tmp62[*tmp62Offset:*tmp62Offset+int(int(r.BodyLen.Value))], r.Body)
-	*tmp62Offset += int(int(r.BodyLen.Value))
+	copy(tmp65[*tmp65Offset:*tmp65Offset+int(int(r.BodyLen.Value))], r.Body)
+	*tmp65Offset += int(int(r.BodyLen.Value))
 	return nil
 }
 func (s *RPCMessage) Encode(buf []byte) ([]byte, error) {
@@ -539,18 +578,21 @@ func (s *RPCMessage) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (r *RPCMessage) Append(tmp62 []byte) ([]byte, error) {
-	var tmp132 error
-	tmp62, tmp132 = r.BodyLen.Append(tmp62)
+func (r *RPCMessage) Append(tmp65 []byte) ([]byte, error) {
+	var tmp147 error
+	tmp65, tmp147 = r.BodyLen.Append(tmp65)
 
-	if tmp132 != nil {
-		return nil, tmp132
+	if tmp147 != nil {
+		return nil, tmp147
+	}
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return nil, errors.New("Assertion failed")
 	}
 	if len(r.Body) != int(int(r.BodyLen.Value)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"RPCMessage::Body\": expected %d, got %d", int(int(r.BodyLen.Value)), len(r.Body))
 	}
-	tmp62 = append(tmp62, r.Body...)
-	return tmp62, nil
+	tmp65 = append(tmp65, r.Body...)
+	return tmp65, nil
 }
 func (s *RPCMessage) MustAppend(buf []byte) []byte {
 	var err error
@@ -561,12 +603,15 @@ func (s *RPCMessage) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (r *RPCMessage) Read(tmp64 io.Reader) error {
-	tmp134 := r.BodyLen.Read(tmp64)
-	if tmp134 != nil {
-		return tmp134
+func (r *RPCMessage) Read(tmp67 io.Reader) error {
+	tmp152 := r.BodyLen.Read(tmp67)
+	if tmp152 != nil {
+		return tmp152
 	}
-	if seeker, ok := tmp64.(io.Seeker); ok {
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if seeker, ok := tmp67.(io.Seeker); ok {
 		current, err := seeker.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return err
@@ -583,17 +628,17 @@ func (r *RPCMessage) Read(tmp64 io.Reader) error {
 			return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(r.BodyLen.Value)))
 		}
 		r.Body = make([]byte, int(r.BodyLen.Value))
-		if _, err := io.ReadFull(tmp64, r.Body[0:0+int(r.BodyLen.Value)]); err != nil {
+		if _, err := io.ReadFull(tmp67, r.Body[0:0+int(r.BodyLen.Value)]); err != nil {
 			return err
 		}
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_298 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_298, tmp64, int64(int(r.BodyLen.Value))); err != nil {
+		io_temp_587 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_587, tmp67, int64(int(r.BodyLen.Value))); err != nil {
 			return err
 		}
-		r.Body = io_temp_298.Bytes()
+		r.Body = io_temp_587.Bytes()
 	}
 	return nil
 }
@@ -615,16 +660,19 @@ func (s *RPCMessage) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (r *RPCMessage) DecodeSlice(tmp64 []byte, tmp64Offset *int) error {
-	tmp134 := r.BodyLen.DecodeSlice(tmp64, tmp64Offset)
-	if tmp134 != nil {
-		return tmp134
+func (r *RPCMessage) DecodeSlice(tmp67 []byte, tmp67Offset *int) error {
+	tmp152 := r.BodyLen.DecodeSlice(tmp67, tmp67Offset)
+	if tmp152 != nil {
+		return tmp152
 	}
-	if len(tmp64)-*tmp64Offset < int(r.BodyLen.Value) {
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if len(tmp67)-*tmp67Offset < int(r.BodyLen.Value) {
 		return errors.New("not enough data to read for field \"RPCMessage::Body\"")
 	}
-	r.Body = tmp64[*tmp64Offset : *tmp64Offset+int(r.BodyLen.Value)]
-	*tmp64Offset += int(int(r.BodyLen.Value))
+	r.Body = tmp67[*tmp67Offset : *tmp67Offset+int(r.BodyLen.Value)]
+	*tmp67Offset += int(int(r.BodyLen.Value))
 	return nil
 }
 func (s *RPCMessage) Decode(buf []byte) ([]byte, error) {
@@ -649,12 +697,14 @@ func (s *RPCMessage) DecodeExact(buf []byte) error {
 type RPCStatus uint8
 
 const (
-	RPCStatus_Ok              RPCStatus = 0
-	RPCStatus_Unknown         RPCStatus = 1
-	RPCStatus_Unimplemented   RPCStatus = 2
-	RPCStatus_InvalidArgument RPCStatus = 3
-	RPCStatus_Internal        RPCStatus = 4
-	RPCStatus_StreamEnd       RPCStatus = 5
+	RPCStatus_Ok                RPCStatus = 0
+	RPCStatus_Unknown           RPCStatus = 1
+	RPCStatus_Unimplemented     RPCStatus = 2
+	RPCStatus_InvalidArgument   RPCStatus = 3
+	RPCStatus_Internal          RPCStatus = 4
+	RPCStatus_StreamEnd         RPCStatus = 5
+	RPCStatus_ResourceExhausted RPCStatus = 6
+	RPCStatus_DeadlineExceeded  RPCStatus = 7
 )
 
 func (e RPCStatus) String() string {
@@ -671,6 +721,10 @@ func (e RPCStatus) String() string {
 		return "Internal"
 	case RPCStatus_StreamEnd:
 		return "StreamEnd"
+	case RPCStatus_ResourceExhausted:
+		return "ResourceExhausted"
+	case RPCStatus_DeadlineExceeded:
+		return "DeadlineExceeded"
 	default:
 		return fmt.Sprintf("RPCStatus(%d)", e)
 	}
@@ -682,32 +736,35 @@ type RPCResponseMessage struct {
 	Body    []uint8
 }
 
-func (r *RPCResponseMessage) SetBody(tmp111 []uint8) bool {
-	r.BodyLen.Value = uint64(len(tmp111))
-	r.Body = tmp111
+func (r *RPCResponseMessage) SetBody(tmp119 []uint8) bool {
+	r.BodyLen.Value = uint64(len(tmp119))
+	r.Body = tmp119
 	return true
 }
 
-func (r *RPCResponseMessage) Write(tmp23 io.Writer) error {
-	tmp23ByteIO, _ := tmp23.(io.ByteWriter)
-	_ = tmp23ByteIO
-	if tmp23ByteIO != nil {
-		if err := tmp23ByteIO.WriteByte(uint8(r.Status)); err != nil {
+func (r *RPCResponseMessage) Write(tmp26 io.Writer) error {
+	tmp26ByteIO, _ := tmp26.(io.ByteWriter)
+	_ = tmp26ByteIO
+	if tmp26ByteIO != nil {
+		if err := tmp26ByteIO.WriteByte(uint8(r.Status)); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp23.Write([]byte{uint8(r.Status)}); err != nil {
+		if _, err := tmp26.Write([]byte{uint8(r.Status)}); err != nil {
 			return err
 		}
 	}
-	tmp116 := r.BodyLen.Write(tmp23)
-	if tmp116 != nil {
-		return tmp116
+	tmp125 := r.BodyLen.Write(tmp26)
+	if tmp125 != nil {
+		return tmp125
+	}
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Body) != int(int(r.BodyLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCResponseMessage::Body\": expected %d, got %d", int(int(r.BodyLen.Value)), len(r.Body))
 	}
-	if _, err := tmp23.Write(r.Body); err != nil {
+	if _, err := tmp26.Write(r.Body); err != nil {
 		return err
 	}
 	return nil
@@ -727,26 +784,29 @@ func (s *RPCResponseMessage) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (r *RPCResponseMessage) EncodeSlice(tmp23 []byte, tmp23Offset *int) error {
-	tmp119 := []uint8{}
-	if len(tmp23)-*tmp23Offset < int(1) {
+func (r *RPCResponseMessage) EncodeSlice(tmp26 []byte, tmp26Offset *int) error {
+	tmp128 := []uint8{}
+	if len(tmp26)-*tmp26Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"RPCResponseMessage::Status\"")
 	}
-	tmp119 = tmp23[*tmp23Offset : *tmp23Offset+int(1)]
-	tmp119[0] = uint8(r.Status)
-	*tmp23Offset += int(1)
-	tmp116 := r.BodyLen.EncodeSlice(tmp23, tmp23Offset)
-	if tmp116 != nil {
-		return tmp116
+	tmp128 = tmp26[*tmp26Offset : *tmp26Offset+int(1)]
+	tmp128[0] = uint8(r.Status)
+	*tmp26Offset += int(1)
+	tmp125 := r.BodyLen.EncodeSlice(tmp26, tmp26Offset)
+	if tmp125 != nil {
+		return tmp125
+	}
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
 	}
 	if len(r.Body) != int(int(r.BodyLen.Value)) {
 		return fmt.Errorf("size mismatch when writing field \"RPCResponseMessage::Body\": expected %d, got %d", int(int(r.BodyLen.Value)), len(r.Body))
 	}
-	if len(tmp23)-*tmp23Offset < int(0+int(r.BodyLen.Value)) {
+	if len(tmp26)-*tmp26Offset < int(0+int(r.BodyLen.Value)) {
 		return errors.New("not enough space to write for field \"RPCResponseMessage::Body\"")
 	}
-	copy(tmp23[*tmp23Offset:*tmp23Offset+int(int(r.BodyLen.Value))], r.Body)
-	*tmp23Offset += int(int(r.BodyLen.Value))
+	copy(tmp26[*tmp26Offset:*tmp26Offset+int(int(r.BodyLen.Value))], r.Body)
+	*tmp26Offset += int(int(r.BodyLen.Value))
 	return nil
 }
 func (s *RPCResponseMessage) Encode(buf []byte) ([]byte, error) {
@@ -764,21 +824,24 @@ func (s *RPCResponseMessage) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (r *RPCResponseMessage) Append(tmp23 []byte) ([]byte, error) {
-	tmp119 := [1]uint8{}
-	tmp119[0] = uint8(r.Status)
-	tmp23 = append(tmp23, tmp119[:1]...)
-	var tmp116 error
-	tmp23, tmp116 = r.BodyLen.Append(tmp23)
+func (r *RPCResponseMessage) Append(tmp26 []byte) ([]byte, error) {
+	tmp128 := [1]uint8{}
+	tmp128[0] = uint8(r.Status)
+	tmp26 = append(tmp26, tmp128[:1]...)
+	var tmp125 error
+	tmp26, tmp125 = r.BodyLen.Append(tmp26)
 
-	if tmp116 != nil {
-		return nil, tmp116
+	if tmp125 != nil {
+		return nil, tmp125
+	}
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return nil, errors.New("Assertion failed")
 	}
 	if len(r.Body) != int(int(r.BodyLen.Value)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"RPCResponseMessage::Body\": expected %d, got %d", int(int(r.BodyLen.Value)), len(r.Body))
 	}
-	tmp23 = append(tmp23, r.Body...)
-	return tmp23, nil
+	tmp26 = append(tmp26, r.Body...)
+	return tmp26, nil
 }
 func (s *RPCResponseMessage) MustAppend(buf []byte) []byte {
 	var err error
@@ -789,13 +852,13 @@ func (s *RPCResponseMessage) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (r *RPCResponseMessage) Read(tmp24 io.Reader) error {
-	tmp24ByteIO, _ := tmp24.(io.ByteReader)
-	_ = tmp24ByteIO
-	tmp125 := uint8(0)
-	if tmp24ByteIO != nil {
+func (r *RPCResponseMessage) Read(tmp27 io.Reader) error {
+	tmp27ByteIO, _ := tmp27.(io.ByteReader)
+	_ = tmp27ByteIO
+	tmp136 := uint8(0)
+	if tmp27ByteIO != nil {
 		var err error
-		tmp125, err = tmp24ByteIO.ReadByte()
+		tmp136, err = tmp27ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
@@ -803,20 +866,23 @@ func (r *RPCResponseMessage) Read(tmp24 io.Reader) error {
 		var err error
 		var n int
 		buf := [1]byte{0}
-		if n, err = io.ReadFull(tmp24, buf[:]); err != nil {
+		if n, err = io.ReadFull(tmp27, buf[:]); err != nil {
 			return err
 		}
 		if n != 1 {
 			return fmt.Errorf("failed to read byte for field \"RPCResponseMessage::Status\": expected to read 1 byte, but read %d bytes", n)
 		}
-		tmp125 = buf[0]
+		tmp136 = buf[0]
 	}
-	r.Status = RPCStatus(tmp125)
-	tmp122 := r.BodyLen.Read(tmp24)
-	if tmp122 != nil {
-		return tmp122
+	r.Status = RPCStatus(tmp136)
+	tmp132 := r.BodyLen.Read(tmp27)
+	if tmp132 != nil {
+		return tmp132
 	}
-	if seeker, ok := tmp24.(io.Seeker); ok {
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if seeker, ok := tmp27.(io.Seeker); ok {
 		current, err := seeker.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return err
@@ -833,17 +899,17 @@ func (r *RPCResponseMessage) Read(tmp24 io.Reader) error {
 			return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(r.BodyLen.Value)))
 		}
 		r.Body = make([]byte, int(r.BodyLen.Value))
-		if _, err := io.ReadFull(tmp24, r.Body[0:0+int(r.BodyLen.Value)]); err != nil {
+		if _, err := io.ReadFull(tmp27, r.Body[0:0+int(r.BodyLen.Value)]); err != nil {
 			return err
 		}
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_227 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_227, tmp24, int64(int(r.BodyLen.Value))); err != nil {
+		io_temp_259 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_259, tmp27, int64(int(r.BodyLen.Value))); err != nil {
 			return err
 		}
-		r.Body = io_temp_227.Bytes()
+		r.Body = io_temp_259.Bytes()
 	}
 	return nil
 }
@@ -865,25 +931,28 @@ func (s *RPCResponseMessage) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (r *RPCResponseMessage) DecodeSlice(tmp24 []byte, tmp24Offset *int) error {
-	tmp125 := uint8(0)
-	tmp124 := []uint8{}
-	if len(tmp24)-*tmp24Offset < 1 {
+func (r *RPCResponseMessage) DecodeSlice(tmp27 []byte, tmp27Offset *int) error {
+	tmp136 := uint8(0)
+	tmp135 := []uint8{}
+	if len(tmp27)-*tmp27Offset < 1 {
 		return errors.New("not enough data to read for field \"RPCResponseMessage::Status\"")
 	}
-	tmp124 = tmp24[*tmp24Offset : *tmp24Offset+1]
-	*tmp24Offset += int(1)
-	tmp125 = tmp124[0]
-	r.Status = RPCStatus(tmp125)
-	tmp122 := r.BodyLen.DecodeSlice(tmp24, tmp24Offset)
-	if tmp122 != nil {
-		return tmp122
+	tmp135 = tmp27[*tmp27Offset : *tmp27Offset+1]
+	*tmp27Offset += int(1)
+	tmp136 = tmp135[0]
+	r.Status = RPCStatus(tmp136)
+	tmp132 := r.BodyLen.DecodeSlice(tmp27, tmp27Offset)
+	if tmp132 != nil {
+		return tmp132
 	}
-	if len(tmp24)-*tmp24Offset < int(r.BodyLen.Value) {
+	if !(r.BodyLen.Value <= MAX_BODY_LEN) {
+		return errors.New("Assertion failed")
+	}
+	if len(tmp27)-*tmp27Offset < int(r.BodyLen.Value) {
 		return errors.New("not enough data to read for field \"RPCResponseMessage::Body\"")
 	}
-	r.Body = tmp24[*tmp24Offset : *tmp24Offset+int(r.BodyLen.Value)]
-	*tmp24Offset += int(int(r.BodyLen.Value))
+	r.Body = tmp27[*tmp27Offset : *tmp27Offset+int(r.BodyLen.Value)]
+	*tmp27Offset += int(int(r.BodyLen.Value))
 	return nil
 }
 func (s *RPCResponseMessage) Decode(buf []byte) ([]byte, error) {

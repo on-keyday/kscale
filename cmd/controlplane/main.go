@@ -49,6 +49,7 @@ import (
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/reconcile"
 	"github.com/on-keyday/kscale/rpc"
+	rpcwire "github.com/on-keyday/kscale/rpc/wire"
 	"github.com/on-keyday/kscale/service"
 	"github.com/on-keyday/kscale/service/acme"
 	"github.com/on-keyday/kscale/service/agentmemory"
@@ -696,6 +697,13 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// control planes before it, stays holding every file's current content so a
 	// rollback to such a binary serves the same files, and what that binary changed
 	// there is taken in on the next start here.
+	// An upload is one RPC request, which the frame caps at MAX_BODY_LEN (rpc/wire/
+	// frame.bgn); content above that, less the request's protobuf framing, can never
+	// arrive, whatever this flag allows.
+	if *cplaneFileMaxBytes > int64(rpcwire.MAX_BODY_LEN)-(1<<20) {
+		logger.Warn("cplane-file-max-bytes is above what one RPC request can carry; larger uploads are refused by the RPC frame limit",
+			"cplane_file_max_bytes", *cplaneFileMaxBytes, "rpc_max_body_bytes", rpcwire.MAX_BODY_LEN)
+	}
 	cplaneFiles, err := cplanefile.NewStore(filepath.Join(*dataDir, "cplane_store"), cplanefile.Options{
 		MaxFileBytes:  *cplaneFileMaxBytes,
 		MaxTotalBytes: *cplaneFileMaxTotalBytes,
@@ -959,9 +967,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	})
 	srv.SetOnStream(func(ctx context.Context, logger *slog.Logger, stream trsf.BidirectionalStream) {
 		if p := peer.GetPeer(ctx); p != nil {
+			// Every line about this stream names its caller: a request HandleService
+			// refuses (over the frame limit, past the read deadline) is logged with it.
+			logger = logger.With("common_name", p.CommonName())
 			// Debug, not Info: this fires on EVERY rpc stream (every katui/cli poll), so at
 			// Info it floods the log feed with routine "rpc stream from …" noise.
-			logger.Debug("rpc stream from authenticated caller", "common_name", p.CommonName())
+			logger.Debug("rpc stream from authenticated caller")
 		}
 		magic, err := rpc.DecodeMagic(ctx, stream)
 		if err != nil {

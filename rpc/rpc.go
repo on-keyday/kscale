@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/on-keyday/kscale/rpc/wire"
 	"github.com/on-keyday/objtrsf/trsf"
@@ -17,6 +18,12 @@ type RPCManager struct {
 	lock          sync.RWMutex
 	methods       map[string]map[string]MethodHandler       // service -> method -> unary handler
 	streamMethods map[string]map[string]StreamMethodHandler // service -> method -> server-streaming handler
+
+	// HeaderTimeout / RequestTimeout bound how long HandleService waits for the
+	// caller's header, and for the header plus the request body; zero takes
+	// DefaultHeaderTimeout / DefaultRequestTimeout. Set before serving.
+	HeaderTimeout  time.Duration
+	RequestTimeout time.Duration
 }
 
 // MethodHandler は unary per-method dispatcher。body は length-prefix で読み出された
@@ -95,21 +102,40 @@ func (c *RPCManager) lookupStreamMethod(service, method string) (StreamMethodHan
 // frame.bgn の RPCStreamHeader + RPCMessage を読み、登録済 MethodHandler を
 // 呼んで RPCResponseMessage を書き返す。エラー時は status を非 ok に設定し
 // body を UTF-8 エラーメッセージに置き換える。
+//
+// 読み込みには受け手の上限がある: 申告された長さは frame.bgn の MAX_NAME_LEN /
+// MAX_BODY_LEN を超えれば読む前に resource_exhausted で打ち切り、header は
+// HeaderTimeout、header と request body は合わせて RequestTimeout のうちに届かな
+// ければ deadline_exceeded で打ち切る (どちらも handler は呼ばない)。期限は読み込み
+// だけのもので、handler には stream の ctx をそのまま渡す。
 func (c *RPCManager) HandleService(ctx context.Context, logger *slog.Logger, conn trsf.BidirectionalStream) {
 	defer conn.CloseBoth()
+	reqCtx, cancelReq := context.WithTimeout(ctx, c.requestTimeout())
+	defer cancelReq()
+	hdrCtx, cancelHdr := context.WithTimeout(reqCtx, c.headerTimeout())
 	var hdr wire.RPCStreamHeader
-	if err := hdr.Read(conn); err != nil {
-		logger.Error("Failed to read RPC stream header", "error", err)
-		writeRPCError(ctx, logger, conn, wire.RPCStatus_Internal, "failed to read stream header: "+err.Error())
+	err := hdr.Read(&withContextReader{c: hdrCtx, r: conn})
+	cancelHdr()
+	if err != nil {
+		status, err := readFailure(ctx, hdrCtx, checkHeaderLimits(&hdr), err, wire.RPCStatus_Internal)
+		logRequestRefused(logger, status, "Failed to read RPC stream header", "error", err)
+		writeRPCError(ctx, logger, conn, status, "failed to read stream header: "+err.Error())
 		return
 	}
 	service := string(hdr.Service)
 	method := string(hdr.Method)
 	logger.Debug("invoking rpc", "service", service, "method", method)
 	var reqMsg wire.RPCMessage
-	if err := reqMsg.Read(conn); err != nil {
-		logger.Error("Failed to read RPC request message", "error", err, "service", service, "method", method)
-		writeRPCError(ctx, logger, conn, wire.RPCStatus_InvalidArgument, "failed to read request: "+err.Error())
+	err = reqMsg.Read(&withContextReader{c: reqCtx, r: conn})
+	cancelReq()
+	if err != nil {
+		var limitErr error
+		if reqMsg.BodyLen.Value > wire.MAX_BODY_LEN {
+			limitErr = errBodyTooLarge("request", reqMsg.BodyLen.Value)
+		}
+		status, err := readFailure(ctx, reqCtx, limitErr, err, wire.RPCStatus_InvalidArgument)
+		logRequestRefused(logger, status, "Failed to read RPC request message", "error", err, "service", service, "method", method)
+		writeRPCError(ctx, logger, conn, status, "failed to read request: "+err.Error())
 		return
 	}
 	if handler, ok := c.lookupMethod(service, method); ok {
@@ -117,6 +143,12 @@ func (c *RPCManager) HandleService(ctx context.Context, logger *slog.Logger, con
 		if err != nil {
 			logger.Error("RPC handler error", "service", service, "method", method, "error", err)
 			writeRPCError(ctx, logger, conn, wire.RPCStatus_Unknown, err.Error())
+			return
+		}
+		if n := uint64(len(respBody)); n > wire.MAX_BODY_LEN {
+			err := errBodyTooLarge("response", n)
+			logger.Error("RPC response over the frame limit", "service", service, "method", method, "error", err)
+			writeRPCError(ctx, logger, conn, wire.RPCStatus_ResourceExhausted, err.Error())
 			return
 		}
 		respMsg := wire.RPCResponseMessage{
@@ -150,6 +182,9 @@ func (c *RPCManager) HandleService(ctx context.Context, logger *slog.Logger, con
 // error はそれぞれ error status frame で終端する。
 func (c *RPCManager) handleStream(ctx context.Context, logger *slog.Logger, conn trsf.BidirectionalStream, service, method string, reqBody []byte, handler StreamMethodHandler) {
 	send := func(respBody []byte) error {
+		if n := uint64(len(respBody)); n > wire.MAX_BODY_LEN {
+			return errBodyTooLarge("response", n)
+		}
 		respMsg := wire.RPCResponseMessage{
 			Status: wire.RPCStatus_Ok,
 			Body:   respBody,
@@ -176,6 +211,19 @@ func (c *RPCManager) handleStream(ctx context.Context, logger *slog.Logger, conn
 		logger.Error("Failed to write RPC stream_end", "service", service, "method", method, "error", err)
 	}
 	logger.Debug("rpc stream done", "service", service, "method", method)
+}
+
+// logRequestRefused logs a request HandleService did not read to the end. A limit
+// or a deadline is the caller's doing (a peer that may be compromised, or a client
+// misconfigured), so it is a Warn naming what was refused; the logger the caller of
+// HandleService passed carries who sent it.
+func logRequestRefused(logger *slog.Logger, status wire.RPCStatus, msg string, args ...any) {
+	switch status {
+	case wire.RPCStatus_ResourceExhausted, wire.RPCStatus_DeadlineExceeded:
+		logger.Warn(msg, append(args, "status", status.String())...)
+	default:
+		logger.Error(msg, args...)
+	}
 }
 
 // writeRPCError は status 非 ok の RPCResponseMessage を書き出す。書き出し

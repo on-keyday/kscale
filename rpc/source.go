@@ -28,17 +28,24 @@ func DecodeMagic(ctx context.Context, conn trsf.BidirectionalStream) (string, er
 }
 
 func createWithStream(conn trsf.BidirectionalStream, service, method string) (pbwire.RawStream, error) {
-	if err := conn.AppendData(false, []byte(StreamMagicRPCS)); err != nil {
-		return nil, err
-	}
+	// Build the header before writing anything, so a refused one leaves no
+	// half-sent stream for the server to wait out; the stream is closed here.
 	hdr := framewire.RPCStreamHeader{
 		Service: []byte(service),
 		Method:  []byte(method),
 	}
 	hdr.ServiceLen.Value = uint64(len(service))
 	hdr.MethodLen.Value = uint64(len(method))
+	if err := checkHeaderLimits(&hdr); err != nil {
+		conn.CloseBoth()
+		return nil, err
+	}
 	buf, err := hdr.Append(nil)
 	if err != nil {
+		conn.CloseBoth()
+		return nil, err
+	}
+	if err := conn.AppendData(false, []byte(StreamMagicRPCS)); err != nil {
 		return nil, err
 	}
 	if err := conn.AppendData(false, buf); err != nil {
@@ -76,6 +83,9 @@ type trsfRawStream struct {
 }
 
 func (r *trsfRawStream) SendMessage(ctx context.Context, data []byte) error {
+	if n := uint64(len(data)); n > framewire.MAX_BODY_LEN {
+		return errBodyTooLarge("request", n)
+	}
 	msg := framewire.RPCMessage{Body: data}
 	msg.BodyLen.Value = uint64(len(data))
 	buf, err := msg.Append(nil)
@@ -107,7 +117,13 @@ func (w *withContextReader) Read(p []byte) (int, error) {
 
 func (r *trsfRawStream) ReadMessage(ctx context.Context) ([]byte, error) {
 	var msg framewire.RPCResponseMessage
+	// The server is held to the same frame limit (MAX_BODY_LEN) as a client: a
+	// response declaring more is refused before its body is read. How long to wait
+	// is the caller's ctx (a server-streaming response may legitimately stay open).
 	if err := msg.Read(&withContextReader{c: ctx, r: r.conn}); err != nil {
+		if ctx.Err() == nil && msg.BodyLen.Value > framewire.MAX_BODY_LEN {
+			return nil, errBodyTooLarge("response", msg.BodyLen.Value)
+		}
 		return nil, err
 	}
 	switch msg.Status {

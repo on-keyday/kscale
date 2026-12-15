@@ -1,0 +1,40 @@
+config.go.package = "wire"
+
+# Shared protobuf-style LEB128 Varint used across kscale wire schemas.
+# Imported by each schema via:
+#     varint ::= config.import("varint.bgn")
+# and referenced as `varint.Varint`. script/protoregen.sh feeds this file's
+# content to the brgen api server's `imports` field so every consumer
+# resolves to the same definition. Each consumer's generated Go embeds its
+# own copy of the Varint type; this file generates nothing by itself.
+#
+# QUIC-style variable-length integers (1/2/4/8 byte by 2-bit prefix) live
+# separately in objtrsf's trsf/wire/stream.bgn — they are wire-incompatible
+# and must not be unified here.
+
+format Varint:
+    len :u8
+    value :u64
+
+    fn decode():
+        value = 0
+        len = 0
+        for:
+            len <= 9
+            v := input.get()
+            value |= u64(v & 0x7f) << (7 * len)
+            len += 1
+            if v < 0x80:
+                return
+
+    fn encode():
+        value_copy := value
+        counter := 0
+        for:
+            v := u8(value_copy & 0x7f)
+            value_copy = value_copy >> 7
+            if value_copy == 0 && (len == 0 || counter + 1 >= len):
+                output.put(v)
+                return
+            output.put(v | 0x80)
+            counter += 1
