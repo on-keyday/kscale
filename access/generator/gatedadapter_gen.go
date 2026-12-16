@@ -28,7 +28,8 @@ var gatedAdapterUseImports = map[string]string{
 // gatePolicyValueImports maps the package of an ActionArg.PolicyValue func to its
 // import path.
 var gatePolicyValueImports = map[string]string{
-	"openport": "github.com/on-keyday/kscale/service/openport",
+	"openport":               "github.com/on-keyday/kscale/service/openport",
+	"userhierarchyauthority": "github.com/on-keyday/kscale/service/userhierarchyauthority",
 }
 
 // GenerateGatedAdapters emits, for every resource with rpc_service: true, the

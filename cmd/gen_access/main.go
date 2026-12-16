@@ -15,11 +15,9 @@
 package main
 
 import (
-	"io/fs"
 	"log"
 	"os"
 
-	"github.com/goccy/go-yaml"
 	"github.com/on-keyday/kscale/access/generator"
 )
 
@@ -31,42 +29,16 @@ func main() {
 	resourceFile := os.Args[2]
 	policyDir := os.Args[3]
 
-	data, err := os.ReadFile(resourceFile)
+	def, err := generator.LoadDefinition(resourceFile, policyDir)
 	if err != nil {
-		log.Fatalf("read %s: %v", resourceFile, err)
+		log.Fatal(err)
 	}
-	var rf generator.ResourceFile
-	if err := yaml.Unmarshal(data, &rf); err != nil {
-		log.Fatalf("unmarshal %s: %v", resourceFile, err)
-	}
-	def := generator.Definition{ResourceFile: rf}
-
-	err = fs.WalkDir(os.DirFS(policyDir), ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		fileData, err := os.ReadFile(policyDir + "/" + path)
-		if err != nil {
-			return err
-		}
-		var policy generator.Policy
-		if err := yaml.Unmarshal(fileData, &policy); err != nil {
-			return err
-		}
-		def.Policies = append(def.Policies, policy)
-		return nil
-	})
-	if err != nil {
-		log.Fatalf("walk policy dir %s: %v", policyDir, err)
+	// A policy that reads a request arg must see the value the business acts on.
+	if err := generator.CheckPolicyArgs(def); err != nil {
+		log.Fatal(err)
 	}
 
-	// Synthesize CRUD actions from any resource schemas before generating.
-	def.ExpandResourceSchemas()
-
-	input := &generator.Input{Definition: &def}
+	input := &generator.Input{Definition: def}
 	switch mode {
 	case "resource":
 		generator.GenerateDefinition(&generator.Writer{W: os.Stdout}, input)

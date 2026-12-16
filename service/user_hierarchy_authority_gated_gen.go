@@ -10,6 +10,7 @@ import (
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service/userhierarchyauthority"
 )
 
 // UserHierarchyAuthorityGated is the generated ABAC gate for UserHierarchyAuthorityService. It implements the full
@@ -51,14 +52,24 @@ func (s *UserHierarchyAuthorityGated) authorize(ctx context.Context, action stri
 }
 
 func (s *UserHierarchyAuthorityGated) Create(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionCreateArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionCreateResponseDTO, error) {
-	if err := s.authorize(ctx, "create", []access.Attribute{access.NewAttribute("authority_name", req.AuthorityName)}); err != nil {
+	pvAuthorityName, err := userhierarchyauthority.PolicyAuthorityName(req.AuthorityName)
+	if err != nil {
+		err = fmt.Errorf("permission denied: %s: %w", "authority_name", err)
+		return nil, err
+	}
+	if err := s.authorize(ctx, "create", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Create(ctx, req)
 }
 
 func (s *UserHierarchyAuthorityGated) Get(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionGetArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionGetResponseDTO, error) {
-	if err := s.authorize(ctx, "get", []access.Attribute{access.NewAttribute("authority_name", req.AuthorityName)}); err != nil {
+	pvAuthorityName, err := userhierarchyauthority.PolicyAuthorityName(req.AuthorityName)
+	if err != nil {
+		err = fmt.Errorf("permission denied: %s: %w", "authority_name", err)
+		return nil, err
+	}
+	if err := s.authorize(ctx, "get", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Get(ctx, req)
@@ -72,7 +83,12 @@ func (s *UserHierarchyAuthorityGated) List(ctx context.Context, req *pbaccess.Re
 }
 
 func (s *UserHierarchyAuthorityGated) Delete(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionDeleteArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionDeleteResponseDTO, error) {
-	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("authority_name", req.AuthorityName)}); err != nil {
+	pvAuthorityName, err := userhierarchyauthority.PolicyAuthorityName(req.AuthorityName)
+	if err != nil {
+		err = fmt.Errorf("permission denied: %s: %w", "authority_name", err)
+		return nil, err
+	}
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Delete(ctx, req)
@@ -86,7 +102,12 @@ func (s *UserHierarchyAuthorityGated) Watch(ctx context.Context, req *pbaccess.R
 }
 
 func (s *UserHierarchyAuthorityGated) Apply(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionApplyArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("authority_name", req.AuthorityName)}); err != nil {
+	pvAuthorityName, err := userhierarchyauthority.PolicyAuthorityName(req.AuthorityName)
+	if err != nil {
+		err = fmt.Errorf("permission denied: %s: %w", "authority_name", err)
+		return nil, err
+	}
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)

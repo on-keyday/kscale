@@ -30,6 +30,11 @@ type ActionArg struct {
 	// func(T) (T, error). It lets policies compare a canonical form instead of
 	// whatever the caller spelled; an error refuses the request.
 	PolicyValue string `json:"policy_value,omitempty"`
+	// PolicyVerbatim, instead of PolicyValue, states why the business acts on the
+	// exact string a policy judged (e.g. "the store's map key and every reader
+	// compare it byte for byte"). CheckPolicyArgs requires one of the two on every
+	// textual arg a policy reads through a generated gate.
+	PolicyVerbatim string `json:"policy_verbatim,omitempty"`
 }
 
 type StringOrArray []string

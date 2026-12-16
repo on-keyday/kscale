@@ -20,6 +20,10 @@ resources:
           fields:
               - name: authority_name
                 type: string
+                # create_authority matches it with a case-sensitive suffix; the
+                # handler lower-cases it into the tree path. The gate shows
+                # policies the lower-cased name, the form the handler acts on.
+                policy_value: userhierarchyauthority.PolicyAuthorityName
               - name: is_leaf
                 type: bool
                 readonly: true   # observed from the tree, not set on create
@@ -1188,6 +1192,7 @@ resources:
           fields:
               - name: name
                 type: string
+                policy_verbatim: the store's map key, and nodewatch tells op/ from agent/ by the same byte-wise prefix the policies use
               # text: the note itself, short (a few sentences).
               - name: text
                 type: string
@@ -1222,8 +1227,14 @@ resources:
                   type: time.Duration
                 - name: appName
                   type: string
+                  # The policy allows a fixed list (in); the CA stores it as the
+                  # token's usage and compares the enrolling app with ==.
+                  policy_verbatim: exact allow list; the CA compares it with ==
                 - name: domain
                   type: string
+                  # The policy allows only exact authority names (==); the handler
+                  # makes "." + domain the CN suffix the CA checks byte-wise.
+                  policy_verbatim: exact allow list; the CA checks the CN suffix byte-wise
                 - name: expires_period
                   type: time.Duration
             response:

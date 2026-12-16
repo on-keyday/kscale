@@ -9,6 +9,8 @@ package userhierarchyauthority
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/on-keyday/kscale/access"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -28,12 +30,40 @@ type Handlers struct {
 
 var _ pb.UserHierarchyAuthorityServiceServer = (*Handlers)(nil)
 
-func (h *Handlers) Create(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionCreateArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionCreateResponseDTO, error) {
-	if _, err := h.Root.CreateLeafDescendant(access.ParseCommonNameToFullName(req.AuthorityName, h.Domain), true); err != nil {
+// PolicyAuthorityName is what the gate shows the access policies as
+// $env.args.authority_name (resource.yaml policy_value): the name lower-cased, as
+// Create and Apply resolve it into the tree. create_authority's case-sensitive
+// suffixes (".ca.admin", ...) so judge the path the handler creates.
+func PolicyAuthorityName(name string) (string, error) {
+	return strings.ToLower(name), nil
+}
+
+// declaredPath is the tree path Create and Apply act on: the name the policies
+// judged (PolicyAuthorityName), split into labels. A name ending in the CA domain
+// is refused, not trimmed: trimming would drop labels the policy's suffix judged
+// (with the CA domain "admin", "x.ca.admin" would become the top-level ca.x).
+func (h *Handlers) declaredPath(name string) (*access.FullName, error) {
+	n, err := PolicyAuthorityName(name)
+	if err != nil {
 		return nil, err
 	}
-	// A freshly created descendant is a leaf.
-	return &pbaccess.ResourceUserHierarchyAuthorityActionCreateResponseDTO{AuthorityName: req.AuthorityName, IsLeaf: true}, nil
+	if d := strings.ToLower(h.Domain); d != "" && (n == d || strings.HasSuffix(n, "."+d)) {
+		return nil, fmt.Errorf("authority_name %q: give the name without the CA domain %q", name, h.Domain)
+	}
+	return access.ParseCommonNameToFullName(n, h.Domain), nil
+}
+
+func (h *Handlers) Create(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionCreateArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionCreateResponseDTO, error) {
+	fn, err := h.declaredPath(req.AuthorityName)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := h.Root.CreateLeafDescendant(fn, true); err != nil {
+		return nil, err
+	}
+	// A freshly created descendant is a leaf. The name echoed is the path created
+	// (lower-cased, the form the policies judged), not the caller's spelling.
+	return &pbaccess.ResourceUserHierarchyAuthorityActionCreateResponseDTO{AuthorityName: fn.CommonName(), IsLeaf: true}, nil
 }
 
 // Apply is the declarative upsert: it ensures the authority exists (creating a
@@ -41,15 +71,17 @@ func (h *Handlers) Create(ctx context.Context, req *pbaccess.ResourceUserHierarc
 // is idempotent — applying the same desired state twice succeeds both times,
 // unlike Create which fails if the authority already exists.
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionApplyArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionApplyResponseDTO, error) {
-	fn := access.ParseCommonNameToFullName(req.AuthorityName, h.Domain)
+	fn, err := h.declaredPath(req.AuthorityName)
+	if err != nil {
+		return nil, err
+	}
 	a, ok := h.Root.GetDescendant(fn)
 	if !ok {
-		var err error
 		if a, err = h.Root.CreateLeafDescendant(fn, true); err != nil {
 			return nil, err
 		}
 	}
-	return &pbaccess.ResourceUserHierarchyAuthorityActionApplyResponseDTO{AuthorityName: req.AuthorityName, IsLeaf: a.IsLeaf()}, nil
+	return &pbaccess.ResourceUserHierarchyAuthorityActionApplyResponseDTO{AuthorityName: fn.CommonName(), IsLeaf: a.IsLeaf()}, nil
 }
 
 // isLeafOf resolves a listed common name to its tree node and reports whether it
