@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/cri"
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/safe"
@@ -49,6 +50,7 @@ func main() {
 	fs := flag.NewFlagSet("workloadagent", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the workload bootstrap token / saved cert")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	node := fs.String("node", "node1", "this workload node's name")
 	criSocket := fs.String("cri-socket", "/run/containerd/containerd.sock", "CRI (containerd) unix socket")
 	convergeEvery := fs.Duration("converge-interval", 30*time.Second, "periodic reconcile interval (restart policy + crash healing)")
@@ -125,13 +127,14 @@ func main() {
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
 	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects}
 	if err := dataplane.Run(ctx, dataplane.Config{
-		Addr:    *addr,
-		DataDir: *dataDir,
-		Node:    *node,
-		App:     "workload",
-		Domain:  domain,
-		FileDir: *fileDir,
-		Hooks:   hooks,
+		Addr:         *addr,
+		DataDir:      *dataDir,
+		RequireCAPin: *requireCAPin,
+		Node:         *node,
+		App:          "workload",
+		Domain:       domain,
+		FileDir:      *fileDir,
+		Hooks:        hooks,
 		RegisterExtra: func(mgr *rpc.RPCManager) {
 			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, objects: objects, logger: logger})
 		},

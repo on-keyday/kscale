@@ -840,6 +840,7 @@ message ResourceBgpSpeakerActionListResponseDTO {
 
 message ResourceBootstrapTokenActionIssueResponseDTO {
     string token = 1;
+    string ca_pin = 2;
 }
 
 message ResourceBootstrapTokenActionRevokeResponseDTO {
@@ -853,6 +854,7 @@ message ResourceCertificateActionCaInfoResponseDTO {
     google.protobuf.Timestamp not_after = 4 [(ksdk.hold) = "time.Time"];
     uint64 remaining_days = 5;
     bool expired = 6;
+    string public_key_pin = 7;
 }
 
 message ResourceCertificateActionDeleteResponseDTO {

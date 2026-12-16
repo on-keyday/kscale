@@ -96,7 +96,7 @@ func (e *graceEnv) enroll(t *testing.T, cn string, certExp time.Duration) *Boots
 	if err != nil {
 		t.Fatal(err)
 	}
-	boot, err := BootstrapProtocol(context.Background(), e.cid(t), e.sess, "ed25519", cn, token, "app")
+	boot, err := BootstrapProtocol(context.Background(), e.cid(t), e.sess, "ed25519", cn, token, "app", CAPinPolicy{})
 	if err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}

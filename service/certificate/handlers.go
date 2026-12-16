@@ -77,7 +77,8 @@ func (h *Handlers) GarbageCollect(ctx context.Context, _ *pbaccess.ResourceCerti
 }
 
 // CaInfo reports the root CA certificate's validity, so an operator can see when the
-// CA (and with it every certificate it issued) expires.
+// CA (and with it every certificate it issued) expires, and its public key pin, which
+// an enrolling client checks the CA against (<data>/bootstrap.<role>.ca-pin).
 func (h *Handlers) CaInfo(ctx context.Context, _ *pbaccess.ResourceCertificateActionCaInfoArgsDTO) (*pbaccess.ResourceCertificateActionCaInfoResponseDTO, error) {
 	if h.CAInfo == nil {
 		return nil, fmt.Errorf("CA info is not available")
@@ -92,6 +93,7 @@ func (h *Handlers) CaInfo(ctx context.Context, _ *pbaccess.ResourceCertificateAc
 		SerialNumber: info.SerialNumber,
 		NotBefore:    info.NotBefore,
 		NotAfter:     info.NotAfter,
+		PublicKeyPin: info.PublicKeyPin,
 	}
 	if remaining := info.Remaining(now); remaining > 0 {
 		resp.RemainingDays = uint64(remaining / (24 * time.Hour))

@@ -36,11 +36,16 @@ echo "=== start gpunode (netagent, own netns) ==="
 must --resource authority --op apply --authority_name gpu1.net.dp.system
 # node1's net agent holds the one per-app cert in /data and the demo token is
 # single-use, so gpu1 gets its own data dir and a minted token (as Ansible does).
-tok=$(cli --resource bootstrap-token --op issue --duration 5m --appName net \
-	--domain net.dp.system.kscale.local --expires_period 1h |
-	python3 -c 'import sys,json; t=sys.stdin.read(); print(json.loads(t[t.index("{"):])["token"])')
+# The issue response carries the root CA's pin with the token; gpu1 enrolls only
+# against that CA (bootstrap.net.ca-pin).
+issued=$(cli --resource bootstrap-token --op issue --duration 5m --appName net \
+	--domain net.dp.system.kscale.local --expires_period 1h) || true
+field() { printf '%s' "$issued" | python3 -c 'import sys,json; t=sys.stdin.read(); print(json.loads(t[t.index("{"):]).get(sys.argv[1], ""))' "$1" || true; }
+tok=$(field token)
+pin=$(field ca_pin)
 [ -n "$tok" ] || fail "could not mint gpu1's net token"
-$DC run --rm cli sh -c "mkdir -p /data/gpu1 && echo $tok | base64 -d > /data/gpu1/bootstrap.net.token" 2>&1 | grep -vE "Container kscale" || true
+case "$pin" in sha256:*) ;; *) fail "the token issue returned no CA pin: '$pin'" ;; esac
+$DC run --rm cli sh -c "mkdir -p /data/gpu1 && echo $tok | base64 -d > /data/gpu1/bootstrap.net.token && echo $pin > /data/gpu1/bootstrap.net.ca-pin" 2>&1 | grep -vE "Container kscale" || true
 $DC --profile routed up -d gpunode
 i=0
 until cli --resource node --op list | grep -q "\"$GPU\""; do

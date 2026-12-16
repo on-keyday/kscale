@@ -25,6 +25,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
@@ -150,6 +151,7 @@ func main() {
 	fs := flag.NewFlagSet("netagent", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the net bootstrap token / saved cert")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	node := fs.String("node", "node1", "this node's name")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
@@ -160,13 +162,14 @@ func main() {
 	defer stop()
 
 	if err := dataplane.Run(ctx, dataplane.Config{
-		Addr:    *addr,
-		DataDir: *dataDir,
-		Node:    *node,
-		App:     "net",
-		Domain:  domain,
-		FileDir: *fileDir,
-		Hooks:   newNetHooks(logger),
+		Addr:         *addr,
+		DataDir:      *dataDir,
+		RequireCAPin: *requireCAPin,
+		Node:         *node,
+		App:          "net",
+		Domain:       domain,
+		FileDir:      *fileDir,
+		Hooks:        newNetHooks(logger),
 	}, logger); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 		logger.Error("netagent exited", "error", err)
 		os.Exit(1)

@@ -49,7 +49,7 @@ func TestEnroll_ReloadsSavedCABundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No endpoint and no token: Enroll must be served from the saved file.
-	got, err := Enroll(context.Background(), nil, objproto.ConnectionID{}, "cn", nil, "app", path)
+	got, err := Enroll(context.Background(), nil, objproto.ConnectionID{}, "cn", nil, "app", path, ca.CAPinPolicy{})
 	if err != nil {
 		t.Fatalf("Enroll from saved bundle: %v", err)
 	}

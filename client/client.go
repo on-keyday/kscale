@@ -26,14 +26,16 @@ import (
 // cached at savePath if present (so repeated calls share one identity and avoid
 // re-issuing the same CommonName), otherwise enrolling via the bootstrap token
 // and caching the result. app is the cert usage/application carried into the
-// handshake (it becomes the caller's roles=[app]).
-func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string) (*ca.BootstrapInfo, error) {
+// handshake (it becomes the caller's roles=[app]). pin is checked against the CA
+// the peer presents when enrolling (see ca.BootstrapProtocol); a cached cert is
+// returned without it.
+func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy) (*ca.BootstrapInfo, error) {
 	if savePath != "" {
 		if data, err := os.ReadFile(savePath); err == nil {
 			return ca.LoadCertInfo(data)
 		}
 	}
-	boot, err := ca.BootstrapProtocol(ctx, cid, ep, "ed25519", commonName, token, app)
+	boot, err := ca.BootstrapProtocol(ctx, cid, ep, "ed25519", commonName, token, app, pin)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap enroll: %w", err)
 	}

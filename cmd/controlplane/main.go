@@ -33,6 +33,7 @@ import (
 	"github.com/on-keyday/kscale/alert"
 	"github.com/on-keyday/kscale/ca"
 	castorage "github.com/on-keyday/kscale/ca/storage"
+	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/desiredstate"
 	"github.com/on-keyday/kscale/dpbroker"
@@ -227,7 +228,8 @@ func commonNameToAuthority(cn string, root access.RootAuthority) (access.Authori
 // runRootIssuer is the production bootstrap of the trust chain: while the CA has no
 // admin (and no outstanding bootstrap token), it auto-issues a single first-admin
 // bootstrap token to <data>/bootstrap.admin.token, then stops once an admin enrolls
-// (removing the now-stale file). Every other role's token is minted on demand by
+// (removing the now-stale file; the CA pin it writes beside it, bootstrap.admin.ca-pin,
+// is public and stays). Every other role's token is minted on demand by
 // that admin. Ported from ksdk's agent/system/root_issuer.go. The admin is the first
 // management-tier cert to appear (the operator), since all other tokens require an
 // already-authenticated admin to mint.
@@ -241,7 +243,8 @@ func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, 
 	// merely-lapsed admin correctly reads as absent and the root-issuer self-heals.
 	adminCN := demo.ClientCN("admin")
 	mgmtSuffix := "manager.ca.admin." + demo.Domain
-	tokenPath := filepath.Join(dataDir, "bootstrap.admin.token")
+	tokenPath := client.BootstrapTokenPath(dataDir, "admin")
+	pinPath := client.CAPinPath(dataDir, "admin")
 	tick := func() {
 		// Drop expired tokens first: GetBootstrapTokenCount counts expired entries, so
 		// a first-admin token that is issued but never used would otherwise wedge the
@@ -267,6 +270,13 @@ func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, 
 		}
 		if caObj.GetBootstrapTokenCount() > 0 {
 			return // a token is already outstanding — wait for it to be used or expire
+		}
+		// The pin before the token: a client that finds the token finds its pin
+		// beside it. The pin is public, so a copy of the token's directory carries
+		// it to the node.
+		if err := client.WriteCAPin(pinPath, caObj.CACertificate()); err != nil {
+			logger.Error("root issuer: failed to write CA pin", "error", err)
+			return
 		}
 		token, err := caObj.GenerateBootstrapToken(tokenTTL, "admin", demo.Domain, certExp)
 		if err != nil {
@@ -322,6 +332,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return fmt.Errorf("setup CA: %w", err)
 	}
 	logCAExpiry(logger, caObj.CAInfo(), time.Now())
+	// The pin an enrolling client checks this CA against. Printed at startup (as
+	// kmgm's serve and kubeadm init do) so the operator can hand it out with tokens.
+	logger.Info("root CA public key pin: give it to an enrolling client as <data>/bootstrap.<role>.ca-pin",
+		"ca_pin", caObj.CAInfo().PublicKeyPin, "ca", caObj.CommonName())
 	// Let a renewing machine (dataplane) cert pick up the currently configured lifetime.
 	// Without this the period is frozen at enrollment: on 2026-09-13 the fleet's 24h certs
 	// had lapsed during a multi-week CP outage, and raising the lifetime would have meant
@@ -425,7 +439,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			if err != nil {
 				return fmt.Errorf("generate %s token: %w", role, err)
 			}
-			if err := os.WriteFile(filepath.Join(*dataDir, "bootstrap."+role+".token"), token, 0o600); err != nil {
+			if err := client.WriteCAPin(client.CAPinPath(*dataDir, role), caObj.CACertificate()); err != nil {
+				return err
+			}
+			if err := os.WriteFile(client.BootstrapTokenPath(*dataDir, role), token, 0o600); err != nil {
 				return err
 			}
 		}
@@ -626,7 +643,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// reconciled); persisted with the rest of the desired state.
 	agentMemoryStore := agentmemory.New()
 	service.RegisterAgentMemory(mgr, gd, agentMemoryStore)
-	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain})
+	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
 	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx})

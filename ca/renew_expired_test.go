@@ -132,7 +132,7 @@ func TestReenrollReplacesExpiredRecord(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second) // a refusal is a closed connection
 	defer cancel()
-	if _, err := BootstrapProtocol(ctx, e.cid(t), e.sess, "ed25519", cn, token, "app"); err == nil {
+	if _, err := BootstrapProtocol(ctx, e.cid(t), e.sess, "ed25519", cn, token, "app", CAPinPolicy{}); err == nil {
 		t.Fatal("enrollment replaced an unexpired certificate")
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
@@ -134,6 +135,7 @@ func main() {
 	fs := flag.NewFlagSet("popcacheagent", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the popcache bootstrap token / saved cert")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	node := fs.String("node", "node1", "this popcache node's name")
 	httpPort := fs.Uint("http-port", 0, "local HTTP cache listen port (0 = wait for control-plane config)")
 	origin := fs.String("origin", "", "origin URL to proxy/cache (e.g. http://127.0.0.1:8080)")
@@ -225,13 +227,14 @@ func main() {
 	}
 
 	if err := dataplane.Run(ctx, dataplane.Config{
-		Addr:    *addr,
-		DataDir: *dataDir,
-		Node:    *node,
-		App:     "popcache",
-		Domain:  domain,
-		FileDir: fdir,
-		Hooks:   ctrl,
+		Addr:         *addr,
+		DataDir:      *dataDir,
+		RequireCAPin: *requireCAPin,
+		Node:         *node,
+		App:          "popcache",
+		Domain:       domain,
+		FileDir:      fdir,
+		Hooks:        ctrl,
 		// popcache-specific RPC services ride the same per-connection manager.
 		RegisterExtra: func(mgr *rpc.RPCManager) {
 			pb.RegisterPopcacheControlServiceServer(mgr, &popcacheControl{c: ctrl})

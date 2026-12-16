@@ -76,6 +76,11 @@ resources:
                       type: uint64
                     - name: expired
                       type: bool
+                    # sha256:<hex> of the CA's SubjectPublicKeyInfo: put it in an
+                    # enrolling client's <data>/bootstrap.<role>.ca-pin so that the
+                    # client accepts only this CA at bootstrap.
+                    - name: public_key_pin
+                      type: string
     - name: session_management
       command_name: session
       description: Session Management
@@ -1224,6 +1229,10 @@ resources:
             response:
                 fields:
                     - name: token
+                      type: string
+                    # the root CA's pin (as certificate ca's public_key_pin), to
+                    # hand out with the token as <data>/bootstrap.<role>.ca-pin
+                    - name: ca_pin
                       type: string
           - name: revoke
             command_name: revoke

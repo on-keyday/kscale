@@ -404,6 +404,9 @@ type CAInfo struct {
 	SerialNumber string
 	NotBefore    time.Time
 	NotAfter     time.Time
+	// PublicKeyPin is the pin a bootstrapping client checks this CA against
+	// (CAPin): "sha256:<hex>" of the certificate's SubjectPublicKeyInfo.
+	PublicKeyPin string
 }
 
 // Remaining is how long the CA certificate stays valid after now (negative once it
@@ -420,6 +423,7 @@ func (ca *CA) CAInfo() CAInfo {
 		SerialNumber: ca.caCert.SerialNumber.String(),
 		NotBefore:    ca.caCert.NotBefore,
 		NotAfter:     ca.caCert.NotAfter,
+		PublicKeyPin: caPinOf(ca.caCert),
 	}
 }
 

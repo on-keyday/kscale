@@ -13,13 +13,13 @@ import (
 )
 
 // returns (bootInfo, triedBootstrap, error)
-func LoadOrBootstrapAndSave(ctx context.Context, sess objproto.Endpoint, dst objproto.ConnectionID, path string, password string, bootToken []byte, commonName string, app string) (*BootstrapInfo, bool, error) {
+func LoadOrBootstrapAndSave(ctx context.Context, sess objproto.Endpoint, dst objproto.ConnectionID, path string, password string, bootToken []byte, commonName string, app string, pin CAPinPolicy) (*BootstrapInfo, bool, error) {
 	tryBootstrap := func(origErr error) (*BootstrapInfo, bool, error) {
 		if len(bootToken) == 0 {
 			return nil, false, fmt.Errorf("%w: bootstrap token is required to bootstrap new key", origErr)
 		}
 		// ファイルが存在しない場合はブートストラップを実行
-		bootInfo, err := BootstrapProtocol(ctx, dst, sess, "ed25519", commonName, bootToken, app)
+		bootInfo, err := BootstrapProtocol(ctx, dst, sess, "ed25519", commonName, bootToken, app, pin)
 		if err != nil {
 			return nil, true, errors.Join(origErr, fmt.Errorf("bootstrap failed: %w", err))
 		}

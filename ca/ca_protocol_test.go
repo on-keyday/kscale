@@ -70,7 +70,7 @@ func TestBootstrap(t *testing.T) {
 		t.Fatalf("failed to generate bootstrap token: %v", err)
 	}
 	ctx := context.Background()
-	boot, err := ca.BootstrapProtocol(ctx, random, sess, "ed25519", "Success Test Bootstrap", data, "app")
+	boot, err := ca.BootstrapProtocol(ctx, random, sess, "ed25519", "Success Test Bootstrap", data, "app", ca.CAPinPolicy{})
 	if err != nil {
 		t.Fatalf("bootstrap protocol failed: %v", err)
 	}

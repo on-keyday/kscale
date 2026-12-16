@@ -21,6 +21,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/l4lb/control"
@@ -37,6 +38,7 @@ func main() {
 	fs := flag.NewFlagSet("dpagent", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the l4lb bootstrap token / saved cert")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	node := fs.String("node", "node1", "this l4lb node's name")
 	driverKind := fs.String("driver", "stub", "VIP driver: stub | l4lb (l4lb needs an XDP host + eBPF objects)")
 	autoStart := fs.Bool("auto-start", false, "start the dataplane on connect; default off — wait for an explicit StartDataplane (node start)")
@@ -85,14 +87,15 @@ func main() {
 	// router drops this node's VIP routes at once instead of at hold expiry.
 	defer ctrl.CloseBGP()
 	if err := dataplane.Run(ctx, dataplane.Config{
-		Addr:    *addr,
-		DataDir: *dataDir,
-		Node:    *node,
-		App:     "l4lb",
-		Domain:  domain,
-		FileDir: *fileDir,
-		Hooks:   ctrl,
-		Restore: dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge},
+		Addr:         *addr,
+		DataDir:      *dataDir,
+		RequireCAPin: *requireCAPin,
+		Node:         *node,
+		App:          "l4lb",
+		Domain:       domain,
+		FileDir:      *fileDir,
+		Hooks:        ctrl,
+		Restore:      dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("dpagent exited", "error", err)
 		ctrl.CloseBGP()

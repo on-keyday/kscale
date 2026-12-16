@@ -191,7 +191,16 @@ func loadBootInfo(data []byte) (*BootstrapInfo, error) {
 	return result, nil
 }
 
-func BootstrapProtocol(ctx context.Context, peer objproto.ConnectionID, sess objproto.Endpoint, pubKeyKind string, commonName string, bootToken []byte, usage string) (*BootstrapInfo, error) {
+// BootstrapProtocol enrolls commonName with bootToken and returns the issued
+// certificate and the CA to trust from then on. pin decides whether that CA is the
+// one the caller expects: a CA no pin names fails the bootstrap before anything is
+// returned (the token is spent on the peer either way). With no pins the presented
+// CA is trusted on first use and a warning is logged, unless pin.Require is set,
+// in which case the bootstrap fails before connecting.
+func BootstrapProtocol(ctx context.Context, peer objproto.ConnectionID, sess objproto.Endpoint, pubKeyKind string, commonName string, bootToken []byte, usage string, pin CAPinPolicy) (*BootstrapInfo, error) {
+	if err := pin.checkBeforeConnect(); err != nil {
+		return nil, err
+	}
 	conn, err := objproto.DoECDHHandshake(ctx, sess, peer, ecdh.P521(), packet.CommonKeyKind_Aes128Gcm)
 	if err != nil {
 		return nil, fmt.Errorf("failed to perform ECDH handshake: %w", err)
@@ -200,7 +209,7 @@ func BootstrapProtocol(ctx context.Context, peer objproto.ConnectionID, sess obj
 	slog.Debug("handshake transcript", "data", fmt.Sprintf("%x", conn.GetTranscript()))
 	switch pubKeyKind {
 	case "ed25519":
-		return bootstrapEd25519(ctx, conn, commonName, bootToken, usage)
+		return bootstrapEd25519(ctx, conn, commonName, bootToken, usage, pin)
 	default:
 		return nil, fmt.Errorf("unsupported public key kind: %s", pubKeyKind)
 	}
@@ -216,7 +225,7 @@ func concatBootStrap(pubKey []byte, commonName string, bootToken []byte, app str
 	return signed
 }
 
-func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName string, bootToken []byte, app string) (*BootstrapInfo, error) {
+func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName string, bootToken []byte, app string, pin CAPinPolicy) (*BootstrapInfo, error) {
 	ed25519Pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate ed25519 key: %w", err)
@@ -262,6 +271,16 @@ func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName 
 		return nil, fmt.Errorf("failed to parse peer certificate: %w", err)
 	}
 	parsedCaCert := parsedPeerCert // self-signed
+	// Which CA to trust is decided here, by the caller's pins, not by whoever
+	// answered: checked before the response signature (made with this same key, so
+	// it proves nothing about which CA it is) and before anything is returned.
+	if err := pin.check(parsedCaCert); err != nil {
+		return nil, err
+	}
+	if len(pin.Pins) == 0 {
+		slog.Warn("bootstrap: no CA pin given, trusting the CA the peer presented on first use; give its pin in bootstrap.<role>.ca-pin to authenticate the control plane",
+			"common_name", commonName, "ca_subject", parsedCaCert.Subject.CommonName, "ca_pin", caPinOf(parsedCaCert))
+	}
 	result := &BootstrapInfo{
 		CACert:     parsedPeerCert.Raw, // currently same as PeerCert
 		PeerCert:   parsedPeerCert.Raw,

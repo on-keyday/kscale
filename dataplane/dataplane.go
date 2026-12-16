@@ -130,6 +130,9 @@ type Config struct {
 	RegisterExtra func(mgr *rpc.RPCManager)
 	// Restore applies to Hooks that implement Restorable (see there).
 	Restore RestoreConfig
+	// RequireCAPin refuses to enroll unless <DataDir>/bootstrap.<App>.ca-pin names
+	// the control plane's root CA (--require-ca-pin).
+	RequireCAPin bool
 }
 
 // Run is the substrate entry point. It enrolls (or reuses a saved cert), connects
@@ -175,7 +178,6 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	cp := startCheckpoint(ctx, cfg, fileDir, logger)
 
 	savePath := filepath.Join(cfg.DataDir, "client."+cfg.App+".boot")
-	tokenPath := filepath.Join(cfg.DataDir, "bootstrap."+cfg.App+".token")
 
 	bh := &bootHolder{}
 	// Cert auto-renewal: refresh the cert used on the next reconnect. Non-fatal.
@@ -200,7 +202,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			continue
 		}
 
-		boot, err := enroll(ctx, ep, cid, savePath, tokenPath, cn, cfg.App)
+		boot, err := client.EnrollFromDataDir(ctx, ep, cid, cfg.DataDir, cfg.App, cn, cfg.RequireCAPin)
 		if err != nil {
 			logger.Error("dataplane: enroll", "error", err)
 			if !sleepOrDone(ctx, 5*time.Second) {
@@ -393,18 +395,6 @@ func renewCert(ctx context.Context, ep objproto.Endpoint, ap netip.AddrPort, cn,
 		bh.set(newInfo)
 		logger.Info("dataplane: certificate renewed", "common_name", cn)
 	}
-}
-
-// enroll reuses a saved cert if present, else bootstraps with the per-app token.
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, savePath, tokenPath, cn, app string) (*ca.BootstrapInfo, error) {
-	var token []byte
-	if _, err := os.Stat(savePath); os.IsNotExist(err) {
-		token, err = os.ReadFile(tokenPath)
-		if err != nil {
-			return nil, fmt.Errorf("read %s bootstrap token: %w", app, err)
-		}
-	}
-	return client.Enroll(ctx, ep, cid, cn, token, app, savePath)
 }
 
 func sleepOrDone(ctx context.Context, d time.Duration) bool {

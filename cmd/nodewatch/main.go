@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +54,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	addr := fs.String("addr", "127.0.0.1:9443", "control plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding bootstrap tokens / saved certs")
 	role := fs.String("role", "monitor", "identity role (monitor = read-only via ABAC; the agent's *_monitor.json policies)")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	interval := fs.Duration("interval", 0, "periodic run interval (0 = run once and exit)")
 	toolsCSV := fs.String("tools", "", "comma-separated tool allowlist (empty = curated DefaultMonitorTools)")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
@@ -106,7 +106,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}
 	// Enroll ONCE — the bootstrap token is single-use. Reconnects reuse the saved
 	// cert, kept fresh by the renewal loop through holder.
-	boot, cn, savePath, err := enroll(ctx, ep, cid, cfg.DataDir, cfg.Role, *commonNameFlag)
+	boot, cn, savePath, err := enroll(ctx, ep, cid, cfg.DataDir, cfg.Role, *commonNameFlag, *requireCAPin)
 	if err != nil {
 		return err
 	}
@@ -367,19 +367,12 @@ func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval, cons
 // enroll loads the role's bootstrap token (first run) or reuses a saved cert, mirroring
 // cmd/cli so nodewatch authenticates as a normal kscale client. Also returns the resolved
 // CN + cert save path so the caller can drive cert auto-renewal (client.RenewCertLoop).
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string) (boot *ca.BootstrapInfo, cn, savePath string, err error) {
+func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (boot *ca.BootstrapInfo, cn, savePath string, err error) {
 	savePath = client.ClientCertPath(dataDir, role)
-	var token []byte
-	if _, statErr := os.Stat(savePath); os.IsNotExist(statErr) {
-		token, err = os.ReadFile(filepath.Join(dataDir, "bootstrap."+role+".token"))
-		if err != nil {
-			return nil, "", "", err
-		}
-	}
 	cn = commonName
 	if cn == "" {
 		cn = demo.ClientCN(role)
 	}
-	boot, err = client.Enroll(ctx, ep, cid, cn, token, role, savePath)
+	boot, err = client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
 	return boot, cn, savePath, err
 }

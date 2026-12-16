@@ -21,6 +21,9 @@ type Handlers struct {
 	Generate    func(duration time.Duration, app, commonNameSuffix string, certExp time.Duration) ([]byte, error) // ca.GenerateBootstrapToken
 	RevokeToken func(token []byte) error                                                                          // ca.RevokeBootstrapToken
 	Domain      string                                                                                            // CA root domain, e.g. "kscale.local"
+	// CAPin returns the root CA's current pin (ca.CAPin), returned with every
+	// token so that the operator hands both to the enrolling node. Nil: no pin.
+	CAPin func() string
 }
 
 var _ pb.BootstrapTokenServiceServer = (*Handlers)(nil)
@@ -37,7 +40,11 @@ func (h *Handlers) Issue(ctx context.Context, req *pbaccess.ResourceBootstrapTok
 	if err != nil {
 		return nil, err
 	}
-	return &pbaccess.ResourceBootstrapTokenActionIssueResponseDTO{Token: base64.StdEncoding.EncodeToString(tok)}, nil
+	resp := &pbaccess.ResourceBootstrapTokenActionIssueResponseDTO{Token: base64.StdEncoding.EncodeToString(tok)}
+	if h.CAPin != nil {
+		resp.CaPin = h.CAPin()
+	}
+	return resp, nil
 }
 
 func (h *Handlers) Revoke(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionRevokeArgsDTO) (*pbaccess.ResourceBootstrapTokenActionRevokeResponseDTO, error) {

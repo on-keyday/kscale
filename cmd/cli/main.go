@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/on-keyday/kscale/ca"
@@ -45,6 +44,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	addr := fs.String("addr", "127.0.0.1:9443", "control plane address: host:port (udp), or a connection id <transport>:<host>:<port>-<id> e.g. ws:127.0.0.1:9444-* to reach the CP over an SSH-forwarded WebSocket port")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding bootstrap tokens / saved certs")
 	role := fs.String("role", "admin", "identity role: admin | viewer")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	applyFile := fs.String("apply", "", "apply a yaml config of declarative resources (kubectl-apply style); ignores --resource/--op")
 	applySchema := fs.Bool("apply-schema", false, "print a yaml-apply config skeleton for the declarative resources, then exit (no connection)")
 	dump := fs.Bool("dump", false, "dump the live desired state of every declarative resource as a yaml-apply config (re-appliable with --apply); sensitive fields are blanked")
@@ -132,7 +132,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return err
 	}
 
-	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag)
+	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag, *requireCAPin)
 	if err != nil {
 		return err
 	}
@@ -265,18 +265,10 @@ func normalizeFlagNames(args []string) []string {
 // enroll resolves the demo identity for role (its CommonName, bootstrap-token
 // file, and cached-cert path) and delegates the transport plumbing to
 // client.Enroll. The token is only read when no cached cert exists.
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string) (*ca.BootstrapInfo, error) {
-	savePath := filepath.Join(dataDir, "client."+role+".boot")
-	var token []byte
-	if _, err := os.Stat(savePath); os.IsNotExist(err) {
-		token, err = os.ReadFile(filepath.Join(dataDir, "bootstrap."+role+".token"))
-		if err != nil {
-			return nil, fmt.Errorf("read %s bootstrap token: %w", role, err)
-		}
-	}
+func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (*ca.BootstrapInfo, error) {
 	cn := commonName
 	if cn == "" {
 		cn = demo.ClientCN(role)
 	}
-	return client.Enroll(ctx, ep, cid, cn, token, role, savePath)
+	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
 }

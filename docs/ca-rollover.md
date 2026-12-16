@@ -20,9 +20,15 @@ It is done in stages. Stage 0 is implemented; the later stages are a design only
   checks that the serial matches the one in its storage.
 - **Renewal** (`update_cert`). After the handshake the CP signs a new leaf, and the
   client verifies it against its trust anchors before saving it.
-- **Bootstrap.** The client accepts the self-signed certificate the CP presents,
-  authenticated by the single-use token. That certificate becomes the client's
-  trust anchor (`BootstrapInfo.CACert`).
+- **Bootstrap.** The client accepts the self-signed certificate the CP presents if
+  its public key matches a pin in `<data>/bootstrap.<role>.ca-pin` (`sha256:<hex>`
+  of the SubjectPublicKeyInfo, shown by `cli --resource certificate --op ca` as
+  `public_key_pin`). With no pin file it accepts that certificate on first use and
+  logs WARN, unless the client runs with `--require-ca-pin`. That certificate
+  becomes the client's trust anchor (`BootstrapInfo.CACert`). The pin does not
+  protect the token: the client sends it in its first message, before the peer
+  presents a CA, so a peer that impersonates the CP still receives it and can
+  enroll with it at the real CP.
 
 So a client trusts exactly the CA it bootstrapped with, and the CP signs with exactly
 one key. Changing either means every node has to re-enroll with a new token.
@@ -161,6 +167,10 @@ missed.
 
 The CP's `CAState` is switched to point at the next CA at this stage. This is the
 existing `ca` field, so the format does not change.
+
+**New enrollments.** From this stage a bootstrap presents the next CA, so a node
+that enrolls with a pin needs the next CA's pin. Pin files that were handed out
+before the switch should hold both pins: a pin file accepts several.
 
 ## Stage 4: retire the old CA
 

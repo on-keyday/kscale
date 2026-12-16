@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
@@ -100,6 +101,7 @@ func main() {
 	fs := flag.NewFlagSet("routeragent", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the router bootstrap token / saved cert")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	node := fs.String("node", "node1", "this router node's name")
 	host := fs.String("router-host", "", "managed router host (0 = wait for control-plane config)")
 	user := fs.String("router-user", "", "managed router username")
@@ -123,13 +125,14 @@ func main() {
 	}
 
 	if err := dataplane.Run(ctx, dataplane.Config{
-		Addr:    *addr,
-		DataDir: *dataDir,
-		Node:    *node,
-		App:     "router",
-		Domain:  domain,
-		FileDir: *fileDir,
-		Hooks:   ctrl,
+		Addr:         *addr,
+		DataDir:      *dataDir,
+		RequireCAPin: *requireCAPin,
+		Node:         *node,
+		App:          "router",
+		Domain:       domain,
+		FileDir:      *fileDir,
+		Hooks:        ctrl,
 		// router-specific RPC service rides the same per-connection manager.
 		RegisterExtra: func(mgr *rpc.RPCManager) {
 			pb.RegisterRouterServiceServer(mgr, &routerService{client: ctrl.Client(), logger: logger})

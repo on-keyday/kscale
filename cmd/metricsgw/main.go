@@ -20,7 +20,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +53,7 @@ func main() {
 	listen := fs.String("listen", ":9091", "plain HTTP /metrics listen address (for prometheus)")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	packetDB := fs.String("packet-log-db-file", "", "file holding the request log database DSN (insert-only role); when set, each l4lb node's per-source packet counters are written there as per-interval deltas. Empty = off")
 	packetEvery := fs.Duration("packet-log-every", time.Minute, "packet log interval")
 	asnURL := fs.String("asn-url", DefaultASNURL, "gzipped iptoasn TSV loaded into the request log database's ASN table (with --packet-log-db-file); empty = no ASN table")
@@ -81,7 +81,7 @@ func main() {
 	// then finds a dead cached connection → 503, reconnects → 200, dies again — a 200/503
 	// flap that riddles the dashboards with gaps). Long-lived daemons (cmd/nodewatch) pass a
 	// process-scoped context for exactly this reason.
-	gw := &gateway{ep: ep, cid: cid, dataDir: *dataDir, role: *role, commonName: *commonNameFlag, logger: logger, holder: client.NewBootHolder(nil), renewInterval: *renewInterval, connCtx: context.Background()}
+	gw := &gateway{ep: ep, cid: cid, dataDir: *dataDir, role: *role, commonName: *commonNameFlag, requireCAPin: *requireCAPin, logger: logger, holder: client.NewBootHolder(nil), renewInterval: *renewInterval, connCtx: context.Background()}
 
 	// Establish the CP connection BEFORE listening, retrying until it succeeds. metricsgw
 	// otherwise connects lazily inside handleMetrics, but the very first connect does the
@@ -142,8 +142,10 @@ type gateway struct {
 	dataDir    string
 	role       string
 	commonName string
-	logger     *slog.Logger
-	connCtx    context.Context // process-lifetime context for the persistent CP connection
+	// requireCAPin refuses to enroll without a CA pin (--require-ca-pin).
+	requireCAPin bool
+	logger       *slog.Logger
+	connCtx      context.Context // process-lifetime context for the persistent CP connection
 
 	mu            sync.Mutex
 	p             *peer.Peer
@@ -177,7 +179,7 @@ func (g *gateway) clients() (pb.StatsServiceClient, pb.DataplaneNodeServiceClien
 			// reuse holder.Get(), which the renewal loop keeps fresh — without it the
 			// enrolled cert would expire (~the mint's expires_period) and, since the
 			// bootstrap token is single-use, metricsgw could never re-enroll.
-			b, cn, savePath, err := enroll(g.connCtx, g.ep, cid, g.dataDir, g.role, g.commonName)
+			b, cn, savePath, err := enroll(g.connCtx, g.ep, cid, g.dataDir, g.role, g.commonName, g.requireCAPin)
 			if err != nil {
 				return nil, nil, fmt.Errorf("enroll: %w", err)
 			}
@@ -327,24 +329,16 @@ func metricName(line, prefix string) string {
 	return rest
 }
 
-// enroll mirrors cmd/cli: resolve the identity's CN + bootstrap token (read only when no
-// cached cert exists) and delegate to client.Enroll. Also returns the resolved CN and
+// enroll mirrors cmd/cli: resolve the identity's CN and delegate to
+// client.EnrollFromDataDir (token and CA pin read only when no cert is cached). Also returns the resolved CN and
 // the cert save path so the caller can drive cert auto-renewal (client.RenewCertLoop).
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string) (boot *ca.BootstrapInfo, cn, savePath string, err error) {
+func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (boot *ca.BootstrapInfo, cn, savePath string, err error) {
 	savePath = client.ClientCertPath(dataDir, role)
-	var token []byte
-	if _, statErr := os.Stat(savePath); os.IsNotExist(statErr) {
-		t, readErr := os.ReadFile(filepath.Join(dataDir, "bootstrap."+role+".token"))
-		if readErr != nil {
-			return nil, "", "", fmt.Errorf("read %s bootstrap token: %w", role, readErr)
-		}
-		token = t
-	}
 	cn = commonName
 	if cn == "" {
 		cn = demo.ClientCN(role)
 	}
-	boot, err = client.Enroll(ctx, ep, cid, cn, token, role, savePath)
+	boot, err = client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
 	return boot, cn, savePath, err
 }
 

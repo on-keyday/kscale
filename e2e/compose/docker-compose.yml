@@ -119,11 +119,12 @@ services:
   # and delivers them to host processes (VIP on lo). Only the L4 path is exercised,
   # so no workload agent runs here. Its own data dir: the substrate saves one cert
   # per app (client.net.boot), which node1's net agent already holds in /data —
-  # phase 9 mints gpu1's token into /data/gpu1 first.
+  # phase 9 mints gpu1's token into /data/gpu1 first, with the CA pin the issue
+  # returns beside it (--require-ca-pin: no pin file, no enrollment).
   gpunode:
     image: kscale-e2e
     privileged: true
-    command: ["netagent", "--addr", "10.5.0.2:9443", "--data", "/data/gpu1", "--node", "gpu1"]
+    command: ["netagent", "--addr", "10.5.0.2:9443", "--data", "/data/gpu1", "--node", "gpu1", "--require-ca-pin"]
     volumes: ["shared:/data"]
     networks:
       pop:

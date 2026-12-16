@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
-	"path/filepath"
 
 	"golang.org/x/term"
 
@@ -41,6 +40,7 @@ func main() {
 	pty := fs.Bool("pty", true, "allocate a PTY (interactive)")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
+	requireCAPin := client.RequireCAPinFlag(fs)
 	_ = fs.Parse(os.Args[1:])
 	demo.Domain = *domainFlag
 	ctx := context.Background()
@@ -63,7 +63,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag)
+	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag, *requireCAPin)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "enroll:", err)
 		os.Exit(1)
@@ -121,19 +121,10 @@ func main() {
 	}
 }
 
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string) (*ca.BootstrapInfo, error) {
-	savePath := filepath.Join(dataDir, "client."+role+".boot")
-	var token []byte
-	if _, err := os.Stat(savePath); os.IsNotExist(err) {
-		t, err := os.ReadFile(filepath.Join(dataDir, "bootstrap."+role+".token"))
-		if err != nil {
-			return nil, fmt.Errorf("read %s bootstrap token: %w", role, err)
-		}
-		token = t
-	}
+func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (*ca.BootstrapInfo, error) {
 	cn := commonName
 	if cn == "" {
 		cn = demo.ClientCN(role)
 	}
-	return client.Enroll(ctx, ep, cid, cn, token, role, savePath)
+	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
 }

@@ -181,7 +181,7 @@ func TestHandshakeAndRenew_WithExtraCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	boot, err := ca.BootstrapProtocol(ctx, newCID(), sess, "ed25519", "node.suffix", token, "app")
+	boot, err := ca.BootstrapProtocol(ctx, newCID(), sess, "ed25519", "node.suffix", token, "app", ca.CAPinPolicy{})
 	if err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}
