@@ -1,0 +1,156 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"testing"
+
+	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
+	"github.com/on-keyday/kscale/workload"
+	"github.com/on-keyday/kscale/workload/netdp"
+)
+
+// gateRuntime is the part of a CRI runtime one create-then-start needs. Any
+// other call panics on the nil embedded Runtime: the test would show it.
+type gateRuntime struct {
+	workload.Runtime
+	pods   map[string]*criapi.PodSandbox
+	ctrs   map[string]*criapi.Container
+	starts []string
+	n      int
+}
+
+func (r *gateRuntime) ImageStatus(context.Context, *criapi.ImageStatusRequest) (*criapi.ImageStatusResponse, error) {
+	return &criapi.ImageStatusResponse{Image: &criapi.Image{Id: "img"}}, nil
+}
+
+func (r *gateRuntime) ListPodSandbox(context.Context, *criapi.ListPodSandboxRequest) (*criapi.ListPodSandboxResponse, error) {
+	out := &criapi.ListPodSandboxResponse{}
+	for _, p := range r.pods {
+		out.Items = append(out.Items, p)
+	}
+	return out, nil
+}
+
+func (r *gateRuntime) ListContainers(context.Context, *criapi.ListContainersRequest) (*criapi.ListContainersResponse, error) {
+	out := &criapi.ListContainersResponse{}
+	for _, c := range r.ctrs {
+		out.Containers = append(out.Containers, c)
+	}
+	return out, nil
+}
+
+func (r *gateRuntime) RunPodSandbox(_ context.Context, req *criapi.RunPodSandboxRequest) (*criapi.RunPodSandboxResponse, error) {
+	r.n++
+	id := fmt.Sprintf("%064x", r.n) // the CNI derives the host veth name from it
+	r.pods[id] = &criapi.PodSandbox{Id: id, Metadata: &criapi.PodSandboxMetadata{Name: req.Config.Metadata.Name},
+		Labels: req.Config.Labels, State: criapi.PodSandboxState_SANDBOX_READY}
+	return &criapi.RunPodSandboxResponse{PodSandboxId: id}, nil
+}
+
+func (r *gateRuntime) PodSandboxStatus(_ context.Context, req *criapi.PodSandboxStatusRequest) (*criapi.PodSandboxStatusResponse, error) {
+	return &criapi.PodSandboxStatusResponse{Status: &criapi.PodSandboxStatus{Id: req.PodSandboxId,
+		Network: &criapi.PodSandboxNetworkStatus{Ip: "198.51.100.7"}}}, nil
+}
+
+func (r *gateRuntime) CreateContainer(_ context.Context, req *criapi.CreateContainerRequest) (*criapi.CreateContainerResponse, error) {
+	r.n++
+	id := fmt.Sprintf("ctr-%d", r.n)
+	r.ctrs[id] = &criapi.Container{Id: id, PodSandboxId: req.PodSandboxId, Metadata: &criapi.ContainerMetadata{Name: req.Config.Metadata.Name},
+		Labels: req.Config.Labels, Annotations: req.Config.Annotations, State: criapi.ContainerState_CONTAINER_CREATED}
+	return &criapi.CreateContainerResponse{ContainerId: id}, nil
+}
+
+func (r *gateRuntime) StartContainer(_ context.Context, req *criapi.StartContainerRequest) (*criapi.StartContainerResponse, error) {
+	r.ctrs[req.ContainerId].State = criapi.ContainerState_CONTAINER_RUNNING
+	r.starts = append(r.starts, req.ContainerId)
+	return &criapi.StartContainerResponse{}, nil
+}
+
+// gateDatapath stands in for netdp.Datapath: a pod is ready once a SetEndpoints
+// carried it and the test says its programs are attached.
+type gateDatapath struct {
+	attached bool
+	synced   map[string]netip.Addr // sandbox ID -> pod IP, from the last SetEndpoints
+	asked    int
+}
+
+func (d *gateDatapath) SetLocalAddrs([]netip.Addr) error { return nil }
+func (d *gateDatapath) SetEndpoints(eps []workload.Endpoint) error {
+	d.synced = map[string]netip.Addr{}
+	for _, ep := range eps {
+		d.synced[ep.SandboxID] = ep.PodIP
+	}
+	return nil
+}
+func (d *gateDatapath) SweepSNAT() (netdp.SweepStats, error) { return netdp.SweepStats{}, nil }
+func (d *gateDatapath) LocalReady(string) error             { return errors.New("not used") }
+func (d *gateDatapath) Ports() ([]string, error)             { return nil, nil }
+func (d *gateDatapath) PodReady(sandboxID string, podIP netip.Addr) error {
+	d.asked++
+	if ip, ok := d.synced[sandboxID]; !ok || ip != podIP {
+		return errors.New("pod not in the datapath")
+	}
+	if !d.attached {
+		return errors.New("egress not attached")
+	}
+	return nil
+}
+
+// The agent's engine holds a pod-network container until the datapath it syncs
+// reports the pod ready, and endpointSync.run starts it after that sync.
+func TestAgentStartsPodOnlyWhenDatapathReady(t *testing.T) {
+	rt := &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}
+	dp := &gateDatapath{}
+	engine := newEngine(rt, dp, nil)
+	defer engine.Close()
+	sync := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler)}
+	ctx := context.Background()
+	spec := workload.Spec{Name: "web", Image: "a:1", Network: workload.NetworkPod, Ports: []string{"tcp:8080"}}
+	if err := engine.Apply(ctx, []workload.Spec{spec}); err != nil {
+		t.Fatal(err)
+	}
+	sync.run(ctx)
+	if len(rt.ctrs) != 1 || len(rt.starts) != 0 || dp.asked == 0 {
+		t.Fatalf("%d containers, starts %v, readiness asked %d times: want one created, not started, after asking", len(rt.ctrs), rt.starts, dp.asked)
+	}
+	if err := engine.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sync.run(ctx)
+	if len(rt.starts) != 0 {
+		t.Fatalf("started %v while the datapath was not ready", rt.starts)
+	}
+	dp.attached = true
+	sync.run(ctx)
+	sync.run(ctx)
+	if len(rt.starts) != 1 || len(rt.ctrs) != 1 {
+		t.Fatalf("starts %v, %d containers: want the held container started once", rt.starts, len(rt.ctrs))
+	}
+}
+
+// The start comes after the datapath sync of the same run: with the datapath
+// otherwise ready, one run after the create both syncs the pod and starts it
+// (a start tried before SetEndpoints would find the pod not in the datapath).
+func TestAgentStartsAfterSyncInOneRun(t *testing.T) {
+	rt := &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}
+	dp := &gateDatapath{attached: true}
+	engine := newEngine(rt, dp, nil)
+	defer engine.Close()
+	sync := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler)}
+	ctx := context.Background()
+	spec := workload.Spec{Name: "web", Image: "a:1", Network: workload.NetworkPod}
+	if err := engine.Apply(ctx, []workload.Spec{spec}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.starts) != 0 {
+		t.Fatalf("started %v by Apply, before any datapath sync", rt.starts)
+	}
+	sync.run(ctx)
+	if len(rt.starts) != 1 {
+		t.Fatalf("starts %v after one run: want the container started right after its sync", rt.starts)
+	}
+}

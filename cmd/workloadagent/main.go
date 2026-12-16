@@ -76,14 +76,13 @@ func main() {
 	if *volumeRoot == "" {
 		*volumeRoot = filepath.Join(filepath.Dir(filepath.Clean(*dataDir)), "volumes")
 	}
-	engine := workload.NewEngine(criClient, logger, workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent))
-	defer engine.Close()
-
 	// The datapath records state from boot; its object arrives from the CP (or
 	// --netdp-obj). A boot object that cannot load is fatal: silently running
 	// without it would leave every pod-network port unreachable.
 	dp := netdp.New(logger)
 	defer dp.Close()
+	engine := newEngine(criClient, dp, logger, workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent))
+	defer engine.Close()
 	objects := &netdpObjects{
 		dp:      dp,
 		fileDir: dataplane.ResolveFileDir(dataplane.Config{DataDir: *dataDir, FileDir: *fileDir}),
@@ -296,12 +295,36 @@ func (s netdpSlot) Unload() error {
 	return nil
 }
 
-// endpointSync pushes the engine's running pod endpoints into the datapath. It
-// runs after every Apply and periodic converge, so a pod that just got its IP
-// (or went away) is reflected within one converge interval.
+// newEngine is the workload engine over rt, holding every pod-network container
+// until dp reports its pod network ready: endpointSync.run pushes the pod into
+// dp, then starts it (Engine.StartReady). Started before, the container would
+// run behind the CNI plugin's guard alone (its first connections dropped, the
+// VIP not steered to it), and with no object loaded, without a network at all.
+func newEngine(rt workload.Runtime, dp podReadiness, logger *slog.Logger, opts ...workload.Option) *workload.Engine {
+	return workload.NewEngine(rt, logger, append(opts, workload.WithNetworkGate(dp.PodReady))...)
+}
+
+// podReadiness is the readiness check of netdp.Datapath.
+type podReadiness interface {
+	PodReady(sandboxID string, podIP netip.Addr) error
+}
+
+// endpointDatapath is the part of netdp.Datapath endpointSync drives.
+type endpointDatapath interface {
+	SetLocalAddrs([]netip.Addr) error
+	SetEndpoints([]workload.Endpoint) error
+	SweepSNAT() (netdp.SweepStats, error)
+	LocalReady(sandboxID string) error
+	Ports() ([]string, error)
+}
+
+// endpointSync pushes the engine's running pod endpoints into the datapath,
+// then starts the pod-network containers whose datapath is in place. It runs
+// after every Apply and periodic converge, so a pod that just got its IP (or
+// went away) is reflected within one converge interval.
 type endpointSync struct {
 	engine *workload.Engine
-	dp     *netdp.Datapath
+	dp     endpointDatapath
 	local  *localSync
 	logger *slog.Logger
 
@@ -317,7 +340,7 @@ func (s *endpointSync) run(ctx context.Context) {
 		s.logger.Warn("netdp: endpoints", "error", err)
 	}
 	if skipEndpointSync(eps, err) {
-		return // keep the last state; the next converge retries
+		return // keep the last state; the next converge retries (and starts)
 	}
 	if addrs, err := nodeIPv4Addrs(); err != nil {
 		s.logger.Warn("netdp: node addresses", "error", err)
@@ -344,6 +367,11 @@ func (s *endpointSync) run(ctx context.Context) {
 			s.logger.Info("netdp: steered ports", "ports", ports)
 			s.last = cur
 		}
+	}
+	// Last: a created pod-network container starts only once the sync above
+	// put its pod into the datapath (the engine asks netdp.PodReady).
+	if err := s.engine.StartReady(ctx); err != nil {
+		s.logger.Warn("workload: start pod-network containers", "error", err)
 	}
 }
 

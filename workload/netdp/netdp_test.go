@@ -15,6 +15,7 @@ import (
 	"github.com/vishvananda/netlink"
 
 	"github.com/on-keyday/kscale/workload"
+	"github.com/on-keyday/kscale/workload/podnet"
 )
 
 // These tests drive the real programs through BPF_PROG_TEST_RUN: craft a frame,
@@ -1164,5 +1165,50 @@ func TestClaimPodIPFirstWins(t *testing.T) {
 	}
 	if podVeth[podIP.As4()] != 11 {
 		t.Fatalf("pod IP bound to ifindex %d, want 11 (the first claimant's veth)", podVeth[podIP.As4()])
+	}
+}
+
+// PodReady holds a pod-network container until its pod is in the datapath: an
+// object, the egress program on the pod's veth, the pod IP bound to that veth
+// in netdp_pod_veth, its egress allows and a clean map write.
+func TestPodReadyNeedsObjectVethAndBinding(t *testing.T) {
+	sb := strings.Repeat("cd", 32)
+	if err := New(nil).PodReady(sb, podIP); err == nil || !strings.Contains(err.Error(), "no datapath object") {
+		t.Fatalf("PodReady without an object = %v, want an error naming the missing object", err)
+	}
+	d := loadForTest(t)
+	if err := d.PodReady(sb, podIP); err == nil {
+		t.Fatal("ready although the sandbox's veth has no egress attached")
+	}
+	// Stand in for an attached veth: loadForTest binds podIP to the loopback.
+	name, err := podnet.HostVethName(sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.veths[name], d.vethIdx[name], d.vethLinks[name] = loIfindex, loIfindex, nil
+	d.mu.Unlock()
+	t.Cleanup(func() { delete(d.vethLinks, name) }) // before Close (runs first: LIFO)
+	if err := d.PodReady(sb, podIP); err != nil {
+		t.Fatalf("PodReady with the veth attached and the IP bound: %v", err)
+	}
+	if err := d.PodReady(sb, netip.MustParseAddr("10.200.0.99")); err == nil {
+		t.Error("ready for an IP not bound to the pod's veth")
+	}
+	d.egressErr[name] = errors.New("egress rules do not fit")
+	if err := d.PodReady(sb, podIP); err == nil {
+		t.Error("ready although the pod's egress allows were left out")
+	}
+	delete(d.egressErr, name)
+	d.mapsErr = errors.New("map write failed")
+	if err := d.PodReady(sb, podIP); err == nil {
+		t.Error("ready although the last map write failed")
+	}
+	d.mapsErr = nil
+	if err := d.coll.Maps["netdp_pod_veth"].Delete(podIP.As4()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PodReady(sb, podIP); err == nil {
+		t.Error("ready although netdp_pod_veth has no entry for the pod IP in the kernel")
 	}
 }

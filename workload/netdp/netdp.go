@@ -279,6 +279,15 @@ type Datapath struct {
 	// reach it (netdp_peer_allow).
 	peerIn    map[portKey]podDest
 	peerAllow map[peerAllowKey]bool
+	// egressErr is why an endpoint's egress allows were left out of the last
+	// SetEndpoints, by host veth name (PodReady).
+	egressErr map[string]error
+	// mapsErr is the last failure to write the pods' bindings and egress
+	// allows into the loaded object (netdp_pod_veth, netdp_egress_allow and
+	// the prune before them; nil after a clean write; PodReady). The port
+	// maps are not in it: one pod's ports overflowing a map must not hold
+	// every other pod of the node.
+	mapsErr error
 	// snat is the egress SNAT source and port range; SNATIP follows the bound
 	// NIC's primary IPv4 address (zero: no egress SNAT).
 	snat snatCfg
@@ -314,6 +323,7 @@ func New(logger *slog.Logger) *Datapath {
 		egress:     map[egressAllowKey]uint8{},
 		peerIn:     map[portKey]podDest{},
 		peerAllow:  map[peerAllowKey]bool{},
+		egressErr:  map[string]error{},
 		snat: snatCfg{
 			PortLo: defaultSNATPortLo, PortHi: defaultSNATPortHi,
 			TCPTransitoryNs: uint64(defaultTCPTransitory.Nanoseconds()),
@@ -387,7 +397,7 @@ func (d *Datapath) LoadObject(objPath string) error {
 		coll.Close()
 		return err
 	}
-	d.coll, d.object = coll, objPath
+	d.coll, d.object, d.mapsErr = coll, objPath, nil // fillMaps wrote the whole state
 	if old != nil {
 		old.Close()
 	}
@@ -770,12 +780,65 @@ func (d *Datapath) LocalReady(sandboxID string) error {
 	if d.coll.Maps["netdp_local_out"] == nil || d.coll.Maps["netdp_local_addrs"] == nil {
 		return fmt.Errorf("netdp: object %s has no netdp_local_out (built before local_ports)", d.object)
 	}
+	_, _, err := d.attachedLocked(sandboxID)
+	return err
+}
+
+// attachedLocked returns the host veth of sandboxID and its ifindex when the
+// egress program is attached to it: to the veth that has that name now, not
+// to one an earlier CNI ADD made under the same name.
+func (d *Datapath) attachedLocked(sandboxID string) (string, int, error) {
 	name, err := podnet.HostVethName(sandboxID)
+	if err != nil {
+		return "", 0, err
+	}
+	idx, known := d.veths[name]
+	if _, ok := d.vethLinks[name]; !ok || !known || d.vethIdx[name] != idx {
+		return "", 0, fmt.Errorf("netdp: egress not attached on %s yet", name)
+	}
+	return name, idx, nil
+}
+
+// PodReady reports whether the pod of sandboxID, at podIP, has its datapath:
+// an object is loaded, its egress program is attached to the pod's host veth,
+// the last SetEndpoints bound podIP to that veth and wrote it into the
+// object's maps (netdp_pod_veth, read back from the kernel when the object has
+// it) together with the pod's egress allows. A VIP or peer port the pod lost
+// to another claim does not hold it (SetEndpoints reports those). The
+// workload engine starts a pod-network container only then: before it, the pod
+// has only the CNI plugin's guard, so its first connections (DNS included)
+// would be dropped and the VIP would not reach it.
+func (d *Datapath) PodReady(sandboxID string, podIP netip.Addr) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.coll == nil {
+		return errors.New("netdp: no datapath object loaded (dp_object slot netdp)")
+	}
+	name, idx, err := d.attachedLocked(sandboxID)
 	if err != nil {
 		return err
 	}
-	if _, ok := d.vethLinks[name]; !ok || d.vethIdx[name] != d.veths[name] {
-		return fmt.Errorf("netdp: egress not attached on %s yet", name)
+	if !podIP.Is4() {
+		return fmt.Errorf("netdp: pod IP %v: only IPv4 is steered", podIP)
+	}
+	ip := podIP.As4()
+	if got, ok := d.podVeth[ip]; !ok || got != uint32(idx) {
+		return fmt.Errorf("netdp: pod IP %v not bound to %s yet (not synced, or another pod claims it)", podIP, name)
+	}
+	if err := d.egressErr[name]; err != nil {
+		return fmt.Errorf("netdp: egress allows not installed: %w", err)
+	}
+	if d.mapsErr != nil {
+		return fmt.Errorf("netdp: last datapath sync failed: %w", d.mapsErr)
+	}
+	if m := d.coll.Maps["netdp_pod_veth"]; m != nil {
+		var got uint32
+		if err := m.Lookup(ip, &got); err != nil {
+			return fmt.Errorf("netdp: netdp_pod_veth[%v]: %w", podIP, err)
+		}
+		if got != uint32(idx) {
+			return fmt.Errorf("netdp: netdp_pod_veth[%v] = ifindex %d, want %d (%s)", podIP, got, idx, name)
+		}
 	}
 	return nil
 }
@@ -897,6 +960,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	owner := map[portKey]string{}
 	egress := map[egressAllowKey]uint8{}
 	var peers []peerClaim
+	egressErr := map[string]error{}
 	ipOf := map[string][4]byte{} // endpoint name -> its pod IP, for the peer allows
 	for _, ep := range eps {
 		name, err := podnet.HostVethName(ep.SandboxID)
@@ -930,6 +994,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
 		}
 		if err := claimEgress(egress, ep.Name, dest.PodIP, ep.Egress); err != nil {
+			egressErr[name] = err
 			errs = append(errs, err)
 		}
 	}
@@ -946,7 +1011,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	peerIn, peerAllow, peerErrs := claimPeers(peers, ipOf)
 	errs = append(errs, peerErrs...)
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
-	d.peerIn, d.peerAllow = peerIn, peerAllow
+	d.peerIn, d.peerAllow, d.egressErr = peerIn, peerAllow, egressErr
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
 			errs = append(errs, d.attachVethsLocked())
@@ -961,8 +1026,10 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	// Then the allows that are going away, before netdp_pod_veth binds a pod
 	// IP to its next owner: a reused IP must not pass its old owner's allows,
 	// not even between two of these writes. The new allows come last.
+	// mapErrs are the writes PodReady relies on (see mapsErr).
+	var mapErrs []error
 	if err := pruneAllows(d.coll, d.egress, d.peerIn, d.peerAllow); err != nil {
-		errs = append(errs, err)
+		mapErrs = append(mapErrs, err)
 	}
 	if err := syncSet(d.coll.Maps["netdp_ports_out"], d.out, uint8(1)); err != nil {
 		errs = append(errs, err)
@@ -974,15 +1041,16 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, err)
 	}
 	if err := syncPodVeth(d.coll, d.podVeth); err != nil {
-		errs = append(errs, err)
+		mapErrs = append(mapErrs, err)
 	}
 	if err := syncEgress(d.coll, d.egress); err != nil {
-		errs = append(errs, err)
+		mapErrs = append(mapErrs, err)
 	}
 	if err := syncPeers(d.coll, d.peerIn, d.peerAllow); err != nil {
 		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	d.mapsErr = errors.Join(mapErrs...)
+	return errors.Join(append(errs, mapErrs...)...)
 }
 
 // peerClaim is one endpoint's peer_ports declaration, as SetEndpoints collects

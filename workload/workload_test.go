@@ -31,6 +31,7 @@ type fakeRuntime struct {
 	pullErr  error         // if set, PullImage fails with it
 	creates  int
 	removes  int
+	starts   []string // StartContainer calls that started a container, by id
 	startErr error                                   // if set, StartContainer fails once
 	runErr   error                                   // if set, RunPodSandbox fails once
 	modes    map[string]criapi.NamespaceMode         // sandbox id -> requested network mode
@@ -226,6 +227,7 @@ func (f *fakeRuntime) StartContainer(_ context.Context, r *criapi.StartContainer
 	}
 	if c, ok := f.ctrs[r.ContainerId]; ok {
 		c.State = criapi.ContainerState_CONTAINER_RUNNING
+		f.starts = append(f.starts, r.ContainerId)
 	}
 	return &criapi.StartContainerResponse{}, nil
 }

@@ -292,6 +292,10 @@ type Status struct {
 	Restarts  int
 	LastExit  Exit
 	RestartAt time.Time
+	// NetworkWait is why a created pod-network container has not been started
+	// yet: the last readiness check of its pod network failed with it (see
+	// WithNetworkGate; "" = not waiting, or not checked yet).
+	NetworkWait string
 }
 
 // Engine converges a desired container set onto a Runtime. Safe for concurrent
@@ -338,6 +342,24 @@ type Engine struct {
 	// containerd then asks for "<slice>:cri-containerd:<id>". Left empty, containerd
 	// passes a bare cgroupfs path, which runc's systemd driver rejects.
 	cgroupParent string
+
+	// netReady is the pod network readiness check (WithNetworkGate; nil = a
+	// pod-network container starts right after it is created).
+	netReady func(sandboxID string, podIP netip.Addr) error
+	// netWait is why each created pod-network container waits, by name, and
+	// startFailed the container whose StartContainer failed in StartReady (it
+	// is recreated as a start that never happened). Both guarded by mu.
+	netWait     map[string]string
+	startFailed map[string]string
+}
+
+// WithNetworkGate holds every pod-network container between CreateContainer
+// and StartContainer until ready(sandbox ID, pod IP) returns nil: converge
+// leaves it CREATED, and StartReady, which the owner calls after it has pushed
+// the endpoints into its datapath, starts it once ready says so. Host-network
+// containers are not held.
+func WithNetworkGate(ready func(sandboxID string, podIP netip.Addr) error) Option {
+	return func(e *Engine) { e.netReady = ready }
 }
 
 // WithCgroupParent sets the cgroup parent of every pod sandbox (and so of its
@@ -355,6 +377,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		rt: rt, logger: logger, desired: map[string]Spec{}, limitErrs: map[string]string{}, pending: map[string]pendingLineage{},
 		puller: rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
+		netWait: map[string]string{}, startFailed: map[string]string{},
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -468,6 +491,13 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 			delete(e.pending, name)
 		}
 	}
+	for _, m := range []map[string]string{e.netWait, e.startFailed} {
+		for name := range m {
+			if _, ok := e.desired[name]; !ok {
+				delete(m, name)
+			}
+		}
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("converge: %w", errors.Join(errs...))
@@ -507,8 +537,12 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 			}
 			lin = next
 		default:
+			if e.waitsForNetwork(spec, hash, pod, ctr) {
+				return nil // StartReady starts it once its pod network is ready
+			}
 			// CREATED: never started (a start that failed without the runtime
-			// marking it exited); retried as the same attempt.
+			// marking it exited, or a held pod-network container whose sandbox
+			// is gone); retried as the same attempt.
 			lin = lineageOf(ctr.Annotations)
 		}
 	} else if p, ok := e.pending[spec.Name]; ok && ctr == nil && p.hash == hash {
@@ -585,18 +619,91 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		return fmt.Errorf("create container: %w", err)
 	}
 	delete(e.pending, spec.Name) // the new container carries lin now
+	delete(e.limitErrs, spec.Name) // created with the spec's limits
+	delete(e.startFailed, spec.Name)
+	delete(e.netWait, spec.Name)
 
+	if e.gated(spec) {
+		e.netWait[spec.Name] = "waiting for the pod network datapath"
+		e.logger.Info("workload: container created; starts once its pod network is ready", "name", spec.Name, "container_id", created.ContainerId)
+		return nil
+	}
 	if _, err := e.rt.StartContainer(ctx, &criapi.StartContainerRequest{ContainerId: created.ContainerId}); err != nil {
 		return fmt.Errorf("start container: %w", err)
 	}
-	delete(e.limitErrs, spec.Name) // created with the spec's limits
+	e.logStarted(spec, created.ContainerId, lin)
+	return nil
+}
+
+func (e *Engine) logStarted(spec Spec, id string, lin lineage) {
 	if lin.restarts > 0 {
-		e.logger.Info("workload: container restarted", "name", spec.Name, "container_id", created.ContainerId,
+		e.logger.Info("workload: container restarted", "name", spec.Name, "container_id", id,
 			"restarts", lin.restarts, "exit_code", lin.last.Code, "reason", lin.last.Reason)
 	} else {
-		e.logger.Info("workload: container converged", "name", spec.Name, "image", spec.Image, "container_id", created.ContainerId)
+		e.logger.Info("workload: container converged", "name", spec.Name, "image", spec.Image, "container_id", id)
 	}
-	return nil
+}
+
+// gated reports whether spec's container is held until its pod network is
+// ready (WithNetworkGate).
+func (e *Engine) gated(spec Spec) bool {
+	return e.netReady != nil && spec.Network == NetworkPod
+}
+
+// waitsForNetwork reports whether ctr is a held pod-network container of spec
+// (hash is its spec hash): created, never asked to start, and in its own
+// sandbox, which is still ready. Converge leaves such a container alone;
+// StartReady starts it. Any other CREATED container is recreated.
+func (e *Engine) waitsForNetwork(spec Spec, hash string, pod *criapi.PodSandbox, ctr *criapi.Container) bool {
+	return e.gated(spec) && ctr.State == criapi.ContainerState_CONTAINER_CREATED &&
+		ctr.Labels[labelSpecHash] == hash && e.startFailed[spec.Name] != ctr.Id &&
+		pod != nil && pod.Id == ctr.PodSandboxId && pod.State == criapi.PodSandboxState_SANDBOX_READY
+}
+
+// StartReady starts each held pod-network container (WithNetworkGate) whose
+// pod network the readiness check passes, and records why the others wait
+// (Status.NetworkWait). The owner calls it after pushing the endpoints into
+// its datapath; it does nothing before the first Apply (as Converge). A start
+// that fails marks the container, and the next converge recreates it.
+func (e *Engine) StartReady(ctx context.Context) error {
+	if e.netReady == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.known {
+		return nil
+	}
+	pods, ctrs, err := e.managed(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for name, c := range ctrs {
+		spec, ok := e.desired[name]
+		if !ok || !e.waitsForNetwork(spec, specHash(spec), pods[name], c) {
+			continue
+		}
+		ip, err := e.podIP(ctx, c.PodSandboxId)
+		if err == nil {
+			err = e.netReady(c.PodSandboxId, ip)
+		}
+		if err != nil {
+			if msg := err.Error(); e.netWait[name] != msg {
+				e.logger.Info("workload: container waits for its pod network", "name", name, "container_id", c.Id, "reason", msg)
+				e.netWait[name] = msg
+			}
+			continue
+		}
+		if _, err := e.rt.StartContainer(ctx, &criapi.StartContainerRequest{ContainerId: c.Id}); err != nil {
+			e.startFailed[name] = c.Id
+			errs = append(errs, fmt.Errorf("start %q: %w", name, err))
+			continue
+		}
+		delete(e.netWait, name)
+		e.logStarted(spec, c.Id, lineageOf(c.Annotations))
+	}
+	return errors.Join(errs...)
 }
 
 func (e *Engine) sandboxConfig(spec Spec) *criapi.PodSandboxConfig {
@@ -712,6 +819,9 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		if msg := e.limitErrs[name]; msg != "" {
 			st.LimitsError = msg
 		}
+		if c.State == criapi.ContainerState_CONTAINER_CREATED {
+			st.NetworkWait = e.netWait[name]
+		}
 		out = append(out, st)
 	}
 	for name, spec := range e.desired {
@@ -763,23 +873,31 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 		if err != nil {
 			continue // likewise
 		}
-		st, err := e.rt.PodSandboxStatus(ctx, &criapi.PodSandboxStatusRequest{PodSandboxId: p.Id})
+		ip, err := e.podIP(ctx, p.Id)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("sandbox status %q: %w", name, err))
-			continue
-		}
-		var ip netip.Addr
-		if st.Status != nil && st.Status.Network != nil {
-			ip, _ = netip.ParseAddr(st.Status.Network.Ip)
-		}
-		if !ip.Is4() {
-			errs = append(errs, fmt.Errorf("sandbox %q: no IPv4 pod IP yet", name))
+			errs = append(errs, fmt.Errorf("sandbox %q: %w", name, err))
 			continue
 		}
 		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local, Egress: egress, PeerPorts: peers})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, errors.Join(errs...)
+}
+
+// podIP is the IPv4 address the CNI result gave the sandbox (PodSandboxStatus).
+func (e *Engine) podIP(ctx context.Context, sandboxID string) (netip.Addr, error) {
+	st, err := e.rt.PodSandboxStatus(ctx, &criapi.PodSandboxStatusRequest{PodSandboxId: sandboxID})
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("sandbox status: %w", err)
+	}
+	var ip netip.Addr
+	if st.Status != nil && st.Status.Network != nil {
+		ip, _ = netip.ParseAddr(st.Status.Network.Ip)
+	}
+	if !ip.Is4() {
+		return netip.Addr{}, errors.New("no IPv4 pod IP yet")
+	}
+	return ip, nil
 }
 
 func stateString(s criapi.ContainerState) string {
