@@ -1,0 +1,76 @@
+package ca
+
+import (
+	"bytes"
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/on-keyday/kscale/ca/storage"
+)
+
+func saveEncrypted(t *testing.T, path, password string, boot *BootstrapInfo) {
+	t.Helper()
+	dumped, err := boot.DumpResult()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SavePasswordEncryptedDataToFile(path, dumped, password); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An expired saved certificate is renewed with itself, without a token, within the CA's
+// expired-renew window; the renewed one is saved.
+func TestLoadOrBootstrapAndSaveRenewsExpired(t *testing.T) {
+	e := newExpiredEnv(t, 24*time.Hour, 24*time.Hour)
+	const cn, pw = "save1.grace.test", "pw"
+	path := filepath.Join(t.TempDir(), "boot.enc")
+	old := e.enrollExpired(t, cn, 3*time.Hour)
+	saveEncrypted(t, path, pw, old)
+
+	got, tried, err := LoadOrBootstrapAndSave(context.Background(), e.sess, mustCID(), path, pw, nil, cn, "app", CAPinPolicy{})
+	if err != nil || tried {
+		t.Fatalf("expired saved certificate: tried bootstrap=%v err=%v", tried, err)
+	}
+	if bytes.Equal(got.SelfCert, old.SelfCert) {
+		t.Fatal("returned the expired certificate")
+	}
+	if err := e.handshake(got); err != nil {
+		t.Fatalf("handshake with the renewed certificate: %v", err)
+	}
+	data, err := storage.LoadPasswordEncryptedDataFromFile(path, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadCertInfo(data)
+	if err != nil || !bytes.Equal(saved.SelfCert, got.SelfCert) {
+		t.Fatalf("renewed certificate not saved (err=%v)", err)
+	}
+}
+
+// With the window off the renewal is refused and the token decides, as before: none is an
+// error, one enrolls afresh.
+func TestLoadOrBootstrapAndSaveExpiredWindowOff(t *testing.T) {
+	e := newExpiredEnv(t, 24*time.Hour, 0)
+	const cn, pw = "save2.grace.test", "pw"
+	path := filepath.Join(t.TempDir(), "boot.enc")
+	old := e.enrollExpired(t, cn, 3*time.Hour)
+	saveEncrypted(t, path, pw, old)
+
+	if _, _, err := LoadOrBootstrapAndSave(context.Background(), e.sess, mustCID(), path, pw, nil, cn, "app", CAPinPolicy{}); err == nil {
+		t.Fatal("expired certificate accepted with the window off and no token")
+	}
+	token, err := e.ca.GenerateBootstrapToken(time.Minute, "app", ".grace.test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, tried, err := LoadOrBootstrapAndSave(context.Background(), e.sess, mustCID(), path, pw, token, cn, "app", CAPinPolicy{})
+	if err != nil || !tried {
+		t.Fatalf("token after a refused renewal: tried=%v err=%v", tried, err)
+	}
+	if err := e.handshake(got); err != nil {
+		t.Fatalf("handshake with the re-enrolled certificate: %v", err)
+	}
+}

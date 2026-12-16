@@ -354,9 +354,12 @@ func (b *bootHolder) get() *ca.BootstrapInfo {
 
 // renewCert mirrors ksdk's certUpdater: every 30 minutes it runs the update-cert
 // protocol with the saved boot and re-saves the result to savePath, so the next
-// reconnect picks up the renewed cert. A distinct connection id (2) keeps the
-// renewal handshake off the main connection (1) on the shared endpoint. Errors
-// are logged and non-fatal.
+// reconnect picks up the renewed cert. Each renewal uses its own random
+// connection id, off the main connection on the shared endpoint. It keeps trying
+// after the cert has expired: the control plane may accept that within its
+// expired-renew window. The reconnect loop does not wait for it: enroll
+// (client.Enroll) renews an expired cached cert before each connect. Errors are
+// logged and non-fatal.
 func renewCert(ctx context.Context, ep objproto.Endpoint, ap netip.AddrPort, cn, app, savePath string, bh *bootHolder, logger *slog.Logger) {
 	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
@@ -370,30 +373,18 @@ func renewCert(ctx context.Context, ep objproto.Endpoint, ap netip.AddrPort, cn,
 		if boot == nil {
 			continue
 		}
-		// Fresh random id per renewal too — a fixed id (was 2) wedges renewal the same way
-		// (its prior renewal connection lingering -> "already exists for …-2"), which is
-		// what silently stopped cert renewal and let the certs expire.
-		renewCID, err := objproto.NewRandomConnectionID("udp", ap)
-		if err != nil {
-			logger.Error("dataplane: cert renewal id (non-fatal)", "error", err)
-			continue
-		}
-		newInfo, err := ca.UpdateCertProtocol(ctx, ep, renewCID, cn, app, boot)
+		// RenewAndSave takes a fresh random id per renewal (a fixed id wedges on the prior
+		// renewal's lingering connection) and serializes with the reconnect loop's renewal
+		// of an expired cert (client.Enroll), which works on the same savePath.
+		newInfo, renewed, err := client.RenewAndSave(ctx, ep, objproto.ConnectionID{Transport: "udp", Addr: ap}, cn, app, savePath, boot)
 		if err != nil {
 			logger.Error("dataplane: cert renewal failed (non-fatal)", "error", err)
 			continue
 		}
-		dumped, err := newInfo.DumpResult()
-		if err != nil {
-			logger.Error("dataplane: cert renewal dump failed (non-fatal)", "error", err)
-			continue
-		}
-		if err := os.WriteFile(savePath, dumped, 0o600); err != nil {
-			logger.Error("dataplane: cert renewal save failed (non-fatal)", "error", err)
-			continue
-		}
 		bh.set(newInfo)
-		logger.Info("dataplane: certificate renewed", "common_name", cn)
+		if renewed {
+			logger.Info("dataplane: certificate renewed", "common_name", cn)
+		}
 	}
 }
 

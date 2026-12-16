@@ -220,7 +220,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// notes/bugs/bug_2026_07_07_agent_registry_cn_race.md, 関連する未修正の問題).
 	firstUp := make(chan struct{})
 	var once sync.Once
-	go maintainConnection(ctx, ep, cid, cfg, holder, logger,
+	go maintainConnection(ctx, ep, cid, cfg, holder, cn, savePath, logger,
 		[]*nodewatch.Registry{registry, chatRegistry, consolidateRegistry}, ruleRegistry, memStore, chatServer,
 		func() { once.Do(func() { close(firstUp) }) })
 
@@ -272,7 +272,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 // the agent's RPC surface (logs + monitor chat) over the peer until it drops, then
 // dial again. Connect failures retry every 5s (the CP may be mid-restart).
 func maintainConnection(ctx context.Context, ep objproto.Endpoint, template objproto.ConnectionID,
-	cfg nodewatch.Config, holder *client.BootHolder, logger *slog.Logger,
+	cfg nodewatch.Config, holder *client.BootHolder, cn, savePath string, logger *slog.Logger,
 	toolRegistries []*nodewatch.Registry, ruleRegistry *nodewatch.Registry, memStore *nodewatch.KscaleMemoryStore,
 	chatServer *nodewatch.ChatServer, onUp func()) {
 	for {
@@ -284,7 +284,14 @@ func maintainConnection(ctx context.Context, ep objproto.Endpoint, template objp
 			}
 			continue
 		}
-		p, src, err := client.Connect(ctx, ep, cid, cfg.Role, holder.Get(), demo.PingInterval, logger)
+		// A cert that expired while the control plane was away is renewed with itself
+		// first (accepted within the CP's expired-renew window); failing that, the
+		// connect below is refused and logged, and the next attempt tries again.
+		boot, err := holder.RenewIfExpired(ctx, ep, cid, cn, cfg.Role, savePath)
+		if err != nil {
+			logger.Warn("nodewatch: renewing the expired certificate failed", "error", err)
+		}
+		p, src, err := client.Connect(ctx, ep, cid, cfg.Role, boot, demo.PingInterval, logger)
 		if err != nil {
 			if ctx.Err() != nil {
 				return

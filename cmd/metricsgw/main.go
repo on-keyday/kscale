@@ -155,6 +155,8 @@ type gateway struct {
 	lastOpenPorts openPorts          // packet log only: the last open_port set read
 	holder        *client.BootHolder // latest cert, shared with the renewal loop
 	renewOnce     sync.Once          // starts RenewCertLoop after the first enroll
+	certCN        string             // the enrolled cert's CN and save path, set by the first enroll
+	certPath      string
 	renewInterval time.Duration
 }
 
@@ -185,9 +187,19 @@ func (g *gateway) clients() (pb.StatsServiceClient, pb.DataplaneNodeServiceClien
 			}
 			boot = b
 			g.holder.Set(boot)
+			g.certCN, g.certPath = cn, savePath
 			g.renewOnce.Do(func() {
 				go client.RenewCertLoop(context.Background(), g.ep, g.cid, cn, g.role, savePath, g.renewInterval, g.holder, g.logger)
 			})
+		} else if g.certPath != "" {
+			// A reconnect: a cert that expired while the control plane was away is
+			// renewed with itself first (accepted within the CP's expired-renew window).
+			// Failing that, the connect below is refused and the next call tries again.
+			renewed, err := g.holder.RenewIfExpired(g.connCtx, g.ep, cid, g.certCN, g.role, g.certPath)
+			if err != nil {
+				g.logger.Warn("metricsgw: renewing the expired certificate failed", "error", err)
+			}
+			boot = renewed
 		}
 		p, src, err := client.Connect(g.connCtx, g.ep, cid, g.role, boot, demo.PingInterval, g.logger)
 		if err != nil {

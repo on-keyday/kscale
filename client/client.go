@@ -10,6 +10,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -28,20 +29,44 @@ import (
 // and caching the result. app is the cert usage/application carried into the
 // handshake (it becomes the caller's roles=[app]). pin is checked against the CA
 // the peer presents when enrolling (see ca.BootstrapProtocol); a cached cert is
-// returned without it.
+// returned (or renewed) without it.
+//
+// A cached cert that has expired on this host's clock is first renewed with itself
+// (RenewIfExpired), which the control plane accepts within its expired-renew window. When
+// that is refused, a non-empty token enrolls afresh (callers in this repo pass a token
+// only when nothing is cached, so for them this does not arise); without one the expired cert is
+// returned as before, the caller's handshake is refused, and its next attempt tries the
+// renewal again (the control plane may be back by then).
 func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy) (*ca.BootstrapInfo, error) {
+	var renewErr error
 	if savePath != "" {
 		if data, err := os.ReadFile(savePath); err == nil {
-			return ca.LoadCertInfo(data)
+			cached, err := ca.LoadCertInfo(data)
+			if err != nil {
+				return nil, err
+			}
+			renewed, err := RenewIfExpired(ctx, ep, cid, commonName, app, savePath, cached)
+			if err == nil {
+				if renewed != cached {
+					slog.Info("using a renewed certificate in place of the expired cache", "common_name", commonName, "path", savePath)
+				}
+				return renewed, nil
+			}
+			if len(token) == 0 {
+				slog.Warn("cached certificate has expired and its renewal failed; no bootstrap token to enroll again",
+					"common_name", commonName, "path", savePath, "error", err)
+				return cached, nil
+			}
+			renewErr = fmt.Errorf("renew expired cached certificate: %w", err)
 		}
 	}
 	boot, err := ca.BootstrapProtocol(ctx, cid, ep, "ed25519", commonName, token, app, pin)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap enroll: %w", err)
+		return nil, errors.Join(renewErr, fmt.Errorf("bootstrap enroll: %w", err))
 	}
 	if savePath != "" {
 		if dumped, err := boot.DumpResult(); err == nil {
-			_ = os.WriteFile(savePath, dumped, 0o600)
+			_ = writeFileAtomic(savePath, dumped, 0o600)
 		}
 	}
 	return boot, nil
