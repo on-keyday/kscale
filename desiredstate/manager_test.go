@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -445,5 +448,326 @@ func TestMerge(t *testing.T) {
 		if string(got) != c.want || !slices.Equal(lost, c.lost) {
 			t.Errorf("%s: got %s lost %v, want %s lost %v", c.name, got, lost, c.want, c.lost)
 		}
+	}
+}
+
+// lockedStore is a fakeStore safe to change while Run snapshots it.
+type lockedStore struct {
+	mu   sync.Mutex
+	data map[string]string
+}
+
+func (s *lockedStore) Snapshot() (json.RawMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return json.Marshal(s.data)
+}
+
+func (s *lockedStore) Restore(raw json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return json.Unmarshal(raw, &s.data)
+}
+
+func (s *lockedStore) set(k, v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data[k] = v
+}
+
+// recv waits for a value from ch, failing the test instead of hanging.
+func recv[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out")
+		panic("unreachable")
+	}
+}
+
+// runManager starts Run with a ticker that never fires during a test, so only Flush
+// causes saves, and stops it at the end of the test.
+func runManager(t *testing.T, m *Manager) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Run(ctx, time.Hour); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+// flushWithin is Flush bounded in time, so a Flush that never returns fails the test.
+func flushWithin(t *testing.T, m *Manager) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := m.Flush(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("Flush did not return")
+	}
+	return err
+}
+
+// After Flush returns, the change is in the file: a control plane that starts from it
+// (a crash right after the reply) finds it.
+func TestFlushPersistsChangeBeforeReturning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	src := &lockedStore{data: map[string]string{}}
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", src)
+	runManager(t, m)
+
+	for i := range 3 {
+		v := fmt.Sprint(i)
+		src.set("k", v)
+		if err := flushWithin(t, m); err != nil {
+			t.Fatalf("Flush %d: %v", i, err)
+		}
+		// Read by a new Manager while the first one still runs: what a restart sees.
+		if got := loadDecoded(t, path); got["k"] != v {
+			t.Fatalf("after Flush %d the file holds %+v, want k=%s", i, got, v)
+		}
+	}
+}
+
+// Flush calls that wait together share one write. The first save is held in the
+// write; meanwhile n more changes each call Flush. All n are covered by one more write,
+// and each sees its own change in the file.
+func TestConcurrentFlushesShareWrites(t *testing.T) {
+	const n = 16
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	src := &lockedStore{data: map[string]string{}}
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", src)
+
+	var mu sync.Mutex
+	writes := 0
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	m.writeFile = func(path string, data, key []byte) error {
+		mu.Lock()
+		writes++
+		first := writes == 1
+		mu.Unlock()
+		if first {
+			entered <- struct{}{}
+			<-release
+		}
+		return castorage.SaveAESEncryptedDataToFile(path, data, key)
+	}
+	runManager(t, m)
+
+	src.set("first", "1")
+	firstErr := make(chan error, 1)
+	go func() { firstErr <- m.Flush(context.Background()) }()
+	recv(t, entered) // the first save is writing; changes from here on are not in it
+
+	errs := make(chan error, n)
+	for i := range n {
+		go func() {
+			src.set(fmt.Sprint("k", i), "v")
+			errs <- m.Flush(context.Background())
+		}()
+	}
+	// Wait until every one of them waits for a save.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		m.flushMu.Lock()
+		waiting := len(m.pending)
+		m.flushMu.Unlock()
+		if waiting == n {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d Flush calls waiting", waiting, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+
+	if err := recv(t, firstErr); err != nil {
+		t.Fatalf("first Flush: %v", err)
+	}
+	for range n {
+		if err := recv(t, errs); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+	}
+	mu.Lock()
+	got := writes
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("%d writes for 1+%d Flush calls, want 2 (the held one and one shared by the rest)", got, n)
+	}
+	data := loadDecoded(t, path)
+	for i := range n {
+		if data[fmt.Sprint("k", i)] != "v" {
+			t.Fatalf("k%d missing from the file after its Flush returned: %+v", i, data)
+		}
+	}
+}
+
+// A save that fails is reported to every Flush it covered; the change is not reported
+// as on disk.
+func TestFlushReturnsSaveError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "no-such-dir", "desired.dat")
+	src := &lockedStore{data: map[string]string{}}
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", src)
+	runManager(t, m)
+
+	src.set("k", "v")
+	err := flushWithin(t, m)
+	if err == nil || !strings.Contains(err.Error(), "save desired state") {
+		t.Fatalf("Flush to an unwritable path = %v, want the save error", err)
+	}
+	// The same unchanged state is still not on disk: a second Flush tries again and
+	// fails again, rather than taking the unwritten state as saved.
+	if err := flushWithin(t, m); err == nil {
+		t.Fatal("second Flush succeeded though nothing could be written")
+	}
+}
+
+// Flush gives up when its ctx ends: already cancelled, or ended while the save it
+// waits for is still writing.
+func TestFlushHonorsContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	src := &lockedStore{data: map[string]string{}}
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", src)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	m.writeFile = func(path string, data, key []byte) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return castorage.SaveAESEncryptedDataToFile(path, data, key)
+	}
+	runManager(t, m)
+	t.Cleanup(func() { close(release) })
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.Flush(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Flush with a cancelled ctx = %v, want context.Canceled", err)
+	}
+
+	src.set("k", "v")
+	ctx, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel2()
+	res := make(chan error, 1)
+	go func() { res <- m.Flush(ctx) }()
+	recv(t, entered)
+	if err := recv(t, res); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Flush whose ctx ended during the save = %v, want context.DeadlineExceeded", err)
+	}
+}
+
+// Once Run has stopped (after its final save), Flush fails at once: no save is left
+// that could cover the change.
+func TestFlushAfterRunStopped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", &lockedStore{data: map[string]string{}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Run(ctx, time.Hour); close(done) }()
+	cancel()
+	recv(t, done)
+	if err := m.Flush(context.Background()); !errors.Is(err, ErrStopped) {
+		t.Fatalf("Flush after Run = %v, want ErrStopped", err)
+	}
+}
+
+// Flush called before Run starts waits for it, and is then covered.
+func TestFlushBeforeRunWaits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	src := &lockedStore{data: map[string]string{"k": "v"}}
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", src)
+	res := make(chan error, 1)
+	go func() { res <- m.Flush(context.Background()) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		m.flushMu.Lock()
+		waiting := len(m.pending)
+		m.flushMu.Unlock()
+		if waiting == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Flush did not wait")
+		}
+	}
+	runManager(t, m)
+	if err := recv(t, res); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if got := loadDecoded(t, path); got["k"] != "v" {
+		t.Fatalf("file holds %+v", got)
+	}
+}
+
+// A save that panics still answers the Flush calls it had taken, and Flush calls
+// after it fail at once instead of waiting for a Run that has ended.
+func TestFlushAnsweredWhenSavePanics(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", &lockedStore{data: map[string]string{"k": "v"}})
+	m.writeFile = func(string, []byte, []byte) error { panic("boom") }
+	go func() {
+		defer func() { _ = recover() }() // as safe.Go does
+		m.Run(context.Background(), time.Hour)
+	}()
+	if err := flushWithin(t, m); !errors.Is(err, errSavePanicked) {
+		t.Fatalf("Flush whose save panicked = %v, want errSavePanicked", err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		err := flushWithin(t, m)
+		if errors.Is(err, ErrStopped) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Flush after the panic = %v, want ErrStopped", err)
+		}
+	}
+}
+
+// A write can replace the file and still fail (the directory sync after the rename).
+// The state is then changed back to what was last saved without error: Flush must
+// write it, not take the file as already holding it.
+func TestFlushAfterWriteFailedPartWay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	src := &lockedStore{data: map[string]string{"k": "a"}}
+	m := NewManager(path, key32(), discardLogger())
+	m.Register("r", src)
+	var failAfterWrite atomic.Bool
+	m.writeFile = func(path string, data, key []byte) error {
+		if err := castorage.SaveAESEncryptedDataToFile(path, data, key); err != nil {
+			return err
+		}
+		if failAfterWrite.Load() {
+			return errors.New("sync directory: input/output error")
+		}
+		return nil
+	}
+	runManager(t, m)
+
+	if err := flushWithin(t, m); err != nil {
+		t.Fatal(err)
+	}
+	failAfterWrite.Store(true)
+	src.set("k", "b")
+	if err := flushWithin(t, m); err == nil {
+		t.Fatal("Flush succeeded though the write failed")
+	}
+	failAfterWrite.Store(false)
+	src.set("k", "a")
+	if err := flushWithin(t, m); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadDecoded(t, path); got["k"] != "a" {
+		t.Fatalf("after Flush the file holds %+v, want k=a", got)
 	}
 }

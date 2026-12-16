@@ -38,6 +38,15 @@
 //     start, and the file is not touched), so a rollback past the bump must not happen:
 //     the rollout's rollback target must be a binary that reads the new format.
 //
+// # When a change is on disk
+//
+// Run writes the snapshot on a ticker, so a change can be lost if the process stops
+// before the next tick. A caller that must not report a change as done before it is on
+// disk calls Flush after making it: Flush returns once a save that started after the
+// call has written the file (or found it already holds that state). Flushes that wait
+// at the same time share one save (group commit): one snapshot, one encryption, one
+// fsync, however many changes it carries.
+//
 // Keeping and refusing work only in a binary that has them. A binary built before them drops what it
 // does not know on its first save, and does not read the format marker: it loads a file
 // in a newer format as if it were its own. A rollback past a FormatVersion bump is unsafe
@@ -48,12 +57,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"os"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	castorage "github.com/on-keyday/kscale/ca/storage"
@@ -102,11 +113,28 @@ type Manager struct {
 	unknownResources map[string]json.RawMessage
 	carry            map[string]carried
 	lostLogged       map[string]bool
+
+	// writeFile writes the encrypted file (castorage; replaced in tests).
+	writeFile func(path string, data, key []byte) error
+
+	// Flush requests waiting for a save (see Flush and Run).
+	flushMu sync.Mutex
+	pending []chan error // each receives the result of the save that covers it
+	stopped bool         // Run has taken its last batch: Flush fails at once
+	kick    chan struct{}
 }
+
+// ErrStopped is returned by Flush once Run has ended (the control plane is stopping):
+// no save will come that could cover the change.
+var ErrStopped = errors.New("desired state persistence has stopped")
 
 // NewManager persists to path, encrypted with key (the CA secret).
 func NewManager(path string, key []byte, logger *slog.Logger) *Manager {
-	return &Manager{path: path, key: key, logger: logger}
+	return &Manager{
+		path: path, key: key, logger: logger,
+		writeFile: castorage.SaveAESEncryptedDataToFile,
+		kick:      make(chan struct{}, 1),
+	}
 }
 
 // Register adds a store under a resource name (the snapshot's key). Stores are
@@ -287,29 +315,116 @@ func (m *Manager) save() error {
 	if h == m.lastHash {
 		return nil
 	}
-	if err := castorage.SaveAESEncryptedDataToFile(m.path, data, m.key); err != nil {
+	if err := m.writeFile(m.path, data, m.key); err != nil {
+		// The write may have replaced the file before failing (the rename went through,
+		// the directory sync did not): what is on disk is no longer known, so the next
+		// save writes whatever the state is, even if it is back at lastHash.
+		m.lastHash = [32]byte{}
 		return fmt.Errorf("save desired state %s: %w", m.path, err)
 	}
 	m.lastHash = h
 	return nil
 }
 
-// Run persists the desired state on a ticker, writing only when the combined snapshot
-// changed (an idle CP does no disk I/O). A final save runs when ctx is cancelled.
+// Run persists the desired state: on a ticker, and whenever a Flush waits. It writes
+// only when the combined snapshot changed (an idle CP does no disk I/O). A final save
+// runs when ctx is cancelled; after that, Flush returns ErrStopped. Run must be called
+// once per Manager, after Load.
 func (m *Manager) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	// If a save panics, Flush calls still waiting get errSavePanicked and later ones
+	// ErrStopped, instead of waiting until their ctx ends.
+	defer m.stop(errSavePanicked)
 	for {
 		select {
 		case <-ctx.Done():
-			if err := m.save(); err != nil {
+			if err := m.saveFor(m.takePending(true)); err != nil {
 				m.logger.Error("desired state final save failed", "error", err)
 			}
 			return
 		case <-t.C:
-			if err := m.save(); err != nil {
-				m.logger.Error("desired state save failed", "error", err)
-			}
+			m.saveBatch()
+		case <-m.kick:
+			m.saveBatch()
 		}
+	}
+}
+
+// saveBatch saves once for every Flush waiting now. The batch is taken before the
+// snapshot, so the snapshot holds every change made before those Flush calls; a Flush
+// that comes in during the save waits for the next one.
+func (m *Manager) saveBatch() {
+	batch := m.takePending(false)
+	if err := m.saveFor(batch); err != nil {
+		m.logger.Error("desired state save failed", "error", err, "waiting", len(batch))
+	}
+}
+
+// saveFor saves and gives the result to batch, also when the save panics.
+func (m *Manager) saveFor(batch []chan error) (err error) {
+	err = errSavePanicked
+	defer func() { deliver(batch, err) }()
+	err = m.save()
+	return err
+}
+
+var errSavePanicked = errors.New("desired state save panicked")
+
+// takePending removes and returns the waiting Flush requests; with last, later Flush
+// calls fail with ErrStopped.
+func (m *Manager) takePending(last bool) []chan error {
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
+	batch := m.pending
+	m.pending = nil
+	if last {
+		m.stopped = true
+	}
+	return batch
+}
+
+// stop fails whatever still waits once Run has returned (normally nothing).
+func (m *Manager) stop(err error) {
+	deliver(m.takePending(true), err)
+}
+
+func deliver(batch []chan error, err error) {
+	for _, ch := range batch {
+		ch <- err // buffered: a waiter that gave up does not block the save
+	}
+}
+
+// Flush returns once the desired state as it is at the call is on disk: a save that
+// started after the call wrote it, or found the file already holding it. Call it after
+// a change, before reporting the change as done. Concurrent Flush calls share a save.
+//
+// It returns the save's error, ctx's error if ctx ends first, or ErrStopped after Run
+// has ended. An error does not undo the change: it stays in memory, and a later save
+// (the ticker's, another Flush's) may still write it. The caller can only report the
+// change as not known to be durable.
+//
+// Flush waits for Run; called before Run starts, it waits until Run does.
+func (m *Manager) Flush(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ch := make(chan error, 1)
+	m.flushMu.Lock()
+	if m.stopped {
+		m.flushMu.Unlock()
+		return ErrStopped
+	}
+	m.pending = append(m.pending, ch)
+	m.flushMu.Unlock()
+	select {
+	case m.kick <- struct{}{}:
+	default: // a save is already asked for; it takes this request too
+	}
+	select {
+	case err := <-ch:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
