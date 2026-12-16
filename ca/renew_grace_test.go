@@ -32,6 +32,9 @@ type graceEnv struct {
 	secret      []byte
 	certStorage storage.CertificateStorage
 	retention   time.Duration // storage.DirStorageOptions.ExpiredCertRetention
+	// server, when set, handles each accepted connection in place of the default (the CA
+	// handshake, then close).
+	server atomic.Pointer[func(objproto.Connection)]
 }
 
 func newGraceEnv(t *testing.T) *graceEnv {
@@ -69,8 +72,13 @@ func newGraceEnvWithRetention(t *testing.T, retention time.Duration) *graceEnv {
 	skew := new(atomic.Int64)
 	c.now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
 	peer, self := transport.InMemoryPipeSession(slog.Default())
+	e := &graceEnv{ca: c, sess: self, skew: skew, storageDir: storageDir, statePath: statePath, secret: secret, certStorage: st, retention: retention}
 	go func() {
 		for conn := range peer.GetNewActiveConnectionChannel() {
+			if serve := e.server.Load(); serve != nil {
+				(*serve)(conn)
+				continue
+			}
 			_, err := c.CAHandshake(context.Background(), slog.Default(), conn, "server", EqualAppName, func(string) error { return nil })
 			if err != nil {
 				slog.Default().Info("CA handshake failed (may be expected)", "error", err)
@@ -78,7 +86,7 @@ func newGraceEnvWithRetention(t *testing.T, retention time.Duration) *graceEnv {
 			conn.Close()
 		}
 	}()
-	return &graceEnv{ca: c, sess: self, skew: skew, storageDir: storageDir, statePath: statePath, secret: secret, certStorage: st, retention: retention}
+	return e
 }
 
 func (e *graceEnv) cid(t *testing.T) objproto.ConnectionID {

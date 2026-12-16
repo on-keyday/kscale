@@ -90,6 +90,7 @@ import (
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/transport"
 	"github.com/on-keyday/objtrsf/trsf"
+	"github.com/on-keyday/objtrsf/trsf/wire"
 )
 
 func main() {
@@ -224,6 +225,11 @@ func commonNameToAuthority(cn string, root access.RootAuthority) (access.Authori
 	}
 	return a, nil
 }
+
+// sessionGuardInterval is how often the control plane checks the certificates of the
+// connections it has admitted (ca.SessionGuard.Sweep): the most a connection outlives its
+// certificate's NotAfter. A revoke does not wait for it.
+const sessionGuardInterval = 15 * time.Second
 
 // runRootIssuer is the production bootstrap of the trust chain: while the CA has no
 // admin (and no outstanding bootstrap token), it auto-issues a single first-admin
@@ -505,6 +511,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			}
 		}
 	})
+	// Connections stay up after the handshake that checked their certificate. A revoke
+	// closes the name's connections at once; the sweep closes a connection when its
+	// certificate passes NotAfter (and catches a name gone from the index any other way).
+	sessionGuard := caObj.NewSessionGuard(logger)
+	safe.Go(logger, "ca-session-guard", func() { sessionGuard.Run(ctx, sessionGuardInterval) })
 
 	controller := access.NewAccessController(predefined.PolicyMap)
 	resources := predefined.ResourceMap()
@@ -984,6 +995,21 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		authority, err := commonNameToAuthority(res.CommonName, root)
 		if err != nil {
 			return nil, false, err
+		}
+		// Every kind of connection (dataplane, monitor agent, admin) is tracked alike: what
+		// it may do rests on the certificate it was admitted with. Closing the objproto
+		// connection ends the peer built on it (its AutoReceive fails and cancels the peer's
+		// context); the trsf close before it tells the client why, so it reconnects at once
+		// instead of after its liveness timeout.
+		release := sessionGuard.Track(res.Certificate, func(reason string) {
+			_ = trsf.SendCloseBody(conn, wire.CloseStatus_Failed, []byte(reason))
+			conn.Close()
+		})
+		safe.Go(logger, "session-guard-release", func() { <-conn.Done(); release() })
+		select {
+		case <-conn.Done():
+			return nil, false, fmt.Errorf("connection of %s closed: certificate no longer valid", res.CommonName)
+		default:
 		}
 		// login_time as a structured time attribute so policies can gate on
 		// recency via $user.login_time.since (mirrors ksdk config.TimeAttributeToMap;

@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage"
@@ -65,6 +66,10 @@ type CA struct {
 	// now is the CA's clock; nil means time.Now. Tests set it to put the CA's clock ahead
 	// of or behind the client's.
 	now func() time.Time
+
+	// guard closes connections admitted with a certificate that is revoked or expires
+	// later; nil until NewSessionGuard. See session_guard.go.
+	guard atomic.Pointer[SessionGuard]
 }
 
 func (ca *CA) clock() time.Time {
@@ -437,19 +442,29 @@ func (ca *CA) RevokeBootstrapToken(token []byte) error {
 }
 
 func (ca *CA) RevokeCertificate(commonName string) error {
+	deleted, err := ca.revokeCertificate(commonName)
+	if deleted {
+		// Even when saving the state failed: the index no longer has the name, so no new
+		// connection is admitted with it, and the ones already admitted go too.
+		ca.notifyRevoked(commonName)
+	}
+	return err
+}
+
+func (ca *CA) revokeCertificate(commonName string) (deleted bool, _ error) {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
 	if ca.storage == nil { // on migration, storage can be nil
-		return ErrOnMigration
+		return false, ErrOnMigration
 	}
 	err := ca.storage.DeleteCertificate(ca.mgrID, commonName)
 	if err != nil {
-		return fmt.Errorf("failed to revoke certificate: %w", err)
+		return false, fmt.Errorf("failed to revoke certificate: %w", err)
 	}
 	// Cleanup only: with the name's index gone, checkSerial already rejects every serial,
 	// and IssueCertificate drops a leftover record before the name is enrolled again.
 	_ = ca.dropPrevSerial(commonName)
-	return ca.saveCAState()
+	return true, ca.saveCAState()
 }
 
 // for saving let's encrypt server certificates
@@ -563,19 +578,27 @@ func (ca *CA) DeleteBlob(mgrID storage.ManagerID, name string) error {
 }
 
 func (ca *CA) DeleteCertificate(mgrID storage.ManagerID, commonName string) error {
+	deleted, err := ca.deleteCertificate(mgrID, commonName)
+	if deleted && mgrID == ca.mgrID {
+		ca.notifyRevoked(commonName) // as in RevokeCertificate
+	}
+	return err
+}
+
+func (ca *CA) deleteCertificate(mgrID storage.ManagerID, commonName string) (deleted bool, _ error) {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
 	if ca.storage == nil { // on migration, storage can be nil
-		return ErrOnMigration
+		return false, ErrOnMigration
 	}
 	err := ca.storage.DeleteCertificate(mgrID, commonName)
 	if err != nil {
-		return fmt.Errorf("failed to delete certificate: %w", err)
+		return false, fmt.Errorf("failed to delete certificate: %w", err)
 	}
 	if mgrID == ca.mgrID {
 		_ = ca.dropPrevSerial(commonName) // cleanup only, as in RevokeCertificate
 	}
-	return ca.saveCAState()
+	return true, ca.saveCAState()
 }
 
 func (ca *CA) LoadKeyPair(mgrID storage.ManagerID, commonName string) (crypto.Signer, []byte, error) {
@@ -1080,6 +1103,9 @@ type HandshakeResult struct {
 	// Set for bootstrap role; otherwise the cert-bearing fields will be
 	// populated and pubkey/token fields empty.
 	AdditionalData *pbca.HandshakeRequest
+	// Certificate is the verified certificate the peer authenticated with; nil for the
+	// bootstrap role. SessionGuard.Track takes it.
+	Certificate *x509.Certificate
 }
 
 // OneShot reports whether the connection's purpose ended with the handshake: a
@@ -1168,9 +1194,9 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		return nil, err
 	}
 	if peerRole == "update_cert" {
-		return &HandshakeResult{CommonName: cert.Subject.CommonName, App: "update_cert"}, ca.updateHandshake(ctx, logger, active, cert.Subject.CommonName, app, peerCert, cert)
+		return &HandshakeResult{CommonName: cert.Subject.CommonName, App: "update_cert", Certificate: cert}, ca.updateHandshake(ctx, logger, active, cert.Subject.CommonName, app, peerCert, cert)
 	}
-	return &HandshakeResult{CommonName: cert.Subject.CommonName, App: app}, nil
+	return &HandshakeResult{CommonName: cert.Subject.CommonName, App: app, Certificate: cert}, nil
 }
 
 func (ca *CA) DoMigration(migrator func(old storage.CertificateStorage) (storage.CertificateStorage, error)) error {
