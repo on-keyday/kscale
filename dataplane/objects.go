@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 )
@@ -35,16 +36,85 @@ type ObjectSlots interface {
 // ObjectManager converges an agent's slots to the dp_object set the control plane
 // pushes (SyncObjects). Files land in dir under content-addressed names, so a new
 // set never overwrites the files a running set was loaded from; after each sync,
-// files no loaded set references are removed (dir is owned by the manager).
-// dataplane.Run builds one per agent; it is exported so an agent's tests can drive
-// their slots through the same Sync.
+// files no loaded set (and no set a trial may revert to) references are removed
+// (dir is owned by the manager). dataplane.Run builds one per agent; it is exported
+// so an agent's tests can drive their slots through the same Sync.
+//
+// A set can be loaded on trial (SyncTrials): the manager keeps the set the slot ran
+// before, and if Confirm does not name the trial before its deadline, the manager
+// itself loads that set again (or unloads the slot, if it ran nothing). The revert
+// needs nothing from the control plane, so it also undoes an object that cut the
+// node off from it. See ObjectTrial for what a trial's re-push does.
 type ObjectManager struct {
 	dir    string
 	slots  map[string]ObjectSlot
 	logger *slog.Logger
+	// afterFunc runs f after d unless the returned stop is called first
+	// (time.AfterFunc; tests replace it to fire deadlines by hand).
+	afterFunc func(d time.Duration, f func()) (stop func() bool)
+	// revertRetry is how long a failed revert waits before it is tried again.
+	revertRetry time.Duration
 
-	mu     sync.Mutex
-	loaded map[string]map[string]objectFile // slot -> role -> file
+	mu        sync.Mutex
+	loaded    map[string]map[string]objectFile // slot -> role -> file
+	trials    map[string]*slotTrial            // slot -> its unresolved or reverted trial
+	confirmed map[string]string                // slot -> ID of the confirmed trial it runs
+	timerSeq  uint64
+}
+
+// ObjectTrial asks SyncTrials to load a slot's set on trial: unless Confirm(slot,
+// ID) arrives within Within of the load, the slot goes back to what it ran before.
+//
+// ID names the attempt, not the set: e.g. the revision of the dp_object entry that
+// declares the slot, which changes only when that entry is written. The control
+// plane re-pushes the full set on every change and reconnect, so a push of the same
+// set under the same ID is the same attempt: it neither restarts the deadline nor,
+// after a revert, loads the reverted set again (it reports the revert instead);
+// otherwise an object that cuts the node off from the control plane would be
+// reverted, reconnect, be pushed again and cut it again, once per deadline. To retry
+// a reverted set, push it under a new ID. A revert that keeps failing is retried
+// until it succeeds, another set or a new ID is pushed, or the slot is undeclared
+// and unloaded; it cannot be confirmed any more. A trial on a slot that is
+// undeclared but failed to unload still reverts at its deadline (the next push
+// retries the unload).
+//
+// Trials live in memory only. A pusher sends a trial until it is confirmed and
+// not after: an agent restarted with nothing loaded would take a confirmed set
+// pushed under its old trial as a new trial, and unload it at the deadline.
+type ObjectTrial struct {
+	ID     string
+	Within time.Duration
+}
+
+type trialState int
+
+const (
+	trialPending      trialState = iota // the trial set runs, waiting for Confirm
+	trialRevertFailed                   // past the deadline; reverting failed and is retried
+	trialReverted                       // past the deadline; the slot runs the restore set again
+)
+
+func (s trialState) String() string {
+	switch s {
+	case trialPending:
+		return "pending"
+	case trialRevertFailed:
+		return "revert_failed"
+	default:
+		return "reverted"
+	}
+}
+
+// slotTrial is a slot's trial: the set under test and the set to go back to.
+type slotTrial struct {
+	id       string
+	set      map[string]objectFile // the set under trial
+	restore  map[string]objectFile // what the slot ran before; nil: nothing (revert unloads)
+	deadline time.Time
+	state    trialState
+	err      error  // the last revert error (trialRevertFailed)
+	seq      uint64 // the armed timer's number; a timer whose number is stale does nothing
+	stop     func() bool
 }
 
 type objectFile struct {
@@ -55,13 +125,33 @@ type objectFile struct {
 
 // NewObjectManager returns a manager that keeps the slots' files in dir.
 func NewObjectManager(dir string, slots map[string]ObjectSlot, logger *slog.Logger) *ObjectManager {
-	return &ObjectManager{dir: dir, slots: slots, logger: logger, loaded: map[string]map[string]objectFile{}}
+	return &ObjectManager{
+		dir:         dir,
+		slots:       slots,
+		logger:      logger,
+		afterFunc:   func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
+		revertRetry: 30 * time.Second,
+		loaded:      map[string]map[string]objectFile{},
+		trials:      map[string]*slotTrial{},
+		confirmed:   map[string]string{},
+	}
 }
 
 // Sync loads every desired slot whose set differs from what it runs, unloads loaded
 // slots the set no longer declares, then removes unreferenced files. A failing slot
-// does not stop the others; all errors are returned joined.
+// does not stop the others; all errors are returned joined. It is SyncTrials with
+// no trial: a set it loads is in force at once.
 func (m *ObjectManager) Sync(objects []*pb.DesiredObject) error {
+	return m.SyncTrials(objects, nil)
+}
+
+// SyncTrials is Sync where trials (slot -> trial) loads those slots' sets on trial.
+// A trial is resolved by Confirm, by its deadline (revert), or by a push of another
+// set for the slot (or of the same set under another trial ID). A push of the trial
+// set without a trial does not resolve it: only Confirm confirms. A new trial
+// started while one is unresolved reverts, if unconfirmed, to the set the slot ran
+// before the first of them (the last set nobody left unconfirmed).
+func (m *ObjectManager) SyncTrials(objects []*pb.DesiredObject, trials map[string]ObjectTrial) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -74,8 +164,13 @@ func (m *ObjectManager) Sync(objects []*pb.DesiredObject) error {
 		}
 		desired[d.Slot] = true
 	}
+	for slot := range trials {
+		if !desired[slot] {
+			errs = append(errs, fmt.Errorf("dp_object slot %q: a trial for a slot the set does not declare", slot))
+		}
+	}
 	for _, d := range objects {
-		if err := m.syncSlotLocked(d, objects); err != nil {
+		if err := m.syncSlotLocked(d, objects, trials); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -90,13 +185,23 @@ func (m *ObjectManager) Sync(objects []*pb.DesiredObject) error {
 		delete(m.loaded, slot)
 		m.logger.Info("dp_object: slot unloaded", "slot", slot)
 	}
+	for slot := range m.trials {
+		if _, running := m.loaded[slot]; !desired[slot] && !running {
+			m.dropTrialLocked(slot)
+		}
+	}
+	for slot := range m.confirmed {
+		if _, running := m.loaded[slot]; !running {
+			delete(m.confirmed, slot)
+		}
+	}
 	if err := m.collectLocked(); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
 
-func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObject) error {
+func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObject, trials map[string]ObjectTrial) error {
 	n := 0
 	for _, o := range all {
 		if o.Slot == d.Slot {
@@ -106,14 +211,56 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 	if n > 1 {
 		return nil // reported once by Sync
 	}
-	slot, ok := m.slots[d.Slot]
-	if !ok {
+	if _, ok := m.slots[d.Slot]; !ok {
 		return fmt.Errorf("dp_object slot %q: this node has no such slot", d.Slot)
 	}
 	want, err := m.validateSet(d)
 	if err != nil {
 		return err
 	}
+	trial, onTrial := trials[d.Slot]
+	if onTrial && (trial.ID == "" || trial.Within <= 0) {
+		return fmt.Errorf("dp_object slot %q: a trial needs an ID and a positive deadline", d.Slot)
+	}
+	if tr := m.trials[d.Slot]; tr != nil && sameSet(want, tr.set) && (!onTrial || trial.ID == tr.id) {
+		return m.holdTrialLocked(d.Slot, tr) // the same attempt pushed again
+	}
+	if !onTrial {
+		if sameSet(m.loaded[d.Slot], want) && m.trials[d.Slot] == nil {
+			return nil // what runs, perhaps a confirmed trial: keep it confirmable
+		}
+		if err := m.loadLocked(d, want); err != nil {
+			return err
+		}
+		m.dropTrialLocked(d.Slot)
+		delete(m.confirmed, d.Slot)
+		return nil
+	}
+
+	// A new attempt. It reverts to the last set nobody left unconfirmed.
+	restore := m.loaded[d.Slot]
+	if tr := m.trials[d.Slot]; tr != nil && tr.state != trialReverted {
+		restore = tr.restore
+	}
+	if err := m.loadLocked(d, want); err != nil {
+		return err // the slot runs what it ran; an unresolved trial stays as it was
+	}
+	m.dropTrialLocked(d.Slot)
+	delete(m.confirmed, d.Slot)
+	if sameSet(restore, want) {
+		// Back to the set the slot ran before: there is nothing to revert to.
+		m.confirmed[d.Slot] = trial.ID
+		return nil
+	}
+	tr := &slotTrial{id: trial.ID, set: want, restore: restore, deadline: time.Now().Add(trial.Within)}
+	m.trials[d.Slot] = tr
+	m.armLocked(d.Slot, tr, trial.Within)
+	m.logger.Info("dp_object: slot loaded on trial", "slot", d.Slot, "trial", trial.ID, "confirm_by", tr.deadline)
+	return nil
+}
+
+// loadLocked writes want's files and loads them into the slot, unless it runs them.
+func (m *ObjectManager) loadLocked(d *pb.DesiredObject, want map[string]objectFile) error {
 	if sameSet(m.loaded[d.Slot], want) {
 		return nil
 	}
@@ -128,12 +275,149 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 		}
 		paths[f.Role] = of.path
 	}
-	if err := slot.Load(paths); err != nil {
+	if err := m.slots[d.Slot].Load(paths); err != nil {
 		return fmt.Errorf("dp_object slot %q: load: %w", d.Slot, err)
 	}
 	m.loaded[d.Slot] = want
 	m.logger.Info("dp_object: slot loaded", "slot", d.Slot, "files", len(want))
 	return nil
+}
+
+// holdTrialLocked answers a re-push of a trial's own attempt: a pending trial keeps
+// its deadline, a failed revert is tried again, and a reverted set stays unloaded.
+func (m *ObjectManager) holdTrialLocked(slot string, tr *slotTrial) error {
+	switch tr.state {
+	case trialPending:
+		return nil
+	case trialRevertFailed:
+		if err := m.revertLocked(slot, tr); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("dp_object slot %q: trial %q was not confirmed by %s and was reverted; push the set under a new trial ID to load it again",
+		slot, tr.id, tr.deadline.Format(time.RFC3339))
+}
+
+// armLocked (re)starts tr's timer; when it fires, expire reverts the trial.
+func (m *ObjectManager) armLocked(slot string, tr *slotTrial, d time.Duration) {
+	if tr.stop != nil {
+		tr.stop()
+	}
+	m.timerSeq++
+	seq := m.timerSeq
+	tr.seq = seq
+	tr.stop = m.afterFunc(d, func() { m.expire(slot, seq) })
+}
+
+// dropTrialLocked forgets the slot's trial and stops its timer.
+func (m *ObjectManager) dropTrialLocked(slot string) {
+	if tr := m.trials[slot]; tr != nil && tr.stop != nil {
+		tr.stop()
+	}
+	delete(m.trials, slot)
+}
+
+// expire is a trial timer firing: past the deadline, revert an unconfirmed trial.
+func (m *ObjectManager) expire(slot string, seq uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tr := m.trials[slot]
+	if tr == nil || tr.seq != seq || tr.state == trialReverted {
+		return // confirmed, superseded or dropped since the timer was armed
+	}
+	if err := m.revertLocked(slot, tr); err != nil {
+		return // recorded on the trial and logged
+	}
+	if err := m.collectLocked(); err != nil {
+		m.logger.Error("dp_object: remove unreferenced files", "error", err)
+	}
+}
+
+// revertLocked puts the slot back to tr.restore (unloads it if that is nothing).
+// On failure the trial set keeps running (ObjectSlot.Load keeps what ran), the
+// error is kept for Trials and for the next push of the attempt, and the revert is
+// tried again after revertRetry.
+func (m *ObjectManager) revertLocked(slot string, tr *slotTrial) error {
+	s := m.slots[slot]
+	var err error
+	if tr.restore == nil {
+		err = s.Unload()
+	} else {
+		paths := map[string]string{}
+		for role, f := range tr.restore {
+			paths[role] = f.path
+		}
+		err = s.Load(paths)
+	}
+	if err != nil {
+		tr.state = trialRevertFailed
+		tr.err = fmt.Errorf("dp_object slot %q: revert of trial %q, unconfirmed since %s: %w",
+			slot, tr.id, tr.deadline.Format(time.RFC3339), err)
+		m.logger.Error("dp_object: revert failed; retrying", "slot", slot, "trial", tr.id, "retry_in", m.revertRetry, "error", err)
+		m.armLocked(slot, tr, m.revertRetry)
+		return tr.err
+	}
+	if tr.restore == nil {
+		delete(m.loaded, slot)
+	} else {
+		m.loaded[slot] = tr.restore
+	}
+	if tr.stop != nil {
+		tr.stop() // a retry armed by an earlier failure
+	}
+	tr.state, tr.restore, tr.err, tr.stop = trialReverted, nil, nil, nil
+	m.logger.Warn("dp_object: trial not confirmed by its deadline; reverted", "slot", slot, "trial", tr.id)
+	return nil
+}
+
+// Confirm keeps the slot's pending trial named id: the set it would revert to is
+// no longer kept. Confirming the trial the slot already runs confirmed is a no-op;
+// a trial past its deadline can no longer be confirmed.
+func (m *ObjectManager) Confirm(slot, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tr := m.trials[slot]
+	if tr == nil || tr.id != id {
+		if tr == nil && m.confirmed[slot] == id && id != "" {
+			return nil
+		}
+		if tr != nil {
+			return fmt.Errorf("dp_object slot %q: trial %q is %s, not %q", slot, tr.id, tr.state, id)
+		}
+		return fmt.Errorf("dp_object slot %q: no trial %q to confirm", slot, id)
+	}
+	if tr.state != trialPending {
+		return fmt.Errorf("dp_object slot %q: trial %q is past its deadline (%s)", slot, id, tr.state)
+	}
+	m.dropTrialLocked(slot)
+	m.confirmed[slot] = id
+	m.logger.Info("dp_object: trial confirmed", "slot", slot, "trial", id)
+	if err := m.collectLocked(); err != nil {
+		// The confirm took effect; the files are removed at the next sync.
+		m.logger.Error("dp_object: remove unreferenced files", "error", err)
+	}
+	return nil
+}
+
+// ObjectTrialStatus is one slot's trial as Trials reports it.
+type ObjectTrialStatus struct {
+	Slot     string
+	ID       string
+	State    string // "pending", "revert_failed" or "reverted"
+	Deadline time.Time
+	Err      error // the last revert error ("revert_failed")
+}
+
+// Trials reports each slot's unresolved or reverted trial, sorted by slot.
+func (m *ObjectManager) Trials() []ObjectTrialStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []ObjectTrialStatus
+	for slot, tr := range m.trials {
+		out = append(out, ObjectTrialStatus{Slot: slot, ID: tr.id, State: tr.state.String(), Deadline: tr.deadline, Err: tr.err})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Slot < out[j].Slot })
+	return out
 }
 
 // validateSet checks one load unit and resolves each file's digest and path.
@@ -171,8 +455,9 @@ func sameSet(a, b map[string]objectFile) bool {
 	return true
 }
 
-// collectLocked removes every file in dir that no loaded set references —
-// including the files of a set that failed to load (the next sync re-sends them).
+// collectLocked removes every file in dir that no loaded set and no unresolved
+// trial's restore set references — including the files of a set that failed to
+// load (the next sync re-sends them).
 func (m *ObjectManager) collectLocked() error {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
@@ -184,6 +469,11 @@ func (m *ObjectManager) collectLocked() error {
 	keep := map[string]bool{}
 	for _, set := range m.loaded {
 		for _, f := range set {
+			keep[filepath.Base(f.path)] = true
+		}
+	}
+	for _, tr := range m.trials {
+		for _, f := range tr.restore {
 			keep[filepath.Base(f.path)] = true
 		}
 	}
