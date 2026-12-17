@@ -3,10 +3,12 @@ package reconcile
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/access"
 	"github.com/on-keyday/kscale/dpbroker"
@@ -61,7 +63,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 	}
 	pool := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "tcp:8443", Node: "net/g1", Nodes: []string{"net/g2", "net/g3", "net/g9"}}
 	var unresolved []string
-	routes := l4routeRequest(pool, b, cache, &unresolved)
+	routes := l4routeRequest(pool, b, cache, &unresolved, nil)
 	if len(routes) != 3 {
 		t.Fatalf("routes = %v", routes)
 	}
@@ -77,7 +79,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 
 	delete(cache, "g2.net.dp.system.kscale.local") // g2 stops reporting an address
 	unresolved = nil
-	routes = l4routeRequest(pool, b, cache, &unresolved)
+	routes = l4routeRequest(pool, b, cache, &unresolved, nil)
 	if len(routes) != 2 || routes[0].Dest.IpAddr != "198.51.100.1" || routes[1].Dest.IpAddr != "198.51.100.3" {
 		t.Fatalf("routes without g2 = %v", routes)
 	}
@@ -86,14 +88,14 @@ func TestL4RouteRequestPool(t *testing.T) {
 	}
 
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, &unresolved); len(routes) != 0 {
+	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, &unresolved, nil); len(routes) != 0 {
 		t.Fatalf("a route with no node resolving pushed %v", routes)
 	}
 	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "down (udp:9443): net/g9") {
 		t.Fatalf("unresolved = %q", unresolved)
 	}
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, &unresolved); len(routes) != 0 || len(unresolved) != 1 {
+	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, &unresolved, nil); len(routes) != 0 || len(unresolved) != 1 {
 		t.Fatalf("bad port: routes %v, unresolved %q", routes, unresolved)
 	}
 }
@@ -133,7 +135,7 @@ func TestL4RouteFromNetService(t *testing.T) {
 		out := map[string][]string{}
 		var unresolved []string
 		for _, it := range src.Desired() {
-			for _, r := range l4routeRequest(it, b, cache, &unresolved) {
+			for _, r := range l4routeRequest(it, b, cache, &unresolved, nil) {
 				k := fmt.Sprintf("%s:%d", r.Proto, r.Port)
 				out[k] = append(out[k], r.Dest.IpAddr)
 			}
@@ -153,5 +155,118 @@ func TestL4RouteFromNetService(t *testing.T) {
 	}
 	if got, want := push(), map[string][]string{"tcp:8443": {"198.51.100.2"}, "udp:7443": {"198.51.100.2"}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("one cut: pushed %v, want %v", got, want)
+	}
+}
+
+type l4Store struct {
+	items    []*pbaccess.ResourceL4RouteActionGetResponseDTO
+	onChange func()
+}
+
+func (s *l4Store) Desired() []*pbaccess.ResourceL4RouteActionGetResponseDTO { return s.items }
+func (s *l4Store) OnChange(f func())                                        { s.onChange = f }
+func (s *l4Store) Generation() uint64                                       { return 1 }
+
+func l4Peer(t *testing.T, cn string) *peer.Peer {
+	fc := &l4Conn{done: make(chan struct{})}
+	t.Cleanup(func() { close(fc.done) })
+	return peer.NewPeer(l4Client{fc}, access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(cn), nil)))
+}
+
+func l4Batch(i int) *pbstat.StatBatch {
+	return &pbstat.StatBatch{Stats: []*pbstat.Stats{
+		{NetworkSpec: &pbstat.NetworkSpecStat{Interfaces: []*pbstat.InterfaceSpecStat{{Name: "eth0", Mac: fmt.Sprintf("02:00:00:00:00:0%d", i), Ips: []string{fmt.Sprintf("198.51.100.%d/24", i)}}}}},
+		{CdnAppRealtime: &pbstat.CdnAppRealtimeStat{BoundIfaces: &pbstat.StringList{Items: []string{"eth0"}}}},
+	}}
+}
+
+// l4Pushes runs the l4_route loop with its pushes recorded (l4lb CN -> the
+// destinations of each push, in order). The tick is an hour, so the loop runs only
+// on a connect or on change(), synchronously.
+func l4Pushes(t *testing.T, grace time.Duration, now func() time.Time) (b *dpbroker.Broker, cache l4Stats, change func(), pushes map[string][][]string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	b, cache, pushes = dpbroker.New(), l4Stats{}, map[string][][]string{}
+	store := &l4Store{items: []*pbaccess.ResourceL4RouteActionGetResponseDTO{
+		{Name: "web", Port: "tcp:8081", Nodes: []string{"net/g1", "net/g2"}},
+	}}
+	push := func(_ context.Context, p *peer.Peer, req *pb.DataplaneServiceSetPortRoutesRequest) error {
+		var dests []string
+		for _, r := range req.Routes {
+			dests = append(dests, r.Dest.IpAddr)
+		}
+		pushes[p.CommonName()] = append(pushes[p.CommonName()], dests)
+		return nil
+	}
+	start := now()
+	l4routeLoop(ctx, store, cache, b, NewStatus(), newStartupHold(start, grace, now), push, time.Hour, slog.New(slog.DiscardHandler))
+	return b, cache, store.onChange, pushes
+}
+
+// TestL4RouteStartupHold: right after the control plane starts, an l4lb that
+// connects before the route's members (or before their first stats) gets no push,
+// so it keeps routing from its checkpoint; the first complete set is pushed and
+// ends the hold, after which a member that goes away is left out at once, as
+// before.
+func TestL4RouteStartupHold(t *testing.T) {
+	now := time.Unix(1000, 0)
+	b, cache, change, pushes := l4Pushes(t, time.Minute, func() time.Time { return now })
+	const lb = "lb1.l4lb.dp.system.kscale.local"
+	g1, g2 := "g1.net.dp.system.kscale.local", "g2.net.dp.system.kscale.local"
+
+	b.Add("l4lb", l4Peer(t, lb))
+	b.Add("net", l4Peer(t, g1))
+	cache[g1] = l4Batch(1)
+	change()
+	b.Add("net", l4Peer(t, g2)) // connected, no stats yet
+	now = now.Add(30 * time.Second)
+	change()
+	if len(pushes[lb]) != 0 {
+		t.Fatalf("pushed %v during the startup hold with a member unresolved", pushes[lb])
+	}
+
+	cache[g2] = l4Batch(2)
+	change()
+	if want := [][]string{{"198.51.100.1", "198.51.100.2"}}; !reflect.DeepEqual(pushes[lb], want) {
+		t.Fatalf("pushes = %v, want %v", pushes[lb], want)
+	}
+
+	delete(cache, g2) // after the hold: a member that stops resolving is left out
+	change()
+	if want := [][]string{{"198.51.100.1", "198.51.100.2"}, {"198.51.100.1"}}; !reflect.DeepEqual(pushes[lb], want) {
+		t.Fatalf("pushes = %v, want %v", pushes[lb], want)
+	}
+}
+
+// TestL4RouteStartupHoldEnds: a member still missing when the grace period ends is
+// taken as down and the rest is pushed; with no grace the partial set goes out at
+// once (the behaviour before the hold).
+func TestL4RouteStartupHoldEnds(t *testing.T) {
+	const lb = "lb1.l4lb.dp.system.kscale.local"
+	g1 := "g1.net.dp.system.kscale.local"
+
+	now := time.Unix(1000, 0)
+	b, cache, change, pushes := l4Pushes(t, time.Minute, func() time.Time { return now })
+	b.Add("l4lb", l4Peer(t, lb))
+	b.Add("net", l4Peer(t, g1))
+	cache[g1] = l4Batch(1)
+	change()
+	if len(pushes[lb]) != 0 {
+		t.Fatalf("pushed %v during the startup hold", pushes[lb])
+	}
+	now = now.Add(time.Minute)
+	change()
+	if want := [][]string{{"198.51.100.1"}}; !reflect.DeepEqual(pushes[lb], want) {
+		t.Fatalf("after the grace period: pushes = %v, want %v", pushes[lb], want)
+	}
+
+	b, cache, change, pushes = l4Pushes(t, 0, time.Now)
+	b.Add("l4lb", l4Peer(t, lb))
+	b.Add("net", l4Peer(t, g1))
+	cache[g1] = l4Batch(1)
+	change()
+	if want := [][]string{nil, {"198.51.100.1"}}; !reflect.DeepEqual(pushes[lb], want) {
+		t.Fatalf("no grace: pushes = %v, want %v", pushes[lb], want)
 	}
 }

@@ -226,6 +226,13 @@ func commonNameToAuthority(cn string, root access.RootAuthority) (access.Authori
 	return a, nil
 }
 
+// l4RouteStartupGrace is how long after the control plane starts the l4_route loop
+// keeps from pushing a port-route set that leaves a member out (reconcile.L4Route):
+// the time the nodes have to reconnect (a dataplane retries every 5s) and send their
+// first stats (every 2s) before a member still missing is taken as down. The l4lb
+// keeps the routes of its checkpoint meanwhile.
+const l4RouteStartupGrace = 60 * time.Second
+
 // sessionGuardInterval is how often the control plane checks the certificates of the
 // connections it has admitted (ca.SessionGuard.Sweep): the most a connection outlives its
 // certificate's NotAfter. A revoke does not wait for it.
@@ -893,7 +900,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.L4LbObject(ctx, l4lbObjectStore, broker, reconcileStatus, logger)
 	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes): the
 	// l4_routes plus a route per port of each net_service with a connected connector.
-	reconcile.L4Route(ctx, routeSource, statCache, broker, reconcileStatus, logger)
+	reconcile.L4Route(ctx, routeSource, statCache, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
 	// and delete expired declarations.
 	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
