@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
@@ -115,4 +116,35 @@ func (a *LinkAttacher) Close() error {
 	}
 	a.attachedLink = nil
 	return nil
+}
+
+// balancerProgName is the kernel's name for the balancer's XDP program: its
+// function in lb.o (coreBindings.LBMain), within BPF_OBJ_NAME_LEN.
+const balancerProgName = "lb_main"
+
+// XDPAttached reports whether the balancer's XDP program is attached to the
+// interface named iface, whichever process attached it. The balancer attaches
+// through netlink without a BPF link (AttachToLink), so its program stays
+// attached, with the maps it uses, after the process that attached it exits;
+// only Close detaches it. A program of another name (another tool's XDP left
+// on the interface) is not the balancer and gives false.
+func XDPAttached(iface string) (bool, error) {
+	link, err := netlink.LinkByName(iface)
+	if err != nil {
+		return false, err
+	}
+	x := link.Attrs().Xdp
+	if x == nil || !x.Attached || x.ProgId == 0 {
+		return false, nil
+	}
+	prog, err := ebpf.NewProgramFromID(ebpf.ProgramID(x.ProgId))
+	if err != nil {
+		return false, fmt.Errorf("xdp program %d on %s: %w", x.ProgId, iface, err)
+	}
+	defer prog.Close()
+	info, err := prog.Info()
+	if err != nil {
+		return false, fmt.Errorf("xdp program %d on %s: %w", x.ProgId, iface, err)
+	}
+	return info.Name == balancerProgName, nil
 }

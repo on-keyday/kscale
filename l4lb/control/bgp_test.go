@@ -86,6 +86,8 @@ func newBGPController(t *testing.T) (*Controller, *portFilterDriver) {
 		}
 		return bgpNode, nil
 	}
+	c.xdpAttached = func(string) (bool, error) { return false, nil } // a stub driver attaches nothing
+	c.bgpDrainSettle = 50 * time.Millisecond
 	c.bgpPollEvery = 50 * time.Millisecond
 	c.bgpRetryMin = 50 * time.Millisecond
 	t.Cleanup(c.CloseBGP)

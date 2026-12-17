@@ -150,19 +150,34 @@ type Controller struct {
 	// is never taken with mu held; the fields below it are under mu, except
 	// bgpCancel / bgpDone (under bgpMu) and bgpKick.
 	bgpMu         sync.Mutex
-	bgpCancel     context.CancelFunc
+	bgpCancel     context.CancelCauseFunc
 	bgpDone       chan struct{}
 	bgpKick       chan struct{}
 	bgpSet        dataplane.BgpSpeakerSetting
 	bgpSp         *speaker.Speaker // the running speaker, nil when none
 	bgpLeftOut    []string         // the last decision's VIPs left out, and why
 	bgpNotRunning string           // why no speaker runs while one is declared
+	// bgpStopping: Stop is withdrawing the routes before it detaches (the
+	// balancer counts as not running for the decision).
+	bgpStopping bool
 	// ifaceAddr finds the bound interface's IPv4 address (interfaceIPv4;
 	// tests replace it), bgpPollEvery and bgpRetryMin pace the loop and the
 	// speaker's redial (0: the speaker's default).
 	ifaceAddr    func(string) (netip.Addr, error)
 	bgpPollEvery time.Duration
 	bgpRetryMin  time.Duration
+	// xdpAttached reports whether the balancer's XDP program is attached to
+	// the interface (l4lbdrv.XDPAttached; tests replace it): whether the data
+	// plane forwards whatever this process does (bgp.go, graceful restart).
+	xdpAttached func(string) (bool, error)
+	// bgpRestartTime is the graceful restart time the speaker advertises and
+	// the longest End-of-RIB is held for a balancer that is not back yet;
+	// bgpDrainWait bounds how long Stop waits for the withdrawal to be sent
+	// and bgpDrainSettle is how long it then gives the router (bgp.go).
+	bgpRestartTime time.Duration
+	bgpDrainWait   time.Duration
+	bgpDrainSettle time.Duration
+	bgpForwarding  *xdpForwarding
 }
 
 // objectIdentity is what a driver was built from: the object paths and pin dir,
@@ -378,7 +393,7 @@ func (c *Controller) SetPortFilter(vips []dataplane.PortFilterVIP) error {
 // routing salt) and the given driver factory. logger is used for live SyncSecret
 // programming (may be nil).
 func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *Controller {
-	return &Controller{
+	c := &Controller{
 		fix:          fix,
 		dyn:          &l4lbdrv.DynamicConfig{MTU: 1500, RoutingRandom: [4]byte{0xa5, 0xa5, 0xa5, 0xa5}},
 		factory:      factory,
@@ -389,7 +404,17 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 		bgpKick:      make(chan struct{}, 1),
 		ifaceAddr:    interfaceIPv4,
 		bgpPollEvery: bgpPoll,
+		xdpAttached:  l4lbdrv.XDPAttached,
+		// The restart time covers the agent's restart, plus the restore of the
+		// last applied config (the default --restore-after is a minute) when
+		// the control plane is unreachable; 120s is also the common default
+		// of routers' restart timers.
+		bgpRestartTime: 120 * time.Second,
+		bgpDrainWait:   5 * time.Second,
+		bgpDrainSettle: time.Second,
 	}
+	c.bgpForwarding = &xdpForwarding{c: c}
+	return c
 }
 
 // DpType identifies this dataplane to the common substrate (dataplane.Hooks).
@@ -590,10 +615,14 @@ func (c *Controller) SetBalancerObject(binPath, cryptoBin, pinDir string) error 
 	return nil
 }
 
-// Stop tears the eBPF instance down.
+// Stop tears the eBPF instance down. A running BGP speaker first withdraws
+// this node's VIP routes (drainBGPBeforeStop), so the router moves the traffic
+// before the program is detached rather than after.
 func (c *Controller) Stop() error {
+	c.drainBGPBeforeStop()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.bgpStopping = false
 	if c.drv == nil {
 		return fmt.Errorf("l4lb: not started")
 	}

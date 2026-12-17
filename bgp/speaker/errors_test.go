@@ -148,7 +148,7 @@ func establishWithSpeaker(t *testing.T) *testRouter {
 	if p := r.next(); p.Header.Type != wire.BGPType_Open {
 		t.Fatalf("first message %v, want OPEN", p.Header.Type)
 	}
-	r.send(encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1")))
+	r.send(encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1"), nil))
 	r.send(encodeKeepalive())
 	if p := r.next(); p.Header.Type != wire.BGPType_Keepalive {
 		t.Fatalf("answer to OPEN %v, want KEEPALIVE", p.Header.Type)
@@ -160,6 +160,10 @@ func establishWithSpeaker(t *testing.T) *testRouter {
 		}
 		if u := p.Update(); len(u.Nlri) == 1 {
 			if got, _ := fromPrefix(u.Nlri[0]); got == p1 {
+				// The route set was complete: End-of-RIB follows it.
+				if p := r.next(); p.Header.Type != wire.BGPType_Update || !isEndOfRIB(p.Update()) {
+					t.Fatalf("after the announcement: %v, want End-of-RIB", p.Header.Type)
+				}
 				return r
 			}
 		}

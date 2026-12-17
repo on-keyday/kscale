@@ -6,7 +6,9 @@
 // router learns one path per healthy node: with equal MEDs it spreads flows
 // over all of them (ECMP), with distinct MEDs it uses the lowest and keeps the
 // others as installed backups (active / standby). A node that stops, or whose
-// session drops, loses its paths at the router without anyone else acting.
+// session drops, loses its paths at the router without anyone else acting;
+// a node whose agent restarts while its data plane keeps forwarding keeps
+// them over the restart by graceful restart (see the l4lb's bgp.go).
 package vipadvert
 
 import (

@@ -83,8 +83,12 @@ func main() {
 	}
 
 	// The BGP speaker (bgp_speaker resource) runs only once the control plane
-	// declares a session for this node; on the way out it sends Cease, so the
-	// router drops this node's VIP routes at once instead of at hold expiry.
+	// declares a session for this node. On the way out the XDP program stays
+	// attached and forwarding (only StopDataplane detaches it), so the speaker
+	// leaves for a restart: a router that helps graceful restart keeps this
+	// node's VIP routes until the next process's End-of-RIB or the restart
+	// time. With nothing attached it sends Cease, and the router drops the
+	// routes at once instead of at hold expiry (control.Controller.CloseBGP).
 	defer ctrl.CloseBGP()
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,

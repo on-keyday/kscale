@@ -28,7 +28,42 @@ type Config struct {
 	// doubles up to one minute. 0 means 5s.
 	RetryMin time.Duration
 	Logger   *slog.Logger
+	// GracefulRestart, with a RestartTime, has the speaker advertise the
+	// Graceful Restart capability (RFC 4724) for IPv4 unicast.
+	GracefulRestart GracefulRestart
 }
+
+// GracefulRestart configures the speaker's side of RFC 4724.
+//
+// The speaker advertises the capability on every OPEN, with the R bit on the
+// OPENs before its first Established session (a new Speaker is a restarted
+// BGP process as far as the peer can tell) and the F bit set from Forwarding.
+// It sends End-of-RIB once the route set is complete (SetRoutes, not
+// SetPendingRoutes). A Run ended with ErrRestart closes the connection
+// without a NOTIFICATION when the peer advertised the capability too, so the
+// peer keeps our routes, marked stale, for RestartTime (RFC 4724 4.2). The N
+// bit of RFC 8538 is not advertised: any NOTIFICATION, a hold timer expiry
+// included, still makes the peer drop our routes at once.
+type GracefulRestart struct {
+	// RestartTime is how long, in seconds, the peer keeps our routes after the
+	// connection closes without a NOTIFICATION, waiting for a new session.
+	// 0: the capability is not advertised. At most 4095.
+	RestartTime uint16
+	// Forwarding says whether the forwarding state for the routes we announce
+	// was kept across the previous restart (the F bit); asked on each OPEN.
+	// nil: never. A peer that gets F = 0 drops our stale routes at once.
+	Forwarding ForwardingState
+}
+
+// ForwardingState reports whether the data plane behind the announced routes
+// still forwards.
+type ForwardingState interface {
+	ForwardingPreserved() bool
+}
+
+// ErrRestart, as the cause of the context Run was given (context.WithCancelCause),
+// asks the speaker to leave for a restart: see GracefulRestart.
+var ErrRestart = errors.New("bgp: speaker leaving for a restart")
 
 // Route is one route the speaker originates.
 type Route struct {
@@ -40,14 +75,20 @@ type Route struct {
 // Speaker keeps one session to Config.Peer and makes the peer's view of our
 // announcements match the set given to SetRoutes. When the session ends the
 // peer drops every route it learned over it; that is how a stopped speaker
-// withdraws.
+// withdraws. The exception is a restart under graceful restart
+// (Config.GracefulRestart): the peer keeps the routes, stale, until the
+// restarted speaker's End-of-RIB or the restart time.
 type Speaker struct {
-	cfg     Config
-	log     *slog.Logger
-	mu      sync.Mutex
-	want    map[netip.Prefix]Route
-	changed chan struct{}
-	status  Status // under mu
+	cfg      Config
+	log      *slog.Logger
+	mu       sync.Mutex
+	want     map[netip.Prefix]Route
+	complete bool // want is the whole set: End-of-RIB may follow it (under mu)
+	changed  chan struct{}
+	status   Status // under mu
+	// restarted: no session of this Speaker has reached Established yet (the
+	// R bit). Only the Run goroutine touches it.
+	restarted bool
 }
 
 // Status is what the speaker can tell about its session.
@@ -69,6 +110,11 @@ type Status struct {
 	// LastDiscard is why the last of them could not be read ("" before the
 	// first).
 	LastDiscard string
+	// GracefulRestart: both sides advertised the Graceful Restart capability
+	// in the current session (false when not Established).
+	GracefulRestart bool
+	// EndOfRIBSent: End-of-RIB was sent in the current session.
+	EndOfRIBSent bool
 }
 
 // Status returns the session's current state.
@@ -97,12 +143,27 @@ func New(cfg Config) *Speaker {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, changed: make(chan struct{}, 1)}
+	return &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, changed: make(chan struct{}, 1), restarted: true}
 }
 
 // SetRoutes replaces the set of routes to announce. A prefix given twice keeps
 // the last route. A set with a route that is not IPv4 is refused as a whole.
+// The set is complete: once it is announced the speaker sends End-of-RIB, if
+// it has not in this session.
 func (s *Speaker) SetRoutes(routes []Route) error {
+	return s.setRoutes(routes, true)
+}
+
+// SetPendingRoutes is SetRoutes for a set that is not complete yet: it is
+// announced, but End-of-RIB is held back until a SetRoutes. Until then a peer
+// that kept our routes from before a restart (GracefulRestart) keeps the ones
+// not announced again, as stale. Once End-of-RIB is sent, it is the same as
+// SetRoutes for the rest of the session.
+func (s *Speaker) SetPendingRoutes(routes []Route) error {
+	return s.setRoutes(routes, false)
+}
+
+func (s *Speaker) setRoutes(routes []Route, complete bool) error {
 	want := make(map[netip.Prefix]Route, len(routes))
 	for _, r := range routes {
 		if !r.Prefix.IsValid() || !r.Prefix.Addr().Is4() {
@@ -115,7 +176,7 @@ func (s *Speaker) SetRoutes(routes []Route) error {
 		want[r.Prefix] = r
 	}
 	s.mu.Lock()
-	s.want = want
+	s.want, s.complete = want, complete
 	s.mu.Unlock()
 	select {
 	case s.changed <- struct{}{}:
@@ -124,14 +185,14 @@ func (s *Speaker) SetRoutes(routes []Route) error {
 	return nil
 }
 
-func (s *Speaker) wanted() map[netip.Prefix]Route {
+func (s *Speaker) wanted() (map[netip.Prefix]Route, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := make(map[netip.Prefix]Route, len(s.want))
 	for p, r := range s.want {
 		m[p] = r
 	}
-	return m
+	return m, s.complete
 }
 
 // validate refuses a configuration that could only produce an OPEN the peer
@@ -146,12 +207,18 @@ func (c *Config) validate() error {
 	if c.HoldTime == 1 || c.HoldTime == 2 {
 		return fmt.Errorf("bgp: hold time %d: must be 0 or at least 3 (RFC 4271 4.2)", c.HoldTime)
 	}
+	if c.GracefulRestart.RestartTime > 4095 {
+		return fmt.Errorf("bgp: restart time %d: at most 4095 seconds (RFC 4724 3)", c.GracefulRestart.RestartTime)
+	}
 	return nil
 }
 
 // Run keeps a session up until ctx is done, reconnecting with backoff. When ctx
 // is done it sends a Cease NOTIFICATION, so the peer drops our routes at once
-// rather than at hold-timer expiry.
+// rather than at hold-timer expiry; but when ctx was cancelled with ErrRestart
+// as its cause and graceful restart was negotiated in the session, it closes
+// the connection without one, so the peer keeps our routes for the restart
+// time (GracefulRestart).
 func (s *Speaker) Run(ctx context.Context) error {
 	if err := s.cfg.validate(); err != nil {
 		return err
@@ -162,6 +229,7 @@ func (s *Speaker) Run(ctx context.Context) error {
 		err := s.session(ctx, &established)
 		s.setStatus(func(st *Status) {
 			st.Established, st.Since, st.Advertised = false, time.Time{}, nil
+			st.GracefulRestart, st.EndOfRIBSent = false, false
 			if err != nil && ctx.Err() == nil {
 				st.LastError = err.Error()
 			}
@@ -424,7 +492,13 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	msgs := readLoop(nc, done)
 
 	// OpenSent
-	if err := c.send(encodeOpen(s.cfg.LocalAS, s.cfg.HoldTime, s.cfg.RouterID)); err != nil {
+	var gr *openGR
+	if g := s.cfg.GracefulRestart; g.RestartTime > 0 {
+		gr = &openGR{restartTime: g.RestartTime, restarting: s.restarted, families: true,
+			forwarding: g.Forwarding != nil && g.Forwarding.ForwardingPreserved()}
+		s.log.Info("bgp graceful restart capability", "restart_time", g.RestartTime, "restarting", gr.restarting, "forwarding_preserved", gr.forwarding)
+	}
+	if err := c.send(encodeOpen(s.cfg.LocalAS, s.cfg.HoldTime, s.cfg.RouterID, gr)); err != nil {
 		return err
 	}
 	p, err := c.next(ctx, msgs, 4*time.Minute)
@@ -454,15 +528,20 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	if p.Header.Type != wire.BGPType_Keepalive {
 		return c.notify(&NotificationError{Code: 5})
 	}
-	s.log.Info("bgp established", "peer", s.cfg.Peer, "hold", hold)
+	// Graceful restart holds when both sides advertised the capability; the
+	// peer as a helper needs no family of its own.
+	grNegotiated := gr != nil && gracefulRestartOf(o.Options).present
+	s.log.Info("bgp established", "peer", s.cfg.Peer, "hold", hold, "graceful_restart", grNegotiated)
 	*established = true
+	s.restarted = false
 
 	// Established. iBGP or eBGP follows the AS the peer sent: with PeerAS 0
 	// (any) the configuration does not say.
 	ibgp := o.As == s.cfg.LocalAS
 	advertised := map[netip.Prefix]Route{}
+	eorSent := false
 	sync := func() error {
-		want := s.wanted()
+		want, complete := s.wanted()
 		updates, add, del, err := encodeDiff(advertised, want, s.cfg.LocalAS, ibgp)
 		if err != nil {
 			return err
@@ -482,9 +561,19 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 		}
 		slices.SortFunc(sent, netip.Prefix.Compare)
 		s.setStatus(func(st *Status) { st.Advertised = sent })
+		if complete && !eorSent {
+			// The initial update is complete (RFC 4724 2): a peer that kept our
+			// routes from the last session drops the ones not announced again.
+			if err := c.send(encodeEndOfRIB()); err != nil {
+				return err
+			}
+			eorSent = true
+			s.log.Info("bgp end-of-rib sent", "routes", len(want))
+			s.setStatus(func(st *Status) { st.EndOfRIBSent = true })
+		}
 		return nil
 	}
-	s.setStatus(func(st *Status) { st.Established, st.Since = true, time.Now() })
+	s.setStatus(func(st *Status) { st.Established, st.Since, st.GracefulRestart = true, time.Now(), grNegotiated })
 	if err := sync(); err != nil {
 		return err
 	}
@@ -493,6 +582,13 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	for {
 		select {
 		case <-ctx.Done():
+			if grNegotiated && errors.Is(context.Cause(ctx), ErrRestart) {
+				// No NOTIFICATION: the connection just closes, and the peer
+				// keeps our routes as stale for the restart time.
+				s.log.Info("bgp session closed for a restart; the peer keeps our routes for the restart time",
+					"peer", s.cfg.Peer, "restart_time", s.cfg.GracefulRestart.RestartTime)
+				return ctx.Err()
+			}
 			c.send(encodeNotification(6, 2, nil))
 			return ctx.Err()
 		case <-keepalive:
@@ -610,6 +706,8 @@ func describeCapabilities(opts []wire.BGPOption) []string {
 			c := &(*caps)[j]
 			if mp := c.MultiProtocol(); mp != nil {
 				out = append(out, fmt.Sprintf("mp(afi=%d,safi=%d)", mp.Afi, mp.Safi))
+			} else if g := c.GracefulRestart(); g != nil {
+				out = append(out, fmt.Sprintf("gr(time=%d,r=%v,families=%d)", g.RestartTime(), g.RestartState(), len(g.Families)))
 			} else {
 				out = append(out, fmt.Sprintf("%v(len=%d)", c.Code, c.Len))
 			}

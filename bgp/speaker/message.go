@@ -37,13 +37,46 @@ func packet(typ wire.BGPType, bodyLen int, set func(*wire.BGPPacket) bool) ([]by
 	return p.Append(nil)
 }
 
-func encodeOpen(localAS, hold uint16, routerID netip.Addr) ([]byte, error) {
+// openGR is the Graceful Restart capability an OPEN carries (RFC 4724 3).
+type openGR struct {
+	restartTime uint16 // seconds, at most 4095
+	restarting  bool   // R: the speaker has restarted
+	// families: advertise IPv4 unicast as a family whose forwarding state the
+	// speaker can keep across a restart. Without it the capability says the
+	// speaker only helps a restarting peer.
+	families   bool
+	forwarding bool // F for IPv4 unicast: the forwarding state was kept
+}
+
+func encodeOpen(localAS, hold uint16, routerID netip.Addr, gr *openGR) ([]byte, error) {
 	if !routerID.Is4() {
 		return nil, errors.New("bgp: router id must be IPv4")
 	}
 	mp := wire.Capability{Code: wire.CapabilityCode_Multiprotocol, Len: 4}
 	mp.SetMultiProtocol(wire.MultiProtocolCapability{Afi: uint16(wire.AFI_IPv4), Safi: uint8(wire.SAFI_Unicast)})
 	caps := []wire.Capability{mp}
+	if gr != nil {
+		if gr.restartTime > 4095 {
+			return nil, fmt.Errorf("bgp: restart time %d exceeds 4095 seconds", gr.restartTime)
+		}
+		var g wire.GracefulRestartCapability
+		g.SetRestartState(gr.restarting)
+		g.SetRestartTime(gr.restartTime)
+		if gr.families {
+			f := wire.GracefulRestartFamily{Afi: uint16(wire.AFI_IPv4), Safi: uint8(wire.SAFI_Unicast)}
+			f.SetForwardingState(gr.forwarding)
+			g.Families = []wire.GracefulRestartFamily{f}
+		}
+		b, err := g.Append(nil)
+		if err != nil {
+			return nil, err
+		}
+		c := wire.Capability{Code: wire.CapabilityCode_GracefulRestart, Len: uint8(len(b))}
+		if !c.SetGracefulRestart(g) {
+			return nil, errors.New("bgp: cannot set the graceful restart capability")
+		}
+		caps = append(caps, c)
+	}
 	capsLen := 0
 	for i := range caps {
 		b, err := caps[i].Append(nil)
@@ -72,6 +105,51 @@ func encodeOpen(localAS, hold uint16, routerID netip.Addr) ([]byte, error) {
 		return nil, err
 	}
 	return packet(wire.BGPType_Open, len(body), func(p *wire.BGPPacket) bool { return p.SetOpen(o) })
+}
+
+// peerGR is what an OPEN's Graceful Restart capability says, for IPv4 unicast.
+type peerGR struct {
+	present     bool   // the capability was sent
+	restartTime uint16 // seconds
+	restarting  bool   // R
+	ipv4        bool   // IPv4 unicast is one of its families
+	forwarding  bool   // F for IPv4 unicast
+}
+
+// gracefulRestartOf reads the Graceful Restart capability from an OPEN's
+// options. A speaker must send at most one (RFC 4724 3); of several, the last
+// is used.
+func gracefulRestartOf(opts []wire.BGPOption) peerGR {
+	var out peerGR
+	for i := range opts {
+		caps := opts[i].Capabilities()
+		if caps == nil {
+			continue
+		}
+		for j := range *caps {
+			g := (*caps)[j].GracefulRestart()
+			if g == nil {
+				continue
+			}
+			out = peerGR{present: true, restartTime: g.RestartTime(), restarting: g.RestartState()}
+			for _, f := range g.Families {
+				if f.Afi == uint16(wire.AFI_IPv4) && f.Safi == uint8(wire.SAFI_Unicast) {
+					out.ipv4, out.forwarding = true, f.ForwardingState()
+				}
+			}
+		}
+	}
+	return out
+}
+
+// isEndOfRIB reports whether u is the IPv4 unicast End-of-RIB marker: an UPDATE
+// with no withdrawn routes, no path attributes and no NLRI (RFC 4724 2).
+func isEndOfRIB(u *wire.Update) bool {
+	return len(u.WithdrawnRoutes.Data) == 0 && len(u.PathAttr.Data) == 0 && len(u.Nlri) == 0
+}
+
+func encodeEndOfRIB() ([]byte, error) {
+	return encodeUpdate(nil, nil, updateAttrs{})
 }
 
 func encodeKeepalive() ([]byte, error) {

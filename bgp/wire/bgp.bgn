@@ -3,7 +3,8 @@ config.go.package = "wire"
 # BGP-4 message wire format: the subset kscale needs to announce and withdraw
 # its own prefixes to one upstream router.
 #
-#   RFC 4271 (BGP-4), RFC 5492 (capabilities), RFC 4760 (multiprotocol).
+#   RFC 4271 (BGP-4), RFC 5492 (capabilities), RFC 4760 (multiprotocol),
+#   RFC 4724 (graceful restart; the N bit of RFC 8538).
 #
 # Cut from the large brgen example (example/bgp.bgn in the brgen repo) with
 # two fixes against the RFCs:
@@ -54,6 +55,7 @@ enum CapabilityCode:
     :u8
     multiprotocol = 1
     route_refresh = 2
+    graceful_restart = 64
     four_octet_as = 65
 
 format MultiProtocolCapability:
@@ -61,11 +63,32 @@ format MultiProtocolCapability:
     reserved :u8
     safi     :u8
 
+# One address family whose routes the restarting speaker can keep forwarding
+# for (RFC 4724 3). forwarding_state is the F bit: the forwarding state was
+# preserved across the previous restart.
+format GracefulRestartFamily:
+    afi              :u16
+    safi             :u8
+    forwarding_state :u1
+    reserved         :u7
+
+# RFC 4724 3: the restart flags (R: the speaker has restarted; N, RFC 8538:
+# the speaker applies graceful restart to a NOTIFICATION other than Hard
+# Reset), the restart time in seconds, then the families. No families: the
+# speaker only helps a restarting peer.
+format GracefulRestartCapability:
+    restart_state :u1
+    notification  :u1
+    reserved      :u2
+    restart_time  :u12
+    families      :[..]GracefulRestartFamily
+
 format Capability:
     code :CapabilityCode
     len  :u8
     match code:
         CapabilityCode.multiprotocol => multi_protocol :MultiProtocolCapability(input=input.subrange(len))
+        CapabilityCode.graceful_restart => graceful_restart :GracefulRestartCapability(input=input.subrange(len))
         .. => data :[len]u8
 
 format BGPOption:

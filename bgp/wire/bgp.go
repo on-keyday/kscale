@@ -40,35 +40,35 @@ type BGPHeader struct {
 	Type   BGPType
 }
 
-func (b *BGPHeader) Write(tmp166 io.Writer) error {
-	tmp1638 := [16]uint8{}
-	tmp1638[0] = 255
-	tmp1638[1] = 255
-	tmp1638[2] = 255
-	tmp1638[3] = 255
-	tmp1638[4] = 255
-	tmp1638[5] = 255
-	tmp1638[6] = 255
-	tmp1638[7] = 255
-	tmp1638[8] = 255
-	tmp1638[9] = 255
-	tmp1638[10] = 255
-	tmp1638[11] = 255
-	tmp1638[12] = 255
-	tmp1638[13] = 255
-	tmp1638[14] = 255
-	tmp1638[15] = 255
-	if _, err := tmp166.Write(tmp1638[:16]); err != nil {
+func (b *BGPHeader) Write(tmp179 io.Writer) error {
+	tmp1816 := [16]uint8{}
+	tmp1816[0] = 255
+	tmp1816[1] = 255
+	tmp1816[2] = 255
+	tmp1816[3] = 255
+	tmp1816[4] = 255
+	tmp1816[5] = 255
+	tmp1816[6] = 255
+	tmp1816[7] = 255
+	tmp1816[8] = 255
+	tmp1816[9] = 255
+	tmp1816[10] = 255
+	tmp1816[11] = 255
+	tmp1816[12] = 255
+	tmp1816[13] = 255
+	tmp1816[14] = 255
+	tmp1816[15] = 255
+	if _, err := tmp179.Write(tmp1816[:16]); err != nil {
 		return err
 	}
-	tmp113 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp113[:], uint16(b.Length))
-	if _, err := tmp166.Write(tmp113[:2]); err != nil {
+	tmp98 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp98[:], uint16(b.Length))
+	if _, err := tmp179.Write(tmp98[:2]); err != nil {
 		return err
 	}
-	tmp40 := [1]uint8{}
-	tmp40[0] = uint8(b.Type)
-	if _, err := tmp166.Write(tmp40[:1]); err != nil {
+	tmp38 := [1]uint8{}
+	tmp38[0] = uint8(b.Type)
+	if _, err := tmp179.Write(tmp38[:1]); err != nil {
 		return err
 	}
 	return nil
@@ -88,43 +88,43 @@ func (s *BGPHeader) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPHeader) EncodeSlice(tmp166 []byte, tmp166Offset *int) error {
-	tmp1638 := []uint8{}
-	if len(tmp166)-*tmp166Offset < int(16) {
+func (b *BGPHeader) EncodeSlice(tmp179 []byte, tmp179Offset *int) error {
+	tmp1816 := []uint8{}
+	if len(tmp179)-*tmp179Offset < int(16) {
 		return errors.New("not enough space to reserve data for field \"BGPHeader::Marker\"")
 	}
-	tmp1638 = tmp166[*tmp166Offset : *tmp166Offset+int(16)]
-	tmp1638[0] = 255
-	tmp1638[1] = 255
-	tmp1638[2] = 255
-	tmp1638[3] = 255
-	tmp1638[4] = 255
-	tmp1638[5] = 255
-	tmp1638[6] = 255
-	tmp1638[7] = 255
-	tmp1638[8] = 255
-	tmp1638[9] = 255
-	tmp1638[10] = 255
-	tmp1638[11] = 255
-	tmp1638[12] = 255
-	tmp1638[13] = 255
-	tmp1638[14] = 255
-	tmp1638[15] = 255
-	*tmp166Offset += int(16)
-	tmp113 := []uint8{}
-	if len(tmp166)-*tmp166Offset < int(2) {
+	tmp1816 = tmp179[*tmp179Offset : *tmp179Offset+int(16)]
+	tmp1816[0] = 255
+	tmp1816[1] = 255
+	tmp1816[2] = 255
+	tmp1816[3] = 255
+	tmp1816[4] = 255
+	tmp1816[5] = 255
+	tmp1816[6] = 255
+	tmp1816[7] = 255
+	tmp1816[8] = 255
+	tmp1816[9] = 255
+	tmp1816[10] = 255
+	tmp1816[11] = 255
+	tmp1816[12] = 255
+	tmp1816[13] = 255
+	tmp1816[14] = 255
+	tmp1816[15] = 255
+	*tmp179Offset += int(16)
+	tmp98 := []uint8{}
+	if len(tmp179)-*tmp179Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"BGPHeader::Length\"")
 	}
-	tmp113 = tmp166[*tmp166Offset : *tmp166Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp113[:], uint16(b.Length))
-	*tmp166Offset += int(2)
-	tmp40 := []uint8{}
-	if len(tmp166)-*tmp166Offset < int(1) {
+	tmp98 = tmp179[*tmp179Offset : *tmp179Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp98[:], uint16(b.Length))
+	*tmp179Offset += int(2)
+	tmp38 := []uint8{}
+	if len(tmp179)-*tmp179Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"BGPHeader::Type\"")
 	}
-	tmp40 = tmp166[*tmp166Offset : *tmp166Offset+int(1)]
-	tmp40[0] = uint8(b.Type)
-	*tmp166Offset += int(1)
+	tmp38 = tmp179[*tmp179Offset : *tmp179Offset+int(1)]
+	tmp38[0] = uint8(b.Type)
+	*tmp179Offset += int(1)
 	return nil
 }
 func (s *BGPHeader) Encode(buf []byte) ([]byte, error) {
@@ -142,32 +142,32 @@ func (s *BGPHeader) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPHeader) Append(tmp166 []byte) ([]byte, error) {
-	tmp1638 := [16]uint8{}
-	tmp1638[0] = 255
-	tmp1638[1] = 255
-	tmp1638[2] = 255
-	tmp1638[3] = 255
-	tmp1638[4] = 255
-	tmp1638[5] = 255
-	tmp1638[6] = 255
-	tmp1638[7] = 255
-	tmp1638[8] = 255
-	tmp1638[9] = 255
-	tmp1638[10] = 255
-	tmp1638[11] = 255
-	tmp1638[12] = 255
-	tmp1638[13] = 255
-	tmp1638[14] = 255
-	tmp1638[15] = 255
-	tmp166 = append(tmp166, tmp1638[:16]...)
-	tmp113 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp113[:], uint16(b.Length))
-	tmp166 = append(tmp166, tmp113[:2]...)
-	tmp40 := [1]uint8{}
-	tmp40[0] = uint8(b.Type)
-	tmp166 = append(tmp166, tmp40[:1]...)
-	return tmp166, nil
+func (b *BGPHeader) Append(tmp179 []byte) ([]byte, error) {
+	tmp1816 := [16]uint8{}
+	tmp1816[0] = 255
+	tmp1816[1] = 255
+	tmp1816[2] = 255
+	tmp1816[3] = 255
+	tmp1816[4] = 255
+	tmp1816[5] = 255
+	tmp1816[6] = 255
+	tmp1816[7] = 255
+	tmp1816[8] = 255
+	tmp1816[9] = 255
+	tmp1816[10] = 255
+	tmp1816[11] = 255
+	tmp1816[12] = 255
+	tmp1816[13] = 255
+	tmp1816[14] = 255
+	tmp1816[15] = 255
+	tmp179 = append(tmp179, tmp1816[:16]...)
+	tmp98 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp98[:], uint16(b.Length))
+	tmp179 = append(tmp179, tmp98[:2]...)
+	tmp38 := [1]uint8{}
+	tmp38[0] = uint8(b.Type)
+	tmp179 = append(tmp179, tmp38[:1]...)
+	return tmp179, nil
 }
 func (s *BGPHeader) MustAppend(buf []byte) []byte {
 	var err error
@@ -177,32 +177,32 @@ func (s *BGPHeader) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPHeader) encodedSize(tmp166 int) (int, error) {
-	tmp1638 := [16]uint8{}
-	tmp1638[0] = 255
-	tmp1638[1] = 255
-	tmp1638[2] = 255
-	tmp1638[3] = 255
-	tmp1638[4] = 255
-	tmp1638[5] = 255
-	tmp1638[6] = 255
-	tmp1638[7] = 255
-	tmp1638[8] = 255
-	tmp1638[9] = 255
-	tmp1638[10] = 255
-	tmp1638[11] = 255
-	tmp1638[12] = 255
-	tmp1638[13] = 255
-	tmp1638[14] = 255
-	tmp1638[15] = 255
-	tmp166 += int(16)
-	tmp113 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp113[:], uint16(b.Length))
-	tmp166 += int(2)
-	tmp40 := [1]uint8{}
-	tmp40[0] = uint8(b.Type)
-	tmp166 += int(1)
-	return tmp166, nil
+func (b *BGPHeader) encodedSize(tmp179 int) (int, error) {
+	tmp1816 := [16]uint8{}
+	tmp1816[0] = 255
+	tmp1816[1] = 255
+	tmp1816[2] = 255
+	tmp1816[3] = 255
+	tmp1816[4] = 255
+	tmp1816[5] = 255
+	tmp1816[6] = 255
+	tmp1816[7] = 255
+	tmp1816[8] = 255
+	tmp1816[9] = 255
+	tmp1816[10] = 255
+	tmp1816[11] = 255
+	tmp1816[12] = 255
+	tmp1816[13] = 255
+	tmp1816[14] = 255
+	tmp1816[15] = 255
+	tmp179 += int(16)
+	tmp98 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp98[:], uint16(b.Length))
+	tmp179 += int(2)
+	tmp38 := [1]uint8{}
+	tmp38[0] = uint8(b.Type)
+	tmp179 += int(1)
+	return tmp179, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -211,8 +211,8 @@ func (s *BGPHeader) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (b *BGPHeader) Read(tmp167 io.Reader) error {
-	if _, err := io.ReadFull(tmp167, b.Marker[0:0+16]); err != nil {
+func (b *BGPHeader) Read(tmp180 io.Reader) error {
+	if _, err := io.ReadFull(tmp180, b.Marker[0:0+16]); err != nil {
 		return err
 	}
 	if !(b.Marker[0] == 255) {
@@ -263,18 +263,18 @@ func (b *BGPHeader) Read(tmp167 io.Reader) error {
 	if !(b.Marker[15] == 255) {
 		return errors.New("Assertion failed")
 	}
-	tmp114 := [2]uint8{}
-	if _, err := io.ReadFull(tmp167, tmp114[0:0+2]); err != nil {
+	tmp99 := [2]uint8{}
+	if _, err := io.ReadFull(tmp180, tmp99[0:0+2]); err != nil {
 		return err
 	}
-	b.Length = binary.BigEndian.Uint16(tmp114[:])
-	tmp295 := uint8(0)
+	b.Length = binary.BigEndian.Uint16(tmp99[:])
+	tmp326 := uint8(0)
 	tmp33 := [1]uint8{}
-	if _, err := io.ReadFull(tmp167, tmp33[0:0+1]); err != nil {
+	if _, err := io.ReadFull(tmp180, tmp33[0:0+1]); err != nil {
 		return err
 	}
-	tmp295 = tmp33[0]
-	b.Type = BGPType(tmp295)
+	tmp326 = tmp33[0]
+	b.Type = BGPType(tmp326)
 	return nil
 }
 func (s *BGPHeader) DecodeCopy(buf []byte) ([]byte, error) {
@@ -295,12 +295,12 @@ func (s *BGPHeader) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (b *BGPHeader) DecodeSlice(tmp167 []byte, tmp167Offset *int) error {
-	if len(tmp167)-*tmp167Offset < 16 {
+func (b *BGPHeader) DecodeSlice(tmp180 []byte, tmp180Offset *int) error {
+	if len(tmp180)-*tmp180Offset < 16 {
 		return errors.New("not enough data to read for field \"BGPHeader::Marker\"")
 	}
-	copy(b.Marker[:], tmp167[*tmp167Offset:*tmp167Offset+16])
-	*tmp167Offset += int(16)
+	copy(b.Marker[:], tmp180[*tmp180Offset:*tmp180Offset+16])
+	*tmp180Offset += int(16)
 	if !(b.Marker[0] == 255) {
 		return errors.New("Assertion failed")
 	}
@@ -349,22 +349,22 @@ func (b *BGPHeader) DecodeSlice(tmp167 []byte, tmp167Offset *int) error {
 	if !(b.Marker[15] == 255) {
 		return errors.New("Assertion failed")
 	}
-	tmp114 := []uint8{}
-	if len(tmp167)-*tmp167Offset < 2 {
+	tmp99 := []uint8{}
+	if len(tmp180)-*tmp180Offset < 2 {
 		return errors.New("not enough data to read for field \"BGPHeader::Length\"")
 	}
-	tmp114 = tmp167[*tmp167Offset : *tmp167Offset+2]
-	*tmp167Offset += int(2)
-	b.Length = binary.BigEndian.Uint16(tmp114[:])
-	tmp295 := uint8(0)
+	tmp99 = tmp180[*tmp180Offset : *tmp180Offset+2]
+	*tmp180Offset += int(2)
+	b.Length = binary.BigEndian.Uint16(tmp99[:])
+	tmp326 := uint8(0)
 	tmp33 := []uint8{}
-	if len(tmp167)-*tmp167Offset < 1 {
+	if len(tmp180)-*tmp180Offset < 1 {
 		return errors.New("not enough data to read for field \"BGPHeader::Type\"")
 	}
-	tmp33 = tmp167[*tmp167Offset : *tmp167Offset+1]
-	*tmp167Offset += int(1)
-	tmp295 = tmp33[0]
-	b.Type = BGPType(tmp295)
+	tmp33 = tmp180[*tmp180Offset : *tmp180Offset+1]
+	*tmp180Offset += int(1)
+	tmp326 = tmp33[0]
+	b.Type = BGPType(tmp326)
 	return nil
 }
 func (s *BGPHeader) Decode(buf []byte) ([]byte, error) {
@@ -386,67 +386,67 @@ func (s *BGPHeader) DecodeExact(buf []byte) error {
 	return nil
 }
 
-type tmp1446 struct {
+type tmp1536 struct {
 	Open Open
 }
 
-func (v *tmp1446) isVariant226() {}
+func (v *tmp1536) isVariant242() {}
 
-type tmp946 struct {
+type tmp1049 struct {
 	Update Update
 }
 
-func (v *tmp946) isVariant226() {}
+func (v *tmp1049) isVariant242() {}
 
-type tmp924 struct {
+type tmp1027 struct {
 	Notification Notification
 }
 
-func (v *tmp924) isVariant226() {}
+func (v *tmp1027) isVariant242() {}
 
-type tmp916 struct {
+type tmp1019 struct {
 }
 
-func (v *tmp916) isVariant226() {}
+func (v *tmp1019) isVariant242() {}
 
-type tmp1916 struct {
+type tmp2105 struct {
 }
 
-func (v *tmp1916) isVariant226() {}
+func (v *tmp2105) isVariant242() {}
 
-type Variant226 interface {
-	isVariant226()
+type Variant242 interface {
+	isVariant242()
 }
 
 type BGPPacket struct {
 	Header BGPHeader
-	tmp786 Variant226
+	tmp856 Variant242
 }
 
 func (b *BGPPacket) Notification() *Notification {
 	if (BGPType_Open == b.Header.Type) || (BGPType_Update == b.Header.Type) {
 		return nil
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
 			return nil
 		}
-		_ = tmp919 // to prevent unused warnings
-		return &tmp919.Notification
+		_ = tmp1022 // to prevent unused warnings
+		return &tmp1022.Notification
 	}
 	return nil
 }
-func (b *BGPPacket) SetNotification(tmp865 Notification) bool {
+func (b *BGPPacket) SetNotification(tmp968 Notification) bool {
 	if (BGPType_Open == b.Header.Type) || (BGPType_Update == b.Header.Type) {
 		return false
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
-			tmp919 = &tmp924{}
-			b.tmp786 = tmp919
+			tmp1022 = &tmp1027{}
+			b.tmp856 = tmp1022
 		}
-		_ = tmp919 // to prevent unused warnings
-		tmp919.Notification = tmp865
+		_ = tmp1022 // to prevent unused warnings
+		tmp1022.Notification = tmp968
 		return true
 	}
 	return false
@@ -454,24 +454,24 @@ func (b *BGPPacket) SetNotification(tmp865 Notification) bool {
 
 func (b *BGPPacket) Open() *Open {
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
 			return nil
 		}
-		_ = tmp1443 // to prevent unused warnings
-		return &tmp1443.Open
+		_ = tmp1533 // to prevent unused warnings
+		return &tmp1533.Open
 	}
 	return nil
 }
-func (b *BGPPacket) SetOpen(tmp862 Open) bool {
+func (b *BGPPacket) SetOpen(tmp965 Open) bool {
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
-			tmp1443 = &tmp1446{}
-			b.tmp786 = tmp1443
+			tmp1533 = &tmp1536{}
+			b.tmp856 = tmp1533
 		}
-		_ = tmp1443 // to prevent unused warnings
-		tmp1443.Open = tmp862
+		_ = tmp1533 // to prevent unused warnings
+		tmp1533.Open = tmp965
 		return true
 	}
 	return false
@@ -481,35 +481,35 @@ func (b *BGPPacket) Update() *Update {
 	if b.Header.Type == BGPType_Open {
 		return nil
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
 			return nil
 		}
-		_ = tmp941 // to prevent unused warnings
-		return &tmp941.Update
+		_ = tmp1044 // to prevent unused warnings
+		return &tmp1044.Update
 	}
 	return nil
 }
-func (b *BGPPacket) SetUpdate(tmp859 Update) bool {
+func (b *BGPPacket) SetUpdate(tmp962 Update) bool {
 	if b.Header.Type == BGPType_Open {
 		return false
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
-			tmp941 = &tmp946{}
-			b.tmp786 = tmp941
+			tmp1044 = &tmp1049{}
+			b.tmp856 = tmp1044
 		}
-		_ = tmp941 // to prevent unused warnings
-		tmp941.Update = tmp859
+		_ = tmp1044 // to prevent unused warnings
+		tmp1044.Update = tmp962
 		return true
 	}
 	return false
 }
 
-func (b *BGPPacket) Write(tmp345 io.Writer) error {
-	tmp1614 := b.Header.Write(tmp345)
-	if tmp1614 != nil {
-		return tmp1614
+func (b *BGPPacket) Write(tmp373 io.Writer) error {
+	tmp1728 := b.Header.Write(tmp373)
+	if tmp1728 != nil {
+		return tmp1728
 	}
 	if !(b.Header.Length >= 19) {
 		return errors.New("Assertion failed")
@@ -518,73 +518,73 @@ func (b *BGPPacket) Write(tmp345 io.Writer) error {
 		return errors.New("Assertion failed")
 	}
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1443 // to prevent unused warnings
-		tmp827 := &bytes.Buffer{}
-		tmp904 := tmp1443.Open.Write(tmp827)
-		if tmp904 != nil {
-			return tmp904
+		_ = tmp1533 // to prevent unused warnings
+		tmp917 := &bytes.Buffer{}
+		tmp1007 := tmp1533.Open.Write(tmp917)
+		if tmp1007 != nil {
+			return tmp1007
 		}
-		if tmp827.Len() != int((b.Header.Length - 19)) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp827.Len())
+		if tmp917.Len() != int((b.Header.Length - 19)) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp917.Len())
 		}
-		if _, err := tmp345.Write(tmp827.Bytes()); err != nil {
+		if _, err := tmp373.Write(tmp917.Bytes()); err != nil {
 			return err
 		}
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp941 // to prevent unused warnings
-		tmp659 := &bytes.Buffer{}
-		tmp943 := tmp941.Update.Write(tmp659)
-		if tmp943 != nil {
-			return tmp943
+		_ = tmp1044 // to prevent unused warnings
+		tmp726 := &bytes.Buffer{}
+		tmp1046 := tmp1044.Update.Write(tmp726)
+		if tmp1046 != nil {
+			return tmp1046
 		}
-		if tmp659.Len() != int((b.Header.Length - 19)) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp659.Len())
+		if tmp726.Len() != int((b.Header.Length - 19)) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp726.Len())
 		}
-		if _, err := tmp345.Write(tmp659.Bytes()); err != nil {
+		if _, err := tmp373.Write(tmp726.Bytes()); err != nil {
 			return err
 		}
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp919 // to prevent unused warnings
-		tmp655 := &bytes.Buffer{}
-		tmp921 := tmp919.Notification.Write(tmp655)
-		if tmp921 != nil {
-			return tmp921
+		_ = tmp1022 // to prevent unused warnings
+		tmp722 := &bytes.Buffer{}
+		tmp1024 := tmp1022.Notification.Write(tmp722)
+		if tmp1024 != nil {
+			return tmp1024
 		}
-		if tmp655.Len() != int((b.Header.Length - 19)) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp655.Len())
+		if tmp722.Len() != int((b.Header.Length - 19)) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp722.Len())
 		}
-		if _, err := tmp345.Write(tmp655.Bytes()); err != nil {
+		if _, err := tmp373.Write(tmp722.Bytes()); err != nil {
 			return err
 		}
 	} else if b.Header.Type == BGPType_Keepalive {
-		tmp915, ok := b.tmp786.(*tmp916)
+		tmp1018, ok := b.tmp856.(*tmp1019)
 		if !ok {
-			tmp915 = &tmp916{}
-			b.tmp786 = tmp915
+			tmp1018 = &tmp1019{}
+			b.tmp856 = tmp1018
 		}
-		_ = tmp915 // to prevent unused warnings
+		_ = tmp1018 // to prevent unused warnings
 		if !(b.Header.Length == 19) {
 			return errors.New("Assertion failed")
 		}
 	} else {
-		tmp911, ok := b.tmp786.(*tmp1916)
+		tmp1014, ok := b.tmp856.(*tmp2105)
 		if !ok {
-			tmp911 = &tmp1916{}
-			b.tmp786 = tmp911
+			tmp1014 = &tmp2105{}
+			b.tmp856 = tmp1014
 		}
-		_ = tmp911 // to prevent unused warnings
+		_ = tmp1014 // to prevent unused warnings
 		return errors.New("unknown BGP message type")
 	}
 	return nil
@@ -604,10 +604,10 @@ func (s *BGPPacket) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPPacket) EncodeSlice(tmp345 []byte, tmp345Offset *int) error {
-	tmp1614 := b.Header.EncodeSlice(tmp345, tmp345Offset)
-	if tmp1614 != nil {
-		return tmp1614
+func (b *BGPPacket) EncodeSlice(tmp373 []byte, tmp373Offset *int) error {
+	tmp1728 := b.Header.EncodeSlice(tmp373, tmp373Offset)
+	if tmp1728 != nil {
+		return tmp1728
 	}
 	if !(b.Header.Length >= 19) {
 		return errors.New("Assertion failed")
@@ -616,82 +616,82 @@ func (b *BGPPacket) EncodeSlice(tmp345 []byte, tmp345Offset *int) error {
 		return errors.New("Assertion failed")
 	}
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1443 // to prevent unused warnings
-		if len(tmp345)-*tmp345Offset < int((b.Header.Length - 19)) {
+		_ = tmp1533 // to prevent unused warnings
+		if len(tmp373)-*tmp373Offset < int((b.Header.Length - 19)) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp827 := tmp345[*tmp345Offset : *tmp345Offset+int((b.Header.Length-19))]
-		tmp827OffsetBase := 0
-		tmp827Offset := &tmp827OffsetBase
-		tmp904 := tmp1443.Open.EncodeSlice(tmp827, tmp827Offset)
-		if tmp904 != nil {
-			return tmp904
+		tmp917 := tmp373[*tmp373Offset : *tmp373Offset+int((b.Header.Length-19))]
+		tmp917OffsetBase := 0
+		tmp917Offset := &tmp917OffsetBase
+		tmp1007 := tmp1533.Open.EncodeSlice(tmp917, tmp917Offset)
+		if tmp1007 != nil {
+			return tmp1007
 		}
-		if *tmp827Offset != int((b.Header.Length - 19)) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), *tmp827Offset)
+		if *tmp917Offset != int((b.Header.Length - 19)) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), *tmp917Offset)
 		}
-		*tmp345Offset += int((b.Header.Length - 19))
+		*tmp373Offset += int((b.Header.Length - 19))
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp941 // to prevent unused warnings
-		if len(tmp345)-*tmp345Offset < int((b.Header.Length - 19)) {
+		_ = tmp1044 // to prevent unused warnings
+		if len(tmp373)-*tmp373Offset < int((b.Header.Length - 19)) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp659 := tmp345[*tmp345Offset : *tmp345Offset+int((b.Header.Length-19))]
-		tmp659OffsetBase := 0
-		tmp659Offset := &tmp659OffsetBase
-		tmp943 := tmp941.Update.EncodeSlice(tmp659, tmp659Offset)
-		if tmp943 != nil {
-			return tmp943
+		tmp726 := tmp373[*tmp373Offset : *tmp373Offset+int((b.Header.Length-19))]
+		tmp726OffsetBase := 0
+		tmp726Offset := &tmp726OffsetBase
+		tmp1046 := tmp1044.Update.EncodeSlice(tmp726, tmp726Offset)
+		if tmp1046 != nil {
+			return tmp1046
 		}
-		if *tmp659Offset != int((b.Header.Length - 19)) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), *tmp659Offset)
+		if *tmp726Offset != int((b.Header.Length - 19)) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), *tmp726Offset)
 		}
-		*tmp345Offset += int((b.Header.Length - 19))
+		*tmp373Offset += int((b.Header.Length - 19))
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp919 // to prevent unused warnings
-		if len(tmp345)-*tmp345Offset < int((b.Header.Length - 19)) {
+		_ = tmp1022 // to prevent unused warnings
+		if len(tmp373)-*tmp373Offset < int((b.Header.Length - 19)) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp655 := tmp345[*tmp345Offset : *tmp345Offset+int((b.Header.Length-19))]
-		tmp655OffsetBase := 0
-		tmp655Offset := &tmp655OffsetBase
-		tmp921 := tmp919.Notification.EncodeSlice(tmp655, tmp655Offset)
-		if tmp921 != nil {
-			return tmp921
+		tmp722 := tmp373[*tmp373Offset : *tmp373Offset+int((b.Header.Length-19))]
+		tmp722OffsetBase := 0
+		tmp722Offset := &tmp722OffsetBase
+		tmp1024 := tmp1022.Notification.EncodeSlice(tmp722, tmp722Offset)
+		if tmp1024 != nil {
+			return tmp1024
 		}
-		if *tmp655Offset != int((b.Header.Length - 19)) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), *tmp655Offset)
+		if *tmp722Offset != int((b.Header.Length - 19)) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), *tmp722Offset)
 		}
-		*tmp345Offset += int((b.Header.Length - 19))
+		*tmp373Offset += int((b.Header.Length - 19))
 	} else if b.Header.Type == BGPType_Keepalive {
-		tmp915, ok := b.tmp786.(*tmp916)
+		tmp1018, ok := b.tmp856.(*tmp1019)
 		if !ok {
-			tmp915 = &tmp916{}
-			b.tmp786 = tmp915
+			tmp1018 = &tmp1019{}
+			b.tmp856 = tmp1018
 		}
-		_ = tmp915 // to prevent unused warnings
+		_ = tmp1018 // to prevent unused warnings
 		if !(b.Header.Length == 19) {
 			return errors.New("Assertion failed")
 		}
 	} else {
-		tmp911, ok := b.tmp786.(*tmp1916)
+		tmp1014, ok := b.tmp856.(*tmp2105)
 		if !ok {
-			tmp911 = &tmp1916{}
-			b.tmp786 = tmp911
+			tmp1014 = &tmp2105{}
+			b.tmp856 = tmp1014
 		}
-		_ = tmp911 // to prevent unused warnings
+		_ = tmp1014 // to prevent unused warnings
 		return errors.New("unknown BGP message type")
 	}
 	return nil
@@ -711,12 +711,12 @@ func (s *BGPPacket) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPPacket) Append(tmp345 []byte) ([]byte, error) {
-	var tmp1614 error
-	tmp345, tmp1614 = b.Header.Append(tmp345)
+func (b *BGPPacket) Append(tmp373 []byte) ([]byte, error) {
+	var tmp1728 error
+	tmp373, tmp1728 = b.Header.Append(tmp373)
 
-	if tmp1614 != nil {
-		return nil, tmp1614
+	if tmp1728 != nil {
+		return nil, tmp1728
 	}
 	if !(b.Header.Length >= 19) {
 		return nil, errors.New("Assertion failed")
@@ -725,76 +725,76 @@ func (b *BGPPacket) Append(tmp345 []byte) ([]byte, error) {
 		return nil, errors.New("Assertion failed")
 	}
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1443 // to prevent unused warnings
-		tmp827 := tmp345
-		var tmp904 error
-		tmp827, tmp904 = tmp1443.Open.Append(tmp827)
+		_ = tmp1533 // to prevent unused warnings
+		tmp917 := tmp373
+		var tmp1007 error
+		tmp917, tmp1007 = tmp1533.Open.Append(tmp917)
 
-		if tmp904 != nil {
-			return nil, tmp904
+		if tmp1007 != nil {
+			return nil, tmp1007
 		}
-		if len(tmp827)-len(tmp345) != int((b.Header.Length - 19)) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), len(tmp827)-len(tmp345))
+		if len(tmp917)-len(tmp373) != int((b.Header.Length - 19)) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), len(tmp917)-len(tmp373))
 		}
-		tmp345 = tmp827
+		tmp373 = tmp917
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp941 // to prevent unused warnings
-		tmp659 := tmp345
-		var tmp943 error
-		tmp659, tmp943 = tmp941.Update.Append(tmp659)
+		_ = tmp1044 // to prevent unused warnings
+		tmp726 := tmp373
+		var tmp1046 error
+		tmp726, tmp1046 = tmp1044.Update.Append(tmp726)
 
-		if tmp943 != nil {
-			return nil, tmp943
+		if tmp1046 != nil {
+			return nil, tmp1046
 		}
-		if len(tmp659)-len(tmp345) != int((b.Header.Length - 19)) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), len(tmp659)-len(tmp345))
+		if len(tmp726)-len(tmp373) != int((b.Header.Length - 19)) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), len(tmp726)-len(tmp373))
 		}
-		tmp345 = tmp659
+		tmp373 = tmp726
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp919 // to prevent unused warnings
-		tmp655 := tmp345
-		var tmp921 error
-		tmp655, tmp921 = tmp919.Notification.Append(tmp655)
+		_ = tmp1022 // to prevent unused warnings
+		tmp722 := tmp373
+		var tmp1024 error
+		tmp722, tmp1024 = tmp1022.Notification.Append(tmp722)
 
-		if tmp921 != nil {
-			return nil, tmp921
+		if tmp1024 != nil {
+			return nil, tmp1024
 		}
-		if len(tmp655)-len(tmp345) != int((b.Header.Length - 19)) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), len(tmp655)-len(tmp345))
+		if len(tmp722)-len(tmp373) != int((b.Header.Length - 19)) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), len(tmp722)-len(tmp373))
 		}
-		tmp345 = tmp655
+		tmp373 = tmp722
 	} else if b.Header.Type == BGPType_Keepalive {
-		tmp915, ok := b.tmp786.(*tmp916)
+		tmp1018, ok := b.tmp856.(*tmp1019)
 		if !ok {
-			tmp915 = &tmp916{}
-			b.tmp786 = tmp915
+			tmp1018 = &tmp1019{}
+			b.tmp856 = tmp1018
 		}
-		_ = tmp915 // to prevent unused warnings
+		_ = tmp1018 // to prevent unused warnings
 		if !(b.Header.Length == 19) {
 			return nil, errors.New("Assertion failed")
 		}
 	} else {
-		tmp911, ok := b.tmp786.(*tmp1916)
+		tmp1014, ok := b.tmp856.(*tmp2105)
 		if !ok {
-			tmp911 = &tmp1916{}
-			b.tmp786 = tmp911
+			tmp1014 = &tmp2105{}
+			b.tmp856 = tmp1014
 		}
-		_ = tmp911 // to prevent unused warnings
+		_ = tmp1014 // to prevent unused warnings
 		return nil, errors.New("unknown BGP message type")
 	}
-	return tmp345, nil
+	return tmp373, nil
 }
 func (s *BGPPacket) MustAppend(buf []byte) []byte {
 	var err error
@@ -804,12 +804,12 @@ func (s *BGPPacket) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPPacket) encodedSize(tmp345 int) (int, error) {
-	var tmp1614 error
-	tmp345, tmp1614 = b.Header.encodedSize(tmp345)
+func (b *BGPPacket) encodedSize(tmp373 int) (int, error) {
+	var tmp1728 error
+	tmp373, tmp1728 = b.Header.encodedSize(tmp373)
 
-	if tmp1614 != nil {
-		return 0, tmp1614
+	if tmp1728 != nil {
+		return 0, tmp1728
 	}
 	if !(b.Header.Length >= 19) {
 		return 0, errors.New("Assertion failed")
@@ -818,76 +818,76 @@ func (b *BGPPacket) encodedSize(tmp345 int) (int, error) {
 		return 0, errors.New("Assertion failed")
 	}
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1443 // to prevent unused warnings
-		tmp827 := tmp345
-		var tmp904 error
-		tmp827, tmp904 = tmp1443.Open.encodedSize(tmp827)
+		_ = tmp1533 // to prevent unused warnings
+		tmp917 := tmp373
+		var tmp1007 error
+		tmp917, tmp1007 = tmp1533.Open.encodedSize(tmp917)
 
-		if tmp904 != nil {
-			return 0, tmp904
+		if tmp1007 != nil {
+			return 0, tmp1007
 		}
-		if tmp827-tmp345 != int((b.Header.Length - 19)) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp827-tmp345)
+		if tmp917-tmp373 != int((b.Header.Length - 19)) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp917-tmp373)
 		}
-		tmp345 = tmp827
+		tmp373 = tmp917
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp941 // to prevent unused warnings
-		tmp659 := tmp345
-		var tmp943 error
-		tmp659, tmp943 = tmp941.Update.encodedSize(tmp659)
+		_ = tmp1044 // to prevent unused warnings
+		tmp726 := tmp373
+		var tmp1046 error
+		tmp726, tmp1046 = tmp1044.Update.encodedSize(tmp726)
 
-		if tmp943 != nil {
-			return 0, tmp943
+		if tmp1046 != nil {
+			return 0, tmp1046
 		}
-		if tmp659-tmp345 != int((b.Header.Length - 19)) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp659-tmp345)
+		if tmp726-tmp373 != int((b.Header.Length - 19)) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp726-tmp373)
 		}
-		tmp345 = tmp659
+		tmp373 = tmp726
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp919 // to prevent unused warnings
-		tmp655 := tmp345
-		var tmp921 error
-		tmp655, tmp921 = tmp919.Notification.encodedSize(tmp655)
+		_ = tmp1022 // to prevent unused warnings
+		tmp722 := tmp373
+		var tmp1024 error
+		tmp722, tmp1024 = tmp1022.Notification.encodedSize(tmp722)
 
-		if tmp921 != nil {
-			return 0, tmp921
+		if tmp1024 != nil {
+			return 0, tmp1024
 		}
-		if tmp655-tmp345 != int((b.Header.Length - 19)) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp655-tmp345)
+		if tmp722-tmp373 != int((b.Header.Length - 19)) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int((b.Header.Length - 19)), tmp722-tmp373)
 		}
-		tmp345 = tmp655
+		tmp373 = tmp722
 	} else if b.Header.Type == BGPType_Keepalive {
-		tmp915, ok := b.tmp786.(*tmp916)
+		tmp1018, ok := b.tmp856.(*tmp1019)
 		if !ok {
-			tmp915 = &tmp916{}
-			b.tmp786 = tmp915
+			tmp1018 = &tmp1019{}
+			b.tmp856 = tmp1018
 		}
-		_ = tmp915 // to prevent unused warnings
+		_ = tmp1018 // to prevent unused warnings
 		if !(b.Header.Length == 19) {
 			return 0, errors.New("Assertion failed")
 		}
 	} else {
-		tmp911, ok := b.tmp786.(*tmp1916)
+		tmp1014, ok := b.tmp856.(*tmp2105)
 		if !ok {
-			tmp911 = &tmp1916{}
-			b.tmp786 = tmp911
+			tmp1014 = &tmp2105{}
+			b.tmp856 = tmp1014
 		}
-		_ = tmp911 // to prevent unused warnings
+		_ = tmp1014 // to prevent unused warnings
 		return 0, errors.New("unknown BGP message type")
 	}
-	return tmp345, nil
+	return tmp373, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -896,10 +896,10 @@ func (s *BGPPacket) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (b *BGPPacket) Read(tmp304 io.Reader) error {
-	tmp897 := b.Header.Read(tmp304)
-	if tmp897 != nil {
-		return tmp897
+func (b *BGPPacket) Read(tmp335 io.Reader) error {
+	tmp1000 := b.Header.Read(tmp335)
+	if tmp1000 != nil {
+		return tmp1000
 	}
 	if !(b.Header.Length >= 19) {
 		return errors.New("Assertion failed")
@@ -908,67 +908,67 @@ func (b *BGPPacket) Read(tmp304 io.Reader) error {
 		return errors.New("Assertion failed")
 	}
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
-			tmp1443 = &tmp1446{}
-			b.tmp786 = tmp1443
+			tmp1533 = &tmp1536{}
+			b.tmp856 = tmp1533
 		}
-		_ = tmp1443 // to prevent unused warnings
-		tmp651 := io.LimitReader(tmp304, int64((b.Header.Length - 19)))
-		tmp890 := tmp1443.Open.Read(tmp651)
-		if tmp890 != nil {
-			return tmp890
+		_ = tmp1533 // to prevent unused warnings
+		tmp718 := io.LimitReader(tmp335, int64((b.Header.Length - 19)))
+		tmp993 := tmp1533.Open.Read(tmp718)
+		if tmp993 != nil {
+			return tmp993
 		}
-		if tmp651.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int((b.Header.Length - 19)), tmp651.(*io.LimitedReader).N)
+		if tmp718.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int((b.Header.Length - 19)), tmp718.(*io.LimitedReader).N)
 		}
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
-			tmp941 = &tmp946{}
-			b.tmp786 = tmp941
+			tmp1044 = &tmp1049{}
+			b.tmp856 = tmp1044
 		}
-		_ = tmp941 // to prevent unused warnings
-		tmp650 := io.LimitReader(tmp304, int64((b.Header.Length - 19)))
-		tmp884 := tmp941.Update.Read(tmp650)
-		if tmp884 != nil {
-			return tmp884
+		_ = tmp1044 // to prevent unused warnings
+		tmp717 := io.LimitReader(tmp335, int64((b.Header.Length - 19)))
+		tmp987 := tmp1044.Update.Read(tmp717)
+		if tmp987 != nil {
+			return tmp987
 		}
-		if tmp650.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int((b.Header.Length - 19)), tmp650.(*io.LimitedReader).N)
+		if tmp717.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int((b.Header.Length - 19)), tmp717.(*io.LimitedReader).N)
 		}
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
-			tmp919 = &tmp924{}
-			b.tmp786 = tmp919
+			tmp1022 = &tmp1027{}
+			b.tmp856 = tmp1022
 		}
-		_ = tmp919 // to prevent unused warnings
-		tmp649 := io.LimitReader(tmp304, int64((b.Header.Length - 19)))
-		tmp878 := tmp919.Notification.Read(tmp649)
-		if tmp878 != nil {
-			return tmp878
+		_ = tmp1022 // to prevent unused warnings
+		tmp716 := io.LimitReader(tmp335, int64((b.Header.Length - 19)))
+		tmp981 := tmp1022.Notification.Read(tmp716)
+		if tmp981 != nil {
+			return tmp981
 		}
-		if tmp649.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int((b.Header.Length - 19)), tmp649.(*io.LimitedReader).N)
+		if tmp716.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int((b.Header.Length - 19)), tmp716.(*io.LimitedReader).N)
 		}
 	} else if b.Header.Type == BGPType_Keepalive {
-		tmp915, ok := b.tmp786.(*tmp916)
+		tmp1018, ok := b.tmp856.(*tmp1019)
 		if !ok {
-			tmp915 = &tmp916{}
-			b.tmp786 = tmp915
+			tmp1018 = &tmp1019{}
+			b.tmp856 = tmp1018
 		}
-		_ = tmp915 // to prevent unused warnings
+		_ = tmp1018 // to prevent unused warnings
 		if !(b.Header.Length == 19) {
 			return errors.New("Assertion failed")
 		}
 	} else {
-		tmp911, ok := b.tmp786.(*tmp1916)
+		tmp1014, ok := b.tmp856.(*tmp2105)
 		if !ok {
-			tmp911 = &tmp1916{}
-			b.tmp786 = tmp911
+			tmp1014 = &tmp2105{}
+			b.tmp856 = tmp1014
 		}
-		_ = tmp911 // to prevent unused warnings
+		_ = tmp1014 // to prevent unused warnings
 		return errors.New("unknown BGP message type")
 	}
 	return nil
@@ -991,10 +991,10 @@ func (s *BGPPacket) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (b *BGPPacket) DecodeSlice(tmp304 []byte, tmp304Offset *int) error {
-	tmp897 := b.Header.DecodeSlice(tmp304, tmp304Offset)
-	if tmp897 != nil {
-		return tmp897
+func (b *BGPPacket) DecodeSlice(tmp335 []byte, tmp335Offset *int) error {
+	tmp1000 := b.Header.DecodeSlice(tmp335, tmp335Offset)
+	if tmp1000 != nil {
+		return tmp1000
 	}
 	if !(b.Header.Length >= 19) {
 		return errors.New("Assertion failed")
@@ -1003,76 +1003,76 @@ func (b *BGPPacket) DecodeSlice(tmp304 []byte, tmp304Offset *int) error {
 		return errors.New("Assertion failed")
 	}
 	if b.Header.Type == BGPType_Open {
-		tmp1443, ok := b.tmp786.(*tmp1446)
+		tmp1533, ok := b.tmp856.(*tmp1536)
 		if !ok {
-			tmp1443 = &tmp1446{}
-			b.tmp786 = tmp1443
+			tmp1533 = &tmp1536{}
+			b.tmp856 = tmp1533
 		}
-		_ = tmp1443 // to prevent unused warnings
-		if len(tmp304)-*tmp304Offset < int((b.Header.Length - 19)) {
+		_ = tmp1533 // to prevent unused warnings
+		if len(tmp335)-*tmp335Offset < int((b.Header.Length - 19)) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp651 := tmp304[*tmp304Offset : *tmp304Offset+int((b.Header.Length-19))]
-		tmp651OffsetBase := 0
-		tmp651Offset := &tmp651OffsetBase
-		*tmp304Offset += int((b.Header.Length - 19))
-		tmp890 := tmp1443.Open.DecodeSlice(tmp651, tmp651Offset)
-		if tmp890 != nil {
-			return tmp890
+		tmp718 := tmp335[*tmp335Offset : *tmp335Offset+int((b.Header.Length-19))]
+		tmp718OffsetBase := 0
+		tmp718Offset := &tmp718OffsetBase
+		*tmp335Offset += int((b.Header.Length - 19))
+		tmp993 := tmp1533.Open.DecodeSlice(tmp718, tmp718Offset)
+		if tmp993 != nil {
+			return tmp993
 		}
 	} else if b.Header.Type == BGPType_Update {
-		tmp941, ok := b.tmp786.(*tmp946)
+		tmp1044, ok := b.tmp856.(*tmp1049)
 		if !ok {
-			tmp941 = &tmp946{}
-			b.tmp786 = tmp941
+			tmp1044 = &tmp1049{}
+			b.tmp856 = tmp1044
 		}
-		_ = tmp941 // to prevent unused warnings
-		if len(tmp304)-*tmp304Offset < int((b.Header.Length - 19)) {
+		_ = tmp1044 // to prevent unused warnings
+		if len(tmp335)-*tmp335Offset < int((b.Header.Length - 19)) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp650 := tmp304[*tmp304Offset : *tmp304Offset+int((b.Header.Length-19))]
-		tmp650OffsetBase := 0
-		tmp650Offset := &tmp650OffsetBase
-		*tmp304Offset += int((b.Header.Length - 19))
-		tmp884 := tmp941.Update.DecodeSlice(tmp650, tmp650Offset)
-		if tmp884 != nil {
-			return tmp884
+		tmp717 := tmp335[*tmp335Offset : *tmp335Offset+int((b.Header.Length-19))]
+		tmp717OffsetBase := 0
+		tmp717Offset := &tmp717OffsetBase
+		*tmp335Offset += int((b.Header.Length - 19))
+		tmp987 := tmp1044.Update.DecodeSlice(tmp717, tmp717Offset)
+		if tmp987 != nil {
+			return tmp987
 		}
 	} else if b.Header.Type == BGPType_Notification {
-		tmp919, ok := b.tmp786.(*tmp924)
+		tmp1022, ok := b.tmp856.(*tmp1027)
 		if !ok {
-			tmp919 = &tmp924{}
-			b.tmp786 = tmp919
+			tmp1022 = &tmp1027{}
+			b.tmp856 = tmp1022
 		}
-		_ = tmp919 // to prevent unused warnings
-		if len(tmp304)-*tmp304Offset < int((b.Header.Length - 19)) {
+		_ = tmp1022 // to prevent unused warnings
+		if len(tmp335)-*tmp335Offset < int((b.Header.Length - 19)) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp649 := tmp304[*tmp304Offset : *tmp304Offset+int((b.Header.Length-19))]
-		tmp649OffsetBase := 0
-		tmp649Offset := &tmp649OffsetBase
-		*tmp304Offset += int((b.Header.Length - 19))
-		tmp878 := tmp919.Notification.DecodeSlice(tmp649, tmp649Offset)
-		if tmp878 != nil {
-			return tmp878
+		tmp716 := tmp335[*tmp335Offset : *tmp335Offset+int((b.Header.Length-19))]
+		tmp716OffsetBase := 0
+		tmp716Offset := &tmp716OffsetBase
+		*tmp335Offset += int((b.Header.Length - 19))
+		tmp981 := tmp1022.Notification.DecodeSlice(tmp716, tmp716Offset)
+		if tmp981 != nil {
+			return tmp981
 		}
 	} else if b.Header.Type == BGPType_Keepalive {
-		tmp915, ok := b.tmp786.(*tmp916)
+		tmp1018, ok := b.tmp856.(*tmp1019)
 		if !ok {
-			tmp915 = &tmp916{}
-			b.tmp786 = tmp915
+			tmp1018 = &tmp1019{}
+			b.tmp856 = tmp1018
 		}
-		_ = tmp915 // to prevent unused warnings
+		_ = tmp1018 // to prevent unused warnings
 		if !(b.Header.Length == 19) {
 			return errors.New("Assertion failed")
 		}
 	} else {
-		tmp911, ok := b.tmp786.(*tmp1916)
+		tmp1014, ok := b.tmp856.(*tmp2105)
 		if !ok {
-			tmp911 = &tmp1916{}
-			b.tmp786 = tmp911
+			tmp1014 = &tmp2105{}
+			b.tmp856 = tmp1014
 		}
-		_ = tmp911 // to prevent unused warnings
+		_ = tmp1014 // to prevent unused warnings
 		return errors.New("unknown BGP message type")
 	}
 	return nil
@@ -1105,45 +1105,45 @@ type Open struct {
 	Options []BGPOption
 }
 
-func (o *Open) Write(tmp87 io.Writer) error {
-	tmp1480 := [1]uint8{}
-	tmp1480[0] = o.Version
-	if _, err := tmp87.Write(tmp1480[:1]); err != nil {
+func (o *Open) Write(tmp95 io.Writer) error {
+	tmp1566 := [1]uint8{}
+	tmp1566[0] = o.Version
+	if _, err := tmp95.Write(tmp1566[:1]); err != nil {
 		return err
 	}
-	tmp1477 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1477[:], uint16(o.As))
-	if _, err := tmp87.Write(tmp1477[:2]); err != nil {
+	tmp1750 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1750[:], uint16(o.As))
+	if _, err := tmp95.Write(tmp1750[:2]); err != nil {
 		return err
 	}
-	tmp1476 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1476[:], uint16(o.Hold))
-	if _, err := tmp87.Write(tmp1476[:2]); err != nil {
+	tmp1748 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1748[:], uint16(o.Hold))
+	if _, err := tmp95.Write(tmp1748[:2]); err != nil {
 		return err
 	}
-	tmp455 := [4]uint8{}
-	binary.BigEndian.PutUint32(tmp455[:], uint32(o.Id))
-	if _, err := tmp87.Write(tmp455[:4]); err != nil {
+	tmp492 := [4]uint8{}
+	binary.BigEndian.PutUint32(tmp492[:], uint32(o.Id))
+	if _, err := tmp95.Write(tmp492[:4]); err != nil {
 		return err
 	}
-	tmp1621 := [1]uint8{}
-	tmp1621[0] = o.Optlen
-	if _, err := tmp87.Write(tmp1621[:1]); err != nil {
+	tmp1859 := [1]uint8{}
+	tmp1859[0] = o.Optlen
+	if _, err := tmp95.Write(tmp1859[:1]); err != nil {
 		return err
 	}
-	tmp592 := &bytes.Buffer{}
-	tmp801 := int(0)
-	for tmp801 < len(o.Options) {
-		tmp1494 := o.Options[tmp801].Write(tmp592)
-		if tmp1494 != nil {
-			return tmp1494
+	tmp690 := &bytes.Buffer{}
+	tmp935 := int(0)
+	for tmp935 < len(o.Options) {
+		tmp1754 := o.Options[tmp935].Write(tmp690)
+		if tmp1754 != nil {
+			return tmp1754
 		}
-		tmp801 = tmp801 + int(1)
+		tmp935 = tmp935 + int(1)
 	}
-	if tmp592.Len() != int(o.Optlen) {
-		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), tmp592.Len())
+	if tmp690.Len() != int(o.Optlen) {
+		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), tmp690.Len())
 	}
-	if _, err := tmp87.Write(tmp592.Bytes()); err != nil {
+	if _, err := tmp95.Write(tmp690.Bytes()); err != nil {
 		return err
 	}
 	return nil
@@ -1163,60 +1163,60 @@ func (s *Open) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (o *Open) EncodeSlice(tmp87 []byte, tmp87Offset *int) error {
-	tmp1480 := []uint8{}
-	if len(tmp87)-*tmp87Offset < int(1) {
+func (o *Open) EncodeSlice(tmp95 []byte, tmp95Offset *int) error {
+	tmp1566 := []uint8{}
+	if len(tmp95)-*tmp95Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Open::Version\"")
 	}
-	tmp1480 = tmp87[*tmp87Offset : *tmp87Offset+int(1)]
-	tmp1480[0] = o.Version
-	*tmp87Offset += int(1)
-	tmp1477 := []uint8{}
-	if len(tmp87)-*tmp87Offset < int(2) {
+	tmp1566 = tmp95[*tmp95Offset : *tmp95Offset+int(1)]
+	tmp1566[0] = o.Version
+	*tmp95Offset += int(1)
+	tmp1750 := []uint8{}
+	if len(tmp95)-*tmp95Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"Open::As\"")
 	}
-	tmp1477 = tmp87[*tmp87Offset : *tmp87Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp1477[:], uint16(o.As))
-	*tmp87Offset += int(2)
-	tmp1476 := []uint8{}
-	if len(tmp87)-*tmp87Offset < int(2) {
+	tmp1750 = tmp95[*tmp95Offset : *tmp95Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1750[:], uint16(o.As))
+	*tmp95Offset += int(2)
+	tmp1748 := []uint8{}
+	if len(tmp95)-*tmp95Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"Open::Hold\"")
 	}
-	tmp1476 = tmp87[*tmp87Offset : *tmp87Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp1476[:], uint16(o.Hold))
-	*tmp87Offset += int(2)
-	tmp455 := []uint8{}
-	if len(tmp87)-*tmp87Offset < int(4) {
+	tmp1748 = tmp95[*tmp95Offset : *tmp95Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1748[:], uint16(o.Hold))
+	*tmp95Offset += int(2)
+	tmp492 := []uint8{}
+	if len(tmp95)-*tmp95Offset < int(4) {
 		return errors.New("not enough space to reserve data for field \"Open::Id\"")
 	}
-	tmp455 = tmp87[*tmp87Offset : *tmp87Offset+int(4)]
-	binary.BigEndian.PutUint32(tmp455[:], uint32(o.Id))
-	*tmp87Offset += int(4)
-	tmp1621 := []uint8{}
-	if len(tmp87)-*tmp87Offset < int(1) {
+	tmp492 = tmp95[*tmp95Offset : *tmp95Offset+int(4)]
+	binary.BigEndian.PutUint32(tmp492[:], uint32(o.Id))
+	*tmp95Offset += int(4)
+	tmp1859 := []uint8{}
+	if len(tmp95)-*tmp95Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Open::Optlen\"")
 	}
-	tmp1621 = tmp87[*tmp87Offset : *tmp87Offset+int(1)]
-	tmp1621[0] = o.Optlen
-	*tmp87Offset += int(1)
-	if len(tmp87)-*tmp87Offset < int(o.Optlen) {
+	tmp1859 = tmp95[*tmp95Offset : *tmp95Offset+int(1)]
+	tmp1859[0] = o.Optlen
+	*tmp95Offset += int(1)
+	if len(tmp95)-*tmp95Offset < int(o.Optlen) {
 		return errors.New("not enough space for subrange")
 	}
-	tmp592 := tmp87[*tmp87Offset : *tmp87Offset+int(o.Optlen)]
-	tmp592OffsetBase := 0
-	tmp592Offset := &tmp592OffsetBase
-	tmp801 := int(0)
-	for tmp801 < len(o.Options) {
-		tmp1494 := o.Options[tmp801].EncodeSlice(tmp592, tmp592Offset)
-		if tmp1494 != nil {
-			return tmp1494
+	tmp690 := tmp95[*tmp95Offset : *tmp95Offset+int(o.Optlen)]
+	tmp690OffsetBase := 0
+	tmp690Offset := &tmp690OffsetBase
+	tmp935 := int(0)
+	for tmp935 < len(o.Options) {
+		tmp1754 := o.Options[tmp935].EncodeSlice(tmp690, tmp690Offset)
+		if tmp1754 != nil {
+			return tmp1754
 		}
-		tmp801 = tmp801 + int(1)
+		tmp935 = tmp935 + int(1)
 	}
-	if *tmp592Offset != int(o.Optlen) {
-		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), *tmp592Offset)
+	if *tmp690Offset != int(o.Optlen) {
+		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), *tmp690Offset)
 	}
-	*tmp87Offset += int(o.Optlen)
+	*tmp95Offset += int(o.Optlen)
 	return nil
 }
 func (s *Open) Encode(buf []byte) ([]byte, error) {
@@ -1234,38 +1234,38 @@ func (s *Open) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (o *Open) Append(tmp87 []byte) ([]byte, error) {
-	tmp1480 := [1]uint8{}
-	tmp1480[0] = o.Version
-	tmp87 = append(tmp87, tmp1480[:1]...)
-	tmp1477 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1477[:], uint16(o.As))
-	tmp87 = append(tmp87, tmp1477[:2]...)
-	tmp1476 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1476[:], uint16(o.Hold))
-	tmp87 = append(tmp87, tmp1476[:2]...)
-	tmp455 := [4]uint8{}
-	binary.BigEndian.PutUint32(tmp455[:], uint32(o.Id))
-	tmp87 = append(tmp87, tmp455[:4]...)
-	tmp1621 := [1]uint8{}
-	tmp1621[0] = o.Optlen
-	tmp87 = append(tmp87, tmp1621[:1]...)
-	tmp592 := tmp87
-	tmp801 := int(0)
-	for tmp801 < len(o.Options) {
-		var tmp1494 error
-		tmp592, tmp1494 = o.Options[tmp801].Append(tmp592)
+func (o *Open) Append(tmp95 []byte) ([]byte, error) {
+	tmp1566 := [1]uint8{}
+	tmp1566[0] = o.Version
+	tmp95 = append(tmp95, tmp1566[:1]...)
+	tmp1750 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1750[:], uint16(o.As))
+	tmp95 = append(tmp95, tmp1750[:2]...)
+	tmp1748 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1748[:], uint16(o.Hold))
+	tmp95 = append(tmp95, tmp1748[:2]...)
+	tmp492 := [4]uint8{}
+	binary.BigEndian.PutUint32(tmp492[:], uint32(o.Id))
+	tmp95 = append(tmp95, tmp492[:4]...)
+	tmp1859 := [1]uint8{}
+	tmp1859[0] = o.Optlen
+	tmp95 = append(tmp95, tmp1859[:1]...)
+	tmp690 := tmp95
+	tmp935 := int(0)
+	for tmp935 < len(o.Options) {
+		var tmp1754 error
+		tmp690, tmp1754 = o.Options[tmp935].Append(tmp690)
 
-		if tmp1494 != nil {
-			return nil, tmp1494
+		if tmp1754 != nil {
+			return nil, tmp1754
 		}
-		tmp801 = tmp801 + int(1)
+		tmp935 = tmp935 + int(1)
 	}
-	if len(tmp592)-len(tmp87) != int(o.Optlen) {
-		return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), len(tmp592)-len(tmp87))
+	if len(tmp690)-len(tmp95) != int(o.Optlen) {
+		return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), len(tmp690)-len(tmp95))
 	}
-	tmp87 = tmp592
-	return tmp87, nil
+	tmp95 = tmp690
+	return tmp95, nil
 }
 func (s *Open) MustAppend(buf []byte) []byte {
 	var err error
@@ -1275,38 +1275,38 @@ func (s *Open) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (o *Open) encodedSize(tmp87 int) (int, error) {
-	tmp1480 := [1]uint8{}
-	tmp1480[0] = o.Version
-	tmp87 += int(1)
-	tmp1477 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1477[:], uint16(o.As))
-	tmp87 += int(2)
-	tmp1476 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1476[:], uint16(o.Hold))
-	tmp87 += int(2)
-	tmp455 := [4]uint8{}
-	binary.BigEndian.PutUint32(tmp455[:], uint32(o.Id))
-	tmp87 += int(4)
-	tmp1621 := [1]uint8{}
-	tmp1621[0] = o.Optlen
-	tmp87 += int(1)
-	tmp592 := tmp87
-	tmp801 := int(0)
-	for tmp801 < len(o.Options) {
-		var tmp1494 error
-		tmp592, tmp1494 = o.Options[tmp801].encodedSize(tmp592)
+func (o *Open) encodedSize(tmp95 int) (int, error) {
+	tmp1566 := [1]uint8{}
+	tmp1566[0] = o.Version
+	tmp95 += int(1)
+	tmp1750 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1750[:], uint16(o.As))
+	tmp95 += int(2)
+	tmp1748 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1748[:], uint16(o.Hold))
+	tmp95 += int(2)
+	tmp492 := [4]uint8{}
+	binary.BigEndian.PutUint32(tmp492[:], uint32(o.Id))
+	tmp95 += int(4)
+	tmp1859 := [1]uint8{}
+	tmp1859[0] = o.Optlen
+	tmp95 += int(1)
+	tmp690 := tmp95
+	tmp935 := int(0)
+	for tmp935 < len(o.Options) {
+		var tmp1754 error
+		tmp690, tmp1754 = o.Options[tmp935].encodedSize(tmp690)
 
-		if tmp1494 != nil {
-			return 0, tmp1494
+		if tmp1754 != nil {
+			return 0, tmp1754
 		}
-		tmp801 = tmp801 + int(1)
+		tmp935 = tmp935 + int(1)
 	}
-	if tmp592-tmp87 != int(o.Optlen) {
-		return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), tmp592-tmp87)
+	if tmp690-tmp95 != int(o.Optlen) {
+		return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(o.Optlen), tmp690-tmp95)
 	}
-	tmp87 = tmp592
-	return tmp87, nil
+	tmp95 = tmp690
+	return tmp95, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -1315,46 +1315,46 @@ func (s *Open) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (o *Open) Read(tmp86 io.Reader) error {
-	tmp1489 := [1]uint8{}
-	if _, err := io.ReadFull(tmp86, tmp1489[0:0+1]); err != nil {
+func (o *Open) Read(tmp94 io.Reader) error {
+	tmp1843 := [1]uint8{}
+	if _, err := io.ReadFull(tmp94, tmp1843[0:0+1]); err != nil {
 		return err
 	}
-	o.Version = tmp1489[0]
-	tmp1484 := [2]uint8{}
-	if _, err := io.ReadFull(tmp86, tmp1484[0:0+2]); err != nil {
+	o.Version = tmp1843[0]
+	tmp1857 := [2]uint8{}
+	if _, err := io.ReadFull(tmp94, tmp1857[0:0+2]); err != nil {
 		return err
 	}
-	o.As = binary.BigEndian.Uint16(tmp1484[:])
-	tmp1491 := [2]uint8{}
-	if _, err := io.ReadFull(tmp86, tmp1491[0:0+2]); err != nil {
+	o.As = binary.BigEndian.Uint16(tmp1857[:])
+	tmp1554 := [2]uint8{}
+	if _, err := io.ReadFull(tmp94, tmp1554[0:0+2]); err != nil {
 		return err
 	}
-	o.Hold = binary.BigEndian.Uint16(tmp1491[:])
-	tmp430 := [4]uint8{}
-	if _, err := io.ReadFull(tmp86, tmp430[0:0+4]); err != nil {
+	o.Hold = binary.BigEndian.Uint16(tmp1554[:])
+	tmp461 := [4]uint8{}
+	if _, err := io.ReadFull(tmp94, tmp461[0:0+4]); err != nil {
 		return err
 	}
-	o.Id = binary.BigEndian.Uint32(tmp430[:])
-	tmp1460 := [1]uint8{}
-	if _, err := io.ReadFull(tmp86, tmp1460[0:0+1]); err != nil {
+	o.Id = binary.BigEndian.Uint32(tmp461[:])
+	tmp1547 := [1]uint8{}
+	if _, err := io.ReadFull(tmp94, tmp1547[0:0+1]); err != nil {
 		return err
 	}
-	o.Optlen = tmp1460[0]
-	tmp346 := io.LimitReader(tmp86, int64(o.Optlen))
+	o.Optlen = tmp1547[0]
+	tmp374 := io.LimitReader(tmp94, int64(o.Optlen))
 	for true {
-		tmp1454 := BGPOption{}
-		tmp1450 := tmp1454.Read(tmp346)
-		if tmp1450 != nil {
-			if tmp1450 == io.EOF {
+		tmp1541 := BGPOption{}
+		tmp1538 := tmp1541.Read(tmp374)
+		if tmp1538 != nil {
+			if tmp1538 == io.EOF {
 				break
 			}
-			return tmp1450
+			return tmp1538
 		}
-		o.Options = append(o.Options, tmp1454)
+		o.Options = append(o.Options, tmp1541)
 	}
-	if tmp346.(*io.LimitedReader).N != 0 {
-		return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(o.Optlen), tmp346.(*io.LimitedReader).N)
+	if tmp374.(*io.LimitedReader).N != 0 {
+		return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(o.Optlen), tmp374.(*io.LimitedReader).N)
 	}
 	return nil
 }
@@ -1376,56 +1376,56 @@ func (s *Open) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (o *Open) DecodeSlice(tmp86 []byte, tmp86Offset *int) error {
-	tmp1489 := []uint8{}
-	if len(tmp86)-*tmp86Offset < 1 {
+func (o *Open) DecodeSlice(tmp94 []byte, tmp94Offset *int) error {
+	tmp1843 := []uint8{}
+	if len(tmp94)-*tmp94Offset < 1 {
 		return errors.New("not enough data to read for field \"Open::Version\"")
 	}
-	tmp1489 = tmp86[*tmp86Offset : *tmp86Offset+1]
-	*tmp86Offset += int(1)
-	o.Version = tmp1489[0]
-	tmp1484 := []uint8{}
-	if len(tmp86)-*tmp86Offset < 2 {
+	tmp1843 = tmp94[*tmp94Offset : *tmp94Offset+1]
+	*tmp94Offset += int(1)
+	o.Version = tmp1843[0]
+	tmp1857 := []uint8{}
+	if len(tmp94)-*tmp94Offset < 2 {
 		return errors.New("not enough data to read for field \"Open::As\"")
 	}
-	tmp1484 = tmp86[*tmp86Offset : *tmp86Offset+2]
-	*tmp86Offset += int(2)
-	o.As = binary.BigEndian.Uint16(tmp1484[:])
-	tmp1491 := []uint8{}
-	if len(tmp86)-*tmp86Offset < 2 {
+	tmp1857 = tmp94[*tmp94Offset : *tmp94Offset+2]
+	*tmp94Offset += int(2)
+	o.As = binary.BigEndian.Uint16(tmp1857[:])
+	tmp1554 := []uint8{}
+	if len(tmp94)-*tmp94Offset < 2 {
 		return errors.New("not enough data to read for field \"Open::Hold\"")
 	}
-	tmp1491 = tmp86[*tmp86Offset : *tmp86Offset+2]
-	*tmp86Offset += int(2)
-	o.Hold = binary.BigEndian.Uint16(tmp1491[:])
-	tmp430 := []uint8{}
-	if len(tmp86)-*tmp86Offset < 4 {
+	tmp1554 = tmp94[*tmp94Offset : *tmp94Offset+2]
+	*tmp94Offset += int(2)
+	o.Hold = binary.BigEndian.Uint16(tmp1554[:])
+	tmp461 := []uint8{}
+	if len(tmp94)-*tmp94Offset < 4 {
 		return errors.New("not enough data to read for field \"Open::Id\"")
 	}
-	tmp430 = tmp86[*tmp86Offset : *tmp86Offset+4]
-	*tmp86Offset += int(4)
-	o.Id = binary.BigEndian.Uint32(tmp430[:])
-	tmp1460 := []uint8{}
-	if len(tmp86)-*tmp86Offset < 1 {
+	tmp461 = tmp94[*tmp94Offset : *tmp94Offset+4]
+	*tmp94Offset += int(4)
+	o.Id = binary.BigEndian.Uint32(tmp461[:])
+	tmp1547 := []uint8{}
+	if len(tmp94)-*tmp94Offset < 1 {
 		return errors.New("not enough data to read for field \"Open::Optlen\"")
 	}
-	tmp1460 = tmp86[*tmp86Offset : *tmp86Offset+1]
-	*tmp86Offset += int(1)
-	o.Optlen = tmp1460[0]
-	if len(tmp86)-*tmp86Offset < int(o.Optlen) {
+	tmp1547 = tmp94[*tmp94Offset : *tmp94Offset+1]
+	*tmp94Offset += int(1)
+	o.Optlen = tmp1547[0]
+	if len(tmp94)-*tmp94Offset < int(o.Optlen) {
 		return errors.New("not enough data for subrange")
 	}
-	tmp346 := tmp86[*tmp86Offset : *tmp86Offset+int(o.Optlen)]
-	tmp346OffsetBase := 0
-	tmp346Offset := &tmp346OffsetBase
-	*tmp86Offset += int(o.Optlen)
-	for len(tmp346)-*tmp346Offset >= 1 {
-		tmp1454 := BGPOption{}
-		tmp1450 := tmp1454.DecodeSlice(tmp346, tmp346Offset)
-		if tmp1450 != nil {
-			return tmp1450
+	tmp374 := tmp94[*tmp94Offset : *tmp94Offset+int(o.Optlen)]
+	tmp374OffsetBase := 0
+	tmp374Offset := &tmp374OffsetBase
+	*tmp94Offset += int(o.Optlen)
+	for len(tmp374)-*tmp374Offset >= 1 {
+		tmp1541 := BGPOption{}
+		tmp1538 := tmp1541.DecodeSlice(tmp374, tmp374Offset)
+		if tmp1538 != nil {
+			return tmp1538
 		}
-		o.Options = append(o.Options, tmp1454)
+		o.Options = append(o.Options, tmp1541)
 	}
 	return nil
 }
@@ -1466,9 +1466,10 @@ func (e BGPOptionType) String() string {
 type CapabilityCode uint8
 
 const (
-	CapabilityCode_Multiprotocol CapabilityCode = 1
-	CapabilityCode_RouteRefresh  CapabilityCode = 2
-	CapabilityCode_FourOctetAs   CapabilityCode = 65
+	CapabilityCode_Multiprotocol   CapabilityCode = 1
+	CapabilityCode_RouteRefresh    CapabilityCode = 2
+	CapabilityCode_GracefulRestart CapabilityCode = 64
+	CapabilityCode_FourOctetAs     CapabilityCode = 65
 )
 
 func (e CapabilityCode) String() string {
@@ -1477,6 +1478,8 @@ func (e CapabilityCode) String() string {
 		return "Multiprotocol"
 	case CapabilityCode_RouteRefresh:
 		return "RouteRefresh"
+	case CapabilityCode_GracefulRestart:
+		return "GracefulRestart"
 	case CapabilityCode_FourOctetAs:
 		return "FourOctetAs"
 	default:
@@ -1490,20 +1493,20 @@ type MultiProtocolCapability struct {
 	Safi     uint8
 }
 
-func (m *MultiProtocolCapability) Write(tmp197 io.Writer) error {
-	tmp1668 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1668[:], uint16(m.Afi))
-	if _, err := tmp197.Write(tmp1668[:2]); err != nil {
+func (m *MultiProtocolCapability) Write(tmp211 io.Writer) error {
+	tmp1851 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1851[:], uint16(m.Afi))
+	if _, err := tmp211.Write(tmp1851[:2]); err != nil {
 		return err
 	}
-	tmp1612 := [1]uint8{}
-	tmp1612[0] = m.Reserved
-	if _, err := tmp197.Write(tmp1612[:1]); err != nil {
+	tmp1777 := [1]uint8{}
+	tmp1777[0] = m.Reserved
+	if _, err := tmp211.Write(tmp1777[:1]); err != nil {
 		return err
 	}
-	tmp1609 := [1]uint8{}
-	tmp1609[0] = m.Safi
-	if _, err := tmp197.Write(tmp1609[:1]); err != nil {
+	tmp1774 := [1]uint8{}
+	tmp1774[0] = m.Safi
+	if _, err := tmp211.Write(tmp1774[:1]); err != nil {
 		return err
 	}
 	return nil
@@ -1523,28 +1526,28 @@ func (s *MultiProtocolCapability) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MultiProtocolCapability) EncodeSlice(tmp197 []byte, tmp197Offset *int) error {
-	tmp1668 := []uint8{}
-	if len(tmp197)-*tmp197Offset < int(2) {
+func (m *MultiProtocolCapability) EncodeSlice(tmp211 []byte, tmp211Offset *int) error {
+	tmp1851 := []uint8{}
+	if len(tmp211)-*tmp211Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"MultiProtocolCapability::Afi\"")
 	}
-	tmp1668 = tmp197[*tmp197Offset : *tmp197Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp1668[:], uint16(m.Afi))
-	*tmp197Offset += int(2)
-	tmp1612 := []uint8{}
-	if len(tmp197)-*tmp197Offset < int(1) {
+	tmp1851 = tmp211[*tmp211Offset : *tmp211Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1851[:], uint16(m.Afi))
+	*tmp211Offset += int(2)
+	tmp1777 := []uint8{}
+	if len(tmp211)-*tmp211Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"MultiProtocolCapability::Reserved\"")
 	}
-	tmp1612 = tmp197[*tmp197Offset : *tmp197Offset+int(1)]
-	tmp1612[0] = m.Reserved
-	*tmp197Offset += int(1)
-	tmp1609 := []uint8{}
-	if len(tmp197)-*tmp197Offset < int(1) {
+	tmp1777 = tmp211[*tmp211Offset : *tmp211Offset+int(1)]
+	tmp1777[0] = m.Reserved
+	*tmp211Offset += int(1)
+	tmp1774 := []uint8{}
+	if len(tmp211)-*tmp211Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"MultiProtocolCapability::Safi\"")
 	}
-	tmp1609 = tmp197[*tmp197Offset : *tmp197Offset+int(1)]
-	tmp1609[0] = m.Safi
-	*tmp197Offset += int(1)
+	tmp1774 = tmp211[*tmp211Offset : *tmp211Offset+int(1)]
+	tmp1774[0] = m.Safi
+	*tmp211Offset += int(1)
 	return nil
 }
 func (s *MultiProtocolCapability) Encode(buf []byte) ([]byte, error) {
@@ -1562,17 +1565,17 @@ func (s *MultiProtocolCapability) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MultiProtocolCapability) Append(tmp197 []byte) ([]byte, error) {
-	tmp1668 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1668[:], uint16(m.Afi))
-	tmp197 = append(tmp197, tmp1668[:2]...)
-	tmp1612 := [1]uint8{}
-	tmp1612[0] = m.Reserved
-	tmp197 = append(tmp197, tmp1612[:1]...)
-	tmp1609 := [1]uint8{}
-	tmp1609[0] = m.Safi
-	tmp197 = append(tmp197, tmp1609[:1]...)
-	return tmp197, nil
+func (m *MultiProtocolCapability) Append(tmp211 []byte) ([]byte, error) {
+	tmp1851 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1851[:], uint16(m.Afi))
+	tmp211 = append(tmp211, tmp1851[:2]...)
+	tmp1777 := [1]uint8{}
+	tmp1777[0] = m.Reserved
+	tmp211 = append(tmp211, tmp1777[:1]...)
+	tmp1774 := [1]uint8{}
+	tmp1774[0] = m.Safi
+	tmp211 = append(tmp211, tmp1774[:1]...)
+	return tmp211, nil
 }
 func (s *MultiProtocolCapability) MustAppend(buf []byte) []byte {
 	var err error
@@ -1582,17 +1585,17 @@ func (s *MultiProtocolCapability) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (m *MultiProtocolCapability) encodedSize(tmp197 int) (int, error) {
-	tmp1668 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1668[:], uint16(m.Afi))
-	tmp197 += int(2)
-	tmp1612 := [1]uint8{}
-	tmp1612[0] = m.Reserved
-	tmp197 += int(1)
-	tmp1609 := [1]uint8{}
-	tmp1609[0] = m.Safi
-	tmp197 += int(1)
-	return tmp197, nil
+func (m *MultiProtocolCapability) encodedSize(tmp211 int) (int, error) {
+	tmp1851 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1851[:], uint16(m.Afi))
+	tmp211 += int(2)
+	tmp1777 := [1]uint8{}
+	tmp1777[0] = m.Reserved
+	tmp211 += int(1)
+	tmp1774 := [1]uint8{}
+	tmp1774[0] = m.Safi
+	tmp211 += int(1)
+	return tmp211, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -1601,22 +1604,22 @@ func (s *MultiProtocolCapability) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (m *MultiProtocolCapability) Read(tmp194 io.Reader) error {
-	tmp1637 := [2]uint8{}
-	if _, err := io.ReadFull(tmp194, tmp1637[0:0+2]); err != nil {
+func (m *MultiProtocolCapability) Read(tmp212 io.Reader) error {
+	tmp1811 := [2]uint8{}
+	if _, err := io.ReadFull(tmp212, tmp1811[0:0+2]); err != nil {
 		return err
 	}
-	m.Afi = binary.BigEndian.Uint16(tmp1637[:])
-	tmp1634 := [1]uint8{}
-	if _, err := io.ReadFull(tmp194, tmp1634[0:0+1]); err != nil {
+	m.Afi = binary.BigEndian.Uint16(tmp1811[:])
+	tmp1804 := [1]uint8{}
+	if _, err := io.ReadFull(tmp212, tmp1804[0:0+1]); err != nil {
 		return err
 	}
-	m.Reserved = tmp1634[0]
-	tmp1630 := [1]uint8{}
-	if _, err := io.ReadFull(tmp194, tmp1630[0:0+1]); err != nil {
+	m.Reserved = tmp1804[0]
+	tmp1797 := [1]uint8{}
+	if _, err := io.ReadFull(tmp212, tmp1797[0:0+1]); err != nil {
 		return err
 	}
-	m.Safi = tmp1630[0]
+	m.Safi = tmp1797[0]
 	return nil
 }
 func (s *MultiProtocolCapability) DecodeCopy(buf []byte) ([]byte, error) {
@@ -1637,28 +1640,28 @@ func (s *MultiProtocolCapability) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (m *MultiProtocolCapability) DecodeSlice(tmp194 []byte, tmp194Offset *int) error {
-	tmp1637 := []uint8{}
-	if len(tmp194)-*tmp194Offset < 2 {
+func (m *MultiProtocolCapability) DecodeSlice(tmp212 []byte, tmp212Offset *int) error {
+	tmp1811 := []uint8{}
+	if len(tmp212)-*tmp212Offset < 2 {
 		return errors.New("not enough data to read for field \"MultiProtocolCapability::Afi\"")
 	}
-	tmp1637 = tmp194[*tmp194Offset : *tmp194Offset+2]
-	*tmp194Offset += int(2)
-	m.Afi = binary.BigEndian.Uint16(tmp1637[:])
-	tmp1634 := []uint8{}
-	if len(tmp194)-*tmp194Offset < 1 {
+	tmp1811 = tmp212[*tmp212Offset : *tmp212Offset+2]
+	*tmp212Offset += int(2)
+	m.Afi = binary.BigEndian.Uint16(tmp1811[:])
+	tmp1804 := []uint8{}
+	if len(tmp212)-*tmp212Offset < 1 {
 		return errors.New("not enough data to read for field \"MultiProtocolCapability::Reserved\"")
 	}
-	tmp1634 = tmp194[*tmp194Offset : *tmp194Offset+1]
-	*tmp194Offset += int(1)
-	m.Reserved = tmp1634[0]
-	tmp1630 := []uint8{}
-	if len(tmp194)-*tmp194Offset < 1 {
+	tmp1804 = tmp212[*tmp212Offset : *tmp212Offset+1]
+	*tmp212Offset += int(1)
+	m.Reserved = tmp1804[0]
+	tmp1797 := []uint8{}
+	if len(tmp212)-*tmp212Offset < 1 {
 		return errors.New("not enough data to read for field \"MultiProtocolCapability::Safi\"")
 	}
-	tmp1630 = tmp194[*tmp194Offset : *tmp194Offset+1]
-	*tmp194Offset += int(1)
-	m.Safi = tmp1630[0]
+	tmp1797 = tmp212[*tmp212Offset : *tmp212Offset+1]
+	*tmp212Offset += int(1)
+	m.Safi = tmp1797[0]
 	return nil
 }
 func (s *MultiProtocolCapability) Decode(buf []byte) ([]byte, error) {
@@ -1680,56 +1683,622 @@ func (s *MultiProtocolCapability) DecodeExact(buf []byte) error {
 	return nil
 }
 
-type tmp1606 struct {
+func (m *GracefulRestartFamily) ForwardingState() bool {
+	intVal := m.forwardingState()
+	return intVal != 0
+}
+func (g *GracefulRestartFamily) forwardingState() uint8 {
+	return uint8(((g.tmp493 >> uint8(7)) & uint8(1)))
+}
+
+func (g *GracefulRestartFamily) SetForwardingState(value bool) bool {
+	var intVal uint8
+	if value {
+		intVal = 1
+	} else {
+		intVal = 0
+	}
+	return g.setForwardingState(intVal)
+}
+func (g *GracefulRestartFamily) setForwardingState(tmp1562 uint8) bool {
+	g.tmp493 = (g.tmp493 & (^(uint8(1) << uint8(7)))) | ((uint8(tmp1562) & uint8(1)) << uint8(7))
+	return true
+}
+
+func (g *GracefulRestartFamily) Reserved() uint8 {
+	return uint8(((g.tmp493 >> uint8(0)) & uint8(127)))
+}
+
+func (g *GracefulRestartFamily) SetReserved(tmp1747 uint8) bool {
+	g.tmp493 = (g.tmp493 & (^(uint8(127) << uint8(0)))) | ((uint8(tmp1747) & uint8(127)) << uint8(0))
+	return true
+}
+
+type GracefulRestartFamily struct {
+	Afi    uint16
+	Safi   uint8
+	tmp493 uint8
+}
+
+func (g *GracefulRestartFamily) Write(tmp174 io.Writer) error {
+	tmp1848 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1848[:], uint16(g.Afi))
+	if _, err := tmp174.Write(tmp1848[:2]); err != nil {
+		return err
+	}
+	tmp1724 := [1]uint8{}
+	tmp1724[0] = g.Safi
+	if _, err := tmp174.Write(tmp1724[:1]); err != nil {
+		return err
+	}
+	tmp1584 := [1]uint8{}
+	tmp1584[0] = uint8((g.forwardingState() & 1)) << uint8(7)
+	tmp1584[0] = tmp1584[0] | uint8((g.Reserved() & 127))
+	if _, err := tmp174.Write(tmp1584[:1]); err != nil {
+		return err
+	}
+	return nil
+}
+func (s *GracefulRestartFamily) EncodeCopy(reserved []byte) ([]byte, error) {
+	buf := bytes.NewBuffer(reserved)
+	err := s.Write(buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+func (s *GracefulRestartFamily) MustEncodeCopy(reserved []byte) []byte {
+	buf, err := s.EncodeCopy(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (g *GracefulRestartFamily) EncodeSlice(tmp174 []byte, tmp174Offset *int) error {
+	tmp1848 := []uint8{}
+	if len(tmp174)-*tmp174Offset < int(2) {
+		return errors.New("not enough space to reserve data for field \"GracefulRestartFamily::Afi\"")
+	}
+	tmp1848 = tmp174[*tmp174Offset : *tmp174Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1848[:], uint16(g.Afi))
+	*tmp174Offset += int(2)
+	tmp1724 := []uint8{}
+	if len(tmp174)-*tmp174Offset < int(1) {
+		return errors.New("not enough space to reserve data for field \"GracefulRestartFamily::Safi\"")
+	}
+	tmp1724 = tmp174[*tmp174Offset : *tmp174Offset+int(1)]
+	tmp1724[0] = g.Safi
+	*tmp174Offset += int(1)
+	tmp1584 := []uint8{}
+	if len(tmp174)-*tmp174Offset < int(1) {
+		return errors.New("not enough space to reserve data for field \"GracefulRestartFamily::Reserved\"")
+	}
+	tmp1584 = tmp174[*tmp174Offset : *tmp174Offset+int(1)]
+	tmp1584[0] = uint8((g.forwardingState() & 1)) << uint8(7)
+	tmp1584[0] = tmp1584[0] | uint8((g.Reserved() & 127))
+	*tmp174Offset += int(1)
+	return nil
+}
+func (s *GracefulRestartFamily) Encode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.EncodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:offset], nil
+}
+func (s *GracefulRestartFamily) MustEncode(reserved []byte) []byte {
+	buf, err := s.Encode(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (g *GracefulRestartFamily) Append(tmp174 []byte) ([]byte, error) {
+	tmp1848 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1848[:], uint16(g.Afi))
+	tmp174 = append(tmp174, tmp1848[:2]...)
+	tmp1724 := [1]uint8{}
+	tmp1724[0] = g.Safi
+	tmp174 = append(tmp174, tmp1724[:1]...)
+	tmp1584 := [1]uint8{}
+	tmp1584[0] = uint8((g.forwardingState() & 1)) << uint8(7)
+	tmp1584[0] = tmp1584[0] | uint8((g.Reserved() & 127))
+	tmp174 = append(tmp174, tmp1584[:1]...)
+	return tmp174, nil
+}
+func (s *GracefulRestartFamily) MustAppend(buf []byte) []byte {
+	var err error
+	buf, err = s.Append(buf)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (g *GracefulRestartFamily) encodedSize(tmp174 int) (int, error) {
+	tmp1848 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1848[:], uint16(g.Afi))
+	tmp174 += int(2)
+	tmp1724 := [1]uint8{}
+	tmp1724[0] = g.Safi
+	tmp174 += int(1)
+	tmp1584 := [1]uint8{}
+	tmp1584[0] = uint8((g.forwardingState() & 1)) << uint8(7)
+	tmp1584[0] = tmp1584[0] | uint8((g.Reserved() & 127))
+	tmp174 += int(1)
+	return tmp174, nil
+}
+
+// EncodedSize returns how many bytes encoding this value produces, without
+// encoding it (so a buffer can be allocated once). It fails where encoding would.
+func (s *GracefulRestartFamily) EncodedSize() (int, error) {
+	return s.encodedSize(0)
+}
+
+func (g *GracefulRestartFamily) Read(tmp126 io.Reader) error {
+	tmp1741 := [2]uint8{}
+	if _, err := io.ReadFull(tmp126, tmp1741[0:0+2]); err != nil {
+		return err
+	}
+	g.Afi = binary.BigEndian.Uint16(tmp1741[:])
+	tmp1733 := [1]uint8{}
+	if _, err := io.ReadFull(tmp126, tmp1733[0:0+1]); err != nil {
+		return err
+	}
+	g.Safi = tmp1733[0]
+	tmp1648 := [1]uint8{}
+	if _, err := io.ReadFull(tmp126, tmp1648[0:0+1]); err != nil {
+		return err
+	}
+	tmp259 := uint8(0)
+	tmp259 = uint8(((tmp1648[0] & 128) >> uint8(7)))
+	g.setForwardingState(tmp259)
+	tmp1823 := uint8(0)
+	tmp1823 = uint8((tmp1648[0] & uint8(127)))
+	g.SetReserved(tmp1823)
+	return nil
+}
+func (s *GracefulRestartFamily) DecodeCopy(buf []byte) ([]byte, error) {
+	r := bytes.NewReader(buf)
+	err := s.Read(r)
+	if err != nil {
+		return nil, err
+	}
+	return buf[int(r.Size())-r.Len():], nil
+}
+func (s *GracefulRestartFamily) DecodeExactCopy(buf []byte) error {
+	remain, err := s.DecodeCopy(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+func (g *GracefulRestartFamily) DecodeSlice(tmp126 []byte, tmp126Offset *int) error {
+	tmp1741 := []uint8{}
+	if len(tmp126)-*tmp126Offset < 2 {
+		return errors.New("not enough data to read for field \"GracefulRestartFamily::Afi\"")
+	}
+	tmp1741 = tmp126[*tmp126Offset : *tmp126Offset+2]
+	*tmp126Offset += int(2)
+	g.Afi = binary.BigEndian.Uint16(tmp1741[:])
+	tmp1733 := []uint8{}
+	if len(tmp126)-*tmp126Offset < 1 {
+		return errors.New("not enough data to read for field \"GracefulRestartFamily::Safi\"")
+	}
+	tmp1733 = tmp126[*tmp126Offset : *tmp126Offset+1]
+	*tmp126Offset += int(1)
+	g.Safi = tmp1733[0]
+	tmp1648 := []uint8{}
+	if len(tmp126)-*tmp126Offset < 1 {
+		return errors.New("not enough data to read for field \"tmp653\"")
+	}
+	tmp1648 = tmp126[*tmp126Offset : *tmp126Offset+1]
+	*tmp126Offset += int(1)
+	tmp259 := uint8(0)
+	tmp259 = uint8(((tmp1648[0] & 128) >> uint8(7)))
+	g.setForwardingState(tmp259)
+	tmp1823 := uint8(0)
+	tmp1823 = uint8((tmp1648[0] & uint8(127)))
+	g.SetReserved(tmp1823)
+	return nil
+}
+func (s *GracefulRestartFamily) Decode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.DecodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[offset:], nil
+}
+func (s *GracefulRestartFamily) DecodeExact(buf []byte) error {
+	remain, err := s.Decode(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+
+func (g *GracefulRestartCapability) RestartState() bool {
+	intVal := g.restartState()
+	return intVal != 0
+}
+func (g *GracefulRestartCapability) restartState() uint8 {
+	return uint8(((g.tmp153 >> uint16(15)) & uint16(1)))
+}
+
+func (g *GracefulRestartCapability) SetRestartState(value bool) bool {
+	var intVal uint8
+	if value {
+		intVal = 1
+	} else {
+		intVal = 0
+	}
+	return g.setRestartState(intVal)
+}
+func (g *GracefulRestartCapability) setRestartState(tmp1779 uint8) bool {
+	g.tmp153 = (g.tmp153 & (^(uint16(1) << uint16(15)))) | ((uint16(tmp1779) & uint16(1)) << uint16(15))
+	return true
+}
+
+func (g *GracefulRestartCapability) Notification() bool {
+	intVal := g.notification()
+	return intVal != 0
+}
+func (g *GracefulRestartCapability) notification() uint8 {
+	return uint8(((g.tmp153 >> uint16(14)) & uint16(1)))
+}
+
+func (g *GracefulRestartCapability) SetNotification(value bool) bool {
+	var intVal uint8
+	if value {
+		intVal = 1
+	} else {
+		intVal = 0
+	}
+	return g.setNotification(intVal)
+}
+func (g *GracefulRestartCapability) setNotification(tmp1756 uint8) bool {
+	g.tmp153 = (g.tmp153 & (^(uint16(1) << uint16(14)))) | ((uint16(tmp1756) & uint16(1)) << uint16(14))
+	return true
+}
+
+func (g *GracefulRestartCapability) Reserved() uint8 {
+	return uint8(((g.tmp153 >> uint16(12)) & uint16(3)))
+}
+
+func (g *GracefulRestartCapability) SetReserved(tmp1769 uint8) bool {
+	g.tmp153 = (g.tmp153 & (^(uint16(3) << uint16(12)))) | ((uint16(tmp1769) & uint16(3)) << uint16(12))
+	return true
+}
+
+func (g *GracefulRestartCapability) RestartTime() uint16 {
+	return uint16(((g.tmp153 >> uint16(0)) & uint16(4095)))
+}
+
+func (g *GracefulRestartCapability) SetRestartTime(tmp1778 uint16) bool {
+	g.tmp153 = (g.tmp153 & (^(uint16(4095) << uint16(0)))) | ((uint16(tmp1778) & uint16(4095)) << uint16(0))
+	return true
+}
+
+type GracefulRestartCapability struct {
+	tmp153   uint16
+	Families []GracefulRestartFamily
+}
+
+func (g *GracefulRestartCapability) Write(tmp152 io.Writer) error {
+	tmp1691 := [2]uint8{}
+	tmp1691[0] = uint8((g.restartState() & 1)) << uint8(7)
+	tmp1691[0] = tmp1691[0] | (uint8((g.notification() & 1)) << uint8(6))
+	tmp1691[0] = tmp1691[0] | (uint8((g.Reserved() & 3)) << uint8(4))
+	tmp1691[0] = tmp1691[0] | uint8(((g.RestartTime() >> uint16(8)) & uint16(15)))
+	tmp1691[1] = uint8((g.RestartTime() & uint16(255)))
+	if _, err := tmp152.Write(tmp1691[:2]); err != nil {
+		return err
+	}
+	tmp96 := int(0)
+	for tmp96 < len(g.Families) {
+		tmp1674 := g.Families[tmp96].Write(tmp152)
+		if tmp1674 != nil {
+			return tmp1674
+		}
+		tmp96 = tmp96 + int(1)
+	}
+	return nil
+}
+func (s *GracefulRestartCapability) EncodeCopy(reserved []byte) ([]byte, error) {
+	buf := bytes.NewBuffer(reserved)
+	err := s.Write(buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+func (s *GracefulRestartCapability) MustEncodeCopy(reserved []byte) []byte {
+	buf, err := s.EncodeCopy(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (g *GracefulRestartCapability) EncodeSlice(tmp152 []byte, tmp152Offset *int) error {
+	tmp1691 := []uint8{}
+	if len(tmp152)-*tmp152Offset < int(2) {
+		return errors.New("not enough space to reserve data for field \"GracefulRestartCapability::RestartTime\"")
+	}
+	tmp1691 = tmp152[*tmp152Offset : *tmp152Offset+int(2)]
+	tmp1691[0] = uint8((g.restartState() & 1)) << uint8(7)
+	tmp1691[0] = tmp1691[0] | (uint8((g.notification() & 1)) << uint8(6))
+	tmp1691[0] = tmp1691[0] | (uint8((g.Reserved() & 3)) << uint8(4))
+	tmp1691[0] = tmp1691[0] | uint8(((g.RestartTime() >> uint16(8)) & uint16(15)))
+	tmp1691[1] = uint8((g.RestartTime() & uint16(255)))
+	*tmp152Offset += int(2)
+	tmp96 := int(0)
+	for tmp96 < len(g.Families) {
+		tmp1674 := g.Families[tmp96].EncodeSlice(tmp152, tmp152Offset)
+		if tmp1674 != nil {
+			return tmp1674
+		}
+		tmp96 = tmp96 + int(1)
+	}
+	return nil
+}
+func (s *GracefulRestartCapability) Encode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.EncodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:offset], nil
+}
+func (s *GracefulRestartCapability) MustEncode(reserved []byte) []byte {
+	buf, err := s.Encode(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (g *GracefulRestartCapability) Append(tmp152 []byte) ([]byte, error) {
+	tmp1691 := [2]uint8{}
+	tmp1691[0] = uint8((g.restartState() & 1)) << uint8(7)
+	tmp1691[0] = tmp1691[0] | (uint8((g.notification() & 1)) << uint8(6))
+	tmp1691[0] = tmp1691[0] | (uint8((g.Reserved() & 3)) << uint8(4))
+	tmp1691[0] = tmp1691[0] | uint8(((g.RestartTime() >> uint16(8)) & uint16(15)))
+	tmp1691[1] = uint8((g.RestartTime() & uint16(255)))
+	tmp152 = append(tmp152, tmp1691[:2]...)
+	tmp96 := int(0)
+	for tmp96 < len(g.Families) {
+		var tmp1674 error
+		tmp152, tmp1674 = g.Families[tmp96].Append(tmp152)
+
+		if tmp1674 != nil {
+			return nil, tmp1674
+		}
+		tmp96 = tmp96 + int(1)
+	}
+	return tmp152, nil
+}
+func (s *GracefulRestartCapability) MustAppend(buf []byte) []byte {
+	var err error
+	buf, err = s.Append(buf)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (g *GracefulRestartCapability) encodedSize(tmp152 int) (int, error) {
+	tmp1691 := [2]uint8{}
+	tmp1691[0] = uint8((g.restartState() & 1)) << uint8(7)
+	tmp1691[0] = tmp1691[0] | (uint8((g.notification() & 1)) << uint8(6))
+	tmp1691[0] = tmp1691[0] | (uint8((g.Reserved() & 3)) << uint8(4))
+	tmp1691[0] = tmp1691[0] | uint8(((g.RestartTime() >> uint16(8)) & uint16(15)))
+	tmp1691[1] = uint8((g.RestartTime() & uint16(255)))
+	tmp152 += int(2)
+	tmp96 := int(0)
+	for tmp96 < len(g.Families) {
+		var tmp1674 error
+		tmp152, tmp1674 = g.Families[tmp96].encodedSize(tmp152)
+
+		if tmp1674 != nil {
+			return 0, tmp1674
+		}
+		tmp96 = tmp96 + int(1)
+	}
+	return tmp152, nil
+}
+
+// EncodedSize returns how many bytes encoding this value produces, without
+// encoding it (so a buffer can be allocated once). It fails where encoding would.
+func (s *GracefulRestartCapability) EncodedSize() (int, error) {
+	return s.encodedSize(0)
+}
+
+func (g *GracefulRestartCapability) Read(tmp70 io.Reader) error {
+	tmp1799 := [2]uint8{}
+	if _, err := io.ReadFull(tmp70, tmp1799[0:0+2]); err != nil {
+		return err
+	}
+	tmp1789 := uint8(0)
+	tmp1789 = uint8(((tmp1799[0] & 128) >> uint8(7)))
+	g.setRestartState(tmp1789)
+	tmp1714 := uint8(0)
+	tmp1714 = uint8(((tmp1799[0] & uint8(64)) >> uint8(6)))
+	g.setNotification(tmp1714)
+	tmp1710 := uint8(0)
+	tmp1710 = uint8(((tmp1799[0] & uint8(48)) >> uint8(4)))
+	g.SetReserved(tmp1710)
+	tmp1705 := uint16(0)
+	tmp1705 = (uint16((tmp1799[0] & uint8(15))) << uint16(8)) | uint16(tmp1799[1])
+	g.SetRestartTime(tmp1705)
+	for true {
+		tmp1696 := GracefulRestartFamily{}
+		tmp1694 := tmp1696.Read(tmp70)
+		if tmp1694 != nil {
+			if tmp1694 == io.EOF {
+				break
+			}
+			return tmp1694
+		}
+		g.Families = append(g.Families, tmp1696)
+	}
+	return nil
+}
+func (s *GracefulRestartCapability) DecodeCopy(buf []byte) ([]byte, error) {
+	r := bytes.NewReader(buf)
+	err := s.Read(r)
+	if err != nil {
+		return nil, err
+	}
+	return buf[int(r.Size())-r.Len():], nil
+}
+func (s *GracefulRestartCapability) DecodeExactCopy(buf []byte) error {
+	remain, err := s.DecodeCopy(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+func (g *GracefulRestartCapability) DecodeSlice(tmp70 []byte, tmp70Offset *int) error {
+	tmp1799 := []uint8{}
+	if len(tmp70)-*tmp70Offset < 2 {
+		return errors.New("not enough data to read for field \"tmp314\"")
+	}
+	tmp1799 = tmp70[*tmp70Offset : *tmp70Offset+2]
+	*tmp70Offset += int(2)
+	tmp1789 := uint8(0)
+	tmp1789 = uint8(((tmp1799[0] & 128) >> uint8(7)))
+	g.setRestartState(tmp1789)
+	tmp1714 := uint8(0)
+	tmp1714 = uint8(((tmp1799[0] & uint8(64)) >> uint8(6)))
+	g.setNotification(tmp1714)
+	tmp1710 := uint8(0)
+	tmp1710 = uint8(((tmp1799[0] & uint8(48)) >> uint8(4)))
+	g.SetReserved(tmp1710)
+	tmp1705 := uint16(0)
+	tmp1705 = (uint16((tmp1799[0] & uint8(15))) << uint16(8)) | uint16(tmp1799[1])
+	g.SetRestartTime(tmp1705)
+	for len(tmp70)-*tmp70Offset >= 1 {
+		tmp1696 := GracefulRestartFamily{}
+		tmp1694 := tmp1696.DecodeSlice(tmp70, tmp70Offset)
+		if tmp1694 != nil {
+			return tmp1694
+		}
+		g.Families = append(g.Families, tmp1696)
+	}
+	return nil
+}
+func (s *GracefulRestartCapability) Decode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.DecodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[offset:], nil
+}
+func (s *GracefulRestartCapability) DecodeExact(buf []byte) error {
+	remain, err := s.Decode(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+
+type tmp1771 struct {
 	MultiProtocol MultiProtocolCapability
 }
 
-func (v *tmp1606) isVariant449() {}
+func (v *tmp1771) isVariant390() {}
 
-type tmp1594 struct {
+type tmp1670 struct {
+	GracefulRestart GracefulRestartCapability
+}
+
+func (v *tmp1670) isVariant390() {}
+
+type tmp1663 struct {
 	Data []uint8
 }
 
-func (v *tmp1594) isVariant449() {}
+func (v *tmp1663) isVariant390() {}
 
-type Variant449 interface {
-	isVariant449()
+type Variant390 interface {
+	isVariant390()
 }
 
 type Capability struct {
 	Code   CapabilityCode
 	Len    uint8
-	tmp836 Variant449
+	tmp933 Variant390
 }
 
 func (c *Capability) Data() *[]uint8 {
-	if c.Code == CapabilityCode_Multiprotocol {
+	if (CapabilityCode_Multiprotocol == c.Code) || (CapabilityCode_GracefulRestart == c.Code) {
 		return nil
 	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		tmp1662, ok := c.tmp933.(*tmp1663)
 		if !ok {
 			return nil
 		}
-		_ = tmp1593 // to prevent unused warnings
-		return &tmp1593.Data
+		_ = tmp1662 // to prevent unused warnings
+		return &tmp1662.Data
 	}
 	return nil
 }
-func (c *Capability) SetData(tmp1474 []uint8) bool {
-	if c.Code == CapabilityCode_Multiprotocol {
+func (c *Capability) SetData(tmp1634 []uint8) bool {
+	if (CapabilityCode_Multiprotocol == c.Code) || (CapabilityCode_GracefulRestart == c.Code) {
 		return false
 	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		tmp1662, ok := c.tmp933.(*tmp1663)
 		if !ok {
-			tmp1593 = &tmp1594{}
-			c.tmp836 = tmp1593
+			tmp1662 = &tmp1663{}
+			c.tmp933 = tmp1662
 		}
-		_ = tmp1593 // to prevent unused warnings
-		if len(tmp1474) > int(255) {
+		_ = tmp1662 // to prevent unused warnings
+		if len(tmp1634) > int(255) {
 			return false
 		}
-		c.Len = uint8(len(tmp1474))
-		tmp1593.Data = tmp1474
+		c.Len = uint8(len(tmp1634))
+		tmp1662.Data = tmp1634
+		return true
+	}
+	return false
+}
+
+func (c *Capability) GracefulRestart() *GracefulRestartCapability {
+	if c.Code == CapabilityCode_Multiprotocol {
+		return nil
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
+		if !ok {
+			return nil
+		}
+		_ = tmp1665 // to prevent unused warnings
+		return &tmp1665.GracefulRestart
+	}
+	return nil
+}
+func (c *Capability) SetGracefulRestart(tmp1624 GracefulRestartCapability) bool {
+	if c.Code == CapabilityCode_Multiprotocol {
+		return false
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
+		if !ok {
+			tmp1665 = &tmp1670{}
+			c.tmp933 = tmp1665
+		}
+		_ = tmp1665 // to prevent unused warnings
+		tmp1665.GracefulRestart = tmp1624
 		return true
 	}
 	return false
@@ -1737,67 +2306,84 @@ func (c *Capability) SetData(tmp1474 []uint8) bool {
 
 func (c *Capability) MultiProtocol() *MultiProtocolCapability {
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
 			return nil
 		}
-		_ = tmp1596 // to prevent unused warnings
-		return &tmp1596.MultiProtocol
+		_ = tmp1759 // to prevent unused warnings
+		return &tmp1759.MultiProtocol
 	}
 	return nil
 }
-func (c *Capability) SetMultiProtocol(tmp1625 MultiProtocolCapability) bool {
+func (c *Capability) SetMultiProtocol(tmp1618 MultiProtocolCapability) bool {
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
-			tmp1596 = &tmp1606{}
-			c.tmp836 = tmp1596
+			tmp1759 = &tmp1771{}
+			c.tmp933 = tmp1759
 		}
-		_ = tmp1596 // to prevent unused warnings
-		tmp1596.MultiProtocol = tmp1625
+		_ = tmp1759 // to prevent unused warnings
+		tmp1759.MultiProtocol = tmp1618
 		return true
 	}
 	return false
 }
 
-func (c *Capability) Write(tmp162 io.Writer) error {
-	tmp1603 := [1]uint8{}
-	tmp1603[0] = uint8(c.Code)
-	if _, err := tmp162.Write(tmp1603[:1]); err != nil {
+func (c *Capability) Write(tmp155 io.Writer) error {
+	tmp1767 := [1]uint8{}
+	tmp1767[0] = uint8(c.Code)
+	if _, err := tmp155.Write(tmp1767[:1]); err != nil {
 		return err
 	}
-	tmp1600 := [1]uint8{}
-	tmp1600[0] = c.Len
-	if _, err := tmp162.Write(tmp1600[:1]); err != nil {
+	tmp1764 := [1]uint8{}
+	tmp1764[0] = c.Len
+	if _, err := tmp155.Write(tmp1764[:1]); err != nil {
 		return err
 	}
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1596 // to prevent unused warnings
-		tmp837 := &bytes.Buffer{}
-		tmp1582 := tmp1596.MultiProtocol.Write(tmp837)
-		if tmp1582 != nil {
-			return tmp1582
+		_ = tmp1759 // to prevent unused warnings
+		tmp958 := &bytes.Buffer{}
+		tmp1656 := tmp1759.MultiProtocol.Write(tmp958)
+		if tmp1656 != nil {
+			return tmp1656
 		}
-		if tmp837.Len() != int(c.Len) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), tmp837.Len())
+		if tmp958.Len() != int(c.Len) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), tmp958.Len())
 		}
-		if _, err := tmp162.Write(tmp837.Bytes()); err != nil {
+		if _, err := tmp155.Write(tmp958.Bytes()); err != nil {
+			return err
+		}
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
+		if !ok {
+			return errors.New("invalid union type for encoding")
+		}
+		_ = tmp1665 // to prevent unused warnings
+		tmp901 := &bytes.Buffer{}
+		tmp1667 := tmp1665.GracefulRestart.Write(tmp901)
+		if tmp1667 != nil {
+			return tmp1667
+		}
+		if tmp901.Len() != int(c.Len) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), tmp901.Len())
+		}
+		if _, err := tmp155.Write(tmp901.Bytes()); err != nil {
 			return err
 		}
 	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		tmp1662, ok := c.tmp933.(*tmp1663)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1593 // to prevent unused warnings
-		if len(tmp1593.Data) != int(int(c.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"Capability::tmp836::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1593.Data))
+		_ = tmp1662 // to prevent unused warnings
+		if len(tmp1662.Data) != int(int(c.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"Capability::tmp933::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1662.Data))
 		}
-		if _, err := tmp162.Write(tmp1593.Data); err != nil {
+		if _, err := tmp155.Write(tmp1662.Data); err != nil {
 			return err
 		}
 	}
@@ -1818,55 +2404,75 @@ func (s *Capability) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (c *Capability) EncodeSlice(tmp162 []byte, tmp162Offset *int) error {
-	tmp1603 := []uint8{}
-	if len(tmp162)-*tmp162Offset < int(1) {
+func (c *Capability) EncodeSlice(tmp155 []byte, tmp155Offset *int) error {
+	tmp1767 := []uint8{}
+	if len(tmp155)-*tmp155Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Capability::Code\"")
 	}
-	tmp1603 = tmp162[*tmp162Offset : *tmp162Offset+int(1)]
-	tmp1603[0] = uint8(c.Code)
-	*tmp162Offset += int(1)
-	tmp1600 := []uint8{}
-	if len(tmp162)-*tmp162Offset < int(1) {
+	tmp1767 = tmp155[*tmp155Offset : *tmp155Offset+int(1)]
+	tmp1767[0] = uint8(c.Code)
+	*tmp155Offset += int(1)
+	tmp1764 := []uint8{}
+	if len(tmp155)-*tmp155Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Capability::Len\"")
 	}
-	tmp1600 = tmp162[*tmp162Offset : *tmp162Offset+int(1)]
-	tmp1600[0] = c.Len
-	*tmp162Offset += int(1)
+	tmp1764 = tmp155[*tmp155Offset : *tmp155Offset+int(1)]
+	tmp1764[0] = c.Len
+	*tmp155Offset += int(1)
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1596 // to prevent unused warnings
-		if len(tmp162)-*tmp162Offset < int(c.Len) {
+		_ = tmp1759 // to prevent unused warnings
+		if len(tmp155)-*tmp155Offset < int(c.Len) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp837 := tmp162[*tmp162Offset : *tmp162Offset+int(c.Len)]
-		tmp837OffsetBase := 0
-		tmp837Offset := &tmp837OffsetBase
-		tmp1582 := tmp1596.MultiProtocol.EncodeSlice(tmp837, tmp837Offset)
-		if tmp1582 != nil {
-			return tmp1582
+		tmp958 := tmp155[*tmp155Offset : *tmp155Offset+int(c.Len)]
+		tmp958OffsetBase := 0
+		tmp958Offset := &tmp958OffsetBase
+		tmp1656 := tmp1759.MultiProtocol.EncodeSlice(tmp958, tmp958Offset)
+		if tmp1656 != nil {
+			return tmp1656
 		}
-		if *tmp837Offset != int(c.Len) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), *tmp837Offset)
+		if *tmp958Offset != int(c.Len) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), *tmp958Offset)
 		}
-		*tmp162Offset += int(c.Len)
-	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		*tmp155Offset += int(c.Len)
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1593 // to prevent unused warnings
-		if len(tmp1593.Data) != int(int(c.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"Capability::tmp836::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1593.Data))
+		_ = tmp1665 // to prevent unused warnings
+		if len(tmp155)-*tmp155Offset < int(c.Len) {
+			return errors.New("not enough space for subrange")
 		}
-		if len(tmp162)-*tmp162Offset < int(0+int(c.Len)) {
-			return errors.New("not enough space to write for field \"Capability::tmp836::Data\"")
+		tmp901 := tmp155[*tmp155Offset : *tmp155Offset+int(c.Len)]
+		tmp901OffsetBase := 0
+		tmp901Offset := &tmp901OffsetBase
+		tmp1667 := tmp1665.GracefulRestart.EncodeSlice(tmp901, tmp901Offset)
+		if tmp1667 != nil {
+			return tmp1667
 		}
-		copy(tmp162[*tmp162Offset:*tmp162Offset+int(int(c.Len))], tmp1593.Data)
-		*tmp162Offset += int(int(c.Len))
+		if *tmp901Offset != int(c.Len) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), *tmp901Offset)
+		}
+		*tmp155Offset += int(c.Len)
+	} else {
+		tmp1662, ok := c.tmp933.(*tmp1663)
+		if !ok {
+			return errors.New("invalid union type for encoding")
+		}
+		_ = tmp1662 // to prevent unused warnings
+		if len(tmp1662.Data) != int(int(c.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"Capability::tmp933::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1662.Data))
+		}
+		if len(tmp155)-*tmp155Offset < int(0+int(c.Len)) {
+			return errors.New("not enough space to write for field \"Capability::tmp933::Data\"")
+		}
+		copy(tmp155[*tmp155Offset:*tmp155Offset+int(int(c.Len))], tmp1662.Data)
+		*tmp155Offset += int(int(c.Len))
 	}
 	return nil
 }
@@ -1885,42 +2491,59 @@ func (s *Capability) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (c *Capability) Append(tmp162 []byte) ([]byte, error) {
-	tmp1603 := [1]uint8{}
-	tmp1603[0] = uint8(c.Code)
-	tmp162 = append(tmp162, tmp1603[:1]...)
-	tmp1600 := [1]uint8{}
-	tmp1600[0] = c.Len
-	tmp162 = append(tmp162, tmp1600[:1]...)
+func (c *Capability) Append(tmp155 []byte) ([]byte, error) {
+	tmp1767 := [1]uint8{}
+	tmp1767[0] = uint8(c.Code)
+	tmp155 = append(tmp155, tmp1767[:1]...)
+	tmp1764 := [1]uint8{}
+	tmp1764[0] = c.Len
+	tmp155 = append(tmp155, tmp1764[:1]...)
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1596 // to prevent unused warnings
-		tmp837 := tmp162
-		var tmp1582 error
-		tmp837, tmp1582 = tmp1596.MultiProtocol.Append(tmp837)
+		_ = tmp1759 // to prevent unused warnings
+		tmp958 := tmp155
+		var tmp1656 error
+		tmp958, tmp1656 = tmp1759.MultiProtocol.Append(tmp958)
 
-		if tmp1582 != nil {
-			return nil, tmp1582
+		if tmp1656 != nil {
+			return nil, tmp1656
 		}
-		if len(tmp837)-len(tmp162) != int(c.Len) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), len(tmp837)-len(tmp162))
+		if len(tmp958)-len(tmp155) != int(c.Len) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), len(tmp958)-len(tmp155))
 		}
-		tmp162 = tmp837
-	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		tmp155 = tmp958
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1593 // to prevent unused warnings
-		if len(tmp1593.Data) != int(int(c.Len)) {
-			return nil, fmt.Errorf("size mismatch when writing field \"Capability::tmp836::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1593.Data))
+		_ = tmp1665 // to prevent unused warnings
+		tmp901 := tmp155
+		var tmp1667 error
+		tmp901, tmp1667 = tmp1665.GracefulRestart.Append(tmp901)
+
+		if tmp1667 != nil {
+			return nil, tmp1667
 		}
-		tmp162 = append(tmp162, tmp1593.Data...)
+		if len(tmp901)-len(tmp155) != int(c.Len) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), len(tmp901)-len(tmp155))
+		}
+		tmp155 = tmp901
+	} else {
+		tmp1662, ok := c.tmp933.(*tmp1663)
+		if !ok {
+			return nil, errors.New("invalid union type for encoding")
+		}
+		_ = tmp1662 // to prevent unused warnings
+		if len(tmp1662.Data) != int(int(c.Len)) {
+			return nil, fmt.Errorf("size mismatch when writing field \"Capability::tmp933::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1662.Data))
+		}
+		tmp155 = append(tmp155, tmp1662.Data...)
 	}
-	return tmp162, nil
+	return tmp155, nil
 }
 func (s *Capability) MustAppend(buf []byte) []byte {
 	var err error
@@ -1930,42 +2553,59 @@ func (s *Capability) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (c *Capability) encodedSize(tmp162 int) (int, error) {
-	tmp1603 := [1]uint8{}
-	tmp1603[0] = uint8(c.Code)
-	tmp162 += int(1)
-	tmp1600 := [1]uint8{}
-	tmp1600[0] = c.Len
-	tmp162 += int(1)
+func (c *Capability) encodedSize(tmp155 int) (int, error) {
+	tmp1767 := [1]uint8{}
+	tmp1767[0] = uint8(c.Code)
+	tmp155 += int(1)
+	tmp1764 := [1]uint8{}
+	tmp1764[0] = c.Len
+	tmp155 += int(1)
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1596 // to prevent unused warnings
-		tmp837 := tmp162
-		var tmp1582 error
-		tmp837, tmp1582 = tmp1596.MultiProtocol.encodedSize(tmp837)
+		_ = tmp1759 // to prevent unused warnings
+		tmp958 := tmp155
+		var tmp1656 error
+		tmp958, tmp1656 = tmp1759.MultiProtocol.encodedSize(tmp958)
 
-		if tmp1582 != nil {
-			return 0, tmp1582
+		if tmp1656 != nil {
+			return 0, tmp1656
 		}
-		if tmp837-tmp162 != int(c.Len) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), tmp837-tmp162)
+		if tmp958-tmp155 != int(c.Len) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), tmp958-tmp155)
 		}
-		tmp162 = tmp837
-	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		tmp155 = tmp958
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1593 // to prevent unused warnings
-		if len(tmp1593.Data) != int(int(c.Len)) {
-			return 0, fmt.Errorf("size mismatch when writing field \"Capability::tmp836::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1593.Data))
+		_ = tmp1665 // to prevent unused warnings
+		tmp901 := tmp155
+		var tmp1667 error
+		tmp901, tmp1667 = tmp1665.GracefulRestart.encodedSize(tmp901)
+
+		if tmp1667 != nil {
+			return 0, tmp1667
 		}
-		tmp162 += int(int(c.Len))
+		if tmp901-tmp155 != int(c.Len) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(c.Len), tmp901-tmp155)
+		}
+		tmp155 = tmp901
+	} else {
+		tmp1662, ok := c.tmp933.(*tmp1663)
+		if !ok {
+			return 0, errors.New("invalid union type for encoding")
+		}
+		_ = tmp1662 // to prevent unused warnings
+		if len(tmp1662.Data) != int(int(c.Len)) {
+			return 0, fmt.Errorf("size mismatch when writing field \"Capability::tmp933::Data\": expected %d, got %d", int(int(c.Len)), len(tmp1662.Data))
+		}
+		tmp155 += int(int(c.Len))
 	}
-	return tmp162, nil
+	return tmp155, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -1974,42 +2614,57 @@ func (s *Capability) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (c *Capability) Read(tmp160 io.Reader) error {
-	tmp1576 := uint8(0)
-	tmp1575 := [1]uint8{}
-	if _, err := io.ReadFull(tmp160, tmp1575[0:0+1]); err != nil {
+func (c *Capability) Read(tmp151 io.Reader) error {
+	tmp1651 := uint8(0)
+	tmp1650 := [1]uint8{}
+	if _, err := io.ReadFull(tmp151, tmp1650[0:0+1]); err != nil {
 		return err
 	}
-	tmp1576 = tmp1575[0]
-	c.Code = CapabilityCode(tmp1576)
-	tmp1566 := [1]uint8{}
-	if _, err := io.ReadFull(tmp160, tmp1566[0:0+1]); err != nil {
+	tmp1651 = tmp1650[0]
+	c.Code = CapabilityCode(tmp1651)
+	tmp1814 := [1]uint8{}
+	if _, err := io.ReadFull(tmp151, tmp1814[0:0+1]); err != nil {
 		return err
 	}
-	c.Len = tmp1566[0]
+	c.Len = tmp1814[0]
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
-			tmp1596 = &tmp1606{}
-			c.tmp836 = tmp1596
+			tmp1759 = &tmp1771{}
+			c.tmp933 = tmp1759
 		}
-		_ = tmp1596 // to prevent unused warnings
-		tmp834 := io.LimitReader(tmp160, int64(c.Len))
-		tmp1558 := tmp1596.MultiProtocol.Read(tmp834)
-		if tmp1558 != nil {
-			return tmp1558
+		_ = tmp1759 // to prevent unused warnings
+		tmp946 := io.LimitReader(tmp151, int64(c.Len))
+		tmp1802 := tmp1759.MultiProtocol.Read(tmp946)
+		if tmp1802 != nil {
+			return tmp1802
 		}
-		if tmp834.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(c.Len), tmp834.(*io.LimitedReader).N)
+		if tmp946.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(c.Len), tmp946.(*io.LimitedReader).N)
+		}
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
+		if !ok {
+			tmp1665 = &tmp1670{}
+			c.tmp933 = tmp1665
+		}
+		_ = tmp1665 // to prevent unused warnings
+		tmp944 := io.LimitReader(tmp151, int64(c.Len))
+		tmp1787 := tmp1665.GracefulRestart.Read(tmp944)
+		if tmp1787 != nil {
+			return tmp1787
+		}
+		if tmp944.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(c.Len), tmp944.(*io.LimitedReader).N)
 		}
 	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		tmp1662, ok := c.tmp933.(*tmp1663)
 		if !ok {
-			tmp1593 = &tmp1594{}
-			c.tmp836 = tmp1593
+			tmp1662 = &tmp1663{}
+			c.tmp933 = tmp1662
 		}
-		_ = tmp1593 // to prevent unused warnings
-		if seeker, ok := tmp160.(io.Seeker); ok {
+		_ = tmp1662 // to prevent unused warnings
+		if seeker, ok := tmp151.(io.Seeker); ok {
 			current, err := seeker.Seek(0, io.SeekCurrent)
 			if err != nil {
 				return err
@@ -2025,18 +2680,18 @@ func (c *Capability) Read(tmp160 io.Reader) error {
 			if (endOffset - current) < int64(int(c.Len)) {
 				return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(c.Len)))
 			}
-			tmp1593.Data = make([]byte, int(c.Len))
-			if _, err := io.ReadFull(tmp160, tmp1593.Data[0:0+int(c.Len)]); err != nil {
+			tmp1662.Data = make([]byte, int(c.Len))
+			if _, err := io.ReadFull(tmp151, tmp1662.Data[0:0+int(c.Len)]); err != nil {
 				return err
 			}
 		} else {
 			// To mitigate DoS attack, use incremental buffer allocation
 			// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-			io_temp_4334 := bytes.NewBuffer(nil)
-			if _, err := io.CopyN(io_temp_4334, tmp160, int64(int(c.Len))); err != nil {
+			io_temp_4716 := bytes.NewBuffer(nil)
+			if _, err := io.CopyN(io_temp_4716, tmp151, int64(int(c.Len))); err != nil {
 				return err
 			}
-			tmp1593.Data = io_temp_4334.Bytes()
+			tmp1662.Data = io_temp_4716.Bytes()
 		}
 	}
 	return nil
@@ -2059,53 +2714,71 @@ func (s *Capability) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (c *Capability) DecodeSlice(tmp160 []byte, tmp160Offset *int) error {
-	tmp1576 := uint8(0)
-	tmp1575 := []uint8{}
-	if len(tmp160)-*tmp160Offset < 1 {
+func (c *Capability) DecodeSlice(tmp151 []byte, tmp151Offset *int) error {
+	tmp1651 := uint8(0)
+	tmp1650 := []uint8{}
+	if len(tmp151)-*tmp151Offset < 1 {
 		return errors.New("not enough data to read for field \"Capability::Code\"")
 	}
-	tmp1575 = tmp160[*tmp160Offset : *tmp160Offset+1]
-	*tmp160Offset += int(1)
-	tmp1576 = tmp1575[0]
-	c.Code = CapabilityCode(tmp1576)
-	tmp1566 := []uint8{}
-	if len(tmp160)-*tmp160Offset < 1 {
+	tmp1650 = tmp151[*tmp151Offset : *tmp151Offset+1]
+	*tmp151Offset += int(1)
+	tmp1651 = tmp1650[0]
+	c.Code = CapabilityCode(tmp1651)
+	tmp1814 := []uint8{}
+	if len(tmp151)-*tmp151Offset < 1 {
 		return errors.New("not enough data to read for field \"Capability::Len\"")
 	}
-	tmp1566 = tmp160[*tmp160Offset : *tmp160Offset+1]
-	*tmp160Offset += int(1)
-	c.Len = tmp1566[0]
+	tmp1814 = tmp151[*tmp151Offset : *tmp151Offset+1]
+	*tmp151Offset += int(1)
+	c.Len = tmp1814[0]
 	if c.Code == CapabilityCode_Multiprotocol {
-		tmp1596, ok := c.tmp836.(*tmp1606)
+		tmp1759, ok := c.tmp933.(*tmp1771)
 		if !ok {
-			tmp1596 = &tmp1606{}
-			c.tmp836 = tmp1596
+			tmp1759 = &tmp1771{}
+			c.tmp933 = tmp1759
 		}
-		_ = tmp1596 // to prevent unused warnings
-		if len(tmp160)-*tmp160Offset < int(c.Len) {
+		_ = tmp1759 // to prevent unused warnings
+		if len(tmp151)-*tmp151Offset < int(c.Len) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp834 := tmp160[*tmp160Offset : *tmp160Offset+int(c.Len)]
-		tmp834OffsetBase := 0
-		tmp834Offset := &tmp834OffsetBase
-		*tmp160Offset += int(c.Len)
-		tmp1558 := tmp1596.MultiProtocol.DecodeSlice(tmp834, tmp834Offset)
-		if tmp1558 != nil {
-			return tmp1558
+		tmp946 := tmp151[*tmp151Offset : *tmp151Offset+int(c.Len)]
+		tmp946OffsetBase := 0
+		tmp946Offset := &tmp946OffsetBase
+		*tmp151Offset += int(c.Len)
+		tmp1802 := tmp1759.MultiProtocol.DecodeSlice(tmp946, tmp946Offset)
+		if tmp1802 != nil {
+			return tmp1802
+		}
+	} else if c.Code == CapabilityCode_GracefulRestart {
+		tmp1665, ok := c.tmp933.(*tmp1670)
+		if !ok {
+			tmp1665 = &tmp1670{}
+			c.tmp933 = tmp1665
+		}
+		_ = tmp1665 // to prevent unused warnings
+		if len(tmp151)-*tmp151Offset < int(c.Len) {
+			return errors.New("not enough data for subrange")
+		}
+		tmp944 := tmp151[*tmp151Offset : *tmp151Offset+int(c.Len)]
+		tmp944OffsetBase := 0
+		tmp944Offset := &tmp944OffsetBase
+		*tmp151Offset += int(c.Len)
+		tmp1787 := tmp1665.GracefulRestart.DecodeSlice(tmp944, tmp944Offset)
+		if tmp1787 != nil {
+			return tmp1787
 		}
 	} else {
-		tmp1593, ok := c.tmp836.(*tmp1594)
+		tmp1662, ok := c.tmp933.(*tmp1663)
 		if !ok {
-			tmp1593 = &tmp1594{}
-			c.tmp836 = tmp1593
+			tmp1662 = &tmp1663{}
+			c.tmp933 = tmp1662
 		}
-		_ = tmp1593 // to prevent unused warnings
-		if len(tmp160)-*tmp160Offset < int(c.Len) {
-			return errors.New("not enough data to read for field \"Capability::tmp836::Data\"")
+		_ = tmp1662 // to prevent unused warnings
+		if len(tmp151)-*tmp151Offset < int(c.Len) {
+			return errors.New("not enough data to read for field \"Capability::tmp933::Data\"")
 		}
-		tmp1593.Data = tmp160[*tmp160Offset : *tmp160Offset+int(c.Len)]
-		*tmp160Offset += int(int(c.Len))
+		tmp1662.Data = tmp151[*tmp151Offset : *tmp151Offset+int(c.Len)]
+		*tmp151Offset += int(int(c.Len))
 	}
 	return nil
 }
@@ -2128,48 +2801,48 @@ func (s *Capability) DecodeExact(buf []byte) error {
 	return nil
 }
 
-type tmp1549 struct {
+type tmp1611 struct {
 	Capabilities []Capability
 }
 
-func (v *tmp1549) isVariant439() {}
+func (v *tmp1611) isVariant472() {}
 
-type tmp1537 struct {
+type tmp1707 struct {
 	Data []uint8
 }
 
-func (v *tmp1537) isVariant439() {}
+func (v *tmp1707) isVariant472() {}
 
-type Variant439 interface {
-	isVariant439()
+type Variant472 interface {
+	isVariant472()
 }
 
 type BGPOption struct {
 	Type   BGPOptionType
 	Len    uint8
-	tmp822 Variant439
+	tmp878 Variant472
 }
 
 func (b *BGPOption) Capabilities() *[]Capability {
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
 			return nil
 		}
-		_ = tmp1539 // to prevent unused warnings
-		return &tmp1539.Capabilities
+		_ = tmp1711 // to prevent unused warnings
+		return &tmp1711.Capabilities
 	}
 	return nil
 }
-func (b *BGPOption) SetCapabilities(tmp1500 []Capability) bool {
+func (b *BGPOption) SetCapabilities(tmp1576 []Capability) bool {
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
-			tmp1539 = &tmp1549{}
-			b.tmp822 = tmp1539
+			tmp1711 = &tmp1611{}
+			b.tmp878 = tmp1711
 		}
-		_ = tmp1539 // to prevent unused warnings
-		tmp1539.Capabilities = tmp1500
+		_ = tmp1711 // to prevent unused warnings
+		tmp1711.Capabilities = tmp1576
 		return true
 	}
 	return false
@@ -2179,77 +2852,77 @@ func (b *BGPOption) Data() *[]uint8 {
 	if b.Type == BGPOptionType_Capability {
 		return nil
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
 			return nil
 		}
-		_ = tmp1536 // to prevent unused warnings
-		return &tmp1536.Data
+		_ = tmp1706 // to prevent unused warnings
+		return &tmp1706.Data
 	}
 	return nil
 }
-func (b *BGPOption) SetData(tmp1493 []uint8) bool {
+func (b *BGPOption) SetData(tmp1571 []uint8) bool {
 	if b.Type == BGPOptionType_Capability {
 		return false
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
-			tmp1536 = &tmp1537{}
-			b.tmp822 = tmp1536
+			tmp1706 = &tmp1707{}
+			b.tmp878 = tmp1706
 		}
-		_ = tmp1536 // to prevent unused warnings
-		if len(tmp1493) > int(255) {
+		_ = tmp1706 // to prevent unused warnings
+		if len(tmp1571) > int(255) {
 			return false
 		}
-		b.Len = uint8(len(tmp1493))
-		tmp1536.Data = tmp1493
+		b.Len = uint8(len(tmp1571))
+		tmp1706.Data = tmp1571
 		return true
 	}
 	return false
 }
 
-func (b *BGPOption) Write(tmp157 io.Writer) error {
-	tmp1545 := [1]uint8{}
-	tmp1545[0] = uint8(b.Type)
-	if _, err := tmp157.Write(tmp1545[:1]); err != nil {
+func (b *BGPOption) Write(tmp171 io.Writer) error {
+	tmp1698 := [1]uint8{}
+	tmp1698[0] = uint8(b.Type)
+	if _, err := tmp171.Write(tmp1698[:1]); err != nil {
 		return err
 	}
-	tmp1541 := [1]uint8{}
-	tmp1541[0] = b.Len
-	if _, err := tmp157.Write(tmp1541[:1]); err != nil {
+	tmp1605 := [1]uint8{}
+	tmp1605[0] = b.Len
+	if _, err := tmp171.Write(tmp1605[:1]); err != nil {
 		return err
 	}
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1539 // to prevent unused warnings
-		tmp596 := &bytes.Buffer{}
-		tmp93 := int(0)
-		for tmp93 < len(tmp1539.Capabilities) {
-			tmp1524 := tmp1539.Capabilities[tmp93].Write(tmp596)
-			if tmp1524 != nil {
-				return tmp1524
+		_ = tmp1711 // to prevent unused warnings
+		tmp624 := &bytes.Buffer{}
+		tmp875 := int(0)
+		for tmp875 < len(tmp1711.Capabilities) {
+			tmp1590 := tmp1711.Capabilities[tmp875].Write(tmp624)
+			if tmp1590 != nil {
+				return tmp1590
 			}
-			tmp93 = tmp93 + int(1)
+			tmp875 = tmp875 + int(1)
 		}
-		if tmp596.Len() != int(b.Len) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), tmp596.Len())
+		if tmp624.Len() != int(b.Len) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), tmp624.Len())
 		}
-		if _, err := tmp157.Write(tmp596.Bytes()); err != nil {
+		if _, err := tmp171.Write(tmp624.Bytes()); err != nil {
 			return err
 		}
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1536 // to prevent unused warnings
-		if len(tmp1536.Data) != int(int(b.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"BGPOption::tmp822::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1536.Data))
+		_ = tmp1706 // to prevent unused warnings
+		if len(tmp1706.Data) != int(int(b.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"BGPOption::tmp878::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1706.Data))
 		}
-		if _, err := tmp157.Write(tmp1536.Data); err != nil {
+		if _, err := tmp171.Write(tmp1706.Data); err != nil {
 			return err
 		}
 	}
@@ -2270,59 +2943,59 @@ func (s *BGPOption) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPOption) EncodeSlice(tmp157 []byte, tmp157Offset *int) error {
-	tmp1545 := []uint8{}
-	if len(tmp157)-*tmp157Offset < int(1) {
+func (b *BGPOption) EncodeSlice(tmp171 []byte, tmp171Offset *int) error {
+	tmp1698 := []uint8{}
+	if len(tmp171)-*tmp171Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"BGPOption::Type\"")
 	}
-	tmp1545 = tmp157[*tmp157Offset : *tmp157Offset+int(1)]
-	tmp1545[0] = uint8(b.Type)
-	*tmp157Offset += int(1)
-	tmp1541 := []uint8{}
-	if len(tmp157)-*tmp157Offset < int(1) {
+	tmp1698 = tmp171[*tmp171Offset : *tmp171Offset+int(1)]
+	tmp1698[0] = uint8(b.Type)
+	*tmp171Offset += int(1)
+	tmp1605 := []uint8{}
+	if len(tmp171)-*tmp171Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"BGPOption::Len\"")
 	}
-	tmp1541 = tmp157[*tmp157Offset : *tmp157Offset+int(1)]
-	tmp1541[0] = b.Len
-	*tmp157Offset += int(1)
+	tmp1605 = tmp171[*tmp171Offset : *tmp171Offset+int(1)]
+	tmp1605[0] = b.Len
+	*tmp171Offset += int(1)
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1539 // to prevent unused warnings
-		if len(tmp157)-*tmp157Offset < int(b.Len) {
+		_ = tmp1711 // to prevent unused warnings
+		if len(tmp171)-*tmp171Offset < int(b.Len) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp596 := tmp157[*tmp157Offset : *tmp157Offset+int(b.Len)]
-		tmp596OffsetBase := 0
-		tmp596Offset := &tmp596OffsetBase
-		tmp93 := int(0)
-		for tmp93 < len(tmp1539.Capabilities) {
-			tmp1524 := tmp1539.Capabilities[tmp93].EncodeSlice(tmp596, tmp596Offset)
-			if tmp1524 != nil {
-				return tmp1524
+		tmp624 := tmp171[*tmp171Offset : *tmp171Offset+int(b.Len)]
+		tmp624OffsetBase := 0
+		tmp624Offset := &tmp624OffsetBase
+		tmp875 := int(0)
+		for tmp875 < len(tmp1711.Capabilities) {
+			tmp1590 := tmp1711.Capabilities[tmp875].EncodeSlice(tmp624, tmp624Offset)
+			if tmp1590 != nil {
+				return tmp1590
 			}
-			tmp93 = tmp93 + int(1)
+			tmp875 = tmp875 + int(1)
 		}
-		if *tmp596Offset != int(b.Len) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), *tmp596Offset)
+		if *tmp624Offset != int(b.Len) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), *tmp624Offset)
 		}
-		*tmp157Offset += int(b.Len)
+		*tmp171Offset += int(b.Len)
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1536 // to prevent unused warnings
-		if len(tmp1536.Data) != int(int(b.Len)) {
-			return fmt.Errorf("size mismatch when writing field \"BGPOption::tmp822::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1536.Data))
+		_ = tmp1706 // to prevent unused warnings
+		if len(tmp1706.Data) != int(int(b.Len)) {
+			return fmt.Errorf("size mismatch when writing field \"BGPOption::tmp878::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1706.Data))
 		}
-		if len(tmp157)-*tmp157Offset < int(0+int(b.Len)) {
-			return errors.New("not enough space to write for field \"BGPOption::tmp822::Data\"")
+		if len(tmp171)-*tmp171Offset < int(0+int(b.Len)) {
+			return errors.New("not enough space to write for field \"BGPOption::tmp878::Data\"")
 		}
-		copy(tmp157[*tmp157Offset:*tmp157Offset+int(int(b.Len))], tmp1536.Data)
-		*tmp157Offset += int(int(b.Len))
+		copy(tmp171[*tmp171Offset:*tmp171Offset+int(int(b.Len))], tmp1706.Data)
+		*tmp171Offset += int(int(b.Len))
 	}
 	return nil
 }
@@ -2341,46 +3014,46 @@ func (s *BGPOption) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPOption) Append(tmp157 []byte) ([]byte, error) {
-	tmp1545 := [1]uint8{}
-	tmp1545[0] = uint8(b.Type)
-	tmp157 = append(tmp157, tmp1545[:1]...)
-	tmp1541 := [1]uint8{}
-	tmp1541[0] = b.Len
-	tmp157 = append(tmp157, tmp1541[:1]...)
+func (b *BGPOption) Append(tmp171 []byte) ([]byte, error) {
+	tmp1698 := [1]uint8{}
+	tmp1698[0] = uint8(b.Type)
+	tmp171 = append(tmp171, tmp1698[:1]...)
+	tmp1605 := [1]uint8{}
+	tmp1605[0] = b.Len
+	tmp171 = append(tmp171, tmp1605[:1]...)
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1539 // to prevent unused warnings
-		tmp596 := tmp157
-		tmp93 := int(0)
-		for tmp93 < len(tmp1539.Capabilities) {
-			var tmp1524 error
-			tmp596, tmp1524 = tmp1539.Capabilities[tmp93].Append(tmp596)
+		_ = tmp1711 // to prevent unused warnings
+		tmp624 := tmp171
+		tmp875 := int(0)
+		for tmp875 < len(tmp1711.Capabilities) {
+			var tmp1590 error
+			tmp624, tmp1590 = tmp1711.Capabilities[tmp875].Append(tmp624)
 
-			if tmp1524 != nil {
-				return nil, tmp1524
+			if tmp1590 != nil {
+				return nil, tmp1590
 			}
-			tmp93 = tmp93 + int(1)
+			tmp875 = tmp875 + int(1)
 		}
-		if len(tmp596)-len(tmp157) != int(b.Len) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), len(tmp596)-len(tmp157))
+		if len(tmp624)-len(tmp171) != int(b.Len) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), len(tmp624)-len(tmp171))
 		}
-		tmp157 = tmp596
+		tmp171 = tmp624
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1536 // to prevent unused warnings
-		if len(tmp1536.Data) != int(int(b.Len)) {
-			return nil, fmt.Errorf("size mismatch when writing field \"BGPOption::tmp822::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1536.Data))
+		_ = tmp1706 // to prevent unused warnings
+		if len(tmp1706.Data) != int(int(b.Len)) {
+			return nil, fmt.Errorf("size mismatch when writing field \"BGPOption::tmp878::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1706.Data))
 		}
-		tmp157 = append(tmp157, tmp1536.Data...)
+		tmp171 = append(tmp171, tmp1706.Data...)
 	}
-	return tmp157, nil
+	return tmp171, nil
 }
 func (s *BGPOption) MustAppend(buf []byte) []byte {
 	var err error
@@ -2390,46 +3063,46 @@ func (s *BGPOption) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (b *BGPOption) encodedSize(tmp157 int) (int, error) {
-	tmp1545 := [1]uint8{}
-	tmp1545[0] = uint8(b.Type)
-	tmp157 += int(1)
-	tmp1541 := [1]uint8{}
-	tmp1541[0] = b.Len
-	tmp157 += int(1)
+func (b *BGPOption) encodedSize(tmp171 int) (int, error) {
+	tmp1698 := [1]uint8{}
+	tmp1698[0] = uint8(b.Type)
+	tmp171 += int(1)
+	tmp1605 := [1]uint8{}
+	tmp1605[0] = b.Len
+	tmp171 += int(1)
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1539 // to prevent unused warnings
-		tmp596 := tmp157
-		tmp93 := int(0)
-		for tmp93 < len(tmp1539.Capabilities) {
-			var tmp1524 error
-			tmp596, tmp1524 = tmp1539.Capabilities[tmp93].encodedSize(tmp596)
+		_ = tmp1711 // to prevent unused warnings
+		tmp624 := tmp171
+		tmp875 := int(0)
+		for tmp875 < len(tmp1711.Capabilities) {
+			var tmp1590 error
+			tmp624, tmp1590 = tmp1711.Capabilities[tmp875].encodedSize(tmp624)
 
-			if tmp1524 != nil {
-				return 0, tmp1524
+			if tmp1590 != nil {
+				return 0, tmp1590
 			}
-			tmp93 = tmp93 + int(1)
+			tmp875 = tmp875 + int(1)
 		}
-		if tmp596-tmp157 != int(b.Len) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), tmp596-tmp157)
+		if tmp624-tmp171 != int(b.Len) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(b.Len), tmp624-tmp171)
 		}
-		tmp157 = tmp596
+		tmp171 = tmp624
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1536 // to prevent unused warnings
-		if len(tmp1536.Data) != int(int(b.Len)) {
-			return 0, fmt.Errorf("size mismatch when writing field \"BGPOption::tmp822::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1536.Data))
+		_ = tmp1706 // to prevent unused warnings
+		if len(tmp1706.Data) != int(int(b.Len)) {
+			return 0, fmt.Errorf("size mismatch when writing field \"BGPOption::tmp878::Data\": expected %d, got %d", int(int(b.Len)), len(tmp1706.Data))
 		}
-		tmp157 += int(int(b.Len))
+		tmp171 += int(int(b.Len))
 	}
-	return tmp157, nil
+	return tmp171, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -2438,49 +3111,49 @@ func (s *BGPOption) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (b *BGPOption) Read(tmp154 io.Reader) error {
-	tmp1516 := uint8(0)
-	tmp1515 := [1]uint8{}
-	if _, err := io.ReadFull(tmp154, tmp1515[0:0+1]); err != nil {
+func (b *BGPOption) Read(tmp168 io.Reader) error {
+	tmp1689 := uint8(0)
+	tmp1688 := [1]uint8{}
+	if _, err := io.ReadFull(tmp168, tmp1688[0:0+1]); err != nil {
 		return err
 	}
-	tmp1516 = tmp1515[0]
-	b.Type = BGPOptionType(tmp1516)
-	tmp1513 := [1]uint8{}
-	if _, err := io.ReadFull(tmp154, tmp1513[0:0+1]); err != nil {
+	tmp1689 = tmp1688[0]
+	b.Type = BGPOptionType(tmp1689)
+	tmp1685 := [1]uint8{}
+	if _, err := io.ReadFull(tmp168, tmp1685[0:0+1]); err != nil {
 		return err
 	}
-	b.Len = tmp1513[0]
+	b.Len = tmp1685[0]
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
-			tmp1539 = &tmp1549{}
-			b.tmp822 = tmp1539
+			tmp1711 = &tmp1611{}
+			b.tmp878 = tmp1711
 		}
-		_ = tmp1539 // to prevent unused warnings
-		tmp354 := io.LimitReader(tmp154, int64(b.Len))
+		_ = tmp1711 // to prevent unused warnings
+		tmp382 := io.LimitReader(tmp168, int64(b.Len))
 		for true {
-			tmp1508 := Capability{}
-			tmp1504 := tmp1508.Read(tmp354)
-			if tmp1504 != nil {
-				if tmp1504 == io.EOF {
+			tmp1679 := Capability{}
+			tmp1579 := tmp1679.Read(tmp382)
+			if tmp1579 != nil {
+				if tmp1579 == io.EOF {
 					break
 				}
-				return tmp1504
+				return tmp1579
 			}
-			tmp1539.Capabilities = append(tmp1539.Capabilities, tmp1508)
+			tmp1711.Capabilities = append(tmp1711.Capabilities, tmp1679)
 		}
-		if tmp354.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(b.Len), tmp354.(*io.LimitedReader).N)
+		if tmp382.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(b.Len), tmp382.(*io.LimitedReader).N)
 		}
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
-			tmp1536 = &tmp1537{}
-			b.tmp822 = tmp1536
+			tmp1706 = &tmp1707{}
+			b.tmp878 = tmp1706
 		}
-		_ = tmp1536 // to prevent unused warnings
-		if seeker, ok := tmp154.(io.Seeker); ok {
+		_ = tmp1706 // to prevent unused warnings
+		if seeker, ok := tmp168.(io.Seeker); ok {
 			current, err := seeker.Seek(0, io.SeekCurrent)
 			if err != nil {
 				return err
@@ -2496,18 +3169,18 @@ func (b *BGPOption) Read(tmp154 io.Reader) error {
 			if (endOffset - current) < int64(int(b.Len)) {
 				return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(b.Len)))
 			}
-			tmp1536.Data = make([]byte, int(b.Len))
-			if _, err := io.ReadFull(tmp154, tmp1536.Data[0:0+int(b.Len)]); err != nil {
+			tmp1706.Data = make([]byte, int(b.Len))
+			if _, err := io.ReadFull(tmp168, tmp1706.Data[0:0+int(b.Len)]); err != nil {
 				return err
 			}
 		} else {
 			// To mitigate DoS attack, use incremental buffer allocation
 			// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-			io_temp_4103 := bytes.NewBuffer(nil)
-			if _, err := io.CopyN(io_temp_4103, tmp154, int64(int(b.Len))); err != nil {
+			io_temp_4212 := bytes.NewBuffer(nil)
+			if _, err := io.CopyN(io_temp_4212, tmp168, int64(int(b.Len))); err != nil {
 				return err
 			}
-			tmp1536.Data = io_temp_4103.Bytes()
+			tmp1706.Data = io_temp_4212.Bytes()
 		}
 	}
 	return nil
@@ -2530,57 +3203,57 @@ func (s *BGPOption) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (b *BGPOption) DecodeSlice(tmp154 []byte, tmp154Offset *int) error {
-	tmp1516 := uint8(0)
-	tmp1515 := []uint8{}
-	if len(tmp154)-*tmp154Offset < 1 {
+func (b *BGPOption) DecodeSlice(tmp168 []byte, tmp168Offset *int) error {
+	tmp1689 := uint8(0)
+	tmp1688 := []uint8{}
+	if len(tmp168)-*tmp168Offset < 1 {
 		return errors.New("not enough data to read for field \"BGPOption::Type\"")
 	}
-	tmp1515 = tmp154[*tmp154Offset : *tmp154Offset+1]
-	*tmp154Offset += int(1)
-	tmp1516 = tmp1515[0]
-	b.Type = BGPOptionType(tmp1516)
-	tmp1513 := []uint8{}
-	if len(tmp154)-*tmp154Offset < 1 {
+	tmp1688 = tmp168[*tmp168Offset : *tmp168Offset+1]
+	*tmp168Offset += int(1)
+	tmp1689 = tmp1688[0]
+	b.Type = BGPOptionType(tmp1689)
+	tmp1685 := []uint8{}
+	if len(tmp168)-*tmp168Offset < 1 {
 		return errors.New("not enough data to read for field \"BGPOption::Len\"")
 	}
-	tmp1513 = tmp154[*tmp154Offset : *tmp154Offset+1]
-	*tmp154Offset += int(1)
-	b.Len = tmp1513[0]
+	tmp1685 = tmp168[*tmp168Offset : *tmp168Offset+1]
+	*tmp168Offset += int(1)
+	b.Len = tmp1685[0]
 	if b.Type == BGPOptionType_Capability {
-		tmp1539, ok := b.tmp822.(*tmp1549)
+		tmp1711, ok := b.tmp878.(*tmp1611)
 		if !ok {
-			tmp1539 = &tmp1549{}
-			b.tmp822 = tmp1539
+			tmp1711 = &tmp1611{}
+			b.tmp878 = tmp1711
 		}
-		_ = tmp1539 // to prevent unused warnings
-		if len(tmp154)-*tmp154Offset < int(b.Len) {
+		_ = tmp1711 // to prevent unused warnings
+		if len(tmp168)-*tmp168Offset < int(b.Len) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp354 := tmp154[*tmp154Offset : *tmp154Offset+int(b.Len)]
-		tmp354OffsetBase := 0
-		tmp354Offset := &tmp354OffsetBase
-		*tmp154Offset += int(b.Len)
-		for len(tmp354)-*tmp354Offset >= 1 {
-			tmp1508 := Capability{}
-			tmp1504 := tmp1508.DecodeSlice(tmp354, tmp354Offset)
-			if tmp1504 != nil {
-				return tmp1504
+		tmp382 := tmp168[*tmp168Offset : *tmp168Offset+int(b.Len)]
+		tmp382OffsetBase := 0
+		tmp382Offset := &tmp382OffsetBase
+		*tmp168Offset += int(b.Len)
+		for len(tmp382)-*tmp382Offset >= 1 {
+			tmp1679 := Capability{}
+			tmp1579 := tmp1679.DecodeSlice(tmp382, tmp382Offset)
+			if tmp1579 != nil {
+				return tmp1579
 			}
-			tmp1539.Capabilities = append(tmp1539.Capabilities, tmp1508)
+			tmp1711.Capabilities = append(tmp1711.Capabilities, tmp1679)
 		}
 	} else {
-		tmp1536, ok := b.tmp822.(*tmp1537)
+		tmp1706, ok := b.tmp878.(*tmp1707)
 		if !ok {
-			tmp1536 = &tmp1537{}
-			b.tmp822 = tmp1536
+			tmp1706 = &tmp1707{}
+			b.tmp878 = tmp1706
 		}
-		_ = tmp1536 // to prevent unused warnings
-		if len(tmp154)-*tmp154Offset < int(b.Len) {
-			return errors.New("not enough data to read for field \"BGPOption::tmp822::Data\"")
+		_ = tmp1706 // to prevent unused warnings
+		if len(tmp168)-*tmp168Offset < int(b.Len) {
+			return errors.New("not enough data to read for field \"BGPOption::tmp878::Data\"")
 		}
-		tmp1536.Data = tmp154[*tmp154Offset : *tmp154Offset+int(b.Len)]
-		*tmp154Offset += int(int(b.Len))
+		tmp1706.Data = tmp168[*tmp168Offset : *tmp168Offset+int(b.Len)]
+		*tmp168Offset += int(int(b.Len))
 	}
 	return nil
 }
@@ -2608,15 +3281,15 @@ type Prefix struct {
 	Prefix    []uint8
 }
 
-func (p *Prefix) Write(tmp223 io.Writer) error {
-	tmp223ByteIO, _ := tmp223.(io.ByteWriter)
-	_ = tmp223ByteIO
-	if tmp223ByteIO != nil {
-		if err := tmp223ByteIO.WriteByte(p.PrefixLen); err != nil {
+func (p *Prefix) Write(tmp241 io.Writer) error {
+	tmp241ByteIO, _ := tmp241.(io.ByteWriter)
+	_ = tmp241ByteIO
+	if tmp241ByteIO != nil {
+		if err := tmp241ByteIO.WriteByte(p.PrefixLen); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp223.Write([]byte{p.PrefixLen}); err != nil {
+		if _, err := tmp241.Write([]byte{p.PrefixLen}); err != nil {
 			return err
 		}
 	}
@@ -2624,7 +3297,7 @@ func (p *Prefix) Write(tmp223 io.Writer) error {
 	if len(p.Prefix) != int(int(PrefixLenInBytes)) {
 		return fmt.Errorf("size mismatch when writing field \"Prefix::Prefix\": expected %d, got %d", int(int(PrefixLenInBytes)), len(p.Prefix))
 	}
-	if _, err := tmp223.Write(p.Prefix); err != nil {
+	if _, err := tmp241.Write(p.Prefix); err != nil {
 		return err
 	}
 	return nil
@@ -2644,23 +3317,23 @@ func (s *Prefix) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *Prefix) EncodeSlice(tmp223 []byte, tmp223Offset *int) error {
-	tmp1431 := []uint8{}
-	if len(tmp223)-*tmp223Offset < int(1) {
+func (p *Prefix) EncodeSlice(tmp241 []byte, tmp241Offset *int) error {
+	tmp1529 := []uint8{}
+	if len(tmp241)-*tmp241Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Prefix::PrefixLen\"")
 	}
-	tmp1431 = tmp223[*tmp223Offset : *tmp223Offset+int(1)]
-	tmp1431[0] = p.PrefixLen
-	*tmp223Offset += int(1)
+	tmp1529 = tmp241[*tmp241Offset : *tmp241Offset+int(1)]
+	tmp1529[0] = p.PrefixLen
+	*tmp241Offset += int(1)
 	PrefixLenInBytes := (p.PrefixLen + 7) / 8
 	if len(p.Prefix) != int(int(PrefixLenInBytes)) {
 		return fmt.Errorf("size mismatch when writing field \"Prefix::Prefix\": expected %d, got %d", int(int(PrefixLenInBytes)), len(p.Prefix))
 	}
-	if len(tmp223)-*tmp223Offset < int(0+int(PrefixLenInBytes)) {
+	if len(tmp241)-*tmp241Offset < int(0+int(PrefixLenInBytes)) {
 		return errors.New("not enough space to write for field \"Prefix::Prefix\"")
 	}
-	copy(tmp223[*tmp223Offset:*tmp223Offset+int(int(PrefixLenInBytes))], p.Prefix)
-	*tmp223Offset += int(int(PrefixLenInBytes))
+	copy(tmp241[*tmp241Offset:*tmp241Offset+int(int(PrefixLenInBytes))], p.Prefix)
+	*tmp241Offset += int(int(PrefixLenInBytes))
 	return nil
 }
 func (s *Prefix) Encode(buf []byte) ([]byte, error) {
@@ -2678,16 +3351,16 @@ func (s *Prefix) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *Prefix) Append(tmp223 []byte) ([]byte, error) {
-	tmp1431 := [1]uint8{}
-	tmp1431[0] = p.PrefixLen
-	tmp223 = append(tmp223, tmp1431[:1]...)
+func (p *Prefix) Append(tmp241 []byte) ([]byte, error) {
+	tmp1529 := [1]uint8{}
+	tmp1529[0] = p.PrefixLen
+	tmp241 = append(tmp241, tmp1529[:1]...)
 	PrefixLenInBytes := (p.PrefixLen + 7) / 8
 	if len(p.Prefix) != int(int(PrefixLenInBytes)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"Prefix::Prefix\": expected %d, got %d", int(int(PrefixLenInBytes)), len(p.Prefix))
 	}
-	tmp223 = append(tmp223, p.Prefix...)
-	return tmp223, nil
+	tmp241 = append(tmp241, p.Prefix...)
+	return tmp241, nil
 }
 func (s *Prefix) MustAppend(buf []byte) []byte {
 	var err error
@@ -2697,16 +3370,16 @@ func (s *Prefix) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (p *Prefix) encodedSize(tmp223 int) (int, error) {
-	tmp1431 := [1]uint8{}
-	tmp1431[0] = p.PrefixLen
-	tmp223 += int(1)
+func (p *Prefix) encodedSize(tmp241 int) (int, error) {
+	tmp1529 := [1]uint8{}
+	tmp1529[0] = p.PrefixLen
+	tmp241 += int(1)
 	PrefixLenInBytes := (p.PrefixLen + 7) / 8
 	if len(p.Prefix) != int(int(PrefixLenInBytes)) {
 		return 0, fmt.Errorf("size mismatch when writing field \"Prefix::Prefix\": expected %d, got %d", int(int(PrefixLenInBytes)), len(p.Prefix))
 	}
-	tmp223 += int(int(PrefixLenInBytes))
-	return tmp223, nil
+	tmp241 += int(int(PrefixLenInBytes))
+	return tmp241, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -2715,29 +3388,29 @@ func (s *Prefix) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (p *Prefix) Read(tmp224 io.Reader) error {
-	tmp224ByteIO, _ := tmp224.(io.ByteReader)
-	_ = tmp224ByteIO
-	if tmp224ByteIO != nil {
+func (p *Prefix) Read(tmp265 io.Reader) error {
+	tmp265ByteIO, _ := tmp265.(io.ByteReader)
+	_ = tmp265ByteIO
+	if tmp265ByteIO != nil {
 		var err error
-		p.PrefixLen, err = tmp224ByteIO.ReadByte()
+		p.PrefixLen, err = tmp265ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
 	} else {
 		var err error
-		var ioN3781 int
+		var ioN4440 int
 		buf := [1]byte{0}
-		if ioN3781, err = io.ReadFull(tmp224, buf[:]); err != nil {
+		if ioN4440, err = io.ReadFull(tmp265, buf[:]); err != nil {
 			return err
 		}
-		if ioN3781 != 1 {
-			return fmt.Errorf("failed to read byte for field \"Prefix::PrefixLen\": expected to read 1 byte, but read %d bytes", ioN3781)
+		if ioN4440 != 1 {
+			return fmt.Errorf("failed to read byte for field \"Prefix::PrefixLen\": expected to read 1 byte, but read %d bytes", ioN4440)
 		}
 		p.PrefixLen = buf[0]
 	}
 	PrefixLenInBytes := (p.PrefixLen + 7) / 8
-	if seeker, ok := tmp224.(io.Seeker); ok {
+	if seeker, ok := tmp265.(io.Seeker); ok {
 		current, err := seeker.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return err
@@ -2754,17 +3427,17 @@ func (p *Prefix) Read(tmp224 io.Reader) error {
 			return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(PrefixLenInBytes)))
 		}
 		p.Prefix = make([]byte, int(PrefixLenInBytes))
-		if _, err := io.ReadFull(tmp224, p.Prefix[0:0+int(PrefixLenInBytes)]); err != nil {
+		if _, err := io.ReadFull(tmp265, p.Prefix[0:0+int(PrefixLenInBytes)]); err != nil {
 			return err
 		}
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_3777 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_3777, tmp224, int64(int(PrefixLenInBytes))); err != nil {
+		io_temp_4427 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_4427, tmp265, int64(int(PrefixLenInBytes))); err != nil {
 			return err
 		}
-		p.Prefix = io_temp_3777.Bytes()
+		p.Prefix = io_temp_4427.Bytes()
 	}
 	return nil
 }
@@ -2786,20 +3459,20 @@ func (s *Prefix) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (p *Prefix) DecodeSlice(tmp224 []byte, tmp224Offset *int) error {
-	tmp1436 := []uint8{}
-	if len(tmp224)-*tmp224Offset < 1 {
+func (p *Prefix) DecodeSlice(tmp265 []byte, tmp265Offset *int) error {
+	tmp1629 := []uint8{}
+	if len(tmp265)-*tmp265Offset < 1 {
 		return errors.New("not enough data to read for field \"Prefix::PrefixLen\"")
 	}
-	tmp1436 = tmp224[*tmp224Offset : *tmp224Offset+1]
-	*tmp224Offset += int(1)
-	p.PrefixLen = tmp1436[0]
+	tmp1629 = tmp265[*tmp265Offset : *tmp265Offset+1]
+	*tmp265Offset += int(1)
+	p.PrefixLen = tmp1629[0]
 	PrefixLenInBytes := (p.PrefixLen + 7) / 8
-	if len(tmp224)-*tmp224Offset < int(PrefixLenInBytes) {
+	if len(tmp265)-*tmp265Offset < int(PrefixLenInBytes) {
 		return errors.New("not enough data to read for field \"Prefix::Prefix\"")
 	}
-	p.Prefix = tmp224[*tmp224Offset : *tmp224Offset+int(PrefixLenInBytes)]
-	*tmp224Offset += int(int(PrefixLenInBytes))
+	p.Prefix = tmp265[*tmp265Offset : *tmp265Offset+int(PrefixLenInBytes)]
+	*tmp265Offset += int(int(PrefixLenInBytes))
 	return nil
 }
 func (s *Prefix) Decode(buf []byte) ([]byte, error) {
@@ -2826,25 +3499,25 @@ type WithdrawnRoutes struct {
 	Data []Prefix
 }
 
-func (w *WithdrawnRoutes) Write(tmp424 io.Writer) error {
-	tmp1424 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1424[:], uint16(w.Len))
-	if _, err := tmp424.Write(tmp1424[:2]); err != nil {
+func (w *WithdrawnRoutes) Write(tmp459 io.Writer) error {
+	tmp1632 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1632[:], uint16(w.Len))
+	if _, err := tmp459.Write(tmp1632[:2]); err != nil {
 		return err
 	}
-	tmp574 := &bytes.Buffer{}
-	tmp781 := int(0)
-	for tmp781 < len(w.Data) {
-		tmp1422 := w.Data[tmp781].Write(tmp574)
-		if tmp1422 != nil {
-			return tmp1422
+	tmp630 := &bytes.Buffer{}
+	tmp885 := int(0)
+	for tmp885 < len(w.Data) {
+		tmp1623 := w.Data[tmp885].Write(tmp630)
+		if tmp1623 != nil {
+			return tmp1623
 		}
-		tmp781 = tmp781 + int(1)
+		tmp885 = tmp885 + int(1)
 	}
-	if tmp574.Len() != int(w.Len) {
-		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), tmp574.Len())
+	if tmp630.Len() != int(w.Len) {
+		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), tmp630.Len())
 	}
-	if _, err := tmp424.Write(tmp574.Bytes()); err != nil {
+	if _, err := tmp459.Write(tmp630.Bytes()); err != nil {
 		return err
 	}
 	return nil
@@ -2864,32 +3537,32 @@ func (s *WithdrawnRoutes) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (w *WithdrawnRoutes) EncodeSlice(tmp424 []byte, tmp424Offset *int) error {
-	tmp1424 := []uint8{}
-	if len(tmp424)-*tmp424Offset < int(2) {
+func (w *WithdrawnRoutes) EncodeSlice(tmp459 []byte, tmp459Offset *int) error {
+	tmp1632 := []uint8{}
+	if len(tmp459)-*tmp459Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"WithdrawnRoutes::Len\"")
 	}
-	tmp1424 = tmp424[*tmp424Offset : *tmp424Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp1424[:], uint16(w.Len))
-	*tmp424Offset += int(2)
-	if len(tmp424)-*tmp424Offset < int(w.Len) {
+	tmp1632 = tmp459[*tmp459Offset : *tmp459Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1632[:], uint16(w.Len))
+	*tmp459Offset += int(2)
+	if len(tmp459)-*tmp459Offset < int(w.Len) {
 		return errors.New("not enough space for subrange")
 	}
-	tmp574 := tmp424[*tmp424Offset : *tmp424Offset+int(w.Len)]
-	tmp574OffsetBase := 0
-	tmp574Offset := &tmp574OffsetBase
-	tmp781 := int(0)
-	for tmp781 < len(w.Data) {
-		tmp1422 := w.Data[tmp781].EncodeSlice(tmp574, tmp574Offset)
-		if tmp1422 != nil {
-			return tmp1422
+	tmp630 := tmp459[*tmp459Offset : *tmp459Offset+int(w.Len)]
+	tmp630OffsetBase := 0
+	tmp630Offset := &tmp630OffsetBase
+	tmp885 := int(0)
+	for tmp885 < len(w.Data) {
+		tmp1623 := w.Data[tmp885].EncodeSlice(tmp630, tmp630Offset)
+		if tmp1623 != nil {
+			return tmp1623
 		}
-		tmp781 = tmp781 + int(1)
+		tmp885 = tmp885 + int(1)
 	}
-	if *tmp574Offset != int(w.Len) {
-		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), *tmp574Offset)
+	if *tmp630Offset != int(w.Len) {
+		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), *tmp630Offset)
 	}
-	*tmp424Offset += int(w.Len)
+	*tmp459Offset += int(w.Len)
 	return nil
 }
 func (s *WithdrawnRoutes) Encode(buf []byte) ([]byte, error) {
@@ -2907,26 +3580,26 @@ func (s *WithdrawnRoutes) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (w *WithdrawnRoutes) Append(tmp424 []byte) ([]byte, error) {
-	tmp1424 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1424[:], uint16(w.Len))
-	tmp424 = append(tmp424, tmp1424[:2]...)
-	tmp574 := tmp424
-	tmp781 := int(0)
-	for tmp781 < len(w.Data) {
-		var tmp1422 error
-		tmp574, tmp1422 = w.Data[tmp781].Append(tmp574)
+func (w *WithdrawnRoutes) Append(tmp459 []byte) ([]byte, error) {
+	tmp1632 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1632[:], uint16(w.Len))
+	tmp459 = append(tmp459, tmp1632[:2]...)
+	tmp630 := tmp459
+	tmp885 := int(0)
+	for tmp885 < len(w.Data) {
+		var tmp1623 error
+		tmp630, tmp1623 = w.Data[tmp885].Append(tmp630)
 
-		if tmp1422 != nil {
-			return nil, tmp1422
+		if tmp1623 != nil {
+			return nil, tmp1623
 		}
-		tmp781 = tmp781 + int(1)
+		tmp885 = tmp885 + int(1)
 	}
-	if len(tmp574)-len(tmp424) != int(w.Len) {
-		return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), len(tmp574)-len(tmp424))
+	if len(tmp630)-len(tmp459) != int(w.Len) {
+		return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), len(tmp630)-len(tmp459))
 	}
-	tmp424 = tmp574
-	return tmp424, nil
+	tmp459 = tmp630
+	return tmp459, nil
 }
 func (s *WithdrawnRoutes) MustAppend(buf []byte) []byte {
 	var err error
@@ -2936,26 +3609,26 @@ func (s *WithdrawnRoutes) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (w *WithdrawnRoutes) encodedSize(tmp424 int) (int, error) {
-	tmp1424 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1424[:], uint16(w.Len))
-	tmp424 += int(2)
-	tmp574 := tmp424
-	tmp781 := int(0)
-	for tmp781 < len(w.Data) {
-		var tmp1422 error
-		tmp574, tmp1422 = w.Data[tmp781].encodedSize(tmp574)
+func (w *WithdrawnRoutes) encodedSize(tmp459 int) (int, error) {
+	tmp1632 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1632[:], uint16(w.Len))
+	tmp459 += int(2)
+	tmp630 := tmp459
+	tmp885 := int(0)
+	for tmp885 < len(w.Data) {
+		var tmp1623 error
+		tmp630, tmp1623 = w.Data[tmp885].encodedSize(tmp630)
 
-		if tmp1422 != nil {
-			return 0, tmp1422
+		if tmp1623 != nil {
+			return 0, tmp1623
 		}
-		tmp781 = tmp781 + int(1)
+		tmp885 = tmp885 + int(1)
 	}
-	if tmp574-tmp424 != int(w.Len) {
-		return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), tmp574-tmp424)
+	if tmp630-tmp459 != int(w.Len) {
+		return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(w.Len), tmp630-tmp459)
 	}
-	tmp424 = tmp574
-	return tmp424, nil
+	tmp459 = tmp630
+	return tmp459, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -2964,26 +3637,26 @@ func (s *WithdrawnRoutes) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (w *WithdrawnRoutes) Read(tmp420 io.Reader) error {
-	tmp1417 := [2]uint8{}
-	if _, err := io.ReadFull(tmp420, tmp1417[0:0+2]); err != nil {
+func (w *WithdrawnRoutes) Read(tmp457 io.Reader) error {
+	tmp1613 := [2]uint8{}
+	if _, err := io.ReadFull(tmp457, tmp1613[0:0+2]); err != nil {
 		return err
 	}
-	w.Len = binary.BigEndian.Uint16(tmp1417[:])
-	tmp340 := io.LimitReader(tmp420, int64(w.Len))
+	w.Len = binary.BigEndian.Uint16(tmp1613[:])
+	tmp380 := io.LimitReader(tmp457, int64(w.Len))
 	for true {
-		tmp419 := Prefix{}
-		tmp1414 := tmp419.Read(tmp340)
-		if tmp1414 != nil {
-			if tmp1414 == io.EOF {
+		tmp468 := Prefix{}
+		tmp1573 := tmp468.Read(tmp380)
+		if tmp1573 != nil {
+			if tmp1573 == io.EOF {
 				break
 			}
-			return tmp1414
+			return tmp1573
 		}
-		w.Data = append(w.Data, tmp419)
+		w.Data = append(w.Data, tmp468)
 	}
-	if tmp340.(*io.LimitedReader).N != 0 {
-		return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(w.Len), tmp340.(*io.LimitedReader).N)
+	if tmp380.(*io.LimitedReader).N != 0 {
+		return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(w.Len), tmp380.(*io.LimitedReader).N)
 	}
 	return nil
 }
@@ -3005,28 +3678,28 @@ func (s *WithdrawnRoutes) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (w *WithdrawnRoutes) DecodeSlice(tmp420 []byte, tmp420Offset *int) error {
-	tmp1417 := []uint8{}
-	if len(tmp420)-*tmp420Offset < 2 {
+func (w *WithdrawnRoutes) DecodeSlice(tmp457 []byte, tmp457Offset *int) error {
+	tmp1613 := []uint8{}
+	if len(tmp457)-*tmp457Offset < 2 {
 		return errors.New("not enough data to read for field \"WithdrawnRoutes::Len\"")
 	}
-	tmp1417 = tmp420[*tmp420Offset : *tmp420Offset+2]
-	*tmp420Offset += int(2)
-	w.Len = binary.BigEndian.Uint16(tmp1417[:])
-	if len(tmp420)-*tmp420Offset < int(w.Len) {
+	tmp1613 = tmp457[*tmp457Offset : *tmp457Offset+2]
+	*tmp457Offset += int(2)
+	w.Len = binary.BigEndian.Uint16(tmp1613[:])
+	if len(tmp457)-*tmp457Offset < int(w.Len) {
 		return errors.New("not enough data for subrange")
 	}
-	tmp340 := tmp420[*tmp420Offset : *tmp420Offset+int(w.Len)]
-	tmp340OffsetBase := 0
-	tmp340Offset := &tmp340OffsetBase
-	*tmp420Offset += int(w.Len)
-	for len(tmp340)-*tmp340Offset >= 1 {
-		tmp419 := Prefix{}
-		tmp1414 := tmp419.DecodeSlice(tmp340, tmp340Offset)
-		if tmp1414 != nil {
-			return tmp1414
+	tmp380 := tmp457[*tmp457Offset : *tmp457Offset+int(w.Len)]
+	tmp380OffsetBase := 0
+	tmp380Offset := &tmp380OffsetBase
+	*tmp457Offset += int(w.Len)
+	for len(tmp380)-*tmp380Offset >= 1 {
+		tmp468 := Prefix{}
+		tmp1573 := tmp468.DecodeSlice(tmp380, tmp380Offset)
+		if tmp1573 != nil {
+			return tmp1573
 		}
-		w.Data = append(w.Data, tmp419)
+		w.Data = append(w.Data, tmp468)
 	}
 	return nil
 }
@@ -3054,25 +3727,25 @@ type PathAttributes struct {
 	Data []PathAttribute
 }
 
-func (p *PathAttributes) Write(tmp377 io.Writer) error {
-	tmp982 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp982[:], uint16(p.Len))
-	if _, err := tmp377.Write(tmp982[:2]); err != nil {
+func (p *PathAttributes) Write(tmp414 io.Writer) error {
+	tmp1085 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1085[:], uint16(p.Len))
+	if _, err := tmp414.Write(tmp1085[:2]); err != nil {
 		return err
 	}
-	tmp482 := &bytes.Buffer{}
-	tmp669 := int(0)
-	for tmp669 < len(p.Data) {
-		tmp979 := p.Data[tmp669].Write(tmp482)
-		if tmp979 != nil {
-			return tmp979
+	tmp523 := &bytes.Buffer{}
+	tmp736 := int(0)
+	for tmp736 < len(p.Data) {
+		tmp1082 := p.Data[tmp736].Write(tmp523)
+		if tmp1082 != nil {
+			return tmp1082
 		}
-		tmp669 = tmp669 + int(1)
+		tmp736 = tmp736 + int(1)
 	}
-	if tmp482.Len() != int(p.Len) {
-		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), tmp482.Len())
+	if tmp523.Len() != int(p.Len) {
+		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), tmp523.Len())
 	}
-	if _, err := tmp377.Write(tmp482.Bytes()); err != nil {
+	if _, err := tmp414.Write(tmp523.Bytes()); err != nil {
 		return err
 	}
 	return nil
@@ -3092,32 +3765,32 @@ func (s *PathAttributes) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PathAttributes) EncodeSlice(tmp377 []byte, tmp377Offset *int) error {
-	tmp982 := []uint8{}
-	if len(tmp377)-*tmp377Offset < int(2) {
+func (p *PathAttributes) EncodeSlice(tmp414 []byte, tmp414Offset *int) error {
+	tmp1085 := []uint8{}
+	if len(tmp414)-*tmp414Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"PathAttributes::Len\"")
 	}
-	tmp982 = tmp377[*tmp377Offset : *tmp377Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp982[:], uint16(p.Len))
-	*tmp377Offset += int(2)
-	if len(tmp377)-*tmp377Offset < int(p.Len) {
+	tmp1085 = tmp414[*tmp414Offset : *tmp414Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1085[:], uint16(p.Len))
+	*tmp414Offset += int(2)
+	if len(tmp414)-*tmp414Offset < int(p.Len) {
 		return errors.New("not enough space for subrange")
 	}
-	tmp482 := tmp377[*tmp377Offset : *tmp377Offset+int(p.Len)]
-	tmp482OffsetBase := 0
-	tmp482Offset := &tmp482OffsetBase
-	tmp669 := int(0)
-	for tmp669 < len(p.Data) {
-		tmp979 := p.Data[tmp669].EncodeSlice(tmp482, tmp482Offset)
-		if tmp979 != nil {
-			return tmp979
+	tmp523 := tmp414[*tmp414Offset : *tmp414Offset+int(p.Len)]
+	tmp523OffsetBase := 0
+	tmp523Offset := &tmp523OffsetBase
+	tmp736 := int(0)
+	for tmp736 < len(p.Data) {
+		tmp1082 := p.Data[tmp736].EncodeSlice(tmp523, tmp523Offset)
+		if tmp1082 != nil {
+			return tmp1082
 		}
-		tmp669 = tmp669 + int(1)
+		tmp736 = tmp736 + int(1)
 	}
-	if *tmp482Offset != int(p.Len) {
-		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), *tmp482Offset)
+	if *tmp523Offset != int(p.Len) {
+		return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), *tmp523Offset)
 	}
-	*tmp377Offset += int(p.Len)
+	*tmp414Offset += int(p.Len)
 	return nil
 }
 func (s *PathAttributes) Encode(buf []byte) ([]byte, error) {
@@ -3135,26 +3808,26 @@ func (s *PathAttributes) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PathAttributes) Append(tmp377 []byte) ([]byte, error) {
-	tmp982 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp982[:], uint16(p.Len))
-	tmp377 = append(tmp377, tmp982[:2]...)
-	tmp482 := tmp377
-	tmp669 := int(0)
-	for tmp669 < len(p.Data) {
-		var tmp979 error
-		tmp482, tmp979 = p.Data[tmp669].Append(tmp482)
+func (p *PathAttributes) Append(tmp414 []byte) ([]byte, error) {
+	tmp1085 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1085[:], uint16(p.Len))
+	tmp414 = append(tmp414, tmp1085[:2]...)
+	tmp523 := tmp414
+	tmp736 := int(0)
+	for tmp736 < len(p.Data) {
+		var tmp1082 error
+		tmp523, tmp1082 = p.Data[tmp736].Append(tmp523)
 
-		if tmp979 != nil {
-			return nil, tmp979
+		if tmp1082 != nil {
+			return nil, tmp1082
 		}
-		tmp669 = tmp669 + int(1)
+		tmp736 = tmp736 + int(1)
 	}
-	if len(tmp482)-len(tmp377) != int(p.Len) {
-		return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), len(tmp482)-len(tmp377))
+	if len(tmp523)-len(tmp414) != int(p.Len) {
+		return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), len(tmp523)-len(tmp414))
 	}
-	tmp377 = tmp482
-	return tmp377, nil
+	tmp414 = tmp523
+	return tmp414, nil
 }
 func (s *PathAttributes) MustAppend(buf []byte) []byte {
 	var err error
@@ -3164,26 +3837,26 @@ func (s *PathAttributes) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (p *PathAttributes) encodedSize(tmp377 int) (int, error) {
-	tmp982 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp982[:], uint16(p.Len))
-	tmp377 += int(2)
-	tmp482 := tmp377
-	tmp669 := int(0)
-	for tmp669 < len(p.Data) {
-		var tmp979 error
-		tmp482, tmp979 = p.Data[tmp669].encodedSize(tmp482)
+func (p *PathAttributes) encodedSize(tmp414 int) (int, error) {
+	tmp1085 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1085[:], uint16(p.Len))
+	tmp414 += int(2)
+	tmp523 := tmp414
+	tmp736 := int(0)
+	for tmp736 < len(p.Data) {
+		var tmp1082 error
+		tmp523, tmp1082 = p.Data[tmp736].encodedSize(tmp523)
 
-		if tmp979 != nil {
-			return 0, tmp979
+		if tmp1082 != nil {
+			return 0, tmp1082
 		}
-		tmp669 = tmp669 + int(1)
+		tmp736 = tmp736 + int(1)
 	}
-	if tmp482-tmp377 != int(p.Len) {
-		return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), tmp482-tmp377)
+	if tmp523-tmp414 != int(p.Len) {
+		return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(p.Len), tmp523-tmp414)
 	}
-	tmp377 = tmp482
-	return tmp377, nil
+	tmp414 = tmp523
+	return tmp414, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -3192,26 +3865,26 @@ func (s *PathAttributes) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (p *PathAttributes) Read(tmp374 io.Reader) error {
-	tmp974 := [2]uint8{}
-	if _, err := io.ReadFull(tmp374, tmp974[0:0+2]); err != nil {
+func (p *PathAttributes) Read(tmp411 io.Reader) error {
+	tmp1077 := [2]uint8{}
+	if _, err := io.ReadFull(tmp411, tmp1077[0:0+2]); err != nil {
 		return err
 	}
-	p.Len = binary.BigEndian.Uint16(tmp974[:])
-	tmp311 := io.LimitReader(tmp374, int64(p.Len))
+	p.Len = binary.BigEndian.Uint16(tmp1077[:])
+	tmp342 := io.LimitReader(tmp411, int64(p.Len))
 	for true {
-		tmp971 := PathAttribute{}
-		tmp969 := tmp971.Read(tmp311)
-		if tmp969 != nil {
-			if tmp969 == io.EOF {
+		tmp1074 := PathAttribute{}
+		tmp1072 := tmp1074.Read(tmp342)
+		if tmp1072 != nil {
+			if tmp1072 == io.EOF {
 				break
 			}
-			return tmp969
+			return tmp1072
 		}
-		p.Data = append(p.Data, tmp971)
+		p.Data = append(p.Data, tmp1074)
 	}
-	if tmp311.(*io.LimitedReader).N != 0 {
-		return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(p.Len), tmp311.(*io.LimitedReader).N)
+	if tmp342.(*io.LimitedReader).N != 0 {
+		return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(p.Len), tmp342.(*io.LimitedReader).N)
 	}
 	return nil
 }
@@ -3233,28 +3906,28 @@ func (s *PathAttributes) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (p *PathAttributes) DecodeSlice(tmp374 []byte, tmp374Offset *int) error {
-	tmp974 := []uint8{}
-	if len(tmp374)-*tmp374Offset < 2 {
+func (p *PathAttributes) DecodeSlice(tmp411 []byte, tmp411Offset *int) error {
+	tmp1077 := []uint8{}
+	if len(tmp411)-*tmp411Offset < 2 {
 		return errors.New("not enough data to read for field \"PathAttributes::Len\"")
 	}
-	tmp974 = tmp374[*tmp374Offset : *tmp374Offset+2]
-	*tmp374Offset += int(2)
-	p.Len = binary.BigEndian.Uint16(tmp974[:])
-	if len(tmp374)-*tmp374Offset < int(p.Len) {
+	tmp1077 = tmp411[*tmp411Offset : *tmp411Offset+2]
+	*tmp411Offset += int(2)
+	p.Len = binary.BigEndian.Uint16(tmp1077[:])
+	if len(tmp411)-*tmp411Offset < int(p.Len) {
 		return errors.New("not enough data for subrange")
 	}
-	tmp311 := tmp374[*tmp374Offset : *tmp374Offset+int(p.Len)]
-	tmp311OffsetBase := 0
-	tmp311Offset := &tmp311OffsetBase
-	*tmp374Offset += int(p.Len)
-	for len(tmp311)-*tmp311Offset >= 1 {
-		tmp971 := PathAttribute{}
-		tmp969 := tmp971.DecodeSlice(tmp311, tmp311Offset)
-		if tmp969 != nil {
-			return tmp969
+	tmp342 := tmp411[*tmp411Offset : *tmp411Offset+int(p.Len)]
+	tmp342OffsetBase := 0
+	tmp342Offset := &tmp342OffsetBase
+	*tmp411Offset += int(p.Len)
+	for len(tmp342)-*tmp342Offset >= 1 {
+		tmp1074 := PathAttribute{}
+		tmp1072 := tmp1074.DecodeSlice(tmp342, tmp342Offset)
+		if tmp1072 != nil {
+			return tmp1072
 		}
-		p.Data = append(p.Data, tmp971)
+		p.Data = append(p.Data, tmp1074)
 	}
 	return nil
 }
@@ -3283,22 +3956,22 @@ type Update struct {
 	Nlri            []Prefix
 }
 
-func (u *Update) Write(tmp248 io.Writer) error {
-	tmp955 := u.WithdrawnRoutes.Write(tmp248)
-	if tmp955 != nil {
-		return tmp955
+func (u *Update) Write(tmp273 io.Writer) error {
+	tmp1058 := u.WithdrawnRoutes.Write(tmp273)
+	if tmp1058 != nil {
+		return tmp1058
 	}
-	tmp952 := u.PathAttr.Write(tmp248)
-	if tmp952 != nil {
-		return tmp952
+	tmp1055 := u.PathAttr.Write(tmp273)
+	if tmp1055 != nil {
+		return tmp1055
 	}
-	tmp662 := int(0)
-	for tmp662 < len(u.Nlri) {
-		tmp950 := u.Nlri[tmp662].Write(tmp248)
-		if tmp950 != nil {
-			return tmp950
+	tmp729 := int(0)
+	for tmp729 < len(u.Nlri) {
+		tmp1053 := u.Nlri[tmp729].Write(tmp273)
+		if tmp1053 != nil {
+			return tmp1053
 		}
-		tmp662 = tmp662 + int(1)
+		tmp729 = tmp729 + int(1)
 	}
 	return nil
 }
@@ -3317,22 +3990,22 @@ func (s *Update) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (u *Update) EncodeSlice(tmp248 []byte, tmp248Offset *int) error {
-	tmp955 := u.WithdrawnRoutes.EncodeSlice(tmp248, tmp248Offset)
-	if tmp955 != nil {
-		return tmp955
+func (u *Update) EncodeSlice(tmp273 []byte, tmp273Offset *int) error {
+	tmp1058 := u.WithdrawnRoutes.EncodeSlice(tmp273, tmp273Offset)
+	if tmp1058 != nil {
+		return tmp1058
 	}
-	tmp952 := u.PathAttr.EncodeSlice(tmp248, tmp248Offset)
-	if tmp952 != nil {
-		return tmp952
+	tmp1055 := u.PathAttr.EncodeSlice(tmp273, tmp273Offset)
+	if tmp1055 != nil {
+		return tmp1055
 	}
-	tmp662 := int(0)
-	for tmp662 < len(u.Nlri) {
-		tmp950 := u.Nlri[tmp662].EncodeSlice(tmp248, tmp248Offset)
-		if tmp950 != nil {
-			return tmp950
+	tmp729 := int(0)
+	for tmp729 < len(u.Nlri) {
+		tmp1053 := u.Nlri[tmp729].EncodeSlice(tmp273, tmp273Offset)
+		if tmp1053 != nil {
+			return tmp1053
 		}
-		tmp662 = tmp662 + int(1)
+		tmp729 = tmp729 + int(1)
 	}
 	return nil
 }
@@ -3351,30 +4024,30 @@ func (s *Update) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (u *Update) Append(tmp248 []byte) ([]byte, error) {
-	var tmp955 error
-	tmp248, tmp955 = u.WithdrawnRoutes.Append(tmp248)
+func (u *Update) Append(tmp273 []byte) ([]byte, error) {
+	var tmp1058 error
+	tmp273, tmp1058 = u.WithdrawnRoutes.Append(tmp273)
 
-	if tmp955 != nil {
-		return nil, tmp955
+	if tmp1058 != nil {
+		return nil, tmp1058
 	}
-	var tmp952 error
-	tmp248, tmp952 = u.PathAttr.Append(tmp248)
+	var tmp1055 error
+	tmp273, tmp1055 = u.PathAttr.Append(tmp273)
 
-	if tmp952 != nil {
-		return nil, tmp952
+	if tmp1055 != nil {
+		return nil, tmp1055
 	}
-	tmp662 := int(0)
-	for tmp662 < len(u.Nlri) {
-		var tmp950 error
-		tmp248, tmp950 = u.Nlri[tmp662].Append(tmp248)
+	tmp729 := int(0)
+	for tmp729 < len(u.Nlri) {
+		var tmp1053 error
+		tmp273, tmp1053 = u.Nlri[tmp729].Append(tmp273)
 
-		if tmp950 != nil {
-			return nil, tmp950
+		if tmp1053 != nil {
+			return nil, tmp1053
 		}
-		tmp662 = tmp662 + int(1)
+		tmp729 = tmp729 + int(1)
 	}
-	return tmp248, nil
+	return tmp273, nil
 }
 func (s *Update) MustAppend(buf []byte) []byte {
 	var err error
@@ -3384,30 +4057,30 @@ func (s *Update) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (u *Update) encodedSize(tmp248 int) (int, error) {
-	var tmp955 error
-	tmp248, tmp955 = u.WithdrawnRoutes.encodedSize(tmp248)
+func (u *Update) encodedSize(tmp273 int) (int, error) {
+	var tmp1058 error
+	tmp273, tmp1058 = u.WithdrawnRoutes.encodedSize(tmp273)
 
-	if tmp955 != nil {
-		return 0, tmp955
+	if tmp1058 != nil {
+		return 0, tmp1058
 	}
-	var tmp952 error
-	tmp248, tmp952 = u.PathAttr.encodedSize(tmp248)
+	var tmp1055 error
+	tmp273, tmp1055 = u.PathAttr.encodedSize(tmp273)
 
-	if tmp952 != nil {
-		return 0, tmp952
+	if tmp1055 != nil {
+		return 0, tmp1055
 	}
-	tmp662 := int(0)
-	for tmp662 < len(u.Nlri) {
-		var tmp950 error
-		tmp248, tmp950 = u.Nlri[tmp662].encodedSize(tmp248)
+	tmp729 := int(0)
+	for tmp729 < len(u.Nlri) {
+		var tmp1053 error
+		tmp273, tmp1053 = u.Nlri[tmp729].encodedSize(tmp273)
 
-		if tmp950 != nil {
-			return 0, tmp950
+		if tmp1053 != nil {
+			return 0, tmp1053
 		}
-		tmp662 = tmp662 + int(1)
+		tmp729 = tmp729 + int(1)
 	}
-	return tmp248, nil
+	return tmp273, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -3416,25 +4089,25 @@ func (s *Update) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (u *Update) Read(tmp170 io.Reader) error {
-	tmp965 := u.WithdrawnRoutes.Read(tmp170)
-	if tmp965 != nil {
-		return tmp965
+func (u *Update) Read(tmp183 io.Reader) error {
+	tmp1068 := u.WithdrawnRoutes.Read(tmp183)
+	if tmp1068 != nil {
+		return tmp1068
 	}
-	tmp961 := u.PathAttr.Read(tmp170)
-	if tmp961 != nil {
-		return tmp961
+	tmp1064 := u.PathAttr.Read(tmp183)
+	if tmp1064 != nil {
+		return tmp1064
 	}
 	for true {
-		tmp959 := Prefix{}
-		tmp958 := tmp959.Read(tmp170)
-		if tmp958 != nil {
-			if tmp958 == io.EOF {
+		tmp1062 := Prefix{}
+		tmp1061 := tmp1062.Read(tmp183)
+		if tmp1061 != nil {
+			if tmp1061 == io.EOF {
 				break
 			}
-			return tmp958
+			return tmp1061
 		}
-		u.Nlri = append(u.Nlri, tmp959)
+		u.Nlri = append(u.Nlri, tmp1062)
 	}
 	return nil
 }
@@ -3456,22 +4129,22 @@ func (s *Update) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (u *Update) DecodeSlice(tmp170 []byte, tmp170Offset *int) error {
-	tmp965 := u.WithdrawnRoutes.DecodeSlice(tmp170, tmp170Offset)
-	if tmp965 != nil {
-		return tmp965
+func (u *Update) DecodeSlice(tmp183 []byte, tmp183Offset *int) error {
+	tmp1068 := u.WithdrawnRoutes.DecodeSlice(tmp183, tmp183Offset)
+	if tmp1068 != nil {
+		return tmp1068
 	}
-	tmp961 := u.PathAttr.DecodeSlice(tmp170, tmp170Offset)
-	if tmp961 != nil {
-		return tmp961
+	tmp1064 := u.PathAttr.DecodeSlice(tmp183, tmp183Offset)
+	if tmp1064 != nil {
+		return tmp1064
 	}
-	for len(tmp170)-*tmp170Offset >= 1 {
-		tmp959 := Prefix{}
-		tmp958 := tmp959.DecodeSlice(tmp170, tmp170Offset)
-		if tmp958 != nil {
-			return tmp958
+	for len(tmp183)-*tmp183Offset >= 1 {
+		tmp1062 := Prefix{}
+		tmp1061 := tmp1062.DecodeSlice(tmp183, tmp183Offset)
+		if tmp1061 != nil {
+			return tmp1061
 		}
-		u.Nlri = append(u.Nlri, tmp959)
+		u.Nlri = append(u.Nlri, tmp1062)
 	}
 	return nil
 }
@@ -3540,7 +4213,7 @@ func (u *AttributeType) Optional() bool {
 	return intVal != 0
 }
 func (a *AttributeType) optional() uint8 {
-	return uint8(((a.tmp94 >> uint8(7)) & uint8(1)))
+	return uint8(((a.tmp105 >> uint8(7)) & uint8(1)))
 }
 
 func (a *AttributeType) SetOptional(value bool) bool {
@@ -3552,8 +4225,8 @@ func (a *AttributeType) SetOptional(value bool) bool {
 	}
 	return a.setOptional(intVal)
 }
-func (a *AttributeType) setOptional(tmp1546 uint8) bool {
-	a.tmp94 = (a.tmp94 & (^(uint8(1) << uint8(7)))) | ((uint8(tmp1546) & uint8(1)) << uint8(7))
+func (a *AttributeType) setOptional(tmp1555 uint8) bool {
+	a.tmp105 = (a.tmp105 & (^(uint8(1) << uint8(7)))) | ((uint8(tmp1555) & uint8(1)) << uint8(7))
 	return true
 }
 
@@ -3562,7 +4235,7 @@ func (a *AttributeType) Transitive() bool {
 	return intVal != 0
 }
 func (a *AttributeType) transitive() uint8 {
-	return uint8(((a.tmp94 >> uint8(6)) & uint8(1)))
+	return uint8(((a.tmp105 >> uint8(6)) & uint8(1)))
 }
 
 func (a *AttributeType) SetTransitive(value bool) bool {
@@ -3574,8 +4247,8 @@ func (a *AttributeType) SetTransitive(value bool) bool {
 	}
 	return a.setTransitive(intVal)
 }
-func (a *AttributeType) setTransitive(tmp1527 uint8) bool {
-	a.tmp94 = (a.tmp94 & (^(uint8(1) << uint8(6)))) | ((uint8(tmp1527) & uint8(1)) << uint8(6))
+func (a *AttributeType) setTransitive(tmp1548 uint8) bool {
+	a.tmp105 = (a.tmp105 & (^(uint8(1) << uint8(6)))) | ((uint8(tmp1548) & uint8(1)) << uint8(6))
 	return true
 }
 
@@ -3584,7 +4257,7 @@ func (a *AttributeType) Partial() bool {
 	return intVal != 0
 }
 func (a *AttributeType) partial() uint8 {
-	return uint8(((a.tmp94 >> uint8(5)) & uint8(1)))
+	return uint8(((a.tmp105 >> uint8(5)) & uint8(1)))
 }
 
 func (a *AttributeType) SetPartial(value bool) bool {
@@ -3596,8 +4269,8 @@ func (a *AttributeType) SetPartial(value bool) bool {
 	}
 	return a.setPartial(intVal)
 }
-func (a *AttributeType) setPartial(tmp1525 uint8) bool {
-	a.tmp94 = (a.tmp94 & (^(uint8(1) << uint8(5)))) | ((uint8(tmp1525) & uint8(1)) << uint8(5))
+func (a *AttributeType) setPartial(tmp1549 uint8) bool {
+	a.tmp105 = (a.tmp105 & (^(uint8(1) << uint8(5)))) | ((uint8(tmp1549) & uint8(1)) << uint8(5))
 	return true
 }
 
@@ -3606,7 +4279,7 @@ func (a *AttributeType) Extended() bool {
 	return intVal != 0
 }
 func (a *AttributeType) extended() uint8 {
-	return uint8(((a.tmp94 >> uint8(4)) & uint8(1)))
+	return uint8(((a.tmp105 >> uint8(4)) & uint8(1)))
 }
 
 func (a *AttributeType) SetExtended(value bool) bool {
@@ -3618,38 +4291,38 @@ func (a *AttributeType) SetExtended(value bool) bool {
 	}
 	return a.setExtended(intVal)
 }
-func (a *AttributeType) setExtended(tmp1517 uint8) bool {
-	a.tmp94 = (a.tmp94 & (^(uint8(1) << uint8(4)))) | ((uint8(tmp1517) & uint8(1)) << uint8(4))
+func (a *AttributeType) setExtended(tmp1540 uint8) bool {
+	a.tmp105 = (a.tmp105 & (^(uint8(1) << uint8(4)))) | ((uint8(tmp1540) & uint8(1)) << uint8(4))
 	return true
 }
 
 func (a *AttributeType) Unused() uint8 {
-	return uint8(((a.tmp94 >> uint8(0)) & uint8(15)))
+	return uint8(((a.tmp105 >> uint8(0)) & uint8(15)))
 }
 
-func (a *AttributeType) SetUnused(tmp1501 uint8) bool {
-	a.tmp94 = (a.tmp94 & (^(uint8(15) << uint8(0)))) | ((uint8(tmp1501) & uint8(15)) << uint8(0))
+func (a *AttributeType) SetUnused(tmp1523 uint8) bool {
+	a.tmp105 = (a.tmp105 & (^(uint8(15) << uint8(0)))) | ((uint8(tmp1523) & uint8(15)) << uint8(0))
 	return true
 }
 
 type AttributeType struct {
-	tmp94 uint8
-	Code  AttributeCode
+	tmp105 uint8
+	Code   AttributeCode
 }
 
-func (a *AttributeType) Write(tmp109 io.Writer) error {
-	tmp1552 := [1]uint8{}
-	tmp1552[0] = uint8((a.optional() & 1)) << uint8(7)
-	tmp1552[0] = tmp1552[0] | (uint8((a.transitive() & 1)) << uint8(6))
-	tmp1552[0] = tmp1552[0] | (uint8((a.partial() & 1)) << uint8(5))
-	tmp1552[0] = tmp1552[0] | (uint8((a.extended() & 1)) << uint8(4))
-	tmp1552[0] = tmp1552[0] | uint8((a.Unused() & 15))
-	if _, err := tmp109.Write(tmp1552[:1]); err != nil {
+func (a *AttributeType) Write(tmp121 io.Writer) error {
+	tmp1682 := [1]uint8{}
+	tmp1682[0] = uint8((a.optional() & 1)) << uint8(7)
+	tmp1682[0] = tmp1682[0] | (uint8((a.transitive() & 1)) << uint8(6))
+	tmp1682[0] = tmp1682[0] | (uint8((a.partial() & 1)) << uint8(5))
+	tmp1682[0] = tmp1682[0] | (uint8((a.extended() & 1)) << uint8(4))
+	tmp1682[0] = tmp1682[0] | uint8((a.Unused() & 15))
+	if _, err := tmp121.Write(tmp1682[:1]); err != nil {
 		return err
 	}
-	tmp1405 := [1]uint8{}
-	tmp1405[0] = uint8(a.Code)
-	if _, err := tmp109.Write(tmp1405[:1]); err != nil {
+	tmp1505 := [1]uint8{}
+	tmp1505[0] = uint8(a.Code)
+	if _, err := tmp121.Write(tmp1505[:1]); err != nil {
 		return err
 	}
 	return nil
@@ -3669,25 +4342,25 @@ func (s *AttributeType) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *AttributeType) EncodeSlice(tmp109 []byte, tmp109Offset *int) error {
-	tmp1552 := []uint8{}
-	if len(tmp109)-*tmp109Offset < int(1) {
+func (a *AttributeType) EncodeSlice(tmp121 []byte, tmp121Offset *int) error {
+	tmp1682 := []uint8{}
+	if len(tmp121)-*tmp121Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"AttributeType::Unused\"")
 	}
-	tmp1552 = tmp109[*tmp109Offset : *tmp109Offset+int(1)]
-	tmp1552[0] = uint8((a.optional() & 1)) << uint8(7)
-	tmp1552[0] = tmp1552[0] | (uint8((a.transitive() & 1)) << uint8(6))
-	tmp1552[0] = tmp1552[0] | (uint8((a.partial() & 1)) << uint8(5))
-	tmp1552[0] = tmp1552[0] | (uint8((a.extended() & 1)) << uint8(4))
-	tmp1552[0] = tmp1552[0] | uint8((a.Unused() & 15))
-	*tmp109Offset += int(1)
-	tmp1405 := []uint8{}
-	if len(tmp109)-*tmp109Offset < int(1) {
+	tmp1682 = tmp121[*tmp121Offset : *tmp121Offset+int(1)]
+	tmp1682[0] = uint8((a.optional() & 1)) << uint8(7)
+	tmp1682[0] = tmp1682[0] | (uint8((a.transitive() & 1)) << uint8(6))
+	tmp1682[0] = tmp1682[0] | (uint8((a.partial() & 1)) << uint8(5))
+	tmp1682[0] = tmp1682[0] | (uint8((a.extended() & 1)) << uint8(4))
+	tmp1682[0] = tmp1682[0] | uint8((a.Unused() & 15))
+	*tmp121Offset += int(1)
+	tmp1505 := []uint8{}
+	if len(tmp121)-*tmp121Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"AttributeType::Code\"")
 	}
-	tmp1405 = tmp109[*tmp109Offset : *tmp109Offset+int(1)]
-	tmp1405[0] = uint8(a.Code)
-	*tmp109Offset += int(1)
+	tmp1505 = tmp121[*tmp121Offset : *tmp121Offset+int(1)]
+	tmp1505[0] = uint8(a.Code)
+	*tmp121Offset += int(1)
 	return nil
 }
 func (s *AttributeType) Encode(buf []byte) ([]byte, error) {
@@ -3705,18 +4378,18 @@ func (s *AttributeType) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *AttributeType) Append(tmp109 []byte) ([]byte, error) {
-	tmp1552 := [1]uint8{}
-	tmp1552[0] = uint8((a.optional() & 1)) << uint8(7)
-	tmp1552[0] = tmp1552[0] | (uint8((a.transitive() & 1)) << uint8(6))
-	tmp1552[0] = tmp1552[0] | (uint8((a.partial() & 1)) << uint8(5))
-	tmp1552[0] = tmp1552[0] | (uint8((a.extended() & 1)) << uint8(4))
-	tmp1552[0] = tmp1552[0] | uint8((a.Unused() & 15))
-	tmp109 = append(tmp109, tmp1552[:1]...)
-	tmp1405 := [1]uint8{}
-	tmp1405[0] = uint8(a.Code)
-	tmp109 = append(tmp109, tmp1405[:1]...)
-	return tmp109, nil
+func (a *AttributeType) Append(tmp121 []byte) ([]byte, error) {
+	tmp1682 := [1]uint8{}
+	tmp1682[0] = uint8((a.optional() & 1)) << uint8(7)
+	tmp1682[0] = tmp1682[0] | (uint8((a.transitive() & 1)) << uint8(6))
+	tmp1682[0] = tmp1682[0] | (uint8((a.partial() & 1)) << uint8(5))
+	tmp1682[0] = tmp1682[0] | (uint8((a.extended() & 1)) << uint8(4))
+	tmp1682[0] = tmp1682[0] | uint8((a.Unused() & 15))
+	tmp121 = append(tmp121, tmp1682[:1]...)
+	tmp1505 := [1]uint8{}
+	tmp1505[0] = uint8(a.Code)
+	tmp121 = append(tmp121, tmp1505[:1]...)
+	return tmp121, nil
 }
 func (s *AttributeType) MustAppend(buf []byte) []byte {
 	var err error
@@ -3726,18 +4399,18 @@ func (s *AttributeType) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (a *AttributeType) encodedSize(tmp109 int) (int, error) {
-	tmp1552 := [1]uint8{}
-	tmp1552[0] = uint8((a.optional() & 1)) << uint8(7)
-	tmp1552[0] = tmp1552[0] | (uint8((a.transitive() & 1)) << uint8(6))
-	tmp1552[0] = tmp1552[0] | (uint8((a.partial() & 1)) << uint8(5))
-	tmp1552[0] = tmp1552[0] | (uint8((a.extended() & 1)) << uint8(4))
-	tmp1552[0] = tmp1552[0] | uint8((a.Unused() & 15))
-	tmp109 += int(1)
-	tmp1405 := [1]uint8{}
-	tmp1405[0] = uint8(a.Code)
-	tmp109 += int(1)
-	return tmp109, nil
+func (a *AttributeType) encodedSize(tmp121 int) (int, error) {
+	tmp1682 := [1]uint8{}
+	tmp1682[0] = uint8((a.optional() & 1)) << uint8(7)
+	tmp1682[0] = tmp1682[0] | (uint8((a.transitive() & 1)) << uint8(6))
+	tmp1682[0] = tmp1682[0] | (uint8((a.partial() & 1)) << uint8(5))
+	tmp1682[0] = tmp1682[0] | (uint8((a.extended() & 1)) << uint8(4))
+	tmp1682[0] = tmp1682[0] | uint8((a.Unused() & 15))
+	tmp121 += int(1)
+	tmp1505 := [1]uint8{}
+	tmp1505[0] = uint8(a.Code)
+	tmp121 += int(1)
+	return tmp121, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -3746,33 +4419,33 @@ func (s *AttributeType) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (a *AttributeType) Read(tmp85 io.Reader) error {
-	tmp1591 := [1]uint8{}
-	if _, err := io.ReadFull(tmp85, tmp1591[0:0+1]); err != nil {
+func (a *AttributeType) Read(tmp93 io.Reader) error {
+	tmp1702 := [1]uint8{}
+	if _, err := io.ReadFull(tmp93, tmp1702[0:0+1]); err != nil {
 		return err
 	}
-	tmp445 := uint8(0)
-	tmp445 = uint8(((tmp1591[0] & 128) >> uint8(7)))
-	a.setOptional(tmp445)
-	tmp1573 := uint8(0)
-	tmp1573 = uint8(((tmp1591[0] & uint8(64)) >> uint8(6)))
-	a.setTransitive(tmp1573)
-	tmp1571 := uint8(0)
-	tmp1571 = uint8(((tmp1591[0] & uint8(32)) >> uint8(5)))
-	a.setPartial(tmp1571)
-	tmp1562 := uint8(0)
-	tmp1562 = uint8(((tmp1591[0] & uint8(16)) >> uint8(4)))
-	a.setExtended(tmp1562)
-	tmp1556 := uint8(0)
-	tmp1556 = uint8((tmp1591[0] & uint8(15)))
-	a.SetUnused(tmp1556)
-	tmp1411 := uint8(0)
-	tmp1410 := [1]uint8{}
-	if _, err := io.ReadFull(tmp85, tmp1410[0:0+1]); err != nil {
+	tmp1607 := uint8(0)
+	tmp1607 = uint8(((tmp1702[0] & 128) >> uint8(7)))
+	a.setOptional(tmp1607)
+	tmp1602 := uint8(0)
+	tmp1602 = uint8(((tmp1702[0] & uint8(64)) >> uint8(6)))
+	a.setTransitive(tmp1602)
+	tmp1597 := uint8(0)
+	tmp1597 = uint8(((tmp1702[0] & uint8(32)) >> uint8(5)))
+	a.setPartial(tmp1597)
+	tmp1593 := uint8(0)
+	tmp1593 = uint8(((tmp1702[0] & uint8(16)) >> uint8(4)))
+	a.setExtended(tmp1593)
+	tmp1588 := uint8(0)
+	tmp1588 = uint8((tmp1702[0] & uint8(15)))
+	a.SetUnused(tmp1588)
+	tmp1513 := uint8(0)
+	tmp1512 := [1]uint8{}
+	if _, err := io.ReadFull(tmp93, tmp1512[0:0+1]); err != nil {
 		return err
 	}
-	tmp1411 = tmp1410[0]
-	a.Code = AttributeCode(tmp1411)
+	tmp1513 = tmp1512[0]
+	a.Code = AttributeCode(tmp1513)
 	return nil
 }
 func (s *AttributeType) DecodeCopy(buf []byte) ([]byte, error) {
@@ -3793,37 +4466,37 @@ func (s *AttributeType) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (a *AttributeType) DecodeSlice(tmp85 []byte, tmp85Offset *int) error {
-	tmp1591 := []uint8{}
-	if len(tmp85)-*tmp85Offset < 1 {
-		return errors.New("not enough data to read for field \"tmp562\"")
+func (a *AttributeType) DecodeSlice(tmp93 []byte, tmp93Offset *int) error {
+	tmp1702 := []uint8{}
+	if len(tmp93)-*tmp93Offset < 1 {
+		return errors.New("not enough data to read for field \"tmp604\"")
 	}
-	tmp1591 = tmp85[*tmp85Offset : *tmp85Offset+1]
-	*tmp85Offset += int(1)
-	tmp445 := uint8(0)
-	tmp445 = uint8(((tmp1591[0] & 128) >> uint8(7)))
-	a.setOptional(tmp445)
-	tmp1573 := uint8(0)
-	tmp1573 = uint8(((tmp1591[0] & uint8(64)) >> uint8(6)))
-	a.setTransitive(tmp1573)
-	tmp1571 := uint8(0)
-	tmp1571 = uint8(((tmp1591[0] & uint8(32)) >> uint8(5)))
-	a.setPartial(tmp1571)
-	tmp1562 := uint8(0)
-	tmp1562 = uint8(((tmp1591[0] & uint8(16)) >> uint8(4)))
-	a.setExtended(tmp1562)
-	tmp1556 := uint8(0)
-	tmp1556 = uint8((tmp1591[0] & uint8(15)))
-	a.SetUnused(tmp1556)
-	tmp1411 := uint8(0)
-	tmp1410 := []uint8{}
-	if len(tmp85)-*tmp85Offset < 1 {
+	tmp1702 = tmp93[*tmp93Offset : *tmp93Offset+1]
+	*tmp93Offset += int(1)
+	tmp1607 := uint8(0)
+	tmp1607 = uint8(((tmp1702[0] & 128) >> uint8(7)))
+	a.setOptional(tmp1607)
+	tmp1602 := uint8(0)
+	tmp1602 = uint8(((tmp1702[0] & uint8(64)) >> uint8(6)))
+	a.setTransitive(tmp1602)
+	tmp1597 := uint8(0)
+	tmp1597 = uint8(((tmp1702[0] & uint8(32)) >> uint8(5)))
+	a.setPartial(tmp1597)
+	tmp1593 := uint8(0)
+	tmp1593 = uint8(((tmp1702[0] & uint8(16)) >> uint8(4)))
+	a.setExtended(tmp1593)
+	tmp1588 := uint8(0)
+	tmp1588 = uint8((tmp1702[0] & uint8(15)))
+	a.SetUnused(tmp1588)
+	tmp1513 := uint8(0)
+	tmp1512 := []uint8{}
+	if len(tmp93)-*tmp93Offset < 1 {
 		return errors.New("not enough data to read for field \"AttributeType::Code\"")
 	}
-	tmp1410 = tmp85[*tmp85Offset : *tmp85Offset+1]
-	*tmp85Offset += int(1)
-	tmp1411 = tmp1410[0]
-	a.Code = AttributeCode(tmp1411)
+	tmp1512 = tmp93[*tmp93Offset : *tmp93Offset+1]
+	*tmp93Offset += int(1)
+	tmp1513 = tmp1512[0]
+	a.Code = AttributeCode(tmp1513)
 	return nil
 }
 func (s *AttributeType) Decode(buf []byte) ([]byte, error) {
@@ -3845,133 +4518,133 @@ func (s *AttributeType) DecodeExact(buf []byte) error {
 	return nil
 }
 
-type tmp1402 struct {
+type tmp1500 struct {
 	Len uint16
 }
 
-func (v *tmp1402) isVariant414() {}
+func (v *tmp1500) isVariant454() {}
 
-type tmp1400 struct {
+type tmp1498 struct {
 	Len uint8
 }
 
-func (v *tmp1400) isVariant414() {}
+func (v *tmp1498) isVariant454() {}
 
-type Variant414 interface {
-	isVariant414()
+type Variant454 interface {
+	isVariant454()
 }
 
-type tmp1397 struct {
+type tmp1495 struct {
 	Origin Origin
 }
 
-func (v *tmp1397) isVariant83() {}
+func (v *tmp1495) isVariant91() {}
 
-type tmp1338 struct {
+type tmp1434 struct {
 	AsPath AsPath
 }
 
-func (v *tmp1338) isVariant83() {}
+func (v *tmp1434) isVariant91() {}
 
-type tmp1330 struct {
+type tmp1426 struct {
 	NextHop [4]uint8
 }
 
-func (v *tmp1330) isVariant83() {}
+func (v *tmp1426) isVariant91() {}
 
-type tmp1324 struct {
+type tmp1420 struct {
 	MultiExitDisc uint32
 }
 
-func (v *tmp1324) isVariant83() {}
+func (v *tmp1420) isVariant91() {}
 
-type tmp1317 struct {
+type tmp1413 struct {
 	LocalPref uint32
 }
 
-func (v *tmp1317) isVariant83() {}
+func (v *tmp1413) isVariant91() {}
 
-type tmp3332 struct {
+type tmp3521 struct {
 }
 
-func (v *tmp3332) isVariant83() {}
+func (v *tmp3521) isVariant91() {}
 
-type tmp1296 struct {
+type tmp1392 struct {
 	Aggregator Aggregator
 }
 
-func (v *tmp1296) isVariant83() {}
+func (v *tmp1392) isVariant91() {}
 
-type tmp1288 struct {
+type tmp1384 struct {
 	Communities []uint32
 }
 
-func (v *tmp1288) isVariant83() {}
+func (v *tmp1384) isVariant91() {}
 
-type tmp1247 struct {
+type tmp1350 struct {
 	MpReachNlri MPReachNLRI
 }
 
-func (v *tmp1247) isVariant83() {}
+func (v *tmp1350) isVariant91() {}
 
-type tmp1222 struct {
+type tmp1325 struct {
 	MpUnreachNlri MPUnreachNLRI
 }
 
-func (v *tmp1222) isVariant83() {}
+func (v *tmp1325) isVariant91() {}
 
-type tmp1215 struct {
+type tmp1318 struct {
 	Data []uint8
 }
 
-func (v *tmp1215) isVariant83() {}
+func (v *tmp1318) isVariant91() {}
 
-type Variant83 interface {
-	isVariant83()
+type Variant91 interface {
+	isVariant91()
 }
 
 type PathAttribute struct {
 	Type   AttributeType
-	tmp772 Variant414
-	tmp768 Variant83
+	tmp844 Variant454
+	tmp839 Variant91
 }
 
 func (p *PathAttribute) Len() uint16 {
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
 			return uint16(0)
 		}
-		_ = tmp1401 // to prevent unused warnings
-		return uint16(tmp1401.Len)
+		_ = tmp1499 // to prevent unused warnings
+		return uint16(tmp1499.Len)
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
 			return uint16(0)
 		}
-		_ = tmp1399 // to prevent unused warnings
-		return uint16(tmp1399.Len)
+		_ = tmp1497 // to prevent unused warnings
+		return uint16(tmp1497.Len)
 	}
 	return uint16(0)
 }
-func (p *PathAttribute) SetLen(tmp1451 uint16) bool {
+func (p *PathAttribute) SetLen(tmp1522 uint16) bool {
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
-			tmp1401 = &tmp1402{}
-			p.tmp772 = tmp1401
+			tmp1499 = &tmp1500{}
+			p.tmp844 = tmp1499
 		}
-		_ = tmp1401 // to prevent unused warnings
-		tmp1401.Len = uint16(tmp1451)
+		_ = tmp1499 // to prevent unused warnings
+		tmp1499.Len = uint16(tmp1522)
 		return true
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
-			tmp1399 = &tmp1400{}
-			p.tmp772 = tmp1399
+			tmp1497 = &tmp1498{}
+			p.tmp844 = tmp1497
 		}
-		_ = tmp1399 // to prevent unused warnings
-		tmp1399.Len = uint8(tmp1451)
+		_ = tmp1497 // to prevent unused warnings
+		tmp1497.Len = uint8(tmp1522)
 		return true
 	}
 	return false
@@ -3981,26 +4654,26 @@ func (p *PathAttribute) Aggregator() *Aggregator {
 	if (((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code) {
 		return nil
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
 			return nil
 		}
-		_ = tmp1291 // to prevent unused warnings
-		return &tmp1291.Aggregator
+		_ = tmp1387 // to prevent unused warnings
+		return &tmp1387.Aggregator
 	}
 	return nil
 }
-func (p *PathAttribute) SetAggregator(tmp1115 Aggregator) bool {
+func (p *PathAttribute) SetAggregator(tmp1218 Aggregator) bool {
 	if (((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code) {
 		return false
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
-			tmp1291 = &tmp1296{}
-			p.tmp768 = tmp1291
+			tmp1387 = &tmp1392{}
+			p.tmp839 = tmp1387
 		}
-		_ = tmp1291 // to prevent unused warnings
-		tmp1291.Aggregator = tmp1115
+		_ = tmp1387 // to prevent unused warnings
+		tmp1387.Aggregator = tmp1218
 		return true
 	}
 	return false
@@ -4010,26 +4683,26 @@ func (p *PathAttribute) AsPath() *AsPath {
 	if p.Type.Code == AttributeCode_ORIGIN {
 		return nil
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
 			return nil
 		}
-		_ = tmp1333 // to prevent unused warnings
-		return &tmp1333.AsPath
+		_ = tmp1429 // to prevent unused warnings
+		return &tmp1429.AsPath
 	}
 	return nil
 }
-func (p *PathAttribute) SetAsPath(tmp1112 AsPath) bool {
+func (p *PathAttribute) SetAsPath(tmp1215 AsPath) bool {
 	if p.Type.Code == AttributeCode_ORIGIN {
 		return false
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
-			tmp1333 = &tmp1338{}
-			p.tmp768 = tmp1333
+			tmp1429 = &tmp1434{}
+			p.tmp839 = tmp1429
 		}
-		_ = tmp1333 // to prevent unused warnings
-		tmp1333.AsPath = tmp1112
+		_ = tmp1429 // to prevent unused warnings
+		tmp1429.AsPath = tmp1215
 		return true
 	}
 	return false
@@ -4039,26 +4712,26 @@ func (p *PathAttribute) Communities() *[]uint32 {
 	if ((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code) {
 		return nil
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
 			return nil
 		}
-		_ = tmp1282 // to prevent unused warnings
-		return &tmp1282.Communities
+		_ = tmp1378 // to prevent unused warnings
+		return &tmp1378.Communities
 	}
 	return nil
 }
-func (p *PathAttribute) SetCommunities(tmp1093 []uint32) bool {
+func (p *PathAttribute) SetCommunities(tmp1196 []uint32) bool {
 	if ((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code) {
 		return false
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
-			tmp1282 = &tmp1288{}
-			p.tmp768 = tmp1282
+			tmp1378 = &tmp1384{}
+			p.tmp839 = tmp1378
 		}
-		_ = tmp1282 // to prevent unused warnings
-		tmp1282.Communities = tmp1093
+		_ = tmp1378 // to prevent unused warnings
+		tmp1378.Communities = tmp1196
 		return true
 	}
 	return false
@@ -4068,26 +4741,26 @@ func (p *PathAttribute) Data() *[]uint8 {
 	if (((((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code)) || (AttributeCode_COMMUNITIES == p.Type.Code)) || (AttributeCode_MP_REACH_NLRI == p.Type.Code)) || (AttributeCode_MP_UNREACH_NLRI == p.Type.Code) {
 		return nil
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
 			return nil
 		}
-		_ = tmp1214 // to prevent unused warnings
-		return &tmp1214.Data
+		_ = tmp1317 // to prevent unused warnings
+		return &tmp1317.Data
 	}
 	return nil
 }
-func (p *PathAttribute) SetData(tmp1068 []uint8) bool {
+func (p *PathAttribute) SetData(tmp1171 []uint8) bool {
 	if (((((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code)) || (AttributeCode_COMMUNITIES == p.Type.Code)) || (AttributeCode_MP_REACH_NLRI == p.Type.Code)) || (AttributeCode_MP_UNREACH_NLRI == p.Type.Code) {
 		return false
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
-			tmp1214 = &tmp1215{}
-			p.tmp768 = tmp1214
+			tmp1317 = &tmp1318{}
+			p.tmp839 = tmp1317
 		}
-		_ = tmp1214 // to prevent unused warnings
-		tmp1214.Data = tmp1068
+		_ = tmp1317 // to prevent unused warnings
+		tmp1317.Data = tmp1171
 		return true
 	}
 	return false
@@ -4097,26 +4770,26 @@ func (p *PathAttribute) LocalPref() *uint32 {
 	if (((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code) {
 		return nil
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
 			return nil
 		}
-		_ = tmp1313 // to prevent unused warnings
-		return &tmp1313.LocalPref
+		_ = tmp1409 // to prevent unused warnings
+		return &tmp1409.LocalPref
 	}
 	return nil
 }
-func (p *PathAttribute) SetLocalPref(tmp1055 uint32) bool {
+func (p *PathAttribute) SetLocalPref(tmp1158 uint32) bool {
 	if (((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code) {
 		return false
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
-			tmp1313 = &tmp1317{}
-			p.tmp768 = tmp1313
+			tmp1409 = &tmp1413{}
+			p.tmp839 = tmp1409
 		}
-		_ = tmp1313 // to prevent unused warnings
-		tmp1313.LocalPref = tmp1055
+		_ = tmp1409 // to prevent unused warnings
+		tmp1409.LocalPref = tmp1158
 		return true
 	}
 	return false
@@ -4126,26 +4799,26 @@ func (p *PathAttribute) MpReachNlri() *MPReachNLRI {
 	if (((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code)) || (AttributeCode_COMMUNITIES == p.Type.Code) {
 		return nil
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
 			return nil
 		}
-		_ = tmp1242 // to prevent unused warnings
-		return &tmp1242.MpReachNlri
+		_ = tmp1345 // to prevent unused warnings
+		return &tmp1345.MpReachNlri
 	}
 	return nil
 }
-func (p *PathAttribute) SetMpReachNlri(tmp1033 MPReachNLRI) bool {
+func (p *PathAttribute) SetMpReachNlri(tmp1136 MPReachNLRI) bool {
 	if (((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code)) || (AttributeCode_COMMUNITIES == p.Type.Code) {
 		return false
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
-			tmp1242 = &tmp1247{}
-			p.tmp768 = tmp1242
+			tmp1345 = &tmp1350{}
+			p.tmp839 = tmp1345
 		}
-		_ = tmp1242 // to prevent unused warnings
-		tmp1242.MpReachNlri = tmp1033
+		_ = tmp1345 // to prevent unused warnings
+		tmp1345.MpReachNlri = tmp1136
 		return true
 	}
 	return false
@@ -4155,26 +4828,26 @@ func (p *PathAttribute) MpUnreachNlri() *MPUnreachNLRI {
 	if ((((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code)) || (AttributeCode_COMMUNITIES == p.Type.Code)) || (AttributeCode_MP_REACH_NLRI == p.Type.Code) {
 		return nil
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
 			return nil
 		}
-		_ = tmp1217 // to prevent unused warnings
-		return &tmp1217.MpUnreachNlri
+		_ = tmp1320 // to prevent unused warnings
+		return &tmp1320.MpUnreachNlri
 	}
 	return nil
 }
-func (p *PathAttribute) SetMpUnreachNlri(tmp1010 MPUnreachNLRI) bool {
+func (p *PathAttribute) SetMpUnreachNlri(tmp1113 MPUnreachNLRI) bool {
 	if ((((((((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code)) || (AttributeCode_MULTI_EXIT_DISC == p.Type.Code)) || (AttributeCode_LOCAL_PREF == p.Type.Code)) || (AttributeCode_ATOMIC_AGGREGATE == p.Type.Code)) || (AttributeCode_AGGREGATOR == p.Type.Code)) || (AttributeCode_COMMUNITIES == p.Type.Code)) || (AttributeCode_MP_REACH_NLRI == p.Type.Code) {
 		return false
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
-			tmp1217 = &tmp1222{}
-			p.tmp768 = tmp1217
+			tmp1320 = &tmp1325{}
+			p.tmp839 = tmp1320
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp1217.MpUnreachNlri = tmp1010
+		_ = tmp1320 // to prevent unused warnings
+		tmp1320.MpUnreachNlri = tmp1113
 		return true
 	}
 	return false
@@ -4184,26 +4857,26 @@ func (p *PathAttribute) MultiExitDisc() *uint32 {
 	if ((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code) {
 		return nil
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
 			return nil
 		}
-		_ = tmp1320 // to prevent unused warnings
-		return &tmp1320.MultiExitDisc
+		_ = tmp1416 // to prevent unused warnings
+		return &tmp1416.MultiExitDisc
 	}
 	return nil
 }
-func (p *PathAttribute) SetMultiExitDisc(tmp999 uint32) bool {
+func (p *PathAttribute) SetMultiExitDisc(tmp1102 uint32) bool {
 	if ((AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code)) || (AttributeCode_NEXT_HOP == p.Type.Code) {
 		return false
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
-			tmp1320 = &tmp1324{}
-			p.tmp768 = tmp1320
+			tmp1416 = &tmp1420{}
+			p.tmp839 = tmp1416
 		}
-		_ = tmp1320 // to prevent unused warnings
-		tmp1320.MultiExitDisc = tmp999
+		_ = tmp1416 // to prevent unused warnings
+		tmp1416.MultiExitDisc = tmp1102
 		return true
 	}
 	return false
@@ -4213,26 +4886,26 @@ func (p *PathAttribute) NextHop() *[4]uint8 {
 	if (AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code) {
 		return nil
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
 			return nil
 		}
-		_ = tmp1327 // to prevent unused warnings
-		return &tmp1327.NextHop
+		_ = tmp1423 // to prevent unused warnings
+		return &tmp1423.NextHop
 	}
 	return nil
 }
-func (p *PathAttribute) SetNextHop(tmp990 [4]uint8) bool {
+func (p *PathAttribute) SetNextHop(tmp1093 [4]uint8) bool {
 	if (AttributeCode_ORIGIN == p.Type.Code) || (AttributeCode_AS_PATH == p.Type.Code) {
 		return false
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
-			tmp1327 = &tmp1330{}
-			p.tmp768 = tmp1327
+			tmp1423 = &tmp1426{}
+			p.tmp839 = tmp1423
 		}
-		_ = tmp1327 // to prevent unused warnings
-		tmp1327.NextHop = tmp990
+		_ = tmp1423 // to prevent unused warnings
+		tmp1423.NextHop = tmp1093
 		return true
 	}
 	return false
@@ -4240,266 +4913,266 @@ func (p *PathAttribute) SetNextHop(tmp990 [4]uint8) bool {
 
 func (p *PathAttribute) Origin() *Origin {
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
 			return nil
 		}
-		_ = tmp1379 // to prevent unused warnings
-		return &tmp1379.Origin
+		_ = tmp1477 // to prevent unused warnings
+		return &tmp1477.Origin
 	}
 	return nil
 }
-func (p *PathAttribute) SetOrigin(tmp987 Origin) bool {
+func (p *PathAttribute) SetOrigin(tmp1090 Origin) bool {
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
-			tmp1379 = &tmp1397{}
-			p.tmp768 = tmp1379
+			tmp1477 = &tmp1495{}
+			p.tmp839 = tmp1477
 		}
-		_ = tmp1379 // to prevent unused warnings
-		tmp1379.Origin = tmp987
+		_ = tmp1477 // to prevent unused warnings
+		tmp1477.Origin = tmp1090
 		return true
 	}
 	return false
 }
 
-func (p *PathAttribute) Write(tmp60 io.Writer) error {
-	tmp60ByteIO, _ := tmp60.(io.ByteWriter)
-	_ = tmp60ByteIO
-	tmp1387 := p.Type.Write(tmp60)
-	if tmp1387 != nil {
-		return tmp1387
+func (p *PathAttribute) Write(tmp69 io.Writer) error {
+	tmp69ByteIO, _ := tmp69.(io.ByteWriter)
+	_ = tmp69ByteIO
+	tmp1485 := p.Type.Write(tmp69)
+	if tmp1485 != nil {
+		return tmp1485
 	}
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1401 // to prevent unused warnings
-		tmp1385 := [2]uint8{}
-		binary.BigEndian.PutUint16(tmp1385[:], uint16(tmp1401.Len))
-		if _, err := tmp60.Write(tmp1385[:2]); err != nil {
+		_ = tmp1499 // to prevent unused warnings
+		tmp1483 := [2]uint8{}
+		binary.BigEndian.PutUint16(tmp1483[:], uint16(tmp1499.Len))
+		if _, err := tmp69.Write(tmp1483[:2]); err != nil {
 			return err
 		}
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1399 // to prevent unused warnings
-		if tmp60ByteIO != nil {
-			if err := tmp60ByteIO.WriteByte(tmp1399.Len); err != nil {
+		_ = tmp1497 // to prevent unused warnings
+		if tmp69ByteIO != nil {
+			if err := tmp69ByteIO.WriteByte(tmp1497.Len); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tmp60.Write([]byte{tmp1399.Len}); err != nil {
+			if _, err := tmp69.Write([]byte{tmp1497.Len}); err != nil {
 				return err
 			}
 		}
 	}
 	LenTmp := uint16(p.Len())
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1379 // to prevent unused warnings
-		tmp553 := &bytes.Buffer{}
-		var tmp553ByteIO io.ByteWriter = tmp553
-		_ = tmp553ByteIO
-		if tmp553ByteIO != nil {
-			if err := tmp553ByteIO.WriteByte(uint8(tmp1379.Origin)); err != nil {
+		_ = tmp1477 // to prevent unused warnings
+		tmp594 := &bytes.Buffer{}
+		var tmp594ByteIO io.ByteWriter = tmp594
+		_ = tmp594ByteIO
+		if tmp594ByteIO != nil {
+			if err := tmp594ByteIO.WriteByte(uint8(tmp1477.Origin)); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tmp553.Write([]byte{uint8(tmp1379.Origin)}); err != nil {
+			if _, err := tmp594.Write([]byte{uint8(tmp1477.Origin)}); err != nil {
 				return err
 			}
 		}
-		if tmp553.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp553.Len())
+		if tmp594.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp594.Len())
 		}
-		if _, err := tmp60.Write(tmp553.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp594.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1333 // to prevent unused warnings
-		tmp759 := &bytes.Buffer{}
-		var tmp759ByteIO io.ByteWriter = tmp759
-		_ = tmp759ByteIO
-		tmp1335 := tmp1333.AsPath.Write(tmp759)
-		if tmp1335 != nil {
-			return tmp1335
+		_ = tmp1429 // to prevent unused warnings
+		tmp827 := &bytes.Buffer{}
+		var tmp827ByteIO io.ByteWriter = tmp827
+		_ = tmp827ByteIO
+		tmp1431 := tmp1429.AsPath.Write(tmp827)
+		if tmp1431 != nil {
+			return tmp1431
 		}
-		if tmp759.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp759.Len())
+		if tmp827.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp827.Len())
 		}
-		if _, err := tmp60.Write(tmp759.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp827.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1327 // to prevent unused warnings
-		tmp1328 := &bytes.Buffer{}
-		var tmp1328ByteIO io.ByteWriter = tmp1328
-		_ = tmp1328ByteIO
-		if _, err := tmp1328.Write(tmp1327.NextHop[:4]); err != nil {
+		_ = tmp1423 // to prevent unused warnings
+		tmp1424 := &bytes.Buffer{}
+		var tmp1424ByteIO io.ByteWriter = tmp1424
+		_ = tmp1424ByteIO
+		if _, err := tmp1424.Write(tmp1423.NextHop[:4]); err != nil {
 			return err
 		}
-		if tmp1328.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp1328.Len())
+		if tmp1424.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp1424.Len())
 		}
-		if _, err := tmp60.Write(tmp1328.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp1424.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1320 // to prevent unused warnings
-		tmp756 := &bytes.Buffer{}
-		var tmp756ByteIO io.ByteWriter = tmp756
-		_ = tmp756ByteIO
-		tmp1322 := [4]uint8{}
-		binary.BigEndian.PutUint32(tmp1322[:], uint32(tmp1320.MultiExitDisc))
-		if _, err := tmp756.Write(tmp1322[:4]); err != nil {
+		_ = tmp1416 // to prevent unused warnings
+		tmp824 := &bytes.Buffer{}
+		var tmp824ByteIO io.ByteWriter = tmp824
+		_ = tmp824ByteIO
+		tmp1418 := [4]uint8{}
+		binary.BigEndian.PutUint32(tmp1418[:], uint32(tmp1416.MultiExitDisc))
+		if _, err := tmp824.Write(tmp1418[:4]); err != nil {
 			return err
 		}
-		if tmp756.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp756.Len())
+		if tmp824.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp824.Len())
 		}
-		if _, err := tmp60.Write(tmp756.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp824.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1313 // to prevent unused warnings
-		tmp754 := &bytes.Buffer{}
-		var tmp754ByteIO io.ByteWriter = tmp754
-		_ = tmp754ByteIO
-		tmp1315 := [4]uint8{}
-		binary.BigEndian.PutUint32(tmp1315[:], uint32(tmp1313.LocalPref))
-		if _, err := tmp754.Write(tmp1315[:4]); err != nil {
+		_ = tmp1409 // to prevent unused warnings
+		tmp822 := &bytes.Buffer{}
+		var tmp822ByteIO io.ByteWriter = tmp822
+		_ = tmp822ByteIO
+		tmp1411 := [4]uint8{}
+		binary.BigEndian.PutUint32(tmp1411[:], uint32(tmp1409.LocalPref))
+		if _, err := tmp822.Write(tmp1411[:4]); err != nil {
 			return err
 		}
-		if tmp754.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp754.Len())
+		if tmp822.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp822.Len())
 		}
-		if _, err := tmp60.Write(tmp754.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp822.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_ATOMIC_AGGREGATE {
-		tmp1310, ok := p.tmp768.(*tmp3332)
+		tmp1406, ok := p.tmp839.(*tmp3521)
 		if !ok {
-			tmp1310 = &tmp3332{}
-			p.tmp768 = tmp1310
+			tmp1406 = &tmp3521{}
+			p.tmp839 = tmp1406
 		}
-		_ = tmp1310 // to prevent unused warnings
+		_ = tmp1406 // to prevent unused warnings
 		if !(LenTmp == 0) {
 			return errors.New("Assertion failed")
 		}
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1291 // to prevent unused warnings
-		tmp752 := &bytes.Buffer{}
-		var tmp752ByteIO io.ByteWriter = tmp752
-		_ = tmp752ByteIO
-		tmp1293 := tmp1291.Aggregator.Write(tmp752)
-		if tmp1293 != nil {
-			return tmp1293
+		_ = tmp1387 // to prevent unused warnings
+		tmp820 := &bytes.Buffer{}
+		var tmp820ByteIO io.ByteWriter = tmp820
+		_ = tmp820ByteIO
+		tmp1389 := tmp1387.Aggregator.Write(tmp820)
+		if tmp1389 != nil {
+			return tmp1389
 		}
-		if tmp752.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp752.Len())
+		if tmp820.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp820.Len())
 		}
-		if _, err := tmp60.Write(tmp752.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp820.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1282 // to prevent unused warnings
-		tmp524 := &bytes.Buffer{}
-		var tmp524ByteIO io.ByteWriter = tmp524
-		_ = tmp524ByteIO
-		tmp749 := int(0)
-		for tmp749 < len(tmp1282.Communities) {
-			tmp1286 := [4]uint8{}
-			binary.BigEndian.PutUint32(tmp1286[:], uint32(tmp1282.Communities[tmp749]))
-			if _, err := tmp524.Write(tmp1286[:4]); err != nil {
+		_ = tmp1378 // to prevent unused warnings
+		tmp565 := &bytes.Buffer{}
+		var tmp565ByteIO io.ByteWriter = tmp565
+		_ = tmp565ByteIO
+		tmp817 := int(0)
+		for tmp817 < len(tmp1378.Communities) {
+			tmp1382 := [4]uint8{}
+			binary.BigEndian.PutUint32(tmp1382[:], uint32(tmp1378.Communities[tmp817]))
+			if _, err := tmp565.Write(tmp1382[:4]); err != nil {
 				return err
 			}
-			tmp749 = tmp749 + int(1)
+			tmp817 = tmp817 + int(1)
 		}
-		if tmp524.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp524.Len())
+		if tmp565.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp565.Len())
 		}
-		if _, err := tmp60.Write(tmp524.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp565.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1242 // to prevent unused warnings
-		tmp744 := &bytes.Buffer{}
-		var tmp744ByteIO io.ByteWriter = tmp744
-		_ = tmp744ByteIO
-		tmp1244 := tmp1242.MpReachNlri.Write(tmp744)
-		if tmp1244 != nil {
-			return tmp1244
+		_ = tmp1345 // to prevent unused warnings
+		tmp811 := &bytes.Buffer{}
+		var tmp811ByteIO io.ByteWriter = tmp811
+		_ = tmp811ByteIO
+		tmp1347 := tmp1345.MpReachNlri.Write(tmp811)
+		if tmp1347 != nil {
+			return tmp1347
 		}
-		if tmp744.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp744.Len())
+		if tmp811.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp811.Len())
 		}
-		if _, err := tmp60.Write(tmp744.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp811.Bytes()); err != nil {
 			return err
 		}
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp738 := &bytes.Buffer{}
-		var tmp738ByteIO io.ByteWriter = tmp738
-		_ = tmp738ByteIO
-		tmp1219 := tmp1217.MpUnreachNlri.Write(tmp738)
-		if tmp1219 != nil {
-			return tmp1219
+		_ = tmp1320 // to prevent unused warnings
+		tmp805 := &bytes.Buffer{}
+		var tmp805ByteIO io.ByteWriter = tmp805
+		_ = tmp805ByteIO
+		tmp1322 := tmp1320.MpUnreachNlri.Write(tmp805)
+		if tmp1322 != nil {
+			return tmp1322
 		}
-		if tmp738.Len() != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp738.Len())
+		if tmp805.Len() != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp805.Len())
 		}
-		if _, err := tmp60.Write(tmp738.Bytes()); err != nil {
+		if _, err := tmp69.Write(tmp805.Bytes()); err != nil {
 			return err
 		}
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1214 // to prevent unused warnings
-		if len(tmp1214.Data) != int(int(LenTmp)) {
-			return fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp768::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1214.Data))
+		_ = tmp1317 // to prevent unused warnings
+		if len(tmp1317.Data) != int(int(LenTmp)) {
+			return fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp839::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1317.Data))
 		}
-		if _, err := tmp60.Write(tmp1214.Data); err != nil {
+		if _, err := tmp69.Write(tmp1317.Data); err != nil {
 			return err
 		}
 	}
@@ -4520,260 +5193,260 @@ func (s *PathAttribute) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PathAttribute) EncodeSlice(tmp60 []byte, tmp60Offset *int) error {
-	tmp1387 := p.Type.EncodeSlice(tmp60, tmp60Offset)
-	if tmp1387 != nil {
-		return tmp1387
+func (p *PathAttribute) EncodeSlice(tmp69 []byte, tmp69Offset *int) error {
+	tmp1485 := p.Type.EncodeSlice(tmp69, tmp69Offset)
+	if tmp1485 != nil {
+		return tmp1485
 	}
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1401 // to prevent unused warnings
-		tmp1385 := []uint8{}
-		if len(tmp60)-*tmp60Offset < int(2) {
-			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp772::Len\"")
+		_ = tmp1499 // to prevent unused warnings
+		tmp1483 := []uint8{}
+		if len(tmp69)-*tmp69Offset < int(2) {
+			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp844::Len\"")
 		}
-		tmp1385 = tmp60[*tmp60Offset : *tmp60Offset+int(2)]
-		binary.BigEndian.PutUint16(tmp1385[:], uint16(tmp1401.Len))
-		*tmp60Offset += int(2)
+		tmp1483 = tmp69[*tmp69Offset : *tmp69Offset+int(2)]
+		binary.BigEndian.PutUint16(tmp1483[:], uint16(tmp1499.Len))
+		*tmp69Offset += int(2)
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1399 // to prevent unused warnings
-		tmp1383 := []uint8{}
-		if len(tmp60)-*tmp60Offset < int(1) {
-			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp772::Len\"")
+		_ = tmp1497 // to prevent unused warnings
+		tmp1481 := []uint8{}
+		if len(tmp69)-*tmp69Offset < int(1) {
+			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp844::Len\"")
 		}
-		tmp1383 = tmp60[*tmp60Offset : *tmp60Offset+int(1)]
-		tmp1383[0] = tmp1399.Len
-		*tmp60Offset += int(1)
+		tmp1481 = tmp69[*tmp69Offset : *tmp69Offset+int(1)]
+		tmp1481[0] = tmp1497.Len
+		*tmp69Offset += int(1)
 	}
 	LenTmp := uint16(p.Len())
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1379 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1477 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp553 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp553OffsetBase := 0
-		tmp553Offset := &tmp553OffsetBase
-		tmp1209 := []uint8{}
-		if len(tmp553)-*tmp553Offset < int(1) {
-			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp768::Origin\"")
+		tmp594 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp594OffsetBase := 0
+		tmp594Offset := &tmp594OffsetBase
+		tmp1312 := []uint8{}
+		if len(tmp594)-*tmp594Offset < int(1) {
+			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp839::Origin\"")
 		}
-		tmp1209 = tmp553[*tmp553Offset : *tmp553Offset+int(1)]
-		tmp1209[0] = uint8(tmp1379.Origin)
-		*tmp553Offset += int(1)
-		if *tmp553Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp553Offset)
+		tmp1312 = tmp594[*tmp594Offset : *tmp594Offset+int(1)]
+		tmp1312[0] = uint8(tmp1477.Origin)
+		*tmp594Offset += int(1)
+		if *tmp594Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp594Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1333 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1429 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp759 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp759OffsetBase := 0
-		tmp759Offset := &tmp759OffsetBase
-		tmp1335 := tmp1333.AsPath.EncodeSlice(tmp759, tmp759Offset)
-		if tmp1335 != nil {
-			return tmp1335
+		tmp827 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp827OffsetBase := 0
+		tmp827Offset := &tmp827OffsetBase
+		tmp1431 := tmp1429.AsPath.EncodeSlice(tmp827, tmp827Offset)
+		if tmp1431 != nil {
+			return tmp1431
 		}
-		if *tmp759Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp759Offset)
+		if *tmp827Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp827Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1327 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1423 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp1328 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp1328OffsetBase := 0
-		tmp1328Offset := &tmp1328OffsetBase
-		if len(tmp1328)-*tmp1328Offset < int(4) {
-			return errors.New("not enough space to write for field \"PathAttribute::tmp768::NextHop\"")
+		tmp1424 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp1424OffsetBase := 0
+		tmp1424Offset := &tmp1424OffsetBase
+		if len(tmp1424)-*tmp1424Offset < int(4) {
+			return errors.New("not enough space to write for field \"PathAttribute::tmp839::NextHop\"")
 		}
-		copy(tmp1328[*tmp1328Offset:*tmp1328Offset+int(4)], tmp1327.NextHop[:])
-		*tmp1328Offset += int(4)
-		if *tmp1328Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp1328Offset)
+		copy(tmp1424[*tmp1424Offset:*tmp1424Offset+int(4)], tmp1423.NextHop[:])
+		*tmp1424Offset += int(4)
+		if *tmp1424Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp1424Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1320 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1416 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp756 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp756OffsetBase := 0
-		tmp756Offset := &tmp756OffsetBase
-		tmp1322 := []uint8{}
-		if len(tmp756)-*tmp756Offset < int(4) {
-			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp768::MultiExitDisc\"")
+		tmp824 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp824OffsetBase := 0
+		tmp824Offset := &tmp824OffsetBase
+		tmp1418 := []uint8{}
+		if len(tmp824)-*tmp824Offset < int(4) {
+			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp839::MultiExitDisc\"")
 		}
-		tmp1322 = tmp756[*tmp756Offset : *tmp756Offset+int(4)]
-		binary.BigEndian.PutUint32(tmp1322[:], uint32(tmp1320.MultiExitDisc))
-		*tmp756Offset += int(4)
-		if *tmp756Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp756Offset)
+		tmp1418 = tmp824[*tmp824Offset : *tmp824Offset+int(4)]
+		binary.BigEndian.PutUint32(tmp1418[:], uint32(tmp1416.MultiExitDisc))
+		*tmp824Offset += int(4)
+		if *tmp824Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp824Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1313 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1409 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp754 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp754OffsetBase := 0
-		tmp754Offset := &tmp754OffsetBase
-		tmp1315 := []uint8{}
-		if len(tmp754)-*tmp754Offset < int(4) {
-			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp768::LocalPref\"")
+		tmp822 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp822OffsetBase := 0
+		tmp822Offset := &tmp822OffsetBase
+		tmp1411 := []uint8{}
+		if len(tmp822)-*tmp822Offset < int(4) {
+			return errors.New("not enough space to reserve data for field \"PathAttribute::tmp839::LocalPref\"")
 		}
-		tmp1315 = tmp754[*tmp754Offset : *tmp754Offset+int(4)]
-		binary.BigEndian.PutUint32(tmp1315[:], uint32(tmp1313.LocalPref))
-		*tmp754Offset += int(4)
-		if *tmp754Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp754Offset)
+		tmp1411 = tmp822[*tmp822Offset : *tmp822Offset+int(4)]
+		binary.BigEndian.PutUint32(tmp1411[:], uint32(tmp1409.LocalPref))
+		*tmp822Offset += int(4)
+		if *tmp822Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp822Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_ATOMIC_AGGREGATE {
-		tmp1310, ok := p.tmp768.(*tmp3332)
+		tmp1406, ok := p.tmp839.(*tmp3521)
 		if !ok {
-			tmp1310 = &tmp3332{}
-			p.tmp768 = tmp1310
+			tmp1406 = &tmp3521{}
+			p.tmp839 = tmp1406
 		}
-		_ = tmp1310 // to prevent unused warnings
+		_ = tmp1406 // to prevent unused warnings
 		if !(LenTmp == 0) {
 			return errors.New("Assertion failed")
 		}
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1291 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1387 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp752 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp752OffsetBase := 0
-		tmp752Offset := &tmp752OffsetBase
-		tmp1293 := tmp1291.Aggregator.EncodeSlice(tmp752, tmp752Offset)
-		if tmp1293 != nil {
-			return tmp1293
+		tmp820 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp820OffsetBase := 0
+		tmp820Offset := &tmp820OffsetBase
+		tmp1389 := tmp1387.Aggregator.EncodeSlice(tmp820, tmp820Offset)
+		if tmp1389 != nil {
+			return tmp1389
 		}
-		if *tmp752Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp752Offset)
+		if *tmp820Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp820Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1282 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1378 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp524 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp524OffsetBase := 0
-		tmp524Offset := &tmp524OffsetBase
-		tmp749 := int(0)
-		for tmp749 < len(tmp1282.Communities) {
-			tmp1286 := []uint8{}
-			if len(tmp524)-*tmp524Offset < int(4) {
-				return errors.New("not enough space to reserve data for field \"PathAttribute::tmp768::Communities\"")
+		tmp565 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp565OffsetBase := 0
+		tmp565Offset := &tmp565OffsetBase
+		tmp817 := int(0)
+		for tmp817 < len(tmp1378.Communities) {
+			tmp1382 := []uint8{}
+			if len(tmp565)-*tmp565Offset < int(4) {
+				return errors.New("not enough space to reserve data for field \"PathAttribute::tmp839::Communities\"")
 			}
-			tmp1286 = tmp524[*tmp524Offset : *tmp524Offset+int(4)]
-			binary.BigEndian.PutUint32(tmp1286[:], uint32(tmp1282.Communities[tmp749]))
-			*tmp524Offset += int(4)
-			tmp749 = tmp749 + int(1)
+			tmp1382 = tmp565[*tmp565Offset : *tmp565Offset+int(4)]
+			binary.BigEndian.PutUint32(tmp1382[:], uint32(tmp1378.Communities[tmp817]))
+			*tmp565Offset += int(4)
+			tmp817 = tmp817 + int(1)
 		}
-		if *tmp524Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp524Offset)
+		if *tmp565Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp565Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1242 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1345 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp744 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp744OffsetBase := 0
-		tmp744Offset := &tmp744OffsetBase
-		tmp1244 := tmp1242.MpReachNlri.EncodeSlice(tmp744, tmp744Offset)
-		if tmp1244 != nil {
-			return tmp1244
+		tmp811 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp811OffsetBase := 0
+		tmp811Offset := &tmp811OffsetBase
+		tmp1347 := tmp1345.MpReachNlri.EncodeSlice(tmp811, tmp811Offset)
+		if tmp1347 != nil {
+			return tmp1347
 		}
-		if *tmp744Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp744Offset)
+		if *tmp811Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp811Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1217 // to prevent unused warnings
-		if len(tmp60)-*tmp60Offset < int(LenTmp) {
+		_ = tmp1320 // to prevent unused warnings
+		if len(tmp69)-*tmp69Offset < int(LenTmp) {
 			return errors.New("not enough space for subrange")
 		}
-		tmp738 := tmp60[*tmp60Offset : *tmp60Offset+int(LenTmp)]
-		tmp738OffsetBase := 0
-		tmp738Offset := &tmp738OffsetBase
-		tmp1219 := tmp1217.MpUnreachNlri.EncodeSlice(tmp738, tmp738Offset)
-		if tmp1219 != nil {
-			return tmp1219
+		tmp805 := tmp69[*tmp69Offset : *tmp69Offset+int(LenTmp)]
+		tmp805OffsetBase := 0
+		tmp805Offset := &tmp805OffsetBase
+		tmp1322 := tmp1320.MpUnreachNlri.EncodeSlice(tmp805, tmp805Offset)
+		if tmp1322 != nil {
+			return tmp1322
 		}
-		if *tmp738Offset != int(LenTmp) {
-			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp738Offset)
+		if *tmp805Offset != int(LenTmp) {
+			return fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), *tmp805Offset)
 		}
-		*tmp60Offset += int(LenTmp)
+		*tmp69Offset += int(LenTmp)
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp1214 // to prevent unused warnings
-		if len(tmp1214.Data) != int(int(LenTmp)) {
-			return fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp768::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1214.Data))
+		_ = tmp1317 // to prevent unused warnings
+		if len(tmp1317.Data) != int(int(LenTmp)) {
+			return fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp839::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1317.Data))
 		}
-		if len(tmp60)-*tmp60Offset < int(0+int(LenTmp)) {
-			return errors.New("not enough space to write for field \"PathAttribute::tmp768::Data\"")
+		if len(tmp69)-*tmp69Offset < int(0+int(LenTmp)) {
+			return errors.New("not enough space to write for field \"PathAttribute::tmp839::Data\"")
 		}
-		copy(tmp60[*tmp60Offset:*tmp60Offset+int(int(LenTmp))], tmp1214.Data)
-		*tmp60Offset += int(int(LenTmp))
+		copy(tmp69[*tmp69Offset:*tmp69Offset+int(int(LenTmp))], tmp1317.Data)
+		*tmp69Offset += int(int(LenTmp))
 	}
 	return nil
 }
@@ -4792,195 +5465,195 @@ func (s *PathAttribute) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PathAttribute) Append(tmp60 []byte) ([]byte, error) {
-	var tmp1387 error
-	tmp60, tmp1387 = p.Type.Append(tmp60)
+func (p *PathAttribute) Append(tmp69 []byte) ([]byte, error) {
+	var tmp1485 error
+	tmp69, tmp1485 = p.Type.Append(tmp69)
 
-	if tmp1387 != nil {
-		return nil, tmp1387
+	if tmp1485 != nil {
+		return nil, tmp1485
 	}
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1401 // to prevent unused warnings
-		tmp1385 := [2]uint8{}
-		binary.BigEndian.PutUint16(tmp1385[:], uint16(tmp1401.Len))
-		tmp60 = append(tmp60, tmp1385[:2]...)
+		_ = tmp1499 // to prevent unused warnings
+		tmp1483 := [2]uint8{}
+		binary.BigEndian.PutUint16(tmp1483[:], uint16(tmp1499.Len))
+		tmp69 = append(tmp69, tmp1483[:2]...)
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1399 // to prevent unused warnings
-		tmp1383 := [1]uint8{}
-		tmp1383[0] = tmp1399.Len
-		tmp60 = append(tmp60, tmp1383[:1]...)
+		_ = tmp1497 // to prevent unused warnings
+		tmp1481 := [1]uint8{}
+		tmp1481[0] = tmp1497.Len
+		tmp69 = append(tmp69, tmp1481[:1]...)
 	}
 	LenTmp := uint16(p.Len())
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1379 // to prevent unused warnings
-		tmp553 := tmp60
-		tmp1209 := [1]uint8{}
-		tmp1209[0] = uint8(tmp1379.Origin)
-		tmp553 = append(tmp553, tmp1209[:1]...)
-		if len(tmp553)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp553)-len(tmp60))
+		_ = tmp1477 // to prevent unused warnings
+		tmp594 := tmp69
+		tmp1312 := [1]uint8{}
+		tmp1312[0] = uint8(tmp1477.Origin)
+		tmp594 = append(tmp594, tmp1312[:1]...)
+		if len(tmp594)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp594)-len(tmp69))
 		}
-		tmp60 = tmp553
+		tmp69 = tmp594
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1333 // to prevent unused warnings
-		tmp759 := tmp60
-		var tmp1335 error
-		tmp759, tmp1335 = tmp1333.AsPath.Append(tmp759)
+		_ = tmp1429 // to prevent unused warnings
+		tmp827 := tmp69
+		var tmp1431 error
+		tmp827, tmp1431 = tmp1429.AsPath.Append(tmp827)
 
-		if tmp1335 != nil {
-			return nil, tmp1335
+		if tmp1431 != nil {
+			return nil, tmp1431
 		}
-		if len(tmp759)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp759)-len(tmp60))
+		if len(tmp827)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp827)-len(tmp69))
 		}
-		tmp60 = tmp759
+		tmp69 = tmp827
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1327 // to prevent unused warnings
-		tmp1328 := tmp60
-		tmp1328 = append(tmp1328, tmp1327.NextHop[:4]...)
-		if len(tmp1328)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp1328)-len(tmp60))
+		_ = tmp1423 // to prevent unused warnings
+		tmp1424 := tmp69
+		tmp1424 = append(tmp1424, tmp1423.NextHop[:4]...)
+		if len(tmp1424)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp1424)-len(tmp69))
 		}
-		tmp60 = tmp1328
+		tmp69 = tmp1424
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1320 // to prevent unused warnings
-		tmp756 := tmp60
-		tmp1322 := [4]uint8{}
-		binary.BigEndian.PutUint32(tmp1322[:], uint32(tmp1320.MultiExitDisc))
-		tmp756 = append(tmp756, tmp1322[:4]...)
-		if len(tmp756)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp756)-len(tmp60))
+		_ = tmp1416 // to prevent unused warnings
+		tmp824 := tmp69
+		tmp1418 := [4]uint8{}
+		binary.BigEndian.PutUint32(tmp1418[:], uint32(tmp1416.MultiExitDisc))
+		tmp824 = append(tmp824, tmp1418[:4]...)
+		if len(tmp824)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp824)-len(tmp69))
 		}
-		tmp60 = tmp756
+		tmp69 = tmp824
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1313 // to prevent unused warnings
-		tmp754 := tmp60
-		tmp1315 := [4]uint8{}
-		binary.BigEndian.PutUint32(tmp1315[:], uint32(tmp1313.LocalPref))
-		tmp754 = append(tmp754, tmp1315[:4]...)
-		if len(tmp754)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp754)-len(tmp60))
+		_ = tmp1409 // to prevent unused warnings
+		tmp822 := tmp69
+		tmp1411 := [4]uint8{}
+		binary.BigEndian.PutUint32(tmp1411[:], uint32(tmp1409.LocalPref))
+		tmp822 = append(tmp822, tmp1411[:4]...)
+		if len(tmp822)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp822)-len(tmp69))
 		}
-		tmp60 = tmp754
+		tmp69 = tmp822
 	} else if p.Type.Code == AttributeCode_ATOMIC_AGGREGATE {
-		tmp1310, ok := p.tmp768.(*tmp3332)
+		tmp1406, ok := p.tmp839.(*tmp3521)
 		if !ok {
-			tmp1310 = &tmp3332{}
-			p.tmp768 = tmp1310
+			tmp1406 = &tmp3521{}
+			p.tmp839 = tmp1406
 		}
-		_ = tmp1310 // to prevent unused warnings
+		_ = tmp1406 // to prevent unused warnings
 		if !(LenTmp == 0) {
 			return nil, errors.New("Assertion failed")
 		}
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1291 // to prevent unused warnings
-		tmp752 := tmp60
-		var tmp1293 error
-		tmp752, tmp1293 = tmp1291.Aggregator.Append(tmp752)
+		_ = tmp1387 // to prevent unused warnings
+		tmp820 := tmp69
+		var tmp1389 error
+		tmp820, tmp1389 = tmp1387.Aggregator.Append(tmp820)
 
-		if tmp1293 != nil {
-			return nil, tmp1293
+		if tmp1389 != nil {
+			return nil, tmp1389
 		}
-		if len(tmp752)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp752)-len(tmp60))
+		if len(tmp820)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp820)-len(tmp69))
 		}
-		tmp60 = tmp752
+		tmp69 = tmp820
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1282 // to prevent unused warnings
-		tmp524 := tmp60
-		tmp749 := int(0)
-		for tmp749 < len(tmp1282.Communities) {
-			tmp1286 := [4]uint8{}
-			binary.BigEndian.PutUint32(tmp1286[:], uint32(tmp1282.Communities[tmp749]))
-			tmp524 = append(tmp524, tmp1286[:4]...)
-			tmp749 = tmp749 + int(1)
+		_ = tmp1378 // to prevent unused warnings
+		tmp565 := tmp69
+		tmp817 := int(0)
+		for tmp817 < len(tmp1378.Communities) {
+			tmp1382 := [4]uint8{}
+			binary.BigEndian.PutUint32(tmp1382[:], uint32(tmp1378.Communities[tmp817]))
+			tmp565 = append(tmp565, tmp1382[:4]...)
+			tmp817 = tmp817 + int(1)
 		}
-		if len(tmp524)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp524)-len(tmp60))
+		if len(tmp565)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp565)-len(tmp69))
 		}
-		tmp60 = tmp524
+		tmp69 = tmp565
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1242 // to prevent unused warnings
-		tmp744 := tmp60
-		var tmp1244 error
-		tmp744, tmp1244 = tmp1242.MpReachNlri.Append(tmp744)
+		_ = tmp1345 // to prevent unused warnings
+		tmp811 := tmp69
+		var tmp1347 error
+		tmp811, tmp1347 = tmp1345.MpReachNlri.Append(tmp811)
 
-		if tmp1244 != nil {
-			return nil, tmp1244
+		if tmp1347 != nil {
+			return nil, tmp1347
 		}
-		if len(tmp744)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp744)-len(tmp60))
+		if len(tmp811)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp811)-len(tmp69))
 		}
-		tmp60 = tmp744
+		tmp69 = tmp811
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp738 := tmp60
-		var tmp1219 error
-		tmp738, tmp1219 = tmp1217.MpUnreachNlri.Append(tmp738)
+		_ = tmp1320 // to prevent unused warnings
+		tmp805 := tmp69
+		var tmp1322 error
+		tmp805, tmp1322 = tmp1320.MpUnreachNlri.Append(tmp805)
 
-		if tmp1219 != nil {
-			return nil, tmp1219
+		if tmp1322 != nil {
+			return nil, tmp1322
 		}
-		if len(tmp738)-len(tmp60) != int(LenTmp) {
-			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp738)-len(tmp60))
+		if len(tmp805)-len(tmp69) != int(LenTmp) {
+			return nil, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), len(tmp805)-len(tmp69))
 		}
-		tmp60 = tmp738
+		tmp69 = tmp805
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1214 // to prevent unused warnings
-		if len(tmp1214.Data) != int(int(LenTmp)) {
-			return nil, fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp768::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1214.Data))
+		_ = tmp1317 // to prevent unused warnings
+		if len(tmp1317.Data) != int(int(LenTmp)) {
+			return nil, fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp839::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1317.Data))
 		}
-		tmp60 = append(tmp60, tmp1214.Data...)
+		tmp69 = append(tmp69, tmp1317.Data...)
 	}
-	return tmp60, nil
+	return tmp69, nil
 }
 func (s *PathAttribute) MustAppend(buf []byte) []byte {
 	var err error
@@ -4990,195 +5663,195 @@ func (s *PathAttribute) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (p *PathAttribute) encodedSize(tmp60 int) (int, error) {
-	var tmp1387 error
-	tmp60, tmp1387 = p.Type.encodedSize(tmp60)
+func (p *PathAttribute) encodedSize(tmp69 int) (int, error) {
+	var tmp1485 error
+	tmp69, tmp1485 = p.Type.encodedSize(tmp69)
 
-	if tmp1387 != nil {
-		return 0, tmp1387
+	if tmp1485 != nil {
+		return 0, tmp1485
 	}
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1401 // to prevent unused warnings
-		tmp1385 := [2]uint8{}
-		binary.BigEndian.PutUint16(tmp1385[:], uint16(tmp1401.Len))
-		tmp60 += int(2)
+		_ = tmp1499 // to prevent unused warnings
+		tmp1483 := [2]uint8{}
+		binary.BigEndian.PutUint16(tmp1483[:], uint16(tmp1499.Len))
+		tmp69 += int(2)
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1399 // to prevent unused warnings
-		tmp1383 := [1]uint8{}
-		tmp1383[0] = tmp1399.Len
-		tmp60 += int(1)
+		_ = tmp1497 // to prevent unused warnings
+		tmp1481 := [1]uint8{}
+		tmp1481[0] = tmp1497.Len
+		tmp69 += int(1)
 	}
 	LenTmp := uint16(p.Len())
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1379 // to prevent unused warnings
-		tmp553 := tmp60
-		tmp1209 := [1]uint8{}
-		tmp1209[0] = uint8(tmp1379.Origin)
-		tmp553 += int(1)
-		if tmp553-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp553-tmp60)
+		_ = tmp1477 // to prevent unused warnings
+		tmp594 := tmp69
+		tmp1312 := [1]uint8{}
+		tmp1312[0] = uint8(tmp1477.Origin)
+		tmp594 += int(1)
+		if tmp594-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp594-tmp69)
 		}
-		tmp60 = tmp553
+		tmp69 = tmp594
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1333 // to prevent unused warnings
-		tmp759 := tmp60
-		var tmp1335 error
-		tmp759, tmp1335 = tmp1333.AsPath.encodedSize(tmp759)
+		_ = tmp1429 // to prevent unused warnings
+		tmp827 := tmp69
+		var tmp1431 error
+		tmp827, tmp1431 = tmp1429.AsPath.encodedSize(tmp827)
 
-		if tmp1335 != nil {
-			return 0, tmp1335
+		if tmp1431 != nil {
+			return 0, tmp1431
 		}
-		if tmp759-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp759-tmp60)
+		if tmp827-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp827-tmp69)
 		}
-		tmp60 = tmp759
+		tmp69 = tmp827
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1327 // to prevent unused warnings
-		tmp1328 := tmp60
-		tmp1328 += int(4)
-		if tmp1328-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp1328-tmp60)
+		_ = tmp1423 // to prevent unused warnings
+		tmp1424 := tmp69
+		tmp1424 += int(4)
+		if tmp1424-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp1424-tmp69)
 		}
-		tmp60 = tmp1328
+		tmp69 = tmp1424
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1320 // to prevent unused warnings
-		tmp756 := tmp60
-		tmp1322 := [4]uint8{}
-		binary.BigEndian.PutUint32(tmp1322[:], uint32(tmp1320.MultiExitDisc))
-		tmp756 += int(4)
-		if tmp756-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp756-tmp60)
+		_ = tmp1416 // to prevent unused warnings
+		tmp824 := tmp69
+		tmp1418 := [4]uint8{}
+		binary.BigEndian.PutUint32(tmp1418[:], uint32(tmp1416.MultiExitDisc))
+		tmp824 += int(4)
+		if tmp824-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp824-tmp69)
 		}
-		tmp60 = tmp756
+		tmp69 = tmp824
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1313 // to prevent unused warnings
-		tmp754 := tmp60
-		tmp1315 := [4]uint8{}
-		binary.BigEndian.PutUint32(tmp1315[:], uint32(tmp1313.LocalPref))
-		tmp754 += int(4)
-		if tmp754-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp754-tmp60)
+		_ = tmp1409 // to prevent unused warnings
+		tmp822 := tmp69
+		tmp1411 := [4]uint8{}
+		binary.BigEndian.PutUint32(tmp1411[:], uint32(tmp1409.LocalPref))
+		tmp822 += int(4)
+		if tmp822-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp822-tmp69)
 		}
-		tmp60 = tmp754
+		tmp69 = tmp822
 	} else if p.Type.Code == AttributeCode_ATOMIC_AGGREGATE {
-		tmp1310, ok := p.tmp768.(*tmp3332)
+		tmp1406, ok := p.tmp839.(*tmp3521)
 		if !ok {
-			tmp1310 = &tmp3332{}
-			p.tmp768 = tmp1310
+			tmp1406 = &tmp3521{}
+			p.tmp839 = tmp1406
 		}
-		_ = tmp1310 // to prevent unused warnings
+		_ = tmp1406 // to prevent unused warnings
 		if !(LenTmp == 0) {
 			return 0, errors.New("Assertion failed")
 		}
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1291 // to prevent unused warnings
-		tmp752 := tmp60
-		var tmp1293 error
-		tmp752, tmp1293 = tmp1291.Aggregator.encodedSize(tmp752)
+		_ = tmp1387 // to prevent unused warnings
+		tmp820 := tmp69
+		var tmp1389 error
+		tmp820, tmp1389 = tmp1387.Aggregator.encodedSize(tmp820)
 
-		if tmp1293 != nil {
-			return 0, tmp1293
+		if tmp1389 != nil {
+			return 0, tmp1389
 		}
-		if tmp752-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp752-tmp60)
+		if tmp820-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp820-tmp69)
 		}
-		tmp60 = tmp752
+		tmp69 = tmp820
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1282 // to prevent unused warnings
-		tmp524 := tmp60
-		tmp749 := int(0)
-		for tmp749 < len(tmp1282.Communities) {
-			tmp1286 := [4]uint8{}
-			binary.BigEndian.PutUint32(tmp1286[:], uint32(tmp1282.Communities[tmp749]))
-			tmp524 += int(4)
-			tmp749 = tmp749 + int(1)
+		_ = tmp1378 // to prevent unused warnings
+		tmp565 := tmp69
+		tmp817 := int(0)
+		for tmp817 < len(tmp1378.Communities) {
+			tmp1382 := [4]uint8{}
+			binary.BigEndian.PutUint32(tmp1382[:], uint32(tmp1378.Communities[tmp817]))
+			tmp565 += int(4)
+			tmp817 = tmp817 + int(1)
 		}
-		if tmp524-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp524-tmp60)
+		if tmp565-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp565-tmp69)
 		}
-		tmp60 = tmp524
+		tmp69 = tmp565
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1242 // to prevent unused warnings
-		tmp744 := tmp60
-		var tmp1244 error
-		tmp744, tmp1244 = tmp1242.MpReachNlri.encodedSize(tmp744)
+		_ = tmp1345 // to prevent unused warnings
+		tmp811 := tmp69
+		var tmp1347 error
+		tmp811, tmp1347 = tmp1345.MpReachNlri.encodedSize(tmp811)
 
-		if tmp1244 != nil {
-			return 0, tmp1244
+		if tmp1347 != nil {
+			return 0, tmp1347
 		}
-		if tmp744-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp744-tmp60)
+		if tmp811-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp811-tmp69)
 		}
-		tmp60 = tmp744
+		tmp69 = tmp811
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp738 := tmp60
-		var tmp1219 error
-		tmp738, tmp1219 = tmp1217.MpUnreachNlri.encodedSize(tmp738)
+		_ = tmp1320 // to prevent unused warnings
+		tmp805 := tmp69
+		var tmp1322 error
+		tmp805, tmp1322 = tmp1320.MpUnreachNlri.encodedSize(tmp805)
 
-		if tmp1219 != nil {
-			return 0, tmp1219
+		if tmp1322 != nil {
+			return 0, tmp1322
 		}
-		if tmp738-tmp60 != int(LenTmp) {
-			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp738-tmp60)
+		if tmp805-tmp69 != int(LenTmp) {
+			return 0, fmt.Errorf("subrange length mismatch: expected %d, got %d", int(LenTmp), tmp805-tmp69)
 		}
-		tmp60 = tmp738
+		tmp69 = tmp805
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
 			return 0, errors.New("invalid union type for encoding")
 		}
-		_ = tmp1214 // to prevent unused warnings
-		if len(tmp1214.Data) != int(int(LenTmp)) {
-			return 0, fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp768::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1214.Data))
+		_ = tmp1317 // to prevent unused warnings
+		if len(tmp1317.Data) != int(int(LenTmp)) {
+			return 0, fmt.Errorf("size mismatch when writing field \"PathAttribute::tmp839::Data\": expected %d, got %d", int(int(LenTmp)), len(tmp1317.Data))
 		}
-		tmp60 += int(int(LenTmp))
+		tmp69 += int(int(LenTmp))
 	}
-	return tmp60, nil
+	return tmp69, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -5187,248 +5860,248 @@ func (s *PathAttribute) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (p *PathAttribute) Read(tmp59 io.Reader) error {
-	tmp59ByteIO, _ := tmp59.(io.ByteReader)
-	_ = tmp59ByteIO
-	tmp1195 := p.Type.Read(tmp59)
-	if tmp1195 != nil {
-		return tmp1195
+func (p *PathAttribute) Read(tmp68 io.Reader) error {
+	tmp68ByteIO, _ := tmp68.(io.ByteReader)
+	_ = tmp68ByteIO
+	tmp1298 := p.Type.Read(tmp68)
+	if tmp1298 != nil {
+		return tmp1298
 	}
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
-			tmp1401 = &tmp1402{}
-			p.tmp772 = tmp1401
+			tmp1499 = &tmp1500{}
+			p.tmp844 = tmp1499
 		}
-		_ = tmp1401 // to prevent unused warnings
-		tmp1193 := [2]uint8{}
-		if _, err := io.ReadFull(tmp59, tmp1193[0:0+2]); err != nil {
+		_ = tmp1499 // to prevent unused warnings
+		tmp1296 := [2]uint8{}
+		if _, err := io.ReadFull(tmp68, tmp1296[0:0+2]); err != nil {
 			return err
 		}
-		tmp1401.Len = binary.BigEndian.Uint16(tmp1193[:])
+		tmp1499.Len = binary.BigEndian.Uint16(tmp1296[:])
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
-			tmp1399 = &tmp1400{}
-			p.tmp772 = tmp1399
+			tmp1497 = &tmp1498{}
+			p.tmp844 = tmp1497
 		}
-		_ = tmp1399 // to prevent unused warnings
-		if tmp59ByteIO != nil {
+		_ = tmp1497 // to prevent unused warnings
+		if tmp68ByteIO != nil {
 			var err error
-			tmp1399.Len, err = tmp59ByteIO.ReadByte()
+			tmp1497.Len, err = tmp68ByteIO.ReadByte()
 			if err != nil {
 				return err
 			}
 		} else {
 			var err error
-			var ioN2907 int
+			var ioN3096 int
 			buf := [1]byte{0}
-			if ioN2907, err = io.ReadFull(tmp59, buf[:]); err != nil {
+			if ioN3096, err = io.ReadFull(tmp68, buf[:]); err != nil {
 				return err
 			}
-			if ioN2907 != 1 {
-				return fmt.Errorf("failed to read byte for field \"PathAttribute::tmp772::Len\": expected to read 1 byte, but read %d bytes", ioN2907)
+			if ioN3096 != 1 {
+				return fmt.Errorf("failed to read byte for field \"PathAttribute::tmp844::Len\": expected to read 1 byte, but read %d bytes", ioN3096)
 			}
-			tmp1399.Len = buf[0]
+			tmp1497.Len = buf[0]
 		}
 	}
 	LenTmp := uint16(p.Len())
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
-			tmp1379 = &tmp1397{}
-			p.tmp768 = tmp1379
+			tmp1477 = &tmp1495{}
+			p.tmp839 = tmp1477
 		}
-		_ = tmp1379 // to prevent unused warnings
-		tmp500 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp500ByteIO, _ := tmp500.(io.ByteReader)
-		_ = tmp500ByteIO
-		tmp1185 := uint8(0)
-		if tmp500ByteIO != nil {
+		_ = tmp1477 // to prevent unused warnings
+		tmp541 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp541ByteIO, _ := tmp541.(io.ByteReader)
+		_ = tmp541ByteIO
+		tmp1288 := uint8(0)
+		if tmp541ByteIO != nil {
 			var err error
-			tmp1185, err = tmp500ByteIO.ReadByte()
+			tmp1288, err = tmp541ByteIO.ReadByte()
 			if err != nil {
 				return err
 			}
 		} else {
 			var err error
-			var ioN2896 int
+			var ioN3085 int
 			buf := [1]byte{0}
-			if ioN2896, err = io.ReadFull(tmp500, buf[:]); err != nil {
+			if ioN3085, err = io.ReadFull(tmp541, buf[:]); err != nil {
 				return err
 			}
-			if ioN2896 != 1 {
-				return fmt.Errorf("failed to read byte for field \"PathAttribute::tmp768::Origin\": expected to read 1 byte, but read %d bytes", ioN2896)
+			if ioN3085 != 1 {
+				return fmt.Errorf("failed to read byte for field \"PathAttribute::tmp839::Origin\": expected to read 1 byte, but read %d bytes", ioN3085)
 			}
-			tmp1185 = buf[0]
+			tmp1288 = buf[0]
 		}
-		tmp1379.Origin = Origin(tmp1185)
-		if tmp500.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp500.(*io.LimitedReader).N)
+		tmp1477.Origin = Origin(tmp1288)
+		if tmp541.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp541.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
-			tmp1333 = &tmp1338{}
-			p.tmp768 = tmp1333
+			tmp1429 = &tmp1434{}
+			p.tmp839 = tmp1429
 		}
-		_ = tmp1333 // to prevent unused warnings
-		tmp735 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp735ByteIO, _ := tmp735.(io.ByteReader)
-		_ = tmp735ByteIO
-		tmp1177 := tmp1333.AsPath.Read(tmp735)
-		if tmp1177 != nil {
-			return tmp1177
+		_ = tmp1429 // to prevent unused warnings
+		tmp802 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp802ByteIO, _ := tmp802.(io.ByteReader)
+		_ = tmp802ByteIO
+		tmp1280 := tmp1429.AsPath.Read(tmp802)
+		if tmp1280 != nil {
+			return tmp1280
 		}
-		if tmp735.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp735.(*io.LimitedReader).N)
+		if tmp802.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp802.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
-			tmp1327 = &tmp1330{}
-			p.tmp768 = tmp1327
+			tmp1423 = &tmp1426{}
+			p.tmp839 = tmp1423
 		}
-		_ = tmp1327 // to prevent unused warnings
-		tmp1171 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp1171ByteIO, _ := tmp1171.(io.ByteReader)
-		_ = tmp1171ByteIO
-		if _, err := io.ReadFull(tmp1171, tmp1327.NextHop[0:0+4]); err != nil {
+		_ = tmp1423 // to prevent unused warnings
+		tmp1274 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp1274ByteIO, _ := tmp1274.(io.ByteReader)
+		_ = tmp1274ByteIO
+		if _, err := io.ReadFull(tmp1274, tmp1423.NextHop[0:0+4]); err != nil {
 			return err
 		}
-		if tmp1171.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp1171.(*io.LimitedReader).N)
+		if tmp1274.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp1274.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
-			tmp1320 = &tmp1324{}
-			p.tmp768 = tmp1320
+			tmp1416 = &tmp1420{}
+			p.tmp839 = tmp1416
 		}
-		_ = tmp1320 // to prevent unused warnings
-		tmp734 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp734ByteIO, _ := tmp734.(io.ByteReader)
-		_ = tmp734ByteIO
-		tmp1166 := [4]uint8{}
-		if _, err := io.ReadFull(tmp734, tmp1166[0:0+4]); err != nil {
+		_ = tmp1416 // to prevent unused warnings
+		tmp801 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp801ByteIO, _ := tmp801.(io.ByteReader)
+		_ = tmp801ByteIO
+		tmp1269 := [4]uint8{}
+		if _, err := io.ReadFull(tmp801, tmp1269[0:0+4]); err != nil {
 			return err
 		}
-		tmp1320.MultiExitDisc = binary.BigEndian.Uint32(tmp1166[:])
-		if tmp734.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp734.(*io.LimitedReader).N)
+		tmp1416.MultiExitDisc = binary.BigEndian.Uint32(tmp1269[:])
+		if tmp801.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp801.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
-			tmp1313 = &tmp1317{}
-			p.tmp768 = tmp1313
+			tmp1409 = &tmp1413{}
+			p.tmp839 = tmp1409
 		}
-		_ = tmp1313 // to prevent unused warnings
-		tmp733 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp733ByteIO, _ := tmp733.(io.ByteReader)
-		_ = tmp733ByteIO
-		tmp1160 := [4]uint8{}
-		if _, err := io.ReadFull(tmp733, tmp1160[0:0+4]); err != nil {
+		_ = tmp1409 // to prevent unused warnings
+		tmp800 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp800ByteIO, _ := tmp800.(io.ByteReader)
+		_ = tmp800ByteIO
+		tmp1263 := [4]uint8{}
+		if _, err := io.ReadFull(tmp800, tmp1263[0:0+4]); err != nil {
 			return err
 		}
-		tmp1313.LocalPref = binary.BigEndian.Uint32(tmp1160[:])
-		if tmp733.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp733.(*io.LimitedReader).N)
+		tmp1409.LocalPref = binary.BigEndian.Uint32(tmp1263[:])
+		if tmp800.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp800.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_ATOMIC_AGGREGATE {
-		tmp1310, ok := p.tmp768.(*tmp3332)
+		tmp1406, ok := p.tmp839.(*tmp3521)
 		if !ok {
-			tmp1310 = &tmp3332{}
-			p.tmp768 = tmp1310
+			tmp1406 = &tmp3521{}
+			p.tmp839 = tmp1406
 		}
-		_ = tmp1310 // to prevent unused warnings
+		_ = tmp1406 // to prevent unused warnings
 		if !(LenTmp == 0) {
 			return errors.New("Assertion failed")
 		}
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
-			tmp1291 = &tmp1296{}
-			p.tmp768 = tmp1291
+			tmp1387 = &tmp1392{}
+			p.tmp839 = tmp1387
 		}
-		_ = tmp1291 // to prevent unused warnings
-		tmp732 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp732ByteIO, _ := tmp732.(io.ByteReader)
-		_ = tmp732ByteIO
-		tmp1151 := tmp1291.Aggregator.Read(tmp732)
-		if tmp1151 != nil {
-			return tmp1151
+		_ = tmp1387 // to prevent unused warnings
+		tmp799 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp799ByteIO, _ := tmp799.(io.ByteReader)
+		_ = tmp799ByteIO
+		tmp1254 := tmp1387.Aggregator.Read(tmp799)
+		if tmp1254 != nil {
+			return tmp1254
 		}
-		if tmp732.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp732.(*io.LimitedReader).N)
+		if tmp799.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp799.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
-			tmp1282 = &tmp1288{}
-			p.tmp768 = tmp1282
+			tmp1378 = &tmp1384{}
+			p.tmp839 = tmp1378
 		}
-		_ = tmp1282 // to prevent unused warnings
-		tmp316 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp316ByteIO, _ := tmp316.(io.ByteReader)
-		_ = tmp316ByteIO
+		_ = tmp1378 // to prevent unused warnings
+		tmp347 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp347ByteIO, _ := tmp347.(io.ByteReader)
+		_ = tmp347ByteIO
 		for true {
-			tmp1145 := uint32(0)
-			tmp1144 := [4]uint8{}
-			if _, err := io.ReadFull(tmp316, tmp1144[0:0+4]); err != nil {
+			tmp1248 := uint32(0)
+			tmp1247 := [4]uint8{}
+			if _, err := io.ReadFull(tmp347, tmp1247[0:0+4]); err != nil {
 				if err == io.EOF {
 					break
 				}
 				return err
 			}
-			tmp1145 = binary.BigEndian.Uint32(tmp1144[:])
-			tmp1282.Communities = append(tmp1282.Communities, tmp1145)
+			tmp1248 = binary.BigEndian.Uint32(tmp1247[:])
+			tmp1378.Communities = append(tmp1378.Communities, tmp1248)
 		}
-		if tmp316.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp316.(*io.LimitedReader).N)
+		if tmp347.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp347.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
-			tmp1242 = &tmp1247{}
-			p.tmp768 = tmp1242
+			tmp1345 = &tmp1350{}
+			p.tmp839 = tmp1345
 		}
-		_ = tmp1242 // to prevent unused warnings
-		tmp731 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp731ByteIO, _ := tmp731.(io.ByteReader)
-		_ = tmp731ByteIO
-		tmp1139 := tmp1242.MpReachNlri.Read(tmp731)
-		if tmp1139 != nil {
-			return tmp1139
+		_ = tmp1345 // to prevent unused warnings
+		tmp798 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp798ByteIO, _ := tmp798.(io.ByteReader)
+		_ = tmp798ByteIO
+		tmp1242 := tmp1345.MpReachNlri.Read(tmp798)
+		if tmp1242 != nil {
+			return tmp1242
 		}
-		if tmp731.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp731.(*io.LimitedReader).N)
+		if tmp798.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp798.(*io.LimitedReader).N)
 		}
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
-			tmp1217 = &tmp1222{}
-			p.tmp768 = tmp1217
+			tmp1320 = &tmp1325{}
+			p.tmp839 = tmp1320
 		}
-		_ = tmp1217 // to prevent unused warnings
-		tmp730 := io.LimitReader(tmp59, int64(LenTmp))
-		tmp730ByteIO, _ := tmp730.(io.ByteReader)
-		_ = tmp730ByteIO
-		tmp1133 := tmp1217.MpUnreachNlri.Read(tmp730)
-		if tmp1133 != nil {
-			return tmp1133
+		_ = tmp1320 // to prevent unused warnings
+		tmp797 := io.LimitReader(tmp68, int64(LenTmp))
+		tmp797ByteIO, _ := tmp797.(io.ByteReader)
+		_ = tmp797ByteIO
+		tmp1236 := tmp1320.MpUnreachNlri.Read(tmp797)
+		if tmp1236 != nil {
+			return tmp1236
 		}
-		if tmp730.(*io.LimitedReader).N != 0 {
-			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp730.(*io.LimitedReader).N)
+		if tmp797.(*io.LimitedReader).N != 0 {
+			return fmt.Errorf("subrange length mismatch: expected %d, but remains %d", int(LenTmp), tmp797.(*io.LimitedReader).N)
 		}
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
-			tmp1214 = &tmp1215{}
-			p.tmp768 = tmp1214
+			tmp1317 = &tmp1318{}
+			p.tmp839 = tmp1317
 		}
-		_ = tmp1214 // to prevent unused warnings
-		if seeker, ok := tmp59.(io.Seeker); ok {
+		_ = tmp1317 // to prevent unused warnings
+		if seeker, ok := tmp68.(io.Seeker); ok {
 			current, err := seeker.Seek(0, io.SeekCurrent)
 			if err != nil {
 				return err
@@ -5444,18 +6117,18 @@ func (p *PathAttribute) Read(tmp59 io.Reader) error {
 			if (endOffset - current) < int64(int(LenTmp)) {
 				return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(LenTmp)))
 			}
-			tmp1214.Data = make([]byte, int(LenTmp))
-			if _, err := io.ReadFull(tmp59, tmp1214.Data[0:0+int(LenTmp)]); err != nil {
+			tmp1317.Data = make([]byte, int(LenTmp))
+			if _, err := io.ReadFull(tmp68, tmp1317.Data[0:0+int(LenTmp)]); err != nil {
 				return err
 			}
 		} else {
 			// To mitigate DoS attack, use incremental buffer allocation
 			// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-			io_temp_2727 := bytes.NewBuffer(nil)
-			if _, err := io.CopyN(io_temp_2727, tmp59, int64(int(LenTmp))); err != nil {
+			io_temp_2916 := bytes.NewBuffer(nil)
+			if _, err := io.CopyN(io_temp_2916, tmp68, int64(int(LenTmp))); err != nil {
 				return err
 			}
-			tmp1214.Data = io_temp_2727.Bytes()
+			tmp1317.Data = io_temp_2916.Bytes()
 		}
 	}
 	return nil
@@ -5478,244 +6151,244 @@ func (s *PathAttribute) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (p *PathAttribute) DecodeSlice(tmp59 []byte, tmp59Offset *int) error {
-	tmp1195 := p.Type.DecodeSlice(tmp59, tmp59Offset)
-	if tmp1195 != nil {
-		return tmp1195
+func (p *PathAttribute) DecodeSlice(tmp68 []byte, tmp68Offset *int) error {
+	tmp1298 := p.Type.DecodeSlice(tmp68, tmp68Offset)
+	if tmp1298 != nil {
+		return tmp1298
 	}
 	if p.Type.extended() == 1 {
-		tmp1401, ok := p.tmp772.(*tmp1402)
+		tmp1499, ok := p.tmp844.(*tmp1500)
 		if !ok {
-			tmp1401 = &tmp1402{}
-			p.tmp772 = tmp1401
+			tmp1499 = &tmp1500{}
+			p.tmp844 = tmp1499
 		}
-		_ = tmp1401 // to prevent unused warnings
-		tmp1193 := []uint8{}
-		if len(tmp59)-*tmp59Offset < 2 {
-			return errors.New("not enough data to read for field \"PathAttribute::tmp772::Len\"")
+		_ = tmp1499 // to prevent unused warnings
+		tmp1296 := []uint8{}
+		if len(tmp68)-*tmp68Offset < 2 {
+			return errors.New("not enough data to read for field \"PathAttribute::tmp844::Len\"")
 		}
-		tmp1193 = tmp59[*tmp59Offset : *tmp59Offset+2]
-		*tmp59Offset += int(2)
-		tmp1401.Len = binary.BigEndian.Uint16(tmp1193[:])
+		tmp1296 = tmp68[*tmp68Offset : *tmp68Offset+2]
+		*tmp68Offset += int(2)
+		tmp1499.Len = binary.BigEndian.Uint16(tmp1296[:])
 	} else {
-		tmp1399, ok := p.tmp772.(*tmp1400)
+		tmp1497, ok := p.tmp844.(*tmp1498)
 		if !ok {
-			tmp1399 = &tmp1400{}
-			p.tmp772 = tmp1399
+			tmp1497 = &tmp1498{}
+			p.tmp844 = tmp1497
 		}
-		_ = tmp1399 // to prevent unused warnings
-		tmp1191 := []uint8{}
-		if len(tmp59)-*tmp59Offset < 1 {
-			return errors.New("not enough data to read for field \"PathAttribute::tmp772::Len\"")
+		_ = tmp1497 // to prevent unused warnings
+		tmp1294 := []uint8{}
+		if len(tmp68)-*tmp68Offset < 1 {
+			return errors.New("not enough data to read for field \"PathAttribute::tmp844::Len\"")
 		}
-		tmp1191 = tmp59[*tmp59Offset : *tmp59Offset+1]
-		*tmp59Offset += int(1)
-		tmp1399.Len = tmp1191[0]
+		tmp1294 = tmp68[*tmp68Offset : *tmp68Offset+1]
+		*tmp68Offset += int(1)
+		tmp1497.Len = tmp1294[0]
 	}
 	LenTmp := uint16(p.Len())
 	if p.Type.Code == AttributeCode_ORIGIN {
-		tmp1379, ok := p.tmp768.(*tmp1397)
+		tmp1477, ok := p.tmp839.(*tmp1495)
 		if !ok {
-			tmp1379 = &tmp1397{}
-			p.tmp768 = tmp1379
+			tmp1477 = &tmp1495{}
+			p.tmp839 = tmp1477
 		}
-		_ = tmp1379 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1477 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp500 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp500OffsetBase := 0
-		tmp500Offset := &tmp500OffsetBase
-		*tmp59Offset += int(LenTmp)
-		tmp1185 := uint8(0)
-		tmp1184 := []uint8{}
-		if len(tmp500)-*tmp500Offset < 1 {
-			return errors.New("not enough data to read for field \"PathAttribute::tmp768::Origin\"")
+		tmp541 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp541OffsetBase := 0
+		tmp541Offset := &tmp541OffsetBase
+		*tmp68Offset += int(LenTmp)
+		tmp1288 := uint8(0)
+		tmp1287 := []uint8{}
+		if len(tmp541)-*tmp541Offset < 1 {
+			return errors.New("not enough data to read for field \"PathAttribute::tmp839::Origin\"")
 		}
-		tmp1184 = tmp500[*tmp500Offset : *tmp500Offset+1]
-		*tmp500Offset += int(1)
-		tmp1185 = tmp1184[0]
-		tmp1379.Origin = Origin(tmp1185)
+		tmp1287 = tmp541[*tmp541Offset : *tmp541Offset+1]
+		*tmp541Offset += int(1)
+		tmp1288 = tmp1287[0]
+		tmp1477.Origin = Origin(tmp1288)
 	} else if p.Type.Code == AttributeCode_AS_PATH {
-		tmp1333, ok := p.tmp768.(*tmp1338)
+		tmp1429, ok := p.tmp839.(*tmp1434)
 		if !ok {
-			tmp1333 = &tmp1338{}
-			p.tmp768 = tmp1333
+			tmp1429 = &tmp1434{}
+			p.tmp839 = tmp1429
 		}
-		_ = tmp1333 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1429 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp735 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp735OffsetBase := 0
-		tmp735Offset := &tmp735OffsetBase
-		*tmp59Offset += int(LenTmp)
-		tmp1177 := tmp1333.AsPath.DecodeSlice(tmp735, tmp735Offset)
-		if tmp1177 != nil {
-			return tmp1177
+		tmp802 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp802OffsetBase := 0
+		tmp802Offset := &tmp802OffsetBase
+		*tmp68Offset += int(LenTmp)
+		tmp1280 := tmp1429.AsPath.DecodeSlice(tmp802, tmp802Offset)
+		if tmp1280 != nil {
+			return tmp1280
 		}
 	} else if p.Type.Code == AttributeCode_NEXT_HOP {
-		tmp1327, ok := p.tmp768.(*tmp1330)
+		tmp1423, ok := p.tmp839.(*tmp1426)
 		if !ok {
-			tmp1327 = &tmp1330{}
-			p.tmp768 = tmp1327
+			tmp1423 = &tmp1426{}
+			p.tmp839 = tmp1423
 		}
-		_ = tmp1327 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1423 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp1171 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp1171OffsetBase := 0
-		tmp1171Offset := &tmp1171OffsetBase
-		*tmp59Offset += int(LenTmp)
-		if len(tmp1171)-*tmp1171Offset < 4 {
-			return errors.New("not enough data to read for field \"PathAttribute::tmp768::NextHop\"")
+		tmp1274 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp1274OffsetBase := 0
+		tmp1274Offset := &tmp1274OffsetBase
+		*tmp68Offset += int(LenTmp)
+		if len(tmp1274)-*tmp1274Offset < 4 {
+			return errors.New("not enough data to read for field \"PathAttribute::tmp839::NextHop\"")
 		}
-		copy(tmp1327.NextHop[:], tmp1171[*tmp1171Offset:*tmp1171Offset+4])
-		*tmp1171Offset += int(4)
+		copy(tmp1423.NextHop[:], tmp1274[*tmp1274Offset:*tmp1274Offset+4])
+		*tmp1274Offset += int(4)
 	} else if p.Type.Code == AttributeCode_MULTI_EXIT_DISC {
-		tmp1320, ok := p.tmp768.(*tmp1324)
+		tmp1416, ok := p.tmp839.(*tmp1420)
 		if !ok {
-			tmp1320 = &tmp1324{}
-			p.tmp768 = tmp1320
+			tmp1416 = &tmp1420{}
+			p.tmp839 = tmp1416
 		}
-		_ = tmp1320 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1416 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp734 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp734OffsetBase := 0
-		tmp734Offset := &tmp734OffsetBase
-		*tmp59Offset += int(LenTmp)
-		tmp1166 := []uint8{}
-		if len(tmp734)-*tmp734Offset < 4 {
-			return errors.New("not enough data to read for field \"PathAttribute::tmp768::MultiExitDisc\"")
+		tmp801 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp801OffsetBase := 0
+		tmp801Offset := &tmp801OffsetBase
+		*tmp68Offset += int(LenTmp)
+		tmp1269 := []uint8{}
+		if len(tmp801)-*tmp801Offset < 4 {
+			return errors.New("not enough data to read for field \"PathAttribute::tmp839::MultiExitDisc\"")
 		}
-		tmp1166 = tmp734[*tmp734Offset : *tmp734Offset+4]
-		*tmp734Offset += int(4)
-		tmp1320.MultiExitDisc = binary.BigEndian.Uint32(tmp1166[:])
+		tmp1269 = tmp801[*tmp801Offset : *tmp801Offset+4]
+		*tmp801Offset += int(4)
+		tmp1416.MultiExitDisc = binary.BigEndian.Uint32(tmp1269[:])
 	} else if p.Type.Code == AttributeCode_LOCAL_PREF {
-		tmp1313, ok := p.tmp768.(*tmp1317)
+		tmp1409, ok := p.tmp839.(*tmp1413)
 		if !ok {
-			tmp1313 = &tmp1317{}
-			p.tmp768 = tmp1313
+			tmp1409 = &tmp1413{}
+			p.tmp839 = tmp1409
 		}
-		_ = tmp1313 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1409 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp733 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp733OffsetBase := 0
-		tmp733Offset := &tmp733OffsetBase
-		*tmp59Offset += int(LenTmp)
-		tmp1160 := []uint8{}
-		if len(tmp733)-*tmp733Offset < 4 {
-			return errors.New("not enough data to read for field \"PathAttribute::tmp768::LocalPref\"")
+		tmp800 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp800OffsetBase := 0
+		tmp800Offset := &tmp800OffsetBase
+		*tmp68Offset += int(LenTmp)
+		tmp1263 := []uint8{}
+		if len(tmp800)-*tmp800Offset < 4 {
+			return errors.New("not enough data to read for field \"PathAttribute::tmp839::LocalPref\"")
 		}
-		tmp1160 = tmp733[*tmp733Offset : *tmp733Offset+4]
-		*tmp733Offset += int(4)
-		tmp1313.LocalPref = binary.BigEndian.Uint32(tmp1160[:])
+		tmp1263 = tmp800[*tmp800Offset : *tmp800Offset+4]
+		*tmp800Offset += int(4)
+		tmp1409.LocalPref = binary.BigEndian.Uint32(tmp1263[:])
 	} else if p.Type.Code == AttributeCode_ATOMIC_AGGREGATE {
-		tmp1310, ok := p.tmp768.(*tmp3332)
+		tmp1406, ok := p.tmp839.(*tmp3521)
 		if !ok {
-			tmp1310 = &tmp3332{}
-			p.tmp768 = tmp1310
+			tmp1406 = &tmp3521{}
+			p.tmp839 = tmp1406
 		}
-		_ = tmp1310 // to prevent unused warnings
+		_ = tmp1406 // to prevent unused warnings
 		if !(LenTmp == 0) {
 			return errors.New("Assertion failed")
 		}
 	} else if p.Type.Code == AttributeCode_AGGREGATOR {
-		tmp1291, ok := p.tmp768.(*tmp1296)
+		tmp1387, ok := p.tmp839.(*tmp1392)
 		if !ok {
-			tmp1291 = &tmp1296{}
-			p.tmp768 = tmp1291
+			tmp1387 = &tmp1392{}
+			p.tmp839 = tmp1387
 		}
-		_ = tmp1291 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1387 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp732 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp732OffsetBase := 0
-		tmp732Offset := &tmp732OffsetBase
-		*tmp59Offset += int(LenTmp)
-		tmp1151 := tmp1291.Aggregator.DecodeSlice(tmp732, tmp732Offset)
-		if tmp1151 != nil {
-			return tmp1151
+		tmp799 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp799OffsetBase := 0
+		tmp799Offset := &tmp799OffsetBase
+		*tmp68Offset += int(LenTmp)
+		tmp1254 := tmp1387.Aggregator.DecodeSlice(tmp799, tmp799Offset)
+		if tmp1254 != nil {
+			return tmp1254
 		}
 	} else if p.Type.Code == AttributeCode_COMMUNITIES {
-		tmp1282, ok := p.tmp768.(*tmp1288)
+		tmp1378, ok := p.tmp839.(*tmp1384)
 		if !ok {
-			tmp1282 = &tmp1288{}
-			p.tmp768 = tmp1282
+			tmp1378 = &tmp1384{}
+			p.tmp839 = tmp1378
 		}
-		_ = tmp1282 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1378 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp316 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp316OffsetBase := 0
-		tmp316Offset := &tmp316OffsetBase
-		*tmp59Offset += int(LenTmp)
-		for len(tmp316)-*tmp316Offset >= 1 {
-			tmp1145 := uint32(0)
-			tmp1144 := []uint8{}
-			if len(tmp316)-*tmp316Offset < 4 {
-				return errors.New("not enough data to read for field \"PathAttribute::tmp768::Communities\"")
+		tmp347 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp347OffsetBase := 0
+		tmp347Offset := &tmp347OffsetBase
+		*tmp68Offset += int(LenTmp)
+		for len(tmp347)-*tmp347Offset >= 1 {
+			tmp1248 := uint32(0)
+			tmp1247 := []uint8{}
+			if len(tmp347)-*tmp347Offset < 4 {
+				return errors.New("not enough data to read for field \"PathAttribute::tmp839::Communities\"")
 			}
-			tmp1144 = tmp316[*tmp316Offset : *tmp316Offset+4]
-			*tmp316Offset += int(4)
-			tmp1145 = binary.BigEndian.Uint32(tmp1144[:])
-			tmp1282.Communities = append(tmp1282.Communities, tmp1145)
+			tmp1247 = tmp347[*tmp347Offset : *tmp347Offset+4]
+			*tmp347Offset += int(4)
+			tmp1248 = binary.BigEndian.Uint32(tmp1247[:])
+			tmp1378.Communities = append(tmp1378.Communities, tmp1248)
 		}
 	} else if p.Type.Code == AttributeCode_MP_REACH_NLRI {
-		tmp1242, ok := p.tmp768.(*tmp1247)
+		tmp1345, ok := p.tmp839.(*tmp1350)
 		if !ok {
-			tmp1242 = &tmp1247{}
-			p.tmp768 = tmp1242
+			tmp1345 = &tmp1350{}
+			p.tmp839 = tmp1345
 		}
-		_ = tmp1242 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1345 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp731 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp731OffsetBase := 0
-		tmp731Offset := &tmp731OffsetBase
-		*tmp59Offset += int(LenTmp)
-		tmp1139 := tmp1242.MpReachNlri.DecodeSlice(tmp731, tmp731Offset)
-		if tmp1139 != nil {
-			return tmp1139
+		tmp798 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp798OffsetBase := 0
+		tmp798Offset := &tmp798OffsetBase
+		*tmp68Offset += int(LenTmp)
+		tmp1242 := tmp1345.MpReachNlri.DecodeSlice(tmp798, tmp798Offset)
+		if tmp1242 != nil {
+			return tmp1242
 		}
 	} else if p.Type.Code == AttributeCode_MP_UNREACH_NLRI {
-		tmp1217, ok := p.tmp768.(*tmp1222)
+		tmp1320, ok := p.tmp839.(*tmp1325)
 		if !ok {
-			tmp1217 = &tmp1222{}
-			p.tmp768 = tmp1217
+			tmp1320 = &tmp1325{}
+			p.tmp839 = tmp1320
 		}
-		_ = tmp1217 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
+		_ = tmp1320 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
 			return errors.New("not enough data for subrange")
 		}
-		tmp730 := tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		tmp730OffsetBase := 0
-		tmp730Offset := &tmp730OffsetBase
-		*tmp59Offset += int(LenTmp)
-		tmp1133 := tmp1217.MpUnreachNlri.DecodeSlice(tmp730, tmp730Offset)
-		if tmp1133 != nil {
-			return tmp1133
+		tmp797 := tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		tmp797OffsetBase := 0
+		tmp797Offset := &tmp797OffsetBase
+		*tmp68Offset += int(LenTmp)
+		tmp1236 := tmp1320.MpUnreachNlri.DecodeSlice(tmp797, tmp797Offset)
+		if tmp1236 != nil {
+			return tmp1236
 		}
 	} else {
-		tmp1214, ok := p.tmp768.(*tmp1215)
+		tmp1317, ok := p.tmp839.(*tmp1318)
 		if !ok {
-			tmp1214 = &tmp1215{}
-			p.tmp768 = tmp1214
+			tmp1317 = &tmp1318{}
+			p.tmp839 = tmp1317
 		}
-		_ = tmp1214 // to prevent unused warnings
-		if len(tmp59)-*tmp59Offset < int(LenTmp) {
-			return errors.New("not enough data to read for field \"PathAttribute::tmp768::Data\"")
+		_ = tmp1317 // to prevent unused warnings
+		if len(tmp68)-*tmp68Offset < int(LenTmp) {
+			return errors.New("not enough data to read for field \"PathAttribute::tmp839::Data\"")
 		}
-		tmp1214.Data = tmp59[*tmp59Offset : *tmp59Offset+int(LenTmp)]
-		*tmp59Offset += int(int(LenTmp))
+		tmp1317.Data = tmp68[*tmp68Offset : *tmp68Offset+int(LenTmp)]
+		*tmp68Offset += int(int(LenTmp))
 	}
 	return nil
 }
@@ -5787,14 +6460,14 @@ type AsPath struct {
 	Segments []AsPathSegment
 }
 
-func (a *AsPath) Write(tmp404 io.Writer) error {
-	tmp851 := int(0)
-	for tmp851 < len(a.Segments) {
-		tmp1350 := a.Segments[tmp851].Write(tmp404)
-		if tmp1350 != nil {
-			return tmp1350
+func (a *AsPath) Write(tmp440 io.Writer) error {
+	tmp830 := int(0)
+	for tmp830 < len(a.Segments) {
+		tmp1438 := a.Segments[tmp830].Write(tmp440)
+		if tmp1438 != nil {
+			return tmp1438
 		}
-		tmp851 = tmp851 + int(1)
+		tmp830 = tmp830 + int(1)
 	}
 	return nil
 }
@@ -5813,14 +6486,14 @@ func (s *AsPath) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *AsPath) EncodeSlice(tmp404 []byte, tmp404Offset *int) error {
-	tmp851 := int(0)
-	for tmp851 < len(a.Segments) {
-		tmp1350 := a.Segments[tmp851].EncodeSlice(tmp404, tmp404Offset)
-		if tmp1350 != nil {
-			return tmp1350
+func (a *AsPath) EncodeSlice(tmp440 []byte, tmp440Offset *int) error {
+	tmp830 := int(0)
+	for tmp830 < len(a.Segments) {
+		tmp1438 := a.Segments[tmp830].EncodeSlice(tmp440, tmp440Offset)
+		if tmp1438 != nil {
+			return tmp1438
 		}
-		tmp851 = tmp851 + int(1)
+		tmp830 = tmp830 + int(1)
 	}
 	return nil
 }
@@ -5839,18 +6512,18 @@ func (s *AsPath) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *AsPath) Append(tmp404 []byte) ([]byte, error) {
-	tmp851 := int(0)
-	for tmp851 < len(a.Segments) {
-		var tmp1350 error
-		tmp404, tmp1350 = a.Segments[tmp851].Append(tmp404)
+func (a *AsPath) Append(tmp440 []byte) ([]byte, error) {
+	tmp830 := int(0)
+	for tmp830 < len(a.Segments) {
+		var tmp1438 error
+		tmp440, tmp1438 = a.Segments[tmp830].Append(tmp440)
 
-		if tmp1350 != nil {
-			return nil, tmp1350
+		if tmp1438 != nil {
+			return nil, tmp1438
 		}
-		tmp851 = tmp851 + int(1)
+		tmp830 = tmp830 + int(1)
 	}
-	return tmp404, nil
+	return tmp440, nil
 }
 func (s *AsPath) MustAppend(buf []byte) []byte {
 	var err error
@@ -5860,18 +6533,18 @@ func (s *AsPath) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (a *AsPath) encodedSize(tmp404 int) (int, error) {
-	tmp851 := int(0)
-	for tmp851 < len(a.Segments) {
-		var tmp1350 error
-		tmp404, tmp1350 = a.Segments[tmp851].encodedSize(tmp404)
+func (a *AsPath) encodedSize(tmp440 int) (int, error) {
+	tmp830 := int(0)
+	for tmp830 < len(a.Segments) {
+		var tmp1438 error
+		tmp440, tmp1438 = a.Segments[tmp830].encodedSize(tmp440)
 
-		if tmp1350 != nil {
-			return 0, tmp1350
+		if tmp1438 != nil {
+			return 0, tmp1438
 		}
-		tmp851 = tmp851 + int(1)
+		tmp830 = tmp830 + int(1)
 	}
-	return tmp404, nil
+	return tmp440, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -5880,17 +6553,17 @@ func (s *AsPath) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (a *AsPath) Read(tmp267 io.Reader) error {
+func (a *AsPath) Read(tmp292 io.Reader) error {
 	for true {
-		tmp1345 := AsPathSegment{}
-		tmp1343 := tmp1345.Read(tmp267)
-		if tmp1343 != nil {
-			if tmp1343 == io.EOF {
+		tmp1443 := AsPathSegment{}
+		tmp1441 := tmp1443.Read(tmp292)
+		if tmp1441 != nil {
+			if tmp1441 == io.EOF {
 				break
 			}
-			return tmp1343
+			return tmp1441
 		}
-		a.Segments = append(a.Segments, tmp1345)
+		a.Segments = append(a.Segments, tmp1443)
 	}
 	return nil
 }
@@ -5912,14 +6585,14 @@ func (s *AsPath) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (a *AsPath) DecodeSlice(tmp267 []byte, tmp267Offset *int) error {
-	for len(tmp267)-*tmp267Offset >= 1 {
-		tmp1345 := AsPathSegment{}
-		tmp1343 := tmp1345.DecodeSlice(tmp267, tmp267Offset)
-		if tmp1343 != nil {
-			return tmp1343
+func (a *AsPath) DecodeSlice(tmp292 []byte, tmp292Offset *int) error {
+	for len(tmp292)-*tmp292Offset >= 1 {
+		tmp1443 := AsPathSegment{}
+		tmp1441 := tmp1443.DecodeSlice(tmp292, tmp292Offset)
+		if tmp1441 != nil {
+			return tmp1441
 		}
-		a.Segments = append(a.Segments, tmp1345)
+		a.Segments = append(a.Segments, tmp1443)
 	}
 	return nil
 }
@@ -5948,37 +6621,37 @@ type AsPathSegment struct {
 	Data []uint16
 }
 
-func (a *AsPathSegment) SetData(tmp1351 []uint16) bool {
-	if len(tmp1351) > int(255) {
+func (a *AsPathSegment) SetData(tmp1448 []uint16) bool {
+	if len(tmp1448) > int(255) {
 		return false
 	}
-	a.Len = uint8(len(tmp1351))
-	a.Data = tmp1351
+	a.Len = uint8(len(tmp1448))
+	a.Data = tmp1448
 	return true
 }
 
-func (a *AsPathSegment) Write(tmp129 io.Writer) error {
-	tmp1363 := [1]uint8{}
-	tmp1363[0] = uint8(a.Type)
-	if _, err := tmp129.Write(tmp1363[:1]); err != nil {
+func (a *AsPathSegment) Write(tmp142 io.Writer) error {
+	tmp1460 := [1]uint8{}
+	tmp1460[0] = uint8(a.Type)
+	if _, err := tmp142.Write(tmp1460[:1]); err != nil {
 		return err
 	}
-	tmp1360 := [1]uint8{}
-	tmp1360[0] = a.Len
-	if _, err := tmp129.Write(tmp1360[:1]); err != nil {
+	tmp1457 := [1]uint8{}
+	tmp1457[0] = a.Len
+	if _, err := tmp142.Write(tmp1457[:1]); err != nil {
 		return err
 	}
 	if len(a.Data) != int(int(a.Len)) {
 		return fmt.Errorf("size mismatch when writing field \"AsPathSegment::Data\": expected %d, got %d", int(int(a.Len)), len(a.Data))
 	}
-	tmp763 := int(0)
-	for tmp763 < int(a.Len) {
-		tmp1355 := [2]uint8{}
-		binary.BigEndian.PutUint16(tmp1355[:], uint16(a.Data[tmp763]))
-		if _, err := tmp129.Write(tmp1355[:2]); err != nil {
+	tmp834 := int(0)
+	for tmp834 < int(a.Len) {
+		tmp1452 := [2]uint8{}
+		binary.BigEndian.PutUint16(tmp1452[:], uint16(a.Data[tmp834]))
+		if _, err := tmp142.Write(tmp1452[:2]); err != nil {
 			return err
 		}
-		tmp763 = tmp763 + int(1)
+		tmp834 = tmp834 + int(1)
 	}
 	return nil
 }
@@ -5997,34 +6670,34 @@ func (s *AsPathSegment) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *AsPathSegment) EncodeSlice(tmp129 []byte, tmp129Offset *int) error {
-	tmp1363 := []uint8{}
-	if len(tmp129)-*tmp129Offset < int(1) {
+func (a *AsPathSegment) EncodeSlice(tmp142 []byte, tmp142Offset *int) error {
+	tmp1460 := []uint8{}
+	if len(tmp142)-*tmp142Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"AsPathSegment::Type\"")
 	}
-	tmp1363 = tmp129[*tmp129Offset : *tmp129Offset+int(1)]
-	tmp1363[0] = uint8(a.Type)
-	*tmp129Offset += int(1)
-	tmp1360 := []uint8{}
-	if len(tmp129)-*tmp129Offset < int(1) {
+	tmp1460 = tmp142[*tmp142Offset : *tmp142Offset+int(1)]
+	tmp1460[0] = uint8(a.Type)
+	*tmp142Offset += int(1)
+	tmp1457 := []uint8{}
+	if len(tmp142)-*tmp142Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"AsPathSegment::Len\"")
 	}
-	tmp1360 = tmp129[*tmp129Offset : *tmp129Offset+int(1)]
-	tmp1360[0] = a.Len
-	*tmp129Offset += int(1)
+	tmp1457 = tmp142[*tmp142Offset : *tmp142Offset+int(1)]
+	tmp1457[0] = a.Len
+	*tmp142Offset += int(1)
 	if len(a.Data) != int(int(a.Len)) {
 		return fmt.Errorf("size mismatch when writing field \"AsPathSegment::Data\": expected %d, got %d", int(int(a.Len)), len(a.Data))
 	}
-	tmp763 := int(0)
-	for tmp763 < int(a.Len) {
-		tmp1355 := []uint8{}
-		if len(tmp129)-*tmp129Offset < int(2) {
+	tmp834 := int(0)
+	for tmp834 < int(a.Len) {
+		tmp1452 := []uint8{}
+		if len(tmp142)-*tmp142Offset < int(2) {
 			return errors.New("not enough space to reserve data for field \"AsPathSegment::Data\"")
 		}
-		tmp1355 = tmp129[*tmp129Offset : *tmp129Offset+int(2)]
-		binary.BigEndian.PutUint16(tmp1355[:], uint16(a.Data[tmp763]))
-		*tmp129Offset += int(2)
-		tmp763 = tmp763 + int(1)
+		tmp1452 = tmp142[*tmp142Offset : *tmp142Offset+int(2)]
+		binary.BigEndian.PutUint16(tmp1452[:], uint16(a.Data[tmp834]))
+		*tmp142Offset += int(2)
+		tmp834 = tmp834 + int(1)
 	}
 	return nil
 }
@@ -6043,24 +6716,24 @@ func (s *AsPathSegment) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *AsPathSegment) Append(tmp129 []byte) ([]byte, error) {
-	tmp1363 := [1]uint8{}
-	tmp1363[0] = uint8(a.Type)
-	tmp129 = append(tmp129, tmp1363[:1]...)
-	tmp1360 := [1]uint8{}
-	tmp1360[0] = a.Len
-	tmp129 = append(tmp129, tmp1360[:1]...)
+func (a *AsPathSegment) Append(tmp142 []byte) ([]byte, error) {
+	tmp1460 := [1]uint8{}
+	tmp1460[0] = uint8(a.Type)
+	tmp142 = append(tmp142, tmp1460[:1]...)
+	tmp1457 := [1]uint8{}
+	tmp1457[0] = a.Len
+	tmp142 = append(tmp142, tmp1457[:1]...)
 	if len(a.Data) != int(int(a.Len)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"AsPathSegment::Data\": expected %d, got %d", int(int(a.Len)), len(a.Data))
 	}
-	tmp763 := int(0)
-	for tmp763 < int(a.Len) {
-		tmp1355 := [2]uint8{}
-		binary.BigEndian.PutUint16(tmp1355[:], uint16(a.Data[tmp763]))
-		tmp129 = append(tmp129, tmp1355[:2]...)
-		tmp763 = tmp763 + int(1)
+	tmp834 := int(0)
+	for tmp834 < int(a.Len) {
+		tmp1452 := [2]uint8{}
+		binary.BigEndian.PutUint16(tmp1452[:], uint16(a.Data[tmp834]))
+		tmp142 = append(tmp142, tmp1452[:2]...)
+		tmp834 = tmp834 + int(1)
 	}
-	return tmp129, nil
+	return tmp142, nil
 }
 func (s *AsPathSegment) MustAppend(buf []byte) []byte {
 	var err error
@@ -6070,24 +6743,24 @@ func (s *AsPathSegment) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (a *AsPathSegment) encodedSize(tmp129 int) (int, error) {
-	tmp1363 := [1]uint8{}
-	tmp1363[0] = uint8(a.Type)
-	tmp129 += int(1)
-	tmp1360 := [1]uint8{}
-	tmp1360[0] = a.Len
-	tmp129 += int(1)
+func (a *AsPathSegment) encodedSize(tmp142 int) (int, error) {
+	tmp1460 := [1]uint8{}
+	tmp1460[0] = uint8(a.Type)
+	tmp142 += int(1)
+	tmp1457 := [1]uint8{}
+	tmp1457[0] = a.Len
+	tmp142 += int(1)
 	if len(a.Data) != int(int(a.Len)) {
 		return 0, fmt.Errorf("size mismatch when writing field \"AsPathSegment::Data\": expected %d, got %d", int(int(a.Len)), len(a.Data))
 	}
-	tmp763 := int(0)
-	for tmp763 < int(a.Len) {
-		tmp1355 := [2]uint8{}
-		binary.BigEndian.PutUint16(tmp1355[:], uint16(a.Data[tmp763]))
-		tmp129 += int(2)
-		tmp763 = tmp763 + int(1)
+	tmp834 := int(0)
+	for tmp834 < int(a.Len) {
+		tmp1452 := [2]uint8{}
+		binary.BigEndian.PutUint16(tmp1452[:], uint16(a.Data[tmp834]))
+		tmp142 += int(2)
+		tmp834 = tmp834 + int(1)
 	}
-	return tmp129, nil
+	return tmp142, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -6096,29 +6769,29 @@ func (s *AsPathSegment) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (a *AsPathSegment) Read(tmp130 io.Reader) error {
-	tmp1375 := uint8(0)
-	tmp1374 := [1]uint8{}
-	if _, err := io.ReadFull(tmp130, tmp1374[0:0+1]); err != nil {
+func (a *AsPathSegment) Read(tmp143 io.Reader) error {
+	tmp1473 := uint8(0)
+	tmp1472 := [1]uint8{}
+	if _, err := io.ReadFull(tmp143, tmp1472[0:0+1]); err != nil {
 		return err
 	}
-	tmp1375 = tmp1374[0]
-	a.Type = AsPathSegmentType(tmp1375)
-	tmp1371 := [1]uint8{}
-	if _, err := io.ReadFull(tmp130, tmp1371[0:0+1]); err != nil {
+	tmp1473 = tmp1472[0]
+	a.Type = AsPathSegmentType(tmp1473)
+	tmp1469 := [1]uint8{}
+	if _, err := io.ReadFull(tmp143, tmp1469[0:0+1]); err != nil {
 		return err
 	}
-	a.Len = tmp1371[0]
-	tmp765 := int(0)
-	for tmp765 < int(a.Len) {
-		tmp1368 := uint16(0)
-		tmp1367 := [2]uint8{}
-		if _, err := io.ReadFull(tmp130, tmp1367[0:0+2]); err != nil {
+	a.Len = tmp1469[0]
+	tmp836 := int(0)
+	for tmp836 < int(a.Len) {
+		tmp1466 := uint16(0)
+		tmp1465 := [2]uint8{}
+		if _, err := io.ReadFull(tmp143, tmp1465[0:0+2]); err != nil {
 			return err
 		}
-		tmp1368 = binary.BigEndian.Uint16(tmp1367[:])
-		a.Data = append(a.Data, tmp1368)
-		tmp765 = tmp765 + int(1)
+		tmp1466 = binary.BigEndian.Uint16(tmp1465[:])
+		a.Data = append(a.Data, tmp1466)
+		tmp836 = tmp836 + int(1)
 	}
 	return nil
 }
@@ -6140,35 +6813,35 @@ func (s *AsPathSegment) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (a *AsPathSegment) DecodeSlice(tmp130 []byte, tmp130Offset *int) error {
-	tmp1375 := uint8(0)
-	tmp1374 := []uint8{}
-	if len(tmp130)-*tmp130Offset < 1 {
+func (a *AsPathSegment) DecodeSlice(tmp143 []byte, tmp143Offset *int) error {
+	tmp1473 := uint8(0)
+	tmp1472 := []uint8{}
+	if len(tmp143)-*tmp143Offset < 1 {
 		return errors.New("not enough data to read for field \"AsPathSegment::Type\"")
 	}
-	tmp1374 = tmp130[*tmp130Offset : *tmp130Offset+1]
-	*tmp130Offset += int(1)
-	tmp1375 = tmp1374[0]
-	a.Type = AsPathSegmentType(tmp1375)
-	tmp1371 := []uint8{}
-	if len(tmp130)-*tmp130Offset < 1 {
+	tmp1472 = tmp143[*tmp143Offset : *tmp143Offset+1]
+	*tmp143Offset += int(1)
+	tmp1473 = tmp1472[0]
+	a.Type = AsPathSegmentType(tmp1473)
+	tmp1469 := []uint8{}
+	if len(tmp143)-*tmp143Offset < 1 {
 		return errors.New("not enough data to read for field \"AsPathSegment::Len\"")
 	}
-	tmp1371 = tmp130[*tmp130Offset : *tmp130Offset+1]
-	*tmp130Offset += int(1)
-	a.Len = tmp1371[0]
-	tmp765 := int(0)
-	for tmp765 < int(a.Len) {
-		tmp1368 := uint16(0)
-		tmp1367 := []uint8{}
-		if len(tmp130)-*tmp130Offset < 2 {
+	tmp1469 = tmp143[*tmp143Offset : *tmp143Offset+1]
+	*tmp143Offset += int(1)
+	a.Len = tmp1469[0]
+	tmp836 := int(0)
+	for tmp836 < int(a.Len) {
+		tmp1466 := uint16(0)
+		tmp1465 := []uint8{}
+		if len(tmp143)-*tmp143Offset < 2 {
 			return errors.New("not enough data to read for field \"AsPathSegment::Data\"")
 		}
-		tmp1367 = tmp130[*tmp130Offset : *tmp130Offset+2]
-		*tmp130Offset += int(2)
-		tmp1368 = binary.BigEndian.Uint16(tmp1367[:])
-		a.Data = append(a.Data, tmp1368)
-		tmp765 = tmp765 + int(1)
+		tmp1465 = tmp143[*tmp143Offset : *tmp143Offset+2]
+		*tmp143Offset += int(2)
+		tmp1466 = binary.BigEndian.Uint16(tmp1465[:])
+		a.Data = append(a.Data, tmp1466)
+		tmp836 = tmp836 + int(1)
 	}
 	return nil
 }
@@ -6196,13 +6869,13 @@ type Aggregator struct {
 	Addr [4]uint8
 }
 
-func (a *Aggregator) Write(tmp326 io.Writer) error {
-	tmp1298 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1298[:], uint16(a.As))
-	if _, err := tmp326.Write(tmp1298[:2]); err != nil {
+func (a *Aggregator) Write(tmp357 io.Writer) error {
+	tmp1394 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1394[:], uint16(a.As))
+	if _, err := tmp357.Write(tmp1394[:2]); err != nil {
 		return err
 	}
-	if _, err := tmp326.Write(a.Addr[:4]); err != nil {
+	if _, err := tmp357.Write(a.Addr[:4]); err != nil {
 		return err
 	}
 	return nil
@@ -6222,19 +6895,19 @@ func (s *Aggregator) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *Aggregator) EncodeSlice(tmp326 []byte, tmp326Offset *int) error {
-	tmp1298 := []uint8{}
-	if len(tmp326)-*tmp326Offset < int(2) {
+func (a *Aggregator) EncodeSlice(tmp357 []byte, tmp357Offset *int) error {
+	tmp1394 := []uint8{}
+	if len(tmp357)-*tmp357Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"Aggregator::As\"")
 	}
-	tmp1298 = tmp326[*tmp326Offset : *tmp326Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp1298[:], uint16(a.As))
-	*tmp326Offset += int(2)
-	if len(tmp326)-*tmp326Offset < int(4) {
+	tmp1394 = tmp357[*tmp357Offset : *tmp357Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1394[:], uint16(a.As))
+	*tmp357Offset += int(2)
+	if len(tmp357)-*tmp357Offset < int(4) {
 		return errors.New("not enough space to write for field \"Aggregator::Addr\"")
 	}
-	copy(tmp326[*tmp326Offset:*tmp326Offset+int(4)], a.Addr[:])
-	*tmp326Offset += int(4)
+	copy(tmp357[*tmp357Offset:*tmp357Offset+int(4)], a.Addr[:])
+	*tmp357Offset += int(4)
 	return nil
 }
 func (s *Aggregator) Encode(buf []byte) ([]byte, error) {
@@ -6252,12 +6925,12 @@ func (s *Aggregator) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (a *Aggregator) Append(tmp326 []byte) ([]byte, error) {
-	tmp1298 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1298[:], uint16(a.As))
-	tmp326 = append(tmp326, tmp1298[:2]...)
-	tmp326 = append(tmp326, a.Addr[:4]...)
-	return tmp326, nil
+func (a *Aggregator) Append(tmp357 []byte) ([]byte, error) {
+	tmp1394 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1394[:], uint16(a.As))
+	tmp357 = append(tmp357, tmp1394[:2]...)
+	tmp357 = append(tmp357, a.Addr[:4]...)
+	return tmp357, nil
 }
 func (s *Aggregator) MustAppend(buf []byte) []byte {
 	var err error
@@ -6267,12 +6940,12 @@ func (s *Aggregator) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (a *Aggregator) encodedSize(tmp326 int) (int, error) {
-	tmp1298 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1298[:], uint16(a.As))
-	tmp326 += int(2)
-	tmp326 += int(4)
-	return tmp326, nil
+func (a *Aggregator) encodedSize(tmp357 int) (int, error) {
+	tmp1394 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1394[:], uint16(a.As))
+	tmp357 += int(2)
+	tmp357 += int(4)
+	return tmp357, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -6281,13 +6954,13 @@ func (s *Aggregator) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (a *Aggregator) Read(tmp327 io.Reader) error {
-	tmp1302 := [2]uint8{}
-	if _, err := io.ReadFull(tmp327, tmp1302[0:0+2]); err != nil {
+func (a *Aggregator) Read(tmp358 io.Reader) error {
+	tmp1398 := [2]uint8{}
+	if _, err := io.ReadFull(tmp358, tmp1398[0:0+2]); err != nil {
 		return err
 	}
-	a.As = binary.BigEndian.Uint16(tmp1302[:])
-	if _, err := io.ReadFull(tmp327, a.Addr[0:0+4]); err != nil {
+	a.As = binary.BigEndian.Uint16(tmp1398[:])
+	if _, err := io.ReadFull(tmp358, a.Addr[0:0+4]); err != nil {
 		return err
 	}
 	return nil
@@ -6310,19 +6983,19 @@ func (s *Aggregator) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (a *Aggregator) DecodeSlice(tmp327 []byte, tmp327Offset *int) error {
-	tmp1302 := []uint8{}
-	if len(tmp327)-*tmp327Offset < 2 {
+func (a *Aggregator) DecodeSlice(tmp358 []byte, tmp358Offset *int) error {
+	tmp1398 := []uint8{}
+	if len(tmp358)-*tmp358Offset < 2 {
 		return errors.New("not enough data to read for field \"Aggregator::As\"")
 	}
-	tmp1302 = tmp327[*tmp327Offset : *tmp327Offset+2]
-	*tmp327Offset += int(2)
-	a.As = binary.BigEndian.Uint16(tmp1302[:])
-	if len(tmp327)-*tmp327Offset < 4 {
+	tmp1398 = tmp358[*tmp358Offset : *tmp358Offset+2]
+	*tmp358Offset += int(2)
+	a.As = binary.BigEndian.Uint16(tmp1398[:])
+	if len(tmp358)-*tmp358Offset < 4 {
 		return errors.New("not enough data to read for field \"Aggregator::Addr\"")
 	}
-	copy(a.Addr[:], tmp327[*tmp327Offset:*tmp327Offset+4])
-	*tmp327Offset += int(4)
+	copy(a.Addr[:], tmp358[*tmp358Offset:*tmp358Offset+4])
+	*tmp358Offset += int(4)
 	return nil
 }
 func (s *Aggregator) Decode(buf []byte) ([]byte, error) {
@@ -6386,63 +7059,63 @@ type MPReachNLRI struct {
 	Nlri       []Prefix
 }
 
-func (m *MPReachNLRI) SetNextHop(tmp1339 []uint8) bool {
-	if len(tmp1339) > int(255) {
+func (m *MPReachNLRI) SetNextHop(tmp1352 []uint8) bool {
+	if len(tmp1352) > int(255) {
 		return false
 	}
-	m.NextHopLen = uint8(len(tmp1339))
-	m.NextHop = tmp1339
+	m.NextHopLen = uint8(len(tmp1352))
+	m.NextHop = tmp1352
 	return true
 }
 
-func (m *MPReachNLRI) Write(tmp75 io.Writer) error {
-	tmp75ByteIO, _ := tmp75.(io.ByteWriter)
-	_ = tmp75ByteIO
-	tmp1264 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1264[:], uint16(m.Afi))
-	if _, err := tmp75.Write(tmp1264[:2]); err != nil {
+func (m *MPReachNLRI) Write(tmp84 io.Writer) error {
+	tmp84ByteIO, _ := tmp84.(io.ByteWriter)
+	_ = tmp84ByteIO
+	tmp1369 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1369[:], uint16(m.Afi))
+	if _, err := tmp84.Write(tmp1369[:2]); err != nil {
 		return err
 	}
-	if tmp75ByteIO != nil {
-		if err := tmp75ByteIO.WriteByte(m.Safi); err != nil {
+	if tmp84ByteIO != nil {
+		if err := tmp84ByteIO.WriteByte(m.Safi); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp75.Write([]byte{m.Safi}); err != nil {
+		if _, err := tmp84.Write([]byte{m.Safi}); err != nil {
 			return err
 		}
 	}
-	if tmp75ByteIO != nil {
-		if err := tmp75ByteIO.WriteByte(m.NextHopLen); err != nil {
+	if tmp84ByteIO != nil {
+		if err := tmp84ByteIO.WriteByte(m.NextHopLen); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp75.Write([]byte{m.NextHopLen}); err != nil {
+		if _, err := tmp84.Write([]byte{m.NextHopLen}); err != nil {
 			return err
 		}
 	}
 	if len(m.NextHop) != int(int(m.NextHopLen)) {
 		return fmt.Errorf("size mismatch when writing field \"MPReachNLRI::NextHop\": expected %d, got %d", int(int(m.NextHopLen)), len(m.NextHop))
 	}
-	if _, err := tmp75.Write(m.NextHop); err != nil {
+	if _, err := tmp84.Write(m.NextHop); err != nil {
 		return err
 	}
-	if tmp75ByteIO != nil {
-		if err := tmp75ByteIO.WriteByte(m.Reserved); err != nil {
+	if tmp84ByteIO != nil {
+		if err := tmp84ByteIO.WriteByte(m.Reserved); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp75.Write([]byte{m.Reserved}); err != nil {
+		if _, err := tmp84.Write([]byte{m.Reserved}); err != nil {
 			return err
 		}
 	}
-	tmp747 := int(0)
-	for tmp747 < len(m.Nlri) {
-		tmp1251 := m.Nlri[tmp747].Write(tmp75)
-		if tmp1251 != nil {
-			return tmp1251
+	tmp815 := int(0)
+	for tmp815 < len(m.Nlri) {
+		tmp1356 := m.Nlri[tmp815].Write(tmp84)
+		if tmp1356 != nil {
+			return tmp1356
 		}
-		tmp747 = tmp747 + int(1)
+		tmp815 = tmp815 + int(1)
 	}
 	return nil
 }
@@ -6461,50 +7134,50 @@ func (s *MPReachNLRI) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MPReachNLRI) EncodeSlice(tmp75 []byte, tmp75Offset *int) error {
-	tmp1264 := []uint8{}
-	if len(tmp75)-*tmp75Offset < int(2) {
+func (m *MPReachNLRI) EncodeSlice(tmp84 []byte, tmp84Offset *int) error {
+	tmp1369 := []uint8{}
+	if len(tmp84)-*tmp84Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"MPReachNLRI::Afi\"")
 	}
-	tmp1264 = tmp75[*tmp75Offset : *tmp75Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp1264[:], uint16(m.Afi))
-	*tmp75Offset += int(2)
-	tmp1262 := []uint8{}
-	if len(tmp75)-*tmp75Offset < int(1) {
+	tmp1369 = tmp84[*tmp84Offset : *tmp84Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1369[:], uint16(m.Afi))
+	*tmp84Offset += int(2)
+	tmp1367 := []uint8{}
+	if len(tmp84)-*tmp84Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"MPReachNLRI::Safi\"")
 	}
-	tmp1262 = tmp75[*tmp75Offset : *tmp75Offset+int(1)]
-	tmp1262[0] = m.Safi
-	*tmp75Offset += int(1)
-	tmp1259 := []uint8{}
-	if len(tmp75)-*tmp75Offset < int(1) {
+	tmp1367 = tmp84[*tmp84Offset : *tmp84Offset+int(1)]
+	tmp1367[0] = m.Safi
+	*tmp84Offset += int(1)
+	tmp1364 := []uint8{}
+	if len(tmp84)-*tmp84Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"MPReachNLRI::NextHopLen\"")
 	}
-	tmp1259 = tmp75[*tmp75Offset : *tmp75Offset+int(1)]
-	tmp1259[0] = m.NextHopLen
-	*tmp75Offset += int(1)
+	tmp1364 = tmp84[*tmp84Offset : *tmp84Offset+int(1)]
+	tmp1364[0] = m.NextHopLen
+	*tmp84Offset += int(1)
 	if len(m.NextHop) != int(int(m.NextHopLen)) {
 		return fmt.Errorf("size mismatch when writing field \"MPReachNLRI::NextHop\": expected %d, got %d", int(int(m.NextHopLen)), len(m.NextHop))
 	}
-	if len(tmp75)-*tmp75Offset < int(0+int(m.NextHopLen)) {
+	if len(tmp84)-*tmp84Offset < int(0+int(m.NextHopLen)) {
 		return errors.New("not enough space to write for field \"MPReachNLRI::NextHop\"")
 	}
-	copy(tmp75[*tmp75Offset:*tmp75Offset+int(int(m.NextHopLen))], m.NextHop)
-	*tmp75Offset += int(int(m.NextHopLen))
-	tmp1254 := []uint8{}
-	if len(tmp75)-*tmp75Offset < int(1) {
+	copy(tmp84[*tmp84Offset:*tmp84Offset+int(int(m.NextHopLen))], m.NextHop)
+	*tmp84Offset += int(int(m.NextHopLen))
+	tmp1359 := []uint8{}
+	if len(tmp84)-*tmp84Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"MPReachNLRI::Reserved\"")
 	}
-	tmp1254 = tmp75[*tmp75Offset : *tmp75Offset+int(1)]
-	tmp1254[0] = m.Reserved
-	*tmp75Offset += int(1)
-	tmp747 := int(0)
-	for tmp747 < len(m.Nlri) {
-		tmp1251 := m.Nlri[tmp747].EncodeSlice(tmp75, tmp75Offset)
-		if tmp1251 != nil {
-			return tmp1251
+	tmp1359 = tmp84[*tmp84Offset : *tmp84Offset+int(1)]
+	tmp1359[0] = m.Reserved
+	*tmp84Offset += int(1)
+	tmp815 := int(0)
+	for tmp815 < len(m.Nlri) {
+		tmp1356 := m.Nlri[tmp815].EncodeSlice(tmp84, tmp84Offset)
+		if tmp1356 != nil {
+			return tmp1356
 		}
-		tmp747 = tmp747 + int(1)
+		tmp815 = tmp815 + int(1)
 	}
 	return nil
 }
@@ -6523,34 +7196,34 @@ func (s *MPReachNLRI) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MPReachNLRI) Append(tmp75 []byte) ([]byte, error) {
-	tmp1264 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1264[:], uint16(m.Afi))
-	tmp75 = append(tmp75, tmp1264[:2]...)
-	tmp1262 := [1]uint8{}
-	tmp1262[0] = m.Safi
-	tmp75 = append(tmp75, tmp1262[:1]...)
-	tmp1259 := [1]uint8{}
-	tmp1259[0] = m.NextHopLen
-	tmp75 = append(tmp75, tmp1259[:1]...)
+func (m *MPReachNLRI) Append(tmp84 []byte) ([]byte, error) {
+	tmp1369 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1369[:], uint16(m.Afi))
+	tmp84 = append(tmp84, tmp1369[:2]...)
+	tmp1367 := [1]uint8{}
+	tmp1367[0] = m.Safi
+	tmp84 = append(tmp84, tmp1367[:1]...)
+	tmp1364 := [1]uint8{}
+	tmp1364[0] = m.NextHopLen
+	tmp84 = append(tmp84, tmp1364[:1]...)
 	if len(m.NextHop) != int(int(m.NextHopLen)) {
 		return nil, fmt.Errorf("size mismatch when writing field \"MPReachNLRI::NextHop\": expected %d, got %d", int(int(m.NextHopLen)), len(m.NextHop))
 	}
-	tmp75 = append(tmp75, m.NextHop...)
-	tmp1254 := [1]uint8{}
-	tmp1254[0] = m.Reserved
-	tmp75 = append(tmp75, tmp1254[:1]...)
-	tmp747 := int(0)
-	for tmp747 < len(m.Nlri) {
-		var tmp1251 error
-		tmp75, tmp1251 = m.Nlri[tmp747].Append(tmp75)
+	tmp84 = append(tmp84, m.NextHop...)
+	tmp1359 := [1]uint8{}
+	tmp1359[0] = m.Reserved
+	tmp84 = append(tmp84, tmp1359[:1]...)
+	tmp815 := int(0)
+	for tmp815 < len(m.Nlri) {
+		var tmp1356 error
+		tmp84, tmp1356 = m.Nlri[tmp815].Append(tmp84)
 
-		if tmp1251 != nil {
-			return nil, tmp1251
+		if tmp1356 != nil {
+			return nil, tmp1356
 		}
-		tmp747 = tmp747 + int(1)
+		tmp815 = tmp815 + int(1)
 	}
-	return tmp75, nil
+	return tmp84, nil
 }
 func (s *MPReachNLRI) MustAppend(buf []byte) []byte {
 	var err error
@@ -6560,34 +7233,34 @@ func (s *MPReachNLRI) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (m *MPReachNLRI) encodedSize(tmp75 int) (int, error) {
-	tmp1264 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1264[:], uint16(m.Afi))
-	tmp75 += int(2)
-	tmp1262 := [1]uint8{}
-	tmp1262[0] = m.Safi
-	tmp75 += int(1)
-	tmp1259 := [1]uint8{}
-	tmp1259[0] = m.NextHopLen
-	tmp75 += int(1)
+func (m *MPReachNLRI) encodedSize(tmp84 int) (int, error) {
+	tmp1369 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1369[:], uint16(m.Afi))
+	tmp84 += int(2)
+	tmp1367 := [1]uint8{}
+	tmp1367[0] = m.Safi
+	tmp84 += int(1)
+	tmp1364 := [1]uint8{}
+	tmp1364[0] = m.NextHopLen
+	tmp84 += int(1)
 	if len(m.NextHop) != int(int(m.NextHopLen)) {
 		return 0, fmt.Errorf("size mismatch when writing field \"MPReachNLRI::NextHop\": expected %d, got %d", int(int(m.NextHopLen)), len(m.NextHop))
 	}
-	tmp75 += int(int(m.NextHopLen))
-	tmp1254 := [1]uint8{}
-	tmp1254[0] = m.Reserved
-	tmp75 += int(1)
-	tmp747 := int(0)
-	for tmp747 < len(m.Nlri) {
-		var tmp1251 error
-		tmp75, tmp1251 = m.Nlri[tmp747].encodedSize(tmp75)
+	tmp84 += int(int(m.NextHopLen))
+	tmp1359 := [1]uint8{}
+	tmp1359[0] = m.Reserved
+	tmp84 += int(1)
+	tmp815 := int(0)
+	for tmp815 < len(m.Nlri) {
+		var tmp1356 error
+		tmp84, tmp1356 = m.Nlri[tmp815].encodedSize(tmp84)
 
-		if tmp1251 != nil {
-			return 0, tmp1251
+		if tmp1356 != nil {
+			return 0, tmp1356
 		}
-		tmp747 = tmp747 + int(1)
+		tmp815 = tmp815 + int(1)
 	}
-	return tmp75, nil
+	return tmp84, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -6596,51 +7269,51 @@ func (s *MPReachNLRI) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (m *MPReachNLRI) Read(tmp67 io.Reader) error {
-	tmp67ByteIO, _ := tmp67.(io.ByteReader)
-	_ = tmp67ByteIO
-	tmp1278 := [2]uint8{}
-	if _, err := io.ReadFull(tmp67, tmp1278[0:0+2]); err != nil {
+func (m *MPReachNLRI) Read(tmp73 io.Reader) error {
+	tmp73ByteIO, _ := tmp73.(io.ByteReader)
+	_ = tmp73ByteIO
+	tmp1374 := [2]uint8{}
+	if _, err := io.ReadFull(tmp73, tmp1374[0:0+2]); err != nil {
 		return err
 	}
-	m.Afi = binary.BigEndian.Uint16(tmp1278[:])
-	if tmp67ByteIO != nil {
+	m.Afi = binary.BigEndian.Uint16(tmp1374[:])
+	if tmp73ByteIO != nil {
 		var err error
-		m.Safi, err = tmp67ByteIO.ReadByte()
+		m.Safi, err = tmp73ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
 	} else {
 		var err error
-		var ioN3211 int
+		var ioN3399 int
 		buf := [1]byte{0}
-		if ioN3211, err = io.ReadFull(tmp67, buf[:]); err != nil {
+		if ioN3399, err = io.ReadFull(tmp73, buf[:]); err != nil {
 			return err
 		}
-		if ioN3211 != 1 {
-			return fmt.Errorf("failed to read byte for field \"MPReachNLRI::Safi\": expected to read 1 byte, but read %d bytes", ioN3211)
+		if ioN3399 != 1 {
+			return fmt.Errorf("failed to read byte for field \"MPReachNLRI::Safi\": expected to read 1 byte, but read %d bytes", ioN3399)
 		}
 		m.Safi = buf[0]
 	}
-	if tmp67ByteIO != nil {
+	if tmp73ByteIO != nil {
 		var err error
-		m.NextHopLen, err = tmp67ByteIO.ReadByte()
+		m.NextHopLen, err = tmp73ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
 	} else {
 		var err error
-		var ioN3206 int
+		var ioN3398 int
 		buf := [1]byte{0}
-		if ioN3206, err = io.ReadFull(tmp67, buf[:]); err != nil {
+		if ioN3398, err = io.ReadFull(tmp73, buf[:]); err != nil {
 			return err
 		}
-		if ioN3206 != 1 {
-			return fmt.Errorf("failed to read byte for field \"MPReachNLRI::NextHopLen\": expected to read 1 byte, but read %d bytes", ioN3206)
+		if ioN3398 != 1 {
+			return fmt.Errorf("failed to read byte for field \"MPReachNLRI::NextHopLen\": expected to read 1 byte, but read %d bytes", ioN3398)
 		}
 		m.NextHopLen = buf[0]
 	}
-	if seeker, ok := tmp67.(io.Seeker); ok {
+	if seeker, ok := tmp73.(io.Seeker); ok {
 		current, err := seeker.Seek(0, io.SeekCurrent)
 		if err != nil {
 			return err
@@ -6657,46 +7330,46 @@ func (m *MPReachNLRI) Read(tmp67 io.Reader) error {
 			return fmt.Errorf("Too large length requested: %d < %d", endOffset-current, int64(int(m.NextHopLen)))
 		}
 		m.NextHop = make([]byte, int(m.NextHopLen))
-		if _, err := io.ReadFull(tmp67, m.NextHop[0:0+int(m.NextHopLen)]); err != nil {
+		if _, err := io.ReadFull(tmp73, m.NextHop[0:0+int(m.NextHopLen)]); err != nil {
 			return err
 		}
 	} else {
 		// To mitigate DoS attack, use incremental buffer allocation
 		// for more performance, use (assert on DSL or safe-len-limit option) and trust-input-len option
-		io_temp_3204 := bytes.NewBuffer(nil)
-		if _, err := io.CopyN(io_temp_3204, tmp67, int64(int(m.NextHopLen))); err != nil {
+		io_temp_4800 := bytes.NewBuffer(nil)
+		if _, err := io.CopyN(io_temp_4800, tmp73, int64(int(m.NextHopLen))); err != nil {
 			return err
 		}
-		m.NextHop = io_temp_3204.Bytes()
+		m.NextHop = io_temp_4800.Bytes()
 	}
-	if tmp67ByteIO != nil {
+	if tmp73ByteIO != nil {
 		var err error
-		m.Reserved, err = tmp67ByteIO.ReadByte()
+		m.Reserved, err = tmp73ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
 	} else {
 		var err error
-		var ioN3198 int
+		var ioN4797 int
 		buf := [1]byte{0}
-		if ioN3198, err = io.ReadFull(tmp67, buf[:]); err != nil {
+		if ioN4797, err = io.ReadFull(tmp73, buf[:]); err != nil {
 			return err
 		}
-		if ioN3198 != 1 {
-			return fmt.Errorf("failed to read byte for field \"MPReachNLRI::Reserved\": expected to read 1 byte, but read %d bytes", ioN3198)
+		if ioN4797 != 1 {
+			return fmt.Errorf("failed to read byte for field \"MPReachNLRI::Reserved\": expected to read 1 byte, but read %d bytes", ioN4797)
 		}
 		m.Reserved = buf[0]
 	}
 	for true {
-		tmp1267 := Prefix{}
-		tmp1266 := tmp1267.Read(tmp67)
-		if tmp1266 != nil {
-			if tmp1266 == io.EOF {
+		tmp1446 := Prefix{}
+		tmp1445 := tmp1446.Read(tmp73)
+		if tmp1445 != nil {
+			if tmp1445 == io.EOF {
 				break
 			}
-			return tmp1266
+			return tmp1445
 		}
-		m.Nlri = append(m.Nlri, tmp1267)
+		m.Nlri = append(m.Nlri, tmp1446)
 	}
 	return nil
 }
@@ -6718,47 +7391,47 @@ func (s *MPReachNLRI) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (m *MPReachNLRI) DecodeSlice(tmp67 []byte, tmp67Offset *int) error {
-	tmp1278 := []uint8{}
-	if len(tmp67)-*tmp67Offset < 2 {
+func (m *MPReachNLRI) DecodeSlice(tmp73 []byte, tmp73Offset *int) error {
+	tmp1374 := []uint8{}
+	if len(tmp73)-*tmp73Offset < 2 {
 		return errors.New("not enough data to read for field \"MPReachNLRI::Afi\"")
 	}
-	tmp1278 = tmp67[*tmp67Offset : *tmp67Offset+2]
-	*tmp67Offset += int(2)
-	m.Afi = binary.BigEndian.Uint16(tmp1278[:])
-	tmp1276 := []uint8{}
-	if len(tmp67)-*tmp67Offset < 1 {
+	tmp1374 = tmp73[*tmp73Offset : *tmp73Offset+2]
+	*tmp73Offset += int(2)
+	m.Afi = binary.BigEndian.Uint16(tmp1374[:])
+	tmp1372 := []uint8{}
+	if len(tmp73)-*tmp73Offset < 1 {
 		return errors.New("not enough data to read for field \"MPReachNLRI::Safi\"")
 	}
-	tmp1276 = tmp67[*tmp67Offset : *tmp67Offset+1]
-	*tmp67Offset += int(1)
-	m.Safi = tmp1276[0]
-	tmp1273 := []uint8{}
-	if len(tmp67)-*tmp67Offset < 1 {
+	tmp1372 = tmp73[*tmp73Offset : *tmp73Offset+1]
+	*tmp73Offset += int(1)
+	m.Safi = tmp1372[0]
+	tmp1734 := []uint8{}
+	if len(tmp73)-*tmp73Offset < 1 {
 		return errors.New("not enough data to read for field \"MPReachNLRI::NextHopLen\"")
 	}
-	tmp1273 = tmp67[*tmp67Offset : *tmp67Offset+1]
-	*tmp67Offset += int(1)
-	m.NextHopLen = tmp1273[0]
-	if len(tmp67)-*tmp67Offset < int(m.NextHopLen) {
+	tmp1734 = tmp73[*tmp73Offset : *tmp73Offset+1]
+	*tmp73Offset += int(1)
+	m.NextHopLen = tmp1734[0]
+	if len(tmp73)-*tmp73Offset < int(m.NextHopLen) {
 		return errors.New("not enough data to read for field \"MPReachNLRI::NextHop\"")
 	}
-	m.NextHop = tmp67[*tmp67Offset : *tmp67Offset+int(m.NextHopLen)]
-	*tmp67Offset += int(int(m.NextHopLen))
-	tmp1270 := []uint8{}
-	if len(tmp67)-*tmp67Offset < 1 {
+	m.NextHop = tmp73[*tmp73Offset : *tmp73Offset+int(m.NextHopLen)]
+	*tmp73Offset += int(int(m.NextHopLen))
+	tmp1738 := []uint8{}
+	if len(tmp73)-*tmp73Offset < 1 {
 		return errors.New("not enough data to read for field \"MPReachNLRI::Reserved\"")
 	}
-	tmp1270 = tmp67[*tmp67Offset : *tmp67Offset+1]
-	*tmp67Offset += int(1)
-	m.Reserved = tmp1270[0]
-	for len(tmp67)-*tmp67Offset >= 1 {
-		tmp1267 := Prefix{}
-		tmp1266 := tmp1267.DecodeSlice(tmp67, tmp67Offset)
-		if tmp1266 != nil {
-			return tmp1266
+	tmp1738 = tmp73[*tmp73Offset : *tmp73Offset+1]
+	*tmp73Offset += int(1)
+	m.Reserved = tmp1738[0]
+	for len(tmp73)-*tmp73Offset >= 1 {
+		tmp1446 := Prefix{}
+		tmp1445 := tmp1446.DecodeSlice(tmp73, tmp73Offset)
+		if tmp1445 != nil {
+			return tmp1445
 		}
-		m.Nlri = append(m.Nlri, tmp1267)
+		m.Nlri = append(m.Nlri, tmp1446)
 	}
 	return nil
 }
@@ -6787,24 +7460,24 @@ type MPUnreachNLRI struct {
 	Withdrawn []Prefix
 }
 
-func (m *MPUnreachNLRI) Write(tmp149 io.Writer) error {
-	tmp1231 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1231[:], uint16(m.Afi))
-	if _, err := tmp149.Write(tmp1231[:2]); err != nil {
+func (m *MPUnreachNLRI) Write(tmp164 io.Writer) error {
+	tmp1334 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1334[:], uint16(m.Afi))
+	if _, err := tmp164.Write(tmp1334[:2]); err != nil {
 		return err
 	}
-	tmp1229 := [1]uint8{}
-	tmp1229[0] = m.Safi
-	if _, err := tmp149.Write(tmp1229[:1]); err != nil {
+	tmp1332 := [1]uint8{}
+	tmp1332[0] = m.Safi
+	if _, err := tmp164.Write(tmp1332[:1]); err != nil {
 		return err
 	}
-	tmp741 := int(0)
-	for tmp741 < len(m.Withdrawn) {
-		tmp1226 := m.Withdrawn[tmp741].Write(tmp149)
-		if tmp1226 != nil {
-			return tmp1226
+	tmp808 := int(0)
+	for tmp808 < len(m.Withdrawn) {
+		tmp1329 := m.Withdrawn[tmp808].Write(tmp164)
+		if tmp1329 != nil {
+			return tmp1329
 		}
-		tmp741 = tmp741 + int(1)
+		tmp808 = tmp808 + int(1)
 	}
 	return nil
 }
@@ -6823,28 +7496,28 @@ func (s *MPUnreachNLRI) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MPUnreachNLRI) EncodeSlice(tmp149 []byte, tmp149Offset *int) error {
-	tmp1231 := []uint8{}
-	if len(tmp149)-*tmp149Offset < int(2) {
+func (m *MPUnreachNLRI) EncodeSlice(tmp164 []byte, tmp164Offset *int) error {
+	tmp1334 := []uint8{}
+	if len(tmp164)-*tmp164Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"MPUnreachNLRI::Afi\"")
 	}
-	tmp1231 = tmp149[*tmp149Offset : *tmp149Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp1231[:], uint16(m.Afi))
-	*tmp149Offset += int(2)
-	tmp1229 := []uint8{}
-	if len(tmp149)-*tmp149Offset < int(1) {
+	tmp1334 = tmp164[*tmp164Offset : *tmp164Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp1334[:], uint16(m.Afi))
+	*tmp164Offset += int(2)
+	tmp1332 := []uint8{}
+	if len(tmp164)-*tmp164Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"MPUnreachNLRI::Safi\"")
 	}
-	tmp1229 = tmp149[*tmp149Offset : *tmp149Offset+int(1)]
-	tmp1229[0] = m.Safi
-	*tmp149Offset += int(1)
-	tmp741 := int(0)
-	for tmp741 < len(m.Withdrawn) {
-		tmp1226 := m.Withdrawn[tmp741].EncodeSlice(tmp149, tmp149Offset)
-		if tmp1226 != nil {
-			return tmp1226
+	tmp1332 = tmp164[*tmp164Offset : *tmp164Offset+int(1)]
+	tmp1332[0] = m.Safi
+	*tmp164Offset += int(1)
+	tmp808 := int(0)
+	for tmp808 < len(m.Withdrawn) {
+		tmp1329 := m.Withdrawn[tmp808].EncodeSlice(tmp164, tmp164Offset)
+		if tmp1329 != nil {
+			return tmp1329
 		}
-		tmp741 = tmp741 + int(1)
+		tmp808 = tmp808 + int(1)
 	}
 	return nil
 }
@@ -6863,24 +7536,24 @@ func (s *MPUnreachNLRI) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (m *MPUnreachNLRI) Append(tmp149 []byte) ([]byte, error) {
-	tmp1231 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1231[:], uint16(m.Afi))
-	tmp149 = append(tmp149, tmp1231[:2]...)
-	tmp1229 := [1]uint8{}
-	tmp1229[0] = m.Safi
-	tmp149 = append(tmp149, tmp1229[:1]...)
-	tmp741 := int(0)
-	for tmp741 < len(m.Withdrawn) {
-		var tmp1226 error
-		tmp149, tmp1226 = m.Withdrawn[tmp741].Append(tmp149)
+func (m *MPUnreachNLRI) Append(tmp164 []byte) ([]byte, error) {
+	tmp1334 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1334[:], uint16(m.Afi))
+	tmp164 = append(tmp164, tmp1334[:2]...)
+	tmp1332 := [1]uint8{}
+	tmp1332[0] = m.Safi
+	tmp164 = append(tmp164, tmp1332[:1]...)
+	tmp808 := int(0)
+	for tmp808 < len(m.Withdrawn) {
+		var tmp1329 error
+		tmp164, tmp1329 = m.Withdrawn[tmp808].Append(tmp164)
 
-		if tmp1226 != nil {
-			return nil, tmp1226
+		if tmp1329 != nil {
+			return nil, tmp1329
 		}
-		tmp741 = tmp741 + int(1)
+		tmp808 = tmp808 + int(1)
 	}
-	return tmp149, nil
+	return tmp164, nil
 }
 func (s *MPUnreachNLRI) MustAppend(buf []byte) []byte {
 	var err error
@@ -6890,24 +7563,24 @@ func (s *MPUnreachNLRI) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (m *MPUnreachNLRI) encodedSize(tmp149 int) (int, error) {
-	tmp1231 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp1231[:], uint16(m.Afi))
-	tmp149 += int(2)
-	tmp1229 := [1]uint8{}
-	tmp1229[0] = m.Safi
-	tmp149 += int(1)
-	tmp741 := int(0)
-	for tmp741 < len(m.Withdrawn) {
-		var tmp1226 error
-		tmp149, tmp1226 = m.Withdrawn[tmp741].encodedSize(tmp149)
+func (m *MPUnreachNLRI) encodedSize(tmp164 int) (int, error) {
+	tmp1334 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp1334[:], uint16(m.Afi))
+	tmp164 += int(2)
+	tmp1332 := [1]uint8{}
+	tmp1332[0] = m.Safi
+	tmp164 += int(1)
+	tmp808 := int(0)
+	for tmp808 < len(m.Withdrawn) {
+		var tmp1329 error
+		tmp164, tmp1329 = m.Withdrawn[tmp808].encodedSize(tmp164)
 
-		if tmp1226 != nil {
-			return 0, tmp1226
+		if tmp1329 != nil {
+			return 0, tmp1329
 		}
-		tmp741 = tmp741 + int(1)
+		tmp808 = tmp808 + int(1)
 	}
-	return tmp149, nil
+	return tmp164, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -6916,27 +7589,27 @@ func (s *MPUnreachNLRI) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (m *MPUnreachNLRI) Read(tmp103 io.Reader) error {
-	tmp1239 := [2]uint8{}
-	if _, err := io.ReadFull(tmp103, tmp1239[0:0+2]); err != nil {
+func (m *MPUnreachNLRI) Read(tmp115 io.Reader) error {
+	tmp1342 := [2]uint8{}
+	if _, err := io.ReadFull(tmp115, tmp1342[0:0+2]); err != nil {
 		return err
 	}
-	m.Afi = binary.BigEndian.Uint16(tmp1239[:])
-	tmp1237 := [1]uint8{}
-	if _, err := io.ReadFull(tmp103, tmp1237[0:0+1]); err != nil {
+	m.Afi = binary.BigEndian.Uint16(tmp1342[:])
+	tmp1340 := [1]uint8{}
+	if _, err := io.ReadFull(tmp115, tmp1340[0:0+1]); err != nil {
 		return err
 	}
-	m.Safi = tmp1237[0]
+	m.Safi = tmp1340[0]
 	for true {
-		tmp1234 := Prefix{}
-		tmp1233 := tmp1234.Read(tmp103)
-		if tmp1233 != nil {
-			if tmp1233 == io.EOF {
+		tmp1337 := Prefix{}
+		tmp1336 := tmp1337.Read(tmp115)
+		if tmp1336 != nil {
+			if tmp1336 == io.EOF {
 				break
 			}
-			return tmp1233
+			return tmp1336
 		}
-		m.Withdrawn = append(m.Withdrawn, tmp1234)
+		m.Withdrawn = append(m.Withdrawn, tmp1337)
 	}
 	return nil
 }
@@ -6958,28 +7631,28 @@ func (s *MPUnreachNLRI) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (m *MPUnreachNLRI) DecodeSlice(tmp103 []byte, tmp103Offset *int) error {
-	tmp1239 := []uint8{}
-	if len(tmp103)-*tmp103Offset < 2 {
+func (m *MPUnreachNLRI) DecodeSlice(tmp115 []byte, tmp115Offset *int) error {
+	tmp1342 := []uint8{}
+	if len(tmp115)-*tmp115Offset < 2 {
 		return errors.New("not enough data to read for field \"MPUnreachNLRI::Afi\"")
 	}
-	tmp1239 = tmp103[*tmp103Offset : *tmp103Offset+2]
-	*tmp103Offset += int(2)
-	m.Afi = binary.BigEndian.Uint16(tmp1239[:])
-	tmp1237 := []uint8{}
-	if len(tmp103)-*tmp103Offset < 1 {
+	tmp1342 = tmp115[*tmp115Offset : *tmp115Offset+2]
+	*tmp115Offset += int(2)
+	m.Afi = binary.BigEndian.Uint16(tmp1342[:])
+	tmp1340 := []uint8{}
+	if len(tmp115)-*tmp115Offset < 1 {
 		return errors.New("not enough data to read for field \"MPUnreachNLRI::Safi\"")
 	}
-	tmp1237 = tmp103[*tmp103Offset : *tmp103Offset+1]
-	*tmp103Offset += int(1)
-	m.Safi = tmp1237[0]
-	for len(tmp103)-*tmp103Offset >= 1 {
-		tmp1234 := Prefix{}
-		tmp1233 := tmp1234.DecodeSlice(tmp103, tmp103Offset)
-		if tmp1233 != nil {
-			return tmp1233
+	tmp1340 = tmp115[*tmp115Offset : *tmp115Offset+1]
+	*tmp115Offset += int(1)
+	m.Safi = tmp1340[0]
+	for len(tmp115)-*tmp115Offset >= 1 {
+		tmp1337 := Prefix{}
+		tmp1336 := tmp1337.DecodeSlice(tmp115, tmp115Offset)
+		if tmp1336 != nil {
+			return tmp1336
 		}
-		m.Withdrawn = append(m.Withdrawn, tmp1234)
+		m.Withdrawn = append(m.Withdrawn, tmp1337)
 	}
 	return nil
 }
@@ -7008,18 +7681,18 @@ type Notification struct {
 	Data    []uint8
 }
 
-func (n *Notification) Write(tmp201 io.Writer) error {
-	tmp930 := [1]uint8{}
-	tmp930[0] = n.Code
-	if _, err := tmp201.Write(tmp930[:1]); err != nil {
+func (n *Notification) Write(tmp220 io.Writer) error {
+	tmp1033 := [1]uint8{}
+	tmp1033[0] = n.Code
+	if _, err := tmp220.Write(tmp1033[:1]); err != nil {
 		return err
 	}
-	tmp927 := [1]uint8{}
-	tmp927[0] = n.Subcode
-	if _, err := tmp201.Write(tmp927[:1]); err != nil {
+	tmp1030 := [1]uint8{}
+	tmp1030[0] = n.Subcode
+	if _, err := tmp220.Write(tmp1030[:1]); err != nil {
 		return err
 	}
-	if _, err := tmp201.Write(n.Data); err != nil {
+	if _, err := tmp220.Write(n.Data); err != nil {
 		return err
 	}
 	return nil
@@ -7039,26 +7712,26 @@ func (s *Notification) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (n *Notification) EncodeSlice(tmp201 []byte, tmp201Offset *int) error {
-	tmp930 := []uint8{}
-	if len(tmp201)-*tmp201Offset < int(1) {
+func (n *Notification) EncodeSlice(tmp220 []byte, tmp220Offset *int) error {
+	tmp1033 := []uint8{}
+	if len(tmp220)-*tmp220Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Notification::Code\"")
 	}
-	tmp930 = tmp201[*tmp201Offset : *tmp201Offset+int(1)]
-	tmp930[0] = n.Code
-	*tmp201Offset += int(1)
-	tmp927 := []uint8{}
-	if len(tmp201)-*tmp201Offset < int(1) {
+	tmp1033 = tmp220[*tmp220Offset : *tmp220Offset+int(1)]
+	tmp1033[0] = n.Code
+	*tmp220Offset += int(1)
+	tmp1030 := []uint8{}
+	if len(tmp220)-*tmp220Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"Notification::Subcode\"")
 	}
-	tmp927 = tmp201[*tmp201Offset : *tmp201Offset+int(1)]
-	tmp927[0] = n.Subcode
-	*tmp201Offset += int(1)
-	if len(tmp201)-*tmp201Offset < int(0+len(n.Data)) {
+	tmp1030 = tmp220[*tmp220Offset : *tmp220Offset+int(1)]
+	tmp1030[0] = n.Subcode
+	*tmp220Offset += int(1)
+	if len(tmp220)-*tmp220Offset < int(0+len(n.Data)) {
 		return errors.New("not enough space to write for field \"Notification::Data\"")
 	}
-	copy(tmp201[*tmp201Offset:*tmp201Offset+int(len(n.Data))], n.Data)
-	*tmp201Offset += int(len(n.Data))
+	copy(tmp220[*tmp220Offset:*tmp220Offset+int(len(n.Data))], n.Data)
+	*tmp220Offset += int(len(n.Data))
 	return nil
 }
 func (s *Notification) Encode(buf []byte) ([]byte, error) {
@@ -7076,15 +7749,15 @@ func (s *Notification) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (n *Notification) Append(tmp201 []byte) ([]byte, error) {
-	tmp930 := [1]uint8{}
-	tmp930[0] = n.Code
-	tmp201 = append(tmp201, tmp930[:1]...)
-	tmp927 := [1]uint8{}
-	tmp927[0] = n.Subcode
-	tmp201 = append(tmp201, tmp927[:1]...)
-	tmp201 = append(tmp201, n.Data...)
-	return tmp201, nil
+func (n *Notification) Append(tmp220 []byte) ([]byte, error) {
+	tmp1033 := [1]uint8{}
+	tmp1033[0] = n.Code
+	tmp220 = append(tmp220, tmp1033[:1]...)
+	tmp1030 := [1]uint8{}
+	tmp1030[0] = n.Subcode
+	tmp220 = append(tmp220, tmp1030[:1]...)
+	tmp220 = append(tmp220, n.Data...)
+	return tmp220, nil
 }
 func (s *Notification) MustAppend(buf []byte) []byte {
 	var err error
@@ -7094,15 +7767,15 @@ func (s *Notification) MustAppend(buf []byte) []byte {
 	}
 	return buf
 }
-func (n *Notification) encodedSize(tmp201 int) (int, error) {
-	tmp930 := [1]uint8{}
-	tmp930[0] = n.Code
-	tmp201 += int(1)
-	tmp927 := [1]uint8{}
-	tmp927[0] = n.Subcode
-	tmp201 += int(1)
-	tmp201 += int(len(n.Data))
-	return tmp201, nil
+func (n *Notification) encodedSize(tmp220 int) (int, error) {
+	tmp1033 := [1]uint8{}
+	tmp1033[0] = n.Code
+	tmp220 += int(1)
+	tmp1030 := [1]uint8{}
+	tmp1030[0] = n.Subcode
+	tmp220 += int(1)
+	tmp220 += int(len(n.Data))
+	return tmp220, nil
 }
 
 // EncodedSize returns how many bytes encoding this value produces, without
@@ -7111,20 +7784,20 @@ func (s *Notification) EncodedSize() (int, error) {
 	return s.encodedSize(0)
 }
 
-func (n *Notification) Read(tmp168 io.Reader) error {
-	tmp937 := [1]uint8{}
-	if _, err := io.ReadFull(tmp168, tmp937[0:0+1]); err != nil {
+func (n *Notification) Read(tmp181 io.Reader) error {
+	tmp1040 := [1]uint8{}
+	if _, err := io.ReadFull(tmp181, tmp1040[0:0+1]); err != nil {
 		return err
 	}
-	n.Code = tmp937[0]
-	tmp934 := [1]uint8{}
-	if _, err := io.ReadFull(tmp168, tmp934[0:0+1]); err != nil {
+	n.Code = tmp1040[0]
+	tmp1037 := [1]uint8{}
+	if _, err := io.ReadFull(tmp181, tmp1037[0:0+1]); err != nil {
 		return err
 	}
-	n.Subcode = tmp934[0]
+	n.Subcode = tmp1037[0]
 	{
 		var readErr error
-		n.Data, readErr = io.ReadAll(tmp168)
+		n.Data, readErr = io.ReadAll(tmp181)
 		if readErr != nil {
 			return readErr
 		}
@@ -7149,23 +7822,23 @@ func (s *Notification) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (n *Notification) DecodeSlice(tmp168 []byte, tmp168Offset *int) error {
-	tmp937 := []uint8{}
-	if len(tmp168)-*tmp168Offset < 1 {
+func (n *Notification) DecodeSlice(tmp181 []byte, tmp181Offset *int) error {
+	tmp1040 := []uint8{}
+	if len(tmp181)-*tmp181Offset < 1 {
 		return errors.New("not enough data to read for field \"Notification::Code\"")
 	}
-	tmp937 = tmp168[*tmp168Offset : *tmp168Offset+1]
-	*tmp168Offset += int(1)
-	n.Code = tmp937[0]
-	tmp934 := []uint8{}
-	if len(tmp168)-*tmp168Offset < 1 {
+	tmp1040 = tmp181[*tmp181Offset : *tmp181Offset+1]
+	*tmp181Offset += int(1)
+	n.Code = tmp1040[0]
+	tmp1037 := []uint8{}
+	if len(tmp181)-*tmp181Offset < 1 {
 		return errors.New("not enough data to read for field \"Notification::Subcode\"")
 	}
-	tmp934 = tmp168[*tmp168Offset : *tmp168Offset+1]
-	*tmp168Offset += int(1)
-	n.Subcode = tmp934[0]
-	n.Data = tmp168[*tmp168Offset:]
-	*tmp168Offset += len(n.Data)
+	tmp1037 = tmp181[*tmp181Offset : *tmp181Offset+1]
+	*tmp181Offset += int(1)
+	n.Subcode = tmp1037[0]
+	n.Data = tmp181[*tmp181Offset:]
+	*tmp181Offset += len(n.Data)
 	return nil
 }
 func (s *Notification) Decode(buf []byte) ([]byte, error) {

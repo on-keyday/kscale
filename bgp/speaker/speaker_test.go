@@ -152,7 +152,7 @@ func TestSetRoutesRefusesNonIPv4(t *testing.T) {
 	if err := s.SetRoutes([]Route{{Prefix: netip.MustParsePrefix("203.0.113.10/24"), NextHop: nh1}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.wanted()[netip.MustParsePrefix("203.0.113.0/24")]; !ok {
-		t.Fatalf("prefix not masked: %v", s.wanted())
+	if want, _ := s.wanted(); want[netip.MustParsePrefix("203.0.113.0/24")] == (Route{}) {
+		t.Fatalf("prefix not masked: %v", want)
 	}
 }
