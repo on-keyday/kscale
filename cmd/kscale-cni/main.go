@@ -53,6 +53,13 @@ type netConf struct {
 	Subnet     string `json:"subnet"`  // pod IPs, e.g. 10.200.0.0/24
 	DataDir    string `json:"dataDir"` // IPAM state; default /var/lib/kscale-cni
 	MTU        int    `json:"mtu"`     // default 1500
+	// The node's own pod subnet, given by the control plane (pod_subnet) and
+	// written by workloadagent: an ADD allocates from the subnet in SubnetFile
+	// when it lies inside PodRange (e.g. the cluster's 10.200.0.0/16), and from
+	// Subnet while there is no such file. Both or neither.
+	// See podnet.ResolveSubnet.
+	PodRange   string `json:"podRange"`
+	SubnetFile string `json:"subnetFile"`
 }
 
 var supportedVersions = []string{"1.0.0"}
@@ -146,6 +153,10 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 	if err != nil {
 		return fail(errInvalidConfig, "%v", err)
 	}
+	podRange, err := parsePodRange(conf)
+	if err != nil {
+		return fail(errInvalidConfig, "%v", err)
+	}
 
 	id := os.Getenv("CNI_CONTAINERID")
 	if id == "" {
@@ -184,7 +195,14 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 		} else {
 			reclaimLeases(os.Stderr, ipam, wired)
 		}
-		return add(stdout, conf, ipam, id, ifName, netnsPath)
+		// Only an ADD allocates, so only an ADD reads the node subnet: DEL and
+		// CHECK find a lease by its owner, whatever subnet it came from, and must
+		// not fail on a bad file.
+		addIPAM, err := nodeIPAM(conf, subnet, podRange)
+		if err != nil {
+			return err
+		}
+		return add(stdout, conf, addIPAM, id, ifName, netnsPath)
 	case "DEL":
 		// Idempotent, and must succeed even when the netns is already gone.
 		if err := podnet.Teardown(id); err != nil {
@@ -207,6 +225,40 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 	default:
 		return fail(errInvalidEnv, "unknown CNI_COMMAND %q", cmd)
 	}
+}
+
+// parsePodRange checks the node-subnet fields: both or neither, and podRange an
+// IPv4 CIDR without host bits. The zero Prefix means the config has none.
+func parsePodRange(conf netConf) (netip.Prefix, error) {
+	if conf.PodRange == "" && conf.SubnetFile == "" {
+		return netip.Prefix{}, nil
+	}
+	if conf.PodRange == "" || conf.SubnetFile == "" {
+		return netip.Prefix{}, fmt.Errorf("podRange and subnetFile go together (have podRange %q, subnetFile %q)", conf.PodRange, conf.SubnetFile)
+	}
+	if !filepath.IsAbs(conf.SubnetFile) {
+		return netip.Prefix{}, fmt.Errorf("subnetFile %q: want an absolute path", conf.SubnetFile)
+	}
+	r, err := netip.ParsePrefix(conf.PodRange)
+	if err != nil || !r.Addr().Is4() || r != r.Masked() {
+		return netip.Prefix{}, fmt.Errorf("podRange %q: want an IPv4 CIDR without host bits", conf.PodRange)
+	}
+	return r, nil
+}
+
+// nodeIPAM is the IPAM an ADD allocates from: over the same leases as the
+// config's, on the node's own subnet when there is one (podnet.ResolveSubnet).
+// A retried ADD still gets the IP it already holds, even from an older subnet.
+func nodeIPAM(conf netConf, subnet, podRange netip.Prefix) (*podnet.IPAM, error) {
+	s, err := podnet.ResolveSubnet(subnet, podRange, conf.SubnetFile)
+	if err != nil {
+		return nil, fail(errInvalidConfig, "%v", err)
+	}
+	ipam, err := podnet.NewIPAM(filepath.Join(conf.DataDir, conf.Name), s)
+	if err != nil {
+		return nil, fail(errInvalidConfig, "%v", err)
+	}
+	return ipam, nil
 }
 
 func add(stdout io.Writer, conf netConf, ipam *podnet.IPAM, id, ifName, netnsPath string) error {

@@ -216,6 +216,17 @@ func RegisterWorkloadNetdpObject(mgr *rpc.RPCManager, gd GateDeps, inner pb.Work
 	})
 }
 
+// RegisterPodSubnet wraps inner in PodSubnetGated (authz + audit) and registers it.
+func RegisterPodSubnet(mgr *rpc.RPCManager, gd GateDeps, inner pb.PodSubnetServiceServer) {
+	pb.RegisterPodSubnetServiceServer(mgr, &PodSubnetGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourcePodSubnet],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterDpObject wraps inner in DpObjectGated (authz + audit) and registers it.
 func RegisterDpObject(mgr *rpc.RPCManager, gd GateDeps, inner pb.DpObjectServiceServer) {
 	pb.RegisterDpObjectServiceServer(mgr, &DpObjectGated{

@@ -1137,6 +1137,38 @@ resources:
                 type: string
               - name: object
                 type: string
+    # pod_subnet: the IPv4 subnet a workload node's pod IPs come from — the first
+    # step of pod-to-pod traffic across nodes, which needs every pod IP unique in
+    # the cluster. Apply refuses a subnet that overlaps another node's, a node
+    # selector ("*", "workload/*"), and a subnet outside the private ranges
+    # (service/podsubnet). Custom reconcile (reconcile/pod_subnet.go): each workload
+    # node gets its own subnet, or "" when none is declared, via
+    # WorkloadService.SetPodSubnet; the agent writes it where the CNI plugin reads
+    # it, and the plugin uses it only inside the pod range its root-owned config
+    # allows (workload/podnet/nodesubnet.go). Without one the plugin keeps the
+    # subnet of its config. Pods keep the IP they have; only new pods get one from
+    # a changed subnet.
+    - name: pod_subnet
+      description: The subnet a workload node's pod IPs come from (per-node, unique in the cluster; reconciled via WorkloadService.SetPodSubnet)
+      command_name: pod-subnet
+      monitor:
+          list: "List each workload node's pod subnet (pod IPs are unique across nodes only inside these)."
+          get: "Get one workload node's pod subnet."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: node
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          reconcile:
+              custom: true
+              dp_type: workload
+          fields:
+              - name: node
+                type: string
+              - name: subnet
+                type: string
     # dp_object: one eBPF load unit on a dataplane node — the files a node agent's slot
     # loads TOGETHER, declared once (delivery + selection in one entry; replaces the
     # per-dp_type *_object resources). node is a selector (a node, "<dp_type>/*" or

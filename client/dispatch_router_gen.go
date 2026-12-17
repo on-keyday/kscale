@@ -50,6 +50,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchL4LbObject(ctx, pb.NewL4LbObjectServiceClient(src), action, args)
 	case "workload-netdp-object":
 		return DispatchWorkloadNetdpObject(ctx, pb.NewWorkloadNetdpObjectServiceClient(src), action, args)
+	case "pod-subnet":
+		return DispatchPodSubnet(ctx, pb.NewPodSubnetServiceClient(src), action, args)
 	case "dp-object":
 		return DispatchDpObject(ctx, pb.NewDpObjectServiceClient(src), action, args)
 	case "agent-memory":

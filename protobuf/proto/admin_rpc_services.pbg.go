@@ -2104,6 +2104,114 @@ func RegisterWorkloadNetdpObjectServiceServer(reg rpc.Registry, impl WorkloadNet
 		})
 }
 
+type PodSubnetServiceServer interface {
+	Apply(context.Context, *access.ResourcePodSubnetActionApplyArgsDTO) (*access.ResourcePodSubnetActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourcePodSubnetActionGetArgsDTO) (*access.ResourcePodSubnetActionGetResponseDTO, error)
+	List(context.Context, *access.ResourcePodSubnetActionListArgsDTO) (*access.ResourcePodSubnetActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourcePodSubnetActionDeleteArgsDTO) (*access.ResourcePodSubnetActionDeleteResponseDTO, error)
+}
+
+type UnimplementedPodSubnetServiceServer struct {
+}
+
+func (s *UnimplementedPodSubnetServiceServer) Apply(context.Context, *access.ResourcePodSubnetActionApplyArgsDTO) (*access.ResourcePodSubnetActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.PodSubnetService.Apply not implemented")
+}
+
+func (s *UnimplementedPodSubnetServiceServer) Get(context.Context, *access.ResourcePodSubnetActionGetArgsDTO) (*access.ResourcePodSubnetActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.PodSubnetService.Get not implemented")
+}
+
+func (s *UnimplementedPodSubnetServiceServer) List(context.Context, *access.ResourcePodSubnetActionListArgsDTO) (*access.ResourcePodSubnetActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.PodSubnetService.List not implemented")
+}
+
+func (s *UnimplementedPodSubnetServiceServer) Delete(context.Context, *access.ResourcePodSubnetActionDeleteArgsDTO) (*access.ResourcePodSubnetActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.PodSubnetService.Delete not implemented")
+}
+
+type PodSubnetServiceClient interface {
+	Apply(context.Context, *access.ResourcePodSubnetActionApplyArgsDTO) (*access.ResourcePodSubnetActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourcePodSubnetActionGetArgsDTO) (*access.ResourcePodSubnetActionGetResponseDTO, error)
+	List(context.Context, *access.ResourcePodSubnetActionListArgsDTO) (*access.ResourcePodSubnetActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourcePodSubnetActionDeleteArgsDTO) (*access.ResourcePodSubnetActionDeleteResponseDTO, error)
+}
+
+type DefaultPodSubnetServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultPodSubnetServiceClient) Apply(arg0 context.Context, arg1 *access.ResourcePodSubnetActionApplyArgsDTO) (*access.ResourcePodSubnetActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourcePodSubnetActionApplyArgsDTO, access.ResourcePodSubnetActionApplyResponseDTO](arg0, "ksdk.rpc.PodSubnetService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultPodSubnetServiceClient) Get(arg0 context.Context, arg1 *access.ResourcePodSubnetActionGetArgsDTO) (*access.ResourcePodSubnetActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourcePodSubnetActionGetArgsDTO, access.ResourcePodSubnetActionGetResponseDTO](arg0, "ksdk.rpc.PodSubnetService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultPodSubnetServiceClient) List(arg0 context.Context, arg1 *access.ResourcePodSubnetActionListArgsDTO) (*access.ResourcePodSubnetActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourcePodSubnetActionListArgsDTO, access.ResourcePodSubnetActionListResponseDTO](arg0, "ksdk.rpc.PodSubnetService", "List", c.stream, arg1)
+}
+
+func (c *DefaultPodSubnetServiceClient) Delete(arg0 context.Context, arg1 *access.ResourcePodSubnetActionDeleteArgsDTO) (*access.ResourcePodSubnetActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourcePodSubnetActionDeleteArgsDTO, access.ResourcePodSubnetActionDeleteResponseDTO](arg0, "ksdk.rpc.PodSubnetService", "Delete", c.stream, arg1)
+}
+
+func NewPodSubnetServiceClient(stream *wire.StreamSource) PodSubnetServiceClient {
+	return &DefaultPodSubnetServiceClient{stream: stream}
+}
+
+func RegisterPodSubnetServiceServer(reg rpc.Registry, impl PodSubnetServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.PodSubnetService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourcePodSubnetActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.PodSubnetService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourcePodSubnetActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.PodSubnetService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourcePodSubnetActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.PodSubnetService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourcePodSubnetActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type DpObjectServiceServer interface {
 	Apply(context.Context, *access.ResourceDpObjectActionApplyArgsDTO) (*access.ResourceDpObjectActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceDpObjectActionGetArgsDTO) (*access.ResourceDpObjectActionGetResponseDTO, error)

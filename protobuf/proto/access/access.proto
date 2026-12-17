@@ -526,6 +526,25 @@ message ResourceOpenPortActionGetArgsDTO {
 message ResourceOpenPortActionListArgsDTO {
 }
 
+message ResourcePodSubnetActionApplyArgsDTO {
+    string node = 1;
+    string subnet = 2;
+    uint64 expect_revision = 3;
+    bool expect_absent = 4;
+}
+
+message ResourcePodSubnetActionDeleteArgsDTO {
+    string node = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourcePodSubnetActionGetArgsDTO {
+    string node = 1;
+}
+
+message ResourcePodSubnetActionListArgsDTO {
+}
+
 message ResourcePopcacheConfigActionApplyArgsDTO {
     string name = 1;
     string origin = 2;
@@ -1309,6 +1328,26 @@ message ResourceOpenPortActionGetResponseDTO {
 
 message ResourceOpenPortActionListResponseDTO {
     repeated ResourceOpenPortActionGetResponseDTO items = 1;
+}
+
+message ResourcePodSubnetActionApplyResponseDTO {
+    string node = 1;
+    string subnet = 2;
+    uint64 revision = 3;
+}
+
+message ResourcePodSubnetActionDeleteResponseDTO {
+    string node = 1;
+}
+
+message ResourcePodSubnetActionGetResponseDTO {
+    string node = 1;
+    string subnet = 2;
+    uint64 revision = 3;
+}
+
+message ResourcePodSubnetActionListResponseDTO {
+    repeated ResourcePodSubnetActionGetResponseDTO items = 1;
 }
 
 message ResourcePopcacheConfigActionApplyResponseDTO {

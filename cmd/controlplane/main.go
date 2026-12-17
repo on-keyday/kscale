@@ -78,6 +78,7 @@ import (
 	"github.com/on-keyday/kscale/service/netservice"
 	"github.com/on-keyday/kscale/service/nodefile"
 	"github.com/on-keyday/kscale/service/openport"
+	"github.com/on-keyday/kscale/service/podsubnet"
 	"github.com/on-keyday/kscale/service/popcacheconfig"
 	"github.com/on-keyday/kscale/service/routerconfig"
 	"github.com/on-keyday/kscale/service/secret"
@@ -656,6 +657,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Lock: publishLock})
 	netdpObjectStore := workloadnetdpobject.New()
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
+	// pod_subnet: each workload node's pod subnet; the Service wrapper refuses
+	// one that overlaps another node's.
+	podSubnetStore := podsubnet.New()
+	service.RegisterPodSubnet(mgr, gd, &podsubnet.Service{Handlers: podSubnetStore})
 	dpObjectStore := dpobject.New()
 	service.RegisterDpObject(mgr, gd, dpObjectStore)
 	// agent_memory: notes the monitoring agents carry across runs (CP-only, nothing
@@ -850,6 +855,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("net_service", netServiceStore)
 	desiredMgr.Register("connector", connectorStore)
 	desiredMgr.Register("workload_netdp_object", netdpObjectStore)
+	desiredMgr.Register("pod_subnet", podSubnetStore)
 	desiredMgr.Register("dp_object", dpObjectStore)
 	desiredMgr.Register("agent_memory", agentMemoryStore)
 	if err := desiredMgr.Load(); err != nil {
@@ -913,6 +919,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// (DataplaneService.SetBgpSpeaker).
 	reconcile.BgpSpeakers(ctx, bgpSpeakerStore, vipStore, broker, reconcileStatus, logger, 10*time.Second)
 	reconcile.WorkloadNetdpObject(ctx, netdpObjectStore, broker, reconcileStatus, logger)
+	// Push every workload node its pod subnet, or "" with none declared
+	// (WorkloadService.SetPodSubnet).
+	reconcile.PodSubnet(ctx, podSubnetStore, broker, reconcileStatus, logger)
 	// Reconcile dp_object: each node's full set of slot load units, file contents read
 	// from the CP store and pushed inline (DataplaneService.SyncObjects).
 	reconcile.DpObject(ctx, dpObjectStore, broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
@@ -953,6 +962,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	sourceBlockStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("source_block", gen) }
 	bgpSpeakerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("bgp_speaker", gen) }
 	netdpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("workload_netdp_object", gen) }
+	podSubnetStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("pod_subnet", gen) }
 	dpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dp_object", gen) }
 
 	srv := peer.NewServer(ep, demo.PingInterval, access.NewContextCollector())

@@ -2827,6 +2827,120 @@ func (p *WorkloadServiceSetNetdpObjectRequest) Append(w []byte) ([]byte, error) 
 	return w, nil
 }
 
+type WorkloadServiceSetPodSubnetRequest struct {
+	Subnet string `json:"subnet,omitempty"`
+}
+
+func (p *WorkloadServiceSetPodSubnetRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Subnet unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Subnet = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetPodSubnetRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Subnet unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Subnet = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetPodSubnetRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Subnet unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Subnet = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceSetPodSubnetRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Subnet) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Subnet))})
+		field.SetValueData([]byte(p.Subnet))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetPodSubnetRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Subnet) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Subnet))})
+		field.SetValueData([]byte(p.Subnet))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetPodSubnetRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Subnet) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Subnet))})
+		field.SetValueData([]byte(p.Subnet))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type WorkloadServiceFeaturesResponse struct {
 	ContainerSpecFields []uint32 `json:"container_spec_fields,omitempty"`
 }
@@ -3018,6 +3132,7 @@ type WorkloadServiceServer interface {
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
 	SetNetdpObject(context.Context, *WorkloadServiceSetNetdpObjectRequest) (*wkt.Empty, error)
 	Features(context.Context, *wkt.Empty) (*WorkloadServiceFeaturesResponse, error)
+	SetPodSubnet(context.Context, *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error)
 }
 
 type UnimplementedWorkloadServiceServer struct {
@@ -3039,11 +3154,16 @@ func (s *UnimplementedWorkloadServiceServer) Features(context.Context, *wkt.Empt
 	return nil, errors.New("method ksdk.rpc.WorkloadService.Features not implemented")
 }
 
+func (s *UnimplementedWorkloadServiceServer) SetPodSubnet(context.Context, *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.SetPodSubnet not implemented")
+}
+
 type WorkloadServiceClient interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
 	SetNetdpObject(context.Context, *WorkloadServiceSetNetdpObjectRequest) (*wkt.Empty, error)
 	Features(context.Context, *wkt.Empty) (*WorkloadServiceFeaturesResponse, error)
+	SetPodSubnet(context.Context, *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error)
 }
 
 type DefaultWorkloadServiceClient struct {
@@ -3064,6 +3184,10 @@ func (c *DefaultWorkloadServiceClient) SetNetdpObject(arg0 context.Context, arg1
 
 func (c *DefaultWorkloadServiceClient) Features(arg0 context.Context, arg1 *wkt.Empty) (*WorkloadServiceFeaturesResponse, error) {
 	return wire.NewCall[wkt.Empty, WorkloadServiceFeaturesResponse](arg0, "ksdk.rpc.WorkloadService", "Features", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) SetPodSubnet(arg0 context.Context, arg1 *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error) {
+	return wire.NewCall[WorkloadServiceSetPodSubnetRequest, wkt.Empty](arg0, "ksdk.rpc.WorkloadService", "SetPodSubnet", c.stream, arg1)
 }
 
 func NewWorkloadServiceClient(stream *wire.StreamSource) WorkloadServiceClient {
@@ -3114,6 +3238,18 @@ func RegisterWorkloadServiceServer(reg rpc.Registry, impl WorkloadServiceServer)
 				return nil, err
 			}
 			resp, err := impl.Features(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "SetPodSubnet",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &WorkloadServiceSetPodSubnetRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SetPodSubnet(ctx, req)
 			if err != nil {
 				return nil, err
 			}

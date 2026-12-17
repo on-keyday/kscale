@@ -41,6 +41,7 @@ import (
 	"github.com/on-keyday/kscale/stat"
 	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/kscale/workload/netdp"
+	"github.com/on-keyday/kscale/workload/podnet"
 )
 
 var domain = "kscale.local"
@@ -59,6 +60,7 @@ func main() {
 	pullTimeout := fs.Duration("pull-timeout", 30*time.Minute, "upper bound on one image pull (pulls run in the background on their own CRI connection; a stalled download is also cut by containerd's own progress timeout)")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
+	podSubnetFile := fs.String("pod-subnet-file", "", "where this node's pod subnet (pod_subnet, from the control plane) is written for the CNI plugin, which reads it when its config sets the same path as subnetFile (default <data>/pod_subnet)")
 	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives. Loading needs CAP_BPF + CAP_NET_ADMIN")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
@@ -75,6 +77,9 @@ func main() {
 	pullClient.SetReceiveTimeout(*pullTimeout)
 	if *volumeRoot == "" {
 		*volumeRoot = filepath.Join(filepath.Dir(filepath.Clean(*dataDir)), "volumes")
+	}
+	if *podSubnetFile == "" {
+		*podSubnetFile = filepath.Join(*dataDir, "pod_subnet")
 	}
 	// The datapath records state from boot; its object arrives from the CP (or
 	// --netdp-obj). A boot object that cannot load is fatal: silently running
@@ -135,7 +140,7 @@ func main() {
 		FileDir:      *fileDir,
 		Hooks:        hooks,
 		RegisterExtra: func(mgr *rpc.RPCManager) {
-			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, objects: objects, logger: logger})
+			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, objects: objects, podSubnetFile: *podSubnetFile, logger: logger})
 		},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("workloadagent exited", "error", err)
@@ -149,7 +154,21 @@ type workloadService struct {
 	engine  *workload.Engine
 	sync    *endpointSync
 	objects *netdpObjects
-	logger  *slog.Logger
+	// podSubnetFile is where SetPodSubnet writes the node's pod subnet for
+	// the CNI plugin.
+	podSubnetFile string
+	logger        *slog.Logger
+}
+
+// SetPodSubnet writes the node's pod subnet (the pod_subnet resource) where the
+// CNI plugin reads it on each ADD, or removes the file for "": the plugin then
+// allocates from its config's subnet. Pods keep the IPs they have.
+func (s *workloadService) SetPodSubnet(ctx context.Context, req *pb.WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error) {
+	if err := podnet.SaveNodeSubnet(s.podSubnetFile, req.Subnet); err != nil {
+		return nil, fmt.Errorf("pod subnet: %w", err)
+	}
+	s.logger.Info("workloadagent: pod subnet set", "subnet", req.Subnet, "file", s.podSubnetFile)
+	return &wkt.Empty{}, nil
 }
 
 func (s *workloadService) SetNetdpObject(ctx context.Context, req *pb.WorkloadServiceSetNetdpObjectRequest) (*wkt.Empty, error) {

@@ -143,6 +143,13 @@ service WorkloadNetdpObjectService {
     rpc Delete(ksdk.access.ResourceWorkloadNetdpObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceWorkloadNetdpObjectActionDeleteResponseDTO);
 }
 
+service PodSubnetService {
+    rpc Apply(ksdk.access.ResourcePodSubnetActionApplyArgsDTO) returns (ksdk.access.ResourcePodSubnetActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourcePodSubnetActionGetArgsDTO) returns (ksdk.access.ResourcePodSubnetActionGetResponseDTO);
+    rpc List(ksdk.access.ResourcePodSubnetActionListArgsDTO) returns (ksdk.access.ResourcePodSubnetActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourcePodSubnetActionDeleteArgsDTO) returns (ksdk.access.ResourcePodSubnetActionDeleteResponseDTO);
+}
+
 service DpObjectService {
     rpc Apply(ksdk.access.ResourceDpObjectActionApplyArgsDTO) returns (ksdk.access.ResourceDpObjectActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceDpObjectActionGetArgsDTO) returns (ksdk.access.ResourceDpObjectActionGetResponseDTO);

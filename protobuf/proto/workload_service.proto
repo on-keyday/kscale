@@ -113,6 +113,13 @@ message WorkloadServiceSetNetdpObjectRequest {
     string object = 1;
 }
 
+// SetPodSubnet sets the IPv4 subnet this node's new pod IPs come from (the
+// pod_subnet resource), "" when none is declared for the node. The agent hands it
+// to the CNI plugin (workload/podnet/nodesubnet.go).
+message WorkloadServiceSetPodSubnetRequest {
+    string subnet = 1;
+}
+
 // Features is what this agent's build understands, for the control plane to
 // check a push against before sending it. container_spec_fields: every
 // WorkloadServiceContainerSpec field number the agent decodes and applies.
@@ -130,4 +137,5 @@ service WorkloadService {
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
     rpc SetNetdpObject(WorkloadServiceSetNetdpObjectRequest) returns (google.protobuf.Empty);
     rpc Features(google.protobuf.Empty) returns (WorkloadServiceFeaturesResponse);
+    rpc SetPodSubnet(WorkloadServiceSetPodSubnetRequest) returns (google.protobuf.Empty);
 }

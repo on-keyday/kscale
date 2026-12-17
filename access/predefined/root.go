@@ -143,6 +143,12 @@ func Resources() []access.ResourceTemplate {
 			ResourceWorkloadNetdpObjectActionList,
 			ResourceWorkloadNetdpObjectActionDelete,
 		}),
+		access.NewResourceTemplate("pod_subnet", nil, []access.Attribute{}, []access.Action{
+			ResourcePodSubnetActionApply,
+			ResourcePodSubnetActionGet,
+			ResourcePodSubnetActionList,
+			ResourcePodSubnetActionDelete,
+		}),
 		access.NewResourceTemplate("dp_object", nil, []access.Attribute{}, []access.Action{
 			ResourceDpObjectActionApply,
 			ResourceDpObjectActionGet,
@@ -713,6 +719,25 @@ var ResourceWorkloadNetdpObjectActionDelete = access.NewAction("delete", []strin
 
 const ResourceWorkloadNetdpObjectActionDeleteArgNode = "node"
 const ResourceWorkloadNetdpObjectActionDeleteArgExpectRevision = "expect_revision"
+
+const ResourcePodSubnet = "pod_subnet"
+
+var ResourcePodSubnetActionApply = access.NewAction("apply", []string{"node", "subnet", "expect_revision", "expect_absent"})
+
+const ResourcePodSubnetActionApplyArgNode = "node"
+const ResourcePodSubnetActionApplyArgSubnet = "subnet"
+const ResourcePodSubnetActionApplyArgExpectRevision = "expect_revision"
+const ResourcePodSubnetActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourcePodSubnetActionGet = access.NewAction("get", []string{"node"})
+
+const ResourcePodSubnetActionGetArgNode = "node"
+
+var ResourcePodSubnetActionList = access.NewAction("list", []string{})
+var ResourcePodSubnetActionDelete = access.NewAction("delete", []string{"node", "expect_revision"})
+
+const ResourcePodSubnetActionDeleteArgNode = "node"
+const ResourcePodSubnetActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceDpObject = "dp_object"
 
@@ -1770,6 +1795,36 @@ var PolicyOpenPortMonitor = policy.NewAndPolicy("OpenPortMonitor",
 	),
 )
 
+var PolicyPodSubnetManager = policy.NewAndPolicy("PodSubnetManager",
+	policy.MustParsePolicy("ResourceIsPodSubnet", "$resource.name == `pod_subnet`"),
+	policy.NewOrPolicy("PodSubnetManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("PodSubnetManager",
+		policy.NewAndPolicy("CanManagePodSubnets",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyPodSubnetMonitor = policy.NewAndPolicy("PodSubnetMonitor",
+	policy.MustParsePolicy("ResourceIsPodSubnet", "$resource.name == `pod_subnet`"),
+	policy.NewOrPolicy("PodSubnetMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+	),
+	policy.NewOrPolicy("PodSubnetMonitor",
+		policy.NewAndPolicy("CanPodSubnetMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 var PolicyPopcacheConfigManager = policy.NewAndPolicy("PopcacheConfigManager",
 	policy.MustParsePolicy("ResourceIsPopcacheConfig", "$resource.name == `popcache_config`"),
 	policy.NewOrPolicy("PopcacheConfigManagerActions",
@@ -2139,6 +2194,8 @@ func AllowPolicies() []access.Policy {
 		PolicyNetServiceMonitor,
 		PolicyNodeFileManager,
 		PolicyOpenPortMonitor,
+		PolicyPodSubnetManager,
+		PolicyPodSubnetMonitor,
 		PolicyPopcacheConfigManager,
 		PolicyPopcacheConfigMonitor,
 		PolicyAllowPoPCacheFileDownload,
@@ -2882,6 +2939,34 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyNodeFileManager,
+			},
+		},
+	},
+	"pod_subnet": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyPodSubnetManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyPodSubnetManager,
+				PolicyPodSubnetMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyPodSubnetManager,
+				PolicyPodSubnetMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyPodSubnetManager,
 			},
 		},
 	},

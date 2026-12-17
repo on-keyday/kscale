@@ -1,0 +1,27 @@
+{
+    "name": "PodSubnetManager",
+    "policy": "Allow",
+    "description": "Declare the subnet each workload node's pod IPs come from. Admin only.",
+    "resource": "pod_subnet",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete"
+    ],
+    "or": [
+        {
+            "name": "CanManagePodSubnets",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}
