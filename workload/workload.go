@@ -270,6 +270,20 @@ type Endpoint struct {
 	PeerPorts []PeerPort
 }
 
+// RemoteEndpoint is a pod-network container on another node, as this node's
+// datapath needs it for peer ports across nodes: a container whose peer_ports
+// name a container here, or that a declaration here names. Node is the IPv4
+// address that node's datapath sends its IPIP from and receives it on (its
+// bound interface's primary IPv4, the egress SNAT source: any other address of
+// that node is not recognised); PodIP is the container's pod IP there, and
+// PeerPorts its own declaration.
+type RemoteEndpoint struct {
+	Name      string
+	Node      netip.Addr
+	PodIP     netip.Addr
+	PeerPorts []PeerPort
+}
+
 // Status is the observed state of one managed container. A desired container
 // whose image is still pulling gets one too: with no container yet (ContainerID
 // and State empty), or on the container it will replace (Pull.Image != Image).

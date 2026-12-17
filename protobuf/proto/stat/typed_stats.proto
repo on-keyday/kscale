@@ -153,6 +153,12 @@ message WorkloadStat {
     uint64 peer_reply_total = 16;
     uint64 in_egress_icmp_total = 17;
     uint64 in_egress_icmp_stale_total = 18;
+    uint64 xpeer_out_total = 19;
+    uint64 xpeer_reply_total = 20;
+    uint64 xpeer_in_total = 21;
+    uint64 xpeer_in_reply_total = 22;
+    uint64 xpeer_in_denied_total = 23;
+    uint64 xpeer_too_big_total = 24;
 }
 
 message DpObjectStat {

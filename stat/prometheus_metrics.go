@@ -116,6 +116,12 @@ type PromMetrics struct {
 	WorkloadNetdpPeerReplyTotal             uint64
 	WorkloadNetdpInEgressIcmpTotal          uint64
 	WorkloadNetdpInEgressIcmpStaleTotal     uint64
+	WorkloadNetdpXpeerOutTotal              uint64
+	WorkloadNetdpXpeerReplyTotal            uint64
+	WorkloadNetdpXpeerInTotal               uint64
+	WorkloadNetdpXpeerInReplyTotal          uint64
+	WorkloadNetdpXpeerInDeniedTotal         uint64
+	WorkloadNetdpXpeerTooBigTotal           uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -260,6 +266,12 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpPeerReplyTotal = uint64(stat.NetdpStats.PeerReplyTotal)
 	s.WorkloadNetdpInEgressIcmpTotal = uint64(stat.NetdpStats.InEgressIcmpTotal)
 	s.WorkloadNetdpInEgressIcmpStaleTotal = uint64(stat.NetdpStats.InEgressIcmpStaleTotal)
+	s.WorkloadNetdpXpeerOutTotal = uint64(stat.NetdpStats.XpeerOutTotal)
+	s.WorkloadNetdpXpeerReplyTotal = uint64(stat.NetdpStats.XpeerReplyTotal)
+	s.WorkloadNetdpXpeerInTotal = uint64(stat.NetdpStats.XpeerInTotal)
+	s.WorkloadNetdpXpeerInReplyTotal = uint64(stat.NetdpStats.XpeerInReplyTotal)
+	s.WorkloadNetdpXpeerInDeniedTotal = uint64(stat.NetdpStats.XpeerInDeniedTotal)
+	s.WorkloadNetdpXpeerTooBigTotal = uint64(stat.NetdpStats.XpeerTooBigTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -650,6 +662,24 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_egress_icmp_stale_total", "ICMP errors to the SNAT address quoting a SNAT port that no live, still allowed session holds (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInEgressIcmpStaleTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_out_total", "Packets a pod sent to the peer port of a pod on another node, allowed by that pod's peer_ports, DNATed to it and sent to its node in IPIP.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerOutTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_reply_total", "Replies a pod sent on a peer port to a dialler on another node, sent to the dialler's node in IPIP.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerReplyTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_in_total", "IPIP from a declared node to a peer port of a pod here, allowed by that pod's peer_ports, decapsulated and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerInTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_in_reply_total", "IPIP from a declared node answering a connection a pod here opened, decapsulated, SNATed to the pods' gateway and redirected into the dialler.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerInReplyTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_in_denied_total", "Other IPIP to a pod of this node: from an undeclared node, from a pod its node does not run, or to a port not declared for the sender (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerInDeniedTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_too_big_total", "Peer packets that no longer fit the bound NIC's MTU once encapsulated in IPIP (dropped; the pods' MTU leaves no room for the outer header).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerTooBigTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

@@ -287,6 +287,102 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_xpeer_out_total",
+            "help": "Packets a pod sent to the peer port of a pod on another node, allowed by that pod's peer_ports, DNATed to it and sent to its node in IPIP.",
+            "long_name": "WorkloadNetdpXpeerOutTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.XpeerOutTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_xpeer_reply_total",
+            "help": "Replies a pod sent on a peer port to a dialler on another node, sent to the dialler's node in IPIP.",
+            "long_name": "WorkloadNetdpXpeerReplyTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.XpeerReplyTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_xpeer_in_total",
+            "help": "IPIP from a declared node to a peer port of a pod here, allowed by that pod's peer_ports, decapsulated and redirected into it.",
+            "long_name": "WorkloadNetdpXpeerInTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.XpeerInTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_xpeer_in_reply_total",
+            "help": "IPIP from a declared node answering a connection a pod here opened, decapsulated, SNATed to the pods' gateway and redirected into the dialler.",
+            "long_name": "WorkloadNetdpXpeerInReplyTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.XpeerInReplyTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_xpeer_in_denied_total",
+            "help": "Other IPIP to a pod of this node: from an undeclared node, from a pod its node does not run, or to a port not declared for the sender (dropped).",
+            "long_name": "WorkloadNetdpXpeerInDeniedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.XpeerInDeniedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_xpeer_too_big_total",
+            "help": "Peer packets that no longer fit the bound NIC's MTU once encapsulated in IPIP (dropped; the pods' MTU leaves no room for the outer header).",
+            "long_name": "WorkloadNetdpXpeerTooBigTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.XpeerTooBigTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

@@ -4,9 +4,10 @@
 // step with what the agent learns — the VIP (UpdateVip), the l4lb fronts allowed
 // to send IPIP (UpdateRemote), and the pod endpoints with their ports and
 // egress allows (the workload engine). A pod's declared egress leaves SNATed to
-// the bound NIC's address; a pod reaches another pod of the node only on a peer
-// port that pod declared for it, at the pods' gateway address; everything
-// else a pod starts is dropped. It runs in workloadagent, non-root, with CAP_BPF +
+// the bound NIC's address; a pod reaches another pod only on a peer port that
+// pod declared for it, at the pods' gateway address, on this node or, in IPIP
+// between the two nodes, on another (SetRemoteEndpoints); everything else a pod
+// starts is dropped. It runs in workloadagent, non-root, with CAP_BPF +
 // CAP_NET_ADMIN; it never enters a pod netns (the CNI plugin wired that), so it
 // needs no CAP_SYS_ADMIN.
 //
@@ -231,6 +232,13 @@ const (
 	peerAllowMax = 8192
 )
 
+// Sizes of netdp_xpeer_ports (peer ports whose owner runs on another node) and
+// netdp_xpeer_pods (the pods of other nodes, by pod IP, with their node).
+const (
+	xpeerPortsMax = 1024
+	xpeerPodsMax  = 4096
+)
+
 const (
 	ipprotoTCP = 6
 	ipprotoUDP = 17
@@ -251,7 +259,7 @@ func protoNumber(p string) (uint8, error) {
 // Counter names, in the C enum's order.
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
 	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
-	"in_egress_icmp", "in_egress_icmp_stale"}
+	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -279,6 +287,17 @@ type Datapath struct {
 	// reach it (netdp_peer_allow).
 	peerIn    map[portKey]podDest
 	peerAllow map[peerAllowKey]bool
+	// xpeerIn is who owns each peer port that runs on another node
+	// (netdp_xpeer_ports), xpeerPods where each pod of another node runs
+	// (netdp_xpeer_pods). Both follow from the declarations below.
+	xpeerIn   map[portKey][4]byte
+	xpeerPods map[[4]byte][4]byte
+	// peerClaims and peerIPOf are the last SetEndpoints' peer_ports
+	// declarations and pod IPs, remote the last SetRemoteEndpoints: the peer
+	// maps are made from the three whenever one of them changes.
+	peerClaims []peerClaim
+	peerIPOf   map[string][4]byte
+	remote     []workload.RemoteEndpoint
 	// egressErr is why an endpoint's egress allows were left out of the last
 	// SetEndpoints, by host veth name (PodReady).
 	egressErr map[string]error
@@ -323,6 +342,9 @@ func New(logger *slog.Logger) *Datapath {
 		egress:     map[egressAllowKey]uint8{},
 		peerIn:     map[portKey]podDest{},
 		peerAllow:  map[peerAllowKey]bool{},
+		xpeerIn:    map[portKey][4]byte{},
+		xpeerPods:  map[[4]byte][4]byte{},
+		peerIPOf:   map[string][4]byte{},
 		egressErr:  map[string]error{},
 		snat: snatCfg{
 			PortLo: defaultSNATPortLo, PortHi: defaultSNATPortHi,
@@ -419,9 +441,10 @@ func (d *Datapath) LoadObject(objPath string) error {
 }
 
 // flowTables are the maps the programs fill as traffic arrives: the VIP flows
-// (ingress), the egress SNAT sessions and the peer connections (egress).
+// (ingress), the egress SNAT sessions and the peer connections (both).
 // Carrying them keeps the pods' connections alive across a swap.
-var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn"}
+var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn",
+	"netdp_xpeer_flows", "netdp_xpeer_flows_syn"}
 
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
@@ -576,12 +599,15 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncEgress(coll, d.egress),
 		writeSNATCfg(coll, d.snat),
 		syncPeers(coll, d.peerIn, d.peerAllow),
+		syncXPeers(coll, d.xpeerIn, d.xpeerPods),
 	)
 }
 
-// pruneAllows deletes from the loaded object the egress allows, peer ports and
-// peer allows that are not in the desired state, adding nothing.
-func pruneAllows(coll *ebpf.Collection, egress map[egressAllowKey]uint8, in map[portKey]podDest, allow map[peerAllowKey]bool) error {
+// pruneAllows deletes from the loaded object the egress allows, peer ports,
+// peer allows, peer ports across nodes and pods of other nodes that are not in
+// the desired state, adding nothing.
+func pruneAllows(coll *ebpf.Collection, egress map[egressAllowKey]uint8, in map[portKey]podDest, allow map[peerAllowKey]bool,
+	xin map[portKey][4]byte, xpods map[[4]byte][4]byte) error {
 	var errs []error
 	if m := coll.Maps["netdp_egress_allow"]; m != nil {
 		errs = append(errs, pruneMap(m, egress))
@@ -591,6 +617,12 @@ func pruneAllows(coll *ebpf.Collection, egress map[egressAllowKey]uint8, in map[
 	}
 	if m := coll.Maps["netdp_peer_ports"]; m != nil {
 		errs = append(errs, pruneMap(m, in))
+	}
+	if m := coll.Maps["netdp_xpeer_ports"]; m != nil {
+		errs = append(errs, pruneMap(m, xin))
+	}
+	if m := coll.Maps["netdp_xpeer_pods"]; m != nil {
+		errs = append(errs, pruneMap(m, xpods))
 	}
 	return errors.Join(errs...)
 }
@@ -606,6 +638,17 @@ func syncPeers(coll *ebpf.Collection, in map[portKey]podDest, allow map[peerAllo
 		return nil
 	}
 	return errors.Join(syncMap(p, in), syncSet(a, allow, uint8(1)))
+}
+
+// syncXPeers fills the peer ports across nodes and the pods of other nodes
+// when the object has them. An object built before them carries no pod's
+// traffic to another node, and leaves IPIP to a pod of this node to the kernel.
+func syncXPeers(coll *ebpf.Collection, xin map[portKey][4]byte, xpods map[[4]byte][4]byte) error {
+	p, n := coll.Maps["netdp_xpeer_ports"], coll.Maps["netdp_xpeer_pods"]
+	if p == nil || n == nil {
+		return nil
+	}
+	return errors.Join(syncMap(n, xpods), syncMap(p, xin))
 }
 
 // syncEgress fills the egress allows and the built-in except ranges when the
@@ -1008,10 +1051,11 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	} else {
 		errs = append(errs, fmt.Errorf("list links: %w", err))
 	}
-	peerIn, peerAllow, peerErrs := claimPeers(peers, ipOf)
+	d.peerClaims, d.peerIPOf = peers, ipOf
+	ps, peerErrs := claimAllPeers(peers, ipOf, d.remote)
 	errs = append(errs, peerErrs...)
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
-	d.peerIn, d.peerAllow, d.egressErr = peerIn, peerAllow, egressErr
+	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
 			errs = append(errs, d.attachVethsLocked())
@@ -1028,7 +1072,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	// not even between two of these writes. The new allows come last.
 	// mapErrs are the writes PodReady relies on (see mapsErr).
 	var mapErrs []error
-	if err := pruneAllows(d.coll, d.egress, d.peerIn, d.peerAllow); err != nil {
+	if err := pruneAllows(d.coll, d.egress, d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods); err != nil {
 		mapErrs = append(mapErrs, err)
 	}
 	if err := syncSet(d.coll.Maps["netdp_ports_out"], d.out, uint8(1)); err != nil {
@@ -1049,8 +1093,41 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := syncPeers(d.coll, d.peerIn, d.peerAllow); err != nil {
 		errs = append(errs, err)
 	}
+	if err := syncXPeers(d.coll, d.xpeerIn, d.xpeerPods); err != nil {
+		errs = append(errs, err)
+	}
 	d.mapsErr = errors.Join(mapErrs...)
 	return errors.Join(append(errs, mapErrs...)...)
+}
+
+// SetRemoteEndpoints replaces the pod-network containers of other nodes that
+// peer ports across nodes involve (see workload.RemoteEndpoint): a pod here
+// then reaches such a container's peer port at the gateway when its
+// declaration names the pod, in IPIP to its node, and such a container reaches
+// a peer port here when the declaration here names it. A remote endpoint that
+// cannot be told apart (its name or pod IP also a pod here, or reported twice)
+// is left out and reported, as is everything claimAllPeers reports.
+func (d *Datapath) SetRemoteEndpoints(rs []workload.RemoteEndpoint) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.remote = append([]workload.RemoteEndpoint(nil), rs...)
+	ps, errs := claimAllPeers(d.peerClaims, d.peerIPOf, d.remote)
+	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = ps.in, ps.allow, ps.xin, ps.xpods
+	if d.coll == nil {
+		return errors.Join(errs...)
+	}
+	// What goes away first, as in SetEndpoints: an allow or a placement never
+	// outlives the declaration it was made for, not even between two writes.
+	// A failed prune holds PodReady (mapsErr) until a SetEndpoints prunes
+	// cleanly.
+	if err := pruneAllows(d.coll, d.egress, d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods); err != nil {
+		d.mapsErr = errors.Join(d.mapsErr, err)
+		errs = append(errs, err)
+	}
+	errs = append(errs,
+		syncPeers(d.coll, d.peerIn, d.peerAllow),
+		syncXPeers(d.coll, d.xpeerIn, d.xpeerPods))
+	return errors.Join(errs...)
 }
 
 // peerClaim is one endpoint's peer_ports declaration, as SetEndpoints collects
@@ -1061,29 +1138,64 @@ type peerClaim struct {
 	ports []workload.PeerPort
 }
 
-// claimPeers turns the declarations into the peer port owners and the allows.
-// A (proto, port) declared by two endpoints gets no owner at all, and the
+// peerSet is what the peer_ports declarations put in the maps.
+type peerSet struct {
+	in    map[portKey]podDest   // netdp_peer_ports: owners on this node
+	allow map[peerAllowKey]bool // netdp_peer_allow: who may reach them, here or on another node
+	xin   map[portKey][4]byte   // netdp_xpeer_ports: owners on another node, by pod IP
+	xpods map[[4]byte][4]byte   // netdp_xpeer_pods: pod IP of another node -> its node
+}
+
+// claimPeers is claimAllPeers for the pods of this node alone.
+func claimPeers(claims []peerClaim, ipOf map[string][4]byte) (map[portKey]podDest, map[peerAllowKey]bool, []error) {
+	s, errs := claimAllPeers(claims, ipOf, nil)
+	return s.in, s.allow, errs
+}
+
+// claimAllPeers turns the declarations into the peer port owners and the
+// allows. claims and ipOf are the pods of this node, remote the containers of
+// other nodes (workload.RemoteEndpoint). The gateway ports this node's pods
+// can dial are those of every owner here and those of every owner elsewhere
+// whose declaration names a pod here: one owner per (proto, port), wherever it
+// runs. A (proto, port) declared by two of them gets no owner at all, and the
 // conflict is reported: giving it to one of them (by name, or to whichever was
 // ready first) would let a later declaration take the port over, with its
-// callers' connections; the control plane refuses such a declaration at
-// apply, so this only meets races and older state. A named container that is
-// not a pod endpoint of this node (not there yet, on another node, host
-// network) gets no allow, silently: it may appear later. An endpoint whose
-// allows would overflow netdp_peer_allow gets none of them (reported).
-func claimPeers(claims []peerClaim, ipOf map[string][4]byte) (map[portKey]podDest, map[peerAllowKey]bool, []error) {
-	in := map[portKey]podDest{}
-	allow := map[peerAllowKey]bool{}
-	var errs []error
+// callers' connections. A named container that is neither a pod endpoint of
+// this node nor a remote endpoint (not there yet, host network) gets no
+// allow, silently: it may appear later. An owner whose allows would overflow
+// netdp_peer_allow gets none of them (reported).
+//
+// Remote endpoints are checked first (checkRemote): the datapath tells pods
+// apart by IP alone, so one that cannot be told apart is left out.
+func claimAllPeers(claims []peerClaim, ipOf map[string][4]byte, remote []workload.RemoteEndpoint) (peerSet, []error) {
+	s := peerSet{in: map[portKey]podDest{}, allow: map[peerAllowKey]bool{}, xin: map[portKey][4]byte{}, xpods: map[[4]byte][4]byte{}}
+	rs, errs := checkRemote(ipOf, remote)
+	remoteIP := map[string][4]byte{}
+	for _, r := range rs {
+		remoteIP[r.Name] = r.PodIP.As4()
+		s.xpods[r.PodIP.As4()] = r.Node.As4()
+	}
 	declared := map[portKey][]string{} // who declares each (proto, port)
+	note := func(name string, mine map[portKey]bool, p workload.PeerPort) {
+		if proto, err := protoNumber(p.Proto); err == nil {
+			k := portKey{Proto: proto, Port: be16(p.Port)}
+			if !mine[k] {
+				mine[k] = true
+				declared[k] = append(declared[k], name)
+			}
+		}
+	}
 	for _, c := range claims {
 		mine := map[portKey]bool{}
 		for _, p := range c.ports {
-			if proto, err := protoNumber(p.Proto); err == nil {
-				k := portKey{Proto: proto, Port: be16(p.Port)}
-				if !mine[k] {
-					mine[k] = true
-					declared[k] = append(declared[k], c.name)
-				}
+			note(c.name, mine, p)
+		}
+	}
+	for _, r := range rs {
+		mine := map[portKey]bool{}
+		for _, p := range r.PeerPorts {
+			if _, here := ipOf[p.From]; here {
+				note(r.Name, mine, p)
 			}
 		}
 	}
@@ -1096,6 +1208,15 @@ func claimPeers(claims []peerClaim, ipOf map[string][4]byte) (map[portKey]podDes
 				proto = "udp"
 			}
 			errs = append(errs, fmt.Errorf("peer port %s:%d declared by %s: no one gets it", proto, uint16(k.Port[0])<<8|uint16(k.Port[1]), strings.Join(names, ", ")))
+		}
+	}
+	addAllows := func(owner string, add map[peerAllowKey]bool) {
+		if len(s.allow)+len(add) > peerAllowMax {
+			errs = append(errs, fmt.Errorf("%s: %d peer allows do not fit (netdp_peer_allow holds %d, %d in use)", owner, len(add), peerAllowMax, len(s.allow)))
+			return
+		}
+		for k := range add {
+			s.allow[k] = true
 		}
 	}
 	for _, c := range claims {
@@ -1111,27 +1232,106 @@ func claimPeers(claims []peerClaim, ipOf map[string][4]byte) (map[portKey]podDes
 			if contested[k] {
 				continue
 			}
-			if !mine[k] && len(in) >= peerPortsMax {
+			if !mine[k] && len(s.in) >= peerPortsMax {
 				errs = append(errs, fmt.Errorf("%s: peer port %s:%d does not fit (netdp_peer_ports holds %d)", c.name, p.Proto, p.Port, peerPortsMax))
 				continue
 			}
 			mine[k] = true
-			in[k] = c.dest
+			s.in[k] = c.dest
 			src, ok := ipOf[p.From]
+			if !ok {
+				src, ok = remoteIP[p.From]
+			}
 			if !ok || src == c.dest.PodIP {
 				continue
 			}
 			add[peerAllowKey{SrcIP: src, DstIP: c.dest.PodIP, Proto: proto, Port: k.Port}] = true
 		}
-		if len(allow)+len(add) > peerAllowMax {
-			errs = append(errs, fmt.Errorf("%s: %d peer allows do not fit (netdp_peer_allow holds %d, %d in use)", c.name, len(add), peerAllowMax, len(allow)))
+		addAllows(c.name, add)
+	}
+	for _, r := range rs {
+		mine := map[portKey]bool{}
+		add := map[peerAllowKey]bool{}
+		owner := r.PodIP.As4()
+		for _, p := range r.PeerPorts {
+			src, here := ipOf[p.From]
+			if !here {
+				continue // between two other nodes: nothing for this node
+			}
+			proto, err := protoNumber(p.Proto)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s (another node): peer port %v: %w", r.Name, p, err))
+				continue
+			}
+			k := portKey{Proto: proto, Port: be16(p.Port)}
+			if contested[k] {
+				continue
+			}
+			if !mine[k] && len(s.xin) >= xpeerPortsMax {
+				errs = append(errs, fmt.Errorf("%s (another node): peer port %s:%d does not fit (netdp_xpeer_ports holds %d)", r.Name, p.Proto, p.Port, xpeerPortsMax))
+				continue
+			}
+			mine[k] = true
+			s.xin[k] = owner
+			add[peerAllowKey{SrcIP: src, DstIP: owner, Proto: proto, Port: k.Port}] = true
+		}
+		addAllows(r.Name, add)
+	}
+	return s, errs
+}
+
+// checkRemote returns the remote endpoints the datapath can use, sorted by
+// name, and why the others are left out: a name or pod IP that is also a pod's
+// here, or that another remote endpoint reports too (all of those are left
+// out), an address that is not IPv4, or more than netdp_xpeer_pods holds.
+// This covers a pod subnet that moved while its old leases live on: the
+// control plane may then report one address for two pods, and the datapath
+// never lets one address stand for both.
+func checkRemote(ipOf map[string][4]byte, remote []workload.RemoteEndpoint) ([]workload.RemoteEndpoint, []error) {
+	var errs []error
+	localIP := map[[4]byte]string{}
+	for name, ip := range ipOf {
+		localIP[ip] = name
+	}
+	rs := append([]workload.RemoteEndpoint(nil), remote...)
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i].Name < rs[j].Name })
+	names, ips := map[string]int{}, map[netip.Addr]int{}
+	var valid []workload.RemoteEndpoint
+	for _, r := range rs {
+		if r.Name == "" {
+			errs = append(errs, fmt.Errorf("remote endpoint at %v: no name", r.PodIP))
 			continue
 		}
-		for k := range add {
-			allow[k] = true
+		if !r.PodIP.Is4() || r.PodIP.IsUnspecified() || !r.Node.Is4() || r.Node.IsUnspecified() {
+			errs = append(errs, fmt.Errorf("%s (another node): pod IP %v on node %v: need IPv4 addresses", r.Name, r.PodIP, r.Node))
+			continue
+		}
+		if _, here := ipOf[r.Name]; here {
+			errs = append(errs, fmt.Errorf("%s: reported on node %v, but it is a pod of this node: left out", r.Name, r.Node))
+			continue
+		}
+		if other, here := localIP[r.PodIP.As4()]; here {
+			errs = append(errs, fmt.Errorf("%s (node %v): pod IP %v belongs to %s on this node: left out", r.Name, r.Node, r.PodIP, other))
+			continue
+		}
+		names[r.Name]++
+		ips[r.PodIP]++
+		valid = append(valid, r)
+	}
+	var out []workload.RemoteEndpoint
+	for _, r := range valid {
+		switch {
+		case names[r.Name] > 1:
+			errs = append(errs, fmt.Errorf("%s (node %v): reported %d times: left out", r.Name, r.Node, names[r.Name]))
+		case ips[r.PodIP] > 1:
+			errs = append(errs, fmt.Errorf("%s (node %v): pod IP %v reported for %d containers: left out", r.Name, r.Node, r.PodIP, ips[r.PodIP]))
+		case len(out) >= xpeerPodsMax:
+			errs = append(errs, fmt.Errorf("%s (node %v): does not fit (netdp_xpeer_pods holds %d)", r.Name, r.Node, xpeerPodsMax))
+		default:
+			out = append(out, r)
 		}
 	}
-	return in, allow, errs
+	return out, errs
 }
 
 // claimEgress adds one endpoint's egress allows to the desired map: all of
@@ -1312,6 +1512,12 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		PeerReplyTotal:         c["peer_reply"],
 		InEgressIcmpTotal:      c["in_egress_icmp"],
 		InEgressIcmpStaleTotal: c["in_egress_icmp_stale"],
+		XpeerOutTotal:          c["xpeer_out"],
+		XpeerReplyTotal:        c["xpeer_reply"],
+		XpeerInTotal:           c["xpeer_in"],
+		XpeerInReplyTotal:      c["xpeer_in_reply"],
+		XpeerInDeniedTotal:     c["xpeer_in_denied"],
+		XpeerTooBigTotal:       c["xpeer_too_big"],
 		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }

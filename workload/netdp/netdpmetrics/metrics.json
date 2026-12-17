@@ -90,6 +90,36 @@
             "name": "in_egress_icmp_stale_total",
             "type": "uint64",
             "help": "ICMP errors to the SNAT address quoting a SNAT port that no live, still allowed session holds (left to the kernel)."
+        },
+        {
+            "name": "xpeer_out_total",
+            "type": "uint64",
+            "help": "Packets a pod sent to the peer port of a pod on another node, allowed by that pod's peer_ports, DNATed to it and sent to its node in IPIP."
+        },
+        {
+            "name": "xpeer_reply_total",
+            "type": "uint64",
+            "help": "Replies a pod sent on a peer port to a dialler on another node, sent to the dialler's node in IPIP."
+        },
+        {
+            "name": "xpeer_in_total",
+            "type": "uint64",
+            "help": "IPIP from a declared node to a peer port of a pod here, allowed by that pod's peer_ports, decapsulated and redirected into it."
+        },
+        {
+            "name": "xpeer_in_reply_total",
+            "type": "uint64",
+            "help": "IPIP from a declared node answering a connection a pod here opened, decapsulated, SNATed to the pods' gateway and redirected into the dialler."
+        },
+        {
+            "name": "xpeer_in_denied_total",
+            "type": "uint64",
+            "help": "Other IPIP to a pod of this node: from an undeclared node, from a pod its node does not run, or to a port not declared for the sender (dropped)."
+        },
+        {
+            "name": "xpeer_too_big_total",
+            "type": "uint64",
+            "help": "Peer packets that no longer fit the bound NIC's MTU once encapsulated in IPIP (dropped; the pods' MTU leaves no room for the outer header)."
         }
     ]
 }

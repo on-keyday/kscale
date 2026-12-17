@@ -5888,6 +5888,12 @@ type WorkloadStat struct {
 	PeerReplyTotal         uint64 `json:"peer_reply_total,omitempty"`
 	InEgressIcmpTotal      uint64 `json:"in_egress_icmp_total,omitempty"`
 	InEgressIcmpStaleTotal uint64 `json:"in_egress_icmp_stale_total,omitempty"`
+	XpeerOutTotal          uint64 `json:"xpeer_out_total,omitempty"`
+	XpeerReplyTotal        uint64 `json:"xpeer_reply_total,omitempty"`
+	XpeerInTotal           uint64 `json:"xpeer_in_total,omitempty"`
+	XpeerInReplyTotal      uint64 `json:"xpeer_in_reply_total,omitempty"`
+	XpeerInDeniedTotal     uint64 `json:"xpeer_in_denied_total,omitempty"`
+	XpeerTooBigTotal       uint64 `json:"xpeer_too_big_total,omitempty"`
 }
 
 func (p *WorkloadStat) Read(data io.Reader) error {
@@ -6009,6 +6015,42 @@ func (p *WorkloadStat) Read(data io.Reader) error {
 				return fmt.Errorf("field InEgressIcmpStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InEgressIcmpStaleTotal = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerOutTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerOutTotal = uint64((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerReplyTotal = uint64((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInTotal = uint64((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInReplyTotal = uint64((*val).Value)
+		case 23:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInDeniedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInDeniedTotal = uint64((*val).Value)
+		case 24:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerTooBigTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerTooBigTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6134,6 +6176,42 @@ func (p *WorkloadStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field InEgressIcmpStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InEgressIcmpStaleTotal = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerOutTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerOutTotal = uint64((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerReplyTotal = uint64((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInTotal = uint64((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInReplyTotal = uint64((*val).Value)
+		case 23:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInDeniedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInDeniedTotal = uint64((*val).Value)
+		case 24:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerTooBigTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerTooBigTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6256,6 +6334,42 @@ func (p *WorkloadStat) Decode(data []byte) error {
 				return fmt.Errorf("field InEgressIcmpStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InEgressIcmpStaleTotal = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerOutTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerOutTotal = uint64((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerReplyTotal = uint64((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInTotal = uint64((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInReplyTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInReplyTotal = uint64((*val).Value)
+		case 23:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerInDeniedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerInDeniedTotal = uint64((*val).Value)
+		case 24:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field XpeerTooBigTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.XpeerTooBigTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6410,6 +6524,54 @@ func (p *WorkloadStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(19)
+	if p.XpeerOutTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerOutTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.XpeerReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerReplyTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.XpeerInTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.XpeerInReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInReplyTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(23)
+	if p.XpeerInDeniedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInDeniedTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	if p.XpeerTooBigTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerTooBigTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -6554,6 +6716,54 @@ func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.InEgressIcmpStaleTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.InEgressIcmpStaleTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.XpeerOutTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerOutTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.XpeerReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerReplyTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.XpeerInTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.XpeerInReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInReplyTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(23)
+	if p.XpeerInDeniedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInDeniedTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	if p.XpeerTooBigTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerTooBigTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -6736,6 +6946,66 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 	if p.InEgressIcmpStaleTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.InEgressIcmpStaleTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.XpeerOutTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerOutTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.XpeerReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerReplyTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.XpeerInTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.XpeerInReplyTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInReplyTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(23)
+	if p.XpeerInDeniedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerInDeniedTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(24)
+	if p.XpeerTooBigTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.XpeerTooBigTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

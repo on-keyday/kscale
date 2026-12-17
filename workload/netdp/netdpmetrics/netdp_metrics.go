@@ -28,6 +28,12 @@ type NetdpMetrics struct {
     PeerReplyTotal uint64
     InEgressIcmpTotal uint64
     InEgressIcmpStaleTotal uint64
+    XpeerOutTotal uint64
+    XpeerReplyTotal uint64
+    XpeerInTotal uint64
+    XpeerInReplyTotal uint64
+    XpeerInDeniedTotal uint64
+    XpeerTooBigTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -385,6 +391,126 @@ func (p *NetdpMetricsWithLock) IncrementInEgressIcmpStaleTotal() {
     p.metrics.IncrementInEgressIcmpStaleTotal()
 }
 
+func (p *NetdpMetrics) AddXpeerOutTotal(v uint64) {
+    atomic.AddUint64(&p.XpeerOutTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementXpeerOutTotal() {
+    p.AddXpeerOutTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddXpeerOutTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddXpeerOutTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementXpeerOutTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementXpeerOutTotal()
+}
+
+func (p *NetdpMetrics) AddXpeerReplyTotal(v uint64) {
+    atomic.AddUint64(&p.XpeerReplyTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementXpeerReplyTotal() {
+    p.AddXpeerReplyTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddXpeerReplyTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddXpeerReplyTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementXpeerReplyTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementXpeerReplyTotal()
+}
+
+func (p *NetdpMetrics) AddXpeerInTotal(v uint64) {
+    atomic.AddUint64(&p.XpeerInTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementXpeerInTotal() {
+    p.AddXpeerInTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddXpeerInTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddXpeerInTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementXpeerInTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementXpeerInTotal()
+}
+
+func (p *NetdpMetrics) AddXpeerInReplyTotal(v uint64) {
+    atomic.AddUint64(&p.XpeerInReplyTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementXpeerInReplyTotal() {
+    p.AddXpeerInReplyTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddXpeerInReplyTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddXpeerInReplyTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementXpeerInReplyTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementXpeerInReplyTotal()
+}
+
+func (p *NetdpMetrics) AddXpeerInDeniedTotal(v uint64) {
+    atomic.AddUint64(&p.XpeerInDeniedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementXpeerInDeniedTotal() {
+    p.AddXpeerInDeniedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddXpeerInDeniedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddXpeerInDeniedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementXpeerInDeniedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementXpeerInDeniedTotal()
+}
+
+func (p *NetdpMetrics) AddXpeerTooBigTotal(v uint64) {
+    atomic.AddUint64(&p.XpeerTooBigTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementXpeerTooBigTotal() {
+    p.AddXpeerTooBigTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddXpeerTooBigTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddXpeerTooBigTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementXpeerTooBigTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementXpeerTooBigTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -421,6 +547,18 @@ type NetdpMetricsMetricsInterface interface {
     IncrementInEgressIcmpTotal()
     AddInEgressIcmpStaleTotal(v uint64)
     IncrementInEgressIcmpStaleTotal()
+    AddXpeerOutTotal(v uint64)
+    IncrementXpeerOutTotal()
+    AddXpeerReplyTotal(v uint64)
+    IncrementXpeerReplyTotal()
+    AddXpeerInTotal(v uint64)
+    IncrementXpeerInTotal()
+    AddXpeerInReplyTotal(v uint64)
+    IncrementXpeerInReplyTotal()
+    AddXpeerInDeniedTotal(v uint64)
+    IncrementXpeerInDeniedTotal()
+    AddXpeerTooBigTotal(v uint64)
+    IncrementXpeerTooBigTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -497,6 +635,30 @@ func (p *NetdpMetrics) String() string {
  if p.InEgressIcmpStaleTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("InEgressIcmpStaleTotal: %v", p.InEgressIcmpStaleTotal))
+ }
+ if p.XpeerOutTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("XpeerOutTotal: %v", p.XpeerOutTotal))
+ }
+ if p.XpeerReplyTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("XpeerReplyTotal: %v", p.XpeerReplyTotal))
+ }
+ if p.XpeerInTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("XpeerInTotal: %v", p.XpeerInTotal))
+ }
+ if p.XpeerInReplyTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("XpeerInReplyTotal: %v", p.XpeerInReplyTotal))
+ }
+ if p.XpeerInDeniedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("XpeerInDeniedTotal: %v", p.XpeerInDeniedTotal))
+ }
+ if p.XpeerTooBigTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("XpeerTooBigTotal: %v", p.XpeerTooBigTotal))
  }
     buf.WriteString("}")
     return buf.String()

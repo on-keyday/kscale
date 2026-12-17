@@ -436,6 +436,12 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.PeerReplyTotal = s.NetdpStats.PeerReplyTotal
 	out.InEgressIcmpTotal = s.NetdpStats.InEgressIcmpTotal
 	out.InEgressIcmpStaleTotal = s.NetdpStats.InEgressIcmpStaleTotal
+	out.XpeerOutTotal = s.NetdpStats.XpeerOutTotal
+	out.XpeerReplyTotal = s.NetdpStats.XpeerReplyTotal
+	out.XpeerInTotal = s.NetdpStats.XpeerInTotal
+	out.XpeerInReplyTotal = s.NetdpStats.XpeerInReplyTotal
+	out.XpeerInDeniedTotal = s.NetdpStats.XpeerInDeniedTotal
+	out.XpeerTooBigTotal = s.NetdpStats.XpeerTooBigTotal
 	return out
 }
 
@@ -461,6 +467,12 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.PeerReplyTotal = in.PeerReplyTotal
 	s.NetdpStats.InEgressIcmpTotal = in.InEgressIcmpTotal
 	s.NetdpStats.InEgressIcmpStaleTotal = in.InEgressIcmpStaleTotal
+	s.NetdpStats.XpeerOutTotal = in.XpeerOutTotal
+	s.NetdpStats.XpeerReplyTotal = in.XpeerReplyTotal
+	s.NetdpStats.XpeerInTotal = in.XpeerInTotal
+	s.NetdpStats.XpeerInReplyTotal = in.XpeerInReplyTotal
+	s.NetdpStats.XpeerInDeniedTotal = in.XpeerInDeniedTotal
+	s.NetdpStats.XpeerTooBigTotal = in.XpeerTooBigTotal
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

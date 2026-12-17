@@ -8,6 +8,9 @@
 //          bpf_redirect_peer into the pod, and records (or refreshes) the flow
 //          (client IP, client port, pod IP, proto, VIP port) in netdp_flows
 //          (netdp_flows_syn while the client has sent only a pure SYN).
+//     IPIP whose inner destination is a pod of this node (netdp_pod_veth): a peer
+//     connection across nodes (see "peer ports across nodes" below); delivered
+//     or dropped, never left to the kernel.
 //     anything else -> TC_ACT_OK (popcache's kernel IPIP decap still handles it).
 //
 //   netdp_egress   (tcx ingress on each pod's host-side veth = what the pod sends)
@@ -24,9 +27,12 @@
 //     the sender, on a connection recorded above, still allowed and recent,
 //     not a pure TCP SYN
 //       -> SNAT the sender's IP -> gateway, bpf_redirect_peer into the dialler.
-//     anything else to the gateway or another pod -> TC_ACT_SHOT. These two
-//     come before the paths below. Re-checked on every packet, so a removed
-//     declaration cuts live connections too.
+//     The same two for a pod of another node (peer ports across nodes, below):
+//     to gateway:port whose owner runs elsewhere (netdp_xpeer_ports), and the
+//     answer to a dialler there (netdp_xpeer_pods), each IPIP to that node.
+//     anything else to the gateway, another pod or a pod of another node
+//     -> TC_ACT_SHOT. These come before the paths below. Re-checked on every
+//     packet, so a removed declaration cuts live connections too.
 //     TCP/UDP from <pod IP, proto, sport in ports_out>, not a pure TCP SYN,
 //     to a client whose flow netdp_flows (or, for TCP, netdp_flows_syn) holds
 //     and has not expired
@@ -69,6 +75,20 @@
 //        (RFC 7857 §7.1).
 //     anything else -> TC_ACT_OK (the node's own traffic).
 //
+// Peer ports across nodes. A pod dials a peer port at gateway:port wherever its
+// owner runs. When the owner is on another node, the dialler's node DNATs the
+// gateway to the owner's pod IP, records the connection (netdp_peer_flows) and
+// sends the packet in IPIP (RFC 2003) from its own address (the egress SNAT
+// source) to the owner's node, out of the bound NIC. The packets between the
+// nodes carry the two pods' own addresses. The owner's node delivers it when
+// netdp_xpeer_pods places the inner source on the outer source and the owner's
+// declaration names it (netdp_peer_allow), and records the connection
+// (netdp_xpeer_flows). The owner's answer goes back in IPIP the same way; the
+// dialler's node delivers it on the recorded connection with its source turned
+// back into the gateway. As between the pods of one node, nothing else passes,
+// and every packet is checked again. The LAN between the nodes is trusted:
+// nothing is encrypted, as for the l4lb's IPIP.
+//
 // The VIP NAT is stateless: (proto, port) maps 1:1 to one pod, so no conntrack.
 // The egress SNAT keeps per-session state (netdp_snat, netdp_snat_rev).
 // The flow table only gates replies; it never changes how a packet is rewritten.
@@ -90,6 +110,7 @@
 #define BPF_F_ADJ_ROOM_DECAP_L3_IPV4 (1ULL << 7)
 #endif
 
+#define IP_DF 0x4000
 #define IP_MF 0x2000
 #define IP_OFFSET 0x1FFF
 
@@ -151,6 +172,12 @@ enum counter {
   C_PEER_REPLY,     // that pod's reply, SNATed to the gateway + redirected back
   C_IN_EGRESS_ICMP,   // an ICMP error about an egress session, rewritten + redirected into the pod
   C_IN_EGRESS_ICMP_STALE,  // an ICMP error quoting a SNAT port no live, allowed session holds (left alone)
+  C_XPEER_OUT,      // a pod's packet to a peer port whose owner is on another node, DNATed + encapsulated to that node
+  C_XPEER_REPLY,    // a pod's reply to a dialler on another node, encapsulated to that node
+  C_XPEER_IN,       // IPIP from another node's dialler to a peer port here, decapped + redirected into the owner
+  C_XPEER_IN_REPLY, // IPIP answering a dialler here, decapped, SNATed to the gateway + redirected into it
+  C_XPEER_IN_DENIED,  // any other IPIP to a pod of this node (dropped)
+  C_XPEER_TOO_BIG,  // a peer packet that no longer fits the link once encapsulated (dropped)
   C_MAX,
 };
 
@@ -477,6 +504,62 @@ struct {
   __type(key, struct flow_key);
   __type(value, struct peer_flow);
 } netdp_peer_flows_syn SEC(".maps");
+
+// ---- peer ports across nodes ----
+
+// Peer ports whose owner runs on another node: (proto, port) on the gateway
+// address -> the owner's pod IP (network order), kept by the agent from the
+// owner's declaration when it names a pod of this node. A (proto, port) is in
+// this map or in netdp_peer_ports, never in both: the gateway ports this node's
+// pods can dial have one owner each, wherever it runs. Who may dial it is in
+// netdp_peer_allow, as for an owner on this node.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, struct port_key);
+  __type(value, __u32);
+} netdp_xpeer_ports SEC(".maps");
+
+// The pods on other nodes that a declaration here names, or whose declaration
+// names a pod here: pod IP -> the node it runs on (the IPv4 address that
+// node's datapath encapsulates from and receives on), network order. Kept by
+// the agent from what the control plane reports. IPIP is accepted for a pod of
+// this node only when its inner source is in here and its outer source is
+// that pod's node, so a node speaks only for its own pods.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 4096);
+  __type(key, __u32);
+  __type(value, __u32);
+} netdp_xpeer_pods SEC(".maps");
+
+// A connection a pod on another node opened to a peer port here, keyed like
+// netdp_peer_flows (client = the remote dialler, pod = the owner here). Value:
+// when the dialler last sent (only its packets refresh it) and the node it
+// sent from: the owner's answer goes back only while netdp_xpeer_pods still
+// places the dialler there. Two tables, as for the other flows: a pure SYN
+// goes to the half-open one. The agent carries both across an object swap.
+// The connections pods here open to an owner on another node are recorded in
+// netdp_peer_flows, as for an owner here.
+struct xpeer_flow {
+  __u64 seen;
+  __u32 node_ip;  // network order
+  __u32 pad;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, struct flow_key);
+  __type(value, struct xpeer_flow);
+} netdp_xpeer_flows SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 16384);
+  __type(key, struct flow_key);
+  __type(value, struct xpeer_flow);
+} netdp_xpeer_flows_syn SEC(".maps");
 
 struct {
   __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -889,6 +972,175 @@ err:
   return TC_ACT_SHOT;
 }
 
+// record_peer_flow records (or refreshes) the connection a pod of this node
+// (src_ip, on the veth the frame came in on, with the MACs it carried) opens to
+// the peer port l4->dest of the owner dst_ip, wherever the owner runs: its
+// replies are let through only on a recorded connection. An entry from another
+// veth (the sender made again under the same IP) is replaced; a current one is
+// refreshed at most once per FLOW_REFRESH_NS.
+static __always_inline void record_peer_flow(struct __sk_buff *skb, struct ethhdr *eth, __u32 src_ip, __u32 dst_ip,
+                                             struct l4_ports *l4, __u8 proto, int pure_syn) {
+  struct flow_key fk = {
+      .client_ip = src_ip, .pod_ip = dst_ip, .client_port = l4->source, .port = l4->dest, .proto = proto};
+  __u64 now = bpf_ktime_get_coarse_ns();
+  struct peer_flow nf = {.seen = now, .ifindex = skb->ifindex};
+  __builtin_memcpy(nf.pod_mac, eth->h_source, ETH_ALEN);
+  __builtin_memcpy(nf.host_mac, eth->h_dest, ETH_ALEN);
+  struct peer_flow *pf;
+  if (pure_syn) {
+    pf = bpf_map_lookup_elem(&netdp_peer_flows_syn, &fk);
+    if (!pf || pf->ifindex != nf.ifindex)
+      bpf_map_update_elem(&netdp_peer_flows_syn, &fk, &nf, BPF_ANY);
+    else if (now - pf->seen > FLOW_REFRESH_NS)
+      pf->seen = now;
+  } else {
+    pf = bpf_map_lookup_elem(&netdp_peer_flows, &fk);
+    if (!pf || pf->ifindex != nf.ifindex)
+      bpf_map_update_elem(&netdp_peer_flows, &fk, &nf, BPF_ANY);
+    else if (now - pf->seen > FLOW_REFRESH_NS)
+      pf->seen = now;
+  }
+}
+
+// ipv4_csum is the header checksum of an option-less IPv4 header whose check
+// field is 0.
+static __always_inline __u16 ipv4_csum(struct iphdr *h) {
+  __u16 *w = (__u16 *)h;
+  __u32 sum = 0;
+#pragma unroll
+  for (int i = 0; i < (int)(sizeof(struct iphdr) / 2); i++) sum += w[i];
+  sum = (sum & 0xffff) + (sum >> 16);
+  sum = (sum & 0xffff) + (sum >> 16);
+  return ~sum;
+}
+
+// ipip_encap puts an outer IPv4 header (saddr -> daddr, protocol IPIP, RFC
+// 2003) in front of the frame's IPv4 packet, between it and the Ethernet
+// header; the caller sends the frame out of the bound NIC, whose FIB and
+// neighbour lookup fill in the Ethernet addresses. The outer header copies the
+// inner TOS and DF bit, with TTL 64; the identification is the inner one when
+// DF is set and random when not (the outer packet may then be fragmented, and
+// two pods' inner IDs may collide). A GSO packet's segment size shrinks by the
+// 20 bytes. UDP GSO, whose segment size is the datagram boundary, cannot
+// shrink: it is tried again with the size kept (BPF_F_ADJ_ROOM_FIXED_GSO).
+// A packet is not fragmented here: one that no longer fits the NIC's MTU
+// (any non-GSO packet longer than the MTU minus 20, such as a single
+// full-size TCP segment) is dropped and counted, and its sender learns nothing
+// (no ICMP). Peer traffic between nodes is reliable only once the pods' MTU
+// leaves room for the outer header (RFC 4459: the CNI lowers it).
+// Returns 0, 1 when the packet is too big, or -1 with the frame possibly
+// changed (the caller drops it in both cases).
+static __always_inline int ipip_encap(struct __sk_buff *skb, __u32 saddr, __u32 daddr, __u32 nic) {
+  struct iphdr in;
+  if (bpf_skb_load_bytes(skb, IP_OFF, &in, sizeof(in))) return -1;
+  if (bpf_skb_adjust_room(skb, sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_ENCAP_L3_IPV4) &&
+      bpf_skb_adjust_room(skb, sizeof(struct iphdr), BPF_ADJ_ROOM_MAC,
+                          BPF_F_ADJ_ROOM_ENCAP_L3_IPV4 | BPF_F_ADJ_ROOM_FIXED_GSO))
+    return -1;
+  // Only a GSO packet comes near the limit; segmentation writes each
+  // segment's own length.
+  __u32 len = bpf_ntohs(in.tot_len) + sizeof(struct iphdr);
+  if (len > 0xffff) len = 0xffff;
+  struct iphdr out = {
+      .version = 4,
+      .ihl = 5,
+      .tos = in.tos,
+      .tot_len = bpf_htons(len),
+      .id = (in.frag_off & bpf_htons(IP_DF)) ? in.id : (__u16)bpf_get_prandom_u32(),
+      .frag_off = in.frag_off & bpf_htons(IP_DF),
+      .ttl = 64,
+      .protocol = IPPROTO_IPIP,
+      .saddr = saddr,
+      .daddr = daddr,
+  };
+  out.check = ipv4_csum(&out);
+  if (bpf_skb_store_bytes(skb, IP_OFF, &out, sizeof(out), 0)) return -1;
+  // Only a non-GSO packet is checked (flags 0): a GSO packet's segments were
+  // sized above. An error (no such device) is left to the redirect.
+  __u32 mtu = 0;
+  if (bpf_check_mtu(skb, nic, &mtu, 0, 0) > 0) return 1;
+  return 0;
+}
+
+// ipip_decap strips the outer IPv4 header in front of the frame's inner one.
+// A GRO packet keeps its segment size when the plain decap is refused (UDP
+// GRO, whose segment size is the datagram boundary).
+static __always_inline int ipip_decap(struct __sk_buff *skb) {
+  if (bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_DECAP_L3_IPV4) == 0)
+    return 0;
+  return bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC,
+                             BPF_F_ADJ_ROOM_DECAP_L3_IPV4 | BPF_F_ADJ_ROOM_FIXED_GSO);
+}
+
+// encap_failed drops a packet ipip_encap refused (rc != 0), counted by why.
+static __always_inline int encap_failed(int rc) {
+  count(rc > 0 ? C_XPEER_TOO_BIG : C_OUT_ERR);
+  return TC_ACT_SHOT;
+}
+
+// xpeer_out returns where this node's encapsulated packets leave from: the
+// outer source (the egress SNAT address, the bound NIC's primary IPv4) and the
+// NIC, or 0 when either is unset.
+static __always_inline int xpeer_out(__u64 *src, __u64 *nic) {
+  __u32 zero = 0;
+  struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
+  struct config *cfg = get_config();
+  if (!sc || sc->snat_ip == 0 || !cfg || cfg->nic_ifindex == 0) return 0;
+  *src = sc->snat_ip;
+  *nic = cfg->nic_ifindex;
+  return 1;
+}
+
+// xpeer_request passes a pod's TCP/UDP packet to gateway:port on to a pod of
+// another node that owns that peer port (netdp_xpeer_ports), when the owner's
+// declaration names the sender: DNAT gateway -> owner pod IP (the port and the
+// sender's address stay), then IPIP to the owner's node (netdp_xpeer_pods) out
+// of the bound NIC. Records the connection in netdp_peer_flows, as for an owner
+// on this node, so the answer may come back. Anything else is dropped.
+static __always_inline int xpeer_request(struct __sk_buff *skb, struct ethhdr *eth, struct iphdr *ip,
+                                         struct l4_ports *l4, void *data_end, __u8 proto, struct l4_csum *l4c) {
+  struct port_key pk = {.proto = proto, .port = l4->dest};
+  __u32 *owner = bpf_map_lookup_elem(&netdp_xpeer_ports, &pk);
+  if (!owner) goto deny;
+  // Kept across helper calls: 64-bit, so their spills stay 64-bit (see egress_snat).
+  __u64 src_ip = ip->saddr, dst_ip = *owner;
+  opaque64(src_ip);
+  opaque64(dst_ip);
+  struct peer_allow_key ak = {.src_ip = src_ip, .dst_ip = dst_ip, .proto = proto, .port = l4->dest};
+  if (!bpf_map_lookup_elem(&netdp_peer_allow, &ak)) goto deny;
+  __u32 o = dst_ip;
+  __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &o);
+  if (!node) goto deny;
+  __u64 node_ip = *node, out_ip, nic;
+  opaque64(node_ip);
+  if (!xpeer_out(&out_ip, &nic)) goto deny;
+  opaque64(out_ip);
+  opaque64(nic);
+  int pure_syn = 0;
+  if (proto == IPPROTO_TCP) {
+    // Checked again where the flags are read (see the local_out path).
+    struct tcphdr *th = (struct tcphdr *)l4;
+    if ((void *)(th + 1) > data_end) goto deny;
+    pure_syn = th->syn && !th->ack;
+  }
+  record_peer_flow(skb, eth, src_ip, dst_ip, l4, proto, pure_syn);
+
+  __u32 gw = PEER_GW_ADDR, daddr = dst_ip;
+  if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, gw, daddr, sizeof(daddr))) goto err;
+  if (bpf_l4_csum_replace(skb, l4c->off, gw, daddr, l4c->flags)) goto err;
+  if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &daddr, sizeof(daddr), 0)) goto err;
+  int rc = ipip_encap(skb, out_ip, node_ip, nic);
+  if (rc) return encap_failed(rc);
+  count(C_XPEER_OUT);
+  return bpf_redirect_neigh(nic, NULL, 0, 0);
+err:
+  count(C_OUT_ERR);
+  return TC_ACT_SHOT;
+deny:
+  count(C_OUT_DENIED);
+  return TC_ACT_SHOT;
+}
+
 // peer_request passes a pod's TCP/UDP packet to gateway:port on to the pod that
 // owns that peer port, when the owner's declaration names the sender: DNAT
 // gateway -> owner pod IP (the port and the sender's address stay), the
@@ -899,7 +1151,7 @@ static __always_inline int peer_request(struct __sk_buff *skb, struct ethhdr *et
                                         struct l4_ports *l4, void *data_end, __u8 proto, struct l4_csum *l4c) {
   struct port_key pk = {.proto = proto, .port = l4->dest};
   struct pod_dest *dst = bpf_map_lookup_elem(&netdp_peer_ports, &pk);
-  if (!dst) goto deny;
+  if (!dst) return xpeer_request(skb, eth, ip, l4, data_end, proto, l4c);
   // Kept across helper calls: 64-bit, so their spills stay 64-bit (see egress_snat).
   __u64 src_ip = ip->saddr, dst_ip = dst->pod_ip;
   opaque64(src_ip);
@@ -920,28 +1172,7 @@ static __always_inline int peer_request(struct __sk_buff *skb, struct ethhdr *et
   __builtin_memcpy(macs, dst->pod_mac, ETH_ALEN);
   __builtin_memcpy(macs + ETH_ALEN, dst->host_mac, ETH_ALEN);
 
-  struct flow_key fk = {
-      .client_ip = src_ip, .pod_ip = dst_ip, .client_port = l4->source, .port = l4->dest, .proto = proto};
-  __u64 now = bpf_ktime_get_coarse_ns();
-  struct peer_flow nf = {.seen = now, .ifindex = skb->ifindex};
-  __builtin_memcpy(nf.pod_mac, eth->h_source, ETH_ALEN);
-  __builtin_memcpy(nf.host_mac, eth->h_dest, ETH_ALEN);
-  // An entry from another veth (the sender made again under the same IP) is
-  // replaced; a current one is refreshed at most once per FLOW_REFRESH_NS.
-  struct peer_flow *pf;
-  if (pure_syn) {
-    pf = bpf_map_lookup_elem(&netdp_peer_flows_syn, &fk);
-    if (!pf || pf->ifindex != nf.ifindex)
-      bpf_map_update_elem(&netdp_peer_flows_syn, &fk, &nf, BPF_ANY);
-    else if (now - pf->seen > FLOW_REFRESH_NS)
-      pf->seen = now;
-  } else {
-    pf = bpf_map_lookup_elem(&netdp_peer_flows, &fk);
-    if (!pf || pf->ifindex != nf.ifindex)
-      bpf_map_update_elem(&netdp_peer_flows, &fk, &nf, BPF_ANY);
-    else if (now - pf->seen > FLOW_REFRESH_NS)
-      pf->seen = now;
-  }
+  record_peer_flow(skb, eth, src_ip, dst_ip, l4, proto, pure_syn);
 
   __u32 gw = PEER_GW_ADDR, daddr = dst_ip;
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, gw, daddr, sizeof(daddr))) goto err;
@@ -1014,6 +1245,183 @@ deny:
   return TC_ACT_SHOT;
 }
 
+// xpeer_reply passes a pod's TCP/UDP packet to a pod of another node
+// (netdp_xpeer_pods) only as the answer on a connection that pod opened to
+// one of this pod's peer ports, still allowed, seen recently and from the
+// node that still runs the dialler: IPIP to that node out of the bound NIC,
+// the addresses unchanged (the dialler's node turns the source back into the
+// gateway). Anything else is dropped: a pod reaches a pod of another node only
+// through that pod's peer ports.
+static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, struct l4_ports *l4, void *data_end,
+                                       __u8 proto) {
+  // Kept across helper calls: 64-bit, so their spills stay 64-bit (see egress_snat).
+  __u64 own_ip = ip->saddr, peer_ip = ip->daddr;
+  opaque64(own_ip);
+  opaque64(peer_ip);
+  struct port_key pk = {.proto = proto, .port = l4->source};
+  struct pod_dest *own = bpf_map_lookup_elem(&netdp_peer_ports, &pk);
+  if (!own || own->pod_ip != (__u32)own_ip) goto deny;
+  struct peer_allow_key ak = {.src_ip = peer_ip, .dst_ip = own_ip, .proto = proto, .port = l4->source};
+  if (!bpf_map_lookup_elem(&netdp_peer_allow, &ak)) goto deny;
+  if (proto == IPPROTO_TCP) {
+    // A pure SYN is never a reply. Checked again where the flags are read.
+    struct tcphdr *th = (struct tcphdr *)l4;
+    if ((void *)(th + 1) > data_end) goto deny;
+    if (th->syn && !th->ack) goto deny;
+  }
+  struct flow_key fk = {
+      .client_ip = peer_ip, .pod_ip = own_ip, .client_port = l4->dest, .port = l4->source, .proto = proto};
+  struct xpeer_flow *xf = bpf_map_lookup_elem(&netdp_xpeer_flows, &fk);
+  // A handshake in progress is answered from the half-open table.
+  if (!xf && proto == IPPROTO_TCP) xf = bpf_map_lookup_elem(&netdp_xpeer_flows_syn, &fk);
+  if (!xf || !fresh(xf->seen, bpf_ktime_get_coarse_ns(), flow_timeout(proto))) {
+    count(C_OUT_NO_FLOW);
+    return TC_ACT_SHOT;
+  }
+  __u32 dialler = peer_ip;
+  __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &dialler);
+  if (!node || *node != xf->node_ip) goto deny;
+  __u64 node_ip = *node, out_ip, nic;
+  opaque64(node_ip);
+  if (!xpeer_out(&out_ip, &nic)) goto deny;
+  opaque64(out_ip);
+  opaque64(nic);
+  int rc = ipip_encap(skb, out_ip, node_ip, nic);
+  if (rc) return encap_failed(rc);
+  count(C_XPEER_REPLY);
+  return bpf_redirect_neigh(nic, NULL, 0, 0);
+deny:
+  count(C_OUT_DENIED);
+  return TC_ACT_SHOT;
+}
+
+// xpeer_ingress takes IPIP from the NIC whose inner destination is a pod of
+// this node (no l4lb sends that). It is delivered only when the inner source
+// is a pod of another node that netdp_xpeer_pods places on the outer source,
+// and it is either
+//   - the answer on a connection a pod here (the inner destination) opened to
+//     that pod's peer port (netdp_xpeer_ports, netdp_peer_allow, a recent entry
+//     in netdp_peer_flows, the dialler still on that veth), not a pure SYN:
+//     decap, SNAT the owner's IP -> gateway, the dialler's MACs,
+//     bpf_redirect_peer into it; or
+//   - a packet to a peer port of the inner destination (netdp_peer_ports) whose
+//     declaration names the inner source (netdp_peer_allow): decap, the owner's
+//     MACs, bpf_redirect_peer into it, and the connection recorded
+//     (netdp_xpeer_flows, netdp_xpeer_flows_syn) so the owner may answer.
+// Anything else is dropped: from an undeclared node, a source its node does
+// not run, to a port the destination did not declare for the source.
+static __always_inline int xpeer_ingress(struct __sk_buff *skb, struct iphdr *outer, struct iphdr *inner,
+                                         void *data_end) {
+  if (!plain_ipv4(inner)) goto deny;
+  __u8 proto = inner->protocol;
+  struct l4_csum l4c;
+  struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
+  if (!l4) goto deny;
+  // Kept across helper calls: 64-bit, so their spills stay 64-bit (see egress_snat).
+  __u64 node_ip = outer->saddr, src_ip = inner->saddr, dst_ip = inner->daddr;
+  opaque64(node_ip);
+  opaque64(src_ip);
+  opaque64(dst_ip);
+  __u32 src = src_ip;
+  __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &src);
+  if (!node || *node != (__u32)node_ip) goto deny;
+  // The agent keeps the remote pods apart from the pods here; checked anyway.
+  if (bpf_map_lookup_elem(&netdp_pod_veth, &src)) goto deny;
+  int pure_syn = 0;
+  if (proto == IPPROTO_TCP) {
+    // Read now (the decap invalidates the packet pointers), and checked again
+    // where the flags are read (see the egress's local_out path).
+    struct tcphdr *th = (struct tcphdr *)l4;
+    if ((void *)(th + 1) > data_end) goto deny;
+    pure_syn = th->syn && !th->ack;
+  }
+  __u16 sport = l4->source, dport = l4->dest;
+  __u8 macs[2 * ETH_ALEN];
+  __u64 ifindex;
+
+  // An answer to a dialler here?
+  struct port_key pk = {.proto = proto, .port = sport};
+  __u32 *owner = bpf_map_lookup_elem(&netdp_xpeer_ports, &pk);
+  if (owner && *owner == (__u32)src_ip && !pure_syn) {
+    struct flow_key fk = {
+        .client_ip = dst_ip, .pod_ip = src_ip, .client_port = dport, .port = sport, .proto = proto};
+    struct peer_flow *pf = bpf_map_lookup_elem(&netdp_peer_flows, &fk);
+    if (!pf && proto == IPPROTO_TCP) pf = bpf_map_lookup_elem(&netdp_peer_flows_syn, &fk);
+    struct peer_allow_key ak = {.src_ip = dst_ip, .dst_ip = src_ip, .proto = proto, .port = sport};
+    __u32 dialler = dst_ip;
+    __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &dialler);
+    if (pf && fresh(pf->seen, bpf_ktime_get_coarse_ns(), flow_timeout(proto)) &&
+        bpf_map_lookup_elem(&netdp_peer_allow, &ak) && veth && *veth == pf->ifindex) {
+      ifindex = pf->ifindex;
+      opaque64(ifindex);
+      __builtin_memcpy(macs, pf->pod_mac, ETH_ALEN);
+      __builtin_memcpy(macs + ETH_ALEN, pf->host_mac, ETH_ALEN);
+      if (ipip_decap(skb)) goto err;
+      __u32 gw = PEER_GW_ADDR, own = src_ip;
+      if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, own, gw, sizeof(gw))) goto err;
+      if (bpf_l4_csum_replace(skb, l4c.off, own, gw, l4c.flags)) goto err;
+      if (bpf_skb_store_bytes(skb, IP_OFF_SADDR, &gw, sizeof(gw), 0)) goto err;
+      if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
+      count(C_XPEER_IN_REPLY);
+      return bpf_redirect_peer(ifindex, 0);
+    }
+  }
+
+  // A packet to a peer port here.
+  pk.port = dport;
+  struct pod_dest *dst = bpf_map_lookup_elem(&netdp_peer_ports, &pk);
+  if (!dst || dst->pod_ip != (__u32)dst_ip) goto deny;
+  struct peer_allow_key ak = {.src_ip = src_ip, .dst_ip = dst_ip, .proto = proto, .port = dport};
+  if (!bpf_map_lookup_elem(&netdp_peer_allow, &ak)) goto deny;
+  ifindex = dst->ifindex;
+  opaque64(ifindex);
+  __builtin_memcpy(macs, dst->pod_mac, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, dst->host_mac, ETH_ALEN);
+  struct flow_key fk = {
+      .client_ip = src_ip, .pod_ip = dst_ip, .client_port = sport, .port = dport, .proto = proto};
+  __u64 now = bpf_ktime_get_coarse_ns();
+  struct xpeer_flow nf = {.seen = now, .node_ip = node_ip};
+  // An entry from another node (the dialler moved under the same IP) is
+  // replaced; a current one is refreshed at most once per FLOW_REFRESH_NS.
+  struct xpeer_flow *xf;
+  if (pure_syn) {
+    xf = bpf_map_lookup_elem(&netdp_xpeer_flows_syn, &fk);
+    if (!xf || xf->node_ip != nf.node_ip)
+      bpf_map_update_elem(&netdp_xpeer_flows_syn, &fk, &nf, BPF_ANY);
+    else if (now - xf->seen > FLOW_REFRESH_NS)
+      xf->seen = now;
+  } else {
+    xf = bpf_map_lookup_elem(&netdp_xpeer_flows, &fk);
+    if (!xf || xf->node_ip != nf.node_ip)
+      bpf_map_update_elem(&netdp_xpeer_flows, &fk, &nf, BPF_ANY);
+    else if (now - xf->seen > FLOW_REFRESH_NS)
+      xf->seen = now;
+  }
+  if (ipip_decap(skb)) goto err;
+  if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
+  count(C_XPEER_IN);
+  return bpf_redirect_peer(ifindex, 0);
+err:
+  count(C_IN_ERR);
+  return TC_ACT_SHOT;
+deny:
+  count(C_XPEER_IN_DENIED);
+  return TC_ACT_SHOT;
+}
+
+// ipip_to_pod_drop drops an IPIP packet netdp_ingress cannot read in place
+// (the inner header at inner_off, not in the linear data, or behind outer
+// options) when its inner destination is a pod of this node; anything else is
+// left to the kernel.
+static __always_inline int ipip_to_pod_drop(struct __sk_buff *skb, __u64 inner_off) {
+  __u32 dst;
+  if (bpf_skb_load_bytes(skb, inner_off + __builtin_offsetof(struct iphdr, daddr), &dst, sizeof(dst)))
+    return TC_ACT_OK;
+  if (!bpf_map_lookup_elem(&netdp_pod_veth, &dst)) return TC_ACT_OK;
+  count(C_XPEER_IN_DENIED);
+  return TC_ACT_SHOT;
+}
+
 SEC("tc")
 int netdp_ingress(struct __sk_buff *skb) {
   void *data = (void *)(long)skb->data;
@@ -1024,19 +1432,33 @@ int netdp_ingress(struct __sk_buff *skb) {
   struct iphdr *inner = (void *)(outer + 1);
   if ((void *)(outer + 1) > data_end) return TC_ACT_OK;
   if (eth->h_proto != bpf_htons(ETH_P_IP)) return TC_ACT_OK;
-  if (!plain_ipv4(outer)) return TC_ACT_OK;
+  if (!plain_ipv4(outer)) {
+    // IPIP with options or in fragments is never a peer packet (netdp
+    // sends neither). One to a pod of this node is dropped, so that the kernel
+    // cannot decap it unchecked: dropping the first fragment is enough, as
+    // the kernel cannot reassemble the rest without it.
+    if (outer->version == 4 && outer->ihl >= 5 && outer->protocol == IPPROTO_IPIP &&
+        (outer->frag_off & bpf_htons(IP_OFFSET)) == 0)
+      return ipip_to_pod_drop(skb, IP_OFF + outer->ihl * 4);
+    return TC_ACT_OK;
+  }
   if (outer->protocol == IPPROTO_ICMP)
     return ingress_snat_icmp(skb, outer->daddr, outer->saddr, IP_OFF + bpf_ntohs(outer->tot_len));
   if (outer->protocol != IPPROTO_IPIP) return ingress_snat_reply(skb, outer, data_end);
-  if ((void *)(inner + 1) > data_end) return TC_ACT_OK;
+  if ((void *)(inner + 1) > data_end) return ipip_to_pod_drop(skb, L4_OFF);
 
-  if (!bpf_map_lookup_elem(&netdp_lb_srcs, &outer->saddr)) {
-    count(C_IN_NOT_LB_SRC);
+  int lb = bpf_map_lookup_elem(&netdp_lb_srcs, &outer->saddr) != NULL;
+  struct config *cfg = get_config();
+  if (!lb || !cfg || cfg->vip == 0 || inner->daddr != cfg->vip) {
+    // Not the l4lb's steering. IPIP to a pod of this node can only be a peer
+    // connection from another node: delivered or dropped, never left to the
+    // kernel (whose IPIP decap and forwarding would pass it unchecked).
+    __u32 idst = inner->daddr;
+    if (bpf_map_lookup_elem(&netdp_pod_veth, &idst)) return xpeer_ingress(skb, outer, inner, data_end);
+    if (!lb) count(C_IN_NOT_LB_SRC);
     return TC_ACT_OK;
   }
-  struct config *cfg = get_config();
-  if (!cfg || cfg->vip == 0) return TC_ACT_OK;
-  if (!plain_ipv4(inner) || inner->daddr != cfg->vip) return TC_ACT_OK;
+  if (!plain_ipv4(inner)) return TC_ACT_OK;
   __u8 proto = inner->protocol;
   struct l4_csum l4c;
   struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
@@ -1130,6 +1552,8 @@ int netdp_egress(struct __sk_buff *skb) {
   // port of the pod is not taken by them.
   if (daddr == PEER_GW_ADDR) return peer_request(skb, eth, ip, l4, data_end, proto, &l4c);
   if (to_pod) return peer_reply(skb, ip, l4, data_end, proto, &l4c);
+  // Pod to a pod of another node: likewise, only as a peer port's answer.
+  if (bpf_map_lookup_elem(&netdp_xpeer_pods, &daddr)) return xpeer_reply(skb, ip, l4, data_end, proto);
 
   struct out_key key = {.pod_ip = ip->saddr, .proto = proto, .port = l4->source};
   if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) {
