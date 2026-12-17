@@ -329,6 +329,9 @@ type Engine struct {
 	known bool
 	// waitLogged: Converge has said once that it waits for the first Apply.
 	waitLogged bool
+	// applied is the order of the last push ApplyAt applied (guarded by mu). In
+	// memory only: a restarted agent has no handler left from before.
+	applied PushOrder
 	// limitErrs is the last failure to read or apply a container's limits, by
 	// name (guarded by mu; cleared on success).
 	limitErrs map[string]string
@@ -407,6 +410,32 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 func (e *Engine) Apply(ctx context.Context, specs []Spec) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.replaceLocked(ctx, specs)
+}
+
+// ApplyAt is Apply for a push from the control plane, order being its place
+// among the pushes (PushOrder). A push sent before one already applied replaces
+// nothing and gets an error wrapping ErrStalePush: its handler waited for the
+// lock (held by a converge, which talks to the runtime) while the newer push
+// went through, and must not put the older set back. The check and the replace
+// are one critical section.
+func (e *Engine) ApplyAt(ctx context.Context, order PushOrder, specs []Spec) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.applyAtLocked(ctx, order, specs)
+}
+
+func (e *Engine) applyAtLocked(ctx context.Context, order PushOrder, specs []Spec) error {
+	if order.before(e.applied) {
+		return fmt.Errorf("%w: generation %d on connection %d, but generation %d on connection %d is already applied",
+			ErrStalePush, order.Gen, order.Conn, e.applied.Gen, e.applied.Conn)
+	}
+	e.applied = order
+	return e.replaceLocked(ctx, specs)
+}
+
+// replaceLocked makes specs the desired set and converges once.
+func (e *Engine) replaceLocked(ctx context.Context, specs []Spec) error {
 	next := make(map[string]Spec, len(specs))
 	for _, s := range specs {
 		next[s.Name] = s

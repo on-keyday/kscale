@@ -310,6 +310,9 @@ func containerLoop(ctx context.Context, store ContainerDesired, secrets Containe
 		req, withheld := containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
 			return broker.MatchSpecificity(item.Node, "workload", p) > 0
 		}, secrets, known)
+		// The agent refuses a push older than one it applied (a handler that waited
+		// while a newer push went through), by this generation.
+		req.Generation = gen
 		err = node.apply(ctx, p, req)
 		if err != nil {
 			// The count only: the request carries secret values.

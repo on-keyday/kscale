@@ -348,3 +348,28 @@ func TestStatusWithheld(t *testing.T) {
 		t.Fatalf("another resource = %q", got)
 	}
 }
+
+// Each push carries the generation it read the desired state at, the one its
+// status records: the agent refuses a push older than one it applied by it. A
+// workload_secret change moves it too (the push is stamped with the larger of
+// the two stores' generations).
+func TestContainerPushCarriesItsGeneration(t *testing.T) {
+	store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}}
+	secrets := &fakeSecretStore{}
+	nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
+	status := NewStatus()
+	var sent []uint64
+	send := func(_ context.Context, _ *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
+		sent = append(sent, req.Generation)
+		return nil
+	}
+	containerLoop(context.Background(), store, secrets, nodes, status, slog.Default(), fakeAgent{send: send})
+	genA := store.apply("a")
+	genS := secrets.apply()
+	if len(sent) != 2 || sent[0] != genA || sent[1] != genS || genS <= genA {
+		t.Fatalf("pushes carried generations %v, want [%d %d]", sent, genA, genS)
+	}
+	if e, _ := status.Get("container", ""); !e.OK || e.Generation != genS {
+		t.Fatalf("status = %+v, want OK at %d", e, genS)
+	}
+}

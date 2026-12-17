@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/on-keyday/kscale/client"
@@ -130,6 +132,9 @@ func main() {
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
 	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects}
+	// conns numbers the connections to the control plane: RegisterExtra runs once
+	// per connection, after the previous one has ended (workload.PushOrder.Conn).
+	var conns atomic.Uint64
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,
 		DataDir:      *dataDir,
@@ -140,7 +145,7 @@ func main() {
 		FileDir:      *fileDir,
 		Hooks:        hooks,
 		RegisterExtra: func(mgr *rpc.RPCManager) {
-			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, objects: objects, podSubnetFile: *podSubnetFile, logger: logger})
+			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), logger: logger})
 		},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("workloadagent exited", "error", err)
@@ -149,6 +154,7 @@ func main() {
 }
 
 // workloadService adapts the workload.Engine to the WorkloadService RPC surface.
+// One is registered per connection to the control plane.
 type workloadService struct {
 	pb.UnimplementedWorkloadServiceServer
 	engine  *workload.Engine
@@ -157,7 +163,10 @@ type workloadService struct {
 	// podSubnetFile is where SetPodSubnet writes the node's pod subnet for
 	// the CNI plugin.
 	podSubnetFile string
-	logger        *slog.Logger
+	// conn numbers the connection this service answers on (1, 2, ... in the
+	// order the agent opened them): the Conn of its pushes' workload.PushOrder.
+	conn   uint64
+	logger *slog.Logger
 }
 
 // SetPodSubnet writes the node's pod subnet (the pod_subnet resource) where the
@@ -414,7 +423,14 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 		}
 		specs = append(specs, specFromProto(c, own))
 	}
-	err := s.engine.Apply(ctx, specs)
+	err := s.engine.ApplyAt(ctx, workload.PushOrder{Conn: s.conn, Gen: req.Generation}, specs)
+	if errors.Is(err, workload.ErrStalePush) {
+		// A newer push went through while this one waited: nothing changed. The
+		// caller is usually gone (its connection dropped); the error reaches the
+		// control plane's status otherwise.
+		s.logger.Warn("workload: older ApplyContainers not applied", "error", err)
+		return nil, err
+	}
 	s.sync.run(ctx) // also after a partial failure: the converged part is live
 	if err != nil {
 		return nil, err

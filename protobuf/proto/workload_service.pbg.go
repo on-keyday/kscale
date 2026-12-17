@@ -1399,6 +1399,7 @@ func (p *WorkloadServiceSecret) Append(w []byte) ([]byte, error) {
 type WorkloadServiceApplyContainersRequest struct {
 	Containers []*WorkloadServiceContainerSpec `json:"containers,omitempty"`
 	Secrets    []*WorkloadServiceSecret        `json:"secrets,omitempty"`
+	Generation uint64                          `json:"generation,omitempty"`
 }
 
 func (p *WorkloadServiceApplyContainersRequest) Read(data io.Reader) error {
@@ -1438,6 +1439,12 @@ func (p *WorkloadServiceApplyContainersRequest) Read(data io.Reader) error {
 				}
 				p.Secrets = append(p.Secrets, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Generation unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Generation = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1481,6 +1488,12 @@ func (p *WorkloadServiceApplyContainersRequest) ReadBuffer(data *bytes.Reader) e
 				}
 				p.Secrets = append(p.Secrets, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Generation unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Generation = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1521,6 +1534,12 @@ func (p *WorkloadServiceApplyContainersRequest) Decode(data []byte) error {
 				}
 				p.Secrets = append(p.Secrets, tmp)
 			}
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Generation unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Generation = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1565,6 +1584,14 @@ func (p *WorkloadServiceApplyContainersRequest) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.Generation != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Generation)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceApplyContainersRequest) EncodeBuffer(w *bytes.Buffer) error {
@@ -1599,6 +1626,14 @@ func (p *WorkloadServiceApplyContainersRequest) EncodeBuffer(w *bytes.Buffer) er
 			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
 			field.SetValueData(mBuf)
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Generation != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Generation)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1639,6 +1674,16 @@ func (p *WorkloadServiceApplyContainersRequest) Append(w []byte) ([]byte, error)
 			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
 			field.SetValueData(mBuf)
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Generation != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Generation)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

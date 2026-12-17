@@ -65,6 +65,13 @@ message WorkloadServiceApplyContainersRequest {
     // the values of its own containers' secret_env only. A reference with no entry
     // here (the secret does not exist) fails that container's create.
     repeated WorkloadServiceSecret secrets = 2;
+    // The control plane's desired-state generation this set was read at
+    // (desiredstate.NextGeneration; a control plane that predates the field
+    // sends 0 throughout). The agent refuses a push whose generation is below one it
+    // has applied on the same connection, and any push from an earlier
+    // connection than the last applied one: a handler that waited while a newer
+    // push went through must not put the older set back (workload.PushOrder).
+    uint64 generation = 3;
 }
 
 // ContainerStatus is the observed state of one managed container. A desired

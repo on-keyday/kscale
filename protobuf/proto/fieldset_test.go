@@ -33,7 +33,7 @@ func TestKnownFieldsReadsTheGeneratedType(t *testing.T) {
 
 	// A message with message-typed fields works too.
 	req, err := KnownFields[WorkloadServiceApplyContainersRequest]()
-	if err != nil || len(req) != 2 || req[0].Name != "containers" || req[1].Name != "secrets" {
+	if err != nil || len(req) != 3 || req[0].Name != "containers" || req[1].Name != "secrets" || req[2].Name != "generation" {
 		t.Fatalf("ApplyContainersRequest fields = %+v, %v", req, err)
 	}
 }
