@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cilium/ebpf"
 	"github.com/vishvananda/netlink"
 
 	"github.com/on-keyday/kscale/workload"
@@ -506,12 +507,11 @@ func TestXPeerIngressDropsUnreadableIPIPToAPod(t *testing.T) {
 	}
 }
 
-// A packet that no longer fits the NIC once encapsulated is dropped and
-// counted, not sent oversized.
-func TestXPeerEncapDropsWhatNoLongerFits(t *testing.T) {
-	d := loadXPeerForTest(t)
-	// An Ethernet device of this netns (the test container's eth0, say):
-	// the MTU check counts its link-layer header.
+// bindTestNIC points d at an Ethernet device of this netns (the test
+// container's eth0, say), so that the MTU check has a device whose
+// link-layer header it counts, and returns that device's MTU.
+func bindTestNIC(t *testing.T, d *Datapath) int {
+	t.Helper()
 	links, err := netlink.LinkList()
 	if err != nil {
 		t.Skipf("list links: %v", err)
@@ -535,22 +535,213 @@ func TestXPeerEncapDropsWhatNoLongerFits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A UDP datagram whose IPv4 packet is exactly the MTU: it fits the pod's
-	// link, not the NIC once 20 bytes are added; 20 bytes less fits.
-	send := func(ipLen int) uint32 {
-		payload := make([]byte, ipLen-20-8)
-		dg := udpDatagram(podA, gwIP, 40001, 7001, payload, false)
-		frame := append(eth(hostMAC, podMAC), append(ipHeader(podA, gwIP, 17, len(dg)), dg...)...)
-		ret, _ := run(t, d.coll.Programs["netdp_egress"], frame)
-		return ret
+	return mtu
+}
+
+// sized is a frame from src to dst whose IPv4 packet is ipLen bytes long:
+// a UDP datagram, or a TCP segment (flags) with DF set.
+func sized(src, dst netip.Addr, proto byte, sport, dport uint16, flags byte, ipLen int) []byte {
+	var l4 []byte
+	if proto == 17 {
+		l4 = udpDatagram(src, dst, sport, dport, make([]byte, ipLen-20-8), false)
+	} else {
+		l4 = tcpSegmentFlags(src, dst, sport, dport, flags, make([]byte, ipLen-20-20))
 	}
-	if ret := send(mtu); ret != tcActShot {
-		t.Errorf("MTU-sized packet: verdict %d, want TC_ACT_SHOT", ret)
+	frame := append(eth(hostMAC, podMAC), append(ipHeader(src, dst, proto, len(l4)), l4...)...)
+	if proto == 6 {
+		frame = withDF(frame)
 	}
-	if n := counter(t, d, "xpeer_too_big"); n != 1 {
-		t.Errorf("xpeer_too_big = %d, want 1", n)
+	return frame
+}
+
+// verifyTooBig checks that out is the ICMP Fragmentation Needed the pod gets
+// for in: from the gateway to in's source, back to the MAC in came from,
+// carrying pmtu and quoting the head of in's IPv4 packet unchanged.
+func verifyTooBig(t *testing.T, name string, out, in []byte, pmtu int) {
+	t.Helper()
+	if len(out) != 14+20+8+28 {
+		t.Fatalf("%s: frame of %d bytes, want %d", name, len(out), 14+20+8+28)
 	}
-	if ret := send(mtu - 20); ret != tcActRedirect {
-		t.Errorf("packet of MTU-20: verdict %d, want TC_ACT_REDIRECT", ret)
+	if !bytesEqual(out[0:6], in[6:12]) || !bytesEqual(out[6:12], in[0:6]) {
+		t.Errorf("%s: eth %x -> %x, want %x -> %x (back to the pod)", name, out[6:12], out[0:6], in[0:6], in[6:12])
+	}
+	if et := binary.BigEndian.Uint16(out[12:14]); et != 0x0800 {
+		t.Errorf("%s: ethertype %#x, want IPv4", name, et)
+	}
+	ip := out[14:34]
+	if ip[0] != 0x45 || ip[9] != 1 || ip[8] != 64 {
+		t.Errorf("%s: IPv4 version/ihl %#x protocol %d ttl %d, want 0x45, 1 (ICMP), 64", name, ip[0], ip[9], ip[8])
+	}
+	if got := binary.BigEndian.Uint16(ip[2:]); got != 20+8+28 {
+		t.Errorf("%s: total length %d, want %d", name, got, 20+8+28)
+	}
+	if c := csum(ip, 0); c != 0 {
+		t.Errorf("%s: IPv4 checksum invalid (residue %#x)", name, c)
+	}
+	if got := netip.AddrFrom4([4]byte(ip[12:16])); got != gwIP {
+		t.Errorf("%s: src = %v, want the gateway %v", name, got, gwIP)
+	}
+	if got, want := netip.AddrFrom4([4]byte(ip[16:20])), netip.AddrFrom4([4]byte(in[26:30])); got != want {
+		t.Errorf("%s: dst = %v, want the sender %v", name, got, want)
+	}
+	icmp := out[34 : 34+8+28]
+	if icmp[0] != 3 || icmp[1] != 4 {
+		t.Errorf("%s: ICMP type %d code %d, want 3 (Destination Unreachable) 4 (Fragmentation Needed)", name, icmp[0], icmp[1])
+	}
+	if got := int(binary.BigEndian.Uint16(icmp[6:8])); got != pmtu {
+		t.Errorf("%s: next-hop MTU %d, want %d", name, got, pmtu)
+	}
+	if got := binary.BigEndian.Uint16(icmp[4:6]); got != 0 {
+		t.Errorf("%s: unused field %#x, want 0", name, got)
+	}
+	if c := csum(icmp, 0); c != 0 {
+		t.Errorf("%s: ICMP checksum invalid (residue %#x)", name, c)
+	}
+	if !bytesEqual(icmp[8:], in[14:14+28]) {
+		t.Errorf("%s: quote %x, want the packet's head as sent %x", name, icmp[8:], in[14:14+28])
+	}
+}
+
+func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
+
+// A packet that would no longer fit the NIC once encapsulated is not sent:
+// the pod gets ICMP Fragmentation Needed from the gateway with the NIC's MTU
+// minus 20, quoting the packet as the pod sent it (to the gateway, for the
+// dialler), so its socket finds the error. 20 bytes less is encapsulated.
+// Both ways: the dialler's request and the owner's answer.
+func TestXPeerAnswersWhatNoLongerFits(t *testing.T) {
+	d := loadXPeerForTest(t)
+	mtu := bindTestNIC(t, d)
+	egress := d.coll.Programs["netdp_egress"]
+
+	// A's request to R's peer ports: UDP, and a TCP segment with DF.
+	for _, c := range []struct {
+		name  string
+		proto byte
+		port  uint16
+		flags byte
+	}{
+		{"udp request", 17, 7001, 0},
+		{"tcp request", 6, 7000, 0x18},
+	} {
+		in := sized(podA, gwIP, c.proto, 40001, c.port, c.flags, mtu)
+		ret, out := runGSO(t, egress, in, 0)
+		if ret != tcActRedirect {
+			t.Fatalf("%s of MTU: verdict %d, want TC_ACT_REDIRECT (back to the pod)", c.name, ret)
+		}
+		verifyTooBig(t, c.name+" of MTU", out, in, mtu-20)
+		small := sized(podA, gwIP, c.proto, 40001, c.port, c.flags, mtu-20)
+		ret, out = run(t, egress, small)
+		if ret != tcActRedirect {
+			t.Fatalf("%s of MTU-20: verdict %d, want TC_ACT_REDIRECT", c.name, ret)
+		}
+		if n := binary.BigEndian.Uint16(out[16:18]); int(n) != mtu {
+			t.Errorf("%s of MTU-20: outer total length %d, want %d", c.name, n, mtu)
+		}
+		verifyEncap(t, c.name+" of MTU-20", out, small, remoteNode)
+	}
+
+	// B's answer to R, on a connection R opened.
+	if ret, _ := run(t, d.coll.Programs["netdp_ingress"], fromNode(remoteNode, podSend(podR, podB, 17, 50000, 5353, 0, false))); ret != tcActRedirect {
+		t.Fatalf("R -> B: verdict %d", ret)
+	}
+	in := sized(podB, podR, 17, 5353, 50000, 0, mtu)
+	ret, out := runGSO(t, egress, in, 0)
+	if ret != tcActRedirect {
+		t.Fatalf("answer of MTU: verdict %d, want TC_ACT_REDIRECT (back to the pod)", ret)
+	}
+	verifyTooBig(t, "answer of MTU", out, in, mtu-20)
+	small := sized(podB, podR, 17, 5353, 50000, 0, mtu-20)
+	if ret, out = run(t, egress, small); ret != tcActRedirect {
+		t.Fatalf("answer of MTU-20: verdict %d, want TC_ACT_REDIRECT", ret)
+	}
+	verifyEncap(t, "answer of MTU-20", out, small, remoteNode)
+
+	if n := counter(t, d, "xpeer_too_big"); n != 3 {
+		t.Errorf("xpeer_too_big = %d, want 3", n)
+	}
+	if n := counter(t, d, "xpeer_out"); n != 2 {
+		t.Errorf("xpeer_out = %d, want 2 (only what fits)", n)
+	}
+	if n := counter(t, d, "xpeer_reply"); n != 1 {
+		t.Errorf("xpeer_reply = %d, want 1 (only what fits)", n)
+	}
+}
+
+// runGSO runs prog on in as a GSO packet of segment size gso (0: not GSO) on
+// the loopback device, and returns the verdict and the frame as it left,
+// trimmed to its length. The context is struct __sk_buff up to gso_size
+// (offsets from <linux/bpf.h>), which BPF_PROG_TEST_RUN takes from userspace.
+func runGSO(t *testing.T, prog *ebpf.Program, in []byte, gso uint32) (uint32, []byte) {
+	t.Helper()
+	const (
+		offIngressIfindex = 36
+		offIfindex        = 40
+		offGSOSegs        = 164
+		offGSOSize        = 176
+		ctxSize           = 192
+	)
+	ctx := make([]byte, ctxSize)
+	binary.NativeEndian.PutUint32(ctx[offIngressIfindex:], loIfindex)
+	binary.NativeEndian.PutUint32(ctx[offIfindex:], loIfindex)
+	if gso != 0 {
+		binary.NativeEndian.PutUint32(ctx[offGSOSegs:], 2)
+		binary.NativeEndian.PutUint32(ctx[offGSOSize:], gso)
+	}
+	opts := ebpf.RunOptions{Data: in, DataOut: make([]byte, len(in)+64), Context: ctx}
+	ret, err := prog.Run(&opts)
+	if err != nil {
+		if gso != 0 {
+			t.Skipf("test run with gso_size (kernel too old?): %v", err)
+		}
+		t.Fatalf("test run: %v", err)
+	}
+	return ret, opts.DataOut
+}
+
+// A GSO packet is cut into segments after encapsulation: it is sized by its
+// segments, not its length. Segments that would not fit even 20 bytes
+// shorter (a UDP GSO packet, whose segments cannot shrink, or segments larger
+// than the NIC's MTU) are answered with Fragmentation Needed, as a single
+// packet is; segments that fit are not. BPF_PROG_TEST_RUN builds a GSO skb
+// without a GSO type, which bpf_skb_adjust_room refuses: what is not answered
+// ends there (out_err) instead of in IPIP. TestXPeerRealFullSize encapsulates
+// real GSO packets.
+func TestXPeerSizesGSOBySegment(t *testing.T) {
+	d := loadXPeerForTest(t)
+	mtu := bindTestNIC(t, d)
+	egress := d.coll.Programs["netdp_egress"]
+	// Short frames: a GSO packet's length does not count, its segments do.
+	tcp := func() []byte { return sized(podA, gwIP, 6, 40001, 7000, 0x10, 200) }
+	udp := func() []byte { return sized(podA, gwIP, 17, 40001, 7001, 0, 200) }
+	for _, c := range []struct {
+		name   string
+		in     []byte
+		gso    int
+		answer bool
+	}{
+		{"tcp segments that fit encapsulated", tcp(), mtu - 20 - 40, false},
+		{"tcp segments larger than the NIC's MTU", tcp(), mtu - 40 + 1, true},
+		{"udp segments that fit encapsulated", udp(), mtu - 20 - 28, false},
+		{"udp segments that fit only unencapsulated", udp(), mtu - 28, true},
+	} {
+		big, errs := counter(t, d, "xpeer_too_big"), counter(t, d, "out_err")
+		ret, out := runGSO(t, egress, c.in, uint32(c.gso))
+		switch {
+		case c.answer:
+			if ret != tcActRedirect {
+				t.Fatalf("%s: verdict %d, want TC_ACT_REDIRECT (back to the pod)", c.name, ret)
+			}
+			verifyTooBig(t, c.name, out, c.in, mtu-20)
+		case ret == tcActRedirect:
+			verifyEncap(t, c.name, out, c.in, remoteNode)
+		case counter(t, d, "out_err") == errs+1:
+			// Refused by bpf_skb_adjust_room (no GSO type): not answered.
+		default:
+			t.Errorf("%s: verdict %d, want it encapsulated", c.name, ret)
+		}
+		if got := counter(t, d, "xpeer_too_big") - big; (got == 1) != c.answer {
+			t.Errorf("%s: xpeer_too_big +%d, want +%d", c.name, got, btoi(c.answer))
+		}
 	}
 }

@@ -87,7 +87,16 @@
 // dialler's node delivers it on the recorded connection with its source turned
 // back into the gateway. As between the pods of one node, nothing else passes,
 // and every packet is checked again. The LAN between the nodes is trusted:
-// nothing is encrypted, as for the l4lb's IPIP.
+// nothing is encrypted, as for the l4lb's IPIP. The outer header takes 20
+// bytes the pod's link MTU (by default the NIC's) does not leave: a packet
+// that would not fit the NIC once encapsulated is not fragmented but answered,
+// before any rewrite, with ICMP Fragmentation Needed from the gateway carrying
+// the NIC's MTU minus 20 (xpeer_fit, too_big_answer), so the pod's path MTU
+// discovery learns the tunnel's MTU (RFC 4459, RFC 1191): TCP sizes its
+// segments by it, a UDP socket that sets DF on everything (IP_PMTUDISC_DO)
+// gets EMSGSIZE for larger datagrams. A UDP socket on the default
+// (IP_PMTUDISC_WANT) fragments them itself, and fragments are not passed
+// (above). GSO segments that fit are sized on the way out instead.
 //
 // The VIP NAT is stateless: (proto, port) maps 1:1 to one pod, so no conntrack.
 // The egress SNAT keeps per-session state (netdp_snat, netdp_snat_rev).
@@ -118,6 +127,7 @@
 // Not from <linux/icmp.h>, which pulls in libc headers a BPF target lacks.
 #define ICMP_DEST_UNREACH 3
 #define ICMP_TIME_EXCEEDED 11
+#define ICMP_FRAG_NEEDED 4  // code of ICMP_DEST_UNREACH (RFC 792)
 #define ICMP_PARAMETERPROB 12
 
 // The fixed head of an ICMPv4 message: type, code, checksum and 4 bytes that
@@ -177,7 +187,7 @@ enum counter {
   C_XPEER_IN,       // IPIP from another node's dialler to a peer port here, decapped + redirected into the owner
   C_XPEER_IN_REPLY, // IPIP answering a dialler here, decapped, SNATed to the gateway + redirected into it
   C_XPEER_IN_DENIED,  // any other IPIP to a pod of this node (dropped)
-  C_XPEER_TOO_BIG,  // a peer packet that no longer fits the link once encapsulated (dropped)
+  C_XPEER_TOO_BIG,  // a peer packet that would not fit the link once encapsulated (answered to the pod with Fragmentation Needed)
   C_MAX,
 };
 
@@ -1020,22 +1030,15 @@ static __always_inline __u16 ipv4_csum(struct iphdr *h) {
 // neighbour lookup fill in the Ethernet addresses. The outer header copies the
 // inner TOS and DF bit, with TTL 64; the identification is the inner one when
 // DF is set and random when not (the outer packet may then be fragmented, and
-// two pods' inner IDs may collide). A GSO packet's segment size shrinks by the
-// 20 bytes. UDP GSO, whose segment size is the datagram boundary, cannot
-// shrink: it is tried again with the size kept (BPF_F_ADJ_ROOM_FIXED_GSO).
-// A packet is not fragmented here: one that no longer fits the NIC's MTU
-// (any non-GSO packet longer than the MTU minus 20, such as a single
-// full-size TCP segment) is dropped and counted, and its sender learns nothing
-// (no ICMP). Peer traffic between nodes is reliable only once the pods' MTU
-// leaves room for the outer header (RFC 4459: the CNI lowers it).
-// Returns 0, 1 when the packet is too big, or -1 with the frame possibly
-// changed (the caller drops it in both cases).
-static __always_inline int ipip_encap(struct __sk_buff *skb, __u32 saddr, __u32 daddr, __u32 nic) {
+// two pods' inner IDs may collide). flags is what xpeer_fit chose for a GSO
+// packet: its segment size shrinks by the 20 bytes (TCP only) unless it
+// carries BPF_F_ADJ_ROOM_FIXED_GSO. The caller has checked the size
+// (xpeer_fit): nothing is checked or fragmented here.
+// Returns 0, or -1 with the frame possibly changed (the caller drops it).
+static __always_inline int ipip_encap(struct __sk_buff *skb, __u32 saddr, __u32 daddr, __u64 flags) {
   struct iphdr in;
   if (bpf_skb_load_bytes(skb, IP_OFF, &in, sizeof(in))) return -1;
-  if (bpf_skb_adjust_room(skb, sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_ENCAP_L3_IPV4) &&
-      bpf_skb_adjust_room(skb, sizeof(struct iphdr), BPF_ADJ_ROOM_MAC,
-                          BPF_F_ADJ_ROOM_ENCAP_L3_IPV4 | BPF_F_ADJ_ROOM_FIXED_GSO))
+  if (bpf_skb_adjust_room(skb, sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, flags | BPF_F_ADJ_ROOM_ENCAP_L3_IPV4))
     return -1;
   // Only a GSO packet comes near the limit; segmentation writes each
   // segment's own length.
@@ -1055,11 +1058,115 @@ static __always_inline int ipip_encap(struct __sk_buff *skb, __u32 saddr, __u32 
   };
   out.check = ipv4_csum(&out);
   if (bpf_skb_store_bytes(skb, IP_OFF, &out, sizeof(out), 0)) return -1;
-  // Only a non-GSO packet is checked (flags 0): a GSO packet's segments were
-  // sized above. An error (no such device) is left to the redirect.
-  __u32 mtu = 0;
-  if (bpf_check_mtu(skb, nic, &mtu, 0, 0) > 0) return 1;
   return 0;
+}
+
+// What xpeer_fit finds for a pod's packet bound for IPIP.
+enum fit {
+  FIT,         // fits the NIC once encapsulated (or the NIC is unknown: left to the redirect)
+  FIT_ANSWER,  // does not: answer the pod with Fragmentation Needed (too_big_answer)
+};
+
+// xpeer_fit checks, before anything is rewritten, whether a pod's packet
+// (an option-less IPv4 header, then proto's header at L4_OFF) still fits the
+// NIC once 20 bytes of outer header are added (RFC 4459: the pod's link MTU
+// does not leave that room; the default pod MTU is the NIC's). The packet is
+// not fragmented: one that does not fit is answered (FIT_ANSWER) with the IPv4
+// MTU it would have to keep to (*pmtu, the NIC's MTU minus 20), so the pod's
+// path MTU discovery (RFC 1191) finds the tunnel's MTU. The answer goes
+// whether DF is set or not: nothing here can fragment, and Linux takes the
+// next-hop MTU either way. A GSO packet is cut into segments on the way out,
+// so its segments are checked instead: segments that fit keep their size
+// (*flags = BPF_F_ADJ_ROOM_FIXED_GSO); TCP segments that fit once 20 bytes
+// shorter shrink (ipip_encap: the pod's link MTU is the NIC's); anything else
+// (UDP GSO, whose segment size is the datagram boundary, or a pod MTU above
+// the NIC's) is answered.
+static __always_inline enum fit xpeer_fit(struct __sk_buff *skb, __u32 nic, __u8 proto, __u32 *pmtu, __u64 *flags) {
+  *flags = 0;
+  *pmtu = 0;
+  __u32 mtu = 0;
+  // len_diff 20 on the frame as the pod sent it. A GSO packet passes here
+  // (flags 0): segmentation sizes its segments.
+  long rc = bpf_check_mtu(skb, nic, &mtu, sizeof(struct iphdr), 0);
+  if (rc < 0 || mtu <= sizeof(struct iphdr)) return FIT;
+  *pmtu = mtu - sizeof(struct iphdr);
+  if (rc > 0) return FIT_ANSWER;
+  __u32 gso = skb->gso_size;
+  if (gso == 0) return FIT;
+  // One segment's inner IPv4 packet: the headers and gso_size bytes of payload.
+  __u32 seg = sizeof(struct iphdr) + gso;
+  if (proto == IPPROTO_TCP) {
+    __u8 doff;
+    if (bpf_skb_load_bytes(skb, L4_OFF + 12, &doff, sizeof(doff))) return FIT;
+    seg += (doff >> 4) * 4;
+  } else {
+    seg += sizeof(struct udphdr);
+  }
+  if (seg + sizeof(struct iphdr) <= mtu) {
+    *flags = BPF_F_ADJ_ROOM_FIXED_GSO;
+    return FIT;
+  }
+  return proto == IPPROTO_TCP && seg <= mtu ? FIT : FIT_ANSWER;
+}
+
+// The ICMP error too_big_answer makes, behind the Ethernet header: its IPv4
+// header, the ICMP header and the quoted head of the pod's packet (its IPv4
+// header and the first 8 bytes after it, as RFC 792 asks: the ports, and the
+// TCP sequence number Linux checks the error against, RFC 5927).
+#define PTB_QUOTE (sizeof(struct iphdr) + 8)
+struct ptb {
+  struct iphdr ip;
+  struct icmp_head icmp;
+  __u8 quote[PTB_QUOTE];
+};
+
+// too_big_answer turns the frame, as the pod sent it (before any rewrite),
+// into an ICMP Destination Unreachable / Fragmentation Needed (RFC 792, with
+// the next-hop MTU of RFC 1191) from the gateway to the pod, and sends it back
+// into the pod. The gateway is the hop that could not forward the packet; its
+// address is the pod's next hop, which rp_filter in the pod accepts. A GSO
+// packet becomes a plain one (bpf_skb_change_tail resets its GSO state). The
+// skb keeps its checksum state: a CHECKSUM_PARTIAL from the pod's stack makes
+// the pod take the error without checking its checksum, which is correct
+// anyway. Returns the verdict.
+static __always_inline int too_big_answer(struct __sk_buff *skb, __u32 pmtu) {
+  struct ethhdr e;
+  struct ptb a = {};
+  if (bpf_skb_load_bytes(skb, 0, &e, sizeof(e))) goto err;
+  if (bpf_skb_load_bytes(skb, IP_OFF, a.quote, PTB_QUOTE)) goto err;
+  __u32 pod;
+  __builtin_memcpy(&pod, a.quote + __builtin_offsetof(struct iphdr, saddr), sizeof(pod));
+  a.ip.version = 4;
+  a.ip.ihl = 5;
+  a.ip.tos = 0xc0;  // internetwork control, as a router's ICMP errors
+  a.ip.tot_len = bpf_htons(sizeof(a));
+  a.ip.ttl = 64;
+  a.ip.protocol = IPPROTO_ICMP;
+  a.ip.saddr = PEER_GW_ADDR;
+  a.ip.daddr = pod;
+  a.ip.check = ipv4_csum(&a.ip);
+  a.icmp.type = ICMP_DEST_UNREACH;
+  a.icmp.code = ICMP_FRAG_NEEDED;
+  a.icmp.rest = bpf_htonl(pmtu & 0xffff);  // unused (16 bits), next-hop MTU (16 bits)
+  __s64 sum = bpf_csum_diff(0, 0, (__be32 *)&a.icmp, sizeof(a.icmp) + PTB_QUOTE, 0);
+  if (sum < 0) goto err;
+  __u32 s = (__u32)sum;
+  s = (s & 0xffff) + (s >> 16);
+  s = (s & 0xffff) + (s >> 16);
+  a.icmp.checksum = ~s;
+  // Back the way it came: the pod's MAC becomes the destination.
+  __u8 macs[2 * ETH_ALEN];
+  __builtin_memcpy(macs, e.h_source, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, e.h_dest, ETH_ALEN);
+  if (bpf_skb_change_tail(skb, sizeof(e) + sizeof(a), 0)) goto err;
+  if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
+  if (bpf_skb_store_bytes(skb, IP_OFF, &a, sizeof(a), 0)) goto err;
+  count(C_XPEER_TOO_BIG);
+  // The frame came in on the pod's host veth (skb->ifindex): its peer is the pod.
+  return bpf_redirect_peer(skb->ifindex, 0);
+err:
+  count(C_OUT_ERR);
+  return TC_ACT_SHOT;
 }
 
 // ipip_decap strips the outer IPv4 header in front of the frame's inner one.
@@ -1072,11 +1179,6 @@ static __always_inline int ipip_decap(struct __sk_buff *skb) {
                              BPF_F_ADJ_ROOM_DECAP_L3_IPV4 | BPF_F_ADJ_ROOM_FIXED_GSO);
 }
 
-// encap_failed drops a packet ipip_encap refused (rc != 0), counted by why.
-static __always_inline int encap_failed(int rc) {
-  count(rc > 0 ? C_XPEER_TOO_BIG : C_OUT_ERR);
-  return TC_ACT_SHOT;
-}
 
 // xpeer_out returns where this node's encapsulated packets leave from: the
 // outer source (the egress SNAT address, the bound NIC's primary IPv4) and the
@@ -1116,6 +1218,13 @@ static __always_inline int xpeer_request(struct __sk_buff *skb, struct ethhdr *e
   if (!xpeer_out(&out_ip, &nic)) goto deny;
   opaque64(out_ip);
   opaque64(nic);
+  // Sized before anything is rewritten: a packet too big is answered as the
+  // pod sent it (to the gateway), which is what its socket knows.
+  __u32 pmtu;
+  __u64 gso_flags;
+  enum fit fit = xpeer_fit(skb, nic, proto, &pmtu, &gso_flags);
+  if (fit != FIT) return too_big_answer(skb, pmtu);
+  opaque64(gso_flags);
   int pure_syn = 0;
   if (proto == IPPROTO_TCP) {
     // Checked again where the flags are read (see the local_out path).
@@ -1129,8 +1238,7 @@ static __always_inline int xpeer_request(struct __sk_buff *skb, struct ethhdr *e
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, gw, daddr, sizeof(daddr))) goto err;
   if (bpf_l4_csum_replace(skb, l4c->off, gw, daddr, l4c->flags)) goto err;
   if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &daddr, sizeof(daddr), 0)) goto err;
-  int rc = ipip_encap(skb, out_ip, node_ip, nic);
-  if (rc) return encap_failed(rc);
+  if (ipip_encap(skb, out_ip, node_ip, gso_flags)) goto err;
   count(C_XPEER_OUT);
   return bpf_redirect_neigh(nic, NULL, 0, 0);
 err:
@@ -1286,8 +1394,15 @@ static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, 
   if (!xpeer_out(&out_ip, &nic)) goto deny;
   opaque64(out_ip);
   opaque64(nic);
-  int rc = ipip_encap(skb, out_ip, node_ip, nic);
-  if (rc) return encap_failed(rc);
+  __u32 pmtu;
+  __u64 gso_flags;
+  enum fit fit = xpeer_fit(skb, nic, proto, &pmtu, &gso_flags);
+  if (fit != FIT) return too_big_answer(skb, pmtu);
+  opaque64(gso_flags);
+  if (ipip_encap(skb, out_ip, node_ip, gso_flags)) {
+    count(C_OUT_ERR);
+    return TC_ACT_SHOT;
+  }
   count(C_XPEER_REPLY);
   return bpf_redirect_neigh(nic, NULL, 0, 0);
 deny:

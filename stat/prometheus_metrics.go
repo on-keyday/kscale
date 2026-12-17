@@ -679,7 +679,7 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_in_denied_total", "Other IPIP to a pod of this node: from an undeclared node, from a pod its node does not run, or to a port not declared for the sender (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerInDeniedTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_too_big_total", "Peer packets that no longer fit the bound NIC's MTU once encapsulated in IPIP (dropped; the pods' MTU leaves no room for the outer header).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerTooBigTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_too_big_total", "Peer packets that would not fit the bound NIC's MTU once encapsulated in IPIP (not sent: answered to the pod with ICMP Fragmentation Needed carrying the NIC's MTU minus 20).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerTooBigTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

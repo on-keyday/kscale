@@ -119,7 +119,7 @@
         {
             "name": "xpeer_too_big_total",
             "type": "uint64",
-            "help": "Peer packets that no longer fit the bound NIC's MTU once encapsulated in IPIP (dropped; the pods' MTU leaves no room for the outer header)."
+            "help": "Peer packets that would not fit the bound NIC's MTU once encapsulated in IPIP (not sent: answered to the pod with ICMP Fragmentation Needed carrying the NIC's MTU minus 20)."
         }
     ]
 }

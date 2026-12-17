@@ -370,7 +370,7 @@
         },
         {
             "metric_name": "ksdk_workload_netdp_xpeer_too_big_total",
-            "help": "Peer packets that no longer fit the bound NIC's MTU once encapsulated in IPIP (dropped; the pods' MTU leaves no room for the outer header).",
+            "help": "Peer packets that would not fit the bound NIC's MTU once encapsulated in IPIP (not sent: answered to the pod with ICMP Fragmentation Needed carrying the NIC's MTU minus 20).",
             "long_name": "WorkloadNetdpXpeerTooBigTotal",
             "value_type": "counter",
             "hold_type": "uint64",
