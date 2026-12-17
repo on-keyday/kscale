@@ -50,7 +50,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	ep, err := transport.UDPEndpoint(logger, 0, objproto.EndpointModeClient)
+	ep, err := transport.UDPEndpoint(logger, netip.AddrPort{}, objproto.EndpointModeClient)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -476,7 +477,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		mux := http.NewServeMux()
 		ds, err := transport.UDPWebsocketDualStackEndpoint(transport.UDPWebsocketDualStackConfig{
 			Logger:  logger,
-			UDPPort: uint16(*port),
+			UDPBind: netip.AddrPortFrom(netip.Addr{}, uint16(*port)), // every address, as before
 			Mux:     mux,
 			WS:      transport.WebSocketConfig{Logger: logger, Path: demo.WebSocketPath, Mode: objproto.EndpointModeServer},
 		})
@@ -492,7 +493,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			}
 		})
 	} else {
-		ep, err = transport.UDPEndpoint(logger, uint16(*port), objproto.EndpointModeServer)
+		ep, err = transport.UDPEndpoint(logger, netip.AddrPortFrom(netip.Addr{}, uint16(*port)), objproto.EndpointModeServer)
 		if err != nil {
 			return err
 		}

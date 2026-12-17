@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net/netip"
 
 	"github.com/on-keyday/kscale/internal/demo"
 	"github.com/on-keyday/objtrsf/objproto"
@@ -29,7 +30,7 @@ func Endpoint(logger *slog.Logger, addr string) (objproto.ConnectionID, objproto
 	sess := objproto.NewEndpoint(logger, objproto.EndpointModeClient)
 	switch cid.Transport {
 	case "udp":
-		if _, err := transport.UDPEndpointEx(sess, logger, 0, sess.GetSenderChannel()); err != nil {
+		if _, err := transport.UDPEndpointEx(sess, logger, netip.AddrPort{}, sess.GetSenderChannel()); err != nil {
 			return objproto.ConnectionID{}, nil, err
 		}
 	case "ws", "wss":

@@ -151,7 +151,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("dataplane: bad addr %q: %w", cfg.Addr, err)
 	}
-	ep, err := transport.UDPEndpoint(logger, 0, objproto.EndpointModeClient)
+	ep, err := transport.UDPEndpoint(logger, netip.AddrPort{}, objproto.EndpointModeClient)
 	if err != nil {
 		return fmt.Errorf("dataplane: endpoint: %w", err)
 	}

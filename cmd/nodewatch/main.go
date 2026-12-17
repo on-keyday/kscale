@@ -93,7 +93,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
-	ep, err := transport.UDPEndpoint(logger, 0, objproto.EndpointModeClient)
+	ep, err := transport.UDPEndpoint(logger, netip.AddrPort{}, objproto.EndpointModeClient)
 	if err != nil {
 		return err
 	}
