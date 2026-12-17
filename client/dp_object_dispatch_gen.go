@@ -41,6 +41,13 @@ func DispatchDpObject(ctx context.Context, c pb.DpObjectServiceClient, action st
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		if v, ok := args["confirm_within"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg confirm_within: %w", err)
+			}
+			dto.ConfirmWithin = uint32(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

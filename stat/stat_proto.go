@@ -466,6 +466,7 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {
 	out := &pbstat.DpObjectStat{}
 	out.LoadedObjects = &pbstat.StringList{Items: append([]string(nil), s.LoadedObjects...)}
+	out.ObjectTrials = &pbstat.StringList{Items: append([]string(nil), s.ObjectTrials...)}
 	return out
 }
 
@@ -475,6 +476,9 @@ func (s *DpObjectStat) FromProto(in *pbstat.DpObjectStat) {
 	}
 	if in.LoadedObjects != nil {
 		s.LoadedObjects = append([]string(nil), in.LoadedObjects.Items...)
+	}
+	if in.ObjectTrials != nil {
+		s.ObjectTrials = append([]string(nil), in.ObjectTrials.Items...)
 	}
 }
 

@@ -741,7 +741,7 @@ const ResourcePodSubnetActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceDpObject = "dp_object"
 
-var ResourceDpObjectActionApply = access.NewAction("apply", []string{"name", "node", "slot", "files", "expect_revision", "expect_absent"})
+var ResourceDpObjectActionApply = access.NewAction("apply", []string{"name", "node", "slot", "files", "expect_revision", "expect_absent", "confirm_within"})
 
 const ResourceDpObjectActionApplyArgName = "name"
 const ResourceDpObjectActionApplyArgNode = "node"
@@ -749,6 +749,7 @@ const ResourceDpObjectActionApplyArgSlot = "slot"
 const ResourceDpObjectActionApplyArgFiles = "files"
 const ResourceDpObjectActionApplyArgExpectRevision = "expect_revision"
 const ResourceDpObjectActionApplyArgExpectAbsent = "expect_absent"
+const ResourceDpObjectActionApplyArgConfirmWithin = "confirm_within"
 
 var ResourceDpObjectActionGet = access.NewAction("get", []string{"name"})
 

@@ -8727,6 +8727,7 @@ type ResourceDpObjectActionApplyArgsDTO struct {
 	Files          []string `json:"files,omitempty"`
 	ExpectRevision uint64   `json:"expect_revision,omitempty"`
 	ExpectAbsent   bool     `json:"expect_absent,omitempty"`
+	ConfirmWithin  uint32   `json:"confirm_within,omitempty"`
 }
 
 func (p *ResourceDpObjectActionApplyArgsDTO) Read(data io.Reader) error {
@@ -8780,6 +8781,12 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8837,6 +8844,12 @@ func (p *ResourceDpObjectActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) erro
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8891,6 +8904,12 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8959,6 +8978,14 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(7)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -9017,6 +9044,14 @@ func (p *ResourceDpObjectActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -9089,6 +9124,16 @@ func (p *ResourceDpObjectActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -37890,11 +37935,12 @@ func (p *ResourceDpFileActionSendResponseDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceDpObjectActionApplyResponseDTO struct {
-	Name     string   `json:"name,omitempty"`
-	Node     string   `json:"node,omitempty"`
-	Slot     string   `json:"slot,omitempty"`
-	Files    []string `json:"files,omitempty"`
-	Revision uint64   `json:"revision,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	Node          string   `json:"node,omitempty"`
+	Slot          string   `json:"slot,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	Revision      uint64   `json:"revision,omitempty"`
+	ConfirmWithin uint32   `json:"confirm_within,omitempty"`
 }
 
 func (p *ResourceDpObjectActionApplyResponseDTO) Read(data io.Reader) error {
@@ -37942,6 +37988,12 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -37993,6 +38045,12 @@ func (p *ResourceDpObjectActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -38041,6 +38099,12 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -38095,6 +38159,14 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -38139,6 +38211,14 @@ func (p *ResourceDpObjectActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -38195,6 +38275,16 @@ func (p *ResourceDpObjectActionApplyResponseDTO) Append(w []byte) ([]byte, error
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -38319,11 +38409,12 @@ func (p *ResourceDpObjectActionDeleteResponseDTO) Append(w []byte) ([]byte, erro
 }
 
 type ResourceDpObjectActionGetResponseDTO struct {
-	Name     string   `json:"name,omitempty"`
-	Node     string   `json:"node,omitempty"`
-	Slot     string   `json:"slot,omitempty"`
-	Files    []string `json:"files,omitempty"`
-	Revision uint64   `json:"revision,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	Node          string   `json:"node,omitempty"`
+	Slot          string   `json:"slot,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	Revision      uint64   `json:"revision,omitempty"`
+	ConfirmWithin uint32   `json:"confirm_within,omitempty"`
 }
 
 func (p *ResourceDpObjectActionGetResponseDTO) Read(data io.Reader) error {
@@ -38371,6 +38462,12 @@ func (p *ResourceDpObjectActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -38422,6 +38519,12 @@ func (p *ResourceDpObjectActionGetResponseDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -38470,6 +38573,12 @@ func (p *ResourceDpObjectActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConfirmWithin unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConfirmWithin = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -38524,6 +38633,14 @@ func (p *ResourceDpObjectActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDpObjectActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -38568,6 +38685,14 @@ func (p *ResourceDpObjectActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) err
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -38624,6 +38749,16 @@ func (p *ResourceDpObjectActionGetResponseDTO) Append(w []byte) ([]byte, error) 
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ConfirmWithin != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmWithin)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

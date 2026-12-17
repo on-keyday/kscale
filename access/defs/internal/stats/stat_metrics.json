@@ -425,6 +425,13 @@
             "proto_presence": true
         },
         {
+            "name": "object_trials",
+            "display_name": "Object Trials",
+            "type": "[]string",
+            "category": "dp_object",
+            "proto_presence": true
+        },
+        {
             "name": "revision",
             "display_name": "Revision",
             "long_name": "Revision",

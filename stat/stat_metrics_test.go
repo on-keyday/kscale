@@ -336,6 +336,8 @@ func TestDpObjectStatProtoRoundTrip(t *testing.T) {
 	s := &DpObjectStat{}
 	s.LoadedObjects = []string{"sample0"}
 
+	s.ObjectTrials = []string{"sample0"}
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -782,11 +784,16 @@ func TestDpObjectStatAppendString(t *testing.T) {
 	s := &DpObjectStat{}
 	s.LoadedObjects = []string{"sample0"}
 
+	s.ObjectTrials = []string{"sample0"}
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
 	if !strings.Contains(output, "Loaded Objects: ") {
 		t.Errorf("AppendString output missing metric Loaded Objects")
+	}
+	if !strings.Contains(output, "Object Trials: ") {
+		t.Errorf("AppendString output missing metric Object Trials")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

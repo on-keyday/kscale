@@ -56,7 +56,7 @@ func TestBuildSyncObjectsReadsEachRoleFromTheStore(t *testing.T) {
 	sel := map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO{
 		"balancer": dpObj("lb", "*", "balancer", "main=lb.o", "crypto=c.o"),
 	}
-	req, err := buildSyncObjects(sel, read)
+	req, err := buildSyncObjects(sel, nil, read)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestBuildSyncObjectsFailsWholeWhenAnySlotIsBroken(t *testing.T) {
 		"capture": dpObj("c", "*", "capture", "main=cap.o"),
 		"bad":     dpObj("b", "*", "bad", "noequals"),
 	}
-	req, err := buildSyncObjects(sel, read)
+	req, err := buildSyncObjects(sel, nil, read)
 	if err == nil || !strings.Contains(err.Error(), "missing.o") || !strings.Contains(err.Error(), "noequals") {
 		t.Fatalf("err = %v, want both the read and the parse failure", err)
 	}

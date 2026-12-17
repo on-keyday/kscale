@@ -1179,6 +1179,16 @@ resources:
     # set at once, unloads slots no entry declares, and garbage-collects object files
     # nothing loaded references. A cplane_file a dp_object references can't be deleted,
     # nor can its content change (a new object is a new cplane_file name).
+    # confirm_within (seconds; 0 = off) loads the set on trial: the push names the
+    # attempt "<name>@<revision>", and a node where nobody confirms that trial
+    # within confirm_within goes back by itself to the set it ran before. The CP
+    # sends the trial to a node until it knows the node confirmed it. A node whose
+    # agent cannot hold a trial gets no push at all (it keeps what it runs; the
+    # reason goes to status). Re-applying the entry with confirm_within starts a
+    # new attempt. After a revert, every push to the node reports it until the
+    # entry is re-applied with confirm_within or the slot gets other files: the
+    # same files without confirm_within are not loaded again. The
+    # CP has no confirm verb yet, so for now every trial reverts at its deadline.
     # See notes/ai/2026_10_26_packet_observation_design.md.
     - name: dp_object
       description: An eBPF object set a dataplane node loads into one slot (per-node; reconciled via DataplaneService.SyncObjects)
@@ -1189,6 +1199,10 @@ resources:
           key: name
           declarative: true
           generated_store: true
+          # The generated revision fields follow files, the last field declared
+          # before they existed: fields added since come after them, so no proto
+          # field number moves.
+          revision_after: files
           verbs: [apply, get, list, delete]
           reconcile:
               custom: true
@@ -1202,6 +1216,8 @@ resources:
                 type: string
               - name: files
                 type: "[]string"
+              - name: confirm_within
+                type: uint32
     # agent_memory: notes the monitoring agents (nodewatch, the edge agent) carry
     # across runs, shared by both (notes/ai/2026_12_02_agent_memory.md). The name's
     # namespace is the provenance: `op/...` is the operator's word (an operator

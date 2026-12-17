@@ -924,7 +924,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.PodSubnet(ctx, podSubnetStore, broker, reconcileStatus, logger)
 	// Reconcile dp_object: each node's full set of slot load units, file contents read
 	// from the CP store and pushed inline (DataplaneService.SyncObjects).
-	reconcile.DpObject(ctx, dpObjectStore, broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
+	reconcile.DpObject(ctx, dpObjectStore, reconcile.NewDpObjectTrials(), broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
 	// node_run: converge each declared node's desired run-state (`node start`/`stop`
 	// intent) — start survives agent/CP restarts, failures back off then hold.
 	// Registered LAST so its OnConnect fires after every config plane has pushed:

@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	framewire "github.com/on-keyday/kscale/rpc/wire"
 )
@@ -36,21 +38,13 @@ type DpObjectDesired interface {
 // set to an agent that predates SyncObjects is not an error (nothing to converge).
 // Pushes to one node run one at a time (pushQueue): the agent replaces its set with
 // each push, so a stale set landing late would unload what a newer one loaded.
-func DpObject(ctx context.Context, store DpObjectDesired, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
+// An entry with confirm_within is pushed on trial until trials knows the node
+// confirmed it (see pushDpObjects).
+func DpObject(ctx context.Context, store DpObjectDesired, trials *DpObjectTrials, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
 	q := newPushQueue("dp_object", status, store.Generation, func(dpType string, p *peer.Peer) {
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
-		sel, err := dpObjectsForNode(store.Desired(), dpType, p.CommonName())
-		var req *pb.DataplaneServiceSyncObjectsRequest
-		if err == nil {
-			req, err = buildSyncObjects(sel, readCPFile)
-		}
-		if err == nil {
-			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
-			_, err = c.SyncObjects(ctx, req)
-			if err != nil && len(req.Objects) == 0 && isUnimplemented(err) {
-				err = nil
-			}
-		}
+		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
+		err := pushDpObjects(ctx, store.Desired(), dpType, p.CommonName(), trials, readCPFile, c)
 		status.Record("dp_object", p.CommonName(), gen, time.Now(), err)
 		if err != nil {
 			logger.Error("reconcile dp_object: push failed", "node", p.CommonName(), "error", err)
@@ -63,6 +57,128 @@ func DpObject(ctx context.Context, store DpObjectDesired, broker *dpbroker.Broke
 			broker.ForEachNode(q.Push)
 		}
 	})
+}
+
+// dpObjectNode is the part of a node's DataplaneService a dp_object push uses.
+type dpObjectNode interface {
+	SyncObjects(context.Context, *pb.DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error)
+	ObjectTrials(context.Context, *wkt.Empty) (*pb.DataplaneServiceObjectTrialsResponse, error)
+}
+
+// pushDpObjects builds one node's set and pushes it. A slot whose entry sets
+// confirm_within carries the trial "<entry>@<revision>" unless trials knows the node
+// confirmed it. Before such a push the node is asked for its trials (ObjectTrials):
+// a trial it reports confirmed is recorded and not sent again, and an agent that
+// does not know trials (Unimplemented) gets no push at all, since it would load the
+// set at once with nothing to revert it.
+func pushDpObjects(ctx context.Context, items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dpType, node string, trials *DpObjectTrials, readCPFile func(string) ([]byte, error), c dpObjectNode) error {
+	sel, err := dpObjectsForNode(items, dpType, node)
+	if err != nil {
+		return err
+	}
+	want := trials.unconfirmed(node, sel)
+	if len(want) > 0 {
+		resp, err := c.ObjectTrials(ctx, &wkt.Empty{})
+		if err != nil {
+			if isUnimplemented(err) {
+				return fmt.Errorf("dp_object %s: the node's agent does not support trials (confirm_within); update the agent; the node keeps what it runs", trialEntries(want))
+			}
+			return fmt.Errorf("dp_object: ask the node for its trials: %w", err)
+		}
+		for _, t := range resp.Trials {
+			if t.State == "confirmed" && want[t.Slot].ID == t.Id && t.Id != "" {
+				trials.Confirmed(node, t.Slot, t.Id)
+				delete(want, t.Slot)
+			}
+		}
+	}
+	req, err := buildSyncObjects(sel, want, readCPFile)
+	if err != nil {
+		return err
+	}
+	if _, err := c.SyncObjects(ctx, req); err != nil {
+		if len(req.Objects) == 0 && isUnimplemented(err) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// DpObjectTrials is what the control plane knows of dp_object trials that nodes
+// confirmed: per node and slot, the confirmed trial ID. Only the control plane can
+// call a node's ConfirmObject, so whatever does it records the confirm here. The
+// record lives in memory: a restarted control plane learns it again from each
+// node's ObjectTrials, asked before the push on reconnect that would carry the
+// trial. An agent that restarts after the control plane restarted and before that
+// push has forgotten the confirm too: it gets the trial again (on a slot that runs
+// nothing) and unloads the slot unless confirmed again.
+type DpObjectTrials struct {
+	mu        sync.Mutex
+	confirmed map[string]map[string]string // node -> slot -> trial ID
+}
+
+// NewDpObjectTrials returns an empty record.
+func NewDpObjectTrials() *DpObjectTrials {
+	return &DpObjectTrials{confirmed: map[string]map[string]string{}}
+}
+
+// Confirmed records that node confirmed the slot's trial id: pushes to the node
+// stop carrying it.
+func (t *DpObjectTrials) Confirmed(node, slot, id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.confirmed[node] == nil {
+		t.confirmed[node] = map[string]string{}
+	}
+	t.confirmed[node][slot] = id
+}
+
+// unconfirmed returns the trials node's push carries: per selected slot whose entry
+// sets confirm_within, its trial unless the node confirmed it. A slot whose
+// selected entry no longer is the confirmed attempt forgets the confirm, as the
+// agent does when it loads another set: coming back to that attempt is a new trial.
+func (t *DpObjectTrials) unconfirmed(node string, sel map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO) map[string]dpObjectTrial {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for slot, id := range t.confirmed[node] {
+		if item := sel[slot]; item == nil || item.ConfirmWithin == 0 || DpObjectTrialID(item) != id {
+			delete(t.confirmed[node], slot)
+		}
+	}
+	out := map[string]dpObjectTrial{}
+	for slot, item := range sel {
+		if item.ConfirmWithin == 0 {
+			continue
+		}
+		id := DpObjectTrialID(item)
+		if t.confirmed[node][slot] == id {
+			continue
+		}
+		out[slot] = dpObjectTrial{ID: id, Entry: item.Name, Within: time.Duration(item.ConfirmWithin) * time.Second}
+	}
+	return out
+}
+
+type dpObjectTrial struct {
+	ID     string
+	Entry  string
+	Within time.Duration
+}
+
+// DpObjectTrialID names the attempt an entry's push makes: "<name>@<revision>". A
+// re-apply of the entry (a new revision) is a new attempt, even with the same files.
+func DpObjectTrialID(item *pbaccess.ResourceDpObjectActionGetResponseDTO) string {
+	return fmt.Sprintf("%s@%d", item.Name, item.Revision)
+}
+
+func trialEntries(want map[string]dpObjectTrial) string {
+	names := make([]string, 0, len(want))
+	for _, t := range want {
+		names = append(names, t.Entry)
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("%q", names)
 }
 
 // dpObjectsForNode selects, per slot, the most specific entry whose node selector
@@ -102,7 +218,8 @@ func dpObjectsForNode(items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dp
 
 // buildSyncObjects turns the selected entries into the node's push, reading each
 // "<role>=<cplane_file>" from the CP store. Any broken slot fails the whole push.
-func buildSyncObjects(sel map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO, readCPFile func(string) ([]byte, error)) (*pb.DataplaneServiceSyncObjectsRequest, error) {
+// trials (slot -> trial) are the slots pushed on trial.
+func buildSyncObjects(sel map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO, trials map[string]dpObjectTrial, readCPFile func(string) ([]byte, error)) (*pb.DataplaneServiceSyncObjectsRequest, error) {
 	slots := make([]string, 0, len(sel))
 	for slot := range sel {
 		slots = append(slots, slot)
@@ -113,6 +230,9 @@ func buildSyncObjects(sel map[string]*pbaccess.ResourceDpObjectActionGetResponse
 	for _, slot := range slots {
 		item := sel[slot]
 		d := &pb.DesiredObject{Slot: slot}
+		if t, ok := trials[slot]; ok {
+			d.Trial = &pb.ObjectTrial{Id: t.ID, Within: t.Within}
+		}
 		for _, spec := range item.Files {
 			role, name, ok := strings.Cut(spec, "=")
 			if !ok || role == "" || name == "" {

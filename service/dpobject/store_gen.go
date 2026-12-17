@@ -51,10 +51,11 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDpObjectActi
 		return nil, err
 	}
 	obj := &pbaccess.ResourceDpObjectActionGetResponseDTO{
-		Name:  req.Name,
-		Node:  req.Node,
-		Slot:  req.Slot,
-		Files: req.Files,
+		Name:          req.Name,
+		Node:          req.Node,
+		Slot:          req.Slot,
+		Files:         req.Files,
+		ConfirmWithin: req.ConfirmWithin,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -62,11 +63,12 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDpObjectActi
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceDpObjectActionApplyResponseDTO{
-		Name:     req.Name,
-		Node:     req.Node,
-		Slot:     req.Slot,
-		Files:    req.Files,
-		Revision: obj.Revision,
+		Name:          req.Name,
+		Node:          req.Node,
+		Slot:          req.Slot,
+		Files:         req.Files,
+		Revision:      obj.Revision,
+		ConfirmWithin: req.ConfirmWithin,
 	}
 	h.mu.Unlock()
 	h.notify()

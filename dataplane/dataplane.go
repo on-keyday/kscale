@@ -24,6 +24,8 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -923,23 +925,89 @@ func (s *dpService) SetBgpSpeaker(ctx context.Context, req *pb.DataplaneServiceS
 	return &wkt.Empty{}, nil
 }
 
-// SyncObjects converges this node's dp_object slots to the pushed full set.
+// SyncObjects converges this node's dp_object slots to the pushed full set, loading
+// the slots whose DesiredObject carries a trial on trial.
 func (s *dpService) SyncObjects(ctx context.Context, req *pb.DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error) {
-	if err := s.objects.Sync(req.Objects); err != nil {
+	var trials map[string]ObjectTrial
+	for _, d := range req.Objects {
+		if d.Trial == nil {
+			continue
+		}
+		if trials == nil {
+			trials = map[string]ObjectTrial{}
+		}
+		trials[d.Slot] = ObjectTrial{ID: d.Trial.Id, Within: d.Trial.Within}
+	}
+	if err := s.objects.SyncTrials(req.Objects, trials); err != nil {
 		return nil, err
 	}
 	return &wkt.Empty{}, nil
 }
 
-// objectStat is the Stats entry reporting what each dp_object slot runs (its own
-// entry: CdnAppRealtime readers take one entry per dp, so it must not ride there).
-// nil while nothing is loaded.
+// ConfirmObject confirms the slot's pending trial, so the slot keeps its set.
+func (s *dpService) ConfirmObject(ctx context.Context, req *pb.DataplaneServiceConfirmObjectRequest) (*wkt.Empty, error) {
+	if err := s.objects.Confirm(req.Slot, req.TrialId); err != nil {
+		return nil, err
+	}
+	return &wkt.Empty{}, nil
+}
+
+// ObjectTrials reports the slots' unresolved, reverted and confirmed trials.
+func (s *dpService) ObjectTrials(ctx context.Context, _ *wkt.Empty) (*pb.DataplaneServiceObjectTrialsResponse, error) {
+	return &pb.DataplaneServiceObjectTrialsResponse{Trials: objectTrialReport(s.objects)}, nil
+}
+
+// objectTrialReport is ObjectManager.Trials plus a "confirmed" entry per slot that
+// runs a confirmed trial's set, sorted by slot.
+func objectTrialReport(m *ObjectManager) []*pb.ObjectTrialStatus {
+	var out []*pb.ObjectTrialStatus
+	for _, t := range m.Trials() {
+		st := &pb.ObjectTrialStatus{Slot: t.Slot, Id: t.ID, State: t.State, Deadline: t.Deadline}
+		if t.Err != nil {
+			st.Error = t.Err.Error()
+		}
+		out = append(out, st)
+	}
+	for slot, id := range m.ConfirmedTrials() {
+		out = append(out, &pb.ObjectTrialStatus{Slot: slot, Id: id, State: "confirmed"})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Slot < out[j].Slot })
+	return out
+}
+
+// objectStat is the Stats entry reporting what each dp_object slot runs and its
+// trials (its own entry: CdnAppRealtime readers take one entry per dp, so it must
+// not ride there). nil while nothing is loaded and no trial is reported.
 func (s *dpService) objectStat() *pbstat.Stats {
 	items := s.objects.LoadedItems()
-	if len(items) == 0 {
+	var trials []string
+	for _, t := range objectTrialReport(s.objects) {
+		trials = append(trials, objectTrialItem(t))
+	}
+	if len(items) == 0 && len(trials) == 0 {
 		return nil
 	}
-	return &pbstat.Stats{DpObject: &pbstat.DpObjectStat{LoadedObjects: &pbstat.StringList{Items: items}}}
+	st := &pbstat.DpObjectStat{}
+	if len(items) > 0 {
+		st.LoadedObjects = &pbstat.StringList{Items: items}
+	}
+	if len(trials) > 0 {
+		st.ObjectTrials = &pbstat.StringList{Items: trials}
+	}
+	return &pbstat.Stats{DpObject: st}
+}
+
+// objectTrialItem renders one trial for the object_trials stat:
+// "<slot> <id> <state>[ deadline=<RFC 3339>][ error=<quoted text>]".
+func objectTrialItem(t *pb.ObjectTrialStatus) string {
+	item := t.Slot + " " + t.Id + " " + t.State
+	if !t.Deadline.IsZero() {
+		item += " deadline=" + t.Deadline.UTC().Format(time.RFC3339)
+	}
+	if t.Error != "" {
+		item += " error=" + strconv.Quote(t.Error)
+	}
+	return item
 }
 
 // GetTransferState returns a representative stub; real trsf state is a TODO.

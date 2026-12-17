@@ -420,6 +420,19 @@ func (m *ObjectManager) Trials() []ObjectTrialStatus {
 	return out
 }
 
+// ConfirmedTrials reports, per slot, the ID of the confirmed trial whose set the
+// slot runs (a slot whose set was pushed on trial while it already ran it counts:
+// there was nothing to revert to). A plain push of another set clears it.
+func (m *ObjectManager) ConfirmedTrials() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]string, len(m.confirmed))
+	for slot, id := range m.confirmed {
+		out[slot] = id
+	}
+	return out
+}
+
 // validateSet checks one load unit and resolves each file's digest and path.
 func (m *ObjectManager) validateSet(d *pb.DesiredObject) (map[string]objectFile, error) {
 	if len(d.Files) == 0 {

@@ -51,7 +51,7 @@ func (s *DpObjectGated) authorize(ctx context.Context, action string, args []acc
 }
 
 func (s *DpObjectGated) Apply(ctx context.Context, req *pbaccess.ResourceDpObjectActionApplyArgsDTO) (*pbaccess.ResourceDpObjectActionApplyResponseDTO, error) {
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("slot", req.Slot), access.NewAttribute("files", req.Files), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("slot", req.Slot), access.NewAttribute("files", req.Files), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("confirm_within", int64(req.ConfirmWithin))}); err != nil {
 		return nil, err
 	}
 	return s.Inner.Apply(ctx, req)

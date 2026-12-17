@@ -280,6 +280,7 @@ message ResourceDpObjectActionApplyArgsDTO {
     repeated string files = 4;
     uint64 expect_revision = 5;
     bool expect_absent = 6;
+    uint32 confirm_within = 7;
 }
 
 message ResourceDpObjectActionDeleteArgsDTO {
@@ -1109,6 +1110,7 @@ message ResourceDpObjectActionApplyResponseDTO {
     string slot = 3;
     repeated string files = 4;
     uint64 revision = 5;
+    uint32 confirm_within = 6;
 }
 
 message ResourceDpObjectActionDeleteResponseDTO {
@@ -1121,6 +1123,7 @@ message ResourceDpObjectActionGetResponseDTO {
     string slot = 3;
     repeated string files = 4;
     uint64 revision = 5;
+    uint32 confirm_within = 6;
 }
 
 message ResourceDpObjectActionListResponseDTO {

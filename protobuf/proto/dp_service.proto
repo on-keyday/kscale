@@ -209,9 +209,23 @@ message ObjectFile {
 }
 
 // DesiredObject is one slot's load unit: the files the agent loads together.
+// With trial set, the agent loads them on trial: unless ConfirmObject names the
+// trial within trial.within, the agent itself goes back to the set the slot ran
+// before (or unloads the slot, if it ran nothing).
 message DesiredObject {
     string slot = 1;
     repeated ObjectFile files = 2;
+    ObjectTrial trial = 3;
+}
+
+// ObjectTrial names one attempt to load a set (id; e.g. "<dp_object entry>@<its
+// revision>", not the set's content) and how long it may run unconfirmed. A push
+// of the same set under the same id is the same attempt: it neither restarts the
+// deadline nor, after a revert, loads the set again. A pusher sends the trial
+// until it is confirmed and not after (trials live in the agent's memory only).
+message ObjectTrial {
+    string id = 1;
+    google.protobuf.Duration within = 2 [(ksdk.hold) = "time.Duration"];
 }
 
 // SyncObjects carries a node's FULL desired dp_object set. The agent loads each
@@ -219,6 +233,32 @@ message DesiredObject {
 // absent, and removes object files nothing loaded references.
 message DataplaneServiceSyncObjectsRequest {
     repeated DesiredObject objects = 1;
+}
+
+// ConfirmObject keeps the slot's pending trial named trial_id. Confirming the
+// trial the slot already runs confirmed succeeds; a trial past its deadline can't
+// be confirmed.
+message DataplaneServiceConfirmObjectRequest {
+    string slot = 1;
+    string trial_id = 2;
+}
+
+// ObjectTrialStatus is one slot's trial on the agent. state is "pending",
+// "revert_failed" (error: the last revert error), "reverted" (deadline: when it
+// was due, for these three) or "confirmed" (the slot runs the set of that trial;
+// no deadline).
+message ObjectTrialStatus {
+    string slot = 1;
+    string id = 2;
+    string state = 3;
+    google.protobuf.Timestamp deadline = 4 [(ksdk.hold) = "time.Time"];
+    string error = 5;
+}
+
+// ObjectTrials reports the agent's trials, sorted by slot. An agent that answers
+// it Unimplemented ignores DesiredObject.trial (it loads a trial set at once).
+message DataplaneServiceObjectTrialsResponse {
+    repeated ObjectTrialStatus trials = 1;
 }
 
 // PortRoute sends VIP-destined traffic for one (proto, port) to one node: the l4lb
@@ -348,4 +388,11 @@ service DataplaneService {
     // session and its desired VIP set (bgp_speaker resource). Errors on non-l4lb
     // nodes.
     rpc SetBgpSpeaker(DataplaneServiceSetBgpSpeakerRequest) returns (google.protobuf.Empty);
+    // ConfirmObject confirms a set SyncObjects loaded on trial, so the agent keeps
+    // it past the trial's deadline.
+    rpc ConfirmObject(DataplaneServiceConfirmObjectRequest) returns (google.protobuf.Empty);
+    // ObjectTrials reports the dp_object trials the agent holds: the unresolved,
+    // the reverted and the confirmed ones. The control plane asks it before a
+    // push that carries a trial.
+    rpc ObjectTrials(google.protobuf.Empty) returns (DataplaneServiceObjectTrialsResponse);
 }
