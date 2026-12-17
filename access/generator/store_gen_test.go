@@ -112,3 +112,41 @@ func TestCommittedStoresMatchGenerator(t *testing.T) {
 		}
 	}
 }
+
+// A generated store with a sensitive field keeps the stored value when apply leaves
+// it empty (a `--dump` carries it blank). A sensitive field a dump cannot carry blank
+// (not a string, or with a default) stops generation.
+func TestStoreKeepsEmptySensitiveField(t *testing.T) {
+	gen := func(f ActionArg) string {
+		f.Name, f.Sensitive = "key", true
+		def := &Definition{ResourceFile: ResourceFile{Resources: []ResourceTemplate{
+			{Name: "cred", Schema: &ResourceSchema{Key: "name", Declarative: true, GeneratedStore: true, Verbs: []string{"apply", "list"},
+				Fields: []ActionArg{{Name: "name", Type: "string"}, f}}},
+		}}}
+		def.ExpandResourceSchemas()
+		// whitespace-normalized, so the test does not depend on the indentation
+		return strings.Join(strings.Fields(GenerateStore(&Input{Definition: def})[0].Content), " ")
+	}
+	if src := gen(ActionArg{Type: "string"}); !strings.Contains(src, `if prev != nil { if obj.Key == "" { obj.Key = prev.Key } }`) {
+		t.Errorf("string sensitive field not kept:\n%s", src)
+	}
+	def := "x"
+	for _, tc := range []struct {
+		f    ActionArg
+		want string
+	}{
+		{ActionArg{Type: "[]byte"}, "supports only string"},
+		{ActionArg{Type: "uint32"}, "supports only string"},
+		{ActionArg{Type: "string", Default: &def}, "has a default"},
+	} {
+		func() {
+			defer func() {
+				r := recover()
+				if err, _ := r.(error); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("%+v: recovered %v, want a panic mentioning %q", tc.f, r, tc.want)
+				}
+			}()
+			gen(tc.f)
+		}()
+	}
+}

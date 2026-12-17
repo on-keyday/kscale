@@ -71,6 +71,13 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceRouterConfig
 		Username: req.Username,
 		Password: req.Password,
 	}
+	// An empty sensitive field keeps the stored value: get/list never return it,
+	// so a `--dump` carries it blank, and re-applying the dump must not erase it.
+	if prev != nil {
+		if obj.Password == "" {
+			obj.Password = prev.Password
+		}
+	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
 	h.store[req.Node] = obj

@@ -47,7 +47,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	requireCAPin := client.RequireCAPinFlag(fs)
 	applyFile := fs.String("apply", "", "apply a yaml config of declarative resources (kubectl-apply style); ignores --resource/--op")
 	applySchema := fs.Bool("apply-schema", false, "print a yaml-apply config skeleton for the declarative resources, then exit (no connection)")
-	dump := fs.Bool("dump", false, "dump the live desired state of every declarative resource as a yaml-apply config (re-appliable with --apply); sensitive fields are blanked")
+	dump := fs.Bool("dump", false, "dump the live desired state of every declarative resource as a yaml-apply config (re-appliable with --apply); sensitive fields are blanked; re-applying keeps the values the CP already stores")
 	validateFile := fs.String("validate", "", "validate a yaml-apply config offline (no connection) and report problems, then exit")
 	fs.String("resource", "authority", "resource command_name (see the list below)")
 	fs.String("op", "list", "action command_name (see the list below)")

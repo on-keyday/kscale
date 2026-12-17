@@ -18,7 +18,8 @@ type StoreFile struct {
 // the map[key]*DTO that apply upserts and get/list/delete read, plus (when the resource
 // is reconciled) OnChange/notify/Desired/Generation + a ConfirmPush hook, plus Snapshot/Restore for
 // desired-state persistence. `sensitive` fields are blanked from northbound responses by
-// a generated redacted() (kept full in Desired, which feeds the reconcile push). This
+// a generated redacted() (kept full in Desired, which feeds the reconcile push), and an
+// apply that leaves one empty keeps the stored value (so a `--dump` re-applies). This
 // replaces the hand-written service/<pkg>/handlers.go + persist.go (gate/business split:
 // only genuinely bespoke stores — vip, secret — stay hand-written).
 func GenerateStore(input *Input) []StoreFile {
@@ -211,7 +212,7 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 		if !reconciled {
 			w.Printf("defer h.mu.Unlock()\n")
 		}
-		if len(readonly) > 0 || rev {
+		if len(readonly) > 0 || rev || sensitive {
 			if len(readonly) > 0 {
 				w.Printf("// readonly fields are not client-settable: carry them over from any\n")
 				w.Printf("// existing entry so a re-apply (e.g. deploy tooling rewriting the\n")
@@ -242,6 +243,9 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 				}
 			})
 			w.Printf("}\n")
+		}
+		if sensitive {
+			emitKeepSensitive(w, r.Schema)
 		}
 		if rev {
 			w.Printf("h.rev = desiredstate.NextRevision(h.rev)\n")
@@ -279,6 +283,43 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 		w.Printf("return resp, nil\n")
 	})
 	w.Printf("}\n\n")
+}
+
+// emitKeepSensitive emits, into a generated Apply (obj built from req, prev the
+// stored entry or nil), the rule that an empty sensitive field keeps the stored
+// value. get/list blank sensitive fields, so a `cli --dump` carries them empty, and
+// re-applying it must not overwrite the secrets with "". Blank is not a way to clear
+// one either: the agents these values are pushed to read an empty field as "leave
+// unchanged". A new entry stores what it was given, empty or not.
+func emitKeepSensitive(w *Writer, s *ResourceSchema) {
+	checkSensitiveFields(s)
+	w.Printf("// An empty sensitive field keeps the stored value: get/list never return it,\n")
+	w.Printf("// so a `--dump` carries it blank, and re-applying the dump must not erase it.\n")
+	w.Printf("if prev != nil {\n")
+	w.Indented(func(w *Writer) {
+		for _, f := range sensitiveFields(s) {
+			fc := toCamelCase(f.Name)
+			w.Printf("if obj.%s == \"\" {\n", fc)
+			w.Indented(func(w *Writer) { w.Printf("obj.%s = prev.%s\n", fc, fc) })
+			w.Printf("}\n")
+		}
+	})
+	w.Printf("}\n")
+}
+
+// checkSensitiveFields stops generation for a sensitive field the dump round trip
+// cannot carry blank: a dump writes an empty field as its yaml placeholder, which is
+// "" only for a string without a default (a default, or []byte's "/path/to/file",
+// would be re-applied as a value and replace the secret).
+func checkSensitiveFields(s *ResourceSchema) {
+	for _, f := range sensitiveFields(s) {
+		if f.Type != "string" {
+			panic(fmt.Errorf("sensitive field %q has type %q: a generated store supports only string sensitive fields", f.Name, f.Type))
+		}
+		if f.Default != nil {
+			panic(fmt.Errorf("sensitive field %q has a default: a dump would write it in place of the blanked value", f.Name))
+		}
+	}
 }
 
 // emitPrecondition emits the write-precondition check against prev (the entry under

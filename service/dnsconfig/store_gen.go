@@ -75,6 +75,13 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigAct
 		ApiToken:  req.ApiToken,
 		ApiZoneId: req.ApiZoneId,
 	}
+	// An empty sensitive field keeps the stored value: get/list never return it,
+	// so a `--dump` carries it blank, and re-applying the dump must not erase it.
+	if prev != nil {
+		if obj.ApiToken == "" {
+			obj.ApiToken = prev.ApiToken
+		}
+	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
 	h.store[req.Name] = obj

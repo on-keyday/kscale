@@ -1457,7 +1457,8 @@ resources:
     # RouterService.ApplyConfig (the typed replacement for the old GenericControl
     # set-router-* ops). The password is sensitive (never a policy attribute / never
     # logged); reconcile still pushes it to the node, but the store blanks it out of
-    # get/list so it is write-only northbound.
+    # get/list so it is write-only northbound. An apply with an empty password keeps
+    # the stored one (so a `--dump` re-applies; the agent reads empty as "unchanged").
     - name: router_config
       description: A managed router's desired connection config (per-node; reconciled via RouterService.ApplyConfig)
       command_name: router-config
@@ -1493,7 +1494,8 @@ resources:
     # cluster-wide singleton (key "name", conventionally "default") reconciled to every
     # dns node via the combined DnsControlService.ApplyConfig. The api_token is
     # sensitive (never a policy attribute / never logged); the store blanks it out of
-    # get/list (write-only), but reconcile still pushes it.
+    # get/list (write-only), but reconcile still pushes it. An apply with an empty
+    # api_token keeps the stored one (so a `--dump` re-applies).
     - name: dns_config
       description: Desired DNS upstream-provider config (declarative; reconciled to dns nodes)
       command_name: dns-config

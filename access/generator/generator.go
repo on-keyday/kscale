@@ -159,8 +159,10 @@ type ResourceSchema struct {
 	// OnChange/Desired/notify + Snapshot/Restore that were otherwise hand-written.
 	// GenerateStore emits it; the hand-written handlers.go/persist.go are removed.
 	// `sensitive` fields are blanked from list/get/apply responses by the generated
-	// redacted() (kept full in Desired for reconcile). Resources with bespoke logic
-	// (vip's observed status, secret's generated value) keep this false.
+	// redacted() (kept full in Desired for reconcile), and an apply that leaves one
+	// empty keeps the stored value, so a `--dump` re-applies without erasing it.
+	// Resources with bespoke logic (vip's observed status, secret's generated
+	// value) keep this false.
 	GeneratedStore bool `json:"generated_store,omitempty"`
 	// RevisionAfter, on a resource with revisions, names the declared field the
 	// synthesized revision fields (revision; expect_revision and expect_absent on
