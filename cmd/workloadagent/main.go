@@ -63,6 +63,7 @@ func main() {
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
 	podSubnetFile := fs.String("pod-subnet-file", "", "where this node's pod subnet (pod_subnet, from the control plane) is written for the CNI plugin, which reads it when its config sets the same path as subnetFile (default <data>/pod_subnet)")
+	netdpPinDir := fs.String("netdp-pin-dir", "", "pin the eBPF datapath's links, programs and maps here, so the pods' network keeps running across an agent restart and the restarted agent takes it over (empty: not pinned; the pods are fenced from the agent's exit until its object loads again). A directory on a bpffs, owned by the agent's user and writable by no one else (created 0700 if missing); one that is not is fatal. Removing it fences the pods (do so when turning pinning off)")
 	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives. Loading needs CAP_BPF + CAP_NET_ADMIN")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
@@ -86,8 +87,22 @@ func main() {
 	// The datapath records state from boot; its object arrives from the CP (or
 	// --netdp-obj). A boot object that cannot load is fatal: silently running
 	// without it would leave every pod-network port unreachable.
-	dp := netdp.New(logger)
-	defer dp.Close()
+	var dp *netdp.Datapath
+	if *netdpPinDir != "" {
+		var err error
+		if dp, err = netdp.NewPinned(logger, *netdpPinDir); err != nil {
+			// Fatal, not a fall back to an unpinned datapath: what an
+			// earlier run pinned there would keep running beside it,
+			// undriven (its ingress ahead of ours on the NIC). Turning
+			// pinning off takes removing the directory as well.
+			logger.Error("workloadagent: netdp: pin dir", "error", err)
+			os.Exit(1)
+		}
+	}
+	if dp == nil {
+		dp = netdp.New(logger)
+	}
+	defer dp.Close() // a pinned datapath keeps running
 	engine := newEngine(criClient, dp, logger, workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent))
 	defer engine.Close()
 	objects := &netdpObjects{
@@ -270,6 +285,13 @@ func (o *netdpObjects) loadLocked(name string) error {
 	return nil
 }
 
+// Adopted reports whether the datapath runs what a pinned earlier run left
+// (dataplane.AdoptedSlot).
+func (s netdpSlot) Adopted() bool {
+	a, ok := s.o.dp.(interface{ Adopted() bool })
+	return ok && a.Adopted()
+}
+
 // netdpSlotRole is the one role a dp_object set for slot "netdp" has.
 const netdpSlotRole = "main"
 
@@ -363,6 +385,18 @@ type endpointSync struct {
 func (s *endpointSync) run(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.engine.Known() {
+		// No desired set yet (a restarted agent before its control plane
+		// answers): the engine reports no endpoint, and syncing that would
+		// empty the pod maps of a datapath taken over from the previous
+		// agent (netdp.NewPinned). What runs is left as it is, as the engine
+		// leaves the containers; only the sessions that are over are freed
+		// (the tables are not LRU, and the agent may wait long).
+		if _, err := s.dp.SweepSNAT(); err != nil {
+			s.logger.Warn("netdp: egress session sweep", "error", err)
+		}
+		return
+	}
 	eps, err := s.engine.Endpoints(ctx)
 	if err != nil {
 		s.logger.Warn("netdp: endpoints", "error", err)

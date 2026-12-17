@@ -154,3 +154,26 @@ func TestAgentStartsAfterSyncInOneRun(t *testing.T) {
 		t.Fatalf("starts %v after one run: want the container started right after its sync", rt.starts)
 	}
 }
+
+// Before the first Apply the engine reports no endpoint only because nothing
+// has arrived: the sync leaves the datapath alone (it may run what the
+// previous agent pinned), and syncs from the first Apply on.
+func TestEndpointSyncWaitsForFirstApply(t *testing.T) {
+	rt := &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}
+	dp := &gateDatapath{attached: true}
+	engine := newEngine(rt, dp, nil)
+	defer engine.Close()
+	sync := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler)}
+	ctx := context.Background()
+	sync.run(ctx)
+	if dp.synced != nil {
+		t.Fatalf("SetEndpoints(%v) before the first Apply", dp.synced)
+	}
+	if err := engine.Apply(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	sync.run(ctx)
+	if dp.synced == nil {
+		t.Fatal("no SetEndpoints after the first Apply")
+	}
+}

@@ -27,6 +27,15 @@ type ObjectSlot interface {
 	Unload() error
 }
 
+// AdoptedSlot is an optional ObjectSlot capability: a slot that, when the agent
+// started, took over objects an earlier run of the agent left running (pinned),
+// before any set was loaded into it. A sync whose set does not declare such a
+// slot unloads it, as it unloads a slot it loaded itself: the declaration may
+// have been deleted while the agent was down.
+type AdoptedSlot interface {
+	Adopted() bool
+}
+
 // ObjectSlots is an optional Hooks capability: the slots this agent loads dp_object
 // sets into, by name. Agents without it accept only an empty SyncObjects.
 type ObjectSlots interface {
@@ -184,6 +193,19 @@ func (m *ObjectManager) SyncTrials(objects []*pb.DesiredObject, trials map[strin
 		}
 		delete(m.loaded, slot)
 		m.logger.Info("dp_object: slot unloaded", "slot", slot)
+	}
+	for slot, s := range m.slots {
+		if _, running := m.loaded[slot]; desired[slot] || running {
+			continue
+		}
+		if a, ok := s.(AdoptedSlot); !ok || !a.Adopted() {
+			continue
+		}
+		if err := s.Unload(); err != nil {
+			errs = append(errs, fmt.Errorf("dp_object slot %q: unload what an earlier run left: %w", slot, err))
+			continue
+		}
+		m.logger.Info("dp_object: slot unloaded (taken over from an earlier run, not declared)", "slot", slot)
 	}
 	for slot := range m.trials {
 		if _, running := m.loaded[slot]; !desired[slot] && !running {

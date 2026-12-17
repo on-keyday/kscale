@@ -320,15 +320,38 @@ type Datapath struct {
 	// fence is the egress program while no object is loaded after Unload (nil
 	// before the first Unload and while an object is loaded).
 	fence *ebpf.Program
+	// nicIdx is the ifindex nicLink is attached to.
+	nicIdx uint32
+
+	// pinDir is where the links, programs and maps are pinned ("": nowhere;
+	// pin.go), pins what this process pinned or took over there, by path.
+	pinDir string
+	pins   map[string]pinner
+	// frozen is a pinned datapath taken over whose state this agent could not
+	// read back (NewPinned): its links run its programs until LoadObject or
+	// Unload, which use it to carry its flow tables and to put its programs
+	// back on a failed swap. nil otherwise.
+	frozen *ebpf.Collection
+	// adoptedPeers: the peer maps were read back from a pinned datapath and
+	// no SetEndpoints has run since, so the declarations they came from are
+	// not known: SetRemoteEndpoints must not rebuild them from nothing.
+	adoptedPeers bool
+	// adopted: what runs was taken over from pins (Adopted).
+	adopted bool
 }
 
 // New returns a Datapath with no object loaded: it records state until
 // LoadObject.
 func New(logger *slog.Logger) *Datapath {
+	d := blank(logger)
+	warnLocalPortOverlap(d.logger, defaultSNATPortLo, defaultSNATPortHi)
+	return d
+}
+
+func blank(logger *slog.Logger) *Datapath {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	warnLocalPortOverlap(logger, defaultSNATPortLo, defaultSNATPortHi)
 	return &Datapath{
 		logger:     logger,
 		flow:       defaultFlowCfg,
@@ -353,6 +376,7 @@ func New(logger *slog.Logger) *Datapath {
 		},
 		vethLinks: map[string]link.Link{},
 		vethIdx:   map[string]int{},
+		pins:      map[string]pinner{},
 	}
 }
 
@@ -391,14 +415,19 @@ func (d *Datapath) Loaded() (bool, string) {
 // it as clients arrive. The new object shares the running object's table when
 // the two declare it alike, so replies of live flows keep flowing across the
 // swap; otherwise it starts empty and each flow comes back with its client's
-// next packet.
+// next packet. The running object may be one a previous agent pinned
+// (NewPinned); a pinned Datapath pins the new object in its place.
 func (d *Datapath) LoadObject(objPath string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	spec, err := ebpf.LoadCollectionSpec(objPath)
 	if err != nil {
 		return fmt.Errorf("netdp: load %s: %w", objPath, err)
 	}
+	return d.loadSpec(spec, objPath)
+}
+
+func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	coll, err := ebpf.NewCollectionWithOptions(spec, d.carryFlows(spec))
 	if err != nil {
 		return fmt.Errorf("netdp: create collection from %s: %w", objPath, err)
@@ -420,12 +449,27 @@ func (d *Datapath) LoadObject(objPath string) error {
 		return err
 	}
 	d.coll, d.object, d.mapsErr = coll, objPath, nil // fillMaps wrote the whole state
+	d.adopted = false
 	if old != nil {
 		old.Close()
+	}
+	if d.frozen != nil {
+		d.frozen.Close()
+		d.frozen = nil
 	}
 	if d.fence != nil {
 		d.fence.Close()
 		d.fence = nil
+	}
+	// The pinned objects first: should what follows fail, a restart still
+	// takes over what runs now.
+	if err := d.pinObjectLocked(); err != nil {
+		d.logger.Warn("netdp: the datapath will not outlive this agent", "error", err)
+	}
+	// A link taken over from a previous agent on a NIC that is not the bound
+	// one any more (or never bound in this run) moves to the bound NIC.
+	if d.nicLink != nil && d.nicIdx != d.cfg.NICIfindex {
+		d.closeNICLocked()
 	}
 	// First load with an interface already bound: attach now.
 	if d.nicLink == nil && d.nic != "" {
@@ -452,11 +496,12 @@ var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp
 // key layout changes.
 func (d *Datapath) carryFlows(spec *ebpf.CollectionSpec) ebpf.CollectionOptions {
 	var opts ebpf.CollectionOptions
-	if d.coll == nil {
+	running := d.runningLocked()
+	if running == nil {
 		return opts
 	}
 	for _, name := range flowTables {
-		old, ms := d.coll.Maps[name], spec.Maps[name]
+		old, ms := running.Maps[name], spec.Maps[name]
 		if old == nil || ms == nil {
 			continue
 		}
@@ -470,6 +515,24 @@ func (d *Datapath) carryFlows(spec *ebpf.CollectionSpec) ebpf.CollectionOptions 
 		opts.MapReplacements[name] = old
 	}
 	return opts
+}
+
+// runningLocked is the object the links run: the loaded one, or a pinned one
+// taken over without its state (frozen). nil when none runs.
+func (d *Datapath) runningLocked() *ebpf.Collection {
+	if d.coll != nil {
+		return d.coll
+	}
+	return d.frozen
+}
+
+// prevProgsLocked are the programs the links run now (nil: none, or not
+// known).
+func (d *Datapath) prevProgsLocked() (ingress, egress *ebpf.Program) {
+	if r := d.runningLocked(); r != nil {
+		return r.Programs["netdp_ingress"], r.Programs["netdp_egress"]
+	}
+	return nil, d.fence
 }
 
 // swapPrograms points the NIC link at ingress and every veth link at egress. If
@@ -489,16 +552,18 @@ func (d *Datapath) swapPrograms(ingress, egress *ebpf.Program) error {
 	}
 	fail := func(what string, err error) error {
 		for _, m := range done {
-			_ = m.l.Update(m.prev)
+			if m.prev != nil {
+				_ = m.l.Update(m.prev)
+			}
 		}
 		return fmt.Errorf("netdp: swap %s: %w", what, err)
 	}
+	prevIngress, prevEgress := d.prevProgsLocked()
 	if d.nicLink != nil {
-		if err := update(d.nicLink, d.coll.Programs["netdp_ingress"], ingress); err != nil {
+		if err := update(d.nicLink, prevIngress, ingress); err != nil {
 			return fail("ingress on "+d.nic, err)
 		}
 	}
-	prevEgress := d.egressProgLocked()
 	for name, l := range d.vethLinks {
 		if err := update(l, prevEgress, egress); err != nil {
 			return fail("egress on "+name, err)
@@ -527,12 +592,13 @@ func (d *Datapath) egressProgLocked() *ebpf.Program {
 //
 // Detaching instead would leave the pods' egress to the CNI plugin's pod guard
 // alone (podnet.GuardPinDir), on the veths that have it, so the fence stays
-// until an object is loaded again or the agent exits (its tcx links are not
-// pinned; the pod guard fences the pods from then on).
+// until an object is loaded again or the agent exits (the fence is not pinned;
+// the pod guard fences the pods from then on). A pinned Datapath removes its
+// pins once the fence is in place, so no later agent takes the object over.
 func (d *Datapath) Unload() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.coll == nil && d.fence != nil {
+	if d.coll == nil && d.frozen == nil && d.fence != nil {
 		return nil
 	}
 	fence, err := newFence()
@@ -540,18 +606,23 @@ func (d *Datapath) Unload() error {
 		return err
 	}
 	// Veths first: if one cannot take the fence, the object stays as it was.
-	prev := d.egressProgLocked()
+	_, prev := d.prevProgsLocked()
 	var moved []link.Link
 	for name, l := range d.vethLinks {
 		if err := l.Update(fence); err != nil {
 			for _, m := range moved {
-				_ = m.Update(prev)
+				if prev != nil {
+					_ = m.Update(prev)
+				}
 			}
 			fence.Close()
 			return fmt.Errorf("netdp: fence egress on %s: %w", name, err)
 		}
 		moved = append(moved, l)
 	}
+	// The pins go before the NIC's link is closed: closing a pinned link
+	// would not detach it.
+	d.unpinAllLocked()
 	if d.nicLink != nil {
 		if err := d.nicLink.Close(); err != nil {
 			d.logger.Warn("netdp: unload: detach ingress", "interface", d.nic, "error", err)
@@ -561,7 +632,11 @@ func (d *Datapath) Unload() error {
 	if d.coll != nil {
 		d.coll.Close()
 	}
-	d.coll, d.object, d.fence = nil, "", fence
+	if d.frozen != nil {
+		d.frozen.Close()
+	}
+	d.coll, d.frozen, d.object, d.fence = nil, nil, "", fence
+	d.adopted = false
 	if err := d.attachVethsLocked(); err != nil {
 		d.logger.Warn("netdp: unload: fence new veths", "error", err)
 	}
@@ -886,9 +961,15 @@ func (d *Datapath) PodReady(sandboxID string, podIP netip.Addr) error {
 	return nil
 }
 
+// Close releases what this process holds. Pinned links, programs and maps stay
+// (NewPinned): the datapath runs on, for the next agent to take over.
 func (d *Datapath) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.closeLocked()
+}
+
+func (d *Datapath) closeLocked() error {
 	var errs []error
 	if d.nicLink != nil {
 		errs = append(errs, d.nicLink.Close())
@@ -901,6 +982,9 @@ func (d *Datapath) Close() error {
 	}
 	if d.fence != nil {
 		d.fence.Close()
+	}
+	if d.frozen != nil {
+		d.frozen.Close()
 	}
 	return errors.Join(errs...)
 }
@@ -931,14 +1015,24 @@ func (d *Datapath) BindInterface(name string) error {
 	if d.coll == nil {
 		return snatErr
 	}
+	if d.nicLink != nil && d.nicIdx == d.cfg.NICIfindex {
+		// Attached there already: a link taken over from a previous agent.
+		return errors.Join(snatErr, d.writeConfig())
+	}
 	if d.nicLink != nil {
-		_ = d.nicLink.Close()
-		d.nicLink = nil
+		d.closeNICLocked()
 	}
 	if err := d.attachNICLocked(); err != nil {
 		return err
 	}
 	return errors.Join(snatErr, d.writeConfig())
+}
+
+// closeNICLocked detaches the NIC's link (its pin first).
+func (d *Datapath) closeNICLocked() {
+	d.unpinNICLocked()
+	_ = d.nicLink.Close()
+	d.nicLink, d.nicIdx = nil, 0
 }
 
 func (d *Datapath) attachNICLocked() error {
@@ -950,8 +1044,11 @@ func (d *Datapath) attachNICLocked() error {
 	if err != nil {
 		return fmt.Errorf("netdp: attach ingress on %s: %w", d.nic, err)
 	}
-	d.nicLink = tl
+	d.nicLink, d.nicIdx = tl, d.cfg.NICIfindex
 	d.logger.Info("netdp: ingress attached", "interface", d.nic, "ifindex", d.cfg.NICIfindex)
+	if err := d.pinNICLocked(); err != nil {
+		d.logger.Warn("netdp: ingress link not pinned: it will not outlive this agent", "error", err)
+	}
 	return nil
 }
 
@@ -1051,7 +1148,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	} else {
 		errs = append(errs, fmt.Errorf("list links: %w", err))
 	}
-	d.peerClaims, d.peerIPOf = peers, ipOf
+	d.peerClaims, d.peerIPOf, d.adoptedPeers = peers, ipOf, false
 	ps, peerErrs := claimAllPeers(peers, ipOf, d.remote)
 	errs = append(errs, peerErrs...)
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
@@ -1111,6 +1208,11 @@ func (d *Datapath) SetRemoteEndpoints(rs []workload.RemoteEndpoint) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.remote = append([]workload.RemoteEndpoint(nil), rs...)
+	if d.adoptedPeers {
+		// Read back from a pinned datapath: they stand until SetEndpoints
+		// brings the declarations they are made from.
+		return nil
+	}
 	ps, errs := claimAllPeers(d.peerClaims, d.peerIPOf, d.remote)
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = ps.in, ps.allow, ps.xin, ps.xpods
 	if d.coll == nil {
@@ -1426,6 +1528,7 @@ func (d *Datapath) attachVethsLocked() error {
 			}
 			// The veth was made again under the same name (a retried CNI
 			// ADD): the old link went with the old veth.
+			d.unpinVethLocked(name)
 			_ = l.Close()
 			delete(d.vethLinks, name)
 		}
@@ -1444,9 +1547,13 @@ func (d *Datapath) attachVethsLocked() error {
 		}
 		d.vethLinks[name] = tl
 		d.vethIdx[name] = idx
+		if err := d.pinVethLocked(name, tl); err != nil {
+			errs = append(errs, fmt.Errorf("pin egress link of %s: %w", name, err))
+		}
 	}
 	for name, l := range d.vethLinks {
 		if _, ok := d.veths[name]; !ok {
+			d.unpinVethLocked(name)
 			_ = l.Close() // the veth is usually gone already (CNI DEL)
 			delete(d.vethLinks, name)
 			delete(d.vethIdx, name)

@@ -445,6 +445,14 @@ func (e *Engine) replaceLocked(ctx context.Context, specs []Spec) error {
 	return e.convergeLocked(ctx)
 }
 
+// Known reports whether the control plane's desired set has arrived (the first
+// Apply). Before it, Endpoints reports none only because nothing has arrived.
+func (e *Engine) Known() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.known
+}
+
 // Converge reconciles the runtime to the current desired set. Called on a timer
 // so exited containers with restart=always come back and crashed sandboxes are
 // rebuilt without a fresh Apply. Before the first Apply it does nothing: the

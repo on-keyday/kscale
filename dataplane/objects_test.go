@@ -266,3 +266,48 @@ func TestLoadedItemsReportsSlotRoleNameAndDigest(t *testing.T) {
 		t.Fatalf("LoadedItems = %v, want %q", items, want)
 	}
 }
+
+// adoptedSlot is a slot that took over what an earlier run of the agent left
+// running (AdoptedSlot), until a set is loaded into it or it is unloaded.
+type adoptedSlot struct {
+	fakeSlot
+	adopted bool
+}
+
+func (s *adoptedSlot) Load(files map[string]string) error {
+	s.adopted = false
+	return s.fakeSlot.Load(files)
+}
+
+func (s *adoptedSlot) Unload() error {
+	s.adopted = false
+	return s.fakeSlot.Unload()
+}
+
+func (s *adoptedSlot) Adopted() bool { return s.adopted }
+
+// A slot that runs what an earlier run left is unloaded by a sync that does
+// not declare it, as a slot the manager loaded itself; one that is declared
+// is loaded, and one that took nothing over is left alone.
+func TestSyncObjectsUnloadsUndeclaredAdoptedSlot(t *testing.T) {
+	gone, kept, idle := &adoptedSlot{adopted: true}, &adoptedSlot{adopted: true}, &adoptedSlot{}
+	m, _ := newTestManager(t, map[string]ObjectSlot{"gone": gone, "kept": kept, "idle": idle})
+	if err := m.Sync([]*pb.DesiredObject{obj("kept", "main", "k.o", "K1")}); err != nil {
+		t.Fatal(err)
+	}
+	if gone.unloads != 1 || gone.adopted {
+		t.Fatalf("undeclared adopted slot: %d unloads, adopted %v; want unloaded once", gone.unloads, gone.adopted)
+	}
+	if kept.unloads != 0 || len(kept.loads) != 1 {
+		t.Fatalf("declared adopted slot: %d unloads, %d loads; want loaded, not unloaded", kept.unloads, len(kept.loads))
+	}
+	if idle.unloads != 0 {
+		t.Fatalf("slot with nothing taken over unloaded %d times", idle.unloads)
+	}
+	if err := m.Sync(nil); err != nil {
+		t.Fatal(err)
+	}
+	if gone.unloads != 1 {
+		t.Fatalf("unloaded again: %d", gone.unloads)
+	}
+}
