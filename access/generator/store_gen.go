@@ -121,6 +121,14 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 			w.Printf("// notify() with the generation of apply's own change, so apply reports its\n")
 			w.Printf("// failed push synchronously instead of a silent OK. Optional.\n")
 			w.Printf("ConfirmPush func(gen uint64) error\n")
+			if r.Schema.Delivery {
+				w.Printf("// Delivery, set by the control plane, returns the nodes apply's change of\n")
+				w.Printf("// generation gen targets (prev, nil when the entry is new, and obj, the stored\n")
+				w.Printf("// entry): pushed, whose push of gen or later succeeded, and pending, with no\n")
+				w.Printf("// outcome yet (not connected: they get it when they connect). A node whose\n")
+				w.Printf("// push failed is in neither; ConfirmPush reports it. Optional.\n")
+				w.Printf("Delivery func(gen uint64, prev, obj *%s) (pushed, pending []string)\n", getDTO)
+			}
 		}
 	})
 	w.Printf("}\n\n")
@@ -212,7 +220,7 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 		if !reconciled {
 			w.Printf("defer h.mu.Unlock()\n")
 		}
-		if len(readonly) > 0 || rev || sensitive {
+		if len(readonly) > 0 || rev || sensitive || r.Schema.Delivery {
 			if len(readonly) > 0 {
 				w.Printf("// readonly fields are not client-settable: carry them over from any\n")
 				w.Printf("// existing entry so a re-apply (e.g. deploy tooling rewriting the\n")
@@ -274,6 +282,11 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 		if reconciled {
 			w.Printf("h.mu.Unlock()\n")
 			w.Printf("h.notify()\n")
+		}
+		if r.Schema.Delivery {
+			w.Printf("if h.Delivery != nil {\n")
+			w.Indented(func(w *Writer) { w.Printf("resp.PushedTo, resp.PendingOn = h.Delivery(gen, prev, obj)\n") })
+			w.Printf("}\n")
 		}
 		if reconciled {
 			w.Printf("if h.ConfirmPush != nil {\n")

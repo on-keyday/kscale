@@ -995,6 +995,8 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string egress = 20;
     uint64 revision = 21;
     repeated string peer_ports = 22;
+    repeated string pushed_to = 23;
+    repeated string pending_on = 24;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1081,6 +1083,7 @@ message ResourceDataplaneNodeActionGetResponseDTO {
     string revision = 7;
     string revision_time = 8;
     bool modified = 9;
+    repeated string reconcile_pending = 10;
 }
 
 message ResourceDataplaneNodeActionListResponseDTO {
@@ -1105,6 +1108,7 @@ message ResourceDataplaneNodeActionWatchResponseDTO {
     string revision = 7;
     string revision_time = 8;
     bool modified = 9;
+    repeated string reconcile_pending = 10;
 }
 
 message ResourceDnsConfigActionApplyResponseDTO {

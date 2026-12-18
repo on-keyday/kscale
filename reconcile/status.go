@@ -40,6 +40,16 @@ type Entry struct {
 	// Unconfirmed marks an entry that is not a push outcome: a push of Generation
 	// was queued behind a slow earlier push and its result was not known in time.
 	Unconfirmed bool
+	// Pending marks an entry that is not a push outcome either: a change of
+	// Generation targets the node, and no push of it (or of a later one) has
+	// recorded an outcome yet — the node was not connected, or its push had not
+	// finished, when the apply looked (Delivery). The node gets the change when
+	// it connects. Not an error: ErrorsForNode, NodeError and ResourceError skip it.
+	Pending bool
+	// undelivered: this entry replaced a Pending one without a successful push
+	// (the push failed, or was not confirmed), so the node still lacks the
+	// change. ClearNode turns it back into Pending instead of dropping it.
+	undelivered bool
 }
 
 func NewStatus() *Status {
@@ -89,6 +99,7 @@ func (s *Status) Record(resource, node string, gen uint64, now time.Time, err er
 	k := statusKey{resource, node}
 	s.mu.Lock()
 	if cur, ok := s.m[k]; !ok || gen >= cur.Generation {
+		e.undelivered = err != nil && (cur.Pending || cur.undelivered)
 		s.m[k] = e
 	}
 	s.mu.Unlock()
@@ -100,7 +111,7 @@ func (s *Status) recordUnconfirmed(resource, node string, gen uint64, err error)
 	k := statusKey{resource, node}
 	s.mu.Lock()
 	if cur, ok := s.m[k]; !ok || gen > cur.Generation {
-		s.m[k] = Entry{Time: time.Now(), Message: err.Error(), Generation: gen, Unconfirmed: true}
+		s.m[k] = Entry{Time: time.Now(), Message: err.Error(), Generation: gen, Unconfirmed: true, undelivered: cur.Pending || cur.undelivered}
 	}
 	s.mu.Unlock()
 }
@@ -124,12 +135,19 @@ func (s *Status) Get(resource, node string) (Entry, bool) {
 	return e, ok
 }
 
-// ClearNode drops all status entries for a node — called when it disconnects, so its
-// last (now stale) reconcile results don't linger in ResourceError / ErrorsForNode.
+// ClearNode drops a node's push outcomes — called when it disconnects, so its last
+// (now stale) reconcile results don't linger in ResourceError / ErrorsForNode. A
+// Pending entry stays: it is about a change the node has yet to receive, which a
+// disconnect does not deliver. So does a failure that replaced one (the node's
+// push after it connected failed): it becomes Pending again.
 func (s *Status) ClearNode(node string) {
 	s.mu.Lock()
-	for k := range s.m {
-		if k.node == node {
+	for k, e := range s.m {
+		switch {
+		case k.node != node || e.Pending:
+		case e.undelivered:
+			s.m[k] = Entry{Time: e.Time, Generation: e.Generation, Pending: true}
+		default:
 			delete(s.m, k)
 		}
 	}
@@ -156,12 +174,60 @@ func (s *Status) ErrorsForNodeExcept(node, except string) []string {
 	defer s.mu.Unlock()
 	var out []string
 	for k, e := range s.m {
-		if k.node == node && !e.OK && k.resource != except {
+		if k.node == node && !e.OK && !e.Pending && k.resource != except {
 			out = append(out, k.resource+": "+e.Message)
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// PendingForNode returns the resources with a change node has not received yet
+// (a Pending entry), sorted. Empty when nothing is pending.
+func (s *Status) PendingForNode(node string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for k, e := range s.m {
+		if k.node == node && e.Pending {
+			out = append(out, k.resource)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Delivery splits the nodes a change of resource at generation gen targets, read
+// right after the apply's synchronous push: pushed, whose push of gen or later
+// succeeded; pending, with no outcome of gen or later — a declared node that is
+// not connected, or one whose push has not finished. Each pending node gets a
+// Pending entry (unless an outcome of gen or later is recorded by then), which
+// the next push to it that records an outcome replaces. A node whose push of gen
+// or later failed (or was not confirmed) is in neither: ResourceErrorSince
+// reports it. Both lists are sorted.
+func (s *Status) Delivery(resource string, gen uint64, targets []string) (pushed, pending []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, node := range targets {
+		k := statusKey{resource, node}
+		cur, ok := s.m[k]
+		switch {
+		case ok && !cur.Pending && cur.Generation >= gen:
+			if cur.OK {
+				pushed = append(pushed, node)
+			}
+		default:
+			pending = append(pending, node)
+			// An older outcome (or none) is replaced by a pending mark at gen; a
+			// pending mark of gen or later already covers this change.
+			if !ok || !cur.Pending || cur.Generation < gen {
+				s.m[k] = Entry{Time: time.Now(), Generation: gen, Pending: true}
+			}
+		}
+	}
+	sort.Strings(pushed)
+	sort.Strings(pending)
+	return pushed, pending
 }
 
 // NodeError returns one (resource, node)'s current error, nil when its last push
@@ -170,7 +236,7 @@ func (s *Status) ErrorsForNodeExcept(node, except string) []string {
 func (s *Status) NodeError(resource, node string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e, ok := s.m[statusKey{resource, node}]; ok && !e.OK {
+	if e, ok := s.m[statusKey{resource, node}]; ok && !e.OK && !e.Pending {
 		return fmt.Errorf("%s", e.Message)
 	}
 	return nil
@@ -192,7 +258,7 @@ func (s *Status) ResourceErrorSince(resource string, gen uint64) error {
 	defer s.mu.Unlock()
 	var parts []string
 	for k, e := range s.m {
-		if k.resource == resource && !e.OK && e.Generation >= gen {
+		if k.resource == resource && !e.OK && !e.Pending && e.Generation >= gen {
 			parts = append(parts, k.node+": "+e.Message)
 		}
 	}

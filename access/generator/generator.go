@@ -171,6 +171,26 @@ type ResourceSchema struct {
 	// them: set this to the last field declared before it, and add new fields
 	// below.
 	RevisionAfter string `json:"revision_after,omitempty"`
+	// Delivery, on a reconciled generated store, adds to apply's response the
+	// nodes the change targets, split by whether it reached them: pushed_to
+	// (their push of the change, or of a later one, succeeded) and pending_on
+	// (no outcome yet, such as a declared node that is not connected: it gets
+	// the change when it connects). The store gets a Delivery hook the control
+	// plane sets; a failed push stays apply's error (ConfirmPush). The two
+	// fields follow DeliveryAfter.
+	Delivery bool `json:"delivery,omitempty"`
+	// DeliveryAfter names the object field (declared, or "revision") the
+	// delivery fields follow in apply's response, as RevisionAfter does for the
+	// revision: set it to the last field when turning delivery on, and declare
+	// later fields below it, so they are numbered after the delivery fields.
+	// Required with Delivery.
+	DeliveryAfter string `json:"delivery_after,omitempty"`
+}
+
+// deliveryFields are the apply response fields schema.delivery adds.
+var deliveryFields = []ActionArg{
+	{Name: "pushed_to", Type: "[]string", ReadOnly: true},
+	{Name: "pending_on", Type: "[]string", ReadOnly: true},
 }
 
 // withRevision inserts extra into fields where the revision fields go: after
@@ -189,6 +209,21 @@ func (s *ResourceSchema) withRevision(fields []ActionArg, extra ...ActionArg) []
 		}
 	}
 	panic(fmt.Errorf("resource schema revision_after %q is not among its fields", s.RevisionAfter))
+}
+
+// insertAfter returns fields with extra inserted after the field named after
+// (which must be among them: a schema authoring error otherwise; what names
+// the schema key the error cites).
+func insertAfter(fields []ActionArg, after, what string, extra []ActionArg) []ActionArg {
+	for i, f := range fields {
+		if f.Name == after {
+			out := make([]ActionArg, 0, len(fields)+len(extra))
+			out = append(out, fields[:i+1]...)
+			out = append(out, extra...)
+			return append(out, fields[i+1:]...)
+		}
+	}
+	panic(fmt.Errorf("resource schema %s %q is not among its fields", what, after))
 }
 
 // ReconcileSpec is the southbound binding for a declarative resource's reconcile
@@ -330,7 +365,21 @@ func buildVerb(resourceName string, s *ResourceSchema, verb string) Action {
 		if verb == "apply" && s.hasRevision() {
 			args = s.withRevision(args, expectRevisionArg, expectAbsentArg)
 		}
-		return Action{Name: verb, CommandName: StringOrArray{verb}, Args: args, Response: &ActionResponse{Fields: obj}}
+		resp := obj
+		if verb == "apply" && s.Delivery {
+			if !s.GeneratedStore || s.Reconcile == nil {
+				panic(fmt.Errorf("resource %q: schema delivery needs a reconciled generated store", resourceName))
+			}
+			for _, f := range s.Fields {
+				for _, d := range deliveryFields {
+					if f.Name == d.Name {
+						panic(fmt.Errorf("resource %q: schema field %q is reserved for delivery", resourceName, f.Name))
+					}
+				}
+			}
+			resp = insertAfter(obj, s.DeliveryAfter, "delivery_after", deliveryFields)
+		}
+		return Action{Name: verb, CommandName: StringOrArray{verb}, Args: args, Response: &ActionResponse{Fields: resp}}
 	case "get":
 		return Action{Name: "get", CommandName: StringOrArray{"get"}, Args: []ActionArg{key}, Response: &ActionResponse{Fields: obj}}
 	case "delete":

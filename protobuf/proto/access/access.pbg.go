@@ -32248,6 +32248,8 @@ type ResourceContainerActionApplyResponseDTO struct {
 	Egress             []string `json:"egress,omitempty"`
 	Revision           uint64   `json:"revision,omitempty"`
 	PeerPorts          []string `json:"peer_ports,omitempty"`
+	PushedTo           []string `json:"pushed_to,omitempty"`
+	PendingOn          []string `json:"pending_on,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -32444,6 +32446,26 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PushedTo unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PushedTo = append(p.PushedTo, tmp)
+			}
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PendingOn unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PendingOn = append(p.PendingOn, tmp)
 			}
 		default:
 			// skip unknown
@@ -32646,6 +32668,26 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PushedTo unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PushedTo = append(p.PushedTo, tmp)
+			}
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PendingOn unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PendingOn = append(p.PendingOn, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -32843,6 +32885,26 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PushedTo unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PushedTo = append(p.PushedTo, tmp)
+			}
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PendingOn unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PendingOn = append(p.PendingOn, tmp)
 			}
 		default:
 			// skip unknown
@@ -33048,6 +33110,24 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(23)
+	for _, v := range p.PushedTo {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	for _, v := range p.PendingOn {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -33239,6 +33319,24 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 	}
 	field.Tag.SetNumber(22)
 	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(23)
+	for _, v := range p.PushedTo {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	for _, v := range p.PendingOn {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -33479,6 +33577,28 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 	}
 	field.Tag.SetNumber(22)
 	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(23)
+	for _, v := range p.PushedTo {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(24)
+	for _, v := range p.PendingOn {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -36498,15 +36618,16 @@ func (p *ResourceCplaneFileActionUploadResponseDTO) Append(w []byte) ([]byte, er
 }
 
 type ResourceDataplaneNodeActionGetResponseDTO struct {
-	CommonName      string   `json:"common_name,omitempty"`
-	DpType          string   `json:"dp_type,omitempty"`
-	ConnectionId    string   `json:"connection_id,omitempty"`
-	RemoteAddress   string   `json:"remote_address,omitempty"`
-	AppStatus       string   `json:"app_status,omitempty"`
-	ReconcileErrors []string `json:"reconcile_errors,omitempty"`
-	Revision        string   `json:"revision,omitempty"`
-	RevisionTime    string   `json:"revision_time,omitempty"`
-	Modified        bool     `json:"modified,omitempty"`
+	CommonName       string   `json:"common_name,omitempty"`
+	DpType           string   `json:"dp_type,omitempty"`
+	ConnectionId     string   `json:"connection_id,omitempty"`
+	RemoteAddress    string   `json:"remote_address,omitempty"`
+	AppStatus        string   `json:"app_status,omitempty"`
+	ReconcileErrors  []string `json:"reconcile_errors,omitempty"`
+	Revision         string   `json:"revision,omitempty"`
+	RevisionTime     string   `json:"revision_time,omitempty"`
+	Modified         bool     `json:"modified,omitempty"`
+	ReconcilePending []string `json:"reconcile_pending,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
@@ -36578,6 +36699,16 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Modified unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Modified = (*val).Value != 0
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ReconcilePending unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ReconcilePending = append(p.ReconcilePending, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -36653,6 +36784,16 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) ReadBuffer(data *bytes.Reade
 				return fmt.Errorf("field Modified unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Modified = (*val).Value != 0
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ReconcilePending unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ReconcilePending = append(p.ReconcilePending, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -36725,6 +36866,16 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Modified unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Modified = (*val).Value != 0
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ReconcilePending unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ReconcilePending = append(p.ReconcilePending, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -36821,6 +36972,15 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(10)
+	for _, v := range p.ReconcilePending {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -36907,6 +37067,15 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	for _, v := range p.ReconcilePending {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -37013,6 +37182,17 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Append(w []byte) ([]byte, er
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	for _, v := range p.ReconcilePending {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -37434,15 +37614,16 @@ func (p *ResourceDataplaneNodeActionStopResponseDTO) Append(w []byte) ([]byte, e
 }
 
 type ResourceDataplaneNodeActionWatchResponseDTO struct {
-	CommonName      string   `json:"common_name,omitempty"`
-	DpType          string   `json:"dp_type,omitempty"`
-	ConnectionId    string   `json:"connection_id,omitempty"`
-	RemoteAddress   string   `json:"remote_address,omitempty"`
-	AppStatus       string   `json:"app_status,omitempty"`
-	ReconcileErrors []string `json:"reconcile_errors,omitempty"`
-	Revision        string   `json:"revision,omitempty"`
-	RevisionTime    string   `json:"revision_time,omitempty"`
-	Modified        bool     `json:"modified,omitempty"`
+	CommonName       string   `json:"common_name,omitempty"`
+	DpType           string   `json:"dp_type,omitempty"`
+	ConnectionId     string   `json:"connection_id,omitempty"`
+	RemoteAddress    string   `json:"remote_address,omitempty"`
+	AppStatus        string   `json:"app_status,omitempty"`
+	ReconcileErrors  []string `json:"reconcile_errors,omitempty"`
+	Revision         string   `json:"revision,omitempty"`
+	RevisionTime     string   `json:"revision_time,omitempty"`
+	Modified         bool     `json:"modified,omitempty"`
+	ReconcilePending []string `json:"reconcile_pending,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error {
@@ -37514,6 +37695,16 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error
 				return fmt.Errorf("field Modified unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Modified = (*val).Value != 0
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ReconcilePending unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ReconcilePending = append(p.ReconcilePending, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -37589,6 +37780,16 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) ReadBuffer(data *bytes.Rea
 				return fmt.Errorf("field Modified unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Modified = (*val).Value != 0
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ReconcilePending unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ReconcilePending = append(p.ReconcilePending, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -37661,6 +37862,16 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Decode(data []byte) error 
 				return fmt.Errorf("field Modified unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Modified = (*val).Value != 0
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ReconcilePending unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ReconcilePending = append(p.ReconcilePending, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -37757,6 +37968,15 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Encode(w io.Writer) error 
 			return err
 		}
 	}
+	field.Tag.SetNumber(10)
+	for _, v := range p.ReconcilePending {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -37843,6 +38063,15 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buff
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	for _, v := range p.ReconcilePending {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -37949,6 +38178,17 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Append(w []byte) ([]byte, 
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	for _, v := range p.ReconcilePending {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

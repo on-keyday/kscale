@@ -12,7 +12,8 @@ import (
 // Apply refuses a spec the workload agent would refuse (raw hostPath mounts,
 // malformed volumes / ports / network / devices, capabilities outside the
 // allowlist, malformed env file or secret references, CPU / memory limits below
-// their floors) before it is stored, so the caller gets
+// their floors), and a node selector that picks no declared or connected
+// workload node (checkNode), before it is stored, so the caller gets
 // the error instead of a desired entry that silently never converges. The agent
 // validates again on its side: this is feedback, not the enforcement point.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
@@ -29,13 +30,46 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	if err := s.peerPortConflict(req); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
+	if err := s.checkNode(req.Node); err != nil {
+		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
 	resp, err := s.Handlers.Apply(ctx, req)
 	if err != nil {
 		// Refused, or its push not confirmed: the withheld record may describe
 		// an older spec.
-		return resp, err
+		return resp, withPending(resp, err)
 	}
-	return resp, s.withheldError(req.Name)
+	if err := s.withheldError(req.Name); err != nil {
+		resp.PushedTo = withoutWithheld(resp.PushedTo, s.Withheld(req.Name))
+		return resp, withPending(resp, err)
+	}
+	return resp, nil
+}
+
+// withPending adds to an apply's error the nodes the change is pending on: a
+// client drops the response of a failed apply, and with it pending_on.
+func withPending(resp *pbaccess.ResourceContainerActionApplyResponseDTO, err error) error {
+	if resp == nil || len(resp.PendingOn) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w (also pending on %d node(s) not connected: %s)", err, len(resp.PendingOn), strings.Join(resp.PendingOn, ", "))
+}
+
+// withoutWithheld drops from pushed the nodes withheld ("<node>: <reason>")
+// names: their push went through without this container.
+func withoutWithheld(pushed, withheld []string) []string {
+	skip := map[string]bool{}
+	for _, w := range withheld {
+		node, _, _ := strings.Cut(w, ": ")
+		skip[node] = true
+	}
+	var out []string
+	for _, n := range pushed {
+		if !skip[n] {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // withheldError reports the nodes the push just made left this container out

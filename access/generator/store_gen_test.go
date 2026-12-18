@@ -150,3 +150,52 @@ func TestStoreKeepsEmptySensitiveField(t *testing.T) {
 		}()
 	}
 }
+
+// schema.delivery adds pushed_to and pending_on after apply's object fields
+// (get keeps the object alone), and the store fills them through its Delivery
+// hook. It needs a reconciled generated store.
+func TestDeliveryFields(t *testing.T) {
+	schema := func() *ResourceSchema {
+		return &ResourceSchema{Key: "name", Declarative: true, GeneratedStore: true, Delivery: true, DeliveryAfter: "revision",
+			Verbs: []string{"apply", "get", "list"}, Reconcile: &ReconcileSpec{Custom: true, DpType: "workload"},
+			Fields:        []ActionArg{{Name: "name", Type: "string"}, {Name: "node", Type: "string"}, {Name: "later", Type: "string"}},
+			RevisionAfter: "node"}
+	}
+	def := &Definition{ResourceFile: ResourceFile{Resources: []ResourceTemplate{{Name: "thing", Schema: schema()}}}}
+	def.ExpandResourceSchemas()
+	r := &def.Resources[0]
+	// A field declared after delivery_after is numbered after the delivery fields.
+	if got, want := strings.Join(argNames(actionByName(t, r, "apply").Response.Fields), ","), "name,node,revision,pushed_to,pending_on,later"; got != want {
+		t.Errorf("apply response %s, want %s", got, want)
+	}
+	if got, want := strings.Join(argNames(actionByName(t, r, "get").Response.Fields), ","), "name,node,revision,later"; got != want {
+		t.Errorf("get response %s, want %s", got, want)
+	}
+	if got, want := strings.Join(argNames(actionByName(t, r, "apply").Args), ","), "name,node,expect_revision,expect_absent,later"; got != want {
+		t.Errorf("apply args %s, want %s", got, want)
+	}
+	src := strings.Join(strings.Fields(GenerateStore(&Input{Definition: def})[0].Content), " ")
+	if !strings.Contains(src, "if h.Delivery != nil { resp.PushedTo, resp.PendingOn = h.Delivery(gen, prev, obj) }") {
+		t.Errorf("Apply does not fill the delivery fields:\n%s", src)
+	}
+
+	for name, s := range map[string]*ResourceSchema{
+		"not reconciled":             func() *ResourceSchema { s := schema(); s.Reconcile = nil; return s }(),
+		"delivery_after not a field": func() *ResourceSchema { s := schema(); s.DeliveryAfter = "missing"; return s }(),
+		"no delivery_after":          func() *ResourceSchema { s := schema(); s.DeliveryAfter = ""; return s }(),
+		"reserved field": func() *ResourceSchema {
+			s := schema()
+			s.Fields = append(s.Fields, ActionArg{Name: "pending_on", Type: "[]string"})
+			return s
+		}(),
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: accepted", name)
+				}
+			}()
+			synthesizeCRUD("thing", s)
+		}()
+	}
+}

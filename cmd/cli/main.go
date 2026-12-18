@@ -207,11 +207,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 		results, applyErr := client.ApplyConfig(ctx, src, data)
 		for _, r := range results {
-			if r.Err != nil {
-				fmt.Printf("apply %s: FAILED: %v\n", r.Resource, r.Err)
-			} else {
-				fmt.Printf("apply %s: OK\n", r.Resource)
-			}
+			printOutcome("apply", r)
 		}
 		return applyErr
 	}
@@ -321,6 +317,13 @@ func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 func printOutcome(verb string, r client.ApplyResult) {
 	if r.Err != nil {
 		fmt.Printf("%s %s: FAILED: %v\n", verb, r.Resource, r.Err)
+	} else if pushed, pending, ok := r.Delivery(); ok && len(pending) > 0 {
+		// Stored, and not a failure: these nodes are declared but not connected,
+		// and get the change when they connect.
+		fmt.Printf("%s %s: OK, pending on %d node(s) not connected: %s\n", verb, r.Resource, len(pending), strings.Join(pending, ", "))
+	} else if ok && len(pushed) == 0 {
+		// A group selector ("*") with no node in it yet: stored, sent nowhere.
+		fmt.Printf("%s %s: OK, no declared or connected node is targeted yet\n", verb, r.Resource)
 	} else {
 		fmt.Printf("%s %s: OK\n", verb, r.Resource)
 	}

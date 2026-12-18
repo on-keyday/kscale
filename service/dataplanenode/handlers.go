@@ -35,6 +35,10 @@ type Handlers struct {
 	// ReconcileErrors returns the declarative resources whose last reconcile push to a
 	// node failed ("<resource>: <error>"). Optional — nil yields none.
 	ReconcileErrors func(commonName string) []string
+	// ReconcilePending returns the declarative resources with a change the node has
+	// not received yet (it was not connected when the change was applied). Shown
+	// for connected and declared-but-unconnected rows alike. Optional — nil yields none.
+	ReconcilePending func(commonName string) []string
 	// Build returns the build a node's agent reported on its stat stream over the
 	// given connection (Stats.build), or nil when it reported none there: an agent
 	// from before the field, or one whose first stat on this connection has not
@@ -88,12 +92,13 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 			rerrs = h.ReconcileErrors(n.CommonName)
 		}
 		row := &pbaccess.ResourceDataplaneNodeActionGetResponseDTO{
-			CommonName:      n.CommonName,
-			DpType:          n.DpType,
-			ConnectionId:    n.ConnID,
-			RemoteAddress:   n.RemoteAddr,
-			AppStatus:       status,
-			ReconcileErrors: rerrs,
+			CommonName:       n.CommonName,
+			DpType:           n.DpType,
+			ConnectionId:     n.ConnID,
+			RemoteAddress:    n.RemoteAddr,
+			AppStatus:        status,
+			ReconcileErrors:  rerrs,
+			ReconcilePending: h.pending(n.CommonName),
 		}
 		if h.Build != nil {
 			if b := h.Build(n.CommonName, n.ConnID); b != nil {
@@ -113,13 +118,21 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 		sort.Strings(missing)
 		for _, cn := range missing {
 			out = append(out, &pbaccess.ResourceDataplaneNodeActionGetResponseDTO{
-				CommonName: cn,
-				DpType:     declared[cn],
-				AppStatus:  AppStatusNotConnected,
+				CommonName:       cn,
+				DpType:           declared[cn],
+				AppStatus:        AppStatusNotConnected,
+				ReconcilePending: h.pending(cn),
 			})
 		}
 	}
 	return out
+}
+
+func (h *Handlers) pending(cn string) []string {
+	if h.ReconcilePending == nil {
+		return nil
+	}
+	return h.ReconcilePending(cn)
 }
 
 func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceDataplaneNodeActionListArgsDTO) (*pbaccess.ResourceDataplaneNodeActionListResponseDTO, error) {
@@ -147,15 +160,16 @@ func (h *Handlers) Watch(ctx context.Context, _ *pbaccess.ResourceDataplaneNodeA
 // watchRow is a list/get row in Watch's response type (same fields).
 func watchRow(n *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) *pbaccess.ResourceDataplaneNodeActionWatchResponseDTO {
 	return &pbaccess.ResourceDataplaneNodeActionWatchResponseDTO{
-		CommonName:      n.CommonName,
-		DpType:          n.DpType,
-		ConnectionId:    n.ConnectionId,
-		RemoteAddress:   n.RemoteAddress,
-		AppStatus:       n.AppStatus,
-		ReconcileErrors: n.ReconcileErrors,
-		Revision:        n.Revision,
-		RevisionTime:    n.RevisionTime,
-		Modified:        n.Modified,
+		CommonName:       n.CommonName,
+		DpType:           n.DpType,
+		ConnectionId:     n.ConnectionId,
+		RemoteAddress:    n.RemoteAddress,
+		AppStatus:        n.AppStatus,
+		ReconcileErrors:  n.ReconcileErrors,
+		Revision:         n.Revision,
+		RevisionTime:     n.RevisionTime,
+		Modified:         n.Modified,
+		ReconcilePending: n.ReconcilePending,
 	}
 }
 

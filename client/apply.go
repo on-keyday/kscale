@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/goccy/go-yaml"
@@ -11,10 +12,10 @@ import (
 // ApplyEntry is one declarative resource in a yaml config: `resource` selects the
 // resource by command_name, the remaining keys are its apply args (field -> value).
 //
-//	- resource: vip
-//	  vip: 192.0.2.10
-//	- resource: secret
-//	  value: 0123456789abcdef
+//   - resource: vip
+//     vip: 192.0.2.10
+//   - resource: secret
+//     value: 0123456789abcdef
 type ApplyEntry map[string]any
 
 // ApplyResult is the per-entry outcome of ApplyConfig.
@@ -22,6 +23,33 @@ type ApplyResult struct {
 	Resource string
 	Output   string
 	Err      error
+}
+
+// Delivery returns where a successful apply's change went, for a resource whose
+// apply reports it (ResourceSpec.Delivery): pushed, the nodes its push reached,
+// and pending, the declared nodes that are not connected and get it when they
+// connect. reported is false for another resource and for a failed apply.
+func (r ApplyResult) Delivery() (pushed, pending []string, reported bool) {
+	if r.Err != nil || !deliveryResource(r.Resource) {
+		return nil, nil, false
+	}
+	var resp struct {
+		PushedTo  []string `json:"pushed_to"`
+		PendingOn []string `json:"pending_on"`
+	}
+	if json.Unmarshal([]byte(r.Output), &resp) != nil {
+		return nil, nil, false
+	}
+	return resp.PushedTo, resp.PendingOn, true
+}
+
+func deliveryResource(command string) bool {
+	for _, s := range ResourceSpecs {
+		if s.Command == command {
+			return s.Delivery
+		}
+	}
+	return false
 }
 
 // ApplyConfig reads a yaml list of declarative resources and applies each via the

@@ -723,6 +723,14 @@ resources:
           reconcile:
               custom: true
               dp_type: workload
+          # apply answers which nodes the change reached (pushed_to) and which get
+          # it when they connect (pending_on: declared workload nodes that are not
+          # connected). node must name a declared (expected_node) or connected
+          # workload node; "*" and "workload/*" may match none yet. Fields added
+          # to container from now on go after peer_ports (delivery_after), so
+          # apply's pushed_to / pending_on keep their proto numbers.
+          delivery: true
+          delivery_after: peer_ports
           fields:
               - name: name
                 type: string
@@ -1634,6 +1642,15 @@ resources:
                 type: string
               - name: modified
                 type: bool
+              # declarative resources with a change this node has not received yet
+              # ("<resource>"): an apply targeted it while it was not connected (or
+              # before its push finished). It gets the change when it connects; the
+              # entry goes away when a push to it records an outcome (then a failure
+              # shows in reconcile_errors). Kept in the control plane's memory only:
+              # a control plane restart forgets it (the node still gets its whole
+              # desired state when it connects). Empty = nothing pending.
+              - name: reconcile_pending
+                type: "[]string"
       actions:
           # common_name is a node selector: a node, "<dp_type>/*", or "*"/"*/*" for all.
           # nodes lists the nodes actually started/stopped (fan-out).

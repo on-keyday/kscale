@@ -253,11 +253,13 @@ type ActionSpec struct {
 }
 
 // Key is the schema field that names one instance ("" for a resource
-// without a schema); Sensitive lists the fields list/get blank out.
+// without a schema); Sensitive lists the fields list/get blank out;
+// Delivery marks a resource whose apply answers pushed_to / pending_on.
 type ResourceSpec struct {
 	Command   string
 	Key       string
 	Sensitive []string
+	Delivery  bool
 	Actions   []ActionSpec
 }
 
@@ -325,7 +327,7 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "list", Stream: false, Description: "List the declared workload secrets: name, version and when the value last changed (never the value). A container's secret_env refers to them by name.", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 	}},
-	{Command: "container", Key: "name", Actions: []ActionSpec{
+	{Command: "container", Key: "name", Delivery: true, Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "node", Type: "string", Default: ""}, {Name: "image", Type: "string", Default: ""}, {Name: "command", Type: "[]string", Default: ""}, {Name: "args", Type: "[]string", Default: ""}, {Name: "env", Type: "[]string", Default: ""}, {Name: "mounts", Type: "[]string", Default: ""}, {Name: "restart", Type: "string", Default: ""}, {Name: "network", Type: "string", Default: ""}, {Name: "ports", Type: "[]string", Default: ""}, {Name: "volumes", Type: "[]string", Default: ""}, {Name: "devices", Type: "[]string", Default: ""}, {Name: "capabilities", Type: "[]string", Default: ""}, {Name: "env_files", Type: "[]string", Default: ""}, {Name: "stop_timeout", Type: "uint32", Default: ""}, {Name: "local_ports", Type: "[]string", Default: ""}, {Name: "cpu_limit_millicores", Type: "uint32", Default: ""}, {Name: "memory_limit_bytes", Type: "uint64", Default: ""}, {Name: "secret_env", Type: "[]string", Default: ""}, {Name: "egress", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}, {Name: "peer_ports", Type: "[]string", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one declared container workload by name.", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List declared container workloads per node (image, command, restart policy).", Args: []ArgSpec{}},

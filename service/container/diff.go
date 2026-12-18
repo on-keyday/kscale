@@ -29,6 +29,15 @@ type Service struct {
 	// Withheld returns "<node>: <reason>" for each node the last container push
 	// left the named container out of (reconcile.Status.Withheld). nil = none.
 	Withheld func(name string) []string
+	// Nodes returns the nodes a selector can name: the declared ones
+	// (expected_node) and the connected ones, common_name -> dp_type. apply
+	// refuses a selector that picks no workload node among them (checkNode), and
+	// Delivery reports the change's targets among them. nil = no check, no report.
+	Nodes func() map[string]string
+	// Reached splits the target nodes of a container change of generation gen
+	// into pushed and pending (reconcile.Status.Delivery for "container"), and
+	// marks the pending ones in the reconcile status. nil = no report.
+	Reached func(gen uint64, targets []string) (pushed, pending []string)
 }
 
 var _ pb.ContainerServiceServer = (*Service)(nil)

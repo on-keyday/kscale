@@ -27,6 +27,12 @@ type Handlers struct {
 	// notify() with the generation of apply's own change, so apply reports its
 	// failed push synchronously instead of a silent OK. Optional.
 	ConfirmPush func(gen uint64) error
+	// Delivery, set by the control plane, returns the nodes apply's change of
+	// generation gen targets (prev, nil when the entry is new, and obj, the stored
+	// entry): pushed, whose push of gen or later succeeded, and pending, with no
+	// outcome yet (not connected: they get it when they connect). A node whose
+	// push failed is in neither; ConfirmPush reports it. Optional.
+	Delivery func(gen uint64, prev, obj *pbaccess.ResourceContainerActionGetResponseDTO) (pushed, pending []string)
 }
 
 var _ pb.ContainerServiceServer = (*Handlers)(nil)
@@ -104,6 +110,9 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 	}
 	h.mu.Unlock()
 	h.notify()
+	if h.Delivery != nil {
+		resp.PushedTo, resp.PendingOn = h.Delivery(gen, prev, obj)
+	}
 	if h.ConfirmPush != nil {
 		return resp, h.ConfirmPush(gen)
 	}

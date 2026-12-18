@@ -614,8 +614,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Register the Service wrapper (generated store + hand-written Diff action, which
 	// queries each workload node's actual CRI state); containerStore is still used
 	// directly below for reconcile, desired-state, and ConfirmPush.
-	service.RegisterContainer(mgr, gd, &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
-		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) }})
+	// Nodes and Reached are set below, with the store's Delivery hook.
+	containerSvc := &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
+		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) }}
+	service.RegisterContainer(mgr, gd, containerSvc)
 	// workload_secret: values containers receive by name (secret_env). Write-only
 	// northbound; the container reconcile sends each node only the ones its own
 	// containers reference.
@@ -697,6 +699,18 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// reconcile.NodeRun (wired after the desired-state load, into nodeRunCtrl).
 	expectedNodeStore := expectednode.New()
 	service.RegisterExpectedNode(mgr, gd, expectedNodeStore)
+	// declaredNodes is the declared inventory, common_name -> dp_type.
+	declaredNodes := func() map[string]string {
+		resp, err := expectedNodeStore.List(ctx, &pbaccess.ResourceExpectedNodeActionListArgsDTO{})
+		if err != nil {
+			return nil
+		}
+		m := make(map[string]string, len(resp.Items))
+		for _, it := range resp.Items {
+			m[it.CommonName] = it.DpType
+		}
+		return m
+	}
 	// appStatusOf reads a node's observed lifecycle state (Running/Stopped/
 	// Initialized/Error) from the stat cache — Unknown until it has reported.
 	// Shared by the northbound app_status column and the node_run reconcile.
@@ -718,8 +732,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Broker: broker, Logger: logger,
 		// surface each node's dataplane running state (Running/Stopped/…) from the stat
 		// cache, so `node list/get` shows current state alongside start/stop.
-		AppStatus:       func(cn string) string { return appStatusOf(cn).String() },
-		ReconcileErrors: reconcileStatus.ErrorsForNode,
+		AppStatus:        func(cn string) string { return appStatusOf(cn).String() },
+		ReconcileErrors:  reconcileStatus.ErrorsForNode,
+		ReconcilePending: reconcileStatus.PendingForNode,
 		// the build each node's agent reports on its stat stream (Stats.build), so
 		// `node list/get` shows which commit every node really runs.
 		Build: statCache.Build,
@@ -734,17 +749,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		},
 		// Declared inventory: node list shows a declared-but-unconnected CN as a
 		// NotConnected row instead of silently omitting it.
-		ExpectedNodes: func() map[string]string {
-			resp, err := expectedNodeStore.List(ctx, &pbaccess.ResourceExpectedNodeActionListArgsDTO{})
-			if err != nil {
-				return nil
-			}
-			m := make(map[string]string, len(resp.Items))
-			for _, it := range resp.Items {
-				m[it.CommonName] = it.DpType
-			}
-			return m
-		},
+		ExpectedNodes: declaredNodes,
 	})
 	// control_plane: the CP's own build (`cplane version`), to compare with the nodes'.
 	service.RegisterControlPlane(mgr, gd, &controlplane.Handlers{})
@@ -959,6 +964,22 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	connectorStore.ConfirmPush = confirmDerived
 	nodeFileStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("node_file", gen) }
 	containerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }
+	// apply's pushed_to / pending_on: the declared and connected workload nodes the
+	// change targets. A connected node's dp_type wins over a stale declaration.
+	containerSvc.Nodes = func() map[string]string {
+		nodes := declaredNodes()
+		if nodes == nil {
+			nodes = map[string]string{}
+		}
+		for _, n := range broker.Nodes() {
+			nodes[n.CommonName] = n.DpType
+		}
+		return nodes
+	}
+	containerSvc.Reached = func(gen uint64, targets []string) ([]string, []string) {
+		return reconcileStatus.Delivery("container", gen, targets)
+	}
+	containerStore.Delivery = containerSvc.Delivery
 	// A secret apply re-pushes the container reconcile, whose pushes carry the larger of
 	// the container and secret generations, so it confirms like a container apply.
 	workloadSecretStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }

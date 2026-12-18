@@ -26,7 +26,7 @@ func DumpDesired(ctx context.Context, src *wire.StreamSource) (string, error) {
 	b.WriteString("# Sensitive fields (secret values, passwords, tokens) are blanked by design;\n")
 	b.WriteString("# applying one blank keeps the value the CP already stores (a CP that has\n")
 	b.WriteString("# none gets none: set them again there).\n")
-	for _, r := range ResourceSpecs {
+	for _, r := range dumpOrder() {
 		applySpec, ok := ActionSpecFor(r.Command, "apply")
 		if !ok {
 			continue // not declarative (no apply action)
@@ -83,6 +83,28 @@ func stringifyArg(a ArgSpec, v any) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// expectedNodeResource is the declared node inventory's command name.
+const expectedNodeResource = "expected-node"
+
+// dumpOrder is ResourceSpecs with the declared node inventory first: an apply
+// that names a node checks it against the declared nodes (container refuses a
+// node no declared or connected workload node matches), so on a control plane
+// with no node connected yet the inventory has to be in place before them.
+func dumpOrder() []ResourceSpec {
+	out := make([]ResourceSpec, 0, len(ResourceSpecs))
+	for _, r := range ResourceSpecs {
+		if r.Command == expectedNodeResource {
+			out = append(out, r)
+		}
+	}
+	for _, r := range ResourceSpecs {
+		if r.Command != expectedNodeResource {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func scalarArgType(t string) bool {
