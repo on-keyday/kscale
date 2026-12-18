@@ -1,0 +1,268 @@
+package netmgr
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"net/netip"
+	"reflect"
+	"sort"
+	"testing"
+)
+
+var (
+	testLocal    = netip.MustParseAddr("198.51.100.1")
+	testOldLocal = netip.MustParseAddr("198.51.100.2")
+	macR1        = [6]byte{0xaa, 0, 0, 0, 0, 0x01}
+	macR2        = [6]byte{0xaa, 0, 0, 0, 0, 0x02}
+	macR1b       = [6]byte{0xaa, 0, 0, 0, 0, 0x1b}
+	addrR1       = netip.MustParseAddr("203.0.113.11")
+	addrR2       = netip.MustParseAddr("203.0.113.12")
+	r1           = RemoteInfo{Address: addrR1, MacAddress: macR1}
+	r2           = RemoteInfo{Address: addrR2, MacAddress: macR2}
+)
+
+func marked(mac [6]byte, local, remote netip.Addr, index int) tunnel {
+	return tunnel{Name: tunnelName(mac), Index: index, Local: local, Remote: remote, Group: TunnelGroup}
+}
+
+func names(ts []tunnel) []string {
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func remoteNames(rs []RemoteInfo) []string {
+	var out []string
+	for _, r := range rs {
+		out = append(out, tunnelName(r.MacAddress))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestPlanTunnels(t *testing.T) {
+	n1, n2, n1b := tunnelName(macR1), tunnelName(macR2), tunnelName(macR1b)
+	cases := []struct {
+		name    string
+		actual  []tunnel
+		desired []RemoteInfo
+		del     []string
+		keep    []string
+		add     []string
+	}{
+		{
+			// A restarted agent: nothing in memory, {r1, r2} in the kernel,
+			// desired {r1}. r2 goes, r1 stays as is.
+			name:    "restart drops the gone front and keeps the rest",
+			actual:  []tunnel{marked(macR1, testLocal, addrR1, 10), marked(macR2, testLocal, addrR2, 11)},
+			desired: []RemoteInfo{r1},
+			del:     []string{n2},
+			keep:    []string{n1},
+		},
+		{
+			// Same front address, new MAC: the old-name tunnel is deleted
+			// (first, freeing the (local, remote) pair) and the new one added.
+			name:    "same address with a different MAC is replaced",
+			actual:  []tunnel{marked(macR1, testLocal, addrR1, 10)},
+			desired: []RemoteInfo{{Address: addrR1, MacAddress: macR1b}},
+			del:     []string{n1},
+			add:     []string{n1b},
+		},
+		{
+			name:    "same MAC with a different address is recreated",
+			actual:  []tunnel{marked(macR1, testLocal, addrR2, 10)},
+			desired: []RemoteInfo{r1},
+			del:     []string{n1},
+			add:     []string{n1},
+		},
+		{
+			name: "unmarked ipip links are never deleted",
+			actual: []tunnel{
+				{Name: "tunl0", Index: 2},
+				{Name: "operator0", Index: 3, Local: testLocal, Remote: addrR2},
+				// Our name form, but in another group: someone else's.
+				{Name: n2, Index: 4, Local: testLocal, Remote: addrR2, Group: 5},
+				// Our name form, group 0, but another local address: not
+				// adopted.
+				{Name: n2, Index: 5, Local: testOldLocal, Remote: addrR2},
+			},
+			desired: nil,
+		},
+		{
+			name:    "a marked tunnel on the old local address is recreated",
+			actual:  []tunnel{marked(macR1, testOldLocal, addrR1, 10), marked(macR2, testOldLocal, addrR2, 11)},
+			desired: []RemoteInfo{r1},
+			del:     []string{n1, n2},
+			add:     []string{n1},
+		},
+		{
+			// Created before the mark existed: hex name, group 0, our local.
+			name: "a legacy unmarked tunnel of ours is adopted, or deleted if gone",
+			actual: []tunnel{
+				{Name: n1, Index: 10, Local: testLocal, Remote: addrR1},
+				{Name: n2, Index: 11, Local: testLocal, Remote: addrR2},
+			},
+			desired: []RemoteInfo{r1},
+			del:     []string{n2},
+			keep:    []string{n1},
+		},
+		{
+			name:    "nothing in the kernel creates all",
+			desired: []RemoteInfo{r1, r2},
+			add:     []string{n1, n2},
+		},
+		{
+			// The code before the mark took over whatever held a desired
+			// name, so a group-0 tunnel of ours on an old local address is
+			// adopted by name and recreated on the new one.
+			name:    "a legacy tunnel on another local address holding a desired name is recreated",
+			actual:  []tunnel{{Name: n1, Index: 10, Local: testOldLocal, Remote: addrR1}},
+			desired: []RemoteInfo{r1},
+			del:     []string{n1},
+			add:     []string{n1},
+		},
+		{
+			name:    "duplicate address in desired applies the lowest MAC",
+			desired: []RemoteInfo{r1, {Address: addrR1, MacAddress: macR2}},
+			add:     []string{n1},
+		},
+		{
+			name:    "duplicate address in desired does not depend on order",
+			actual:  []tunnel{marked(macR1, testLocal, addrR1, 10)},
+			desired: []RemoteInfo{{Address: addrR1, MacAddress: macR2}, r1},
+			keep:    []string{n1},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := planTunnels(c.actual, c.desired, testLocal)
+			if got := names(p.Del); !reflect.DeepEqual(got, c.del) {
+				t.Errorf("del = %v, want %v", got, c.del)
+			}
+			if got := names(p.Keep); !reflect.DeepEqual(got, c.keep) {
+				t.Errorf("keep = %v, want %v", got, c.keep)
+			}
+			if got := remoteNames(p.Add); !reflect.DeepEqual(got, c.add) {
+				t.Errorf("add = %v, want %v", got, c.add)
+			}
+		})
+	}
+}
+
+// fakeOps records the calls reconcileTunnels makes.
+type fakeOps struct {
+	links   []tunnel
+	listErr error
+	addErr  map[string]error
+	delErr  map[string]error
+	calls   []string
+}
+
+func (f *fakeOps) list() ([]tunnel, error) {
+	f.calls = append(f.calls, "list")
+	return f.links, f.listErr
+}
+func (f *fakeOps) add(name string, local, remote netip.Addr, parent int) error {
+	f.calls = append(f.calls, "add "+name)
+	return f.addErr[name]
+}
+func (f *fakeOps) del(t tunnel) error {
+	f.calls = append(f.calls, "del "+t.Name)
+	return f.delErr[t.Name]
+}
+func (f *fakeOps) setGroup(t tunnel) error {
+	f.calls = append(f.calls, "group "+t.Name)
+	return nil
+}
+func (f *fakeOps) setUp(name string) error {
+	f.calls = append(f.calls, "up "+name)
+	return nil
+}
+func (f *fakeOps) disableRPFilter(name string) error {
+	f.calls = append(f.calls, "rpf "+name)
+	return nil
+}
+
+func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestReconcileTunnelsListFailureChangesNothing(t *testing.T) {
+	listErr := errors.New("netlink dump interrupted")
+	f := &fakeOps{listErr: listErr}
+	m := &VIPManager{ops: f, LocalAddr: testLocal, PhyDev: 1}
+	err := m.UpdateRemote([]RemoteInfo{r1}, discard())
+	if !errors.Is(err, listErr) {
+		t.Fatalf("UpdateRemote error = %v, want the list error", err)
+	}
+	if !reflect.DeepEqual(f.calls, []string{"list"}) {
+		t.Fatalf("calls = %v, want only the list", f.calls)
+	}
+}
+
+func TestReconcileTunnelsOrder(t *testing.T) {
+	n1, n1b, n2 := tunnelName(macR1), tunnelName(macR1b), tunnelName(macR2)
+	f := &fakeOps{links: []tunnel{
+		{Name: "tunl0", Index: 2},
+		{Name: n2, Index: 11, Local: testLocal, Remote: addrR2}, // legacy, adopted
+		marked(macR1, testLocal, addrR1, 10),                    // r1's MAC changes
+	}}
+	err := reconcileTunnels(f, []RemoteInfo{r2, {Address: addrR1, MacAddress: macR1b}}, testLocal, 1, discard())
+	if err != nil {
+		t.Fatalf("reconcileTunnels: %v", err)
+	}
+	// Deletions first (the new n1b needs the (local, r1) pair n1 holds), the
+	// adopted tunnel is marked in place, never deleted.
+	want := []string{"list", "del " + n1, "group " + n2, "up " + n2, "rpf " + n2, "add " + n1b, "up " + n1b, "rpf " + n1b}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls =\n %v\nwant\n %v", f.calls, want)
+	}
+}
+
+func TestReconcileTunnelsContinuesPastAFailure(t *testing.T) {
+	n1, n2 := tunnelName(macR1), tunnelName(macR2)
+	addErr := errors.New("file exists")
+	f := &fakeOps{addErr: map[string]error{n1: addErr}}
+	err := reconcileTunnels(f, []RemoteInfo{r1, r2}, testLocal, 1, discard())
+	if !errors.Is(err, addErr) {
+		t.Fatalf("error = %v, want the add error", err)
+	}
+	want := []string{"list", "add " + n1, "add " + n2, "up " + n2, "rpf " + n2}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls = %v, want %v", f.calls, want)
+	}
+}
+
+func TestReconcileTunnelsDeleteFailureIsReported(t *testing.T) {
+	n1, n1b := tunnelName(macR1), tunnelName(macR1b)
+	delErr := errors.New("device busy")
+	addErr := errors.New("file exists")
+	// The old-MAC tunnel cannot be deleted, so the new one cannot take its
+	// (local, remote) pair: both failures are returned.
+	f := &fakeOps{
+		links:  []tunnel{marked(macR1, testLocal, addrR1, 10)},
+		delErr: map[string]error{n1: delErr},
+		addErr: map[string]error{n1b: addErr},
+	}
+	err := reconcileTunnels(f, []RemoteInfo{{Address: addrR1, MacAddress: macR1b}}, testLocal, 1, discard())
+	if !errors.Is(err, delErr) || !errors.Is(err, addErr) {
+		t.Fatalf("error = %v, want both the delete and the add error", err)
+	}
+	want := []string{"list", "del " + n1, "add " + n1b}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls = %v, want %v", f.calls, want)
+	}
+}
+
+func TestUpdateRemoteUnbound(t *testing.T) {
+	f := &fakeOps{}
+	m := &VIPManager{ops: f}
+	if err := m.UpdateRemote([]RemoteInfo{r1}, discard()); err == nil {
+		t.Fatal("UpdateRemote on an unbound manager succeeded")
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("calls = %v, want none", f.calls)
+	}
+}

@@ -12,7 +12,11 @@
 // UpdateVip (vip resource, dp_type "*"), BindInterface (interface resource, "*")
 // and UpdateRemote (peering l4lb -> net). They arrive in no fixed order, so the
 // fronts are remembered until the interface is bound. The kernel objects outlive
-// the agent: if it stops, decap keeps working for the fronts it last saw.
+// the agent: if it stops, decap keeps working for the fronts it last saw. The
+// tunnels carry an owner mark (netmgr.TunnelGroup) and every UpdateRemote
+// reconciles the kernel's marked tunnels against the pushed fronts, so a
+// restarted agent removes the tunnels of fronts dropped while it was down and
+// keeps the others as they are.
 package main
 
 import (
@@ -99,7 +103,9 @@ func (h *netHooks) BindInterface(iface string) error {
 		return fmt.Errorf("net: bind %s: %w", iface, err)
 	}
 	h.iface = iface
-	if len(h.remotes) > 0 {
+	// nil until the first UpdateRemote; an empty list received before the
+	// bind is still applied, so the tunnels a previous run left are removed.
+	if h.remotes != nil {
 		if err := h.mgr.UpdateRemote(h.remotes, h.logger); err != nil {
 			return fmt.Errorf("net: tunnels: %w", err)
 		}

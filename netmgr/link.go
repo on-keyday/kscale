@@ -1,7 +1,6 @@
 package netmgr
 
 import (
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/vishvananda/netlink"
 )
@@ -19,19 +17,18 @@ type RemoteInfo struct {
 	MacAddress [6]byte
 }
 
-type Remote struct {
-	Remote RemoteInfo
-	Link   *netlink.Iptun
-}
-
 type VIPManager struct {
 	mgrLock                   sync.Mutex
 	VIPDevice                 string
 	vipDeviceRPFilterDisabled bool
-	RemoteList                []*Remote
 	VIP                       netip.Prefix
 	LocalAddr                 netip.Addr
 	PhyDev                    int
+
+	ops tunnelOps
+	// desired is the last remote list UpdateRemote was given (nil until the
+	// first call), re-applied when BindToDevice changes the local address.
+	desired []RemoteInfo
 }
 
 func DisableRPFilter(ifName string) error {
@@ -39,9 +36,12 @@ func DisableRPFilter(ifName string) error {
 }
 
 func NewVIPManager() (*VIPManager, error) {
-	return &VIPManager{VIPDevice: "lo"}, nil
+	return &VIPManager{VIPDevice: "lo", ops: netlinkOps{}}, nil
 }
 
+// BindToDevice makes dev's first IPv4 address the local end of the tunnels.
+// If UpdateRemote has been called, the tunnels are reconciled at once: those
+// bound to another local address are recreated on the new one.
 func (m *VIPManager) BindToDevice(dev string, logger *slog.Logger) error {
 	m.mgrLock.Lock()
 	defer m.mgrLock.Unlock()
@@ -49,115 +49,49 @@ func (m *VIPManager) BindToDevice(dev string, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("failed to find device %s: %w", dev, err)
 	}
-	addresses, err := netlink.AddrList(link, netlink.FAMILY_ALL)
+	// IPv4 only: an IPIP tunnel's local end is an IPv4 address.
+	addresses, err := netlink.AddrList(link, netlink.FAMILY_V4)
 	if err != nil {
 		return fmt.Errorf("failed to list addresses on device %s: %w", dev, err)
 	}
-	var found bool
 	var boundAddr netip.Addr
 	for _, addr := range addresses {
-		ipAddr, ok := netip.AddrFromSlice(addr.IP)
-		if !ok {
-			continue
+		if a := addrFromIP(addr.IP); a.IsValid() {
+			boundAddr = a
+			break
 		}
-		boundAddr = ipAddr
-		found = true
-		break
 	}
-	if !found {
-		return fmt.Errorf("no address found on device %s", dev)
+	if !boundAddr.IsValid() {
+		return fmt.Errorf("no IPv4 address found on device %s", dev)
 	}
 	if err := DisableRPFilter(dev); err != nil {
 		return fmt.Errorf("failed to disable rp_filter on %s: %w", dev, err)
 	}
-	// reset rp_filter on old device if changed
-	var old []RemoteInfo
-	if m.LocalAddr != boundAddr { // remove old bindings
-		old = make([]RemoteInfo, len(m.RemoteList))
-		for i, r := range m.RemoteList {
-			old[i] = r.Remote
-		}
-		err := m.updateRemote([]RemoteInfo{}, logger)
-		if err != nil {
-			return fmt.Errorf("failed to clear old remote bindings: %w", err)
-		}
-	}
 	m.LocalAddr = boundAddr
 	m.PhyDev = link.Attrs().Index
 	logger.Info("Bound VIP manager to device", "device", dev, "index", m.PhyDev, "address", m.LocalAddr)
-	if len(old) > 0 {
-		err := m.updateRemote(old, logger)
-		if err != nil {
-			return fmt.Errorf("failed to restore old remote bindings: %w", err)
+	if m.desired != nil {
+		if err := reconcileTunnels(m.ops, m.desired, m.LocalAddr, m.PhyDev, logger); err != nil {
+			return fmt.Errorf("failed to reconcile tunnels on %s: %w", dev, err)
 		}
 	}
 	return nil
 }
+
+// UpdateRemote makes the kernel hold exactly one IPIP decap tunnel per front
+// in remotes among the tunnels this package owns (see TunnelGroup): it reads
+// the tunnels from the kernel, so tunnels a previous run of the agent left for
+// fronts no longer listed are deleted, and a tunnel that already matches is
+// kept (same ifindex, no decap gap). Links it does not own are never touched.
+// The manager must be bound (BindToDevice) first.
 func (m *VIPManager) UpdateRemote(remotes []RemoteInfo, logger *slog.Logger) error {
 	m.mgrLock.Lock()
 	defer m.mgrLock.Unlock()
-	return m.updateRemote(remotes, logger)
-}
-
-func (m *VIPManager) updateRemote(remotes []RemoteInfo, logger *slog.Logger) error {
-	newRemoteList := make([]*Remote, len(remotes))
-	for i, remote := range remotes {
-		hexMac := hex.EncodeToString(remote.MacAddress[:])
-		ipTun := &netlink.Iptun{
-			LinkAttrs: netlink.LinkAttrs{
-				Name:        hexMac,
-				ParentIndex: m.PhyDev,
-			},
-			Local:  m.LocalAddr.AsSlice(),
-			Remote: remote.Address.AsSlice(),
-		}
-		if err := netlink.LinkAdd(ipTun); err != nil {
-			if !errors.Is(err, os.ErrExist) {
-				return fmt.Errorf("failed to add iptun link %s: %w", hexMac, err)
-			}
-			existingLink, err := netlink.LinkByName(hexMac)
-			if err != nil {
-				return fmt.Errorf("failed to find existing iptun link %s: %w", hexMac, err)
-			}
-			// delete and recreate
-			if err := netlink.LinkDel(existingLink); err != nil {
-				return fmt.Errorf("failed to delete existing iptun link %s: %w", hexMac, err)
-			}
-			time.Sleep(100 * time.Millisecond) // Give some time for the link to be removed
-			if err := netlink.LinkAdd(ipTun); err != nil {
-				return fmt.Errorf("failed to recreate iptun link %s: %w", hexMac, err)
-			}
-		}
-		if err := netlink.LinkSetUp(ipTun); err != nil {
-			return fmt.Errorf("failed to set up iptun link %s: %w", hexMac, err)
-		}
-		time.Sleep(100 * time.Millisecond) // Give some time for the link to be up
-		if err := DisableRPFilter(hexMac); err != nil {
-			return fmt.Errorf("failed to disable rp_filter on %s: %w", hexMac, err)
-		}
-		newRemoteList[i] = &Remote{
-			Remote: remote,
-			Link:   ipTun,
-		}
+	if !m.LocalAddr.IsValid() {
+		return errors.New("VIP manager is not bound to a device")
 	}
-	// Remove old links
-	for _, oldRemote := range m.RemoteList {
-		found := false
-		for _, newRemote := range newRemoteList {
-			if oldRemote.Remote.Address == newRemote.Remote.Address {
-				found = true
-				break
-			}
-		}
-		if !found {
-			if err := netlink.LinkDel(oldRemote.Link); err != nil {
-				logger.Error("Failed to delete old iptun link", "link", oldRemote.Link.Name, "error", err)
-			}
-		}
-	}
-	m.RemoteList = newRemoteList
-	logger.Info("Updated remote list", "count", len(m.RemoteList))
-	return nil
+	m.desired = append([]RemoteInfo{}, remotes...)
+	return reconcileTunnels(m.ops, m.desired, m.LocalAddr, m.PhyDev, logger)
 }
 
 func (m *VIPManager) UpdateVIP(vip netip.Prefix, logger *slog.Logger) error {
