@@ -11,10 +11,16 @@ It is done in stages. Stage 0 is implemented; the later stages are a design only
 
 ## How the handshake uses the CA today
 
-- **CP → client.** The CP answers a handshake with its CA certificate
-  (`HandshakeResponse.x509`) and a signature over the session transcript made with
-  the CA key. The client verifies that certificate against its trust anchors, then
-  checks the signature with it.
+- **CP → client.** The CP answers a handshake with its own certificate, the CP leaf
+  (`HandshakeResponse.x509`), and a signature over the session transcript and the
+  app name made with the CP leaf's key. Outside bootstrap, the CA key does not sign
+  transcripts; see
+  [The control plane's own certificate](#the-control-planes-own-certificate). The
+  client accepts the CP leaf only when it chains to its trust anchors with
+  ExtKeyUsage serverAuth, is not a CA, and has CommonName `kscale control plane`
+  (`ca.ControlPlaneCommonName`). A node's certificate fails both checks. The client
+  also accepts one of its own trust anchors, byte for byte, signing with the CA key.
+  A CP built before the CP leaf answers that way.
 - **Client → CP.** The client sends its leaf certificate and a transcript
   signature. The CP verifies the leaf against its CA (`CA.VerifyCertificate`) and
   checks that the serial matches the one in its storage.
@@ -30,8 +36,74 @@ It is done in stages. Stage 0 is implemented; the later stages are a design only
   presents a CA, so a peer that impersonates the CP still receives it and can
   enroll with it at the real CP.
 
-So a client trusts exactly the CA it bootstrapped with, and the CP signs with exactly
-one key. Changing either means every node has to re-enroll with a new token.
+So a client trusts exactly the CA it bootstrapped with, and everything the CP presents
+chains to that one CA key. Changing either means every node has to re-enroll with a
+new token.
+
+## The control plane's own certificate
+
+The CA key used to sign every handshake transcript. A transcript holds bytes the
+client chose: its handshake packet, which carries a connection id and mask seed it
+picks, and the app name. So the long-lived key that issues every certificate also
+signed data that any peer on the network could partly choose, once per connection.
+NIST SP 800-57 Part 1 Rev. 5 §5.2 asks for one key per purpose. The CP now answers
+with a key of its own.
+
+- **What it is.** The CA issues the CP leaf with ExtKeyUsage serverAuth only,
+  KeyUsage digitalSignature, and CommonName `kscale control plane`. The CA issues node
+  certificates with clientAuth only and refuses that CommonName for them, at
+  enrollment and at renewal. The CA does not accept the CP leaf as a client
+  certificate, because it lacks clientAuth.
+- **Where its key lives.** Only in the CP's memory. The CP generates the key when the
+  first handshake after a start needs it, and again at every renewal. The key is
+  never written to disk. No client pins the CP leaf: a client checks the chain, the
+  usage and the name. The serial is saved in the CA state before the certificate is
+  used, so it is not handed out again after a restart. The CP leaf has no record in
+  the storage, so `certificate list` does not show it. The CP logs its serial,
+  `not_after` and `renew_at` when it issues one.
+- **Validity.** 30 days, cut to the CA's NotAfter. NotBefore is set a day back: a
+  fresh CP leaf comes with every restart, and a client checks it against its own
+  clock. The CA certificate the CP used to present was valid for years either
+  way. Now a client whose clock is more than a day behind the CP fails after a CP
+  restart. A client whose clock is more than about 15 days ahead fails near a
+  renewal.
+- **Renewal.** The first handshake after half the validity issues a new CP leaf. If
+  that fails, for example during a storage migration, the CP keeps answering with the
+  current one until it expires. It tries again on a handshake at most every
+  5 minutes.
+- **Reserved name.** The CA refuses `kscale control plane` for node certificates at
+  enrollment and at renewal. A node that enrolled under that name before this change
+  can no longer renew. It has to enroll again under another name.
+- **Signature.** Pure Ed25519 over `transcript || app`, as before, so a client built
+  before this change still accepts the answer. That client checks the chain with Go's
+  default usage, serverAuth, and the signature with the presented certificate. The
+  CP leaf's key signs nothing else. A later message the CP leaf signs must use
+  Ed25519ctx (RFC 8032 §5.1) with its own context string. Ed25519ctx signatures
+  cannot be taken for pure Ed25519 ones (RFC 8032 §8.3).
+- **Bootstrap is unchanged.** The CP still answers it with the CA certificate,
+  `self_signed`, and a CA-key signature over
+  `certDER || CN || token || app || transcript`. A bootstrapping client has no
+  anchor yet: it takes the presented certificate as its CA after checking its pin.
+  Clients built before this change require `self_signed` and store the presented
+  certificate as their CA. Reaching that path needs a valid single-use token. The
+  signed bytes begin with a whole certificate, so they cannot parse as a
+  TBSCertificate.
+
+Not done yet:
+
+- **Old-CP compatibility.** The client's acceptance of a bare trust anchor as the CP
+  is for CP binaries from before the CP leaf. Remove it once none is left.
+- **Contexts on the transcript signatures.** Moving the CP leaf's transcript
+  signature to Ed25519ctx needs a capability that the client announces, because
+  older clients verify pure Ed25519. The node side still signs unframed
+  concatenations with pure Ed25519: `transcript || app` in the handshake,
+  `concatBootStrap` and `concatUpdateCert`. Those need a context and length
+  prefixes, and the same negotiation.
+- **Splitting the bootstrap response.** The bootstrap response could carry the CA and
+  the CP leaf in separate fields. The CA key would then sign only certificates.
+- **CP leaf status.** The CP leaf has no metric, and `certificate ca` does not show it.
+  There is no way to revoke it. A client does not check revocation of the CP leaf;
+  the leaf is short-lived and its key never leaves memory.
 
 ## Approach
 
@@ -95,8 +167,8 @@ Nothing fills `ExtraCACerts` yet; stage 2 does.
 - `CA.VerifyCertificate` starts accepting leaves that chain to either CA. Nothing is
   issued under the next CA yet, so this changes no outcome.
 
-**Mixed versions.** Nothing a client sees has changed: the CP presents and signs
-with the current CA. An older CP binary ignores the extra key pair.
+**Mixed versions.** Nothing a client sees has changed: the CP presents a CP leaf
+issued by the current CA. An older CP binary ignores the extra key pair.
 
 ## Stage 2: distribute the bundle
 
@@ -110,12 +182,12 @@ decoders skip unknown fields, so either side can be older:
 
 A client that supports the bundle does the following:
 
-- It accepts `ca_bundle` only when the bundle contains the CA certificate the CP
-  presented in this handshake. That certificate already passed the client's
-  current anchors, and the bundle travels in the session that the CP signed with
-  it. So the bundle is authenticated by the anchor the client already trusts.
-- It sets `CACert` to that presented CA and `ExtraCACerts` to the rest of the
-  bundle, then saves.
+- It accepts `ca_bundle` only when the bundle contains the CA that issued the CP
+  leaf presented in this handshake. That CP leaf already chained to the client's
+  current anchors, and the bundle travels in the session that the CP leaf signed.
+  So the bundle is authenticated by the anchor the client already trusts.
+- It sets `CACert` to that CA and `ExtraCACerts` to the rest of the bundle, then
+  saves.
 - The bundle replaces the client's anchors rather than adding to them, so that
   stage 4 can remove one.
 
@@ -127,7 +199,7 @@ be offline.
 **Mixed versions.**
 
 - An old client ignores `ca_bundle` and keeps trusting only the current CA. The CP
-  still presents and signs with that CA, so the old client keeps working.
+  still presents a CP leaf issued by that CA, so the old client keeps working.
 - An old CP sends no bundle, and a new client keeps its anchors.
 - **Client binary rolled back.** Once a client has saved a bundle, a client binary
   from before stage 0 cannot read the file. It reads the magic as a key length,
@@ -137,10 +209,12 @@ be offline.
 ## Stage 3: issue under the next CA
 
 **What the CP presents.** The CP chooses the CA per connection, from the issuer of
-the client's leaf, and presents that CA in its handshake response. The client
-verified its leaf against its own anchors when it received it, so it trusts the CA
-that issued it. Every client therefore gets a CA it trusts, whatever stage it
-missed.
+the client's leaf. It presents a CP leaf issued by that CA in its handshake response,
+so the CP holds one CP leaf per CA that still issues. The client verified its leaf
+against its own anchors when it received it, so it trusts the CA that issued it.
+Every client therefore gets a CP leaf that chains to a CA it trusts, whatever stage
+it missed. Today `controlPlaneIdentity` holds one CP leaf, issued by the current CA.
+Stage 3 makes it per CA.
 
 **How renewal changes.**
 
@@ -154,11 +228,12 @@ missed.
 **Mixed versions.**
 
 - **Client with both CAs.** Its old leaf verifies at the CP, because the CP accepts
-  both CAs. The CP presents the current CA, which the client trusts. After the next
-  renewal the client holds a leaf from the next CA, and the CP presents the next
-  CA, which the client also trusts.
+  both CAs. The CP presents the CP leaf from the current CA, which the client
+  trusts. After the next renewal the client holds a leaf from the next CA, and the
+  CP presents the CP leaf from the next CA, which the client also trusts.
 - **Client with the current CA only** (an old binary, or offline through stage 2).
-  It keeps getting leaves from the current CA and the current CA in the handshake.
+  It keeps getting leaves from the current CA, and the CP leaf from the current CA
+  in the handshake.
   It works until the current CA expires. Before that it has to be upgraded or
   re-enrolled.
 - **CP rolled back to a binary from before stage 1.** That binary verifies only

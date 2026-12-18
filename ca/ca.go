@@ -70,6 +70,10 @@ type CA struct {
 	// guard closes connections admitted with a certificate that is revoked or expires
 	// later; nil until NewSessionGuard. See session_guard.go.
 	guard atomic.Pointer[SessionGuard]
+
+	// cpIdent is the certificate and key the control plane answers handshakes with;
+	// see cp_identity.go.
+	cpIdent cpIdentityHolder
 }
 
 func (ca *CA) clock() time.Time {
@@ -668,6 +672,9 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 	if appName == "" {
 		return nil, fmt.Errorf("app name must not be empty")
 	}
+	if commonName == ControlPlaneCommonName {
+		return nil, fmt.Errorf("%w: %q", ErrControlPlaneCommonNameReserved, commonName)
+	}
 	// Storage used to refuse a zero period as NotBefore == NotAfter; with NotBefore
 	// backdated it would accept one and the certificate would be born expired.
 	if expires <= 0 {
@@ -913,10 +920,14 @@ func (ca *CA) deleteExpiredCertificatesAt(logger *slog.Logger, now time.Time) er
 	return ca.saveCAState()
 }
 
-func (ca *CA) sendSelfCertificate(logger *slog.Logger, role string, transcript []byte, conn objproto.Connection, app string) error {
-	signature, err := crypto.SignMessage(ca.privateKey, rand.Reader, transcript, crypto.Hash(0))
+// sendCASignedResponse answers a bootstrap with the CA certificate and a signature by the
+// CA key over signed. A bootstrapping client has no anchor yet: it takes the certificate
+// presented here as its CA (after checking its pin), so this answer has to be the CA's.
+// Every other handshake is answered by sendControlPlaneResponse.
+func (ca *CA) sendCASignedResponse(logger *slog.Logger, role string, signed []byte, conn objproto.Connection) error {
+	signature, err := crypto.SignMessage(ca.privateKey, rand.Reader, signed, crypto.Hash(0))
 	if err != nil {
-		logger.Error("failed to sign handshake transcript", "error", err)
+		logger.Error("failed to sign bootstrap response", "error", err)
 		return err
 	}
 	resp := &pbca.HandshakeResponse{
@@ -927,6 +938,26 @@ func (ca *CA) sendSelfCertificate(logger *slog.Logger, role string, transcript [
 	}
 	if _, _, err := conn.SendMessage(mustEncodeProto(resp)); err != nil {
 		logger.Error("failed to send CA certificate", "error", err)
+		return err
+	}
+	return nil
+}
+
+// sendControlPlaneResponse answers a certificate-based handshake with the CP leaf and its
+// signature over signed (the transcript followed by the app name). See cp_identity.go.
+func (ca *CA) sendControlPlaneResponse(logger *slog.Logger, role string, signed []byte, conn objproto.Connection) error {
+	id, err := ca.controlPlaneIdentity(logger)
+	if err != nil {
+		logger.Error("failed to get the control plane certificate", "error", err)
+		return err
+	}
+	resp := &pbca.HandshakeResponse{
+		Role: role,
+		X509: id.cert.Raw,
+		Sig:  ed25519.Sign(id.key, signed),
+	}
+	if _, _, err := conn.SendMessage(mustEncodeProto(resp)); err != nil {
+		logger.Error("failed to send control plane certificate", "error", err)
 		return err
 	}
 	return nil
@@ -1002,7 +1033,7 @@ func (ca *CA) bootStrapHandshake(
 		return "", err
 	}
 	bootSignature := concatBootStrap(certDER, commonName, info.token, app, transcript)
-	err = ca.sendSelfCertificate(logger, "bootstrap", bootSignature, active, app)
+	err = ca.sendCASignedResponse(logger, "bootstrap", bootSignature, active)
 	if err != nil {
 		return "", err
 	}
@@ -1189,7 +1220,7 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 	if err := ca.retirePrevSerial(cert); err != nil {
 		logger.Error("failed to retire previous serial (previous certificate stays accepted)", "common_name", cert.Subject.CommonName, "error", err)
 	}
-	err = ca.sendSelfCertificate(logger, role, append(transcript, app...), active, app)
+	err = ca.sendControlPlaneResponse(logger, role, append(transcript, app...), active)
 	if err != nil {
 		return nil, err
 	}

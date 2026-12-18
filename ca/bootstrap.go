@@ -350,16 +350,11 @@ func HandshakeProtocolEx(ctx context.Context, sess objproto.Connection, role str
 	if err != nil {
 		return fmt.Errorf("failed to parse peer certificate: %w", err)
 	}
-	if _, err := peerCert.Verify(x509.VerifyOptions{Roots: roots}); err != nil {
-		return fmt.Errorf("failed to verify peer certificate: %w", err)
-	}
 	if len(resp.Sig) == 0 {
 		return fmt.Errorf("invalid signature in peer message")
 	}
-	if err := peerCert.CheckSignature(peerCert.SignatureAlgorithm, append(transcript, app...), resp.Sig); err != nil {
-		return fmt.Errorf("failed to verify peer signature: %w", err)
-	}
-	return nil
+	anchors := append([][]byte{bootStrap.CACert}, bootStrap.ExtraCACerts...)
+	return verifyControlPlanePeer(peerCert, roots, anchors, time.Time{}, append(transcript, app...), resp.Sig)
 }
 
 func concatUpdateCert(oldCert, pubKey []byte, commonName string, app string, transcript []byte) []byte {
