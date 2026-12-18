@@ -4,7 +4,7 @@ package client
 // Usage returns generated CLI help: each resource (by command_name) and its
 // actions with the arg names they accept (passed as --<arg> flags).
 func Usage() string {
-	return "resources (--resource <name> --op <action>; pass action args as typed --<arg> flags):\n  authority              create [authority-name] | get [authority-name] | list | delete [authority-name] | watch | apply [authority-name]\n  certificate            list | get [common-name] | delete [common-name] | gc | ca\n  logs                   stream [common-name] | tail [common-name level contains lines] | set-level [node level] | get-level [node]\n  chat                   send [agent session-id message] | resume [agent session-id tool result denied]\n  acme                   obtain [domain email ca-dir-url] | list [ca-dir-url] | get-cert [domain ca-dir-url] | delete-cert [domain ca-dir-url] | delete-account [ca-dir-url]\n  wasm                   apply [module-id file-path method path match-type allowed-hosts compute-budget-ms answers expect-revision expect-absent] | list | delete [module-id expect-revision] | get [module-id] | diff\n  popcache-config        apply [name origin http-port https-port http3-port qlog-enabled wasm-compute-default-ms wasm-compute-max-ms cert-path key-path expect-revision expect-absent] | get [name] | list\n  open-port              apply [acl-name ports expect-revision expect-absent] | list | delete [acl-name expect-revision] | get [acl-name] | diff\n  node-file              apply [name node save-as cplane-file expect-revision expect-absent] | list | delete [name expect-revision] | get [name]\n  workload-secret        apply [name value] | get [name] | list | delete [name]\n  container              apply [name node image command args env mounts restart network ports volumes devices capabilities env-files stop-timeout local-ports cpu-limit-millicores memory-limit-bytes secret-env egress expect-revision expect-absent peer-ports] | get [name] | list | delete [name expect-revision] | diff\n  l4-route               apply [name port node nodes expect-revision expect-absent] | get [name] | list | delete [name expect-revision] | diff\n  source-block           apply [prefix expires-at reason expect-revision expect-absent] | get [prefix] | list | delete [prefix expect-revision] | diff\n  net-service            apply [name acl-name ports expect-revision expect-absent] | get [name] | list | delete [name expect-revision] | diff\n  connector              apply [name service node state expect-revision expect-absent] | get [name] | list | delete [name expect-revision]\n  bgp-speaker            apply [node peer local-as peer-as hold-time med drain expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  l4lb-object            apply [node object crypto-object pin-dir expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  workload-netdp-object  apply [node object expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  pod-subnet             apply [node subnet expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  dp-object              apply [name node slot files expect-revision expect-absent confirm-within] | get [name] | list | delete [name expect-revision]\n  agent-memory           apply [name text writer verified-at verified-by expect-revision expect-absent] | get [name] | list | delete [name expect-revision]\n  bootstrap-token        issue [duration appName domain expires-period] | revoke [token]\n  expected-node          apply [common-name dp-type expect-revision expect-absent] | list | delete [common-name expect-revision] | get [common-name]\n  vip                    apply [vip icmp-echo port-filter] | list | delete [vip] | get [vip]\n  interface              apply [node interface] | list | delete [node] | get [node]\n  router-config          apply [node hostname username password expect-revision expect-absent] | get [node] | list\n  dns-config             apply [name port domain mail api-token api-zone-id expect-revision expect-absent] | get [name] | list\n  mtu                    apply [node mtu expect-revision expect-absent] | list | delete [node expect-revision] | get [node]\n  secret                 apply [name length] | list | delete [name] | get [name]\n  node                   list | get [common-name] | watch | start [common-name force] | stop [common-name]\n  cplane                 version\n  connection             list | get [connection-id]\n  alert                  list | get [node]\n  cplane-file            upload [file-name content expect-digest expect-absent] | get [file-name] | restore [file-name sha256 expect-digest] | list | delete [file-name]\n  dp-file                list [common-name dir] | send [common-name cplane-file save-as] | delete [common-name file]\n  stats                  get [common-name] | watch [common-name interval] | transfer-state [common-name] | scrape-metrics [common-name]\n"
+	return "resources (--resource <name> --op <action>; pass action args as typed --<arg> flags):\n  authority              create [authority-name] | get [authority-name] | list | delete [authority-name] | watch | apply [authority-name]\n  certificate            list | get [common-name] | delete [common-name] | gc | ca\n  logs                   stream [common-name] | tail [common-name level contains lines] | set-level [node level] | get-level [node]\n  chat                   send [agent session-id message] | resume [agent session-id tool result denied]\n  acme                   obtain [domain email ca-dir-url] | list [ca-dir-url] | get-cert [domain ca-dir-url] | delete-cert [domain ca-dir-url] | delete-account [ca-dir-url]\n  wasm                   apply [module-id file-path method path match-type allowed-hosts compute-budget-ms answers expect-revision expect-absent] | list | delete [module-id expect-revision] | get [module-id] | diff\n  popcache-config        apply [name origin http-port https-port http3-port qlog-enabled wasm-compute-default-ms wasm-compute-max-ms cert-path key-path expect-revision expect-absent] | get [name] | list\n  open-port              apply [acl-name ports expect-revision expect-absent] | list | delete [acl-name expect-revision] | get [acl-name] | diff\n  node-file              apply [name node save-as cplane-file expect-revision expect-absent] | list | delete [name expect-revision] | get [name]\n  workload-secret        apply [name value] | get [name] | list | delete [name]\n  container              apply [name node image command args env mounts restart network ports volumes devices capabilities env-files stop-timeout local-ports cpu-limit-millicores memory-limit-bytes secret-env egress expect-revision expect-absent peer-ports] | get [name] | list | delete [name expect-revision] | diff\n  l4-route               apply [name port node nodes expect-revision expect-absent] | get [name] | list | delete [name expect-revision] | diff\n  source-block           apply [prefix expires-at reason expect-revision expect-absent] | get [prefix] | list | delete [prefix expect-revision] | diff\n  net-service            apply [name acl-name ports expect-revision expect-absent] | get [name] | list | delete [name expect-revision] | diff\n  connector              apply [name service node state expect-revision expect-absent] | get [name] | list | delete [name expect-revision]\n  bgp-speaker            apply [node peer local-as peer-as hold-time med drain expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  l4lb-object            apply [node object crypto-object pin-dir expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  workload-netdp-object  apply [node object expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  pod-subnet             apply [node subnet expect-revision expect-absent] | get [node] | list | delete [node expect-revision]\n  dp-object              apply [name node slot files expect-revision expect-absent confirm-within] | get [name] | list | delete [name expect-revision]\n  agent-memory           apply [name text writer verified-at verified-by expect-revision expect-absent] | get [name] | list | delete [name expect-revision]\n  bootstrap-token        issue [duration appName domain expires-period] | revoke [token]\n  expected-node          apply [common-name dp-type expect-revision expect-absent] | list | delete [common-name expect-revision] | get [common-name]\n  vip                    apply [vip icmp-echo port-filter] | list | delete [vip] | get [vip]\n  interface              apply [node interface] | list | delete [node] | get [node]\n  router-config          apply [node hostname username password expect-revision expect-absent] | get [node] | list\n  dns-config             apply [name port domain mail api-token api-zone-id expect-revision expect-absent] | get [name] | list\n  mtu                    apply [node mtu expect-revision expect-absent] | list | delete [node expect-revision] | get [node]\n  secret                 apply [name length] | list | delete [name] | get [name]\n  node                   list | get [common-name] | watch | start [common-name force] | stop [common-name]\n  cplane                 version\n  connection             list | get [connection-id]\n  alert                  list | get [node]\n  cplane-file            upload [file-name content expect-digest expect-absent] | get [file-name] | restore [file-name sha256 expect-digest] | list | delete [file-name]\n  dp-file                list [common-name dir] | send [common-name cplane-file save-as] | delete [common-name file]\n  stats                  get [common-name] | watch [common-name interval] | transfer-state [common-name] | scrape-metrics [common-name]\n  apply-set              apply [name members expect-revision expect-absent] | get [name] | list | delete [name expect-revision]\n"
 }
 
 // ArgSpec describes one action arg the CLI exposes as a --<Name> flag.
@@ -224,6 +224,12 @@ var actionArgs = map[string]map[string][]ArgSpec{
 		"transfer-state": {{Name: "common_name", Type: "string", Default: ""}},
 		"watch":          {{Name: "common_name", Type: "string", Default: "*"}, {Name: "interval", Type: "time.Duration", Default: "5s"}},
 	},
+	"apply-set": {
+		"apply":  {{Name: "name", Type: "string", Default: ""}, {Name: "members", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}},
+		"delete": {{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}},
+		"get":    {{Name: "name", Type: "string", Default: ""}},
+		"list":   {},
+	},
 }
 
 // ActionArgs returns the declared args for a resource action (both by
@@ -246,13 +252,17 @@ type ActionSpec struct {
 	Description string
 }
 
+// Key is the schema field that names one instance ("" for a resource
+// without a schema); Sensitive lists the fields list/get blank out.
 type ResourceSpec struct {
-	Command string
-	Actions []ActionSpec
+	Command   string
+	Key       string
+	Sensitive []string
+	Actions   []ActionSpec
 }
 
 var ResourceSpecs = []ResourceSpec{
-	{Command: "authority", Actions: []ActionSpec{
+	{Command: "authority", Key: "authority_name", Actions: []ActionSpec{
 		{Command: "create", Stream: false, Args: []ArgSpec{{Name: "authority_name", Type: "string", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "authority_name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
@@ -260,7 +270,7 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "watch", Stream: true, Args: []ArgSpec{}},
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "authority_name", Type: "string", Default: ""}}},
 	}},
-	{Command: "certificate", Actions: []ActionSpec{
+	{Command: "certificate", Key: "common_name", Actions: []ActionSpec{
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
@@ -284,102 +294,102 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "delete-cert", Stream: false, Args: []ArgSpec{{Name: "domain", Type: "string", Default: ""}, {Name: "ca_dir_url", Type: "string", Default: "https://acme-staging-v02.api.letsencrypt.org/directory"}}},
 		{Command: "delete-account", Stream: false, Args: []ArgSpec{{Name: "ca_dir_url", Type: "string", Default: "https://acme-staging-v02.api.letsencrypt.org/directory"}}},
 	}},
-	{Command: "wasm", Actions: []ActionSpec{
+	{Command: "wasm", Key: "module_id", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "module_id", Type: "uint32", Default: ""}, {Name: "file_path", Type: "string", Default: ""}, {Name: "method", Type: "string", Default: ""}, {Name: "path", Type: "string", Default: ""}, {Name: "match_type", Type: "string", Default: ""}, {Name: "allowed_hosts", Type: "[]string", Default: ""}, {Name: "compute_budget_ms", Type: "uint32", Default: ""}, {Name: "answers", Type: "bool", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List desired WASM edge modules (module_id, file_path, method, path, match_type, allowed_hosts). Use to learn which edge WASM handlers are declared, which request paths they serve, and which outbound fetch destinations they may reach.", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "module_id", Type: "uint32", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one desired WASM edge module by module_id.", Args: []ArgSpec{{Name: "module_id", Type: "uint32", Default: ""}}},
 		{Command: "diff", Stream: false, Description: "Show actual (attached on popcache nodes) vs desired WASM module drift — what is really loaded vs what is declared.", Args: []ArgSpec{}},
 	}},
-	{Command: "popcache-config", Actions: []ActionSpec{
+	{Command: "popcache-config", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "origin", Type: "string", Default: ""}, {Name: "http_port", Type: "uint32", Default: ""}, {Name: "https_port", Type: "uint32", Default: ""}, {Name: "http3_port", Type: "uint32", Default: ""}, {Name: "qlog_enabled", Type: "bool", Default: ""}, {Name: "wasm_compute_default_ms", Type: "uint32", Default: ""}, {Name: "wasm_compute_max_ms", Type: "uint32", Default: ""}, {Name: "cert_path", Type: "string", Default: ""}, {Name: "key_path", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one popcache config by name.", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List desired popcache config (origin, HTTP/HTTPS/HTTP3 ports, qlog). Use to learn which listeners/ports are actually configured before probing the edge from outside.", Args: []ArgSpec{}},
 	}},
-	{Command: "open-port", Actions: []ActionSpec{
+	{Command: "open-port", Key: "acl_name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "acl_name", Type: "string", Default: ""}, {Name: "ports", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List desired open ports per router ACL.", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "acl_name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "acl_name", Type: "string", Default: ""}}},
 		{Command: "diff", Stream: false, Description: "Show actual router ACL vs desired open-port drift — the monitor's actual-state view of router firewalling.", Args: []ArgSpec{}},
 	}},
-	{Command: "node-file", Actions: []ActionSpec{
+	{Command: "node-file", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "node", Type: "string", Default: ""}, {Name: "save_as", Type: "string", Default: ""}, {Name: "cplane_file", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 	}},
-	{Command: "workload-secret", Actions: []ActionSpec{
+	{Command: "workload-secret", Key: "name", Sensitive: []string{"value"}, Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "value", Type: "string", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one workload secret's name, version and update time (never the value).", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List the declared workload secrets: name, version and when the value last changed (never the value). A container's secret_env refers to them by name.", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 	}},
-	{Command: "container", Actions: []ActionSpec{
+	{Command: "container", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "node", Type: "string", Default: ""}, {Name: "image", Type: "string", Default: ""}, {Name: "command", Type: "[]string", Default: ""}, {Name: "args", Type: "[]string", Default: ""}, {Name: "env", Type: "[]string", Default: ""}, {Name: "mounts", Type: "[]string", Default: ""}, {Name: "restart", Type: "string", Default: ""}, {Name: "network", Type: "string", Default: ""}, {Name: "ports", Type: "[]string", Default: ""}, {Name: "volumes", Type: "[]string", Default: ""}, {Name: "devices", Type: "[]string", Default: ""}, {Name: "capabilities", Type: "[]string", Default: ""}, {Name: "env_files", Type: "[]string", Default: ""}, {Name: "stop_timeout", Type: "uint32", Default: ""}, {Name: "local_ports", Type: "[]string", Default: ""}, {Name: "cpu_limit_millicores", Type: "uint32", Default: ""}, {Name: "memory_limit_bytes", Type: "uint64", Default: ""}, {Name: "secret_env", Type: "[]string", Default: ""}, {Name: "egress", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}, {Name: "peer_ports", Type: "[]string", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one declared container workload by name.", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List declared container workloads per node (image, command, restart policy).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "diff", Stream: false, Description: "Show actual (CRI) vs desired container drift per workload node — what is really running vs what is declared.", Args: []ArgSpec{}},
 	}},
-	{Command: "l4-route", Actions: []ActionSpec{
+	{Command: "l4-route", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "port", Type: "string", Default: ""}, {Name: "node", Type: "string", Default: ""}, {Name: "nodes", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one declared L4 port route by name.", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List declared L4 port routes (proto:port -> node or pool of nodes).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "diff", Stream: false, Description: "Show per route which of its nodes do not resolve to an address and whether open_port opens its port.", Args: []ArgSpec{}},
 	}},
-	{Command: "source-block", Actions: []ActionSpec{
+	{Command: "source-block", Key: "prefix", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "prefix", Type: "string", Default: ""}, {Name: "expires_at", Type: "string", Default: ""}, {Name: "reason", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one declared source block by prefix.", Args: []ArgSpec{{Name: "prefix", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List declared source blocks (prefix, expiry, reason).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "prefix", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "diff", Stream: false, Description: "Show source blocks that are expired but not yet removed, and the last failed push to the l4lbs.", Args: []ArgSpec{}},
 	}},
-	{Command: "net-service", Actions: []ActionSpec{
+	{Command: "net-service", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "acl_name", Type: "string", Default: ""}, {Name: "ports", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one declared net service by name.", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List declared net services (ACL and ports); their backends are connectors.", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "diff", Stream: false, Description: "Show per net service whether its ports are open, which connected nodes do not resolve, and ports another declaration also opens or routes.", Args: []ArgSpec{}},
 	}},
-	{Command: "connector", Actions: []ActionSpec{
+	{Command: "connector", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "service", Type: "string", Default: ""}, {Name: "node", Type: "string", Default: ""}, {Name: "state", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one declared connector by name.", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List declared connectors (service, node, connected or cut).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
-	{Command: "bgp-speaker", Actions: []ActionSpec{
+	{Command: "bgp-speaker", Key: "node", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "peer", Type: "string", Default: ""}, {Name: "local_as", Type: "uint32", Default: ""}, {Name: "peer_as", Type: "uint32", Default: ""}, {Name: "hold_time", Type: "uint32", Default: ""}, {Name: "med", Type: "uint32", Default: ""}, {Name: "drain", Type: "bool", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get the BGP session declared for one node selector.", Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List the declared BGP sessions of the l4lb nodes (peer, ASes, MED, drain). The live session state and the routes each node announces, or why not, are in the node's stats (bgp).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
-	{Command: "l4lb-object", Actions: []ActionSpec{
+	{Command: "l4lb-object", Key: "node", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "object", Type: "string", Default: ""}, {Name: "crypto_object", Type: "string", Default: ""}, {Name: "pin_dir", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
-	{Command: "workload-netdp-object", Actions: []ActionSpec{
+	{Command: "workload-netdp-object", Key: "node", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "object", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
-	{Command: "pod-subnet", Actions: []ActionSpec{
+	{Command: "pod-subnet", Key: "node", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "subnet", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one workload node's pod subnet.", Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List each workload node's pod subnet (pod IPs are unique across nodes only inside these).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
-	{Command: "dp-object", Actions: []ActionSpec{
+	{Command: "dp-object", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "node", Type: "string", Default: ""}, {Name: "slot", Type: "string", Default: ""}, {Name: "files", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}, {Name: "confirm_within", Type: "uint32", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
-	{Command: "agent-memory", Actions: []ActionSpec{
+	{Command: "agent-memory", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "text", Type: "string", Default: ""}, {Name: "writer", Type: "string", Default: ""}, {Name: "verified_at", Type: "string", Default: ""}, {Name: "verified_by", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List the shared agent memory: notes carried across runs. op/<name> entries are the operator's own words (instructions or facts to take as given, unless they are plainly outdated); agent/<name> entries are earlier findings by you or the edge agent, which may be wrong. Read before judging, so you neither re-investigate what is known nor repeat a finding the operator already answered.", Args: []ArgSpec{}},
@@ -389,47 +399,47 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "issue", Stream: false, Args: []ArgSpec{{Name: "duration", Type: "time.Duration", Default: ""}, {Name: "appName", Type: "string", Default: ""}, {Name: "domain", Type: "string", Default: ""}, {Name: "expires_period", Type: "time.Duration", Default: ""}}},
 		{Command: "revoke", Stream: false, Args: []ArgSpec{{Name: "token", Type: "string", Default: ""}}},
 	}},
-	{Command: "expected-node", Actions: []ActionSpec{
+	{Command: "expected-node", Key: "common_name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}, {Name: "dp_type", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List the DECLARED node inventory (which nodes should exist, from the deploy config) and each node's desired run-state. Cross-check against node_list: declared but NotConnected = a node that is down or never enrolled; desired_run running but app_status not Running = a node the reconcile is still converging (or holding after repeated start failures — see reconcile_errors).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
 	}},
-	{Command: "vip", Actions: []ActionSpec{
+	{Command: "vip", Key: "vip", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "vip", Type: "string", Default: ""}, {Name: "icmp_echo", Type: "bool", Default: ""}, {Name: "port_filter", Type: "bool", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List desired l4lb virtual IPs (declarative). Use to check which VIPs should be bound across the fleet.", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "vip", Type: "string", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "vip", Type: "string", Default: ""}}},
 	}},
-	{Command: "interface", Actions: []ActionSpec{
+	{Command: "interface", Key: "node", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "interface", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List the desired bind interface per node (which NIC each node binds).", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 	}},
-	{Command: "router-config", Actions: []ActionSpec{
+	{Command: "router-config", Key: "node", Sensitive: []string{"password"}, Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "hostname", Type: "string", Default: ""}, {Name: "username", Type: "string", Default: ""}, {Name: "password", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 	}},
-	{Command: "dns-config", Actions: []ActionSpec{
+	{Command: "dns-config", Key: "name", Sensitive: []string{"api_token"}, Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "port", Type: "uint32", Default: ""}, {Name: "domain", Type: "string", Default: ""}, {Name: "mail", Type: "string", Default: ""}, {Name: "api_token", Type: "string", Default: ""}, {Name: "api_zone_id", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one DNS config by name.", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List desired DNS upstream-provider config (zones/records/provider). Use for DNS-side troubleshooting and to learn the public hostnames/records that should resolve before an external reachability check.", Args: []ArgSpec{}},
 	}},
-	{Command: "mtu", Actions: []ActionSpec{
+	{Command: "mtu", Key: "node", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "mtu", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 	}},
-	{Command: "secret", Actions: []ActionSpec{
+	{Command: "secret", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "length", Type: "uint32", Default: ""}}},
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 	}},
-	{Command: "node", Actions: []ActionSpec{
+	{Command: "node", Key: "common_name", Actions: []ActionSpec{
 		{Command: "list", Stream: false, Description: "List every dataplane node with its dp_type, connection state, and lifecycle status (RUNNING/STOPPED). Start here for 'which servers/nodes are up', 'is X connected', or fleet inventory.", Args: []ArgSpec{}},
 		{Command: "get", Stream: false, Description: "Get one dataplane node's inventory, connection, lifecycle status, and the build revision its agent runs, by common_name.", Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
 		{Command: "watch", Stream: true, Args: []ArgSpec{}},
@@ -439,11 +449,11 @@ var ResourceSpecs = []ResourceSpec{
 	{Command: "cplane", Actions: []ActionSpec{
 		{Command: "version", Stream: false, Args: []ArgSpec{}},
 	}},
-	{Command: "connection", Actions: []ActionSpec{
+	{Command: "connection", Key: "connection_id", Actions: []ActionSpec{
 		{Command: "list", Stream: false, Description: "List live transport connections on the control plane (remote address, rtt, uptime). Use to judge per-connection link health once node_list shows a node is connected.", Args: []ArgSpec{}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "connection_id", Type: "string", Default: ""}}},
 	}},
-	{Command: "alert", Actions: []ActionSpec{
+	{Command: "alert", Key: "node", Actions: []ActionSpec{
 		{Command: "list", Stream: false, Args: []ArgSpec{}},
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 	}},
@@ -464,6 +474,12 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "watch", Stream: true, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: "*"}, {Name: "interval", Type: "time.Duration", Default: "5s"}}},
 		{Command: "transfer-state", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
 		{Command: "scrape-metrics", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
+	}},
+	{Command: "apply-set", Key: "name", Actions: []ActionSpec{
+		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "members", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}}},
+		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
+		{Command: "list", Stream: false, Args: []ArgSpec{}},
+		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
 }
 

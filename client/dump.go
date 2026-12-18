@@ -31,6 +31,9 @@ func DumpDesired(ctx context.Context, src *wire.StreamSource) (string, error) {
 		if !ok {
 			continue // not declarative (no apply action)
 		}
+		if r.Command == applySetResource {
+			continue // set bookkeeping, written by `--apply --set`, not by a document
+		}
 		if _, ok := ActionSpecFor(r.Command, "list"); !ok {
 			continue // nothing to enumerate
 		}

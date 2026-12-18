@@ -1,0 +1,16 @@
+{
+    "name": "ApplySetManager",
+    "policy": "Allow",
+    "description": "The operator applies yaml-apply documents as named sets: it reads and writes their inventories. Pruning a member still passes that member's own delete policy.",
+    "resource": "apply_set",
+    "action": ["apply", "get", "list", "delete"],
+    "or": [
+        {
+            "name": "CanManageApplySet",
+            "and": [
+                {"name": "UserAuthorityIsManager", "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."},
+                {"name": "UserHasAdminRole", "condition": "$user.roles list_contains `admin`"}
+            ]
+        }
+    ]
+}

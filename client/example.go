@@ -58,6 +58,9 @@ func ApplyExample() string {
 		if !ok {
 			continue // not declarative (no apply action)
 		}
+		if r.Command == applySetResource {
+			continue // set bookkeeping, written by `--apply --set`, not by a document
+		}
 		b.WriteString("\n- resource: " + r.Command + "\n")
 		for _, a := range spec.Args {
 			b.WriteString("  " + a.Name + ": " + yamlPlaceholder(a) + "  # " + ArgTypeHint(a.Type) + "\n")

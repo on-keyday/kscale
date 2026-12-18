@@ -72,6 +72,25 @@ message ResourceAlertActionGetArgsDTO {
 message ResourceAlertActionListArgsDTO {
 }
 
+message ResourceApplySetActionApplyArgsDTO {
+    string name = 1;
+    repeated string members = 2;
+    uint64 expect_revision = 3;
+    bool expect_absent = 4;
+}
+
+message ResourceApplySetActionDeleteArgsDTO {
+    string name = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceApplySetActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceApplySetActionListArgsDTO {
+}
+
 message ResourceBgpSpeakerActionApplyArgsDTO {
     string node = 1;
     string peer = 2;
@@ -826,6 +845,26 @@ message ResourceAlertActionGetResponseDTO {
 
 message ResourceAlertActionListResponseDTO {
     repeated ResourceAlertActionGetResponseDTO items = 1;
+}
+
+message ResourceApplySetActionApplyResponseDTO {
+    string name = 1;
+    repeated string members = 2;
+    uint64 revision = 3;
+}
+
+message ResourceApplySetActionDeleteResponseDTO {
+    string name = 1;
+}
+
+message ResourceApplySetActionGetResponseDTO {
+    string name = 1;
+    repeated string members = 2;
+    uint64 revision = 3;
+}
+
+message ResourceApplySetActionListResponseDTO {
+    repeated ResourceApplySetActionGetResponseDTO items = 1;
 }
 
 message ResourceBgpSpeakerActionApplyResponseDTO {

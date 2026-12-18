@@ -259,3 +259,10 @@ service StatsService {
     rpc ScrapeMetrics(ksdk.access.ResourceStatsActionScrapeMetricsArgsDTO) returns (ksdk.access.ResourceStatsActionScrapeMetricsResponseDTO);
 }
 
+service ApplySetService {
+    rpc Apply(ksdk.access.ResourceApplySetActionApplyArgsDTO) returns (ksdk.access.ResourceApplySetActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceApplySetActionGetArgsDTO) returns (ksdk.access.ResourceApplySetActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceApplySetActionListArgsDTO) returns (ksdk.access.ResourceApplySetActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceApplySetActionDeleteArgsDTO) returns (ksdk.access.ResourceApplySetActionDeleteResponseDTO);
+}
+

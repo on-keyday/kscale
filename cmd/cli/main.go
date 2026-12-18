@@ -46,6 +46,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	role := fs.String("role", "admin", "identity role: admin | viewer")
 	requireCAPin := client.RequireCAPinFlag(fs)
 	applyFile := fs.String("apply", "", "apply a yaml config of declarative resources (kubectl-apply style); ignores --resource/--op")
+	planFile := fs.String("plan", "", "show what --apply of this yaml config would create, update and (with --set) delete, changing nothing")
+	setName := fs.String("set", "", "with --apply/--plan: treat the config as this named set; an apply deletes the set's members the config no longer holds (only those: nothing another writer or set made)")
 	applySchema := fs.Bool("apply-schema", false, "print a yaml-apply config skeleton for the declarative resources, then exit (no connection)")
 	dump := fs.Bool("dump", false, "dump the live desired state of every declarative resource as a yaml-apply config (re-appliable with --apply); sensitive fields are blanked; re-applying keeps the values the CP already stores")
 	validateFile := fs.String("validate", "", "validate a yaml-apply config offline (no connection) and report problems, then exit")
@@ -102,6 +104,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 	})
 
+	if *setName != "" && *applyFile == "" && *planFile == "" {
+		return fmt.Errorf("--set names the set of an --apply or --plan document")
+	}
+	if *applyFile != "" && *planFile != "" {
+		return fmt.Errorf("--plan shows what --apply would do: give one of them")
+	}
 	// --apply-schema is offline: emit the yaml-apply skeleton and exit.
 	if *applySchema {
 		fmt.Print(client.ApplyExample())
@@ -151,6 +159,43 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 		fmt.Print(out)
 		return nil
+	}
+
+	// --plan: compare the config with the CP's declared state (and, with --set,
+	// the set's inventory) and print the changes; nothing is written.
+	if *planFile != "" {
+		data, err := os.ReadFile(*planFile)
+		if err != nil {
+			return err
+		}
+		plan, err := client.PlanConfig(ctx, src, *setName, data)
+		if err != nil {
+			return err
+		}
+		fmt.Print(plan.String())
+		return nil
+	}
+
+	// --apply --set: plan, apply, then prune the set's dropped members.
+	if *applyFile != "" && *setName != "" {
+		data, err := os.ReadFile(*applyFile)
+		if err != nil {
+			return err
+		}
+		res, applyErr := client.ApplySetConfig(ctx, src, *setName, data)
+		if res != nil {
+			fmt.Print(res.Plan.String())
+			for _, r := range res.Applied {
+				printOutcome("apply", r)
+			}
+			for _, r := range res.Deleted {
+				printOutcome("delete", r)
+			}
+			if res.Members != nil {
+				fmt.Printf("set %s: %d members\n", *setName, len(res.Members))
+			}
+		}
+		return applyErr
 	}
 
 	// kubectl-apply style: apply a yaml config of declarative resources via the
@@ -271,4 +316,12 @@ func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 		cn = demo.ClientCN(role)
 	}
 	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
+}
+
+func printOutcome(verb string, r client.ApplyResult) {
+	if r.Err != nil {
+		fmt.Printf("%s %s: FAILED: %v\n", verb, r.Resource, r.Err)
+	} else {
+		fmt.Printf("%s %s: OK\n", verb, r.Resource)
+	}
 }

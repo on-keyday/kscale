@@ -56,6 +56,7 @@ import (
 	"github.com/on-keyday/kscale/service/acme"
 	"github.com/on-keyday/kscale/service/agentmemory"
 	alertsvc "github.com/on-keyday/kscale/service/alert"
+	"github.com/on-keyday/kscale/service/applyset"
 	"github.com/on-keyday/kscale/service/bgpspeaker"
 	"github.com/on-keyday/kscale/service/bootstraptoken"
 	"github.com/on-keyday/kscale/service/certificate"
@@ -667,6 +668,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// reconciled); persisted with the rest of the desired state.
 	agentMemoryStore := agentmemory.New()
 	service.RegisterAgentMemory(mgr, gd, agentMemoryStore)
+	// apply_set: the inventory of each named yaml-apply document (`cli --apply
+	// --set`), which the next apply of the set prunes against (CP-only).
+	applySetStore := applyset.New()
+	service.RegisterApplySet(mgr, gd, applySetStore)
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
@@ -858,6 +863,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("pod_subnet", podSubnetStore)
 	desiredMgr.Register("dp_object", dpObjectStore)
 	desiredMgr.Register("agent_memory", agentMemoryStore)
+	desiredMgr.Register("apply_set", applySetStore)
 	if err := desiredMgr.Load(); err != nil {
 		return err
 	}

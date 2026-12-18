@@ -3825,3 +3825,111 @@ func RegisterStatsServiceServer(reg rpc.Registry, impl StatsServiceServer) {
 			return resp.Append(nil)
 		})
 }
+
+type ApplySetServiceServer interface {
+	Apply(context.Context, *access.ResourceApplySetActionApplyArgsDTO) (*access.ResourceApplySetActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceApplySetActionGetArgsDTO) (*access.ResourceApplySetActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceApplySetActionListArgsDTO) (*access.ResourceApplySetActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceApplySetActionDeleteArgsDTO) (*access.ResourceApplySetActionDeleteResponseDTO, error)
+}
+
+type UnimplementedApplySetServiceServer struct {
+}
+
+func (s *UnimplementedApplySetServiceServer) Apply(context.Context, *access.ResourceApplySetActionApplyArgsDTO) (*access.ResourceApplySetActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ApplySetService.Apply not implemented")
+}
+
+func (s *UnimplementedApplySetServiceServer) Get(context.Context, *access.ResourceApplySetActionGetArgsDTO) (*access.ResourceApplySetActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ApplySetService.Get not implemented")
+}
+
+func (s *UnimplementedApplySetServiceServer) List(context.Context, *access.ResourceApplySetActionListArgsDTO) (*access.ResourceApplySetActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ApplySetService.List not implemented")
+}
+
+func (s *UnimplementedApplySetServiceServer) Delete(context.Context, *access.ResourceApplySetActionDeleteArgsDTO) (*access.ResourceApplySetActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ApplySetService.Delete not implemented")
+}
+
+type ApplySetServiceClient interface {
+	Apply(context.Context, *access.ResourceApplySetActionApplyArgsDTO) (*access.ResourceApplySetActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceApplySetActionGetArgsDTO) (*access.ResourceApplySetActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceApplySetActionListArgsDTO) (*access.ResourceApplySetActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceApplySetActionDeleteArgsDTO) (*access.ResourceApplySetActionDeleteResponseDTO, error)
+}
+
+type DefaultApplySetServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultApplySetServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceApplySetActionApplyArgsDTO) (*access.ResourceApplySetActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceApplySetActionApplyArgsDTO, access.ResourceApplySetActionApplyResponseDTO](arg0, "ksdk.rpc.ApplySetService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultApplySetServiceClient) Get(arg0 context.Context, arg1 *access.ResourceApplySetActionGetArgsDTO) (*access.ResourceApplySetActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceApplySetActionGetArgsDTO, access.ResourceApplySetActionGetResponseDTO](arg0, "ksdk.rpc.ApplySetService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultApplySetServiceClient) List(arg0 context.Context, arg1 *access.ResourceApplySetActionListArgsDTO) (*access.ResourceApplySetActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceApplySetActionListArgsDTO, access.ResourceApplySetActionListResponseDTO](arg0, "ksdk.rpc.ApplySetService", "List", c.stream, arg1)
+}
+
+func (c *DefaultApplySetServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceApplySetActionDeleteArgsDTO) (*access.ResourceApplySetActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceApplySetActionDeleteArgsDTO, access.ResourceApplySetActionDeleteResponseDTO](arg0, "ksdk.rpc.ApplySetService", "Delete", c.stream, arg1)
+}
+
+func NewApplySetServiceClient(stream *wire.StreamSource) ApplySetServiceClient {
+	return &DefaultApplySetServiceClient{stream: stream}
+}
+
+func RegisterApplySetServiceServer(reg rpc.Registry, impl ApplySetServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.ApplySetService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceApplySetActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ApplySetService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceApplySetActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ApplySetService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceApplySetActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ApplySetService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceApplySetActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}

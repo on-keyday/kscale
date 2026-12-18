@@ -413,3 +413,14 @@ func RegisterStats(mgr *rpc.RPCManager, gd GateDeps, inner pb.StatsServiceServer
 		Audit:      gd.Audit,
 	})
 }
+
+// RegisterApplySet wraps inner in ApplySetGated (authz + audit) and registers it.
+func RegisterApplySet(mgr *rpc.RPCManager, gd GateDeps, inner pb.ApplySetServiceServer) {
+	pb.RegisterApplySetServiceServer(mgr, &ApplySetGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceApplySet],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}

@@ -86,6 +86,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchDpFile(ctx, pb.NewDpFileServiceClient(src), action, args)
 	case "stats":
 		return DispatchStats(ctx, pb.NewStatsServiceClient(src), action, args)
+	case "apply-set":
+		return DispatchApplySet(ctx, pb.NewApplySetServiceClient(src), action, args)
 	default:
 		return "", fmt.Errorf("unknown resource %q", resource)
 	}

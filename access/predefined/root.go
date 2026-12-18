@@ -241,6 +241,12 @@ func Resources() []access.ResourceTemplate {
 			ResourceStatsActionTransferState,
 			ResourceStatsActionScrapeMetrics,
 		}),
+		access.NewResourceTemplate("apply_set", nil, []access.Attribute{}, []access.Action{
+			ResourceApplySetActionApply,
+			ResourceApplySetActionGet,
+			ResourceApplySetActionList,
+			ResourceApplySetActionDelete,
+		}),
 	}
 }
 
@@ -1015,6 +1021,25 @@ var ResourceStatsActionScrapeMetrics = access.NewAction("scrape_metrics", []stri
 
 const ResourceStatsActionScrapeMetricsArgCommonName = "common_name"
 
+const ResourceApplySet = "apply_set"
+
+var ResourceApplySetActionApply = access.NewAction("apply", []string{"name", "members", "expect_revision", "expect_absent"})
+
+const ResourceApplySetActionApplyArgName = "name"
+const ResourceApplySetActionApplyArgMembers = "members"
+const ResourceApplySetActionApplyArgExpectRevision = "expect_revision"
+const ResourceApplySetActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceApplySetActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceApplySetActionGetArgName = "name"
+
+var ResourceApplySetActionList = access.NewAction("list", []string{})
+var ResourceApplySetActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
+
+const ResourceApplySetActionDeleteArgName = "name"
+const ResourceApplySetActionDeleteArgExpectRevision = "expect_revision"
+
 var PolicyAcmeManager = policy.NewAndPolicy("AcmeManager",
 	policy.MustParsePolicy("ResourceIsAcme", "$resource.name == `acme`"),
 	policy.NewOrPolicy("AcmeManagerActions",
@@ -1090,6 +1115,22 @@ var PolicyAlertViewer = policy.NewAndPolicy("AlertViewer",
 				policy.MustParsePolicy("ViewerRole", "$user.roles list_contains `viewer`"),
 				policy.MustParsePolicy("MonitorRole", "$user.roles list_contains `monitor`"),
 			),
+		),
+	),
+)
+
+var PolicyApplySetManager = policy.NewAndPolicy("ApplySetManager",
+	policy.MustParsePolicy("ResourceIsApplySet", "$resource.name == `apply_set`"),
+	policy.NewOrPolicy("ApplySetManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("ApplySetManager",
+		policy.NewAndPolicy("CanManageApplySet",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
 		),
 	),
 )
@@ -2154,6 +2195,7 @@ func AllowPolicies() []access.Policy {
 		PolicyAgentMemoryMonitor,
 		PolicyAgentMemoryMonitorWrite,
 		PolicyAlertViewer,
+		PolicyApplySetManager,
 		PolicyBgpSpeakerManager,
 		PolicyBgpSpeakerMonitor,
 		PolicyAllowIssueBootstrapToken,
@@ -2299,6 +2341,32 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyAlertViewer,
+			},
+		},
+	},
+	"apply_set": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyApplySetManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyApplySetManager,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyApplySetManager,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyApplySetManager,
 			},
 		},
 	},

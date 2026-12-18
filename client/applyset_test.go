@@ -1,0 +1,365 @@
+package client
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/protobuf/wire"
+	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/kscale/service/agentmemory"
+	"github.com/on-keyday/kscale/service/applyset"
+	"github.com/on-keyday/kscale/service/mtu"
+	"github.com/on-keyday/kscale/service/podsubnet"
+	"github.com/on-keyday/kscale/service/routerconfig"
+	"github.com/on-keyday/objtrsf/trsf/mock"
+)
+
+type setStores struct {
+	mtu     *mtu.Handlers
+	memory  *agentmemory.Handlers
+	routers *routerconfig.Handlers
+	sets    *applyset.Handlers
+	subnets *podsubnet.Service
+}
+
+// startSetCP serves the generated stores a set apply touches over the mock
+// transport, as the CP does (without the policy gate).
+func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
+	t.Helper()
+	logger := slog.New(slog.DiscardHandler)
+	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
+	mock.BackgroundIO(t, clientT, serverT)
+	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}}
+	mgr := rpc.NewRPCManager()
+	pb.RegisterMtuServiceServer(mgr, st.mtu)
+	pb.RegisterAgentMemoryServiceServer(mgr, st.memory)
+	pb.RegisterRouterConfigServiceServer(mgr, st.routers)
+	pb.RegisterApplySetServiceServer(mgr, st.sets)
+	pb.RegisterPodSubnetServiceServer(mgr, st.subnets)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	t.Cleanup(cancel)
+	go func() {
+		for {
+			conn, err := serverT.AcceptBidirectionalStream(ctx)
+			if err != nil {
+				return
+			}
+			go func() {
+				magic, err := rpc.DecodeMagic(ctx, conn)
+				if err != nil || magic != rpc.StreamMagicRPCS {
+					conn.CloseBoth()
+					return
+				}
+				mgr.HandleService(ctx, logger, conn)
+			}()
+		}
+	}()
+	return ctx, rpc.NewTrsfStreamSource(clientT, logger), st
+}
+
+func mtuDoc(pairs ...string) string {
+	var b strings.Builder
+	for i := 0; i+1 < len(pairs); i += 2 {
+		b.WriteString(ApplyEntryYAML("mtu", map[string]string{"node": pairs[i], "mtu": pairs[i+1]}))
+	}
+	return b.String()
+}
+
+func mtuNodes(st setStores) map[string]string {
+	out := map[string]string{}
+	for _, m := range st.mtu.Desired() {
+		out[m.Node] = m.Mtu
+	}
+	return out
+}
+
+func setList(st setStores) []*pbaccess.ResourceApplySetActionGetResponseDTO {
+	r, _ := st.sets.List(context.Background(), &pbaccess.ResourceApplySetActionListArgsDTO{})
+	return r.Items
+}
+
+func memoryList(st setStores) []*pbaccess.ResourceAgentMemoryActionGetResponseDTO {
+	r, _ := st.memory.List(context.Background(), &pbaccess.ResourceAgentMemoryActionListArgsDTO{})
+	return r.Items
+}
+
+func setMembers(t *testing.T, st setStores, name string) []string {
+	t.Helper()
+	for _, s := range setList(st) {
+		if s.Name == name {
+			return s.Members
+		}
+	}
+	t.Fatalf("set %q has no inventory", name)
+	return nil
+}
+
+func planOps(p *Plan) map[string]string {
+	out := map[string]string{}
+	for _, it := range p.Items {
+		out[it.Member()] = it.Op
+	}
+	return out
+}
+
+// A set applies 2 entries; dropping 1 from its document and applying again
+// deletes that one only: a same-kind resource made by hand and another set's
+// member stay. The plan before it shows the change and changes nothing.
+func TestApplySetPrunesOnlyItsOwnMembers(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500", "l4lb-2", "1500"))); err != nil {
+		t.Fatalf("first apply of set a: %v", err)
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"mtu/l4lb-1", "mtu/l4lb-2"}) {
+		t.Fatalf("set a members = %v", got)
+	}
+	// Made by hand (the plain upsert apply), and by another set.
+	if _, err := ApplyConfig(ctx, src, []byte(mtuDoc("l4lb-9", "1400"))); err != nil {
+		t.Fatalf("hand apply: %v", err)
+	}
+	if _, err := ApplySetConfig(ctx, src, "b", []byte(mtuDoc("l4lb-5", "1450"))); err != nil {
+		t.Fatalf("apply of set b: %v", err)
+	}
+
+	next := []byte(mtuDoc("l4lb-1", "9000"))
+	plan, err := PlanConfig(ctx, src, "a", next)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	want := map[string]string{"mtu/l4lb-1": PlanUpdate, "mtu/l4lb-2": PlanDelete}
+	if got := planOps(plan); !mapsEqual(got, want) {
+		t.Fatalf("plan ops = %v, want %v\n%s", got, want, plan)
+	}
+	if it := plan.Items[0]; !slices.Equal(it.Fields, []string{"mtu"}) {
+		t.Fatalf("update fields = %v", it.Fields)
+	}
+	if got := mtuNodes(st); len(got) != 4 || got["l4lb-1"] != "1500" {
+		t.Fatalf("the plan changed the CP: %v", got)
+	}
+
+	res, err := ApplySetConfig(ctx, src, "a", next)
+	if err != nil {
+		t.Fatalf("second apply of set a: %v", err)
+	}
+	if len(res.Deleted) != 1 || res.Deleted[0].Resource != "mtu/l4lb-2" {
+		t.Fatalf("deleted = %+v", res.Deleted)
+	}
+	want = map[string]string{"l4lb-1": "9000", "l4lb-9": "1400", "l4lb-5": "1450"}
+	if got := mtuNodes(st); !mapsEqual(got, want) {
+		t.Fatalf("mtu after the prune = %v, want %v", got, want)
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"mtu/l4lb-1"}) {
+		t.Fatalf("set a members after the prune = %v", got)
+	}
+	if got := setMembers(t, st, "b"); !slices.Equal(got, []string{"mtu/l4lb-5"}) {
+		t.Fatalf("set b members = %v", got)
+	}
+
+	// The dump is a document, not set bookkeeping: it carries no inventory.
+	dump, err := DumpDesired(ctx, src)
+	if err != nil {
+		t.Fatalf("dump: %v", err)
+	}
+	if strings.Contains(dump, "resource: "+applySetResource) || !strings.Contains(dump, "l4lb-9") {
+		t.Fatalf("dump:\n%s", dump)
+	}
+
+	// Re-applying the same document changes nothing.
+	plan, err = PlanConfig(ctx, src, "a", next)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if got := planOps(plan); !mapsEqual(got, map[string]string{"mtu/l4lb-1": PlanUnchanged}) {
+		t.Fatalf("plan of the applied document = %v\n%s", got, plan)
+	}
+}
+
+// An entry another set holds is refused before anything is written; one made
+// by hand joins the set, and the set prunes it later like its own.
+func TestApplySetMembership(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	if _, err := ApplySetConfig(ctx, src, "b", []byte(mtuDoc("l4lb-5", "1450"))); err != nil {
+		t.Fatalf("apply of set b: %v", err)
+	}
+	_, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500", "l4lb-5", "9000")))
+	if err == nil || !strings.Contains(err.Error(), `member of set "b"`) {
+		t.Fatalf("apply of another set's member: err = %v", err)
+	}
+	if got := mtuNodes(st); !mapsEqual(got, map[string]string{"l4lb-5": "1450"}) {
+		t.Fatalf("a refused apply changed the CP: %v", got)
+	}
+	if len(setList(st)) != 1 {
+		t.Fatalf("a refused apply wrote an inventory: %+v", setList(st))
+	}
+
+	if _, err := ApplyConfig(ctx, src, []byte(mtuDoc("l4lb-9", "1400"))); err != nil {
+		t.Fatalf("hand apply: %v", err)
+	}
+	plan, err := PlanConfig(ctx, src, "a", []byte(mtuDoc("l4lb-9", "1400")))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].Op != PlanUnchanged || !plan.Items[0].Joins {
+		t.Fatalf("plan of a hand-made entry = %+v", plan.Items)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-9", "1400", "l4lb-1", "1500"))); err != nil {
+		t.Fatalf("adopting apply: %v", err)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500"))); err != nil {
+		t.Fatalf("pruning apply: %v", err)
+	}
+	if got := mtuNodes(st); !mapsEqual(got, map[string]string{"l4lb-5": "1450", "l4lb-1": "1500"}) {
+		t.Fatalf("the adopted entry was not pruned: %v", got)
+	}
+
+	// An empty document would prune everything: refused.
+	if _, err := ApplySetConfig(ctx, src, "a", []byte("")); err == nil {
+		t.Fatalf("an empty document was applied as set a")
+	}
+}
+
+// Dropped members are deleted in the reverse of the resources' declaration
+// order; one without a delete only leaves the set, keeping its value.
+func TestApplySetDeleteOrderAndUndeletable(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	doc := mtuDoc("l4lb-1", "1500") +
+		ApplyEntryYAML("agent-memory", map[string]string{"name": "op/note", "text": "x"}) +
+		ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin", "password": "pw"}) +
+		ApplyEntryYAML("agent-memory", map[string]string{"name": "op/keep", "text": "y"})
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(doc)); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	next := []byte(ApplyEntryYAML("agent-memory", map[string]string{"name": "op/keep", "text": "y"}))
+	plan, err := PlanConfig(ctx, src, "a", next)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	var order []string
+	for _, it := range plan.Items[1:] {
+		order = append(order, it.Op+" "+it.Member())
+	}
+	// ResourceSpecs declares agent-memory, then router-config, then mtu.
+	wantOrder := []string{"delete mtu/l4lb-1", "forget router-config/r1", "delete agent-memory/op/note"}
+	if !slices.Equal(order, wantOrder) {
+		t.Fatalf("prune order = %v, want %v\n%s", order, wantOrder, plan)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", next); err != nil {
+		t.Fatalf("pruning apply: %v", err)
+	}
+	if len(st.mtu.Desired()) != 0 || len(memoryList(st)) != 1 || len(st.routers.Desired()) != 1 {
+		t.Fatalf("after the prune: mtu %d, memory %d, routers %d", len(st.mtu.Desired()), len(memoryList(st)), len(st.routers.Desired()))
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"agent-memory/op/keep"}) {
+		t.Fatalf("members = %v", got)
+	}
+
+	// A sensitive field set in the document is reported as not compared; left
+	// empty (as a --dump has it) it is no change.
+	if _, err := ApplySetConfig(ctx, src, "r", []byte(ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin", "password": "pw"}))); err != nil {
+		t.Fatalf("router set apply: %v", err)
+	}
+	plan, err = PlanConfig(ctx, src, "r", []byte(ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin", "password": "pw"})))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if it := plan.Items[0]; it.Op != PlanUnchanged || !slices.Equal(it.Unknown, []string{"password"}) {
+		t.Fatalf("plan of a router with its password = %+v", it)
+	}
+	plan, err = PlanConfig(ctx, src, "r", []byte(ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin"})))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if it := plan.Items[0]; it.Op != PlanUnchanged || len(it.Unknown) != 0 {
+		t.Fatalf("plan of a router without its password = %+v", it)
+	}
+}
+
+// Two applies of one set planned from the same inventory: the later one's
+// inventory write fails and it changes nothing.
+func TestApplySetConcurrentApplyConflicts(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500"))); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	stale := setMembers(t, st, "a")
+	plan, err := PlanConfig(ctx, src, "a", []byte(mtuDoc("l4lb-2", "1500")))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500", "l4lb-3", "1500"))); err != nil {
+		t.Fatalf("other apply: %v", err)
+	}
+	if _, err := writeInventory(ctx, src, "a", stale, plan.SetRevision); err == nil {
+		t.Fatalf("an inventory write at a stale revision succeeded")
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"mtu/l4lb-1", "mtu/l4lb-3"}) {
+		t.Fatalf("members = %v", got)
+	}
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
+// A key the CP stores in another spelling (pod_subnet keeps "workload/w1" as
+// "w1") is recorded and planned by the stored one: the re-plan finds it
+// unchanged, and dropping it deletes it.
+func TestApplySetStoredKeySpelling(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	doc := []byte(ApplyEntryYAML("pod-subnet", map[string]string{"node": "workload/w1", "subnet": "172.16.1.0/24"}))
+	if _, err := ApplySetConfig(ctx, src, "p", doc); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if got := setMembers(t, st, "p"); !slices.Equal(got, []string{"pod-subnet/w1"}) {
+		t.Fatalf("members = %v", got)
+	}
+	plan, err := PlanConfig(ctx, src, "p", doc)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if got := planOps(plan); !mapsEqual(got, map[string]string{"pod-subnet/w1": PlanUnchanged}) {
+		t.Fatalf("re-plan = %v\n%s", got, plan)
+	}
+	if _, err := ApplySetConfig(ctx, src, "p", []byte(mtuDoc("l4lb-1", "1500"))); err != nil {
+		t.Fatalf("pruning apply: %v", err)
+	}
+	if n := len(st.subnets.Desired()); n != 0 {
+		t.Fatalf("pod_subnet not pruned: %d left", n)
+	}
+}
+
+// A failed apply keeps the old members and the entries applied before it, and
+// not the entries never applied.
+func TestApplySetFailedApplyInventory(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500"))); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	doc := mtuDoc("l4lb-2", "1500") +
+		ApplyEntryYAML("pod-subnet", map[string]string{"node": "*", "subnet": "172.16.1.0/24"}) +
+		mtuDoc("l4lb-3", "1500")
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(doc)); err == nil {
+		t.Fatalf("an apply with a refused entry succeeded")
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"mtu/l4lb-1", "mtu/l4lb-2"}) {
+		t.Fatalf("members after a failed apply = %v", got)
+	}
+	if got := mtuNodes(st); !mapsEqual(got, map[string]string{"l4lb-1": "1500", "l4lb-2": "1500"}) {
+		t.Fatalf("mtu after a failed apply = %v", got)
+	}
+}

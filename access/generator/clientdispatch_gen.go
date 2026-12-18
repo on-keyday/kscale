@@ -113,6 +113,8 @@ func GenerateClientUsage(input *Input) ClientDispatchFile {
 	var resOrder []string
 	specs := map[string]map[string][]argspec{} // resource cmd -> action cmd -> args
 	resSpecs := map[string][]actSpec{}         // resource cmd -> ordered actions (richer)
+	resKey := map[string]string{}              // resource cmd -> schema key field
+	resSensitive := map[string][]string{}      // resource cmd -> sensitive schema fields
 	width := 0
 	for i := range input.Definition.Resources {
 		r := &input.Definition.Resources[i]
@@ -125,6 +127,14 @@ func GenerateClientUsage(input *Input) ClientDispatchFile {
 		}
 		resOrder = append(resOrder, name)
 		specs[name] = map[string][]argspec{}
+		if r.Schema != nil {
+			resKey[name] = r.Schema.Key
+			for _, f := range r.Schema.Fields {
+				if f.Sensitive {
+					resSensitive[name] = append(resSensitive[name], f.Name)
+				}
+			}
+		}
 		var parts []string
 		for _, a := range r.rpcActions() {
 			act := commandNames(&a)[0]
@@ -207,12 +217,25 @@ func GenerateClientUsage(input *Input) ClientDispatchFile {
 	w.Printf("type ActionSpec struct {\n")
 	w.Printf("\tCommand string\n\tArgs []ArgSpec\n\tStream bool\n\tDescription string\n")
 	w.Printf("}\n\n")
+	w.Printf("// Key is the schema field that names one instance (\"\" for a resource\n")
+	w.Printf("// without a schema); Sensitive lists the fields list/get blank out.\n")
 	w.Printf("type ResourceSpec struct {\n")
-	w.Printf("\tCommand string\n\tActions []ActionSpec\n")
+	w.Printf("\tCommand string\n\tKey string\n\tSensitive []string\n\tActions []ActionSpec\n")
 	w.Printf("}\n\n")
 	w.Printf("var ResourceSpecs = []ResourceSpec{\n")
 	for _, rname := range resOrder {
-		w.Printf("\t{Command: %q, Actions: []ActionSpec{\n", rname)
+		w.Printf("\t{Command: %q, ", rname)
+		if k := resKey[rname]; k != "" {
+			w.Printf("Key: %q, ", k)
+		}
+		if sens := resSensitive[rname]; len(sens) > 0 {
+			w.Printf("Sensitive: []string{")
+			for _, f := range sens {
+				w.Printf("%q, ", f)
+			}
+			w.Printf("}, ")
+		}
+		w.Printf("Actions: []ActionSpec{\n")
 		for _, a := range resSpecs[rname] {
 			w.Printf("\t\t{Command: %q, Stream: %t, ", a.cmd, a.stream)
 			if a.desc != "" {

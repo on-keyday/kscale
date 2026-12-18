@@ -1943,6 +1943,28 @@ resources:
                 fields:
                     - name: metrics
                       type: string
+    # apply_set: the inventory of a named yaml-apply document (`cli --apply <file>
+    # --set <name>`). members lists the "<resource command_name>/<key>" of every
+    # resource the set's last apply put on the CP; the next apply of the set
+    # deletes the members its document no longer holds, and nothing else, so a
+    # resource another writer made (the CLI, katui, another set) is never pruned.
+    # The prune's deletes go through each resource's own delete (and its policy).
+    # CP-only: nothing is reconciled to a dataplane.
+    - name: apply_set
+      description: The inventory of a named yaml-apply document (which resources the set owns, for prune)
+      command_name: apply-set
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          fields:
+              - name: name
+                type: string
+              - name: members
+                type: "[]string"
 
 # peering: membership-driven l4lb<->popcache reconciles (NOT declarative-store
 # fanouts) — the control plane derives the source dataplane's ready nodes from the
