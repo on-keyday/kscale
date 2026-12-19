@@ -74,6 +74,36 @@ ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS first_bytes_truncated bo
 -- handshake did not complete, older rows); empty = nothing sent. Added 2026-12-03.
 ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS tls_first_bytes bytea;
 ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS tls_first_bytes_truncated boolean;
+-- quic*: what the client's QUIC Initials said, read from the datagrams before
+-- the QUIC stack (popcache/reqlog/quicinitial.go) — the facts that tell probing
+-- tools apart. quic_version: the long header's version as sent (1 = v1,
+-- 1798521807 = 0x6b3343cf = v2; (quic_version & x'0f0f0f0f'::bigint) =
+-- x'0a0a0a0a'::bigint is a reserved greasing version). quic_dcid_len /
+-- quic_scid_len: the first Initial's connection ID lengths. quic_tp_fingerprint:
+-- groups clients by their transport parameters (ids and the values of RFC
+-- 9000's numeric limits). quic: all of it as JSON — dcid/scid, token_len,
+-- datagram_len, packets, frames, transport_params (id, raw value in hex, in the
+-- order sent: duplicates and malformed ones included), err (what could not be
+-- read), connection (false: the QUIC stack refused the Initial and made no
+-- connection — unsupported version, too short, ...; such a row has
+-- handshake_ok false and handshake_err "no QUIC connection: <why>"). NULL = TCP,
+-- or a row from before these columns. Added 2026-12-19.
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS quic_version bigint;
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS quic_dcid_len smallint;
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS quic_scid_len smallint;
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS quic_tp_fingerprint text;
+ALTER TABLE reqlog.connections ADD COLUMN IF NOT EXISTS quic jsonb;
+-- popcache's writer looks the columns up (pg_attribute) and, while they are
+-- missing, inserts connection rows without them, so applying this file may
+-- come after the deploy (it checks again every few minutes; no restart).
+-- CONCURRENTLY: built on a live table without blocking popcache's inserts; it
+-- first waits for the transactions already open in the database (a long
+-- Grafana or agent query) to end. It cannot run inside a transaction block:
+-- apply the file with plain psql -f (as init.sh does), not -1 /
+-- --single-transaction, nor as one multi-statement string (psql -c, a single
+-- Exec). A build that fails leaves an INVALID index that IF NOT EXISTS then
+-- skips: DROP INDEX it and apply again.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS connections_quic_tp_fp ON reqlog.connections (quic_tp_fingerprint);
 CREATE INDEX IF NOT EXISTS connections_ts ON reqlog.connections (ts);
 CREATE INDEX IF NOT EXISTS connections_src_ts ON reqlog.connections (src_ip, ts);
 CREATE INDEX IF NOT EXISTS connections_fp ON reqlog.connections (hello_fingerprint);

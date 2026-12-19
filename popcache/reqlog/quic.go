@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 
 	"github.com/quic-go/quic-go"
@@ -20,7 +21,7 @@ func (t *ConnTracker) QUICTracer(ctx context.Context, isClient bool, connID quic
 	if isClient {
 		return nil
 	}
-	return &quicTrace{t: t}
+	return &quicTrace{t: t, odcid: slices.Clone(connID.Bytes())}
 }
 
 // QUICConnContext is http3.Server.ConnContext: the connection finished its
@@ -39,7 +40,8 @@ func (t *ConnTracker) QUICConnContext(ctx context.Context, c *quic.Conn) context
 }
 
 type quicTrace struct {
-	t *ConnTracker
+	t     *ConnTracker
+	odcid []byte // the client's first destination connection ID
 
 	mu        sync.Mutex
 	e         *connEntry
@@ -80,6 +82,7 @@ func (r *quicRecorder) RecordEvent(ev qlogwriter.Event) {
 			return
 		}
 		e := q.t.register(remote, udpAddr(ev.Local), true, true)
+		q.t.attachQUIC(e, q.odcid)
 		q.mu.Lock()
 		q.e = e
 		q.mu.Unlock()

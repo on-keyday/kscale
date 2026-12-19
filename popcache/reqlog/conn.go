@@ -46,6 +46,9 @@ type ConnInfo struct {
 	// not complete, a version or suite not handled); empty = nothing sent.
 	TLSFirstBytes          []byte `json:"tls_first_bytes"`
 	TLSFirstBytesTruncated bool   `json:"tls_first_bytes_truncated,omitempty"`
+	// QUIC is what the client's Initials said (quicinitial.go); nil for TCP, and
+	// for QUIC when the HTTP/3 socket does not pass datagrams to QUICDatagram.
+	QUIC *QUICInitial `json:"quic,omitempty"`
 }
 
 // FirstBytesLimit is how much of each TCP connection's first bytes is kept, raw
@@ -91,6 +94,7 @@ type connEntry struct {
 	tlsVer   uint16 // negotiated, as numbers, for decrypting
 	suite    uint16
 	capture  *captureConn // nil when the listener was not wrapped by Listener
+	quicInit *quicAttempt // the client's Initials (QUIC), once attachQUIC found them
 }
 
 type connKey struct{}
@@ -110,12 +114,16 @@ type ConnTracker struct {
 
 	mu    sync.Mutex
 	conns map[string]*connEntry // by network/remote address
+
+	quicMu   sync.Mutex
+	quic     map[string][]*quicAttempt // QUIC Initials (quicinitial.go), by remote address
+	quicOpen int                       // attempts in quic no connection owns
 }
 
 // NewConnTracker writes connection records for node to sink; logger receives the
 // HTTP servers' other error-log lines.
 func NewConnTracker(node string, sink Sink, logger *slog.Logger) *ConnTracker {
-	return &ConnTracker{node: node, sink: sink, logger: logger, boot: time.Now().Unix(), conns: map[string]*connEntry{}, keys: newKeyLog()}
+	return &ConnTracker{node: node, sink: sink, logger: logger, boot: time.Now().Unix(), conns: map[string]*connEntry{}, keys: newKeyLog(), quic: map[string][]*quicAttempt{}}
 }
 
 func addrKey(a net.Addr) string {
@@ -409,6 +417,7 @@ func (t *ConnTracker) finish(e *connEntry) {
 	if e.quic {
 		transport = "quic"
 	}
+	quicInit := e.quicInit
 	rec := Record{
 		Kind:       KindConn,
 		ID:         e.id,
@@ -425,6 +434,10 @@ func (t *ConnTracker) finish(e *connEntry) {
 		Headers: map[string][]string{},
 	}
 	e.mu.Unlock()
+	if quicInit != nil {
+		rec.Conn.QUIC = quicInit.snapshot(true)
+		t.releaseQUIC(quicInit)
+	}
 	if ap, err := netip.ParseAddrPort(e.remote.String()); err == nil {
 		rec.SrcIP, rec.SrcPort = ap.Addr().Unmap().String(), int(ap.Port())
 	} else {

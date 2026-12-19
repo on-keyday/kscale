@@ -836,6 +836,9 @@ type ObservedPacketConn struct {
 	quic.OOBCapablePacketConn
 	bt     *ipv4.PacketConn
 	logger *slog.Logger
+	// observe, when set, sees each received datagram before quic-go does (the
+	// request log reads client Initials from it: reqlog.ConnTracker.QUICDatagram).
+	observe func(remote net.Addr, b []byte)
 }
 
 func (c *ObservedPacketConn) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (n, oobn int, err error) {
@@ -901,6 +904,9 @@ func (c *ObservedPacketConn) ReadBatch(ms []ipv4.Message, flags int) (int, error
 	n, err := c.bt.ReadBatch(ms, flags)
 	for i := 0; i < n; i++ {
 		c.logger.Debug("ReadPacket", "from", ms[i].Addr.String(), "len", ms[i].N)
+		if c.observe != nil && len(ms[i].Buffers) > 0 && ms[i].N <= len(ms[i].Buffers[0]) {
+			c.observe(ms[i].Addr, ms[i].Buffers[0][:ms[i].N])
+		}
 	}
 	return n, err
 }
@@ -936,6 +942,9 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 	if err != nil {
 		s.logger.Error("Failed to listen on UDP for HTTP/3", "address", s.HTTP3ListenAddr, "error", err)
 		return err
+	}
+	if opc, ok := pkt.(*ObservedPacketConn); ok && s.connTracker != nil {
+		opc.observe = s.connTracker.QUICDatagram
 	}
 	tr := &quic.Transport{
 		Conn:                  pkt,

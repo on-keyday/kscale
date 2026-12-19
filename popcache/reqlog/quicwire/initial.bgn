@@ -1,0 +1,90 @@
+config.go.package = "quicwire"
+
+# What popcache's request log reads from a client's QUIC Initial to tell probing
+# tools apart (popcache/reqlog/quicinitial.go): the long header, the Initial's
+# own header fields, the frames that may appear in an Initial, the ClientHello
+# they carry, and its quic_transport_parameters extension. Decode only: the log
+# never writes any of these. Everything here is attacker-controlled input.
+
+# Variable-length integer (RFC 9000 section 16).
+format Varint:
+    prefix :u2
+    match prefix:
+        0 => value :u6
+        1 => value :u14
+        2 => value :u30
+        3 => value :u62
+
+# The version-independent long header (RFC 8999 section 5.1) up to the end of
+# the source connection ID. The lengths are read as sent: RFC 8999 allows up to
+# 255 bytes, version 1 and 2 up to 20.
+format LongHeader:
+    first_byte :u8
+    version :ub32
+    dcid_len :u8
+    dcid :[dcid_len]u8
+    scid_len :u8
+    scid :[scid_len]u8
+
+# The Initial's fields after the long header (RFC 9000 section 17.2.2), up to
+# the protected packet number: the token and the length of packet number plus
+# payload.
+format InitialFields:
+    token_len :Varint
+    token :[token_len.value]u8
+    length :Varint
+
+# CRYPTO frame (RFC 9000 section 19.6), after its type.
+format CryptoFrame:
+    offset :Varint
+    length :Varint
+    data :[length.value]u8
+
+# ACK frame (RFC 9000 section 19.3), after its type; type 0x03 is followed by
+# EcnCounts.
+format AckRange:
+    gap :Varint
+    range_len :Varint
+
+format AckFrame:
+    largest :Varint
+    delay :Varint
+    range_count :Varint
+    first_range :Varint
+    ranges :[range_count.value]AckRange
+
+format EcnCounts:
+    ect0 :Varint
+    ect1 :Varint
+    ce :Varint
+
+# TLS handshake message header (RFC 8446 section 4).
+format HandshakeHeader:
+    msg_type :u8
+    length :ub24
+
+# ClientHello body (RFC 8446 section 4.1.2); extensions stays raw, read one by
+# one as TLSExtension so a malformed tail still leaves what came before it.
+format ClientHelloBody:
+    legacy_version :ub16
+    random :[32]u8
+    session_id_len :u8
+    session_id :[session_id_len]u8
+    cipher_suites_len :ub16
+    cipher_suites :[cipher_suites_len]u8
+    compression_len :u8
+    compression :[compression_len]u8
+    extensions_len :ub16
+    extensions :[extensions_len]u8
+
+format TLSExtension:
+    ext_type :ub16
+    length :ub16
+    data :[length]u8
+
+# One transport parameter (RFC 9000 section 18), read one by one like the
+# extensions.
+format TransportParameter:
+    id :Varint
+    length :Varint
+    value :[length.value]u8

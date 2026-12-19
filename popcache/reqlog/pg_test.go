@@ -131,6 +131,15 @@ func TestPgInserterConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ins.Close()
+	// The catalog lookup, as the insert-only role: the connections table of a
+	// database initialised with schema.sql has the quic_* columns; a table
+	// without them, or no table, answers false.
+	for table, want := range map[string]bool{"reqlog.connections": true, "reqlog.requests": false, "reqlog.no_such_table": false} {
+		var ok bool
+		if err := ins.pool.QueryRow(ctx, quicColumnsSQL, table).Scan(&ok); err != nil || ok != want {
+			t.Fatalf("quic columns lookup on %s: %v (want %v), err %v", table, ok, want, err)
+		}
+	}
 	id := "conntest-" + time.Now().Format("150405.000000000")
 	recs := []Record{
 		{Kind: KindConn, ID: id + "-c", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", SrcPort: 5000,
@@ -139,7 +148,8 @@ func TestPgInserterConnections(t *testing.T) {
 				FirstBytes: []byte("\x16\x03\x01\x00"), FirstBytesTruncated: true,
 				TLSFirstBytes: []byte("PROBE\x00"), TLSFirstBytesTruncated: true}},
 		{Kind: KindConn, ID: id + "-q", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", SrcPort: 5001,
-			Conn: &ConnInfo{Transport: "quic"}},
+			Conn: &ConnInfo{Transport: "quic", QUIC: &QUICInitial{Version: 0x1a2a3a4a, DCID: []byte{1, 2, 3, 4, 5, 6, 7, 8},
+				SCID: []byte{9}, TransportParams: []TransportParam{{ID: 1, Value: "4064"}}, TPFingerprint: "tpfp"}}},
 		{ID: id + "-r", TS: time.Now().UTC(), Node: "s1", SrcIP: "203.0.113.4", Method: "GET", Path: "/", ConnID: id + "-c"},
 	}
 	if err := ins.Insert(ctx, recs); err != nil {
@@ -182,6 +192,29 @@ func TestPgInserterConnections(t *testing.T) {
 	var isNull bool
 	if err := rd.QueryRow(ctx, `SELECT first_bytes IS NULL FROM reqlog.connections WHERE id=$1`, id+"-q").Scan(&isNull); err != nil || !isNull {
 		t.Fatalf("quic first_bytes null=%v err=%v", isNull, err)
+	}
+	// The statement for a database without the quic_* columns, sent to a real
+	// one: the row goes in, its QUIC facts left out.
+	noQUIC := &PgInserter{pool: ins.pool}
+	noQUIC.quic.probe = func(context.Context) (bool, error) { return false, nil }
+	if err := noQUIC.Insert(ctx, []Record{{Kind: KindConn, ID: id + "-nq", TS: time.Now().UTC(), Node: "s1",
+		SrcIP: "203.0.113.4", Conn: &ConnInfo{Transport: "quic", QUIC: &QUICInitial{Version: 1}}}}); err != nil {
+		t.Fatalf("insert without quic columns: %v", err)
+	}
+	var nqNull bool
+	if err := rd.QueryRow(ctx, `SELECT quic_version IS NULL FROM reqlog.connections WHERE id=$1`, id+"-nq").Scan(&nqNull); err != nil || !nqNull {
+		t.Fatalf("row without quic columns: null=%v err=%v", nqNull, err)
+	}
+	var qver int64
+	var dcil, scil int
+	var tpfp, tp0 string
+	if err := rd.QueryRow(ctx, `SELECT quic_version, quic_dcid_len, quic_scid_len, quic_tp_fingerprint,
+		quic->'transport_params'->0->>'value' FROM reqlog.connections WHERE id=$1`, id+"-q").
+		Scan(&qver, &dcil, &scil, &tpfp, &tp0); err != nil {
+		t.Fatalf("quic columns: %v", err)
+	}
+	if qver != 0x1a2a3a4a || dcil != 8 || scil != 1 || tpfp != "tpfp" || tp0 != "4064" {
+		t.Fatalf("quic columns: version=%x dcil=%d scil=%d fp=%q tp0=%q", qver, dcil, scil, tpfp, tp0)
 	}
 }
 
