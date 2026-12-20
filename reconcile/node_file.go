@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -34,33 +36,43 @@ type NodeFileDesired interface {
 //
 // A push sends a node EVERY entry that targets it (also when only one cplane_file was
 // re-uploaded), through a pushQueue, so two pushes to a node never overlap and an older
-// version of a file cannot land after a newer one. The node's status is the push's
-// outcome as a whole: an error if any of its files failed.
+// version of a file cannot land after a newer one. Because every push re-sends the node's
+// whole target set, the node's status is the composition of every entry's latest outcome:
+// it records ALL failures of the push joined (each naming its save_as), so a healthy
+// entry's success never hides a failed one, and ErrorsForNode says which entry failed. A
+// push that finds no entry targeting the node clears the node's stale outcome — the error
+// of an entry removed from desired must not linger in ErrorsForNode / the node start gate.
 func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
 	q := newPushQueue("node_file", status, store.Generation, func(dpType string, p *peer.Peer) {
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
-		var pushErr error
-		sent := false
+		var errs []error
+		targeted := false
 		for _, item := range store.Desired() {
 			if !nodeFileTargets(broker, item.Node, dpType, p) {
 				continue
 			}
-			sent = true
+			targeted = true
 			content, err := readCPFile(item.CplaneFile)
 			if err != nil {
 				logger.Error("reconcile node_file: read cplane file", "cplane_file", item.CplaneFile, "error", err)
-				pushErr = err
+				errs = append(errs, fmt.Errorf("%s: %w", item.SaveAs, err))
 				continue
 			}
 			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 			if _, err := c.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: item.SaveAs, SaveAs: item.SaveAs, Content: content}); err != nil {
 				logger.Error("reconcile node_file: SendFile failed", "node", p.CommonName(), "save_as", item.SaveAs, "error", err)
-				pushErr = err
+				errs = append(errs, fmt.Errorf("%s: %w", item.SaveAs, err))
 			}
 		}
-		if sent {
-			status.Record("node_file", p.CommonName(), gen, time.Now(), pushErr)
+		if !targeted {
+			// Nothing targets this node (anymore): an outcome recorded for an older set
+			// is stale — replace a failed one with OK instead of leaving its error.
+			if e, ok := status.Get("node_file", p.CommonName()); ok && !e.OK {
+				status.Record("node_file", p.CommonName(), gen, time.Now(), nil)
+			}
+			return
 		}
+		status.Record("node_file", p.CommonName(), gen, time.Now(), errors.Join(errs...))
 	})
 	store.OnChange(func() { broker.ForEachNode(q.Push) })
 	broker.OnConnect(q.Push) // converge the (re)connected node to its desired files
