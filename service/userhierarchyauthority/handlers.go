@@ -10,6 +10,7 @@ package userhierarchyauthority
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/on-keyday/kscale/access"
@@ -102,8 +103,25 @@ func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceUserHierarc
 	return &pbaccess.ResourceUserHierarchyAuthorityActionDeleteResponseDTO{AuthorityName: req.AuthorityName}, nil
 }
 
-func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceUserHierarchyAuthorityActionListArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionListResponseDTO, error) {
+// listedNames is the names List and Watch enumerate, ordered by name: what the
+// backing (ca.ListCommonNames) reads out of the CA cert map has no order of its own
+// (Go randomises map iteration), so unsorted, one unchanged CA answers `authority
+// list` — and the `cli --dump` built on it — in a new order on every call, which
+// cannot be diffed against the previous answer. Sorting by the key is what every
+// generated store does for its own list.
+func (h *Handlers) listedNames() ([]string, error) {
 	names, err := h.Authorities()
+	if err != nil {
+		return nil, err
+	}
+	names = slices.Clone(names) // the backing may hand out a slice it keeps
+	slices.Sort(names)
+	return names, nil
+}
+
+// List returns every authority (sorted by authority_name for determinism).
+func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceUserHierarchyAuthorityActionListArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionListResponseDTO, error) {
+	names, err := h.listedNames()
 	if err != nil {
 		return nil, err
 	}
@@ -117,11 +135,12 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceUserHierarchyAu
 	return &pbaccess.ResourceUserHierarchyAuthorityActionListResponseDTO{Items: items}, nil
 }
 
-// Watch streams the current authorities as a snapshot, then returns (closing the
-// stream). A real change-feed would keep the stream open and emit subsequent
-// events; the snapshot proves the server-streaming path end to end.
+// Watch streams the current authorities as a snapshot (in the same order List
+// answers them), then returns (closing the stream). A real change-feed would keep
+// the stream open and emit subsequent events; the snapshot proves the
+// server-streaming path end to end.
 func (h *Handlers) Watch(ctx context.Context, _ *pbaccess.ResourceUserHierarchyAuthorityActionWatchArgsDTO, stream *pb.UserHierarchyAuthorityServiceWatchServerStream) error {
-	names, err := h.Authorities()
+	names, err := h.listedNames()
 	if err != nil {
 		return err
 	}

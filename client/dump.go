@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,9 @@ import (
 // entry it does not hold yet is stored with the field empty (workload_secret refuses
 // it). The set mirrors ApplyExample (resources with an `apply` action). A
 // resource whose list is denied/empty/unlistable is noted as a comment and skipped.
+// The output is ordered — resources by dumpOrder, each resource's entries by their
+// key — so two dumps of an unchanged CP are byte-identical, whatever order a `list`
+// answers in, and can be diffed against each other.
 func DumpDesired(ctx context.Context, src *wire.StreamSource) (string, error) {
 	var b strings.Builder
 	b.WriteString("# kscale desired-state dump (live). Re-appliable with:  cli --apply <file>\n")
@@ -49,17 +53,48 @@ func DumpDesired(ctx context.Context, src *wire.StreamSource) (string, error) {
 			b.WriteString("\n# " + r.Command + ": unparseable list (" + err.Error() + ")\n")
 			continue
 		}
-		for _, item := range resp.Items {
-			args := map[string]string{}
-			for _, a := range applySpec.Args {
-				if v, ok := item[a.Name]; ok {
-					args[a.Name] = stringifyArg(a, v)
-				}
-			}
-			b.WriteString("\n" + ApplyEntryYAML(r.Command, args))
+		for _, e := range dumpEntries(r.Command, r.Key, applySpec, resp.Items) {
+			b.WriteString("\n" + e.yaml)
 		}
 	}
 	return b.String(), nil
+}
+
+// dumpEntry is one entry of a resource's dump block: the value of the resource's key
+// field and the rendered yaml-apply entry.
+type dumpEntry struct {
+	key  string
+	yaml string
+}
+
+// dumpEntries turns a resource's list items into dump entries, ordered by the
+// resource's key. Ordering is what makes a dump reproducible: a store whose list has
+// no fixed order (the CA cert map behind `authority list` is Go map iteration) would
+// otherwise put the same set of authorities in a different order on every `--dump`, so
+// a dump could not be diffed against the last one to check a seed applied idempotently
+// or to review what changed between releases. Key order is the order every generated
+// store already answers `list` in (sort.Strings on its key), so the dump matches it;
+// ties, and a list item that does not carry the key at all, fall back to the rendered
+// entry, which makes the dump a canonical rendering of the entry SET whatever order
+// any list answers in.
+func dumpEntries(command, key string, applySpec ActionSpec, items []map[string]any) []dumpEntry {
+	out := make([]dumpEntry, 0, len(items))
+	for _, item := range items {
+		args := map[string]string{}
+		for _, a := range applySpec.Args {
+			if v, ok := item[a.Name]; ok {
+				args[a.Name] = stringifyArg(a, v)
+			}
+		}
+		out = append(out, dumpEntry{key: args[key], yaml: ApplyEntryYAML(command, args)})
+	}
+	slices.SortStableFunc(out, func(a, b dumpEntry) int {
+		if a.key != b.key {
+			return strings.Compare(a.key, b.key)
+		}
+		return strings.Compare(a.yaml, b.yaml)
+	})
+	return out
 }
 
 // stringifyArg renders a json-decoded list item field as the raw string ApplyEntryYAML
