@@ -3,6 +3,8 @@ package ca
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -72,5 +74,37 @@ func TestLoadOrBootstrapAndSaveExpiredWindowOff(t *testing.T) {
 	}
 	if err := e.handshake(got); err != nil {
 		t.Fatalf("handshake with the re-enrolled certificate: %v", err)
+	}
+}
+
+// The bootstrap save is strict: when its directory fsync fails after the rename, the call
+// reports it instead of returning success. Its first save creates the file, and the
+// enrollment has already spent the token — if that rename were lost without a word, the
+// file would simply be gone and the client could not enroll again, while believing its
+// bootstrap was durable. The enrollment itself did succeed, so with the disk usable again
+// the saved file is there and no new token is needed.
+func TestBootstrapSaveReportsDirSyncFailure(t *testing.T) {
+	e := newGraceEnv(t)
+	const cn, pw = "save3.grace.test", "pw"
+	path := filepath.Join(t.TempDir(), "boot.enc")
+	token, err := e.ca.GenerateBootstrapToken(time.Minute, "app", ".grace.test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := storage.SetSyncDirForTest(func(d *os.File) error { return errors.New("sync directory: input/output error") })
+	_, tried, err := LoadOrBootstrapAndSave(context.Background(), e.sess, mustCID(), path, pw, token, cn, "app", CAPinPolicy{})
+	storage.SetSyncDirForTest(prev)
+	if !tried || err == nil {
+		t.Fatalf("bootstrap whose save could not sync the directory: tried=%v err=%v, want the save failure reported", tried, err)
+	}
+	if !errors.Is(err, storage.ErrDirSyncAfterRename) {
+		t.Fatalf("the reported error is not the failed directory sync: %v", err)
+	}
+	got, tried, err := LoadOrBootstrapAndSave(context.Background(), e.sess, mustCID(), path, pw, nil, cn, "app", CAPinPolicy{})
+	if err != nil || tried {
+		t.Fatalf("load after the reported save failure: tried=%v err=%v", tried, err)
+	}
+	if err := e.handshake(got); err != nil {
+		t.Fatalf("handshake with the loaded certificate: %v", err)
 	}
 }

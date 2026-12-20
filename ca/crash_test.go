@@ -1,9 +1,12 @@
 package ca
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
+	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,6 +141,74 @@ func TestRestartRefusesStorageBehindState(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q does not say %q", err, want)
 		}
+	}
+}
+
+// The start-up warning for a state behind its storage must not claim a crash: a failed
+// state save, or a storage write whose index header reached the disk before the write
+// failed, leaves the same gap with no crash anywhere. The warning has to name those too,
+// or operators chase a power loss that never happened.
+func TestRestartWarningNamesItsCauses(t *testing.T) {
+	e := newGraceEnv(t)
+	before, err := os.ReadFile(e.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ca.IssueCertificate("node.grace.test", freshPub(t), "app", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.statePath, before, 0o600); err != nil { // a state save that never happened
+		t.Fatal(err)
+	}
+
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	_, err = e.reopen(t)
+	slog.SetDefault(prev)
+	if err != nil {
+		t.Fatalf("reopen with the storage ahead: %v", err)
+	}
+	out := logged.String()
+	if !strings.Contains(out, "CA state was behind its storage") {
+		t.Fatalf("the restart logged no catch-up warning:\n%s", out)
+	}
+	for _, want := range []string{"failed CA state save", "index header reached the disk"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the warning does not name %q as a possible cause:\n%s", want, out)
+		}
+	}
+}
+
+// A CA state save whose directory fsync fails after the rename still succeeds, and the
+// enrollment that needed it completes: the node gets the certificate for the record the
+// storage had already written. When the state save failed on that sync instead, the node
+// received nothing and its retry hit ErrExist until an admin revoked the record. The state
+// moved with the storage (the counters are equal), so the restart sees no gap at all.
+func TestEnrollSurvivesFailedDirSync(t *testing.T) {
+	e := newGraceEnv(t)
+	prev := storage.SetSyncDirForTest(func(d *os.File) error { return errors.New("sync directory: input/output error") })
+	issued, err := e.ca.IssueCertificate("node.dirsync.test", freshPub(t), "app", time.Hour)
+	storage.SetSyncDirForTest(prev)
+	if err != nil {
+		t.Fatalf("enroll whose CA state save could not sync the directory: %v", err)
+	}
+	if _, err := x509.ParseCertificate(issued); err != nil {
+		t.Fatalf("the issued certificate does not parse: %v", err)
+	}
+	saved, err := storage.LoadAESEncryptedDataFromFile(e.statePath, clone(e.secret))
+	if err != nil {
+		t.Fatalf("load CA state: %v", err)
+	}
+	var s index.CAState
+	if err := s.DecodeExact(saved); err != nil {
+		t.Fatal(err)
+	}
+	if s.RecordCounter != e.certStorage.GetRecordCounter() {
+		t.Fatalf("the state did not move with the storage: state counter %d, storage %d", s.RecordCounter, e.certStorage.GetRecordCounter())
+	}
+	if _, err := e.reopen(t); err != nil {
+		t.Fatalf("restart after the enrollment: %v", err)
 	}
 }
 

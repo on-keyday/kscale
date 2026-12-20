@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -107,20 +108,48 @@ func BlobInformation(name string, data []byte, idx uint64, now time.Time, validi
 	return hash, nil
 }
 
+// SavePasswordEncryptedDataToFile writes path with a password-encrypted blob. A directory
+// fsync that fails after the rename fails the save, as it does in SaveAESEncryptedDataToFile:
+// this is how a client's bootstrap info is saved (ca/save.go), and its first save creates
+// the file with a bootstrap token that the enrollment has already spent. If that rename were
+// lost without a word, the file would simply be gone and the client could not enroll again;
+// the caller has to hear of the failed save to say so.
 func SavePasswordEncryptedDataToFile(path string, data []byte, password string) error {
 	encData, err := EncryptDataWithPassword(data, password)
 	if err != nil {
 		return err
 	}
-	return saveToFile(path, encData)
+	return saveToFile(path, encData, false)
 }
 
+// SaveAESEncryptedDataToFile writes path with an AES-GCM-encrypted blob. A directory fsync
+// that fails after the rename fails the save: the callers report their data as on disk when
+// this returns, and none can recover a lost rename on its own. desiredstate's Flush promises
+// exactly that (its package doc, "When a change is on disk"): ignoring the failure would
+// report a change as done that the next power loss may silently undo.
 func SaveAESEncryptedDataToFile(path string, data []byte, key []byte) error {
 	encData, err := EncryptAESGCM(data, key)
 	if err != nil {
 		return err
 	}
-	return saveToFile(path, encData)
+	return saveToFile(path, encData, false)
+}
+
+// SaveCAStateEncryptedDataToFile writes the CA state file; ca.go's saveCAState is its only
+// caller. Unlike SaveAESEncryptedDataToFile it does not fail the save when the directory
+// fsync after the rename fails: every CA change writes the storage first and the state
+// after it, so a state save that loses its rename leaves at worst the previous version —
+// exactly what a crash just before the rename leaves, which the start-up handles (the
+// storage ends up ahead of the state and the state is caught up, newFromCAStateAt). Failing
+// the save instead made a CA enrollment fail whose certificate the storage had fully
+// written: the node received no certificate, and its retry hit ErrExist until an admin
+// revoked that record.
+func SaveCAStateEncryptedDataToFile(path string, data []byte, key []byte) error {
+	encData, err := EncryptAESGCM(data, key)
+	if err != nil {
+		return err
+	}
+	return saveToFile(path, encData, true)
 }
 
 // saveToFile replaces path with data so that, whenever the process or the machine stops,
@@ -131,8 +160,15 @@ func SaveAESEncryptedDataToFile(path string, data []byte, key []byte) error {
 // renamed over path, and then the directory is synced so the rename itself is durable
 // (rename alone orders nothing on some file systems; Pillai et al., OSDI '14).
 //
-// A crash can leave the temporary file (".<name>.tmp-*") behind; it is never read.
-func saveToFile(path string, data []byte) error {
+// A crash can leave the temporary file (".<name>.tmp-*") behind; it is never read, and
+// the next Load sweeps it (removeTempRemnants).
+//
+// dirSyncOptional says what a directory fsync failing after the rename means for the save:
+// the three exported Save* functions above say which of the two each caller uses and why.
+// For the strict ones, a file system that cannot fsync a directory at all (EINVAL, ENOTSUP)
+// is not such a failure: nothing here was lost, and their promise is what that file system
+// can deliver at best.
+func saveToFile(path string, data []byte, dirSyncOptional bool) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -165,14 +201,40 @@ func saveToFile(path string, data []byte) error {
 	renamed = true
 	d, err := os.Open(dir)
 	if err != nil {
-		return err
+		if dirSyncOptional {
+			return nil
+		}
+		return fmt.Errorf("open directory to sync after rename: %w", err)
 	}
 	defer d.Close()
-	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
-		// The new content is in place, but the rename may not survive a power loss.
-		return err
+	if err := syncDir(d); err != nil && !dirSyncOptional && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		// The new content is in place, but the rename may not survive a power loss. The
+		// caller must know: it may report this file's new state as on disk otherwise
+		// (see SaveAESEncryptedDataToFile and SavePasswordEncryptedDataToFile for which
+		// files tolerate the failure and why).
+		return fmt.Errorf("%w: %w", ErrDirSyncAfterRename, err)
 	}
 	return nil
+}
+
+// syncDir syncs the directory after the rename, so the rename itself is durable. Tests
+// replace it to fail the sync after the rename has happened, as a failing disk does.
+var syncDir = func(d *os.File) error { return d.Sync() }
+
+// ErrDirSyncAfterRename is what a strict save (SaveAESEncryptedDataToFile,
+// SavePasswordEncryptedDataToFile) reports when the file was renamed into place but the
+// directory fsync that makes the rename durable failed: the new content is there, but a
+// power loss may still bring back the previous version. Callers that promise "on disk"
+// treat such a save as failed; they need not inspect the error further.
+var ErrDirSyncAfterRename = errors.New("sync directory after rename")
+
+// SetSyncDirForTest replaces the directory fsync used after the rename and returns the
+// previous one, so a caller package's test (ca, desiredstate) can make the sync fail after
+// the rename has happened, as a failing disk does. Production code must not call it.
+func SetSyncDirForTest(f func(*os.File) error) func(*os.File) error {
+	prev := syncDir
+	syncDir = f
+	return prev
 }
 
 // writeTemp writes the new content to the temporary file. Tests replace it to stop the
@@ -182,7 +244,30 @@ var writeTemp = func(f *os.File, data []byte) error {
 	return err
 }
 
+// removeTempRemnants deletes the temporary files saveToFile left in path's directory when
+// an earlier process died between writing one and renaming it. They hold the same
+// encrypted content as path, nothing ever reads them, and a data directory should not
+// keep them forever. The sweep is scoped to this file's own name, so a save of a
+// different file in progress — here or in another process — keeps its temporary. Loading
+// is the first thing every user of these files does, before it saves again.
+// (The dataplane checkpoint sweeps the same way at start, startCheckpoint in
+// dataplane/checkpoint.go.)
+func removeTempRemnants(path string) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	prefix := "." + base + ".tmp-"
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
 func LoadPasswordEncryptedDataFromFile(path string, password string) ([]byte, error) {
+	removeTempRemnants(path)
 	encData, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -191,6 +276,7 @@ func LoadPasswordEncryptedDataFromFile(path string, password string) ([]byte, er
 }
 
 func LoadAESEncryptedDataFromFile(path string, key []byte) ([]byte, error) {
+	removeTempRemnants(path)
 	encData, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

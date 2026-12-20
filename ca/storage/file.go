@@ -899,6 +899,11 @@ func rewriteRecord(locker sync.Locker, file *os.File, offset int64, idx encoder,
 // reached, and the control plane then refused to start because the storage looked older
 // than the state. Given back, a failed write that never reached the header leaves both at
 // the old value; one that did reach it leaves the storage ahead, which the CA accepts.
+// "Reached it" includes a header write that succeeded but whose file sync failed: the
+// write is in the file system's hands, so the disk may end up holding the higher counter
+// while the memory counter was given back, and the next start sees the storage ahead —
+// the case the start-up warning names. Rolling back to a control plane from before this
+// policy refuses that storage; restoring both files from one backup is the way back.
 func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.ManagerID) (int64, error) {
 	c.recordCounter++ // first state is 0, so increment before use
 	counter := c.recordCounter

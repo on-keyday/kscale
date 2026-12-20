@@ -48,9 +48,10 @@ func TestSaveToFileCutWriteKeepsPreviousVersion(t *testing.T) {
 		t.Fatalf("load after a cut write: got %q, want the previous version", got)
 	}
 
-	// A crash also leaves the partial temporary file behind; it is not read, and the next
-	// save still replaces the file.
-	if err := os.WriteFile(filepath.Join(dir, ".ca_state.dat.tmp-crashed"), []byte("partial"), 0o600); err != nil {
+	// A crash also leaves the partial temporary file behind; it is not read, the next
+	// save still replaces the file, and the next load sweeps it (removeTempRemnants).
+	remnant := filepath.Join(dir, ".ca_state.dat.tmp-crashed")
+	if err := os.WriteFile(remnant, []byte("partial"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveAESEncryptedDataToFile(path, []byte("version 3"), testKey()); err != nil {
@@ -59,6 +60,9 @@ func TestSaveToFileCutWriteKeepsPreviousVersion(t *testing.T) {
 	got, err = LoadAESEncryptedDataFromFile(path, testKey())
 	if err != nil || string(got) != "version 3" {
 		t.Fatalf("load: %q, %v", got, err)
+	}
+	if _, err := os.Stat(remnant); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the load swept no crash leftover: stat %s: %v", remnant, err)
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -72,9 +76,124 @@ func TestSaveToFileCutWriteKeepsPreviousVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if n := e.Name(); strings.HasPrefix(n, ".ca_state.dat.tmp-") && n != ".ca_state.dat.tmp-crashed" {
-			t.Fatalf("a successful or failed save left %s behind", n)
+		if n := e.Name(); strings.HasPrefix(n, ".ca_state.dat.tmp-") {
+			t.Fatalf("a save left %s behind", n)
 		}
+	}
+}
+
+// A directory sync that fails after the rename does not fail the CA state save. The new
+// content is already in place, and the worst a lost rename can cost is the previous version
+// — what a crash just before the rename leaves, and what the CA start-up already handles
+// (the storage ends up ahead of the state, the state is caught up). Reporting the failure
+// instead made a CA enrollment fail whose certificate record the storage had fully written:
+// the node received no certificate, and its retry hit ErrExist until an admin revoked the
+// record the storage already held.
+func TestSaveToFileDirSyncFailureStillSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ca_state.dat")
+	if err := SaveCAStateEncryptedDataToFile(path, []byte("version 1"), testKey()); err != nil {
+		t.Fatal(err)
+	}
+
+	dirSyncFailed := errors.New("sync directory: input/output error")
+	orig := syncDir
+	syncDir = func(d *os.File) error { return dirSyncFailed }
+	err := SaveCAStateEncryptedDataToFile(path, []byte("version 2, the renamed content"), testKey())
+	syncDir = orig
+	if err != nil {
+		t.Fatalf("save with a failing directory sync: got %v, want success: the rename already put the new file in place", err)
+	}
+	got, err := LoadAESEncryptedDataFromFile(path, testKey())
+	if err != nil || string(got) != "version 2, the renamed content" {
+		t.Fatalf("after a directory sync failure: got %q (%v), want the new version", got, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".ca_state.dat.tmp-") {
+			t.Fatalf("the save left %s behind", e.Name())
+		}
+	}
+}
+
+// The other saves — the ones desiredstate (desired.dat) and a client's bootstrap info use —
+// report a directory sync that fails after the rename as a save failure: their callers
+// promise the data is on disk when the save returns, and neither can recover a lost rename
+// on its own (see SaveAESEncryptedDataToFile and SavePasswordEncryptedDataToFile). Under the
+// same failing sync the CA state save of the same directory succeeds.
+func TestStrictSavesFailOnDirSyncFailure(t *testing.T) {
+	dir := t.TempDir()
+	dirSyncFailed := errors.New("sync directory: input/output error")
+	orig := syncDir
+	syncDir = func(d *os.File) error { return dirSyncFailed }
+	aesErr := SaveAESEncryptedDataToFile(filepath.Join(dir, "desired.dat"), []byte("desired state"), testKey())
+	pwErr := SavePasswordEncryptedDataToFile(filepath.Join(dir, "client.node.boot"), []byte("boot info"), "pw")
+	caErr := SaveCAStateEncryptedDataToFile(filepath.Join(dir, "ca_state.dat"), []byte("CA state"), testKey())
+	syncDir = orig
+
+	if !errors.Is(aesErr, dirSyncFailed) {
+		t.Fatalf("SaveAESEncryptedDataToFile with a failing directory sync: got %v, want the sync error", aesErr)
+	}
+	if !errors.Is(pwErr, dirSyncFailed) {
+		t.Fatalf("SavePasswordEncryptedDataToFile with a failing directory sync: got %v, want the sync error", pwErr)
+	}
+	if caErr != nil {
+		t.Fatalf("SaveCAStateEncryptedDataToFile with a failing directory sync: got %v, want success", caErr)
+	}
+	if got, err := LoadAESEncryptedDataFromFile(filepath.Join(dir, "ca_state.dat"), testKey()); err != nil || string(got) != "CA state" {
+		t.Fatalf("the CA state save wrote %q (%v), want its new version in place", got, err)
+	}
+}
+
+// Load sweeps the ".<name>.tmp-*" files an earlier crash left behind: they hold the same
+// encrypted content as the real file and nothing ever reads them. The sweep is scoped to
+// the loaded file's own name, so a temporary of a different save survives, as does an
+// unrelated file.
+func TestLoadSweepsCrashLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	boot := filepath.Join(dir, "client.node.boot")
+	if err := SavePasswordEncryptedDataToFile(boot, []byte("boot data"), "pw"); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dir, "ca_state.dat")
+	if err := SaveAESEncryptedDataToFile(state, []byte("state data"), testKey()); err != nil {
+		t.Fatal(err)
+	}
+	leftovers := []string{
+		filepath.Join(dir, ".client.node.boot.tmp-1"),
+		filepath.Join(dir, ".client.node.boot.tmp-2"),
+	}
+	keep := []string{
+		filepath.Join(dir, ".ca_state.dat.tmp-7"), // another file's temporary: not this load's to sweep
+		filepath.Join(dir, "client.node.boot.bak"),
+		filepath.Join(dir, "index.dat"),
+	}
+	for _, f := range append(leftovers, keep...) {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data, err := LoadPasswordEncryptedDataFromFile(boot, "pw"); err != nil || string(data) != "boot data" {
+		t.Fatalf("load boot: %q (%v)", data, err)
+	}
+	for _, f := range leftovers {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the boot load kept the crash leftover %s (stat: %v)", f, err)
+		}
+	}
+	for _, f := range keep {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("the boot load removed %s: %v", f, err)
+		}
+	}
+	if data, err := LoadAESEncryptedDataFromFile(state, testKey()); err != nil || string(data) != "state data" {
+		t.Fatalf("load state: %q (%v)", data, err)
+	}
+	if _, err := os.Stat(keep[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the state load kept the crash leftover %s", keep[0])
 	}
 }
 

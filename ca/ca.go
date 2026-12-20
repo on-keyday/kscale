@@ -194,7 +194,11 @@ func (ca *CA) saveCAState() error {
 	if err != nil {
 		return fmt.Errorf("failed to dump CA state: %w", err)
 	}
-	err = storage.SaveAESEncryptedDataToFile(ca.caStatePath, data, ca.caStateSecret)
+	// The CA state save is the one save that tolerates a directory fsync failing after its
+	// rename (SaveCAStateEncryptedDataToFile says why): every CA change writes the storage
+	// first, so a lost rename leaves at worst the previous state, which newFromCAStateAt
+	// catches up.
+	err = storage.SaveCAStateEncryptedDataToFile(ca.caStatePath, data, ca.caStateSecret)
 	if err != nil {
 		return fmt.Errorf("failed to save CA state to file: %w", err)
 	}
@@ -274,7 +278,7 @@ func newFromCAStateAt(data []byte, c storage.CertificateStorage, caStatePath str
 	ca.serialNum = serial
 	ca.mgrID = s.ManagerID
 	if storageAhead || serialRaised {
-		slog.Warn("CA state was behind its storage (a crash or a failed save after a storage write); catching the state up",
+		slog.Warn("CA state was behind its storage; catching the state up (expected after a crash, a failed CA state save, or a storage write whose index header reached the disk before the write failed)",
 			"storage_record_counter", ca.storage.GetRecordCounter(), "state_record_counter", s.RecordCounter,
 			"state_serial", new(big.Int).SetBytes(s.CurrentSerial[:]).String(), "next_serial", serial.String())
 		if err := ca.saveCAState(); err != nil {

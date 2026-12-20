@@ -137,8 +137,8 @@ func loadDecoded(t *testing.T, path string) map[string]string {
 // full disk) leaves the previous version readable. The cut itself is tested where the write
 // is, in ca/storage (TestSaveToFileCutWriteKeepsPreviousVersion); here: the file is a new one
 // after a save, and what a crash leaves behind (the partial temporary file) does not change
-// what Load reads.
-func TestSaveReplacesFileAndCrashLeftoverIsIgnored(t *testing.T) {
+// what Load reads; Load sweeps that leftover away.
+func TestSaveReplacesFileAndCrashLeftoverIsSwept(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "desired.dat")
 	src := &fakeStore{data: map[string]string{"a": "1"}}
@@ -175,6 +175,9 @@ func TestSaveReplacesFileAndCrashLeftoverIsIgnored(t *testing.T) {
 	}
 	if dst.data["a"] != "2" {
 		t.Fatalf("load after a cut save: got %+v, want the previous version", dst.data)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".desired.dat.tmp-123")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the load kept the crash leftover: stat: %v", err)
 	}
 }
 
@@ -769,5 +772,33 @@ func TestFlushAfterWriteFailedPartWay(t *testing.T) {
 	}
 	if got := loadDecoded(t, path); got["k"] != "a" {
 		t.Fatalf("after Flush the file holds %+v, want k=a", got)
+	}
+}
+
+// The desired state save is strict about the real castorage write: a directory fsync that
+// fails after the rename is an error to the Flush whose save hit it. Flush promises the
+// change is on disk (the package doc, "When a change is on disk"); a save that ignored the
+// failure would report a change as done that the next power loss may silently undo, since
+// only the rename's durability is in question.
+func TestFlushReportsDirSyncFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	src := &lockedStore{data: map[string]string{"k": "v"}}
+	m := NewManager(path, key32(), discardLogger()) // writeFile is castorage.SaveAESEncryptedDataToFile
+	m.Register("r", src)
+	runManager(t, m)
+
+	prev := castorage.SetSyncDirForTest(func(d *os.File) error { return errors.New("sync directory: input/output error") })
+	err := flushWithin(t, m)
+	castorage.SetSyncDirForTest(prev)
+	if !errors.Is(err, castorage.ErrDirSyncAfterRename) {
+		t.Fatalf("Flush whose save could not sync the directory = %v, want the failed directory sync reported", err)
+	}
+	// Nothing that save wrote may be taken as on disk: with the disk usable again the same
+	// unchanged state is written, not skipped as "already saved".
+	if err := flushWithin(t, m); err != nil {
+		t.Fatalf("Flush after the failed one = %v", err)
+	}
+	if got := loadDecoded(t, path); got["k"] != "v" {
+		t.Fatalf("file holds %+v, want k=v", got)
 	}
 }
