@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/peer"
@@ -38,14 +41,20 @@ type NodeFileDesired interface {
 // re-uploaded), through a pushQueue, so two pushes to a node never overlap and an older
 // version of a file cannot land after a newer one. Because every push re-sends the node's
 // whole target set, the node's status is the composition of every entry's latest outcome:
-// it records ALL failures of the push joined (each naming its save_as), so a healthy
-// entry's success never hides a failed one, and ErrorsForNode says which entry failed. A
-// push that finds no entry targeting the node clears the node's stale outcome — the error
-// of an entry removed from desired must not linger in ErrorsForNode / the node start gate.
+// it records ALL failures of the push, each named by its save_as (pushFailures), so a
+// healthy entry's success never hides a failed one, and ErrorsForNode says which entry
+// failed. That composed message is one line and bounded — the first nodeFileErrEntries
+// failures (sorted by save_as) are named, the rest counted, and each error text flattened
+// and cut — because it is shown verbatim in `node list`, in the node start gate and in the
+// apply feedback, where a message that grows with the entry count or carries a multi-line
+// SendFile error reads as noise. The full error of every failed entry stays in the log line
+// the push writes. A push that finds no entry targeting the node clears the node's stale
+// outcome — the error of an entry removed from desired must not linger in ErrorsForNode /
+// the node start gate.
 func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
 	q := newPushQueue("node_file", status, store.Generation, func(dpType string, p *peer.Peer) {
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
-		var errs []error
+		var fails []string
 		targeted := false
 		for _, item := range store.Desired() {
 			if !nodeFileTargets(broker, item.Node, dpType, p) {
@@ -55,13 +64,13 @@ func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broke
 			content, err := readCPFile(item.CplaneFile)
 			if err != nil {
 				logger.Error("reconcile node_file: read cplane file", "cplane_file", item.CplaneFile, "error", err)
-				errs = append(errs, fmt.Errorf("%s: %w", item.SaveAs, err))
+				fails = append(fails, nodeFileFailure(item.SaveAs, err))
 				continue
 			}
 			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 			if _, err := c.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: item.SaveAs, SaveAs: item.SaveAs, Content: content}); err != nil {
 				logger.Error("reconcile node_file: SendFile failed", "node", p.CommonName(), "save_as", item.SaveAs, "error", err)
-				errs = append(errs, fmt.Errorf("%s: %w", item.SaveAs, err))
+				fails = append(fails, nodeFileFailure(item.SaveAs, err))
 			}
 		}
 		if !targeted {
@@ -72,7 +81,7 @@ func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broke
 			}
 			return
 		}
-		status.Record("node_file", p.CommonName(), gen, time.Now(), errors.Join(errs...))
+		status.Record("node_file", p.CommonName(), gen, time.Now(), pushFailures(fails))
 	})
 	store.OnChange(func() { broker.ForEachNode(q.Push) })
 	broker.OnConnect(q.Push) // converge the (re)connected node to its desired files
@@ -96,4 +105,57 @@ func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broke
 // used before pushes were per node) treats as every node.
 func nodeFileTargets(broker *dpbroker.Broker, selector, dpType string, p *peer.Peer) bool {
 	return selector == "*/*" || broker.MatchSpecificity(selector, dpType, p) > 0
+}
+
+// How much of a push's failures the recorded outcome spells out: nodeFileErrEntries named
+// failures, the rest counted, each contributing at most nodeFileErrBytes bytes of error
+// text. The composed message is operator-facing (see NodeFile), so it must stay readable
+// however many entries failed and however long one SendFile error is.
+const (
+	nodeFileErrEntries = 5
+	nodeFileErrBytes   = 200
+	nodeFileErrCutMark = "..."
+)
+
+// nodeFileFailure renders one failed entry of a push as "save_as: error": the error on a
+// single line (newlines become spaces) and no longer than nodeFileErrBytes, cut with "..."
+// where text was dropped. The push logs each failure in full, so nothing is lost — this is
+// only the text the node's status carries.
+func nodeFileFailure(saveAs string, err error) string {
+	msg := err.Error()
+	msg = strings.ReplaceAll(msg, "\r\n", " ")
+	msg = strings.ReplaceAll(msg, "\n", " ")
+	msg = strings.ReplaceAll(msg, "\r", " ")
+	if len(msg) > nodeFileErrBytes {
+		cut := nodeFileErrBytes - len(nodeFileErrCutMark)
+		// Back off to a rune boundary so a cut in the middle of a multi-byte character
+		// leaves valid text.
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + nodeFileErrCutMark
+	}
+	return saveAs + ": " + msg
+}
+
+// pushFailures composes a push's failed entries (nodeFileFailure's shape) into the one
+// error to record, or nil when the push succeeded: "a.bin: ...; c.bin: ...", sorted so the
+// same failure set reads the same way on every push (the desired set has no order of its
+// own), and past nodeFileErrEntries named failures, "; and N more" for the rest.
+//
+// It is plain text, not a joined error tree: Status keeps only the message, and nothing
+// inspects these errors with errors.Is / errors.As (checked across the repo), so the
+// wrapping errors.Join would carry is of no use here.
+func pushFailures(fails []string) error {
+	switch len(fails) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(fails[0])
+	}
+	slices.Sort(fails)
+	if extra := len(fails) - nodeFileErrEntries; extra > 0 {
+		fails = append(fails[:nodeFileErrEntries], fmt.Sprintf("and %d more", extra))
+	}
+	return errors.New(strings.Join(fails, "; "))
 }
