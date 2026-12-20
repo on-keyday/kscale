@@ -24,7 +24,9 @@ import (
 //
 // A spec change (another spec hash) recreates at once and starts a new lineage:
 // the backoff protects the node from the same container failing again, not a
-// new declaration from being applied.
+// new declaration from being applied. An exit time the agent's clock cannot
+// believe (a finished_at after now, left by a clock step) measures nothing:
+// that exit is recreated without waiting (see nextRestart).
 const (
 	restartBackoffBase  = 10 * time.Second
 	restartBackoffMax   = 5 * time.Minute
@@ -99,9 +101,10 @@ func exitOf(st *criapi.ContainerStatus) Exit {
 }
 
 // nextRestart is the lineage the replacement of an exited container gets and the
-// earliest time it may be created. at is zero when the runtime reports no time
-// to count from (no backoff can be measured, so none is applied).
-func nextRestart(prev lineage, st *criapi.ContainerStatus) (next lineage, at time.Time) {
+// earliest time it may be created. at is zero when no backoff can be measured:
+// the runtime reports no time to count from, or a time after now (a clock step,
+// see below).
+func nextRestart(prev lineage, st *criapi.ContainerStatus, now time.Time) (next lineage, at time.Time) {
 	exit := exitOf(st)
 	started := unixNano(st.StartedAt)
 	crashes := prev.crashes
@@ -110,9 +113,26 @@ func nextRestart(prev lineage, st *criapi.ContainerStatus) (next lineage, at tim
 	}
 	// The shift is capped so it can't overflow; 10s<<5 already exceeds the max.
 	delay := min(restartBackoffBase<<min(crashes, 5), restartBackoffMax)
+	// Only a timestamp the current clock can believe is a time to count from. A
+	// finished_at after now means the wall clock moved after the runtime wrote
+	// it: the usual case is a node reboot where containerd marks the tasks it
+	// lost as exited at the too-far-ahead RTC, and NTP pulls the clock back
+	// afterwards. Measuring a delay from such a stamp leaves every
+	// restart=always container stopped for the size of the step, a wait no
+	// backoff cap bounds. Clamping the stamp to now is worse: nextRestart runs
+	// again on every converge, so the deadline would slide forward every time
+	// and the container would never be recreated. So an unbelievable stamp
+	// counts as "no time to measure" (at is zero) and that one exit is
+	// recreated as it was before backoffs existed; the ladder resumes with the
+	// next exit, which the corrected clock records in the past. started_at is
+	// no substitute here — the runtime wrote both under the same clock, so it
+	// is as far off as the finished_at that was just discarded.
 	from := exit.FinishedAt
 	if from.IsZero() {
 		from = started // a runtime that records no finish time
+	}
+	if from.After(now) {
+		from = time.Time{}
 	}
 	if !from.IsZero() {
 		at = from.Add(delay)
@@ -138,11 +158,16 @@ func (e *Engine) restartOf(ctx context.Context, ctr *criapi.Container) (next lin
 	st, err := e.containerStatus(ctx, ctr.Id)
 	if err != nil {
 		// Not recreated blind: without the exit time a crash loop would run
-		// unthrottled. The next converge reads again.
-		return lineage{}, time.Time{}, false, err
+		// unthrottled. The container stays stopped and every converge reads
+		// again; its count is not lost meanwhile, being in the container's own
+		// annotations. If the runtime cannot read this container at all, only
+		// removing it recovers — a recreate of it starts by stopping it, which
+		// fails for the same reason the status read does.
+		return lineage{}, time.Time{}, false, fmt.Errorf("not recreated: its exit cannot be read (%w)", err)
 	}
-	next, at = nextRestart(lineageOf(ctr.Annotations), st)
-	return next, at, !at.IsZero() && e.now().Before(at), nil
+	now := e.now()
+	next, at = nextRestart(lineageOf(ctr.Annotations), st, now)
+	return next, at, !at.IsZero() && now.Before(at), nil
 }
 
 // wakeAt makes Wake fire at t (or earlier, if already armed for an earlier

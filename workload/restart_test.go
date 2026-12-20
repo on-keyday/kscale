@@ -166,6 +166,135 @@ func TestRestartWithoutStatusWaits(t *testing.T) {
 	}
 }
 
+// TestCrashLoopFutureExitTime: an exit time the agent's clock cannot believe —
+// containerd marking a task it lost as exited after a reboot, then the clock
+// being corrected backwards — does not stretch the wait. The container is
+// recreated on the first converge instead of staying stopped for the size of the
+// clock step, and the exits recorded after it get the normal ladder.
+func TestCrashLoopFutureExitTime(t *testing.T) {
+	f, e, clock := crashLoopEngine(t)
+	ctx := context.Background()
+	skew := 40 * time.Minute
+	crashed := f.crash("web", 0, "Unknown", clock.Add(-time.Second), clock.Add(skew))
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id == crashed.Id {
+		t.Fatalf("left stopped, waiting %s of clock skew beyond its backoff", skew)
+	}
+	if l := lineageOf(f.byName("web").Annotations); l.restarts != 1 || l.crashes != 1 || l.last.Reason != "Unknown" {
+		t.Fatalf("lineage after the recreate = %+v, want restarts 1, crashes 1", l)
+	}
+	// Not waiting, and not listed as waiting either: there is no deadline to show.
+	list, err := e.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !list[0].RestartAt.IsZero() {
+		t.Fatalf("skewed exit listed with restart_at %v, want not waiting", list[0].RestartAt)
+	}
+
+	// The clock is believable again: the next exit is a consecutive one, so it
+	// waits 10s<<1, capped nothing and extended by nothing.
+	backoff := 2 * restartBackoffBase
+	crashed = f.crash("web", 137, "OOMKilled", clock.Add(-time.Second), *clock)
+	*clock = clock.Add(backoff - time.Millisecond)
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id != crashed.Id {
+		t.Fatalf("recreated within the %s backoff its second exit earns", backoff)
+	}
+	*clock = clock.Add(time.Millisecond)
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id == crashed.Id {
+		t.Fatalf("not recreated once its %s backoff ended", backoff)
+	}
+	if l := lineageOf(f.byName("web").Annotations); l.restarts != 2 || l.crashes != 2 {
+		t.Fatalf("lineage after the second exit = %+v, want restarts 2, crashes 2", l)
+	}
+}
+
+// TestNextRestartTrustsOnlyTheCurrentClock pins which exit timestamps a backoff
+// is measured from, including an exit time that is after now.
+func TestNextRestartTrustsOnlyTheCurrentClock(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	st := func(started, finished time.Time) *criapi.ContainerStatus {
+		c := &criapi.ContainerStatus{Reason: "Error"}
+		if !started.IsZero() {
+			c.StartedAt = started.UnixNano()
+		}
+		if !finished.IsZero() {
+			c.FinishedAt = finished.UnixNano()
+		}
+		return c
+	}
+	past := now.Add(-time.Second)
+	for _, c := range []struct {
+		name   string
+		st     *criapi.ContainerStatus
+		wantAt time.Time
+	}{
+		{"exit in the past", st(past, past), past.Add(restartBackoffBase)},
+		{"exit at now", st(past, now), now.Add(restartBackoffBase)},
+		{"exit 40m in the future", st(past, now.Add(40*time.Minute)), time.Time{}},
+		{"exit 1s in the future", st(past, now.Add(time.Second)), time.Time{}},
+		{"no finish time, started in the past", st(past, time.Time{}), past.Add(restartBackoffBase)},
+		{"no finish time, started in the future", st(now.Add(time.Second), time.Time{}), time.Time{}},
+		{"no times at all", st(time.Time{}, time.Time{}), time.Time{}},
+	} {
+		_, at := nextRestart(lineage{}, c.st, now)
+		if !at.Equal(c.wantAt) {
+			t.Errorf("%s: at = %v, want %v", c.name, at, c.wantAt)
+		}
+	}
+}
+
+// TestRestartStatusFailureResumes: while an exit cannot be read the container is
+// left stopped — a recreate of it starts by stopping that same container, so it
+// recovers nothing a status read could not. Once the read works, the same exit
+// is counted: the ladder did not restart from zero because reading failed.
+func TestRestartStatusFailureResumes(t *testing.T) {
+	f, e, clock := crashLoopEngine(t)
+	ctx := context.Background()
+	finished := *clock
+	crashed := f.crash("web", 3, "Error", clock.Add(-time.Second), finished)
+	f.statusErr = fmt.Errorf("runtime busy")
+	for range 3 { // the periodic converges while the runtime cannot read it
+		if err := e.Converge(ctx); err == nil {
+			t.Fatal("status failure not reported")
+		}
+		if c := f.byName("web"); c.Id != crashed.Id {
+			t.Fatalf("converge recreated a container whose exit is unreadable: %+v", c)
+		}
+		*clock = clock.Add(time.Minute)
+	}
+	f.statusErr = nil
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := f.byName("web")
+	if c.Id == crashed.Id {
+		t.Fatal("not recreated once the exit could be read")
+	}
+	if l := lineageOf(c.Annotations); l.restarts != 1 || l.crashes != 1 || l.last.Code != 3 {
+		t.Fatalf("lineage after an unreadable exit = %+v, want restarts 1, crashes 1", l)
+	}
+	// The exit the failed reads hid is still the one the count came from: the
+	// next consecutive exit earns the doubled wait, not the initial one.
+	*clock = clock.Add(time.Minute)
+	crashed = f.crash("web", 3, "Error", clock.Add(-time.Second), *clock)
+	*clock = clock.Add(2*restartBackoffBase - time.Millisecond)
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id != crashed.Id {
+		t.Fatal("recreated within the 20s backoff the second exit earns")
+	}
+}
+
 // TestBackoffWakes: the engine wakes its owner when a backoff ends, not only on
 // the periodic tick.
 func TestBackoffWakes(t *testing.T) {
