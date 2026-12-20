@@ -2,6 +2,7 @@ package ca
 
 import (
 	"crypto/ed25519"
+	"crypto/x509"
 	"errors"
 	"slices"
 	"strings"
@@ -10,6 +11,19 @@ import (
 
 	"github.com/on-keyday/kscale/ca/storage"
 )
+
+// skewInsideValidity puts the CA's clock at at and refuses to continue unless that moment is
+// inside cert's own validity. An assertion that a certificate "is no longer accepted" is only
+// worth something measured there: with the clock past its NotAfter, VerifyCertificate turns it
+// away at the x509 validity check and never reaches the serial check the assertion is about.
+func (e *graceEnv) skewInsideValidity(t *testing.T, cert *x509.Certificate, at time.Time) {
+	t.Helper()
+	if at.Before(cert.NotBefore) || !at.Before(cert.NotAfter) {
+		t.Fatalf("setup: the CA's clock %s is outside this certificate's validity [%s, %s]",
+			at.UTC().Format(time.RFC3339), cert.NotBefore.UTC().Format(time.RFC3339), cert.NotAfter.UTC().Format(time.RFC3339))
+	}
+	e.skew.Store(int64(time.Until(at)))
+}
 
 // Re-enrolling a name whose certificate has expired, with the storage and CA as the control
 // plane runs them by default: no expired-certificate retention and no expired-renewal window.
@@ -29,12 +43,10 @@ func TestReenrollExpiredNameDefaultStorage(t *testing.T) {
 	if err := e.handshake(fresh); err != nil {
 		t.Fatalf("handshake with the re-enrolled certificate: %v", err)
 	}
-	if _, err := e.ca.VerifyCertificate(old.SelfCert, "app", EqualAppName); err == nil {
-		t.Fatal("expired certificate accepted after its name was enrolled again")
-	}
-	// Not only because it has expired: with the CA's clock inside its validity, the serial
-	// check still refuses it.
-	e.skew.Store(int64(time.Until(oldCert.NotAfter.Add(-10 * time.Minute))))
+	// Not only because it has expired: enrollExpired issues for an hour and lets it end a
+	// minute before the real now, so a clock ten minutes before NotAfter is still inside its
+	// validity, and the serial check is what refuses it.
+	e.skewInsideValidity(t, oldCert, oldCert.NotAfter.Add(-10*time.Minute))
 	if _, err := e.ca.VerifyCertificate(old.SelfCert, "app", EqualAppName); err == nil || !strings.Contains(err.Error(), "serial number mismatch") {
 		t.Fatalf("earlier serial after its name was enrolled again: got %v, want a serial mismatch", err)
 	}
@@ -43,11 +55,14 @@ func TestReenrollExpiredNameDefaultStorage(t *testing.T) {
 	// The re-enrollment rewrote the record in place; it loads as the new certificate.
 	c := e.restart(t)
 	c.now = func() time.Time { return time.Now().Add(time.Duration(e.skew.Load())) }
-	e.serve(c)
+	e.serve(c) // serve points e.ca and the pipe at c; restart alone does not touch e.ca
+	if e.ca != c {
+		t.Fatal("serve did not swap in the restarted CA: the checks below would run against the CA it replaced")
+	}
 	if err := e.handshake(fresh); err != nil {
 		t.Fatalf("handshake with the re-enrolled certificate after a restart: %v", err)
 	}
-	e.skew.Store(int64(time.Until(oldCert.NotAfter.Add(-10 * time.Minute))))
+	e.skewInsideValidity(t, oldCert, oldCert.NotAfter.Add(-10*time.Minute))
 	if _, err := e.ca.VerifyCertificate(old.SelfCert, "app", EqualAppName); err == nil || !strings.Contains(err.Error(), "serial number mismatch") {
 		t.Fatalf("earlier serial after a restart: got %v, want a serial mismatch", err)
 	}
@@ -70,6 +85,8 @@ func TestReenrollExpiredNameDropsPreviousSerial(t *testing.T) {
 	if b := parse(t, bDER); !time.Now().After(b.NotAfter) {
 		t.Fatalf("renewed certificate not expired: NotAfter %v", b.NotAfter)
 	}
+	// The clock is not moved again below, so the rejection there cannot be expiry: this is
+	// where A is shown to be accepted at that same clock.
 	if _, err := e.ca.VerifyCertificate(a.SelfCert, "app", EqualAppName); err != nil {
 		t.Fatalf("setup: the previous certificate should still be accepted before the re-enrollment: %v", err)
 	}
@@ -103,6 +120,7 @@ func TestReenrollExpiredAdminCN(t *testing.T) {
 	const cn = "admin.mgmt.grace.test"
 	const suffix = "mgmt.grace.test"
 	old := e.enroll(t, cn, time.Hour)
+	oldCert := parse(t, old.SelfCert)
 	names, err := e.ca.GetSuffixCommonNames(suffix)
 	if err != nil {
 		t.Fatal(err)
@@ -131,9 +149,17 @@ func TestReenrollExpiredAdminCN(t *testing.T) {
 	if _, err := e.ca.VerifyCertificate(der, "app", EqualAppName); err != nil {
 		t.Fatalf("re-enrolled admin certificate rejected: %v", err)
 	}
-	if _, err := e.ca.VerifyCertificate(old.SelfCert, "app", EqualAppName); err == nil {
-		t.Fatal("expired admin certificate accepted")
+	// The earlier admin certificate must be refused for the re-enrollment, not for its
+	// expiry: at this clock (two hours ahead) it is expired, and the x509 validity check
+	// would refuse it whether or not the name's record had been replaced. Back inside its
+	// validity, the refusal has to be the serial.
+	e.skewInsideValidity(t, oldCert, oldCert.NotAfter.Add(-10*time.Minute))
+	if _, err := e.ca.VerifyCertificate(old.SelfCert, "app", EqualAppName); err == nil || !strings.Contains(err.Error(), "serial number mismatch") {
+		t.Fatalf("earlier admin serial after the CN was enrolled again: got %v, want a serial mismatch", err)
 	}
+	// Back to the CA's clock the new certificate was issued at: its NotBefore is two hours
+	// past the real now, so counting the admin again needs that clock.
+	e.skew.Store(int64(2 * time.Hour))
 	names, err = e.ca.GetSuffixCommonNames(suffix)
 	if err != nil {
 		t.Fatal(err)
