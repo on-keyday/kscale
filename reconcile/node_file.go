@@ -50,7 +50,12 @@ type NodeFileDesired interface {
 // SendFile error reads as noise. The full error of every failed entry stays in the log line
 // the push writes. A push that finds no entry targeting the node clears the node's stale
 // outcome — the error of an entry removed from desired must not linger in ErrorsForNode /
-// the node start gate.
+// the node start gate — and it clears only the outcome it just read
+// (Status.ClearFailureIfUnchanged), not whatever the node's entry holds by the time it
+// writes: pushes are queued per connection while the status is keyed by the node's CN, so
+// a reconnect runs an older connection's push and the new one at the same time, and the
+// failure the older one recorded at the generation this push read is not a stale leftover
+// for this push to drop.
 func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
 	q := newPushQueue("node_file", status, store.Generation, func(dpType string, p *peer.Peer) {
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
@@ -75,9 +80,14 @@ func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broke
 		}
 		if !targeted {
 			// Nothing targets this node (anymore): an outcome recorded for an older set
-			// is stale — replace a failed one with OK instead of leaving its error.
+			// is stale — replace a failed one with OK instead of leaving its error. The
+			// clear is a compare-and-set on the outcome just read, not a read and then a
+			// Record: pushes are queued per connection while Status is keyed by the node's
+			// CN, so a reconnect leaves an older connection's push free to record its own
+			// failure at the generation this push read, and a clear that ignores what the
+			// node's entry says by now would record over it.
 			if e, ok := status.Get("node_file", p.CommonName()); ok && !e.OK {
-				status.Record("node_file", p.CommonName(), gen, time.Now(), nil)
+				status.ClearFailureIfUnchanged("node_file", p.CommonName(), gen, e)
 			}
 			return
 		}

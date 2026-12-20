@@ -135,6 +135,34 @@ func (s *Status) Get(resource, node string) (Entry, bool) {
 	return e, ok
 }
 
+// ClearFailureIfUnchanged records a successful push of generation gen (what Record(gen,
+// nil) would record) for (resource, node), but only when the entry stored at that moment
+// is still the failure the caller read — `was`, what its earlier Get returned: OK false,
+// the same Generation and Message. It is the atomic form of a clear decided from a Get:
+// the lookup and the swap happen under one lock, so an outcome some other writer recorded
+// in between is left alone and the method reports false. Status is keyed by the node's CN
+// while a resource's pushes are queued per connection, so a node that reconnects can have
+// two of them running at once: the failure one connection recorded at the generation the
+// other read is a different outcome from the one that other connection looked at, and it
+// is not the stale leftover that clear was meant to drop. An OK entry, a newer generation
+// than gen (Record's rule: that outcome is about a desired state the caller never read),
+// or no entry at all is left as it is. Pending and not-confirmed marks count as failures
+// to clear, as they do in the readers.
+func (s *Status) ClearFailureIfUnchanged(resource, node string, gen uint64, was Entry) bool {
+	if was.OK {
+		return false // nothing to clear
+	}
+	k := statusKey{resource, node}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.m[k]
+	if !ok || cur.OK || cur.Generation != was.Generation || cur.Message != was.Message || gen < cur.Generation {
+		return false
+	}
+	s.m[k] = Entry{OK: true, Time: time.Now(), Generation: gen}
+	return true
+}
+
 // ClearNode drops a node's push outcomes — called when it disconnects, so its last
 // (now stale) reconcile results don't linger in ResourceError / ErrorsForNode. A
 // Pending entry stays: it is about a change the node has yet to receive, which a
