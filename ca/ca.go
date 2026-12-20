@@ -195,9 +195,10 @@ func (ca *CA) saveCAState() error {
 		return fmt.Errorf("failed to dump CA state: %w", err)
 	}
 	// The CA state save is the one save that tolerates a directory fsync failing after its
-	// rename (SaveCAStateEncryptedDataToFile says why): every CA change writes the storage
-	// first, so a lost rename leaves at worst the previous state, which newFromCAStateAt
-	// catches up.
+	// rename once the state file exists (SaveCAStateEncryptedDataToFile says why): every CA
+	// change writes the storage first, so a lost rename leaves at worst the previous state,
+	// which newFromCAStateAt catches up. The save that creates the file is strict: without
+	// a previous state to fall back to, the next start-up mints a new root over the storage.
 	err = storage.SaveCAStateEncryptedDataToFile(ca.caStatePath, data, ca.caStateSecret)
 	if err != nil {
 		return fmt.Errorf("failed to save CA state to file: %w", err)

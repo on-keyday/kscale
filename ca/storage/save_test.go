@@ -82,13 +82,14 @@ func TestSaveToFileCutWriteKeepsPreviousVersion(t *testing.T) {
 	}
 }
 
-// A directory sync that fails after the rename does not fail the CA state save. The new
-// content is already in place, and the worst a lost rename can cost is the previous version
-// — what a crash just before the rename leaves, and what the CA start-up already handles
-// (the storage ends up ahead of the state, the state is caught up). Reporting the failure
-// instead made a CA enrollment fail whose certificate record the storage had fully written:
-// the node received no certificate, and its retry hit ErrExist until an admin revoked the
-// record the storage already held.
+// Once the state file exists, a directory sync that fails after the rename does not fail
+// the CA state save. The new content is already in place, and the worst a lost rename can
+// cost is the previous version — what a crash just before the rename leaves, and what the
+// CA start-up already handles (the storage ends up ahead of the state, the state is caught
+// up). Reporting the failure instead made a CA enrollment fail whose certificate record the
+// storage had fully written: the node received no certificate, and its retry hit ErrExist
+// until an admin revoked the record the storage already held. The save below is the second
+// one; the first, which creates the file, is strict (TestSaveCAStateFirstSaveFailsOnDirSyncFailure).
 func TestSaveToFileDirSyncFailureStillSucceeds(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ca_state.dat")
@@ -119,11 +120,53 @@ func TestSaveToFileDirSyncFailureStillSucceeds(t *testing.T) {
 	}
 }
 
+// The save that creates the CA state file is strict about its directory fsync, like the
+// desired.dat and bootstrap saves. The tolerance of TestSaveToFileDirSyncFailureStillSucceeds
+// needs a previous version to fall back to; the first rename has none. Losing it leaves no
+// ca_state.dat at all, and cmd/controlplane/main.go then treats the CA's storage as new and
+// mints a fresh root over it, making every node enroll again under a key already handed
+// out. The caller must hear of the failed save. The rename itself did put the content in
+// place, so from the next save on the tolerance is back.
+func TestSaveCAStateFirstSaveFailsOnDirSyncFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ca_state.dat")
+
+	dirSyncFailed := errors.New("sync directory: input/output error")
+	orig := syncDir
+	syncDir = func(d *os.File) error { return dirSyncFailed }
+	err := SaveCAStateEncryptedDataToFile(path, []byte("the first CA state"), testKey())
+	if err == nil {
+		syncDir = orig
+		t.Fatal("first save with a failing directory sync: got success, want the strict failure: no state file means the start-up mints a new root over the storage")
+	}
+	if !errors.Is(err, dirSyncFailed) {
+		syncDir = orig
+		t.Fatalf("first save: got %v, want the directory sync error", err)
+	}
+	if !errors.Is(err, ErrDirSyncAfterRename) {
+		syncDir = orig
+		t.Fatalf("first save: got %v, want it to be the strict after-rename kind a caller of a failed save recognises", err)
+	}
+
+	// The file exists now (the rename happened before the sync failed), so under the same
+	// failing sync the next save succeeds as the tolerant one it is.
+	second := SaveCAStateEncryptedDataToFile(path, []byte("version 2"), testKey())
+	syncDir = orig
+	if second != nil {
+		t.Fatalf("save after the file exists, under a failing directory sync: got %v, want success", second)
+	}
+	got, err := LoadAESEncryptedDataFromFile(path, testKey())
+	if err != nil || string(got) != "version 2" {
+		t.Fatalf("after the tolerant save: got %q (%v), want version 2", got, err)
+	}
+}
+
 // The other saves — the ones desiredstate (desired.dat) and a client's bootstrap info use —
 // report a directory sync that fails after the rename as a save failure: their callers
 // promise the data is on disk when the save returns, and neither can recover a lost rename
-// on its own (see SaveAESEncryptedDataToFile and SavePasswordEncryptedDataToFile). Under the
-// same failing sync the CA state save of the same directory succeeds.
+// on its own (see SaveAESEncryptedDataToFile and SavePasswordEncryptedDataToFile). A CA
+// state save that creates its file is strict the same way (SaveCAStateEncryptedDataToFile);
+// its tolerance needs an older version to fall back to, which a first save does not have.
 func TestStrictSavesFailOnDirSyncFailure(t *testing.T) {
 	dir := t.TempDir()
 	dirSyncFailed := errors.New("sync directory: input/output error")
@@ -140,11 +183,11 @@ func TestStrictSavesFailOnDirSyncFailure(t *testing.T) {
 	if !errors.Is(pwErr, dirSyncFailed) {
 		t.Fatalf("SavePasswordEncryptedDataToFile with a failing directory sync: got %v, want the sync error", pwErr)
 	}
-	if caErr != nil {
-		t.Fatalf("SaveCAStateEncryptedDataToFile with a failing directory sync: got %v, want success", caErr)
+	if !errors.Is(caErr, dirSyncFailed) {
+		t.Fatalf("first SaveCAStateEncryptedDataToFile with a failing directory sync: got %v, want the sync error: with no previous state file the start-up would mint a new root over the storage", caErr)
 	}
 	if got, err := LoadAESEncryptedDataFromFile(filepath.Join(dir, "ca_state.dat"), testKey()); err != nil || string(got) != "CA state" {
-		t.Fatalf("the CA state save wrote %q (%v), want its new version in place", got, err)
+		t.Fatalf("the CA state save wrote %q (%v): the rename put its content in place even though the save reported the failed sync", got, err)
 	}
 }
 

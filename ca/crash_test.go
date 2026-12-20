@@ -184,7 +184,9 @@ func TestRestartWarningNamesItsCauses(t *testing.T) {
 // enrollment that needed it completes: the node gets the certificate for the record the
 // storage had already written. When the state save failed on that sync instead, the node
 // received nothing and its retry hit ErrExist until an admin revoked the record. The state
-// moved with the storage (the counters are equal), so the restart sees no gap at all.
+// moved with the storage (the counters are equal), so the restart sees no gap at all. The
+// state file already exists here; the save that creates it is strict
+// (TestSaveCAStateFirstSaveFailsOnDirSyncFailure in ca/storage).
 func TestEnrollSurvivesFailedDirSync(t *testing.T) {
 	e := newGraceEnv(t)
 	prev := storage.SetSyncDirForTest(func(d *os.File) error { return errors.New("sync directory: input/output error") })

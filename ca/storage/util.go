@@ -144,12 +144,22 @@ func SaveAESEncryptedDataToFile(path string, data []byte, key []byte) error {
 // the save instead made a CA enrollment fail whose certificate the storage had fully
 // written: the node received no certificate, and its retry hit ErrExist until an admin
 // revoked that record.
+//
+// The tolerance needs a previous version to fall back to, so the save that creates the
+// file is strict, like SaveAESEncryptedDataToFile. Losing the very first rename leaves no
+// ca_state.dat at all — not an older one the start-up could catch up — and the next
+// start-up then mints a new root over the existing storage (cmd/controlplane/main.go),
+// making every node enroll again under a key already handed out. A failed first save has
+// to reach the caller.
 func SaveCAStateEncryptedDataToFile(path string, data []byte, key []byte) error {
 	encData, err := EncryptAESGCM(data, key)
 	if err != nil {
 		return err
 	}
-	return saveToFile(path, encData, true)
+	// Whether the file already exists says which save this is. A stat error that is not
+	// ErrNotExist keeps the tolerance: it cannot prove the file is absent.
+	_, statErr := os.Stat(path)
+	return saveToFile(path, encData, !errors.Is(statErr, os.ErrNotExist))
 }
 
 // saveToFile replaces path with data so that, whenever the process or the machine stops,
