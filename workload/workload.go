@@ -836,7 +836,6 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		return nil, err
 	}
 	out := make([]Status, 0, len(ctrs))
-	now := e.now() // one clock reading for every container's backoff, listed below
 	for name, c := range ctrs {
 		image := ""
 		if c.Image != nil {
@@ -862,6 +861,12 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 			if c.State == criapi.ContainerState_CONTAINER_EXITED {
 				st.LastExit = exitOf(cs)
 				if desired && spec.Restart == "always" && c.Labels[labelSpecHash] == specHash(spec) {
+					// The clock is read after this container's status call, not
+					// once for the whole listing: an exit that lands while the
+					// listing is running is then measured against a now that
+					// already contains it, instead of looking like a stamp from
+					// the future (nextRestart).
+					now := e.now()
 					if _, at := nextRestart(lin, cs, now); now.Before(at) {
 						st.RestartAt = at
 					}

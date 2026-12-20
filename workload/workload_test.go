@@ -31,7 +31,7 @@ type fakeRuntime struct {
 	pullErr  error         // if set, PullImage fails with it
 	creates  int
 	removes  int
-	starts   []string // StartContainer calls that started a container, by id
+	starts   []string                                // StartContainer calls that started a container, by id
 	startErr error                                   // if set, StartContainer fails once
 	runErr   error                                   // if set, RunPodSandbox fails once
 	modes    map[string]criapi.NamespaceMode         // sandbox id -> requested network mode
@@ -48,7 +48,10 @@ type fakeRuntime struct {
 	updates   []*criapi.UpdateContainerResourcesRequest
 	updateErr error // if set, UpdateContainerResources fails with it
 	statusErr error // if set, ContainerStatus fails with it
-	noRes     bool  // if set, ContainerStatus reports no resources (an older runtime)
+	// statusHook, if set, runs before ContainerStatus answers: a runtime read
+	// that takes wall-clock time, or one during which a container exits.
+	statusHook func(id string)
+	noRes      bool // if set, ContainerStatus reports no resources (an older runtime)
 	// exits are the exit details ContainerStatus reports, by container id (set by
 	// crash).
 	exits map[string]*criapi.ContainerStatus
@@ -274,6 +277,9 @@ func mergeResources(rec, r *criapi.LinuxContainerResources) {
 }
 
 func (f *fakeRuntime) ContainerStatus(_ context.Context, r *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error) {
+	if f.statusHook != nil {
+		f.statusHook(r.ContainerId)
+	}
 	if f.statusErr != nil {
 		return nil, f.statusErr
 	}

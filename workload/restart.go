@@ -25,8 +25,10 @@ import (
 // A spec change (another spec hash) recreates at once and starts a new lineage:
 // the backoff protects the node from the same container failing again, not a
 // new declaration from being applied. An exit time the agent's clock cannot
-// believe (a finished_at after now, left by a clock step) measures nothing:
-// that exit is recreated without waiting (see nextRestart).
+// believe (a finished_at after now, left by a clock step) measures nothing: the
+// wait is then measured from the start of the run that ended, and only when the
+// runtime reports no believable time at all is that exit recreated without
+// waiting (see nextRestart).
 const (
 	restartBackoffBase  = 10 * time.Second
 	restartBackoffMax   = 5 * time.Minute
@@ -102,14 +104,26 @@ func exitOf(st *criapi.ContainerStatus) Exit {
 
 // nextRestart is the lineage the replacement of an exited container gets and the
 // earliest time it may be created. at is zero when no backoff can be measured:
-// the runtime reports no time to count from, or a time after now (a clock step,
-// see below).
+// the runtime reports no time the current clock can believe (see below).
 func nextRestart(prev lineage, st *criapi.ContainerStatus, now time.Time) (next lineage, at time.Time) {
 	exit := exitOf(st)
 	started := unixNano(st.StartedAt)
+	// A stamp after now was written by a clock the agent's clock has since moved
+	// away from, so it is not a time to count from (see below). What is left is
+	// always at or before now.
+	stamp := func(t time.Time) time.Time {
+		if t.IsZero() || t.After(now) {
+			return time.Time{}
+		}
+		return t
+	}
+	finished, began := stamp(exit.FinishedAt), stamp(started)
 	crashes := prev.crashes
-	if !started.IsZero() && !exit.FinishedAt.IsZero() && exit.FinishedAt.Sub(started) >= restartBackoffReset {
-		crashes = 0 // it ran long enough: this exit is not part of a loop
+	// It ran long enough: this exit is not part of a loop. Only a believable
+	// finished_at says how long it ran, and the run length an unbelievable one
+	// reports is a clock step, not the container's (see below).
+	if !finished.IsZero() && !began.IsZero() && finished.Sub(began) >= restartBackoffReset {
+		crashes = 0
 	}
 	// The shift is capped so it can't overflow; 10s<<5 already exceeds the max.
 	delay := min(restartBackoffBase<<min(crashes, 5), restartBackoffMax)
@@ -121,18 +135,22 @@ func nextRestart(prev lineage, st *criapi.ContainerStatus, now time.Time) (next 
 	// restart=always container stopped for the size of the step, a wait no
 	// backoff cap bounds. Clamping the stamp to now is worse: nextRestart runs
 	// again on every converge, so the deadline would slide forward every time
-	// and the container would never be recreated. So an unbelievable stamp
-	// counts as "no time to measure" (at is zero) and that one exit is
-	// recreated as it was before backoffs existed; the ladder resumes with the
-	// next exit, which the corrected clock records in the past. started_at is
-	// no substitute here — the runtime wrote both under the same clock, so it
-	// is as far off as the finished_at that was just discarded.
-	from := exit.FinishedAt
+	// and the container would never be recreated. So the unbelievable finished_at
+	// is dropped and the wait is measured from started_at instead: it was written
+	// when the container started, which for the reboot case is before the step,
+	// so the current clock does believe it, and it is the start of the very run
+	// this exit ended. started_at + delay is a deadline that does not move
+	// between converges and, being at or before now + delay, is one the cap
+	// bounds. A started_at after now was written under the same clock as the
+	// finished_at just dropped, so it is dropped too: with neither stamp usable
+	// there is no time to measure, at is zero, and that exit is recreated as it
+	// was before backoffs existed. A container that started far enough back that
+	// started_at + delay has already passed is recreated on the spot as well;
+	// neither costs the ladder, which lives in the annotations, and the next
+	// exit measures its wait from its own finished_at.
+	from := finished
 	if from.IsZero() {
-		from = started // a runtime that records no finish time
-	}
-	if from.After(now) {
-		from = time.Time{}
+		from = began
 	}
 	if !from.IsZero() {
 		at = from.Add(delay)
