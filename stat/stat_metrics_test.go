@@ -75,6 +75,15 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 
 	s.PortFilterDropTotal = uint64(10000000)
 
+	s.QUICLongHeaderCount = l4lbdrv.QUICLongCounts{
+		Map: map[l4lbdrv.QUICLongHeader]uint64{
+			{Src: netip.AddrFrom4([4]byte{203, 0, 113, 7}), DestPort: 443, Version: 1, FirstBits: 0xc0, DCIDLen: 8, SCIDLen: 5}:                                     1500,
+			{Src: netip.AddrFrom4([4]byte{203, 0, 113, 7}), DestPort: 443, Version: 0x1a2a3a4a, FirstBits: 0x80, DCIDLen: 20, Flags: l4lbdrv.QUICLongFlagNoSCIDLen}: 2,
+			{Src: netip.AddrFrom4([4]byte{198, 51, 100, 3}), DestPort: 8443, Version: 0x6b3343cf, FirstBits: 0xd0, DCIDLen: 255, SCIDLen: 255}:                      40,
+		},
+		Sum: 1542,
+	}
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -445,6 +454,15 @@ func TestL4lbStatAppendString(t *testing.T) {
 
 	s.PortFilterDropTotal = uint64(10000000)
 
+	s.QUICLongHeaderCount = l4lbdrv.QUICLongCounts{
+		Map: map[l4lbdrv.QUICLongHeader]uint64{
+			{Src: netip.AddrFrom4([4]byte{203, 0, 113, 7}), DestPort: 443, Version: 1, FirstBits: 0xc0, DCIDLen: 8, SCIDLen: 5}:                                     1500,
+			{Src: netip.AddrFrom4([4]byte{203, 0, 113, 7}), DestPort: 443, Version: 0x1a2a3a4a, FirstBits: 0x80, DCIDLen: 20, Flags: l4lbdrv.QUICLongFlagNoSCIDLen}: 2,
+			{Src: netip.AddrFrom4([4]byte{198, 51, 100, 3}), DestPort: 8443, Version: 0x6b3343cf, FirstBits: 0xd0, DCIDLen: 255, SCIDLen: 255}:                      40,
+		},
+		Sum: 1542,
+	}
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -465,6 +483,9 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Port Filter Drop Total: ") {
 		t.Errorf("AppendString output missing metric Port Filter Drop Total")
+	}
+	if !strings.Contains(output, "QUIC Long Header Count: ") {
+		t.Errorf("AppendString output missing metric QUIC Long Header Count")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

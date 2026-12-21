@@ -25,7 +25,14 @@ import (
 const (
 	srcIPMetric    = "ksdk_l4lb_ebpf_src_ip_map"
 	srcIPSynMetric = "ksdk_l4lb_ebpf_src_ip_syn_map"
+	quicLongMetric = "ksdk_l4lb_ebpf_quic_long_header_map"
 )
+
+// packetSamplers are one l4lb node's baselines.
+type packetSamplers struct {
+	packets  *reqlog.PacketSampler
+	quicLong *reqlog.QUICLongSampler
+}
 
 // openPorts is the protocol/port set open_port lets through to the VIP, keyed
 // "tcp/8889"; ICMP is "icmp" whatever the port.
@@ -60,7 +67,7 @@ func (s openPorts) has(proto string, port int) bool {
 }
 
 func (g *gateway) packetLoop(ctx context.Context, ins *reqlog.PgInserter, every time.Duration) {
-	samplers := map[string]*reqlog.PacketSampler{}
+	samplers := map[string]*packetSamplers{}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -73,7 +80,7 @@ func (g *gateway) packetLoop(ctx context.Context, ins *reqlog.PgInserter, every 
 	}
 }
 
-func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, samplers map[string]*reqlog.PacketSampler) {
+func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, samplers map[string]*packetSamplers) {
 	stats, nodes, err := g.clients()
 	if err != nil {
 		return
@@ -109,17 +116,21 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 			g.logger.Warn("metricsgw: packet log: scrape", "node", n.CommonName, "error", err)
 			continue
 		}
-		counts, syn, err := parsePacketCounts(resp.Metrics)
+		counts, syn, quicLong, err := parsePacketCounts(resp.Metrics)
 		if err != nil {
 			g.logger.Warn("metricsgw: packet log: parse", "node", n.CommonName, "error", err)
 			continue
 		}
-		s := samplers[n.CommonName]
-		if s == nil {
-			s = reqlog.NewPacketSampler(nodeName(n.CommonName))
-			samplers[n.CommonName] = s
+		ns := samplers[n.CommonName]
+		if ns == nil {
+			ns = &packetSamplers{
+				packets:  reqlog.NewPacketSampler(nodeName(n.CommonName)),
+				quicLong: reqlog.NewQUICLongSampler(nodeName(n.CommonName)),
+			}
+			samplers[n.CommonName] = ns
 		}
-		recs, commit := s.Deltas(time.Now(), counts, syn)
+		g.storeQUICLong(ctx, ins, n.CommonName, ns.quicLong, quicLong)
+		recs, commit := ns.packets.Deltas(time.Now(), counts, syn)
 		if g.lastOpenPorts != nil {
 			for i := range recs {
 				open := g.lastOpenPorts.has(recs[i].Packets.Protocol, recs[i].Packets.Port)
@@ -139,20 +150,111 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 	}
 }
 
-// parsePacketCounts reads the per-source packet counters and pure SYN counters
-// out of a node's exposition. syn is nil when the node exports no SYN series
-// (its XDP object predates the SYN counter).
-func parsePacketCounts(text string) (packets, syn reqlog.PacketCounts, err error) {
+// storeQUICLong writes what the node's QUIC long header counters grew by. It is
+// stored apart from the packets records, in its own transaction and with its
+// own baseline: a database that does not have reqlog.quic_long_counts yet
+// (db/schema.sql not applied) fails only this insert, and the uncommitted
+// deltas arrive once the table exists.
+func (g *gateway) storeQUICLong(ctx context.Context, ins *reqlog.PgInserter, node string, s *reqlog.QUICLongSampler, counts reqlog.QUICLongCounts) {
+	recs, commit := s.Deltas(time.Now(), counts)
+	if g.lastOpenPorts != nil {
+		for i := range recs {
+			open := g.lastOpenPorts.has("udp", recs[i].QUICLong.Port)
+			recs[i].QUICLong.OpenPort = &open
+		}
+	}
+	if len(recs) > 0 {
+		if err := ins.Insert(ctx, recs); err != nil {
+			// Every interval repeats it while the table is missing: say it
+			// once, then at debug level until an insert succeeds.
+			log := g.logger.Warn
+			if g.quicLongInsertFailed {
+				log = g.logger.Debug
+			}
+			g.quicLongInsertFailed = true
+			log("metricsgw: QUIC long header log: not stored (is reqlog.quic_long_counts there? apply db/schema.sql); the next interval counts it", "node", node, "records", len(recs), "error", err)
+			return
+		}
+		g.quicLongInsertFailed = false
+		g.logger.Debug("metricsgw: QUIC long header log stored", "node", node, "records", len(recs))
+	}
+	commit()
+}
+
+// parsePacketCounts reads the per-source packet counters, pure SYN counters
+// and QUIC long header counters out of a node's exposition. syn is nil when
+// the node exports no SYN series (its XDP object predates the SYN counter).
+// quicLong is empty when the node exports no QUIC long header series: its XDP
+// object predates the counter, or has counted nothing yet.
+func parsePacketCounts(text string) (packets, syn reqlog.PacketCounts, quicLong reqlog.QUICLongCounts, err error) {
 	p := expfmt.NewTextParser(model.UTF8Validation)
 	fams, err := p.TextToMetricFamilies(strings.NewReader(text))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	packets = srcIPCounts(fams[srcIPMetric])
 	if f := fams[srcIPSynMetric]; f != nil {
 		syn = srcIPCounts(f)
 	}
-	return packets, syn, nil
+	return packets, syn, quicLongCounts(fams[quicLongMetric]), nil
+}
+
+// quicLongCounts reads ksdk_l4lb_ebpf_quic_long_header_map. A series whose
+// labels do not parse is left out.
+func quicLongCounts(f *dto.MetricFamily) reqlog.QUICLongCounts {
+	out := reqlog.QUICLongCounts{}
+	if f == nil {
+		return out
+	}
+	for _, m := range f.GetMetric() {
+		l := map[string]string{}
+		for _, lp := range m.GetLabel() {
+			l[lp.GetName()] = lp.GetValue()
+		}
+		src, err := netip.ParseAddr(l["src_ip"])
+		if err != nil {
+			continue
+		}
+		port, err := strconv.ParseUint(l["port"], 10, 16)
+		if err != nil {
+			continue
+		}
+		version, err := strconv.ParseUint(l["version"], 0, 32)
+		if err != nil {
+			continue
+		}
+		longType, err := strconv.ParseUint(l["long_type"], 10, 2)
+		if err != nil {
+			continue
+		}
+		dcid, err := strconv.ParseUint(l["dcid_len"], 10, 8)
+		if err != nil {
+			continue
+		}
+		scid := int64(-1) // an empty label: the datagram ended before the byte
+		if v := l["scid_len"]; v != "" {
+			if scid, err = strconv.ParseInt(v, 10, 16); err != nil || scid < 0 || scid > 255 {
+				continue
+			}
+		}
+		var fixed bool
+		switch l["fixed_bit"] {
+		case "0":
+		case "1":
+			fixed = true
+		default:
+			continue
+		}
+		v := m.GetCounter().GetValue()
+		if v < 0 {
+			continue
+		}
+		out[reqlog.QUICLongKey{
+			Src: src, Port: uint16(port), Version: uint32(version), FixedBit: fixed,
+			LongType: uint8(longType), DCIDLen: uint8(dcid), SCIDLen: int16(scid),
+		}] += uint64(v)
+	}
+	return out
 }
 
 func srcIPCounts(f *dto.MetricFamily) reqlog.PacketCounts {

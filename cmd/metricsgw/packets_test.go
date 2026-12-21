@@ -3,6 +3,8 @@ package main
 import (
 	"net/netip"
 	"testing"
+
+	"github.com/on-keyday/kscale/popcache/reqlog"
 )
 
 // The l4lb's per-source counters are read back out of its exposition.
@@ -15,7 +17,7 @@ ksdk_l4lb_ebpf_src_ip_map{instance="s3.l4lb.dp.system.kscale.local",port="0",pro
 # TYPE other_metric gauge
 other_metric{instance="s3"} 1
 `
-	c, _, err := parsePacketCounts(text)
+	c, _, _, err := parsePacketCounts(text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,17 +56,62 @@ ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.1
 # TYPE ksdk_l4lb_ebpf_src_ip_syn_map counter
 ksdk_l4lb_ebpf_src_ip_syn_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 570
 `
-	_, syn, err := parsePacketCounts(text)
+	_, syn, _, err := parsePacketCounts(text)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if syn == nil || syn[netip.MustParseAddr("203.0.113.9")]["Tcp"][22] != 570 {
 		t.Fatalf("syn = %v", syn)
 	}
-	_, syn, err = parsePacketCounts(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
+	_, syn, _, err = parsePacketCounts(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
 ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 581
 `)
 	if err != nil || syn != nil {
 		t.Fatalf("no SYN series: syn = %v, err = %v", syn, err)
+	}
+}
+
+// The QUIC long header counters are read back out of the exposition, the way
+// stat.PromMetrics writes them: version in hex, an empty scid_len for a
+// datagram that ended before the byte. A series whose labels do not parse is
+// left out; a node without the family gives an empty set.
+func TestParseQUICLongCounts(t *testing.T) {
+	text := `# TYPE ksdk_l4lb_ebpf_src_ip_map counter
+ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="443",protocol="Udp",src_ip="203.0.113.9"} 581
+# TYPE ksdk_l4lb_ebpf_quic_long_header_map counter
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",long_type="0",port="443",scid_len="5",src_ip="203.0.113.9",version="0x00000001"} 12
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="255",fixed_bit="0",instance="s3",long_type="3",port="8443",scid_len="",src_ip="2001:db8:c1::",version="0x6b3343cf"} 3
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="20",fixed_bit="1",instance="s3",long_type="1",port="443",scid_len="0",src_ip="203.0.113.9",version="0xbabababa"} 1
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="300",fixed_bit="1",instance="s3",long_type="0",port="443",scid_len="5",src_ip="203.0.113.9",version="0x00000001"} 7
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",long_type="4",port="443",scid_len="5",src_ip="203.0.113.9",version="0x00000001"} 7
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="yes",instance="s3",long_type="0",port="443",scid_len="5",src_ip="203.0.113.9",version="0x00000001"} 7
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",long_type="0",port="443",scid_len="256",src_ip="203.0.113.9",version="0x00000001"} 7
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",long_type="0",port="443",scid_len="5",src_ip="203.0.113.9",version="0x100000000"} 7
+ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",long_type="0",port="443",scid_len="5",src_ip="nowhere",version="0x00000001"} 7
+`
+	_, _, q, err := parsePacketCounts(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v4 := netip.MustParseAddr("203.0.113.9")
+	want := reqlog.QUICLongCounts{
+		{Src: v4, Port: 443, Version: 1, FixedBit: true, LongType: 0, DCIDLen: 8, SCIDLen: 5}:                                12,
+		{Src: netip.MustParseAddr("2001:db8:c1::"), Port: 8443, Version: 0x6b3343cf, LongType: 3, DCIDLen: 255, SCIDLen: -1}: 3,
+		{Src: v4, Port: 443, Version: 0xbabababa, FixedBit: true, LongType: 1, DCIDLen: 20, SCIDLen: 0}:                      1,
+	}
+	if len(q) != len(want) {
+		t.Fatalf("got %v, want %v", q, want)
+	}
+	for k, n := range want {
+		if q[k] != n {
+			t.Fatalf("%+v = %d, want %d (all: %v)", k, q[k], n, q)
+		}
+	}
+
+	_, _, q, err = parsePacketCounts(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
+ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 581
+`)
+	if err != nil || q == nil || len(q) != 0 {
+		t.Fatalf("no QUIC long header series: %v, err = %v", q, err)
 	}
 }

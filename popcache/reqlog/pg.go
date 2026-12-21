@@ -165,6 +165,10 @@ func (p *PgInserter) batch(ctx context.Context, rs []Record) (*pgx.Batch, error)
 			queuePackets(b, r)
 			continue
 		}
+		if r.Kind == KindQUICLong {
+			queueQUICLong(b, r)
+			continue
+		}
 		var src any
 		if a, err := netip.ParseAddr(r.SrcIP); err == nil {
 			src = a
@@ -257,4 +261,23 @@ func queuePackets(b *pgx.Batch, r Record) {
 		syn = int64(*c.Syn)
 	}
 	b.Queue(insertPacketsSQL, r.ID, r.TS, r.Node, src, c.Protocol, c.Port, int64(c.Packets), c.OpenPort, syn)
+}
+
+const insertQUICLongSQL = `INSERT INTO reqlog.quic_long_counts (id, ts, node, src_ip, port, version, fixed_bit, long_type, dcid_len, scid_len, packets, open_port)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (id) DO NOTHING`
+
+func queueQUICLong(b *pgx.Batch, r Record) {
+	c := r.QUICLong
+	if c == nil {
+		c = &QUICLongCount{}
+	}
+	var src any
+	if a, err := netip.ParseAddr(r.SrcIP); err == nil {
+		src = a
+	}
+	var scid any
+	if c.SCIDLen != nil {
+		scid = *c.SCIDLen
+	}
+	b.Queue(insertQUICLongSQL, r.ID, r.TS, r.Node, src, c.Port, int64(c.Version), c.FixedBit, c.LongType, c.DCIDLen, scid, int64(c.Packets), c.OpenPort)
 }

@@ -16,24 +16,24 @@ type Varint struct {
 	Value uint64
 }
 
-func (v *Varint) Write(tmp91 io.Writer) error {
+func (v *Varint) Write(tmp48 io.Writer) error {
 	ValueCopy := v.Value
 	Counter := uint8(0)
 	for {
 		V := uint8((ValueCopy & 127))
 		ValueCopy = ValueCopy >> 7
 		if (ValueCopy == 0) && ((v.Len == 0) || ((Counter + 1) >= v.Len)) {
-			tmp65 := [1]uint8{}
-			tmp65[0] = V
-			if _, err := tmp91.Write(tmp65[:1]); err != nil {
+			tmp29 := [1]uint8{}
+			tmp29[0] = V
+			if _, err := tmp48.Write(tmp29[:1]); err != nil {
 				return err
 			}
 
 			return nil
 		}
-		tmp279 := [1]uint8{}
-		tmp279[0] = V | 128
-		if _, err := tmp91.Write(tmp279[:1]); err != nil {
+		tmp437 := [1]uint8{}
+		tmp437[0] = V | 128
+		if _, err := tmp48.Write(tmp437[:1]); err != nil {
 			return err
 		}
 
@@ -56,30 +56,30 @@ func (s *Varint) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (v *Varint) EncodeSlice(tmp91 []byte, tmp91Offset *int) error {
+func (v *Varint) EncodeSlice(tmp48 []byte, tmp48Offset *int) error {
 	ValueCopy := v.Value
 	Counter := uint8(0)
 	for {
 		V := uint8((ValueCopy & 127))
 		ValueCopy = ValueCopy >> 7
 		if (ValueCopy == 0) && ((v.Len == 0) || ((Counter + 1) >= v.Len)) {
-			tmp65 := []uint8{}
-			if len(tmp91)-*tmp91Offset < int(1) {
+			tmp29 := []uint8{}
+			if len(tmp48)-*tmp48Offset < int(1) {
 				return errors.New("not enough space to reserve data for field \"Encode\"")
 			}
-			tmp65 = tmp91[*tmp91Offset : *tmp91Offset+int(1)]
-			tmp65[0] = V
-			*tmp91Offset += int(1)
+			tmp29 = tmp48[*tmp48Offset : *tmp48Offset+int(1)]
+			tmp29[0] = V
+			*tmp48Offset += int(1)
 
 			return nil
 		}
-		tmp279 := []uint8{}
-		if len(tmp91)-*tmp91Offset < int(1) {
+		tmp437 := []uint8{}
+		if len(tmp48)-*tmp48Offset < int(1) {
 			return errors.New("not enough space to reserve data for field \"Encode\"")
 		}
-		tmp279 = tmp91[*tmp91Offset : *tmp91Offset+int(1)]
-		tmp279[0] = V | 128
-		*tmp91Offset += int(1)
+		tmp437 = tmp48[*tmp48Offset : *tmp48Offset+int(1)]
+		tmp437[0] = V | 128
+		*tmp48Offset += int(1)
 
 		Counter = Counter + 1
 	}
@@ -100,26 +100,26 @@ func (s *Varint) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (v *Varint) Append(tmp91 []byte) ([]byte, error) {
+func (v *Varint) Append(tmp48 []byte) ([]byte, error) {
 	ValueCopy := v.Value
 	Counter := uint8(0)
 	for {
 		V := uint8((ValueCopy & 127))
 		ValueCopy = ValueCopy >> 7
 		if (ValueCopy == 0) && ((v.Len == 0) || ((Counter + 1) >= v.Len)) {
-			tmp65 := [1]uint8{}
-			tmp65[0] = V
-			tmp91 = append(tmp91, tmp65[:1]...)
+			tmp29 := [1]uint8{}
+			tmp29[0] = V
+			tmp48 = append(tmp48, tmp29[:1]...)
 
-			return tmp91, nil
+			return tmp48, nil
 		}
-		tmp279 := [1]uint8{}
-		tmp279[0] = V | 128
-		tmp91 = append(tmp91, tmp279[:1]...)
+		tmp437 := [1]uint8{}
+		tmp437[0] = V | 128
+		tmp48 = append(tmp48, tmp437[:1]...)
 
 		Counter = Counter + 1
 	}
-	return tmp91, nil
+	return tmp48, nil
 }
 func (s *Varint) MustAppend(buf []byte) []byte {
 	var err error
@@ -130,20 +130,20 @@ func (s *Varint) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (v *Varint) Read(tmp187 io.Reader) error {
+func (v *Varint) Read(tmp83 io.Reader) error {
 	v.Value = 0
 	v.Len = 0
 	for {
 		if !(v.Len <= 9) {
 			return errors.New("Assertion failed")
 		}
-		tmp185 := uint8(0)
-		tmp92 := [1]uint8{}
-		if _, err := io.ReadFull(tmp187, tmp92[0:0+1]); err != nil {
+		tmp217 := uint8(0)
+		tmp37 := [1]uint8{}
+		if _, err := io.ReadFull(tmp83, tmp37[0:0+1]); err != nil {
 			return err
 		}
-		tmp185 = tmp92[0]
-		V := tmp185
+		tmp217 = tmp37[0]
+		V := tmp217
 		v.Value = v.Value | (uint64((V & 127)) << uint64((7 * v.Len)))
 		v.Len = v.Len + uint8(1)
 		if V < 128 {
@@ -170,22 +170,22 @@ func (s *Varint) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (v *Varint) DecodeSlice(tmp187 []byte, tmp187Offset *int) error {
+func (v *Varint) DecodeSlice(tmp83 []byte, tmp83Offset *int) error {
 	v.Value = 0
 	v.Len = 0
 	for {
 		if !(v.Len <= 9) {
 			return errors.New("Assertion failed")
 		}
-		tmp185 := uint8(0)
-		tmp92 := []uint8{}
-		if len(tmp187)-*tmp187Offset < 1 {
+		tmp217 := uint8(0)
+		tmp37 := []uint8{}
+		if len(tmp83)-*tmp83Offset < 1 {
 			return errors.New("not enough data to read for field \"Decode\"")
 		}
-		tmp92 = tmp187[*tmp187Offset : *tmp187Offset+1]
-		*tmp187Offset += int(1)
-		tmp185 = tmp92[0]
-		V := tmp185
+		tmp37 = tmp83[*tmp83Offset : *tmp83Offset+1]
+		*tmp83Offset += int(1)
+		tmp217 = tmp37[0]
+		V := tmp217
 		v.Value = v.Value | (uint64((V & 127)) << uint64((7 * v.Len)))
 		v.Len = v.Len + uint8(1)
 		if V < 128 {
@@ -231,50 +231,50 @@ func (e Family) String() string {
 	}
 }
 
-type tmp309 struct {
+type tmp434 struct {
 	Prefix4 [4]uint8
 }
 
-func (v *tmp309) isVariant96() {}
+func (v *tmp434) isVariant153() {}
 
-type tmp299 struct {
+type tmp458 struct {
 	Prefix6 [8]uint8
 }
 
-func (v *tmp299) isVariant96() {}
+func (v *tmp458) isVariant153() {}
 
-type Variant96 interface {
-	isVariant96()
+type Variant153 interface {
+	isVariant153()
 }
 
 type SrcIPCountEntry struct {
 	Protocol uint8
 	Family   Family
 	DestPort uint16
-	tmp176   Variant96
+	tmp274   Variant153
 	Count    Varint
 }
 
 func (s *SrcIPCountEntry) Prefix4() *[4]uint8 {
 	if s.Family == Family_Ipv4 {
-		tmp304, ok := s.tmp176.(*tmp309)
+		tmp460, ok := s.tmp274.(*tmp434)
 		if !ok {
 			return nil
 		}
-		_ = tmp304 // to prevent unused warnings
-		return &tmp304.Prefix4
+		_ = tmp460 // to prevent unused warnings
+		return &tmp460.Prefix4
 	}
 	return nil
 }
-func (s *SrcIPCountEntry) SetPrefix4(tmp305 [4]uint8) bool {
+func (s *SrcIPCountEntry) SetPrefix4(tmp451 [4]uint8) bool {
 	if s.Family == Family_Ipv4 {
-		tmp304, ok := s.tmp176.(*tmp309)
+		tmp460, ok := s.tmp274.(*tmp434)
 		if !ok {
-			tmp304 = &tmp309{}
-			s.tmp176 = tmp304
+			tmp460 = &tmp434{}
+			s.tmp274 = tmp460
 		}
-		_ = tmp304 // to prevent unused warnings
-		tmp304.Prefix4 = tmp305
+		_ = tmp460 // to prevent unused warnings
+		tmp460.Prefix4 = tmp451
 		return true
 	}
 	return false
@@ -284,69 +284,69 @@ func (s *SrcIPCountEntry) Prefix6() *[8]uint8 {
 	if s.Family == Family_Ipv4 {
 		return nil
 	} else if s.Family == Family_Ipv6 {
-		tmp295, ok := s.tmp176.(*tmp299)
+		tmp465, ok := s.tmp274.(*tmp458)
 		if !ok {
 			return nil
 		}
-		_ = tmp295 // to prevent unused warnings
-		return &tmp295.Prefix6
+		_ = tmp465 // to prevent unused warnings
+		return &tmp465.Prefix6
 	}
 	return nil
 }
-func (s *SrcIPCountEntry) SetPrefix6(tmp239 [8]uint8) bool {
+func (s *SrcIPCountEntry) SetPrefix6(tmp395 [8]uint8) bool {
 	if s.Family == Family_Ipv4 {
 		return false
 	} else if s.Family == Family_Ipv6 {
-		tmp295, ok := s.tmp176.(*tmp299)
+		tmp465, ok := s.tmp274.(*tmp458)
 		if !ok {
-			tmp295 = &tmp299{}
-			s.tmp176 = tmp295
+			tmp465 = &tmp458{}
+			s.tmp274 = tmp465
 		}
-		_ = tmp295 // to prevent unused warnings
-		tmp295.Prefix6 = tmp239
+		_ = tmp465 // to prevent unused warnings
+		tmp465.Prefix6 = tmp395
 		return true
 	}
 	return false
 }
 
-func (s *SrcIPCountEntry) Write(tmp16 io.Writer) error {
-	tmp257 := [1]uint8{}
-	tmp257[0] = s.Protocol
-	if _, err := tmp16.Write(tmp257[:1]); err != nil {
+func (s *SrcIPCountEntry) Write(tmp24 io.Writer) error {
+	tmp414 := [1]uint8{}
+	tmp414[0] = s.Protocol
+	if _, err := tmp24.Write(tmp414[:1]); err != nil {
 		return err
 	}
-	tmp253 := [1]uint8{}
-	tmp253[0] = uint8(s.Family)
-	if _, err := tmp16.Write(tmp253[:1]); err != nil {
+	tmp410 := [1]uint8{}
+	tmp410[0] = uint8(s.Family)
+	if _, err := tmp24.Write(tmp410[:1]); err != nil {
 		return err
 	}
-	tmp250 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp250[:], uint16(s.DestPort))
-	if _, err := tmp16.Write(tmp250[:2]); err != nil {
+	tmp265 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp265[:], uint16(s.DestPort))
+	if _, err := tmp24.Write(tmp265[:2]); err != nil {
 		return err
 	}
 	if s.Family == Family_Ipv4 {
-		tmp304, ok := s.tmp176.(*tmp309)
+		tmp460, ok := s.tmp274.(*tmp434)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp304 // to prevent unused warnings
-		if _, err := tmp16.Write(tmp304.Prefix4[:4]); err != nil {
+		_ = tmp460 // to prevent unused warnings
+		if _, err := tmp24.Write(tmp460.Prefix4[:4]); err != nil {
 			return err
 		}
 	} else if s.Family == Family_Ipv6 {
-		tmp295, ok := s.tmp176.(*tmp299)
+		tmp465, ok := s.tmp274.(*tmp458)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp295 // to prevent unused warnings
-		if _, err := tmp16.Write(tmp295.Prefix6[:8]); err != nil {
+		_ = tmp465 // to prevent unused warnings
+		if _, err := tmp24.Write(tmp465.Prefix6[:8]); err != nil {
 			return err
 		}
 	}
-	tmp241 := s.Count.Write(tmp16)
-	if tmp241 != nil {
-		return tmp241
+	tmp400 := s.Count.Write(tmp24)
+	if tmp400 != nil {
+		return tmp400
 	}
 	return nil
 }
@@ -365,54 +365,54 @@ func (s *SrcIPCountEntry) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (s *SrcIPCountEntry) EncodeSlice(tmp16 []byte, tmp16Offset *int) error {
-	tmp257 := []uint8{}
-	if len(tmp16)-*tmp16Offset < int(1) {
+func (s *SrcIPCountEntry) EncodeSlice(tmp24 []byte, tmp24Offset *int) error {
+	tmp414 := []uint8{}
+	if len(tmp24)-*tmp24Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"SrcIPCountEntry::Protocol\"")
 	}
-	tmp257 = tmp16[*tmp16Offset : *tmp16Offset+int(1)]
-	tmp257[0] = s.Protocol
-	*tmp16Offset += int(1)
-	tmp253 := []uint8{}
-	if len(tmp16)-*tmp16Offset < int(1) {
+	tmp414 = tmp24[*tmp24Offset : *tmp24Offset+int(1)]
+	tmp414[0] = s.Protocol
+	*tmp24Offset += int(1)
+	tmp410 := []uint8{}
+	if len(tmp24)-*tmp24Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"SrcIPCountEntry::Family\"")
 	}
-	tmp253 = tmp16[*tmp16Offset : *tmp16Offset+int(1)]
-	tmp253[0] = uint8(s.Family)
-	*tmp16Offset += int(1)
-	tmp250 := []uint8{}
-	if len(tmp16)-*tmp16Offset < int(2) {
+	tmp410 = tmp24[*tmp24Offset : *tmp24Offset+int(1)]
+	tmp410[0] = uint8(s.Family)
+	*tmp24Offset += int(1)
+	tmp265 := []uint8{}
+	if len(tmp24)-*tmp24Offset < int(2) {
 		return errors.New("not enough space to reserve data for field \"SrcIPCountEntry::DestPort\"")
 	}
-	tmp250 = tmp16[*tmp16Offset : *tmp16Offset+int(2)]
-	binary.BigEndian.PutUint16(tmp250[:], uint16(s.DestPort))
-	*tmp16Offset += int(2)
+	tmp265 = tmp24[*tmp24Offset : *tmp24Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp265[:], uint16(s.DestPort))
+	*tmp24Offset += int(2)
 	if s.Family == Family_Ipv4 {
-		tmp304, ok := s.tmp176.(*tmp309)
+		tmp460, ok := s.tmp274.(*tmp434)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp304 // to prevent unused warnings
-		if len(tmp16)-*tmp16Offset < int(4) {
-			return errors.New("not enough space to write for field \"SrcIPCountEntry::tmp176::Prefix4\"")
+		_ = tmp460 // to prevent unused warnings
+		if len(tmp24)-*tmp24Offset < int(4) {
+			return errors.New("not enough space to write for field \"SrcIPCountEntry::tmp274::Prefix4\"")
 		}
-		copy(tmp16[*tmp16Offset:*tmp16Offset+int(4)], tmp304.Prefix4[:])
-		*tmp16Offset += int(4)
+		copy(tmp24[*tmp24Offset:*tmp24Offset+int(4)], tmp460.Prefix4[:])
+		*tmp24Offset += int(4)
 	} else if s.Family == Family_Ipv6 {
-		tmp295, ok := s.tmp176.(*tmp299)
+		tmp465, ok := s.tmp274.(*tmp458)
 		if !ok {
 			return errors.New("invalid union type for encoding")
 		}
-		_ = tmp295 // to prevent unused warnings
-		if len(tmp16)-*tmp16Offset < int(8) {
-			return errors.New("not enough space to write for field \"SrcIPCountEntry::tmp176::Prefix6\"")
+		_ = tmp465 // to prevent unused warnings
+		if len(tmp24)-*tmp24Offset < int(8) {
+			return errors.New("not enough space to write for field \"SrcIPCountEntry::tmp274::Prefix6\"")
 		}
-		copy(tmp16[*tmp16Offset:*tmp16Offset+int(8)], tmp295.Prefix6[:])
-		*tmp16Offset += int(8)
+		copy(tmp24[*tmp24Offset:*tmp24Offset+int(8)], tmp465.Prefix6[:])
+		*tmp24Offset += int(8)
 	}
-	tmp241 := s.Count.EncodeSlice(tmp16, tmp16Offset)
-	if tmp241 != nil {
-		return tmp241
+	tmp400 := s.Count.EncodeSlice(tmp24, tmp24Offset)
+	if tmp400 != nil {
+		return tmp400
 	}
 	return nil
 }
@@ -431,38 +431,38 @@ func (s *SrcIPCountEntry) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (s *SrcIPCountEntry) Append(tmp16 []byte) ([]byte, error) {
-	tmp257 := [1]uint8{}
-	tmp257[0] = s.Protocol
-	tmp16 = append(tmp16, tmp257[:1]...)
-	tmp253 := [1]uint8{}
-	tmp253[0] = uint8(s.Family)
-	tmp16 = append(tmp16, tmp253[:1]...)
-	tmp250 := [2]uint8{}
-	binary.BigEndian.PutUint16(tmp250[:], uint16(s.DestPort))
-	tmp16 = append(tmp16, tmp250[:2]...)
+func (s *SrcIPCountEntry) Append(tmp24 []byte) ([]byte, error) {
+	tmp414 := [1]uint8{}
+	tmp414[0] = s.Protocol
+	tmp24 = append(tmp24, tmp414[:1]...)
+	tmp410 := [1]uint8{}
+	tmp410[0] = uint8(s.Family)
+	tmp24 = append(tmp24, tmp410[:1]...)
+	tmp265 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp265[:], uint16(s.DestPort))
+	tmp24 = append(tmp24, tmp265[:2]...)
 	if s.Family == Family_Ipv4 {
-		tmp304, ok := s.tmp176.(*tmp309)
+		tmp460, ok := s.tmp274.(*tmp434)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp304 // to prevent unused warnings
-		tmp16 = append(tmp16, tmp304.Prefix4[:4]...)
+		_ = tmp460 // to prevent unused warnings
+		tmp24 = append(tmp24, tmp460.Prefix4[:4]...)
 	} else if s.Family == Family_Ipv6 {
-		tmp295, ok := s.tmp176.(*tmp299)
+		tmp465, ok := s.tmp274.(*tmp458)
 		if !ok {
 			return nil, errors.New("invalid union type for encoding")
 		}
-		_ = tmp295 // to prevent unused warnings
-		tmp16 = append(tmp16, tmp295.Prefix6[:8]...)
+		_ = tmp465 // to prevent unused warnings
+		tmp24 = append(tmp24, tmp465.Prefix6[:8]...)
 	}
-	var tmp241 error
-	tmp16, tmp241 = s.Count.Append(tmp16)
+	var tmp400 error
+	tmp24, tmp400 = s.Count.Append(tmp24)
 
-	if tmp241 != nil {
-		return nil, tmp241
+	if tmp400 != nil {
+		return nil, tmp400
 	}
-	return tmp16, nil
+	return tmp24, nil
 }
 func (s *SrcIPCountEntry) MustAppend(buf []byte) []byte {
 	var err error
@@ -473,48 +473,48 @@ func (s *SrcIPCountEntry) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (s *SrcIPCountEntry) Read(tmp17 io.Reader) error {
-	tmp273 := [1]uint8{}
-	if _, err := io.ReadFull(tmp17, tmp273[0:0+1]); err != nil {
+func (s *SrcIPCountEntry) Read(tmp25 io.Reader) error {
+	tmp429 := [1]uint8{}
+	if _, err := io.ReadFull(tmp25, tmp429[0:0+1]); err != nil {
 		return err
 	}
-	s.Protocol = tmp273[0]
-	tmp271 := uint8(0)
-	tmp270 := [1]uint8{}
-	if _, err := io.ReadFull(tmp17, tmp270[0:0+1]); err != nil {
+	s.Protocol = tmp429[0]
+	tmp426 := uint8(0)
+	tmp425 := [1]uint8{}
+	if _, err := io.ReadFull(tmp25, tmp425[0:0+1]); err != nil {
 		return err
 	}
-	tmp271 = tmp270[0]
-	s.Family = Family(tmp271)
-	tmp268 := [2]uint8{}
-	if _, err := io.ReadFull(tmp17, tmp268[0:0+2]); err != nil {
+	tmp426 = tmp425[0]
+	s.Family = Family(tmp426)
+	tmp267 := [2]uint8{}
+	if _, err := io.ReadFull(tmp25, tmp267[0:0+2]); err != nil {
 		return err
 	}
-	s.DestPort = binary.BigEndian.Uint16(tmp268[:])
+	s.DestPort = binary.BigEndian.Uint16(tmp267[:])
 	if s.Family == Family_Ipv4 {
-		tmp304, ok := s.tmp176.(*tmp309)
+		tmp460, ok := s.tmp274.(*tmp434)
 		if !ok {
-			tmp304 = &tmp309{}
-			s.tmp176 = tmp304
+			tmp460 = &tmp434{}
+			s.tmp274 = tmp460
 		}
-		_ = tmp304 // to prevent unused warnings
-		if _, err := io.ReadFull(tmp17, tmp304.Prefix4[0:0+4]); err != nil {
+		_ = tmp460 // to prevent unused warnings
+		if _, err := io.ReadFull(tmp25, tmp460.Prefix4[0:0+4]); err != nil {
 			return err
 		}
 	} else if s.Family == Family_Ipv6 {
-		tmp295, ok := s.tmp176.(*tmp299)
+		tmp465, ok := s.tmp274.(*tmp458)
 		if !ok {
-			tmp295 = &tmp299{}
-			s.tmp176 = tmp295
+			tmp465 = &tmp458{}
+			s.tmp274 = tmp465
 		}
-		_ = tmp295 // to prevent unused warnings
-		if _, err := io.ReadFull(tmp17, tmp295.Prefix6[0:0+8]); err != nil {
+		_ = tmp465 // to prevent unused warnings
+		if _, err := io.ReadFull(tmp25, tmp465.Prefix6[0:0+8]); err != nil {
 			return err
 		}
 	}
-	tmp259 := s.Count.Read(tmp17)
-	if tmp259 != nil {
-		return tmp259
+	tmp415 := s.Count.Read(tmp25)
+	if tmp415 != nil {
+		return tmp415
 	}
 	return nil
 }
@@ -536,58 +536,58 @@ func (s *SrcIPCountEntry) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (s *SrcIPCountEntry) DecodeSlice(tmp17 []byte, tmp17Offset *int) error {
-	tmp273 := []uint8{}
-	if len(tmp17)-*tmp17Offset < 1 {
+func (s *SrcIPCountEntry) DecodeSlice(tmp25 []byte, tmp25Offset *int) error {
+	tmp429 := []uint8{}
+	if len(tmp25)-*tmp25Offset < 1 {
 		return errors.New("not enough data to read for field \"SrcIPCountEntry::Protocol\"")
 	}
-	tmp273 = tmp17[*tmp17Offset : *tmp17Offset+1]
-	*tmp17Offset += int(1)
-	s.Protocol = tmp273[0]
-	tmp271 := uint8(0)
-	tmp270 := []uint8{}
-	if len(tmp17)-*tmp17Offset < 1 {
+	tmp429 = tmp25[*tmp25Offset : *tmp25Offset+1]
+	*tmp25Offset += int(1)
+	s.Protocol = tmp429[0]
+	tmp426 := uint8(0)
+	tmp425 := []uint8{}
+	if len(tmp25)-*tmp25Offset < 1 {
 		return errors.New("not enough data to read for field \"SrcIPCountEntry::Family\"")
 	}
-	tmp270 = tmp17[*tmp17Offset : *tmp17Offset+1]
-	*tmp17Offset += int(1)
-	tmp271 = tmp270[0]
-	s.Family = Family(tmp271)
-	tmp268 := []uint8{}
-	if len(tmp17)-*tmp17Offset < 2 {
+	tmp425 = tmp25[*tmp25Offset : *tmp25Offset+1]
+	*tmp25Offset += int(1)
+	tmp426 = tmp425[0]
+	s.Family = Family(tmp426)
+	tmp267 := []uint8{}
+	if len(tmp25)-*tmp25Offset < 2 {
 		return errors.New("not enough data to read for field \"SrcIPCountEntry::DestPort\"")
 	}
-	tmp268 = tmp17[*tmp17Offset : *tmp17Offset+2]
-	*tmp17Offset += int(2)
-	s.DestPort = binary.BigEndian.Uint16(tmp268[:])
+	tmp267 = tmp25[*tmp25Offset : *tmp25Offset+2]
+	*tmp25Offset += int(2)
+	s.DestPort = binary.BigEndian.Uint16(tmp267[:])
 	if s.Family == Family_Ipv4 {
-		tmp304, ok := s.tmp176.(*tmp309)
+		tmp460, ok := s.tmp274.(*tmp434)
 		if !ok {
-			tmp304 = &tmp309{}
-			s.tmp176 = tmp304
+			tmp460 = &tmp434{}
+			s.tmp274 = tmp460
 		}
-		_ = tmp304 // to prevent unused warnings
-		if len(tmp17)-*tmp17Offset < 4 {
-			return errors.New("not enough data to read for field \"SrcIPCountEntry::tmp176::Prefix4\"")
+		_ = tmp460 // to prevent unused warnings
+		if len(tmp25)-*tmp25Offset < 4 {
+			return errors.New("not enough data to read for field \"SrcIPCountEntry::tmp274::Prefix4\"")
 		}
-		copy(tmp304.Prefix4[:], tmp17[*tmp17Offset:*tmp17Offset+4])
-		*tmp17Offset += int(4)
+		copy(tmp460.Prefix4[:], tmp25[*tmp25Offset:*tmp25Offset+4])
+		*tmp25Offset += int(4)
 	} else if s.Family == Family_Ipv6 {
-		tmp295, ok := s.tmp176.(*tmp299)
+		tmp465, ok := s.tmp274.(*tmp458)
 		if !ok {
-			tmp295 = &tmp299{}
-			s.tmp176 = tmp295
+			tmp465 = &tmp458{}
+			s.tmp274 = tmp465
 		}
-		_ = tmp295 // to prevent unused warnings
-		if len(tmp17)-*tmp17Offset < 8 {
-			return errors.New("not enough data to read for field \"SrcIPCountEntry::tmp176::Prefix6\"")
+		_ = tmp465 // to prevent unused warnings
+		if len(tmp25)-*tmp25Offset < 8 {
+			return errors.New("not enough data to read for field \"SrcIPCountEntry::tmp274::Prefix6\"")
 		}
-		copy(tmp295.Prefix6[:], tmp17[*tmp17Offset:*tmp17Offset+8])
-		*tmp17Offset += int(8)
+		copy(tmp465.Prefix6[:], tmp25[*tmp25Offset:*tmp25Offset+8])
+		*tmp25Offset += int(8)
 	}
-	tmp259 := s.Count.DecodeSlice(tmp17, tmp17Offset)
-	if tmp259 != nil {
-		return tmp259
+	tmp415 := s.Count.DecodeSlice(tmp25, tmp25Offset)
+	if tmp415 != nil {
+		return tmp415
 	}
 	return nil
 }
@@ -614,14 +614,14 @@ type SrcIPCount struct {
 	Entries []SrcIPCountEntry
 }
 
-func (s *SrcIPCount) Write(tmp116 io.Writer) error {
-	tmp81 := int(0)
-	for tmp81 < len(s.Entries) {
-		tmp233 := s.Entries[tmp81].Write(tmp116)
-		if tmp233 != nil {
-			return tmp233
+func (s *SrcIPCount) Write(tmp186 io.Writer) error {
+	tmp107 := int(0)
+	for tmp107 < len(s.Entries) {
+		tmp449 := s.Entries[tmp107].Write(tmp186)
+		if tmp449 != nil {
+			return tmp449
 		}
-		tmp81 = tmp81 + int(1)
+		tmp107 = tmp107 + int(1)
 	}
 	return nil
 }
@@ -640,14 +640,14 @@ func (s *SrcIPCount) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (s *SrcIPCount) EncodeSlice(tmp116 []byte, tmp116Offset *int) error {
-	tmp81 := int(0)
-	for tmp81 < len(s.Entries) {
-		tmp233 := s.Entries[tmp81].EncodeSlice(tmp116, tmp116Offset)
-		if tmp233 != nil {
-			return tmp233
+func (s *SrcIPCount) EncodeSlice(tmp186 []byte, tmp186Offset *int) error {
+	tmp107 := int(0)
+	for tmp107 < len(s.Entries) {
+		tmp449 := s.Entries[tmp107].EncodeSlice(tmp186, tmp186Offset)
+		if tmp449 != nil {
+			return tmp449
 		}
-		tmp81 = tmp81 + int(1)
+		tmp107 = tmp107 + int(1)
 	}
 	return nil
 }
@@ -666,18 +666,18 @@ func (s *SrcIPCount) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (s *SrcIPCount) Append(tmp116 []byte) ([]byte, error) {
-	tmp81 := int(0)
-	for tmp81 < len(s.Entries) {
-		var tmp233 error
-		tmp116, tmp233 = s.Entries[tmp81].Append(tmp116)
+func (s *SrcIPCount) Append(tmp186 []byte) ([]byte, error) {
+	tmp107 := int(0)
+	for tmp107 < len(s.Entries) {
+		var tmp449 error
+		tmp186, tmp449 = s.Entries[tmp107].Append(tmp186)
 
-		if tmp233 != nil {
-			return nil, tmp233
+		if tmp449 != nil {
+			return nil, tmp449
 		}
-		tmp81 = tmp81 + int(1)
+		tmp107 = tmp107 + int(1)
 	}
-	return tmp116, nil
+	return tmp186, nil
 }
 func (s *SrcIPCount) MustAppend(buf []byte) []byte {
 	var err error
@@ -688,17 +688,17 @@ func (s *SrcIPCount) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (s *SrcIPCount) Read(tmp58 io.Reader) error {
+func (s *SrcIPCount) Read(tmp105 io.Reader) error {
 	for true {
-		tmp238 := SrcIPCountEntry{}
-		tmp236 := tmp238.Read(tmp58)
-		if tmp236 != nil {
-			if tmp236 == io.EOF {
+		tmp391 := SrcIPCountEntry{}
+		tmp389 := tmp391.Read(tmp105)
+		if tmp389 != nil {
+			if tmp389 == io.EOF {
 				break
 			}
-			return tmp236
+			return tmp389
 		}
-		s.Entries = append(s.Entries, tmp238)
+		s.Entries = append(s.Entries, tmp391)
 	}
 	return nil
 }
@@ -720,14 +720,14 @@ func (s *SrcIPCount) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (s *SrcIPCount) DecodeSlice(tmp58 []byte, tmp58Offset *int) error {
-	for len(tmp58)-*tmp58Offset >= 1 {
-		tmp238 := SrcIPCountEntry{}
-		tmp236 := tmp238.DecodeSlice(tmp58, tmp58Offset)
-		if tmp236 != nil {
-			return tmp236
+func (s *SrcIPCount) DecodeSlice(tmp105 []byte, tmp105Offset *int) error {
+	for len(tmp105)-*tmp105Offset >= 1 {
+		tmp391 := SrcIPCountEntry{}
+		tmp389 := tmp391.DecodeSlice(tmp105, tmp105Offset)
+		if tmp389 != nil {
+			return tmp389
 		}
-		s.Entries = append(s.Entries, tmp238)
+		s.Entries = append(s.Entries, tmp391)
 	}
 	return nil
 }
@@ -755,15 +755,15 @@ type PacketSizeEntry struct {
 	Count Varint
 }
 
-func (p *PacketSizeEntry) Write(tmp77 io.Writer) error {
-	tmp220 := [4]uint8{}
-	binary.BigEndian.PutUint32(tmp220[:], uint32(p.Size))
-	if _, err := tmp77.Write(tmp220[:4]); err != nil {
+func (p *PacketSizeEntry) Write(tmp100 io.Writer) error {
+	tmp248 := [4]uint8{}
+	binary.BigEndian.PutUint32(tmp248[:], uint32(p.Size))
+	if _, err := tmp100.Write(tmp248[:4]); err != nil {
 		return err
 	}
-	tmp218 := p.Count.Write(tmp77)
-	if tmp218 != nil {
-		return tmp218
+	tmp378 := p.Count.Write(tmp100)
+	if tmp378 != nil {
+		return tmp378
 	}
 	return nil
 }
@@ -782,17 +782,17 @@ func (s *PacketSizeEntry) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PacketSizeEntry) EncodeSlice(tmp77 []byte, tmp77Offset *int) error {
-	tmp220 := []uint8{}
-	if len(tmp77)-*tmp77Offset < int(4) {
+func (p *PacketSizeEntry) EncodeSlice(tmp100 []byte, tmp100Offset *int) error {
+	tmp248 := []uint8{}
+	if len(tmp100)-*tmp100Offset < int(4) {
 		return errors.New("not enough space to reserve data for field \"PacketSizeEntry::Size\"")
 	}
-	tmp220 = tmp77[*tmp77Offset : *tmp77Offset+int(4)]
-	binary.BigEndian.PutUint32(tmp220[:], uint32(p.Size))
-	*tmp77Offset += int(4)
-	tmp218 := p.Count.EncodeSlice(tmp77, tmp77Offset)
-	if tmp218 != nil {
-		return tmp218
+	tmp248 = tmp100[*tmp100Offset : *tmp100Offset+int(4)]
+	binary.BigEndian.PutUint32(tmp248[:], uint32(p.Size))
+	*tmp100Offset += int(4)
+	tmp378 := p.Count.EncodeSlice(tmp100, tmp100Offset)
+	if tmp378 != nil {
+		return tmp378
 	}
 	return nil
 }
@@ -811,17 +811,17 @@ func (s *PacketSizeEntry) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PacketSizeEntry) Append(tmp77 []byte) ([]byte, error) {
-	tmp220 := [4]uint8{}
-	binary.BigEndian.PutUint32(tmp220[:], uint32(p.Size))
-	tmp77 = append(tmp77, tmp220[:4]...)
-	var tmp218 error
-	tmp77, tmp218 = p.Count.Append(tmp77)
+func (p *PacketSizeEntry) Append(tmp100 []byte) ([]byte, error) {
+	tmp248 := [4]uint8{}
+	binary.BigEndian.PutUint32(tmp248[:], uint32(p.Size))
+	tmp100 = append(tmp100, tmp248[:4]...)
+	var tmp378 error
+	tmp100, tmp378 = p.Count.Append(tmp100)
 
-	if tmp218 != nil {
-		return nil, tmp218
+	if tmp378 != nil {
+		return nil, tmp378
 	}
-	return tmp77, nil
+	return tmp100, nil
 }
 func (s *PacketSizeEntry) MustAppend(buf []byte) []byte {
 	var err error
@@ -832,15 +832,15 @@ func (s *PacketSizeEntry) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (p *PacketSizeEntry) Read(tmp79 io.Reader) error {
-	tmp228 := [4]uint8{}
-	if _, err := io.ReadFull(tmp79, tmp228[0:0+4]); err != nil {
+func (p *PacketSizeEntry) Read(tmp103 io.Reader) error {
+	tmp249 := [4]uint8{}
+	if _, err := io.ReadFull(tmp103, tmp249[0:0+4]); err != nil {
 		return err
 	}
-	p.Size = binary.BigEndian.Uint32(tmp228[:])
-	tmp222 := p.Count.Read(tmp79)
-	if tmp222 != nil {
-		return tmp222
+	p.Size = binary.BigEndian.Uint32(tmp249[:])
+	tmp382 := p.Count.Read(tmp103)
+	if tmp382 != nil {
+		return tmp382
 	}
 	return nil
 }
@@ -862,17 +862,17 @@ func (s *PacketSizeEntry) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (p *PacketSizeEntry) DecodeSlice(tmp79 []byte, tmp79Offset *int) error {
-	tmp228 := []uint8{}
-	if len(tmp79)-*tmp79Offset < 4 {
+func (p *PacketSizeEntry) DecodeSlice(tmp103 []byte, tmp103Offset *int) error {
+	tmp249 := []uint8{}
+	if len(tmp103)-*tmp103Offset < 4 {
 		return errors.New("not enough data to read for field \"PacketSizeEntry::Size\"")
 	}
-	tmp228 = tmp79[*tmp79Offset : *tmp79Offset+4]
-	*tmp79Offset += int(4)
-	p.Size = binary.BigEndian.Uint32(tmp228[:])
-	tmp222 := p.Count.DecodeSlice(tmp79, tmp79Offset)
-	if tmp222 != nil {
-		return tmp222
+	tmp249 = tmp103[*tmp103Offset : *tmp103Offset+4]
+	*tmp103Offset += int(4)
+	p.Size = binary.BigEndian.Uint32(tmp249[:])
+	tmp382 := p.Count.DecodeSlice(tmp103, tmp103Offset)
+	if tmp382 != nil {
+		return tmp382
 	}
 	return nil
 }
@@ -899,14 +899,14 @@ type PacketSizeDist struct {
 	Entries []PacketSizeEntry
 }
 
-func (p *PacketSizeDist) Write(tmp107 io.Writer) error {
-	tmp150 := int(0)
-	for tmp150 < len(p.Entries) {
-		tmp211 := p.Entries[tmp150].Write(tmp107)
-		if tmp211 != nil {
-			return tmp211
+func (p *PacketSizeDist) Write(tmp175 io.Writer) error {
+	tmp243 := int(0)
+	for tmp243 < len(p.Entries) {
+		tmp371 := p.Entries[tmp243].Write(tmp175)
+		if tmp371 != nil {
+			return tmp371
 		}
-		tmp150 = tmp150 + int(1)
+		tmp243 = tmp243 + int(1)
 	}
 	return nil
 }
@@ -925,14 +925,14 @@ func (s *PacketSizeDist) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PacketSizeDist) EncodeSlice(tmp107 []byte, tmp107Offset *int) error {
-	tmp150 := int(0)
-	for tmp150 < len(p.Entries) {
-		tmp211 := p.Entries[tmp150].EncodeSlice(tmp107, tmp107Offset)
-		if tmp211 != nil {
-			return tmp211
+func (p *PacketSizeDist) EncodeSlice(tmp175 []byte, tmp175Offset *int) error {
+	tmp243 := int(0)
+	for tmp243 < len(p.Entries) {
+		tmp371 := p.Entries[tmp243].EncodeSlice(tmp175, tmp175Offset)
+		if tmp371 != nil {
+			return tmp371
 		}
-		tmp150 = tmp150 + int(1)
+		tmp243 = tmp243 + int(1)
 	}
 	return nil
 }
@@ -951,18 +951,18 @@ func (s *PacketSizeDist) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (p *PacketSizeDist) Append(tmp107 []byte) ([]byte, error) {
-	tmp150 := int(0)
-	for tmp150 < len(p.Entries) {
-		var tmp211 error
-		tmp107, tmp211 = p.Entries[tmp150].Append(tmp107)
+func (p *PacketSizeDist) Append(tmp175 []byte) ([]byte, error) {
+	tmp243 := int(0)
+	for tmp243 < len(p.Entries) {
+		var tmp371 error
+		tmp175, tmp371 = p.Entries[tmp243].Append(tmp175)
 
-		if tmp211 != nil {
-			return nil, tmp211
+		if tmp371 != nil {
+			return nil, tmp371
 		}
-		tmp150 = tmp150 + int(1)
+		tmp243 = tmp243 + int(1)
 	}
-	return tmp107, nil
+	return tmp175, nil
 }
 func (s *PacketSizeDist) MustAppend(buf []byte) []byte {
 	var err error
@@ -973,17 +973,17 @@ func (s *PacketSizeDist) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (p *PacketSizeDist) Read(tmp51 io.Reader) error {
+func (p *PacketSizeDist) Read(tmp98 io.Reader) error {
 	for true {
-		tmp216 := PacketSizeEntry{}
-		tmp214 := tmp216.Read(tmp51)
-		if tmp214 != nil {
-			if tmp214 == io.EOF {
+		tmp376 := PacketSizeEntry{}
+		tmp374 := tmp376.Read(tmp98)
+		if tmp374 != nil {
+			if tmp374 == io.EOF {
 				break
 			}
-			return tmp214
+			return tmp374
 		}
-		p.Entries = append(p.Entries, tmp216)
+		p.Entries = append(p.Entries, tmp376)
 	}
 	return nil
 }
@@ -1005,14 +1005,14 @@ func (s *PacketSizeDist) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (p *PacketSizeDist) DecodeSlice(tmp51 []byte, tmp51Offset *int) error {
-	for len(tmp51)-*tmp51Offset >= 1 {
-		tmp216 := PacketSizeEntry{}
-		tmp214 := tmp216.DecodeSlice(tmp51, tmp51Offset)
-		if tmp214 != nil {
-			return tmp214
+func (p *PacketSizeDist) DecodeSlice(tmp98 []byte, tmp98Offset *int) error {
+	for len(tmp98)-*tmp98Offset >= 1 {
+		tmp376 := PacketSizeEntry{}
+		tmp374 := tmp376.DecodeSlice(tmp98, tmp98Offset)
+		if tmp374 != nil {
+			return tmp374
 		}
-		p.Entries = append(p.Entries, tmp216)
+		p.Entries = append(p.Entries, tmp376)
 	}
 	return nil
 }
@@ -1040,21 +1040,21 @@ type ISNEntry struct {
 	Count Varint
 }
 
-func (i *ISNEntry) Write(tmp70 io.Writer) error {
-	tmp70ByteIO, _ := tmp70.(io.ByteWriter)
-	_ = tmp70ByteIO
-	if tmp70ByteIO != nil {
-		if err := tmp70ByteIO.WriteByte(i.Byte); err != nil {
+func (i *ISNEntry) Write(tmp92 io.Writer) error {
+	tmp92ByteIO, _ := tmp92.(io.ByteWriter)
+	_ = tmp92ByteIO
+	if tmp92ByteIO != nil {
+		if err := tmp92ByteIO.WriteByte(i.Byte); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tmp70.Write([]byte{i.Byte}); err != nil {
+		if _, err := tmp92.Write([]byte{i.Byte}); err != nil {
 			return err
 		}
 	}
-	tmp199 := i.Count.Write(tmp70)
-	if tmp199 != nil {
-		return tmp199
+	tmp358 := i.Count.Write(tmp92)
+	if tmp358 != nil {
+		return tmp358
 	}
 	return nil
 }
@@ -1073,17 +1073,17 @@ func (s *ISNEntry) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (i *ISNEntry) EncodeSlice(tmp70 []byte, tmp70Offset *int) error {
-	tmp202 := []uint8{}
-	if len(tmp70)-*tmp70Offset < int(1) {
+func (i *ISNEntry) EncodeSlice(tmp92 []byte, tmp92Offset *int) error {
+	tmp361 := []uint8{}
+	if len(tmp92)-*tmp92Offset < int(1) {
 		return errors.New("not enough space to reserve data for field \"ISNEntry::Byte\"")
 	}
-	tmp202 = tmp70[*tmp70Offset : *tmp70Offset+int(1)]
-	tmp202[0] = i.Byte
-	*tmp70Offset += int(1)
-	tmp199 := i.Count.EncodeSlice(tmp70, tmp70Offset)
-	if tmp199 != nil {
-		return tmp199
+	tmp361 = tmp92[*tmp92Offset : *tmp92Offset+int(1)]
+	tmp361[0] = i.Byte
+	*tmp92Offset += int(1)
+	tmp358 := i.Count.EncodeSlice(tmp92, tmp92Offset)
+	if tmp358 != nil {
+		return tmp358
 	}
 	return nil
 }
@@ -1102,17 +1102,17 @@ func (s *ISNEntry) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (i *ISNEntry) Append(tmp70 []byte) ([]byte, error) {
-	tmp202 := [1]uint8{}
-	tmp202[0] = i.Byte
-	tmp70 = append(tmp70, tmp202[:1]...)
-	var tmp199 error
-	tmp70, tmp199 = i.Count.Append(tmp70)
+func (i *ISNEntry) Append(tmp92 []byte) ([]byte, error) {
+	tmp361 := [1]uint8{}
+	tmp361[0] = i.Byte
+	tmp92 = append(tmp92, tmp361[:1]...)
+	var tmp358 error
+	tmp92, tmp358 = i.Count.Append(tmp92)
 
-	if tmp199 != nil {
-		return nil, tmp199
+	if tmp358 != nil {
+		return nil, tmp358
 	}
-	return tmp70, nil
+	return tmp92, nil
 }
 func (s *ISNEntry) MustAppend(buf []byte) []byte {
 	var err error
@@ -1123,12 +1123,12 @@ func (s *ISNEntry) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (i *ISNEntry) Read(tmp72 io.Reader) error {
-	tmp72ByteIO, _ := tmp72.(io.ByteReader)
-	_ = tmp72ByteIO
-	if tmp72ByteIO != nil {
+func (i *ISNEntry) Read(tmp94 io.Reader) error {
+	tmp94ByteIO, _ := tmp94.(io.ByteReader)
+	_ = tmp94ByteIO
+	if tmp94ByteIO != nil {
 		var err error
-		i.Byte, err = tmp72ByteIO.ReadByte()
+		i.Byte, err = tmp94ByteIO.ReadByte()
 		if err != nil {
 			return err
 		}
@@ -1136,7 +1136,7 @@ func (i *ISNEntry) Read(tmp72 io.Reader) error {
 		var err error
 		var n int
 		buf := [1]byte{0}
-		if n, err = io.ReadFull(tmp72, buf[:]); err != nil {
+		if n, err = io.ReadFull(tmp94, buf[:]); err != nil {
 			return err
 		}
 		if n != 1 {
@@ -1144,9 +1144,9 @@ func (i *ISNEntry) Read(tmp72 io.Reader) error {
 		}
 		i.Byte = buf[0]
 	}
-	tmp204 := i.Count.Read(tmp72)
-	if tmp204 != nil {
-		return tmp204
+	tmp363 := i.Count.Read(tmp94)
+	if tmp363 != nil {
+		return tmp363
 	}
 	return nil
 }
@@ -1168,17 +1168,17 @@ func (s *ISNEntry) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (i *ISNEntry) DecodeSlice(tmp72 []byte, tmp72Offset *int) error {
-	tmp206 := []uint8{}
-	if len(tmp72)-*tmp72Offset < 1 {
+func (i *ISNEntry) DecodeSlice(tmp94 []byte, tmp94Offset *int) error {
+	tmp366 := []uint8{}
+	if len(tmp94)-*tmp94Offset < 1 {
 		return errors.New("not enough data to read for field \"ISNEntry::Byte\"")
 	}
-	tmp206 = tmp72[*tmp72Offset : *tmp72Offset+1]
-	*tmp72Offset += int(1)
-	i.Byte = tmp206[0]
-	tmp204 := i.Count.DecodeSlice(tmp72, tmp72Offset)
-	if tmp204 != nil {
-		return tmp204
+	tmp366 = tmp94[*tmp94Offset : *tmp94Offset+1]
+	*tmp94Offset += int(1)
+	i.Byte = tmp366[0]
+	tmp363 := i.Count.DecodeSlice(tmp94, tmp94Offset)
+	if tmp363 != nil {
+		return tmp363
 	}
 	return nil
 }
@@ -1205,14 +1205,14 @@ type ISNLeastSignificantByteMap struct {
 	Entries []ISNEntry
 }
 
-func (i *ISNLeastSignificantByteMap) Write(tmp99 io.Writer) error {
-	tmp144 := int(0)
-	for tmp144 < len(i.Entries) {
-		tmp192 := i.Entries[tmp144].Write(tmp99)
-		if tmp192 != nil {
-			return tmp192
+func (i *ISNLeastSignificantByteMap) Write(tmp169 io.Writer) error {
+	tmp237 := int(0)
+	for tmp237 < len(i.Entries) {
+		tmp351 := i.Entries[tmp237].Write(tmp169)
+		if tmp351 != nil {
+			return tmp351
 		}
-		tmp144 = tmp144 + int(1)
+		tmp237 = tmp237 + int(1)
 	}
 	return nil
 }
@@ -1231,14 +1231,14 @@ func (s *ISNLeastSignificantByteMap) MustEncodeCopy(reserved []byte) []byte {
 	}
 	return buf
 }
-func (i *ISNLeastSignificantByteMap) EncodeSlice(tmp99 []byte, tmp99Offset *int) error {
-	tmp144 := int(0)
-	for tmp144 < len(i.Entries) {
-		tmp192 := i.Entries[tmp144].EncodeSlice(tmp99, tmp99Offset)
-		if tmp192 != nil {
-			return tmp192
+func (i *ISNLeastSignificantByteMap) EncodeSlice(tmp169 []byte, tmp169Offset *int) error {
+	tmp237 := int(0)
+	for tmp237 < len(i.Entries) {
+		tmp351 := i.Entries[tmp237].EncodeSlice(tmp169, tmp169Offset)
+		if tmp351 != nil {
+			return tmp351
 		}
-		tmp144 = tmp144 + int(1)
+		tmp237 = tmp237 + int(1)
 	}
 	return nil
 }
@@ -1257,18 +1257,18 @@ func (s *ISNLeastSignificantByteMap) MustEncode(reserved []byte) []byte {
 	}
 	return buf
 }
-func (i *ISNLeastSignificantByteMap) Append(tmp99 []byte) ([]byte, error) {
-	tmp144 := int(0)
-	for tmp144 < len(i.Entries) {
-		var tmp192 error
-		tmp99, tmp192 = i.Entries[tmp144].Append(tmp99)
+func (i *ISNLeastSignificantByteMap) Append(tmp169 []byte) ([]byte, error) {
+	tmp237 := int(0)
+	for tmp237 < len(i.Entries) {
+		var tmp351 error
+		tmp169, tmp351 = i.Entries[tmp237].Append(tmp169)
 
-		if tmp192 != nil {
-			return nil, tmp192
+		if tmp351 != nil {
+			return nil, tmp351
 		}
-		tmp144 = tmp144 + int(1)
+		tmp237 = tmp237 + int(1)
 	}
-	return tmp99, nil
+	return tmp169, nil
 }
 func (s *ISNLeastSignificantByteMap) MustAppend(buf []byte) []byte {
 	var err error
@@ -1279,17 +1279,17 @@ func (s *ISNLeastSignificantByteMap) MustAppend(buf []byte) []byte {
 	return buf
 }
 
-func (i *ISNLeastSignificantByteMap) Read(tmp46 io.Reader) error {
+func (i *ISNLeastSignificantByteMap) Read(tmp91 io.Reader) error {
 	for true {
-		tmp197 := ISNEntry{}
-		tmp195 := tmp197.Read(tmp46)
-		if tmp195 != nil {
-			if tmp195 == io.EOF {
+		tmp356 := ISNEntry{}
+		tmp354 := tmp356.Read(tmp91)
+		if tmp354 != nil {
+			if tmp354 == io.EOF {
 				break
 			}
-			return tmp195
+			return tmp354
 		}
-		i.Entries = append(i.Entries, tmp197)
+		i.Entries = append(i.Entries, tmp356)
 	}
 	return nil
 }
@@ -1311,14 +1311,14 @@ func (s *ISNLeastSignificantByteMap) DecodeExactCopy(buf []byte) error {
 	}
 	return nil
 }
-func (i *ISNLeastSignificantByteMap) DecodeSlice(tmp46 []byte, tmp46Offset *int) error {
-	for len(tmp46)-*tmp46Offset >= 1 {
-		tmp197 := ISNEntry{}
-		tmp195 := tmp197.DecodeSlice(tmp46, tmp46Offset)
-		if tmp195 != nil {
-			return tmp195
+func (i *ISNLeastSignificantByteMap) DecodeSlice(tmp91 []byte, tmp91Offset *int) error {
+	for len(tmp91)-*tmp91Offset >= 1 {
+		tmp356 := ISNEntry{}
+		tmp354 := tmp356.DecodeSlice(tmp91, tmp91Offset)
+		if tmp354 != nil {
+			return tmp354
 		}
-		i.Entries = append(i.Entries, tmp197)
+		i.Entries = append(i.Entries, tmp356)
 	}
 	return nil
 }
@@ -1331,6 +1331,637 @@ func (s *ISNLeastSignificantByteMap) Decode(buf []byte) ([]byte, error) {
 	return buf[offset:], nil
 }
 func (s *ISNLeastSignificantByteMap) DecodeExact(buf []byte) error {
+	remain, err := s.Decode(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+
+type tmp347 struct {
+	Prefix4 [4]uint8
+}
+
+func (v *tmp347) isVariant125() {}
+
+type tmp345 struct {
+	Prefix6 [8]uint8
+}
+
+func (v *tmp345) isVariant125() {}
+
+type Variant125 interface {
+	isVariant125()
+}
+
+type QUICLongCountEntry struct {
+	Family    Family
+	DestPort  uint16
+	tmp235    Variant125
+	Version   uint32
+	FirstBits uint8
+	DcidLen   uint8
+	ScidLen   uint8
+	Flags     uint8
+	Count     Varint
+}
+
+func (q *QUICLongCountEntry) Prefix4() *[4]uint8 {
+	if q.Family == Family_Ipv4 {
+		tmp346, ok := q.tmp235.(*tmp347)
+		if !ok {
+			return nil
+		}
+		_ = tmp346 // to prevent unused warnings
+		return &tmp346.Prefix4
+	}
+	return nil
+}
+func (q *QUICLongCountEntry) SetPrefix4(tmp289 [4]uint8) bool {
+	if q.Family == Family_Ipv4 {
+		tmp346, ok := q.tmp235.(*tmp347)
+		if !ok {
+			tmp346 = &tmp347{}
+			q.tmp235 = tmp346
+		}
+		_ = tmp346 // to prevent unused warnings
+		tmp346.Prefix4 = tmp289
+		return true
+	}
+	return false
+}
+
+func (q *QUICLongCountEntry) Prefix6() *[8]uint8 {
+	if q.Family == Family_Ipv4 {
+		return nil
+	} else if q.Family == Family_Ipv6 {
+		tmp344, ok := q.tmp235.(*tmp345)
+		if !ok {
+			return nil
+		}
+		_ = tmp344 // to prevent unused warnings
+		return &tmp344.Prefix6
+	}
+	return nil
+}
+func (q *QUICLongCountEntry) SetPrefix6(tmp286 [8]uint8) bool {
+	if q.Family == Family_Ipv4 {
+		return false
+	} else if q.Family == Family_Ipv6 {
+		tmp344, ok := q.tmp235.(*tmp345)
+		if !ok {
+			tmp344 = &tmp345{}
+			q.tmp235 = tmp344
+		}
+		_ = tmp344 // to prevent unused warnings
+		tmp344.Prefix6 = tmp286
+		return true
+	}
+	return false
+}
+
+func (q *QUICLongCountEntry) Write(tmp14 io.Writer) error {
+	tmp314 := [1]uint8{}
+	tmp314[0] = uint8(q.Family)
+	if _, err := tmp14.Write(tmp314[:1]); err != nil {
+		return err
+	}
+	tmp311 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp311[:], uint16(q.DestPort))
+	if _, err := tmp14.Write(tmp311[:2]); err != nil {
+		return err
+	}
+	if q.Family == Family_Ipv4 {
+		tmp346, ok := q.tmp235.(*tmp347)
+		if !ok {
+			return errors.New("invalid union type for encoding")
+		}
+		_ = tmp346 // to prevent unused warnings
+		if _, err := tmp14.Write(tmp346.Prefix4[:4]); err != nil {
+			return err
+		}
+	} else if q.Family == Family_Ipv6 {
+		tmp344, ok := q.tmp235.(*tmp345)
+		if !ok {
+			return errors.New("invalid union type for encoding")
+		}
+		_ = tmp344 // to prevent unused warnings
+		if _, err := tmp14.Write(tmp344.Prefix6[:8]); err != nil {
+			return err
+		}
+	}
+	tmp305 := [4]uint8{}
+	binary.BigEndian.PutUint32(tmp305[:], uint32(q.Version))
+	if _, err := tmp14.Write(tmp305[:4]); err != nil {
+		return err
+	}
+	tmp303 := [1]uint8{}
+	tmp303[0] = q.FirstBits
+	if _, err := tmp14.Write(tmp303[:1]); err != nil {
+		return err
+	}
+	tmp300 := [1]uint8{}
+	tmp300[0] = q.DcidLen
+	if _, err := tmp14.Write(tmp300[:1]); err != nil {
+		return err
+	}
+	tmp297 := [1]uint8{}
+	tmp297[0] = q.ScidLen
+	if _, err := tmp14.Write(tmp297[:1]); err != nil {
+		return err
+	}
+	tmp294 := [1]uint8{}
+	tmp294[0] = q.Flags
+	if _, err := tmp14.Write(tmp294[:1]); err != nil {
+		return err
+	}
+	tmp291 := q.Count.Write(tmp14)
+	if tmp291 != nil {
+		return tmp291
+	}
+	return nil
+}
+func (s *QUICLongCountEntry) EncodeCopy(reserved []byte) ([]byte, error) {
+	buf := bytes.NewBuffer(reserved)
+	err := s.Write(buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+func (s *QUICLongCountEntry) MustEncodeCopy(reserved []byte) []byte {
+	buf, err := s.EncodeCopy(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (q *QUICLongCountEntry) EncodeSlice(tmp14 []byte, tmp14Offset *int) error {
+	tmp314 := []uint8{}
+	if len(tmp14)-*tmp14Offset < int(1) {
+		return errors.New("not enough space to reserve data for field \"QUICLongCountEntry::Family\"")
+	}
+	tmp314 = tmp14[*tmp14Offset : *tmp14Offset+int(1)]
+	tmp314[0] = uint8(q.Family)
+	*tmp14Offset += int(1)
+	tmp311 := []uint8{}
+	if len(tmp14)-*tmp14Offset < int(2) {
+		return errors.New("not enough space to reserve data for field \"QUICLongCountEntry::DestPort\"")
+	}
+	tmp311 = tmp14[*tmp14Offset : *tmp14Offset+int(2)]
+	binary.BigEndian.PutUint16(tmp311[:], uint16(q.DestPort))
+	*tmp14Offset += int(2)
+	if q.Family == Family_Ipv4 {
+		tmp346, ok := q.tmp235.(*tmp347)
+		if !ok {
+			return errors.New("invalid union type for encoding")
+		}
+		_ = tmp346 // to prevent unused warnings
+		if len(tmp14)-*tmp14Offset < int(4) {
+			return errors.New("not enough space to write for field \"QUICLongCountEntry::tmp235::Prefix4\"")
+		}
+		copy(tmp14[*tmp14Offset:*tmp14Offset+int(4)], tmp346.Prefix4[:])
+		*tmp14Offset += int(4)
+	} else if q.Family == Family_Ipv6 {
+		tmp344, ok := q.tmp235.(*tmp345)
+		if !ok {
+			return errors.New("invalid union type for encoding")
+		}
+		_ = tmp344 // to prevent unused warnings
+		if len(tmp14)-*tmp14Offset < int(8) {
+			return errors.New("not enough space to write for field \"QUICLongCountEntry::tmp235::Prefix6\"")
+		}
+		copy(tmp14[*tmp14Offset:*tmp14Offset+int(8)], tmp344.Prefix6[:])
+		*tmp14Offset += int(8)
+	}
+	tmp305 := []uint8{}
+	if len(tmp14)-*tmp14Offset < int(4) {
+		return errors.New("not enough space to reserve data for field \"QUICLongCountEntry::Version\"")
+	}
+	tmp305 = tmp14[*tmp14Offset : *tmp14Offset+int(4)]
+	binary.BigEndian.PutUint32(tmp305[:], uint32(q.Version))
+	*tmp14Offset += int(4)
+	tmp303 := []uint8{}
+	if len(tmp14)-*tmp14Offset < int(1) {
+		return errors.New("not enough space to reserve data for field \"QUICLongCountEntry::FirstBits\"")
+	}
+	tmp303 = tmp14[*tmp14Offset : *tmp14Offset+int(1)]
+	tmp303[0] = q.FirstBits
+	*tmp14Offset += int(1)
+	tmp300 := []uint8{}
+	if len(tmp14)-*tmp14Offset < int(1) {
+		return errors.New("not enough space to reserve data for field \"QUICLongCountEntry::DcidLen\"")
+	}
+	tmp300 = tmp14[*tmp14Offset : *tmp14Offset+int(1)]
+	tmp300[0] = q.DcidLen
+	*tmp14Offset += int(1)
+	tmp297 := []uint8{}
+	if len(tmp14)-*tmp14Offset < int(1) {
+		return errors.New("not enough space to reserve data for field \"QUICLongCountEntry::ScidLen\"")
+	}
+	tmp297 = tmp14[*tmp14Offset : *tmp14Offset+int(1)]
+	tmp297[0] = q.ScidLen
+	*tmp14Offset += int(1)
+	tmp294 := []uint8{}
+	if len(tmp14)-*tmp14Offset < int(1) {
+		return errors.New("not enough space to reserve data for field \"QUICLongCountEntry::Flags\"")
+	}
+	tmp294 = tmp14[*tmp14Offset : *tmp14Offset+int(1)]
+	tmp294[0] = q.Flags
+	*tmp14Offset += int(1)
+	tmp291 := q.Count.EncodeSlice(tmp14, tmp14Offset)
+	if tmp291 != nil {
+		return tmp291
+	}
+	return nil
+}
+func (s *QUICLongCountEntry) Encode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.EncodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:offset], nil
+}
+func (s *QUICLongCountEntry) MustEncode(reserved []byte) []byte {
+	buf, err := s.Encode(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (q *QUICLongCountEntry) Append(tmp14 []byte) ([]byte, error) {
+	tmp314 := [1]uint8{}
+	tmp314[0] = uint8(q.Family)
+	tmp14 = append(tmp14, tmp314[:1]...)
+	tmp311 := [2]uint8{}
+	binary.BigEndian.PutUint16(tmp311[:], uint16(q.DestPort))
+	tmp14 = append(tmp14, tmp311[:2]...)
+	if q.Family == Family_Ipv4 {
+		tmp346, ok := q.tmp235.(*tmp347)
+		if !ok {
+			return nil, errors.New("invalid union type for encoding")
+		}
+		_ = tmp346 // to prevent unused warnings
+		tmp14 = append(tmp14, tmp346.Prefix4[:4]...)
+	} else if q.Family == Family_Ipv6 {
+		tmp344, ok := q.tmp235.(*tmp345)
+		if !ok {
+			return nil, errors.New("invalid union type for encoding")
+		}
+		_ = tmp344 // to prevent unused warnings
+		tmp14 = append(tmp14, tmp344.Prefix6[:8]...)
+	}
+	tmp305 := [4]uint8{}
+	binary.BigEndian.PutUint32(tmp305[:], uint32(q.Version))
+	tmp14 = append(tmp14, tmp305[:4]...)
+	tmp303 := [1]uint8{}
+	tmp303[0] = q.FirstBits
+	tmp14 = append(tmp14, tmp303[:1]...)
+	tmp300 := [1]uint8{}
+	tmp300[0] = q.DcidLen
+	tmp14 = append(tmp14, tmp300[:1]...)
+	tmp297 := [1]uint8{}
+	tmp297[0] = q.ScidLen
+	tmp14 = append(tmp14, tmp297[:1]...)
+	tmp294 := [1]uint8{}
+	tmp294[0] = q.Flags
+	tmp14 = append(tmp14, tmp294[:1]...)
+	var tmp291 error
+	tmp14, tmp291 = q.Count.Append(tmp14)
+
+	if tmp291 != nil {
+		return nil, tmp291
+	}
+	return tmp14, nil
+}
+func (s *QUICLongCountEntry) MustAppend(buf []byte) []byte {
+	var err error
+	buf, err = s.Append(buf)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+
+func (q *QUICLongCountEntry) Read(tmp15 io.Reader) error {
+	tmp341 := uint8(0)
+	tmp340 := [1]uint8{}
+	if _, err := io.ReadFull(tmp15, tmp340[0:0+1]); err != nil {
+		return err
+	}
+	tmp341 = tmp340[0]
+	q.Family = Family(tmp341)
+	tmp337 := [2]uint8{}
+	if _, err := io.ReadFull(tmp15, tmp337[0:0+2]); err != nil {
+		return err
+	}
+	q.DestPort = binary.BigEndian.Uint16(tmp337[:])
+	if q.Family == Family_Ipv4 {
+		tmp346, ok := q.tmp235.(*tmp347)
+		if !ok {
+			tmp346 = &tmp347{}
+			q.tmp235 = tmp346
+		}
+		_ = tmp346 // to prevent unused warnings
+		if _, err := io.ReadFull(tmp15, tmp346.Prefix4[0:0+4]); err != nil {
+			return err
+		}
+	} else if q.Family == Family_Ipv6 {
+		tmp344, ok := q.tmp235.(*tmp345)
+		if !ok {
+			tmp344 = &tmp345{}
+			q.tmp235 = tmp344
+		}
+		_ = tmp344 // to prevent unused warnings
+		if _, err := io.ReadFull(tmp15, tmp344.Prefix6[0:0+8]); err != nil {
+			return err
+		}
+	}
+	tmp331 := [4]uint8{}
+	if _, err := io.ReadFull(tmp15, tmp331[0:0+4]); err != nil {
+		return err
+	}
+	q.Version = binary.BigEndian.Uint32(tmp331[:])
+	tmp329 := [1]uint8{}
+	if _, err := io.ReadFull(tmp15, tmp329[0:0+1]); err != nil {
+		return err
+	}
+	q.FirstBits = tmp329[0]
+	tmp326 := [1]uint8{}
+	if _, err := io.ReadFull(tmp15, tmp326[0:0+1]); err != nil {
+		return err
+	}
+	q.DcidLen = tmp326[0]
+	tmp323 := [1]uint8{}
+	if _, err := io.ReadFull(tmp15, tmp323[0:0+1]); err != nil {
+		return err
+	}
+	q.ScidLen = tmp323[0]
+	tmp320 := [1]uint8{}
+	if _, err := io.ReadFull(tmp15, tmp320[0:0+1]); err != nil {
+		return err
+	}
+	q.Flags = tmp320[0]
+	tmp317 := q.Count.Read(tmp15)
+	if tmp317 != nil {
+		return tmp317
+	}
+	return nil
+}
+func (s *QUICLongCountEntry) DecodeCopy(buf []byte) ([]byte, error) {
+	r := bytes.NewReader(buf)
+	err := s.Read(r)
+	if err != nil {
+		return nil, err
+	}
+	return buf[int(r.Size())-r.Len():], nil
+}
+func (s *QUICLongCountEntry) DecodeExactCopy(buf []byte) error {
+	remain, err := s.DecodeCopy(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+func (q *QUICLongCountEntry) DecodeSlice(tmp15 []byte, tmp15Offset *int) error {
+	tmp341 := uint8(0)
+	tmp340 := []uint8{}
+	if len(tmp15)-*tmp15Offset < 1 {
+		return errors.New("not enough data to read for field \"QUICLongCountEntry::Family\"")
+	}
+	tmp340 = tmp15[*tmp15Offset : *tmp15Offset+1]
+	*tmp15Offset += int(1)
+	tmp341 = tmp340[0]
+	q.Family = Family(tmp341)
+	tmp337 := []uint8{}
+	if len(tmp15)-*tmp15Offset < 2 {
+		return errors.New("not enough data to read for field \"QUICLongCountEntry::DestPort\"")
+	}
+	tmp337 = tmp15[*tmp15Offset : *tmp15Offset+2]
+	*tmp15Offset += int(2)
+	q.DestPort = binary.BigEndian.Uint16(tmp337[:])
+	if q.Family == Family_Ipv4 {
+		tmp346, ok := q.tmp235.(*tmp347)
+		if !ok {
+			tmp346 = &tmp347{}
+			q.tmp235 = tmp346
+		}
+		_ = tmp346 // to prevent unused warnings
+		if len(tmp15)-*tmp15Offset < 4 {
+			return errors.New("not enough data to read for field \"QUICLongCountEntry::tmp235::Prefix4\"")
+		}
+		copy(tmp346.Prefix4[:], tmp15[*tmp15Offset:*tmp15Offset+4])
+		*tmp15Offset += int(4)
+	} else if q.Family == Family_Ipv6 {
+		tmp344, ok := q.tmp235.(*tmp345)
+		if !ok {
+			tmp344 = &tmp345{}
+			q.tmp235 = tmp344
+		}
+		_ = tmp344 // to prevent unused warnings
+		if len(tmp15)-*tmp15Offset < 8 {
+			return errors.New("not enough data to read for field \"QUICLongCountEntry::tmp235::Prefix6\"")
+		}
+		copy(tmp344.Prefix6[:], tmp15[*tmp15Offset:*tmp15Offset+8])
+		*tmp15Offset += int(8)
+	}
+	tmp331 := []uint8{}
+	if len(tmp15)-*tmp15Offset < 4 {
+		return errors.New("not enough data to read for field \"QUICLongCountEntry::Version\"")
+	}
+	tmp331 = tmp15[*tmp15Offset : *tmp15Offset+4]
+	*tmp15Offset += int(4)
+	q.Version = binary.BigEndian.Uint32(tmp331[:])
+	tmp329 := []uint8{}
+	if len(tmp15)-*tmp15Offset < 1 {
+		return errors.New("not enough data to read for field \"QUICLongCountEntry::FirstBits\"")
+	}
+	tmp329 = tmp15[*tmp15Offset : *tmp15Offset+1]
+	*tmp15Offset += int(1)
+	q.FirstBits = tmp329[0]
+	tmp326 := []uint8{}
+	if len(tmp15)-*tmp15Offset < 1 {
+		return errors.New("not enough data to read for field \"QUICLongCountEntry::DcidLen\"")
+	}
+	tmp326 = tmp15[*tmp15Offset : *tmp15Offset+1]
+	*tmp15Offset += int(1)
+	q.DcidLen = tmp326[0]
+	tmp323 := []uint8{}
+	if len(tmp15)-*tmp15Offset < 1 {
+		return errors.New("not enough data to read for field \"QUICLongCountEntry::ScidLen\"")
+	}
+	tmp323 = tmp15[*tmp15Offset : *tmp15Offset+1]
+	*tmp15Offset += int(1)
+	q.ScidLen = tmp323[0]
+	tmp320 := []uint8{}
+	if len(tmp15)-*tmp15Offset < 1 {
+		return errors.New("not enough data to read for field \"QUICLongCountEntry::Flags\"")
+	}
+	tmp320 = tmp15[*tmp15Offset : *tmp15Offset+1]
+	*tmp15Offset += int(1)
+	q.Flags = tmp320[0]
+	tmp317 := q.Count.DecodeSlice(tmp15, tmp15Offset)
+	if tmp317 != nil {
+		return tmp317
+	}
+	return nil
+}
+func (s *QUICLongCountEntry) Decode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.DecodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[offset:], nil
+}
+func (s *QUICLongCountEntry) DecodeExact(buf []byte) error {
+	remain, err := s.Decode(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+
+type QUICLongCount struct {
+	Entries []QUICLongCountEntry
+}
+
+func (q *QUICLongCount) Write(tmp155 io.Writer) error {
+	tmp219 := int(0)
+	for tmp219 < len(q.Entries) {
+		tmp278 := q.Entries[tmp219].Write(tmp155)
+		if tmp278 != nil {
+			return tmp278
+		}
+		tmp219 = tmp219 + int(1)
+	}
+	return nil
+}
+func (s *QUICLongCount) EncodeCopy(reserved []byte) ([]byte, error) {
+	buf := bytes.NewBuffer(reserved)
+	err := s.Write(buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+func (s *QUICLongCount) MustEncodeCopy(reserved []byte) []byte {
+	buf, err := s.EncodeCopy(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (q *QUICLongCount) EncodeSlice(tmp155 []byte, tmp155Offset *int) error {
+	tmp219 := int(0)
+	for tmp219 < len(q.Entries) {
+		tmp278 := q.Entries[tmp219].EncodeSlice(tmp155, tmp155Offset)
+		if tmp278 != nil {
+			return tmp278
+		}
+		tmp219 = tmp219 + int(1)
+	}
+	return nil
+}
+func (s *QUICLongCount) Encode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.EncodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:offset], nil
+}
+func (s *QUICLongCount) MustEncode(reserved []byte) []byte {
+	buf, err := s.Encode(reserved)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+func (q *QUICLongCount) Append(tmp155 []byte) ([]byte, error) {
+	tmp219 := int(0)
+	for tmp219 < len(q.Entries) {
+		var tmp278 error
+		tmp155, tmp278 = q.Entries[tmp219].Append(tmp155)
+
+		if tmp278 != nil {
+			return nil, tmp278
+		}
+		tmp219 = tmp219 + int(1)
+	}
+	return tmp155, nil
+}
+func (s *QUICLongCount) MustAppend(buf []byte) []byte {
+	var err error
+	buf, err = s.Append(buf)
+	if err != nil {
+		panic(err)
+	}
+	return buf
+}
+
+func (q *QUICLongCount) Read(tmp85 io.Reader) error {
+	for true {
+		tmp283 := QUICLongCountEntry{}
+		tmp281 := tmp283.Read(tmp85)
+		if tmp281 != nil {
+			if tmp281 == io.EOF {
+				break
+			}
+			return tmp281
+		}
+		q.Entries = append(q.Entries, tmp283)
+	}
+	return nil
+}
+func (s *QUICLongCount) DecodeCopy(buf []byte) ([]byte, error) {
+	r := bytes.NewReader(buf)
+	err := s.Read(r)
+	if err != nil {
+		return nil, err
+	}
+	return buf[int(r.Size())-r.Len():], nil
+}
+func (s *QUICLongCount) DecodeExactCopy(buf []byte) error {
+	remain, err := s.DecodeCopy(buf)
+	if err != nil {
+		return err
+	}
+	if len(remain) != 0 {
+		return fmt.Errorf("expect no remaining bytes but got %d bytes", len(remain))
+	}
+	return nil
+}
+func (q *QUICLongCount) DecodeSlice(tmp85 []byte, tmp85Offset *int) error {
+	for len(tmp85)-*tmp85Offset >= 1 {
+		tmp283 := QUICLongCountEntry{}
+		tmp281 := tmp283.DecodeSlice(tmp85, tmp85Offset)
+		if tmp281 != nil {
+			return tmp281
+		}
+		q.Entries = append(q.Entries, tmp283)
+	}
+	return nil
+}
+func (s *QUICLongCount) Decode(buf []byte) ([]byte, error) {
+	var offset int
+	err := s.DecodeSlice(buf, &offset)
+	if err != nil {
+		return nil, err
+	}
+	return buf[offset:], nil
+}
+func (s *QUICLongCount) DecodeExact(buf []byte) error {
 	remain, err := s.Decode(buf)
 	if err != nil {
 		return err

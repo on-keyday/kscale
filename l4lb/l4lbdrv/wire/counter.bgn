@@ -52,3 +52,26 @@ format ISNEntry:
 
 format ISNLeastSignificantByteMap:
     entries :[..]ISNEntry
+
+# One source × dest-port × QUIC long header × count entry (lb.c
+# quic_long_counters_map; carried in pbstat.L4lbStat.quic_long_headers).
+# The header fields are the bytes the client sent, uninterpreted: version
+# (0 = Version Negotiation), first_bits = first byte & 0xf0 (0x80 header
+# form, 0x40 fixed bit, 0x30 long packet type), the DCID / SCID length
+# bytes. flags bit 0: the datagram ended before its SCID length byte
+# (scid_len is 0 then). ipv6 carries the /64 prefix, as SrcIPCountEntry.
+format QUICLongCountEntry:
+    family     :Family
+    dest_port  :ub16
+    match family:
+        Family.ipv4 => prefix4 :[4]u8
+        Family.ipv6 => prefix6 :[8]u8
+    version    :ub32
+    first_bits :u8
+    dcid_len   :u8
+    scid_len   :u8
+    flags      :u8
+    count      :varint.Varint
+
+format QUICLongCount:
+    entries :[..]QUICLongCountEntry

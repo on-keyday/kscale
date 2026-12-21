@@ -1181,7 +1181,7 @@ struct packet_size_map {
   __type(value, __u64);
 } packet_size_map SEC(".maps");
 
-__always_inline void bump_src_counter(void* map, struct ip_key_t* key) {
+__always_inline void bump_src_counter(void* map, void* key) {
     __u64* counter = bpf_map_lookup_elem(map, key);
     if(!counter) {
         // because map is per-cpu, we can safely create new entry
@@ -1227,6 +1227,100 @@ __always_inline void count_src_ip(uint8_t* src_ip, uint8_t ip_version,uint8_t pr
     if(pure_syn) {
         bump_src_counter(&src_ip_syn_counters_map, &key);
     }
+}
+
+// quic_long_counters_map counts, per source, the VIP-bound UDP datagrams whose
+// payload starts like a QUIC long header (RFC 8999 section 5.1: the first
+// byte's high bit set, a 32-bit version, the DCID length, the DCID, the SCID
+// length), by what that header says. It is counted before the source block,
+// the port filter and the port routes decide the datagram, so it also holds
+// what this node drops or sends to another node: datagrams no backend's QUIC
+// stack ever reads. Any UDP port counts: dest_port tells the QUIC port from
+// payloads that only happen to start with a byte of 0x80 or more.
+//
+// The fields are the bytes as sent, uninterpreted: version in network order
+// (0 = Version Negotiation, a greasing or unknown version included),
+// first_bits = first byte & 0xf0 (0x80 header form, 0x40 the fixed bit of
+// QUIC v1/v2, 0x30 the long packet type, whose meaning depends on the version;
+// the low four bits are header-protected and left out), dcid_len / scid_len
+// 0..255 as RFC 8999 allows (v1 and v2 allow at most 20). A datagram that ends
+// before its SCID length byte counts with QUIC_LONG_FLAG_NO_SCID_LEN and
+// scid_len 0; one shorter than first byte + version + DCID length is not
+// counted.
+//
+// Not a go: struct: l4lbdrv asserts the layout of every go: struct in the
+// object it loads, so a new one would make an object built before this map
+// fail to load. l4lbdrv mirrors the key by hand (quicLongKey) and reads the
+// map only when its key size is this one.
+#define QUIC_LONG_COUNTERS_SIZE 1024
+#define QUIC_LONG_FLAG_NO_SCID_LEN 0x01
+#define QUIC_LONG_FIXED_LEN 6 // first byte, version, DCID length
+
+struct quic_long_key {
+    uint8_t family;         // IP_KEY_FAMILY_*
+    uint8_t first_bits;     // first byte & 0xf0
+    uint16_t dest_port;     // network byte order
+    uint8_t version[4];     // as sent
+    uint8_t dcid_len;
+    uint8_t scid_len;
+    uint8_t flags;          // QUIC_LONG_FLAG_*
+    uint8_t pad;            // always 0 (part of the hash key)
+    uint8_t addr_prefix[8]; // as ip_key_t: the IPv4 address, or the IPv6 /64
+} PACKED;
+
+_Static_assert(sizeof(struct quic_long_key) == 20, "quic_long_key is mirrored in l4lbdrv (quicLongKey)");
+_Static_assert(__builtin_offsetof(struct quic_long_key, version) == 4, "quic_long_key is mirrored in l4lbdrv (quicLongKey)");
+_Static_assert(__builtin_offsetof(struct quic_long_key, dcid_len) == 8, "quic_long_key is mirrored in l4lbdrv (quicLongKey)");
+_Static_assert(__builtin_offsetof(struct quic_long_key, addr_prefix) == 12, "quic_long_key is mirrored in l4lbdrv (quicLongKey)");
+
+struct quic_long_counters {
+    __uint(type, BPF_MAP_TYPE_LRU_PERCPU_HASH);
+    __uint(max_entries, QUIC_LONG_COUNTERS_SIZE);
+    __type(key, struct quic_long_key);
+    __type(value, __u64);
+} quic_long_counters_map SEC(".maps");
+
+// count_quic_long counts a UDP datagram (udp points at its header, src_ip at
+// the IP source address) in quic_long_counters_map if its payload starts with
+// a long header. The payload ends where the UDP length says, not at the end
+// of the frame: Ethernet padding after a short datagram is not header bytes.
+__always_inline void count_quic_long(const uint8_t* src_ip, bool src_is_v6, const struct udphdr* udp, const void* data_end) {
+    const uint8_t* p = (const uint8_t*)(udp + 1);
+    if ((const void*)(p + QUIC_LONG_FIXED_LEN) > data_end) {
+        return;
+    }
+    uint32_t udp_len = ntohs(udp->len);
+    if (udp_len < sizeof(struct udphdr) + QUIC_LONG_FIXED_LEN) {
+        return;
+    }
+    uint32_t payload_len = udp_len - sizeof(struct udphdr);
+    if ((p[0] & 0x80) == 0) {
+        return;
+    }
+    struct quic_long_key key = {};
+    key.family = src_is_v6 ? IP_KEY_FAMILY_IPV6 : IP_KEY_FAMILY_IPV4;
+    key.first_bits = p[0] & 0xf0;
+    key.dest_port = udp->dest;
+    key.version[0] = p[1];
+    key.version[1] = p[2];
+    key.version[2] = p[3];
+    key.version[3] = p[4];
+    key.dcid_len = p[5];
+    // The SCID length byte follows the DCID: at most 255 bytes further on, a
+    // bound the verifier has from the load of one byte.
+    uint32_t scid_len_off = QUIC_LONG_FIXED_LEN + (uint32_t)p[5];
+    const uint8_t* scid_len = p + scid_len_off;
+    // Keep the pointer in one register from here on: were the compiler to
+    // compute p + scid_len_off again for the load, the verifier would not
+    // carry the range the comparison below proves over to that copy.
+    asm volatile("" : "+r"(scid_len));
+    if (scid_len_off < payload_len && (const void*)(scid_len + 1) <= data_end) {
+        key.scid_len = *scid_len;
+    } else {
+        key.flags |= QUIC_LONG_FLAG_NO_SCID_LEN;
+    }
+    __builtin_memcpy(key.addr_prefix, src_ip, src_is_v6 ? 8 : 4);
+    bump_src_counter(&quic_long_counters_map, &key);
 }
 
 #define PKT_INITIAL 0
@@ -1627,6 +1721,14 @@ int lb_main(struct xdp_md* ctx) {
         EXIT(XDP_PASS);
       }
 
+      // What a VIP-bound UDP datagram's QUIC long header says, counted before
+      // anything below drops or routes it. A non-first fragment has no UDP
+      // header.
+      if (ip->protocol == IPPROTO_UDP && (ip->frag_off & htons(IP_OFFMASK)) == 0 &&
+          (void*)(ip + 1) + sizeof(struct udphdr) <= data_end) {
+        count_quic_long((const uint8_t*)&ip->saddr, false, (const struct udphdr*)(ip + 1), data_end);
+      }
+
       // A declared source block drops what it covers that is bound for the
       // VIP, whatever the protocol (IPv4 with options has passed above). Only
       // VIP-destined packets: traffic to the node's own address (its
@@ -1703,6 +1805,11 @@ int lb_main(struct xdp_md* ctx) {
       if (!ipv6_addr_equal(ipv6->daddr.s6_addr, config->vipv6_address)) {
         ++c->no_vip_match_total;
         EXIT(XDP_PASS);
+      }
+
+      // The QUIC long header of a VIP-bound UDP datagram, as for IPv4.
+      if (ipv6->nexthdr == IPPROTO_UDP && (void*)(ipv6 + 1) + sizeof(struct udphdr) <= data_end) {
+        count_quic_long(ipv6->saddr.s6_addr, true, (const struct udphdr*)(ipv6 + 1), data_end);
       }
 
       // Source blocks, as for IPv4 (VIP-destined only; what is not TCP/UDP has

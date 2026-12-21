@@ -67,6 +67,14 @@ type statSource interface {
 
 var _ statSource = (*l4lbdrv.L4LB)(nil)
 
+// quicLongSource is the per-source QUIC long header counts, read apart from
+// statSource so a source without them still reports the rest.
+type quicLongSource interface {
+	GetQUICLongCounters() (*l4lbdrv.QUICLongCounts, error)
+}
+
+var _ quicLongSource = (*l4lbdrv.L4LB)(nil)
+
 // portFilterStatSource is the port filter's drop count, read apart from
 // statSource so a source without it still reports the rest.
 type portFilterStatSource interface {
@@ -498,6 +506,17 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		c.logf("get source IP SYN counters", err)
 		return nil
 	}
+	// Likewise the QUIC long header counts: an lb.o built before them (or a
+	// driver without them) reports none.
+	quicLong := &l4lbdrv.QUICLongCounts{}
+	if qs, ok := c.drv.(quicLongSource); ok {
+		if q, err := qs.GetQUICLongCounters(); err == nil {
+			quicLong = q
+		} else if !errors.Is(err, l4lbdrv.ErrNoQUICLongCounters) {
+			c.logf("get QUIC long header counters", err)
+			return nil
+		}
+	}
 	pkts, err := src.GetPacketSizeCounters(packetSizeBuckets)
 	if err != nil {
 		c.logf("get packet size counters", err)
@@ -521,6 +540,7 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		EbpfStats:                           *counters,
 		SourceIPPacketCount:                 *ips,
 		SourceIPSynCount:                    *syns,
+		QUICLongHeaderCount:                 *quicLong,
 		PacketSizeDistribution:              *pkts,
 		ISNLeastSignificantByteDistribution: *dist,
 		PortFilterDropTotal:                 pfDrops,

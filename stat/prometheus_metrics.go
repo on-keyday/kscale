@@ -73,6 +73,7 @@ type PromMetrics struct {
 	L4lbEbpfEnabled                         bool
 	SourceIPSynCount                        l4lbdrv.SrcIPCounts
 	PortFilterDropTotal                     uint64
+	QUICLongHeaderCount                     l4lbdrv.QUICLongCounts
 	PopcacheRequestsTotal                   uint64
 	PopcacheRequestsEndTotal                uint64
 	PopcacheConnectTotal                    uint64
@@ -202,6 +203,7 @@ func (s *PromMetrics) UpdateL4lbStat(stat *L4lbStat) {
 	/*set by user*/
 	s.SourceIPSynCount = stat.SourceIPSynCount
 	s.PortFilterDropTotal = stat.PortFilterDropTotal
+	s.QUICLongHeaderCount = stat.QUICLongHeaderCount
 }
 
 func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
@@ -497,6 +499,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_port_filter_drop_total", "Number of VIP-destined TCP/UDP packets the l4lb port filter dropped (their VIP proto:port is neither allowed nor routed; port_filter_drop_map, both protocols).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PortFilterDropTotal), s.CommonName)
+	}
+	if s.L4lbEbpfEnabled {
+		for _, e := range s.QUICLongHeaderCount.Series() {
+			ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_quic_long_header_map", "L4LB eBPF VIP-bound UDP datagrams starting with a QUIC long header, per source, destination port and header fields as sent (version, fixed bit, long packet type bits, DCID and SCID length; scid_len is empty when the datagram ended before it), counted before the datagram is dropped or routed", []string{"instance", "src_ip", "port", "version", "fixed_bit", "long_type", "dcid_len", "scid_len"}, nil), prometheus.CounterValue, float64(e.Count), s.CommonName, e.SrcIP, e.Port, e.Version, e.FixedBit, e.LongType, e.DCIDLen, e.SCIDLen)
+		}
+
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_requests_total", "Popcache metric requests_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheRequestsTotal), s.CommonName)

@@ -132,6 +132,44 @@ ALTER TABLE reqlog.packet_counts ADD COLUMN IF NOT EXISTS syn bigint;
 CREATE INDEX IF NOT EXISTS packet_counts_ts ON reqlog.packet_counts (ts);
 CREATE INDEX IF NOT EXISTS packet_counts_src_ts ON reqlog.packet_counts (src_ip, ts);
 
+-- Added 2026-12-22: per public source and VIP UDP port per interval, the
+-- datagrams that started with a QUIC long header (first byte's high bit set),
+-- by what the header said — as the l4lb's XDP program counted them, before its
+-- source blocks, port filter and port routes dropped or routed them (written by
+-- metricsgw from the program's cumulative counters, like packet_counts).
+-- connections.quic* hold the Initials a backend's QUIC socket received; this
+-- also holds the ones that never reached one. The fields are the bytes as
+-- sent, uninterpreted: version (1 = v1, 1798521807 = 0x6b3343cf = v2, 0 =
+-- Version Negotiation; (version & x'0f0f0f0f'::bigint) = x'0a0a0a0a'::bigint
+-- is a reserved greasing version); fixed_bit: the first byte's 0x40 bit (v1
+-- and v2 set it); long_type: its two packet type bits (v1: 0 Initial, 1 0-RTT,
+-- 2 Handshake, 3 Retry; v2: 1 Initial, 2 0-RTT, 3 Handshake, 0 Retry);
+-- dcid_len / scid_len: the connection ID length bytes, 0..255 (v1 and v2 allow
+-- at most 20); scid_len NULL = the datagram ended before that byte. Any UDP
+-- port counts, so a row on a port that does not serve QUIC is a payload that
+-- only starts with a byte of 0x80 or more. A datagram shorter than first byte
+-- + version + DCID length (6 bytes) is not counted, nor is one in an IPv4
+-- packet with options or a non-first fragment (the l4lb passes or drops those
+-- before it reads the UDP header). open_port: as in
+-- packet_counts (udp/port). No row before the l4lb's XDP object has the
+-- counter.
+CREATE TABLE IF NOT EXISTS reqlog.quic_long_counts (
+    id        text PRIMARY KEY,
+    ts        timestamptz NOT NULL,
+    node      text NOT NULL,
+    src_ip    inet,
+    port      integer,
+    version   bigint,
+    fixed_bit boolean,
+    long_type smallint,
+    dcid_len  smallint,
+    scid_len  smallint,
+    packets   bigint,
+    open_port boolean
+);
+CREATE INDEX IF NOT EXISTS quic_long_counts_ts ON reqlog.quic_long_counts (ts);
+CREATE INDEX IF NOT EXISTS quic_long_counts_src_ts ON reqlog.quic_long_counts (src_ip, ts);
+
 CREATE INDEX IF NOT EXISTS requests_ts ON reqlog.requests (ts);
 CREATE INDEX IF NOT EXISTS requests_src_ts ON reqlog.requests (src_ip, ts);
 CREATE INDEX IF NOT EXISTS requests_path ON reqlog.requests (path);
@@ -169,7 +207,11 @@ CREATE OR REPLACE FUNCTION reqlog.prune(keep_days integer) RETURNS bigint
     ), gone_p AS (
         DELETE FROM reqlog.packet_counts WHERE ts < now() - make_interval(days => greatest(keep_days, 1))
         RETURNING 1
+    ), gone_q AS (
+        DELETE FROM reqlog.quic_long_counts WHERE ts < now() - make_interval(days => greatest(keep_days, 1))
+        RETURNING 1
     ) SELECT (SELECT count(*) FROM gone_r) + (SELECT count(*) FROM gone_c) + (SELECT count(*) FROM gone_p)
+        + (SELECT count(*) FROM gone_q)
 $$;
 REVOKE ALL ON FUNCTION reqlog.prune(integer) FROM PUBLIC;
 
@@ -244,6 +286,9 @@ GRANT SELECT ON reqlog.connections TO reqlog_reader;
 GRANT INSERT ON reqlog.packet_counts TO reqlog_writer;
 GRANT SELECT (id) ON reqlog.packet_counts TO reqlog_writer;
 GRANT SELECT ON reqlog.packet_counts TO reqlog_reader;
+GRANT INSERT ON reqlog.quic_long_counts TO reqlog_writer;
+GRANT SELECT (id) ON reqlog.quic_long_counts TO reqlog_writer;
+GRANT SELECT ON reqlog.quic_long_counts TO reqlog_reader;
 GRANT TRUNCATE, INSERT ON reqlog.asn_ranges TO reqlog_writer;
 GRANT SELECT ON reqlog.asn_ranges TO reqlog_reader;
 GRANT EXECUTE ON FUNCTION reqlog.asn_of(inet) TO reqlog_reader;

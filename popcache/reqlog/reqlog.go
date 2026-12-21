@@ -50,8 +50,9 @@ type Record struct {
 	Handler       string              `json:"handler,omitempty"` // who answered: origin, cache, wasm-deny, abort, ...
 	RespBytes     int64               `json:"resp_bytes"`
 	DurationMs    float64             `json:"duration_ms"`
-	Conn          *ConnInfo           `json:"conn,omitempty"`    // KindConn only
-	Packets       *PacketCount        `json:"packets,omitempty"` // KindPackets only
+	Conn          *ConnInfo           `json:"conn,omitempty"`      // KindConn only
+	Packets       *PacketCount        `json:"packets,omitempty"`   // KindPackets only
+	QUICLong      *QUICLongCount      `json:"quic_long,omitempty"` // KindQUICLong only
 }
 
 // Geo is the source address's geo-location.

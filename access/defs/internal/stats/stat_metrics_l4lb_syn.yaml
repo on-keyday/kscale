@@ -1,4 +1,6 @@
-# Per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map).
+# L4lb stat fields added after the first four, in the order they were added:
+# per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map), the port
+# filter's drop count, per-source QUIC long header counts.
 #
 # Kept in its own file, sorted after stat_metrics.json, because L4lbStat proto
 # field numbers follow the order metrics are loaded (files in name order):
@@ -78,6 +80,42 @@ metrics:
         display_name: Port Filter Drop Total
         type: uint64
         category: l4lb
+    # Per source, the VIP-bound UDP datagrams that start with a QUIC long
+    # header, by what the header says (l4lb XDP quic_long_counters_map; counted
+    # before the datagram is dropped or routed).
+    - 
+        name: quic_long_headers
+        display_name: QUIC Long Header Count
+        long_name: QUICLongHeaderCount
+        type: '[]byte'
+        hold_type: l4lbdrv.QUICLongCounts
+        category: l4lb
+        sample_value:
+            - |
+              l4lbdrv.QUICLongCounts{
+                Map: map[l4lbdrv.QUICLongHeader]uint64{
+                    {Src: netip.AddrFrom4([4]byte{203, 0, 113, 7}), DestPort: 443, Version: 1, FirstBits: 0xc0, DCIDLen: 8, SCIDLen: 5}: 1500,
+                    {Src: netip.AddrFrom4([4]byte{203, 0, 113, 7}), DestPort: 443, Version: 0x1a2a3a4a, FirstBits: 0x80, DCIDLen: 20, Flags: l4lbdrv.QUICLongFlagNoSCIDLen}: 2,
+                    {Src: netip.AddrFrom4([4]byte{198, 51, 100, 3}), DestPort: 8443, Version: 0x6b3343cf, FirstBits: 0xd0, DCIDLen: 255, SCIDLen: 255}: 40,
+                },
+                Sum: 1542,
+              }
+            - |
+              l4lbdrv.QUICLongCounts{
+                Map: map[l4lbdrv.QUICLongHeader]uint64{
+                    {Src: netip.AddrFrom16([16]byte{0x20,0x01,0x0d,0xb8,0x85,0xa3,0x00,0x00}), DestPort: 443, Version: 0, FirstBits: 0xf0, DCIDLen: 4, SCIDLen: 4}: 3000,
+                },
+                Sum: 3000,
+              }
+        to_objproto: $dst = l4lbdrv.QUICLongCountToBytes($src.Map)
+        from_objproto: |
+            tmpQUICLong,err := l4lbdrv.QUICLongCountFromBytes($src)
+            if err !=nil { return $dst,false }
+            $dst = *tmpQUICLong
+        to_proto: '$dst = l4lbdrv.QUICLongCountToBytes($src.Map)'
+        from_proto: 'if v, err := l4lbdrv.QUICLongCountFromBytes($src); err == nil && v != nil { $dst = *v }'
+        equal_check: l4lbdrv.EqualQUICLongCounts($src1.Map, $src2.Map)
+        string_format: $src.String()
 
 prometheus:
     - 
@@ -116,3 +154,32 @@ prometheus:
                 name: instance
         optional: true
         optional_condtition: $self.L4lbEbpfEnabled
+    - 
+        metric_name: ksdk_l4lb_ebpf_quic_long_header_map
+        help: L4LB eBPF VIP-bound UDP datagrams starting with a QUIC long header, per source, destination port and header fields as sent (version, fixed bit, long packet type bits, DCID and SCID length; scid_len is empty when the datagram ended before it), counted before the datagram is dropped or routed
+        value_type: custom
+        source_metric: quic_long_headers
+        labels:
+            - 
+                name: instance
+            - 
+                name: src_ip
+                convert: e.SrcIP
+            -   name: port
+                convert: e.Port
+            -   name: version
+                convert: e.Version
+            -   name: fixed_bit
+                convert: e.FixedBit
+            -   name: long_type
+                convert: e.LongType
+            -   name: dcid_len
+                convert: e.DCIDLen
+            -   name: scid_len
+                convert: e.SCIDLen
+        optional: true
+        optional_condtition: $self.L4lbEbpfEnabled
+        custom_collect: |
+            for _, e := range $src.Series() {
+                ch <- prometheus.MustNewConstMetric($desc, prometheus.CounterValue, float64(e.Count) $labels)
+            }

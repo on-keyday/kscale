@@ -152,12 +152,15 @@ type gateway struct {
 	stats         pb.StatsServiceClient
 	nodes         pb.DataplaneNodeServiceClient
 	openPorts     pb.OpenPortServiceClient
-	lastOpenPorts openPorts          // packet log only: the last open_port set read
-	holder        *client.BootHolder // latest cert, shared with the renewal loop
-	renewOnce     sync.Once          // starts RenewCertLoop after the first enroll
-	certCN        string             // the enrolled cert's CN and save path, set by the first enroll
-	certPath      string
-	renewInterval time.Duration
+	lastOpenPorts openPorts // packet log only: the last open_port set read
+	// quicLongInsertFailed: the last QUIC long header insert failed (packet
+	// log goroutine only); its warning is not repeated while it stays so.
+	quicLongInsertFailed bool
+	holder               *client.BootHolder // latest cert, shared with the renewal loop
+	renewOnce            sync.Once          // starts RenewCertLoop after the first enroll
+	certCN               string             // the enrolled cert's CN and save path, set by the first enroll
+	certPath             string
+	renewInterval        time.Duration
 }
 
 // clients returns live typed clients, (re)connecting to the control plane if the

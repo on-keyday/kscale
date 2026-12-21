@@ -143,6 +143,8 @@ const StatSourceIPSynCount = "src_syn_ips"
 
 const StatPortFilterDropTotal = "port_filter_drop_total"
 
+const StatQUICLongHeaderCount = "quic_long_headers"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
@@ -150,6 +152,7 @@ var StatMetricsL4lb = []string{
 	StatEbpfStats,
 	StatSourceIPSynCount,
 	StatPortFilterDropTotal,
+	StatQUICLongHeaderCount,
 }
 
 var StatMetricsConnection = []string{
@@ -702,6 +705,13 @@ func AppendPortFilterDropTotalString(buf *strings.Builder, indent string, value 
 	buf.WriteString("\n")
 }
 
+func AppendQUICLongHeaderCountString(buf *strings.Builder, indent string, value l4lbdrv.QUICLongCounts) {
+	buf.WriteString(indent)
+	buf.WriteString("QUIC Long Header Count: ")
+	buf.WriteString(value.String())
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
@@ -709,6 +719,7 @@ type L4lbStat struct {
 	EbpfStats                           l4lbdrv.StatCounters               `json:"ebpf_stats"`
 	SourceIPSynCount                    l4lbdrv.SrcIPCounts                `json:"src_syn_ips"`
 	PortFilterDropTotal                 uint64                             `json:"port_filter_drop_total"`
+	QUICLongHeaderCount                 l4lbdrv.QUICLongCounts             `json:"quic_long_headers"`
 }
 
 type ConnectionStat struct {
@@ -895,6 +906,9 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if s.PortFilterDropTotal != other.PortFilterDropTotal {
 		return false
 	}
+	if !(l4lbdrv.EqualQUICLongCounts(s.QUICLongHeaderCount.Map, other.QUICLongHeaderCount.Map)) {
+		return false
+	}
 	return true
 }
 
@@ -905,6 +919,7 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendEbpfStatsString(buf, indent, s.EbpfStats)
 	AppendSourceIPSynCountString(buf, indent, s.SourceIPSynCount)
 	AppendPortFilterDropTotalString(buf, indent, s.PortFilterDropTotal)
+	AppendQUICLongHeaderCountString(buf, indent, s.QUICLongHeaderCount)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {

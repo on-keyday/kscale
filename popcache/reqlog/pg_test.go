@@ -250,3 +250,49 @@ func TestPgInserterPackets(t *testing.T) {
 		t.Fatalf("row: %d %q %v syn=%d %v", n, proto, open, gotSyn, err)
 	}
 }
+
+// quic_long records go to reqlog.quic_long_counts; a missing SCID length is NULL.
+func TestPgInserterQUICLong(t *testing.T) {
+	wdsn, rdsn := os.Getenv("REQLOG_TEST_WRITER_DSN"), os.Getenv("REQLOG_TEST_READER_DSN")
+	if wdsn == "" || rdsn == "" {
+		t.Skip("REQLOG_TEST_WRITER_DSN / REQLOG_TEST_READER_DSN not set")
+	}
+	ctx := context.Background()
+	ins, err := NewPgInserter(ctx, wdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ins.Close()
+	id := "quiclongtest-" + time.Now().Format("150405.000000000")
+	yes := true
+	scid := 5
+	if err := ins.Insert(ctx, []Record{
+		{Kind: KindQUICLong, ID: id + "a", TS: time.Now().UTC(), Node: "s3", SrcIP: "203.0.113.50", Proto: "udp",
+			QUICLong: &QUICLongCount{Port: 443, Version: 0xfaceb002, FixedBit: true, LongType: 2, DCIDLen: 255, SCIDLen: &scid, Packets: 42, OpenPort: &yes}},
+		{Kind: KindQUICLong, ID: id + "b", TS: time.Now().UTC(), Node: "s3", SrcIP: "2001:db8:c1::", Proto: "udp",
+			QUICLong: &QUICLongCount{Port: 8443, Version: 1, DCIDLen: 8, Packets: 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rd, err := pgx.Connect(ctx, rdsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close(ctx)
+	var port, longType, dcid int
+	var version, packets int64
+	var gotSCID *int
+	var fixed bool
+	var open *bool
+	var src string
+	if err := rd.QueryRow(ctx, `SELECT host(src_ip), port, version, fixed_bit, long_type, dcid_len, scid_len, packets, open_port FROM reqlog.quic_long_counts WHERE id=$1`, id+"a").
+		Scan(&src, &port, &version, &fixed, &longType, &dcid, &gotSCID, &packets, &open); err != nil ||
+		src != "203.0.113.50" || port != 443 || version != 0xfaceb002 || !fixed || longType != 2 || dcid != 255 || gotSCID == nil || *gotSCID != 5 || packets != 42 || open == nil || !*open {
+		t.Fatalf("row a: %s %d %#x %v %d %d %v %d %v: %v", src, port, version, fixed, longType, dcid, gotSCID, packets, open, err)
+	}
+	if err := rd.QueryRow(ctx, `SELECT host(src_ip), port, version, fixed_bit, long_type, dcid_len, scid_len, packets, open_port FROM reqlog.quic_long_counts WHERE id=$1`, id+"b").
+		Scan(&src, &port, &version, &fixed, &longType, &dcid, &gotSCID, &packets, &open); err != nil ||
+		src != "2001:db8:c1::" || port != 8443 || version != 1 || fixed || longType != 0 || dcid != 8 || gotSCID != nil || packets != 1 || open != nil {
+		t.Fatalf("row b: %s %d %#x %v %d %d %v %d %v: %v", src, port, version, fixed, longType, dcid, gotSCID, packets, open, err)
+	}
+}

@@ -46,6 +46,9 @@ type Bindings struct {
 	// portFilterMissing: the object has no port_filter_drop_map, so it predates
 	// the port filter and ignores it (PortFilterSupported).
 	portFilterMissing bool
+	// quicLongUnreadable: QUICLongCounters is a stand-in (the object predates
+	// quic_long_counters_map) or has another key layout; it is not read.
+	quicLongUnreadable bool
 }
 
 const portFilterDropMapName = "port_filter_drop_map"
@@ -97,6 +100,12 @@ type coreBindings struct {
 	// port filter has none: BindBalancer then creates an unused stand-in (its
 	// counts stay zero) and sets portFilterMissing.
 	PortFilterDrop *ebpf.Map `ebpf:"port_filter_drop_map"`
+	// QUICLongCounters is lb.c's quic_long_counters_map; an object that
+	// predates it gets an unused stand-in (quicLongUnreadable), like
+	// PortFilterDrop. A stand-in rather than a second optional field beside
+	// SrcIPSynCounters: assignTarget chooses between two structs, which does
+	// not extend to objects that have one optional map and not the other.
+	QUICLongCounters *ebpf.Map `ebpf:"quic_long_counters_map"`
 }
 
 // Close releases the programs and maps. A program still attached to a link
@@ -117,6 +126,7 @@ func (b *Bindings) Close() error {
 		b.SourceBlockMap.Close(),
 		b.SourceBlockDropped.Close(),
 		b.PortFilterDrop.Close(),
+		b.QUICLongCounters.Close(),
 		b.SrcIPSynCounters.Close(),
 	)
 }
@@ -149,6 +159,11 @@ func BindBalancer(logger *slog.Logger, binPath, xdpcapHookPath, cryptoPinDirPath
 		bindings.portFilterMissing = true
 		logger.Warn("balancer object has no port filter; a port filter pushed to this node is not enforced (every port is forwarded)",
 			slog.String("map", portFilterDropMapName))
+	}
+	if _, has := spec.Maps[quicLongCountersMapName]; standInQUICLongCountersMap(spec) {
+		bindings.quicLongUnreadable = true
+		logger.Warn("balancer object has no readable QUIC long header counter map; QUIC long header counts are unavailable",
+			slog.String("map", quicLongCountersMapName), slog.Bool("in_object", has))
 	}
 	assignTo := bindings.assignTarget(spec)
 	if assignTo != any(&bindings) {
