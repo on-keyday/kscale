@@ -343,6 +343,159 @@ func TestApplySetStoredKeySpelling(t *testing.T) {
 	}
 }
 
+// A set document that carries an apply-set entry is refused: the apply writes
+// the inventories itself, and the entry would otherwise plan (and re-apply) an
+// inventory as if it were an ordinary member of the set.
+func TestApplySetRefusesApplySetEntry(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	doc := []byte(mtuDoc("l4lb-1", "1500") + ApplyEntryYAML("apply-set", map[string]string{"name": "a"}))
+	if _, err := PlanConfig(ctx, src, "a", doc); err == nil || !strings.Contains(err.Error(), "cannot be a member of a set") {
+		t.Fatalf("plan of a document carrying an apply-set entry: err = %v", err)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", doc); err == nil || !strings.Contains(err.Error(), "cannot be a member of a set") {
+		t.Fatalf("apply of a document carrying an apply-set entry: err = %v", err)
+	}
+	if n := len(st.mtu.Desired()); n != 0 {
+		t.Fatalf("the refused apply applied the document's entries: %d mtu", n)
+	}
+	if n := len(setList(st)); n != 0 {
+		t.Fatalf("the refused apply wrote an inventory: %d", n)
+	}
+}
+
+// Two document entries naming the same object: refused. Applying one twice
+// would hide the duplicate and leave the document with two entries for one
+// member.
+func TestApplySetRefusesDuplicateEntry(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	doc := []byte(mtuDoc("l4lb-1", "1500", "l4lb-1", "1400"))
+	if _, err := PlanConfig(ctx, src, "a", doc); err == nil || !strings.Contains(err.Error(), "is also entry 0") {
+		t.Fatalf("plan of a document with a duplicate entry: err = %v", err)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", doc); err == nil || !strings.Contains(err.Error(), "is also entry 0") {
+		t.Fatalf("apply of a document with a duplicate entry: err = %v", err)
+	}
+	if n := len(st.mtu.Desired()); n != 0 {
+		t.Fatalf("the refused apply applied the document: %d mtu", n)
+	}
+	if n := len(setList(st)); n != 0 {
+		t.Fatalf("the refused apply wrote an inventory: %d", n)
+	}
+}
+
+// A member whose resource this client does not know (recorded by a newer
+// client) is kept in the set: the plan keeps it unjudged, and the apply
+// neither forgets it nor deletes it.
+func TestApplySetKeepsUnknownResourceMember(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500"))); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	// Record a member of a resource this test's client build does not know.
+	plan, err := PlanConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500")))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if _, err := writeInventory(ctx, src, "a", []string{"mtu/l4lb-1", "nosuch/x"}, plan.SetRevision); err != nil {
+		t.Fatalf("record the unknown member: %v", err)
+	}
+
+	doc := []byte(mtuDoc("l4lb-1", "1500"))
+	plan, err = PlanConfig(ctx, src, "a", doc)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	want := map[string]string{"mtu/l4lb-1": PlanUnchanged, "nosuch/x": PlanKeep}
+	if got := planOps(plan); !mapsEqual(got, want) {
+		t.Fatalf("plan ops = %v, want %v\n%s", got, want, plan)
+	}
+	res, err := ApplySetConfig(ctx, src, "a", doc)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(res.Deleted) != 0 {
+		t.Fatalf("the apply deleted the unknown member: %+v", res.Deleted)
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"mtu/l4lb-1", "nosuch/x"}) {
+		t.Fatalf("members after the apply = %v", got)
+	}
+}
+
+// An inventory's own key as a member of a set ("apply-set/<name>", another
+// set's inventory recorded as this set's member): the prune only forgets it.
+// The inventory of that set stays on the CP and keeps its members.
+func TestApplySetNeverPrunesInventoryMember(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	if _, err := ApplySetConfig(ctx, src, "b", []byte(mtuDoc("l4lb-5", "1450"))); err != nil {
+		t.Fatalf("apply of set b: %v", err)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500"))); err != nil {
+		t.Fatalf("apply of set a: %v", err)
+	}
+	// Set a's inventory holds, as a member, the key of set b's inventory.
+	plan, err := PlanConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1500")))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if _, err := writeInventory(ctx, src, "a", []string{"mtu/l4lb-1", "apply-set/b"}, plan.SetRevision); err != nil {
+		t.Fatalf("record an inventory as a member: %v", err)
+	}
+
+	doc := []byte(mtuDoc("l4lb-1", "1500"))
+	plan, err = PlanConfig(ctx, src, "a", doc)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	want := map[string]string{"mtu/l4lb-1": PlanUnchanged, "apply-set/b": PlanForget}
+	if got := planOps(plan); !mapsEqual(got, want) {
+		t.Fatalf("plan ops = %v, want %v\n%s", got, want, plan)
+	}
+	res, err := ApplySetConfig(ctx, src, "a", doc)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(res.Deleted) != 0 {
+		t.Fatalf("the apply deleted an inventory: %+v", res.Deleted)
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"mtu/l4lb-1"}) {
+		t.Fatalf("members of a after the apply = %v", got)
+	}
+	if got := setMembers(t, st, "b"); !slices.Equal(got, []string{"mtu/l4lb-5"}) {
+		t.Fatalf("members of b = %v", got)
+	}
+}
+
+// Applying the same document as the same set twice: the second apply finds
+// every entry unchanged and applies nothing, leaving the members and the CP
+// as the first apply left them.
+func TestApplySetSecondApplyAppliesNothing(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	doc := []byte(mtuDoc("l4lb-1", "1500", "l4lb-2", "1500"))
+	res, err := ApplySetConfig(ctx, src, "a", doc)
+	if err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	if len(res.Applied) != 2 {
+		t.Fatalf("first apply applied %d entries, want 2", len(res.Applied))
+	}
+	res, err = ApplySetConfig(ctx, src, "a", doc)
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if len(res.Applied) != 0 {
+		t.Fatalf("second apply Applied = %+v, want none", res.Applied)
+	}
+	if len(res.Deleted) != 0 {
+		t.Fatalf("second apply deleted: %+v", res.Deleted)
+	}
+	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"mtu/l4lb-1", "mtu/l4lb-2"}) {
+		t.Fatalf("members = %v", got)
+	}
+	if got := mtuNodes(st); !mapsEqual(got, map[string]string{"l4lb-1": "1500", "l4lb-2": "1500"}) {
+		t.Fatalf("mtu after the second apply = %v", got)
+	}
+}
+
 // A failed apply keeps the old members and the entries applied before it, and
 // not the entries never applied.
 func TestApplySetFailedApplyInventory(t *testing.T) {
