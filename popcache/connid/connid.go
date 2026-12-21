@@ -143,10 +143,12 @@ func generateConnectionID(key cipher.Block, plainCID []byte) ([]byte, error) {
 		printDebugInfo("DEBUG: pass_%d_key = %032x\n", pass, temporary)
 		key.Encrypt(temporary[:], temporary[:]) // Encrypt left part
 		subtle.XORBytes(output[:], output[:], truncate(temporary, 10))
-		if pass%2 == 0 {
-			output[len(output)-1] &= 0xf0
-		} else {
-			output[0] &= 0x0f
+		if isOdd { // the boundary nibbles exist only to split the shared middle octet; an even fullLen has none to protect (draft-ietf-quic-load-balancers, l4lb lb.c)
+			if pass%2 == 0 {
+				output[len(output)-1] &= 0xf0
+			} else {
+				output[0] &= 0x0f
+			}
 		}
 		printDebugInfo("DEBUG: round %d: %s=%020x %s=%020x\n", pass, name_in, input, name_out, output)
 	}

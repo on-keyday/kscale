@@ -21,10 +21,9 @@ import (
 // nibble mask ONLY when full_len is odd, because the mask exists to keep the
 // middle octet (shared by the two halves at odd lengths) from reaching two
 // different expand() inputs with two different nibbles. generateConnectionID
-// applies that mask on every pass regardless of length (connid.go:146-150).
-// This inverse copies the load balancer — the implementation that has to read
-// these CIDs — not the encoder; see lbIncompatible for the divergence that
-// exposes.
+// applies the same masks under the same condition, so the round trip holds at
+// every length. This inverse copies the load balancer — the implementation
+// that has to read these CIDs — not the encoder.
 func decryptConnectionID(t *testing.T, key cipher.Block, cid []byte) []byte {
 	t.Helper()
 	n := len(cid)
@@ -81,31 +80,6 @@ func decryptConnectionID(t *testing.T, key cipher.Block, cid []byte) []byte {
 	return plain
 }
 
-// lbIncompatible reports the connIDLens where the encoder and the l4lb
-// decryptor disagree: fullLen (connIDLen-1) is even and is not the single-block
-// case. connid.go's round() zeroes each pass output's boundary nibble no matter
-// the parity (connid.go:146-150); lb.c applies the same mask only for odd
-// full_len (lb.c:738). With an even fullLen there is no shared octet to protect,
-// so the C decryptor performs no masks — but the encoder has already destroyed
-// four boundary nibbles, and each one feeds the next pass's expand: pass 4's
-// leftover nibble is inside pass 3's AES input, and the difference avalanches
-// through every remaining pass. A decryptor shaped like lb.c then recovers none
-// of the plaintext (measured: 16/16 random plaintexts differ at every length
-// below). The CID byte format must not change (this issue, and l4lb compat), so
-// the encoder is left alone here and these lengths are skipped; fixing it is a
-// separate issue. popcache issues connIDLen 17 today (the single-block path),
-// so the divergence is latent in production.
-func lbIncompatible(connIDLen int) bool {
-	fullLen := connIDLen - 1
-	return fullLen != 16 && fullLen&1 == 0
-}
-
-func lbSkipReason(connIDLen int) string {
-	return fmt.Sprintf(
-		"connIDLen %d (fullLen %d is even): generateConnectionID masks every pass output's boundary nibble unconditionally (connid.go:146-150) while the l4lb decryptor masks only when the length is odd (l4lb/c/lb.c:738), so this lb.c-shaped decryptor cannot read the CID this encoder produces (the masked nibbles feed the following passes and the difference avalanches through the whole CID). Per the issue the encoder and the CID byte format stay unchanged; the encoder-side fix is a separate issue. See lbIncompatible.",
-		connIDLen, connIDLen-1)
-}
-
 func randomKey(t *testing.T) []byte {
 	t.Helper()
 	k := make([]byte, KeyLen)
@@ -118,9 +92,9 @@ func randomKey(t *testing.T) []byte {
 // TestGenerateConnectionIDRoundTrip: for every CID length 9..20 and four keys,
 // feed generateConnectionID a known plaintext and require decryptConnectionID —
 // the l4lb-shaped inverse — to reproduce every octet. It does, exactly, at every
-// length with an odd fullLen (10, 12, 14, 16, 18, 20: the shared octet's nibbles
-// are carried one in each chain and re-joined) and at connIDLen 17 (one AES
-// block). The even-fullLen lengths are skipped: see lbIncompatible.
+// length: an odd fullLen carries the shared middle octet's nibbles one in each
+// chain and re-joins them at the end, an even fullLen has no shared octet and
+// needs no masks on either side, and connIDLen 17 is the single AES block case.
 func TestGenerateConnectionIDRoundTrip(t *testing.T) {
 	keys := map[string][]byte{
 		"fixed":   bytes.Repeat([]byte{0x11}, KeyLen),
@@ -129,12 +103,6 @@ func TestGenerateConnectionIDRoundTrip(t *testing.T) {
 		"random2": randomKey(t),
 	}
 	for length := MinConnectionIDSize; length <= MaxConnectionIDSize; length++ {
-		if lbIncompatible(length) {
-			t.Run(fmt.Sprintf("len=%d", length), func(t *testing.T) {
-				t.Skip(lbSkipReason(length))
-			})
-			continue
-		}
 		for name, raw := range keys {
 			t.Run(fmt.Sprintf("len=%d/key=%s", length, name), func(t *testing.T) {
 				block, err := aes.NewCipher(raw)
@@ -228,9 +196,6 @@ func TestGenerateConnectionIDIssuedCIDs(t *testing.T) {
 					t.Fatalf("encrypted CID carries the reserved 0b111")
 				}
 				cids = append(cids, b)
-			}
-			if lbIncompatible(length) {
-				t.Skip(lbSkipReason(length))
 			}
 			for _, b := range cids {
 				plain := decryptConnectionID(t, block, b)
