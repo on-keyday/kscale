@@ -2116,6 +2116,7 @@ var PolicyWasmManager = policy.NewAndPolicy("WasmManager",
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
 	),
 	policy.NewOrPolicy("WasmManager",
 		policy.NewAndPolicy("CanManageWasmModules",
@@ -3252,6 +3253,7 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 		"diff": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
+				PolicyWasmManager,
 				PolicyWasmMonitor,
 			},
 		},

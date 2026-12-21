@@ -6,7 +6,8 @@
         "apply",
         "list",
         "get",
-        "delete"
+        "delete",
+        "diff"
     ],
     "or": [
         {
