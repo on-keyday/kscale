@@ -3172,12 +3172,764 @@ func (p *WorkloadServiceFeaturesResponse) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type WorkloadServicePodEndpoint struct {
+	Name  string `json:"name,omitempty"`
+	PodIp string `json:"pod_ip,omitempty"`
+}
+
+func (p *WorkloadServicePodEndpoint) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePodEndpoint) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePodEndpoint) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServicePodEndpoint) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePodEndpoint) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePodEndpoint) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceListPodEndpointsResponse struct {
+	Endpoints []*WorkloadServicePodEndpoint `json:"endpoints,omitempty"`
+}
+
+func (p *WorkloadServiceListPodEndpointsResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Endpoints unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServicePodEndpoint
+				tmp = new(WorkloadServicePodEndpoint)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Endpoints = append(p.Endpoints, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListPodEndpointsResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Endpoints unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServicePodEndpoint
+				tmp = new(WorkloadServicePodEndpoint)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Endpoints = append(p.Endpoints, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListPodEndpointsResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Endpoints unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServicePodEndpoint
+				tmp = new(WorkloadServicePodEndpoint)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Endpoints = append(p.Endpoints, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceListPodEndpointsResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Endpoints {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListPodEndpointsResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Endpoints {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListPodEndpointsResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Endpoints {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceRemoteEndpoint struct {
+	Name      string   `json:"name,omitempty"`
+	NodeAddr  string   `json:"node_addr,omitempty"`
+	PodIp     string   `json:"pod_ip,omitempty"`
+	PeerPorts []string `json:"peer_ports,omitempty"`
+}
+
+func (p *WorkloadServiceRemoteEndpoint) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NodeAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NodeAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceRemoteEndpoint) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NodeAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NodeAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceRemoteEndpoint) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NodeAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NodeAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceRemoteEndpoint) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.NodeAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NodeAddr))})
+		field.SetValueData([]byte(p.NodeAddr))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceRemoteEndpoint) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.NodeAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NodeAddr))})
+		field.SetValueData([]byte(p.NodeAddr))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceRemoteEndpoint) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.NodeAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NodeAddr))})
+		field.SetValueData([]byte(p.NodeAddr))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceSetRemoteEndpointsRequest struct {
+	Endpoints []*WorkloadServiceRemoteEndpoint `json:"endpoints,omitempty"`
+}
+
+func (p *WorkloadServiceSetRemoteEndpointsRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Endpoints unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceRemoteEndpoint
+				tmp = new(WorkloadServiceRemoteEndpoint)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Endpoints = append(p.Endpoints, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetRemoteEndpointsRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Endpoints unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceRemoteEndpoint
+				tmp = new(WorkloadServiceRemoteEndpoint)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Endpoints = append(p.Endpoints, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetRemoteEndpointsRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Endpoints unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceRemoteEndpoint
+				tmp = new(WorkloadServiceRemoteEndpoint)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Endpoints = append(p.Endpoints, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceSetRemoteEndpointsRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Endpoints {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetRemoteEndpointsRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Endpoints {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceSetRemoteEndpointsRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Endpoints {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type WorkloadServiceServer interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
 	SetNetdpObject(context.Context, *WorkloadServiceSetNetdpObjectRequest) (*wkt.Empty, error)
 	Features(context.Context, *wkt.Empty) (*WorkloadServiceFeaturesResponse, error)
 	SetPodSubnet(context.Context, *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error)
+	ListPodEndpoints(context.Context, *wkt.Empty) (*WorkloadServiceListPodEndpointsResponse, error)
+	SetRemoteEndpoints(context.Context, *WorkloadServiceSetRemoteEndpointsRequest) (*wkt.Empty, error)
 }
 
 type UnimplementedWorkloadServiceServer struct {
@@ -3203,12 +3955,22 @@ func (s *UnimplementedWorkloadServiceServer) SetPodSubnet(context.Context, *Work
 	return nil, errors.New("method ksdk.rpc.WorkloadService.SetPodSubnet not implemented")
 }
 
+func (s *UnimplementedWorkloadServiceServer) ListPodEndpoints(context.Context, *wkt.Empty) (*WorkloadServiceListPodEndpointsResponse, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.ListPodEndpoints not implemented")
+}
+
+func (s *UnimplementedWorkloadServiceServer) SetRemoteEndpoints(context.Context, *WorkloadServiceSetRemoteEndpointsRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.SetRemoteEndpoints not implemented")
+}
+
 type WorkloadServiceClient interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
 	SetNetdpObject(context.Context, *WorkloadServiceSetNetdpObjectRequest) (*wkt.Empty, error)
 	Features(context.Context, *wkt.Empty) (*WorkloadServiceFeaturesResponse, error)
 	SetPodSubnet(context.Context, *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error)
+	ListPodEndpoints(context.Context, *wkt.Empty) (*WorkloadServiceListPodEndpointsResponse, error)
+	SetRemoteEndpoints(context.Context, *WorkloadServiceSetRemoteEndpointsRequest) (*wkt.Empty, error)
 }
 
 type DefaultWorkloadServiceClient struct {
@@ -3233,6 +3995,14 @@ func (c *DefaultWorkloadServiceClient) Features(arg0 context.Context, arg1 *wkt.
 
 func (c *DefaultWorkloadServiceClient) SetPodSubnet(arg0 context.Context, arg1 *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error) {
 	return wire.NewCall[WorkloadServiceSetPodSubnetRequest, wkt.Empty](arg0, "ksdk.rpc.WorkloadService", "SetPodSubnet", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) ListPodEndpoints(arg0 context.Context, arg1 *wkt.Empty) (*WorkloadServiceListPodEndpointsResponse, error) {
+	return wire.NewCall[wkt.Empty, WorkloadServiceListPodEndpointsResponse](arg0, "ksdk.rpc.WorkloadService", "ListPodEndpoints", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) SetRemoteEndpoints(arg0 context.Context, arg1 *WorkloadServiceSetRemoteEndpointsRequest) (*wkt.Empty, error) {
+	return wire.NewCall[WorkloadServiceSetRemoteEndpointsRequest, wkt.Empty](arg0, "ksdk.rpc.WorkloadService", "SetRemoteEndpoints", c.stream, arg1)
 }
 
 func NewWorkloadServiceClient(stream *wire.StreamSource) WorkloadServiceClient {
@@ -3295,6 +4065,30 @@ func RegisterWorkloadServiceServer(reg rpc.Registry, impl WorkloadServiceServer)
 				return nil, err
 			}
 			resp, err := impl.SetPodSubnet(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "ListPodEndpoints",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &wkt.Empty{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.ListPodEndpoints(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "SetRemoteEndpoints",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &WorkloadServiceSetRemoteEndpointsRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SetRemoteEndpoints(ctx, req)
 			if err != nil {
 				return nil, err
 			}

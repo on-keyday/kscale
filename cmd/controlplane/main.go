@@ -933,6 +933,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Push every workload node its pod subnet, or "" with none declared
 	// (WorkloadService.SetPodSubnet).
 	reconcile.PodSubnet(ctx, podSubnetStore, broker, reconcileStatus, logger)
+	// Tell every workload node the containers of other nodes that peer_ports
+	// connect with its own (WorkloadService.SetRemoteEndpoints), from the pod IPs
+	// the nodes report. Held after a start as the port routes are: the nodes keep
+	// the sets they have until the others have reconnected.
+	reconcile.PeerEndpoints(ctx, containerStore, podSubnetStore, statCache, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Reconcile dp_object: each node's full set of slot load units, file contents read
 	// from the CP store and pushed inline (DataplaneService.SyncObjects).
 	reconcile.DpObject(ctx, dpObjectStore, reconcile.NewDpObjectTrials(), broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)

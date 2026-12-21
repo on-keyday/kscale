@@ -1,0 +1,78 @@
+# peer_ports across nodes
+
+A container's `peer_ports` entry `proto:port:<container>` lets the named
+container reach that port at the pods' gateway address. When the two containers
+run on different workload nodes, the packets travel between the nodes in IPIP
+(`workload/netdp`), and each node must know the container on the other side.
+The control plane tells it (`reconcile.PeerEndpoints`).
+
+## What it takes
+
+Both containers must meet all of these. Otherwise the connection is left out on
+both nodes, and the control plane logs the reason
+(`reconcile peer_endpoint: peer_ports across nodes left out`).
+
+- `network: pod`, and a `node` selector that picks exactly one connected
+  workload node. A container that runs on several nodes (`workload/*`) has no
+  single address; its `peer_ports` work inside each node only.
+- Its node has a `pod_subnet`, and its pod IP lies inside it. Pod IPs are
+  unique only among nodes that declare one. A pod created before the
+  declaration keeps its old address: recreate the container.
+- Its node reports an address (the `interface` resource is applied and the
+  node sends stats) and runs an agent with `ListPodEndpoints` and
+  `SetRemoteEndpoints`.
+- Its pod exists on the node.
+
+## How it works
+
+1. Each agent reports the pods its own datapath has in place
+   (`WorkloadService.ListPodEndpoints`). The control plane asks only the nodes
+   that have a container in a connection across nodes, every 3 seconds and on
+   every declaration change and node connect.
+2. The control plane sends each node the full set of containers on the other
+   side (`WorkloadService.SetRemoteEndpoints`): name, node address, pod IP, and
+   those `peer_ports` entries that name a container of the receiving node. A
+   node learns nothing about containers it has no connection with. A node is
+   pushed only when its set changed, and once after it connected.
+3. The agent hands the set to the datapath (`netdp.Datapath.SetRemoteEndpoints`).
+
+## What to expect
+
+- **A recreated pod has a new address.** Until the next pass (about 3 seconds;
+  longer while a node does not answer, since the pass asks the nodes one after
+  another with a 5 second limit each) the other node has the old one, and the
+  connection is closed for that long.
+  Nothing is misdelivered in that time: a pod sends to another node only what
+  the datapath of its own node allows from its own, current pods, and a node
+  delivers to a pod only what that pod's own declaration allows.
+- **A node that loses the control plane keeps the set it last received**, as it
+  keeps its containers. The control plane takes that node's containers out of
+  the other nodes' sets, because it could not tell them of a change there.
+  Connections with that node are closed until it reconnects.
+- **After a control plane restart nothing is pushed for up to 60 seconds**
+  while a connection waits for a node to reconnect, so the nodes keep the sets
+  they have.
+- **A connected node that does not answer** keeps its last answer for 3
+  passes. After that its containers leave the other nodes' sets until it
+  answers again.
+- **After an agent restart** the agent has no remote endpoint until the control
+  plane's push arrives on the new connection. A pinned datapath
+  (`--netdp-pin-dir`) keeps the earlier ones until the agent's first sync; if
+  that sync comes before the push, the connections across nodes are closed in
+  between.
+- **A port two containers declare is given to neither** on a node that sees
+  both (a container of its own and a remote one, or two remote ones that name
+  its pods). The agent logs it (`netdp: remote endpoints`).
+
+## Limits
+
+- The node address is the first address of the node's bound interface as its
+  stats report it. The datapath sends from the interface's primary IPv4. On a
+  node where the two differ (several addresses on the interface), the other
+  nodes drop its packets.
+- The path between nodes is neither encrypted nor authenticated. A node tells
+  another node's pods apart by the outer source address, so whoever can send
+  from a node's address on the nodes' segment can act as any pod of that node.
+- A left-out connection shows in the control plane's log only, not in
+  `container diff` or `node get`. A failed push shows as the node's
+  `peer_endpoint` reconcile error.

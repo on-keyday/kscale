@@ -139,10 +139,50 @@ message WorkloadServiceFeaturesResponse {
     repeated uint32 container_spec_fields = 1;
 }
 
+// PodEndpoint is one running pod-network container of this node: its name and
+// the pod IP its datapath has in place for it.
+message WorkloadServicePodEndpoint {
+    string name = 1;
+    string pod_ip = 2;
+}
+
+// ListPodEndpoints reports the pod-network containers the node's datapath was
+// last handed (after each ApplyContainers and each periodic converge): a pod
+// appears once it was handed to the datapath of its own node, and no longer
+// once it was taken from it. A pod that datapath could not place (it logs
+// why) is listed too. The control plane reads it to tell other nodes
+// where the containers that peer_ports connect across nodes are
+// (SetRemoteEndpoints). An agent that has not synced yet (no ApplyContainers
+// since it started) answers with an error, not with an empty list.
+message WorkloadServiceListPodEndpointsResponse {
+    repeated WorkloadServicePodEndpoint endpoints = 1;
+}
+
+// RemoteEndpoint is a pod-network container on another node that a peer_ports
+// declaration connects with a container of this node. node_addr is the IPv4
+// address that node's datapath sends its IPIP from and receives it on;
+// peer_ports are the entries of that container's own declaration that connect
+// it with a container of this node, and no other.
+message WorkloadServiceRemoteEndpoint {
+    string name = 1;
+    string node_addr = 2;
+    string pod_ip = 3;
+    repeated string peer_ports = 4; // "tcp|udp:<port>:<container of this node>"
+}
+
+// SetRemoteEndpoints hands the agent the FULL set of remote endpoints for this
+// node; an empty set removes them all. The agent keeps the last set it received
+// while the control plane is out of reach, and starts with none.
+message WorkloadServiceSetRemoteEndpointsRequest {
+    repeated WorkloadServiceRemoteEndpoint endpoints = 1;
+}
+
 service WorkloadService {
     rpc ApplyContainers(WorkloadServiceApplyContainersRequest) returns (google.protobuf.Empty);
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
     rpc SetNetdpObject(WorkloadServiceSetNetdpObjectRequest) returns (google.protobuf.Empty);
     rpc Features(google.protobuf.Empty) returns (WorkloadServiceFeaturesResponse);
     rpc SetPodSubnet(WorkloadServiceSetPodSubnetRequest) returns (google.protobuf.Empty);
+    rpc ListPodEndpoints(google.protobuf.Empty) returns (WorkloadServiceListPodEndpointsResponse);
+    rpc SetRemoteEndpoints(WorkloadServiceSetRemoteEndpointsRequest) returns (google.protobuf.Empty);
 }

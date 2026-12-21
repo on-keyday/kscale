@@ -119,6 +119,7 @@ func main() {
 	local := newLocalSync(logger)
 	defer local.close()
 	epSync := &endpointSync{engine: engine, dp: dp, local: local, logger: logger}
+	remote := &remoteSync{dp: dp, logger: logger}
 
 	// Periodic converge: honour restart=always + heal crashed sandboxes using the
 	// last-applied desired set, independent of control-plane pushes. Until the first
@@ -160,7 +161,7 @@ func main() {
 		FileDir:      *fileDir,
 		Hooks:        hooks,
 		RegisterExtra: func(mgr *rpc.RPCManager) {
-			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), logger: logger})
+			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, remote: remote, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), logger: logger})
 		},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("workloadagent exited", "error", err)
@@ -174,6 +175,7 @@ type workloadService struct {
 	pb.UnimplementedWorkloadServiceServer
 	engine  *workload.Engine
 	sync    *endpointSync
+	remote  *remoteSync
 	objects *netdpObjects
 	// podSubnetFile is where SetPodSubnet writes the node's pod subnet for
 	// the CNI plugin.
@@ -380,6 +382,21 @@ type endpointSync struct {
 
 	mu   sync.Mutex // run is called from the converge loop and the RPC handler
 	last string
+
+	// eps is the endpoint set of the last SetEndpoints (hasEps: there was
+	// one), for ListPodEndpoints. Its own lock: a reader must not wait for a
+	// running sync.
+	epsMu  sync.Mutex
+	eps    []workload.Endpoint
+	hasEps bool
+}
+
+// synced is the pods the datapath was last synced with; ok is false before the
+// first sync.
+func (s *endpointSync) synced() (eps []workload.Endpoint, ok bool) {
+	s.epsMu.Lock()
+	defer s.epsMu.Unlock()
+	return s.eps, s.hasEps
 }
 
 func (s *endpointSync) run(ctx context.Context) {
@@ -412,6 +429,11 @@ func (s *endpointSync) run(ctx context.Context) {
 	if err := s.dp.SetEndpoints(eps); err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
 	}
+	// Reported to the control plane from here on, also after an error: that
+	// is about single endpoints, and the pod IPs stand either way.
+	s.epsMu.Lock()
+	s.eps, s.hasEps = eps, true
+	s.epsMu.Unlock()
 	// Free the egress sessions that are over (the tables are not LRU) and
 	// apply the per-pod session quota.
 	if st, err := s.dp.SweepSNAT(); err != nil {

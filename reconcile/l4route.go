@@ -67,10 +67,13 @@ func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource
 // startupHold decides whether a port-route set with members left out is held back
 // (see L4Route). The loop calls it under its lock.
 type startupHold struct {
-	until  time.Time
-	now    func() time.Time
-	over   bool
-	logged bool
+	// resource names the loop in the log lines ("" = l4_route); peer_endpoint
+	// holds its pushes by the same rule.
+	resource string
+	until    time.Time
+	now      func() time.Time
+	over     bool
+	logged   bool
 }
 
 func newStartupHold(start time.Time, grace time.Duration, now func() time.Time) *startupHold {
@@ -83,19 +86,23 @@ func (h *startupHold) hold(missing []string, logger *slog.Logger) bool {
 	if h.over {
 		return false
 	}
+	name := h.resource
+	if name == "" {
+		name = "l4_route"
+	}
 	if len(missing) == 0 {
 		h.over = true
-		logger.Info("reconcile l4_route: every member resolves; startup hold over")
+		logger.Info("reconcile " + name + ": every member resolves; startup hold over")
 		return false
 	}
 	if !h.now().Before(h.until) {
 		h.over = true
-		logger.Warn("reconcile l4_route: startup hold over with members unresolved; pushing what resolves", "unresolved", missing)
+		logger.Warn("reconcile "+name+": startup hold over with members unresolved; pushing what resolves", "unresolved", missing)
 		return false
 	}
 	if !h.logged {
 		h.logged = true
-		logger.Info("reconcile l4_route: holding port routes until every member resolves or the startup hold ends", "until", h.until, "unresolved", missing)
+		logger.Info("reconcile "+name+": holding the push until every member resolves or the startup hold ends", "until", h.until, "unresolved", missing)
 	}
 	return true
 }
