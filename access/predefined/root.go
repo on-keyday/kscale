@@ -1988,6 +1988,7 @@ var PolicyAllowRemoteShellCommandExecution = policy.NewAndPolicy("AllowRemoteShe
 	),
 	policy.NewAndPolicy("AllowRemoteShellCommandExecution",
 		policy.MustParsePolicy("AdminManagerCanExecuteCommands", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+		policy.MustParsePolicy("UserIsAdmin", "$user.roles list_contains `admin`"),
 		policy.MustParsePolicy("FewSecondsAfterLogin", "$user.login_time.since duration_lt `10s`"),
 	),
 )

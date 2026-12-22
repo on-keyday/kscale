@@ -1,6 +1,7 @@
 {
     "name": "AllowRemoteShellCommandExecution",
     "policy": "Allow",
+    "description": "Run a command or a shell on a dataplane node or on the control plane. Admin only: the control plane's shell can read the CA key, and the authority alone also covers the viewer and monitor roles.",
     "resource": "remote_shell",
     "action": [
         "dp_execute_command",
@@ -10,6 +11,10 @@
         {
             "name": "AdminManagerCanExecuteCommands",
             "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+        },
+        {
+            "name": "UserIsAdmin",
+            "condition": "$user.roles list_contains `admin`"
         },
         {
             "name": "FewSecondsAfterLogin",
