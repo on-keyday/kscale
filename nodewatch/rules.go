@@ -14,6 +14,9 @@ import (
 type Finding struct {
 	Key  string
 	Text string
+	// Level, for a rule that grades its finding: a higher one than was last sent is
+	// worth a new notice although the Key is not new.
+	Level int
 }
 
 // ToolCaller runs one read-only tool by name with no arguments and returns its raw

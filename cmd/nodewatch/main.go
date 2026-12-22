@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -66,7 +67,13 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	edgeEvery := fs.Duration("edge-every", time.Hour, "edge pass interval (after a monitoring pass, never alongside one); 0 = never")
 	digestEvery := fs.Duration("digest-every", 0, "send the model's own warnings (no rule alert) as a digest this often; 0 = never — they reach the operator as memory notices instead")
 	reqlogDSN := fs.String("reqlog-dsn-file", "", "file holding the request log database DSN (read-only role); when set, the model gets the edge_* request log tools. Empty = none")
-	metricsURL := fs.String("metrics-url", "", "metricsgw's /metrics (what Prometheus scrapes); when set, a rule checks it parses and holds every Running node. Empty = no check")
+	metricsURL := fs.String("metrics-url", "", "metricsgw's /metrics (what Prometheus scrapes); when set, a rule checks it parses and holds every Running node, and another watches the nodes' send rates (--egress-*). Empty = neither")
+	egress := nodewatch.NewEgressRule()
+	fs.Float64Var(&egress.Ratio, "egress-ratio", egress.Ratio, "alert when a node NIC sends more than this many times its own baseline in 2 of the last 4 passes; 0 = never. Needs --metrics-url. Baselines and open alerts are kept in <data>/egress.json. With --interval 0 it takes runs to be about 10m apart")
+	fs.Float64Var(&egress.MinBps, "egress-min-bps", egress.MinBps, "--egress-ratio: bits per second at or below this never alert once the NIC has a baseline")
+	fs.Float64Var(&egress.MinPps, "egress-min-pps", egress.MinPps, "--egress-ratio: packets per second at or below this never alert once the NIC has a baseline")
+	fs.Float64Var(&egress.NormalMaxBps, "egress-normal-max-bps", egress.NormalMaxBps, "--egress-ratio: the highest bits per second ever learned as a NIC's baseline, and what alerts while it has none. To accept a legitimate new level that alerts: raise this above it, and delete <data>/egress.json while nodewatch is stopped")
+	fs.Float64Var(&egress.NormalMaxPps, "egress-normal-max-pps", egress.NormalMaxPps, "--egress-ratio: likewise in packets per second")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag
@@ -253,6 +260,13 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}
 	if *metricsURL != "" {
 		monitor.MetricsScrape = nodewatch.HTTPScrape(*metricsURL)
+		if egress.Ratio > 0 {
+			egress.StatePath = filepath.Join(cfg.DataDir, "egress.json")
+			if cfg.Interval > 0 {
+				egress.Interval = cfg.Interval
+			}
+			monitor.Egress = egress
+		}
 	}
 
 	if cfg.Interval <= 0 {

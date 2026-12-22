@@ -1,6 +1,7 @@
 package nodewatch
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +179,76 @@ func TestAlertDigestOff(t *testing.T) {
 	ns := a.Plan(t0, []Finding{{Key: "node:s2", Text: "node s2 is NotConnected"}})
 	if len(ns) != 1 || !strings.Contains(ns[0].Text, "s2 looks down") {
 		t.Fatalf("rule alert lost its LLM text: %+v", ns)
+	}
+}
+
+// A flooding NIC is in the notice whatever else is: before the other findings, and
+// before the model's text when both do not fit.
+func TestAlertEgressIsAlwaysVisible(t *testing.T) {
+	const line = "egress: node s1.net NIC eth0 sends 900.0 Mbps / 90000 pps; its baseline is 1.0 Mbps / 100 pps"
+	var f []Finding
+	for i := range 40 {
+		f = append(f, Finding{Key: fmt.Sprintf("container:c%02d", i), Text: "container drift: " + strings.Repeat("x", 60)})
+	}
+	f = append(f, Finding{Key: "check:egress:s2.net", Text: "check egress: s2.net"},
+		Finding{Key: "egress:s1.net/eth0", Text: line}, Finding{Key: "egress:s3.net/eth0", Text: strings.Replace(line, "s1", "s3", 1)})
+	for _, llm := range []string{"", "short judgement", strings.Repeat("あ", MaxNoticeBytes/4), strings.Repeat("y", 2*MaxNoticeBytes)} {
+		a := NewAlerter()
+		a.RecordLLM(t0, "warning", llm)
+		news := deliverAll(a, a.Plan(t0, f))
+		a.RecordLLM(t0, "warning", llm)
+		reminder := a.Plan(t0.Add(24*time.Hour), f)
+		for what, ns := range map[string][]Notice{"new": news, "reminder": reminder} {
+			if len(ns) != 1 {
+				t.Fatalf("%s: got %+v", what, ns)
+			}
+			txt := ns[0].Text
+			if len(txt) > MaxNoticeBytes || !utf8.ValidString(txt) {
+				t.Errorf("%s: %d bytes, valid %v", what, len(txt), utf8.ValidString(txt))
+			}
+			if !strings.Contains(txt, "node s1.net NIC eth0") || !strings.Contains(txt, "node s3.net NIC eth0") || !strings.Contains(txt, "more") {
+				t.Errorf("%s with %d bytes of model text: a flood is not shown:\n%s", what, len(llm), txt)
+			}
+			if llm != "" && !strings.Contains(txt, llm[:9]) {
+				t.Errorf("%s: the model text is gone though there was room:\n%s", what, txt)
+			}
+		}
+	}
+}
+
+// An open flood that grows is told again, and it is listed in every notice about
+// something else.
+func TestAlertEgressWorse(t *testing.T) {
+	a := NewAlerter()
+	flood := Finding{Key: "egress:s1.net/eth0", Text: "sends 12 Mbps", Level: 1}
+	deliverAll(a, a.Plan(t0, []Finding{flood}))
+	if a.Urgent([]Finding{flood}) || len(a.Plan(t0, []Finding{flood})) != 0 {
+		t.Fatal("an unchanged flood is told again")
+	}
+	flood.Text, flood.Level = "sends 900 Mbps", 4
+	if !a.Urgent([]Finding{flood}) {
+		t.Fatal("a flood that grew is not urgent")
+	}
+	ns := deliverAll(a, a.Plan(t0, []Finding{flood}))
+	if len(ns) != 1 || ns[0].Level != "warn" || !strings.Contains(ns[0].Text, "900 Mbps") {
+		t.Fatalf("a flood that grew: got %+v", ns)
+	}
+	ns = a.Plan(t0, append(fs("node:s2", "node s2 is NotConnected"), flood))
+	if len(ns) != 1 || !strings.HasPrefix(ns[0].Text, "still: sends 900 Mbps\n+ node s2") {
+		t.Fatalf("a new finding beside an open flood: got %+v", ns)
+	}
+}
+
+// A new flood is not folded behind bigger ones that were told before.
+func TestAlertNewEgressBeforeOpenOnes(t *testing.T) {
+	a := NewAlerter()
+	var f []Finding
+	for i := range 12 {
+		f = append(f, Finding{Key: fmt.Sprintf("egress:a%02d/eth0", i), Text: strings.Repeat("x", 120), Level: 5})
+	}
+	deliverAll(a, a.Plan(t0, f))
+	ns := a.Plan(t0, append(f, Finding{Key: "egress:z/eth0", Text: "node z floods", Level: 1}))
+	if len(ns) != 1 || !strings.HasPrefix(ns[0].Text, "+ node z floods") {
+		t.Fatalf("got %+v", ns)
 	}
 }

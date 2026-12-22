@@ -1,7 +1,9 @@
 package nodewatch
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,7 +33,7 @@ type Notice struct {
 // sent alone at most once a day when it warns about something no rule covers.
 //
 //   - the set of finding keys changed since the last sent notice -> warn (something
-//     new) or info (only resolutions)
+//     new) or info (only resolutions); a finding whose Level rose counts as a change
 //   - findings unchanged but still open for RemindAfter -> warn reminder
 //   - no findings, but the model warned within DigestEvery -> one digest per DigestEvery
 //
@@ -71,6 +73,15 @@ func (a *Alerter) RecordLLM(now time.Time, severity, message string) {
 	}
 }
 
+// Urgent reports whether findings hold a flood that is new, or worse than last sent: one
+// not to be kept waiting for the model.
+func (a *Alerter) Urgent(findings []Finding) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool {
+		old, known := a.sent[f.Key]
+		return noticeRank(f) == 0 && (!known || f.Level > old.Level)
+	})
+}
+
 // Delivered commits a notice returned by Plan once the sink accepted it.
 func (a *Alerter) Delivered(n Notice) {
 	if n.commit != nil {
@@ -84,16 +95,44 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 	llm := a.passLLM
 	a.passLLM = ""
 
-	cur := map[string]Finding{}
-	for _, f := range findings {
-		cur[f.Key] = f
+	// What must be seen first comes first: the lines at the end may be folded away.
+	findings = slices.Clone(findings)
+	news := func(f Finding) int { // new, worse, as last sent
+		switch old, known := a.sent[f.Key]; {
+		case !known:
+			return 0
+		case f.Level > old.Level:
+			return 1
+		}
+		return 2
 	}
-	var added []Finding
+	slices.SortStableFunc(findings, func(x, y Finding) int {
+		return cmp.Or(cmp.Compare(noticeRank(x), noticeRank(y)), cmp.Compare(news(x), news(y)), cmp.Compare(y.Level, x.Level))
+	})
+	must := 0
 	for _, f := range findings {
-		if _, ok := a.sent[f.Key]; !ok {
-			added = append(added, f)
+		if noticeRank(f) == 0 {
+			must++
 		}
 	}
+
+	cur := map[string]Finding{}
+	var lines []string
+	added, worse := 0, 0
+	for _, f := range findings {
+		cur[f.Key] = f
+		switch n := news(f); {
+		case n == 0:
+			added++
+			lines = append(lines, "+ "+f.Text)
+		case n == 1:
+			worse++
+			lines = append(lines, "worse: "+f.Text)
+		case noticeRank(f) == 0:
+			lines = append(lines, "still: "+f.Text)
+		}
+	}
+	still := len(cur) - len(lines)
 	var gone []string
 	for k := range a.sent {
 		if _, ok := cur[k]; !ok {
@@ -103,45 +142,74 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 	sort.Strings(gone)
 
 	commitChange := func() { a.sent, a.lastSent = cur, now }
-	var lines []string
 
 	switch {
-	case len(added) > 0 || len(gone) > 0:
+	case added > 0 || worse > 0 || len(gone) > 0:
 		level, title := "info", "nodewatch: resolved"
-		if len(added) > 0 {
-			level, title = "warn", fmt.Sprintf("nodewatch: %d new anomaly(s)", len(added))
-		}
-		for _, f := range added {
-			lines = append(lines, "+ "+f.Text)
+		if added > 0 {
+			level, title = "warn", fmt.Sprintf("nodewatch: %d new anomaly(s)", added)
+		} else if worse > 0 {
+			level, title = "warn", fmt.Sprintf("nodewatch: %d anomaly(s) got worse", worse)
 		}
 		for _, k := range gone {
 			lines = append(lines, "resolved: "+k)
 		}
-		if still := len(cur) - len(added); still > 0 {
+		if still > 0 {
 			lines = append(lines, fmt.Sprintf("(%d still open)", still))
 		}
-		return []Notice{{Level: level, Title: title, Text: a.noticeText(lines, llm), commit: commitChange}}
+		return []Notice{{Level: level, Title: title, Text: a.noticeText(lines, must, llm), commit: commitChange}}
 
 	case len(cur) > 0 && now.Sub(a.lastSent) >= a.RemindAfter:
+		lines = nil
 		for _, f := range findings {
 			lines = append(lines, "- "+f.Text)
 		}
 		return []Notice{{Level: "warn", Title: fmt.Sprintf("nodewatch: %d anomaly(s) still open", len(cur)),
-			Text: a.noticeText(lines, llm), commit: func() { a.lastSent = now }}}
+			Text: a.noticeText(lines, must, llm), commit: func() { a.lastSent = now }}}
 
 	case len(cur) == 0 && a.lastWarn != "" && now.Sub(a.lastWarnAt) < a.DigestEvery &&
 		(a.lastDigest.IsZero() || now.Sub(a.lastDigest) >= a.DigestEvery):
 		return []Notice{{Level: "warn", Title: "nodewatch: daily LLM digest",
-			Text: a.noticeText(nil, a.lastWarn), commit: func() { a.lastDigest = now }}}
+			Text: a.noticeText(nil, 0, a.lastWarn), commit: func() { a.lastDigest = now }}}
 	}
 	return nil
 }
 
+// noticeRank orders the findings of a notice: a node flooding someone is what the
+// operator must not miss (rank 0 is listed in every notice, and never folded away for
+// the model's text), then that nobody is watching for it, then the rest.
+func noticeRank(f Finding) int {
+	switch {
+	case strings.HasPrefix(f.Key, "egress:"):
+		return 0
+	case strings.HasPrefix(f.Key, "check:egress"):
+		return 1
+	}
+	return 2
+}
+
 // noticeText builds a body within MaxBytes: the model text is kept whole
 // (the notify tool held it to LLMBudget); rule lines take what is left, the ones
-// that do not fit folded into "…and N more". Only if the text still overflows (a
-// model text that bypassed the budget) is it cut, with an explicit mark.
-func (a *Alerter) noticeText(lines []string, llm string) string {
+// that do not fit folded into "…and N more". The first must lines come before the
+// model text: it is cut, or left out, when they would not fit beside it (they are only
+// folded when they alone exceed MaxBytes, the last ones first). Only if the
+// text still overflows (a model text that bypassed the budget) is it cut, with an
+// explicit mark.
+func (a *Alerter) noticeText(lines []string, must int, llm string) string {
+	if must > 0 && llm != "" {
+		need := 1 // the newline before the model text
+		for _, l := range lines[:must] {
+			need += len(l) + 1
+		}
+		if rest := len(lines) - must; rest > 0 {
+			need += len(fmt.Sprintf("…and %d more", rest))
+		}
+		if left := a.MaxBytes - need; left < len(truncatedMark) {
+			llm = ""
+		} else {
+			llm = capRunes(llm, left)
+		}
+	}
 	tail := llm
 	room := a.MaxBytes - len(tail)
 	if tail != "" {

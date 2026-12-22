@@ -38,6 +38,9 @@ type Monitor struct {
 	Consolidator *Agent
 	// MetricsScrape, if set, reads metricsgw's exposition for CheckMetrics.
 	MetricsScrape func(context.Context) (string, error)
+	// Egress, if set, judges the nodes' send rates in the same exposition; it needs
+	// MetricsScrape.
+	Egress *EgressRule
 
 	// sources are the open_port source addresses redacted from notices, from the
 	// last pass that could read open_port_list (kept when a read fails).
@@ -51,9 +54,19 @@ func (m *Monitor) Redact(n Notice) Notice { return redactSources(n, m.sources) }
 // RunPass runs one pass. A model failure is returned, but only after the rule
 // notices were sent: an LLM outage must not silence a rule alert.
 func (m *Monitor) RunPass(ctx context.Context) error {
+	now := time.Now
+	if m.Now != nil {
+		now = m.Now
+	}
 	findings := CheckRules(ctx, m.Rules)
 	if m.MetricsScrape != nil {
-		findings = append(findings, CheckMetrics(ctx, m.Rules, m.MetricsScrape)...)
+		text, err := m.MetricsScrape(ctx)
+		scrapedAt := now()
+		scraped := func(context.Context) (string, error) { return text, err }
+		findings = append(findings, CheckMetrics(ctx, m.Rules, scraped)...)
+		if m.Egress != nil {
+			findings = append(findings, m.Egress.Check(ctx, scrapedAt, m.Rules, scraped)...)
+		}
 		sort.Slice(findings, func(i, j int) bool { return findings[i].Key < findings[j].Key })
 	}
 	if src, err := OpenPortSources(ctx, m.Rules); err != nil {
@@ -61,12 +74,19 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 	} else {
 		m.sources = src
 	}
-	agentErr := m.Agent.Run(ctx)
-	now := time.Now
-	if m.Now != nil {
-		now = m.Now
+	// The model may take minutes: a flood is reported before it runs.
+	if m.Alerter.Urgent(findings) {
+		m.send(ctx, m.Alerter.Plan(now(), findings))
 	}
-	for _, n := range m.Alerter.Plan(now(), findings) {
+	agentErr := m.Agent.Run(ctx)
+	m.send(ctx, m.Alerter.Plan(now(), findings))
+	m.sendMemoryChanges(ctx, "nodewatch: memory updated")
+	return agentErr
+}
+
+// send delivers what the Alerter planned; what fails is planned again next pass.
+func (m *Monitor) send(ctx context.Context, notices []Notice) {
+	for _, n := range notices {
 		if err := m.Sink.Send(ctx, redactSources(n, m.sources)); err != nil {
 			m.Logger.Error("nodewatch: notice not delivered; retrying next pass", "title", n.Title, "error", err)
 			continue
@@ -74,8 +94,6 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 		m.Alerter.Delivered(n)
 		m.Logger.Info("nodewatch: notice delivered", "level", n.Level, "title", n.Title)
 	}
-	m.sendMemoryChanges(ctx, "nodewatch: memory updated")
-	return agentErr
 }
 
 const consolidatePrompt = `You are nodewatch, consolidating the shared memory of the kscale monitoring
@@ -119,7 +137,7 @@ func (m *Monitor) sendMemoryChanges(ctx context.Context, title string) {
 	for i, c := range changes {
 		lines[i] = "- " + c
 	}
-	n := Notice{Level: "info", Title: title, Text: m.Alerter.noticeText(lines, "")}
+	n := Notice{Level: "info", Title: title, Text: m.Alerter.noticeText(lines, 0, "")}
 	if err := m.Sink.Send(ctx, redactSources(n, m.sources)); err != nil {
 		m.Logger.Error("nodewatch: memory notice not delivered; retrying next pass", "error", err)
 		m.Memory.putBack(changes)
