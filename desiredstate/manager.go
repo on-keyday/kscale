@@ -404,7 +404,13 @@ func deliver(batch []chan error, err error) {
 // (the ticker's, another Flush's) may still write it. The caller can only report the
 // change as not known to be durable.
 //
-// Flush waits for Run; called before Run starts, it waits until Run does.
+// Flush waits for Run: called before Run starts, it waits until Run does. Call it after
+// releasing every lock a store's Snapshot takes (the store's own mutex), and never from
+// the goroutine Run runs on: Run is what runs the save, and the save snapshots the
+// stores under those locks, so a Flush that waits while one is held never gets its save,
+// and the ticker's saves for every resource stall with it. Pass a ctx with a deadline:
+// with none, a Flush whose save never comes (Run never started, or a lock held as just
+// described) never returns.
 func (m *Manager) Flush(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err

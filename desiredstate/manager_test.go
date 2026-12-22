@@ -548,6 +548,10 @@ func TestConcurrentFlushesShareWrites(t *testing.T) {
 	writes := 0
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
+	// Once, and also from a cleanup: a failure below the hold must not leave the write
+	// held, or the cleanup that waits for Run to return waits until `go test -timeout`.
+	var released sync.Once
+	letWriteFinish := func() { released.Do(func() { close(release) }) }
 	m.writeFile = func(path string, data, key []byte) error {
 		mu.Lock()
 		writes++
@@ -560,6 +564,7 @@ func TestConcurrentFlushesShareWrites(t *testing.T) {
 		return castorage.SaveAESEncryptedDataToFile(path, data, key)
 	}
 	runManager(t, m)
+	t.Cleanup(letWriteFinish)
 
 	src.set("first", "1")
 	firstErr := make(chan error, 1)
@@ -586,7 +591,7 @@ func TestConcurrentFlushesShareWrites(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	close(release)
+	letWriteFinish()
 
 	if err := recv(t, firstErr); err != nil {
 		t.Fatalf("first Flush: %v", err)
