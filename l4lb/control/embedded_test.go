@@ -297,7 +297,7 @@ func TestRestoreFallsBackToEmbedded(t *testing.T) {
 	c, _, _, other := newPairController(t, true)
 	ac := &dataplane.AppliedConfig{Run: "running",
 		BalancerObject: &dataplane.AppliedObject{Object: filepath.Base(other), CryptoObject: "init_crypto.o", PinDir: "/pin"}}
-	if err := dataplane.RestoreCheckpoint(context.Background(), c, filepath.Dir(other), ac); err != nil {
+	if err := dataplane.RestoreCheckpoint(context.Background(), c, filepath.Dir(other), nil, ac); err != nil {
 		t.Fatal(err)
 	}
 	if st := c.LocalStatus(); st.AppStatus != consts.AppStatusRunning.String() || len(st.RefusedObjects) != 1 {

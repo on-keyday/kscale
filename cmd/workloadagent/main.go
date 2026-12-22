@@ -67,9 +67,9 @@ func main() {
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
 	podSubnetFile := fs.String("pod-subnet-file", "", "where this node's pod subnet (pod_subnet, from the control plane) is written for the CNI plugin, which reads it when its config sets the same path as subnetFile (default <data>/pod_subnet)")
 	netdpPinDir := fs.String("netdp-pin-dir", "", "pin the eBPF datapath's links, programs and maps here, so the pods' network keeps running across an agent restart and the restarted agent takes it over (empty: not pinned; the pods are fenced from the agent's exit until its object loads again). A directory on a bpffs, owned by the agent's user and writable by no one else (created 0700 if missing); one that is not is fatal. Removing it fences the pods (do so when turning pinning off)")
-	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives. Loading needs CAP_BPF + CAP_NET_ADMIN")
-	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use); 0 disables and deletes that file. What is restored is the containers: a pod-network container starts once the node's datapath is loaded, which after a node reboot still takes the control plane")
-	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a set the control plane last confirmed longer ago than this (0 = no limit)")
+	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives, or once the last one it sent is restored (--restore-after). Loading needs CAP_BPF + CAP_NET_ADMIN")
+	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use), and load the pod network's datapath as the control plane last declared it (its dp_object, interface, VIP and l4lb sources, kept in <data>/applied.workload.json) if no connection to the control plane has stayed up by then. The pods' egress is what those containers declare. Peer ports across nodes stay closed until the control plane connects. 0 disables and deletes both files")
+	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a container set or datapath the control plane last confirmed longer ago than this (0 = no limit)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 
@@ -200,6 +200,9 @@ func main() {
 		RegisterExtra: func(mgr *rpc.RPCManager) {
 			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, remote: remote, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), logger: logger})
 		},
+		Restore: dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge,
+			// The restored containers may be waiting for the datapath.
+			Restored: func() { epSync.run(ctx) }},
 		OnConnect: func(connCtx context.Context) {
 			if *restoreAfter <= 0 {
 				return
@@ -712,7 +715,7 @@ func (s *workloadService) ReadContainerLog(ctx context.Context, req *pb.Workload
 }
 
 // workloadHooks satisfies dataplane.Hooks (and dataplane.FileReceiver,
-// dataplane.ObjectSlots). VIP /
+// dataplane.ObjectSlots, dataplane.Restorable). VIP /
 // interface / remote feed the pod-network datapath's state (applied once an
 // object is loaded); the rest are no-ops (no l4lb/popcache dataplane here).
 type workloadHooks struct {
@@ -741,6 +744,22 @@ func (h *workloadHooks) SyncSecret(dataplane.SecretConfig) error   { return nil 
 func (h *workloadHooks) UpdateMtu(uint16) error                    { return nil }
 func (h *workloadHooks) SetServerID(uint32)                        {}
 func (h *workloadHooks) UpdateDestinations([]stat.DestEntry) error { return nil }
+
+// RestoresAppliedConfig opts in to dataplane.Restorable: after a node reboot
+// without the control plane, the substrate replays the interface, the VIP and
+// the l4lb fronts and loads the slot's object, which is all the datapath needs
+// besides the pods; those come from the restored container set (restoreWhenDue),
+// their egress allows included. Not restored: a workload_netdp_object
+// (deprecated), and the remote endpoints of peer ports across nodes: the pods of
+// a rebooted node have new addresses, and the other nodes' may have too.
+func (h *workloadHooks) RestoresAppliedConfig() {}
+
+// RestoreOmits: this agent has no use for the QUIC-LB secret and no start gate.
+func (h *workloadHooks) RestoreOmits() dataplane.RestoreOmits {
+	return dataplane.RestoreOmits{Secret: true, Run: true}
+}
+
+var _ dataplane.Restorable = (*workloadHooks)(nil)
 
 func (h *workloadHooks) UpdateVip(vip netip.Addr, _ bool) error {
 	if !vip.IsValid() {

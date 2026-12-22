@@ -3,6 +3,8 @@ package dataplane
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,9 +32,32 @@ import (
 //
 // An agent opts in only when replaying its pushes in restoreOrder, before any
 // control-plane contact, reproduces what it served (l4lb). popcache's config
-// arrives over PopcacheControlService, which does not pass through Hooks.
+// arrives over PopcacheControlService, which does not pass through Hooks. The
+// dp_object sets of the agent's slots are part of it (ObjectManager.Recorded).
 type Restorable interface {
 	RestoresAppliedConfig()
+}
+
+// RestoreOmitter is an optional capability of Restorable Hooks: the pushes that
+// mean nothing to this agent and stay out of its checkpoint.
+type RestoreOmitter interface {
+	RestoreOmits() RestoreOmits
+}
+
+// RestoreOmits: Secret for an agent that does not use the QUIC-LB secret (the
+// control plane sends it to every node; it is not written to the disk of a node
+// that has no use for it), Run for one without a start gate (a Start or Stop
+// push then does not count as the control plane having taken charge).
+type RestoreOmits struct {
+	Secret bool
+	Run    bool
+}
+
+func restoreOmits(h Hooks) RestoreOmits {
+	if o, ok := h.(RestoreOmitter); ok {
+		return o.RestoreOmits()
+	}
+	return RestoreOmits{}
 }
 
 // RestoreConfig bounds the restore. After is how long Run waits at startup for a
@@ -41,9 +66,11 @@ type Restorable interface {
 // disables checkpointing and restoring, and removes an existing checkpoint so no
 // copy of the shared secret stays on disk. MaxAge rejects a checkpoint last
 // confirmed by a settled connection longer ago than this (0 = no limit).
+// Restored (optional) is called once after a restore that succeeded.
 type RestoreConfig struct {
-	After  time.Duration
-	MaxAge time.Duration
+	After    time.Duration
+	MaxAge   time.Duration
+	Restored func()
 }
 
 // CheckpointPath is where an agent's applied config is kept.
@@ -88,6 +115,8 @@ type AppliedConfig struct {
 	// the control plane keeps filtering the VIPs it filtered.
 	PortFilter     *[]PortFilterVIP `json:"port_filter,omitempty"`
 	BalancerObject *AppliedObject   `json:"balancer_object,omitempty"`
+	// Objects are the dp_object sets to load again (ObjectManager.Recorded).
+	Objects []AppliedObjectSet `json:"objects,omitempty"`
 	// BgpSpeaker is the last SetBgpSpeaker push that named a speaker (nil once a
 	// push names none: no speaker is the default and needs no replay). A node
 	// that restores without the control plane announces again, as it would
@@ -135,6 +164,41 @@ type AppliedObject struct {
 	Object       string `json:"object"`
 	CryptoObject string `json:"crypto_object"`
 	PinDir       string `json:"pin_dir"`
+}
+
+// AppliedObjectSet is the dp_object set of one slot. The files are in the
+// ObjectManager's directory; the digest says whether they still are what the
+// control plane sent.
+type AppliedObjectSet struct {
+	Slot  string              `json:"slot"`
+	Files []AppliedObjectFile `json:"files"`
+}
+
+// AppliedObjectFile is one file of an AppliedObjectSet.
+type AppliedObjectFile struct {
+	Role   string `json:"role"`
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"` // hex, of the whole content
+}
+
+func (s AppliedObjectSet) check() error {
+	if s.Slot == "" || len(s.Files) == 0 {
+		return fmt.Errorf("object set of slot %q: no slot or no files", s.Slot)
+	}
+	roles := map[string]bool{}
+	for _, f := range s.Files {
+		if f.Role == "" || roles[f.Role] {
+			return fmt.Errorf("object set of slot %q: role %q is empty or repeated", s.Slot, f.Role)
+		}
+		roles[f.Role] = true
+		if !filepath.IsLocal(f.Name) || filepath.Base(f.Name) != f.Name {
+			return fmt.Errorf("object set of slot %q: %q is not a plain file name", s.Slot, f.Name)
+		}
+		if b, err := hex.DecodeString(f.SHA256); err != nil || len(b) != sha256.Size {
+			return fmt.Errorf("object set of slot %q: %q has no sha256", s.Slot, f.Name)
+		}
+	}
+	return nil
 }
 
 // field names the part of AppliedConfig one kind of push sets.
@@ -241,7 +305,7 @@ func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 // empty reports whether nothing is recorded.
 func (c *AppliedConfig) empty() bool {
 	return c.Interface == nil && c.MTU == nil && len(c.Secrets) == 0 && len(c.Vips) == 0 && c.Dests == nil &&
-		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && c.BgpSpeaker == nil && c.Run == ""
+		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && len(c.Objects) == 0 && c.BgpSpeaker == nil && c.Run == ""
 }
 
 // body is the content without SavedAt: what "changed" is compared on.
@@ -351,25 +415,44 @@ func (c *checkpoint) record(f field, call func() error, update func(*AppliedConf
 	return nil
 }
 
+// recordObjects runs a call that may change what the slots run (a dp_object sync
+// or a trial's confirm) and records the sets to restore as they are after it,
+// also when it fails: the call may have changed some slots and not others. The
+// files no set needs go last, and only if the checkpoint on disk is the new one:
+// the old one still names them.
+func (c *checkpoint) recordObjects(objects *ObjectManager, call func() error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := call()
+	c.cur.Objects = objects.Recorded()
+	if c.persistLocked(false, c.isSettledLocked()) {
+		if cerr := objects.collect(); cerr != nil {
+			c.logger.Error("dp_object: remove unreferenced files", "error", cerr)
+		}
+	}
+	return err
+}
+
 // persistLocked writes cur when it differs from the file, or always with force.
 // stamp moves SavedAt to now (a settled connection confirms the content); a new
-// checkpoint gets now as well. An empty cur removes the file.
-func (c *checkpoint) persistLocked(force, stamp bool) {
+// checkpoint gets now as well. An empty cur removes the file. It reports whether
+// the file now says what cur says.
+func (c *checkpoint) persistLocked(force, stamp bool) bool {
 	if c.cur.empty() {
 		if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			c.logger.Error("dataplane: checkpoint remove", "path", c.path, "error", err)
-			return
+			return false
 		}
 		c.persisted = nil
-		return
+		return true
 	}
 	body, err := c.cur.body()
 	if err != nil {
 		c.logger.Error("dataplane: checkpoint encode", "error", err)
-		return
+		return false
 	}
 	if !force && bytes.Equal(body, c.persisted) {
-		return
+		return true
 	}
 	if stamp || c.cur.SavedAt.IsZero() {
 		c.cur.SavedAt = c.now().UTC()
@@ -377,13 +460,14 @@ func (c *checkpoint) persistLocked(force, stamp bool) {
 	data, err := json.MarshalIndent(&c.cur, "", "  ")
 	if err != nil {
 		c.logger.Error("dataplane: checkpoint encode", "error", err)
-		return
+		return false
 	}
 	if err := privfile.WriteDurable(c.path, data, 0o600); err != nil {
 		c.logger.Error("dataplane: checkpoint write (the node will not restore this change)", "path", c.path, "error", err)
-		return
+		return false
 	}
 	c.persisted = body
+	return true
 }
 
 // markConnected opens a new connection generation and returns it.
@@ -421,6 +505,9 @@ func (c *checkpoint) settle(gen int) {
 	for f := range c.failed {
 		next.copyField(&c.cur, f)
 	}
+	// Not taken from the session: a control plane that cannot build the node's set
+	// (an ambiguous slot, an unreadable file) sends none, and withdraws nothing. One that declares nothing sends an empty set.
+	next.Objects = c.cur.Objects
 	next.Run = c.procRun
 	next.SavedAt = c.cur.SavedAt
 	c.cur = next
@@ -496,6 +583,16 @@ func readCheckpoint(path, dpType string) (*AppliedConfig, error) {
 		if e.ConfigID > MaxSecretConfigID {
 			return nil, fmt.Errorf("%s: secret config_id %d out of range", path, e.ConfigID)
 		}
+	}
+	slots := map[string]bool{}
+	for _, s := range ac.Objects {
+		if err := s.check(); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if slots[s.Slot] {
+			return nil, fmt.Errorf("%s: slot %q repeated", path, s.Slot)
+		}
+		slots[s.Slot] = true
 	}
 	if o := ac.BalancerObject; o != nil {
 		for _, name := range []string{o.Object, o.CryptoObject} {
@@ -600,10 +697,11 @@ func (c *checkpoint) waitAndRestore(ctx context.Context, timeout <-chan time.Tim
 }
 
 // restoreOrder replays ac into hooks: interface, MTU, secrets, VIPs,
-// destinations, remotes, port routes, source blocks, port filter, balancer object, BGP speaker, then Start when the
+// destinations, remotes, port routes, source blocks, port filter, balancer object, dp_object sets (those of
+// objects, which was seeded from ac; nil: the agent has none), BGP speaker, then Start when the
 // checkpoint says running. The first failing step stops the replay before Start,
 // so a partly restored config is never started.
-func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedConfig) error {
+func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, objects *ObjectManager, ac *AppliedConfig) error {
 	if ac.Interface != nil {
 		if err := hooks.BindInterface(*ac.Interface); err != nil {
 			return fmt.Errorf("restore interface: %w", err)
@@ -681,6 +779,11 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedC
 			return fmt.Errorf("restore balancer object: %w", err)
 		}
 	}
+	if objects != nil {
+		if err := objects.restore(); err != nil {
+			return fmt.Errorf("restore objects: %w", err)
+		}
+	}
 	if ac.BgpSpeaker != nil {
 		setter, ok := hooks.(bgpSpeakerSetter)
 		if !ok {
@@ -700,7 +803,7 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedC
 
 // startCheckpoint returns the agent's checkpoint and starts its restore timer, or
 // returns nil when the Hooks are not Restorable or restore is disabled.
-func startCheckpoint(ctx context.Context, cfg Config, fileDir string, logger *slog.Logger) *checkpoint {
+func startCheckpoint(ctx context.Context, cfg Config, fileDir string, objects *ObjectManager, logger *slog.Logger) *checkpoint {
 	if _, ok := cfg.Hooks.(Restorable); !ok {
 		return nil
 	}
@@ -717,11 +820,15 @@ func startCheckpoint(ctx context.Context, cfg Config, fileDir string, logger *sl
 		return nil
 	}
 	cp := newCheckpoint(path, cfg.Hooks.DpType(), time.Now, logger)
+	objects.seed(cp.cur.Objects)
 	safe.Go(logger, "checkpoint-restore", func() {
 		t := time.NewTimer(cfg.Restore.After)
 		defer t.Stop()
-		cp.waitAndRestore(ctx, t.C, func() <-chan time.Time { return time.After(cfg.Restore.After) }, cfg.Restore.MaxAge,
-			func(ac *AppliedConfig) error { return restoreOrder(ctx, cfg.Hooks, fileDir, ac) })
+		restored := cp.waitAndRestore(ctx, t.C, func() <-chan time.Time { return time.After(cfg.Restore.After) }, cfg.Restore.MaxAge,
+			func(ac *AppliedConfig) error { return restoreOrder(ctx, cfg.Hooks, fileDir, objects, ac) })
+		if restored && cfg.Restore.Restored != nil {
+			cfg.Restore.Restored()
+		}
 	})
 	return cp
 }
@@ -741,7 +848,11 @@ func RefreshInterval(maxAge time.Duration) time.Duration {
 }
 
 // RestoreCheckpoint replays ac into hooks exactly as Run does when the control
-// plane stays unreachable (restoreOrder). Exported for agents' tests.
-func RestoreCheckpoint(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedConfig) error {
-	return restoreOrder(ctx, hooks, fileDir, ac)
+// plane stays unreachable (restoreOrder), the dp_object sets through objects (nil:
+// the agent has no slots). Exported for agents' tests.
+func RestoreCheckpoint(ctx context.Context, hooks Hooks, fileDir string, objects *ObjectManager, ac *AppliedConfig) error {
+	if objects != nil {
+		objects.seed(ac.Objects)
+	}
+	return restoreOrder(ctx, hooks, fileDir, objects, ac)
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/internal/privfile"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 )
 
@@ -54,6 +55,11 @@ type ObjectSlots interface {
 // itself loads that set again (or unloads the slot, if it ran nothing). The revert
 // needs nothing from the control plane, so it also undoes an object that cut the
 // node off from it. See ObjectTrial for what a trial's re-push does.
+//
+// The manager also knows, per slot, the last set that was declared and loaded
+// outside an unresolved trial (Recorded). A Restorable agent's checkpoint keeps
+// that list, hands it to the next process (seed), and loads it when the control
+// plane stays away (restore). The files of these sets are kept in dir.
 type ObjectManager struct {
 	dir    string
 	slots  map[string]ObjectSlot
@@ -68,7 +74,11 @@ type ObjectManager struct {
 	loaded    map[string]map[string]objectFile // slot -> role -> file
 	trials    map[string]*slotTrial            // slot -> its unresolved or reverted trial
 	confirmed map[string]string                // slot -> ID of the confirmed trial it runs
+	recorded  map[string]map[string]objectFile // slot -> role -> file of the set to restore (Recorded)
 	timerSeq  uint64
+	// checkpointed: Recorded is kept on disk, and the owner calls collect once it
+	// has written it: a file the disk still names must not go before that.
+	checkpointed bool
 }
 
 // ObjectTrial asks SyncTrials to load a slot's set on trial: unless Confirm(slot,
@@ -87,7 +97,9 @@ type ObjectManager struct {
 // undeclared but failed to unload still reverts at its deadline (the next push
 // retries the unload).
 //
-// Trials live in memory only. A pusher sends a trial until it is confirmed and
+// Trials live in memory only, and a set on an unresolved trial is not restored
+// after a restart (Recorded); one that is pinned runs on, though (AdoptedSlot),
+// and nothing reverts it until the control plane pushes. A pusher sends a trial until it is confirmed and
 // not after: an agent restarted with nothing loaded would take a confirmed set
 // pushed under its old trial as a new trial, and unload it at the deadline.
 type ObjectTrial struct {
@@ -143,6 +155,7 @@ func NewObjectManager(dir string, slots map[string]ObjectSlot, logger *slog.Logg
 		loaded:      map[string]map[string]objectFile{},
 		trials:      map[string]*slotTrial{},
 		confirmed:   map[string]string{},
+		recorded:    map[string]map[string]objectFile{},
 	}
 }
 
@@ -217,8 +230,20 @@ func (m *ObjectManager) SyncTrials(objects []*pb.DesiredObject, trials map[strin
 			delete(m.confirmed, slot)
 		}
 	}
-	if err := m.collectLocked(); err != nil {
-		errs = append(errs, err)
+	for slot := range m.recorded {
+		if !desired[slot] {
+			delete(m.recorded, slot) // also when its unload failed: it is not declared
+		}
+	}
+	for slot, set := range m.loaded {
+		if desired[slot] && m.trials[slot] == nil {
+			m.recorded[slot] = set
+		}
+	}
+	if !m.checkpointed {
+		if err := m.collectLocked(); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -261,6 +286,17 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 
 	// A new attempt. It reverts to the last set nobody left unconfirmed.
 	restore := m.loaded[d.Slot]
+	if restore == nil {
+		// This process has loaded nothing yet: go back to what the last one had in
+		// force, rather than to nothing.
+		if set := m.recorded[d.Slot]; set != nil {
+			if err := checkFiles(set); err != nil {
+				m.logger.Warn("dp_object: the recorded set cannot back a trial", "slot", d.Slot, "error", err)
+			} else {
+				restore = set
+			}
+		}
+	}
 	if tr := m.trials[d.Slot]; tr != nil && tr.state != trialReverted {
 		restore = tr.restore
 	}
@@ -292,7 +328,8 @@ func (m *ObjectManager) loadLocked(d *pb.DesiredObject, want map[string]objectFi
 	paths := map[string]string{}
 	for _, f := range d.Files {
 		of := want[f.Role]
-		if err := writeFileAtomic(of.path, f.Content, 0o644); err != nil {
+		// Durable: a node that restarts without the control plane loads it again.
+		if err := privfile.WriteDurable(of.path, f.Content, 0o644); err != nil {
 			return fmt.Errorf("dp_object slot %q: write %s: %w", d.Slot, f.Name, err)
 		}
 		paths[f.Role] = of.path
@@ -349,6 +386,9 @@ func (m *ObjectManager) expire(slot string, seq uint64) {
 	}
 	if err := m.revertLocked(slot, tr); err != nil {
 		return // recorded on the trial and logged
+	}
+	if m.checkpointed {
+		return // the next sync's collect
 	}
 	if err := m.collectLocked(); err != nil {
 		m.logger.Error("dp_object: remove unreferenced files", "error", err)
@@ -413,7 +453,11 @@ func (m *ObjectManager) Confirm(slot, id string) error {
 	}
 	m.dropTrialLocked(slot)
 	m.confirmed[slot] = id
+	m.recorded[slot] = m.loaded[slot]
 	m.logger.Info("dp_object: trial confirmed", "slot", slot, "trial", id)
+	if m.checkpointed {
+		return nil
+	}
 	if err := m.collectLocked(); err != nil {
 		// The confirm took effect; the files are removed at the next sync.
 		m.logger.Error("dp_object: remove unreferenced files", "error", err)
@@ -473,9 +517,111 @@ func (m *ObjectManager) validateSet(d *pb.DesiredObject) (map[string]objectFile,
 		}
 		h := sha256.Sum256(f.Content)
 		sum := hex.EncodeToString(h[:])
-		set[f.Role] = objectFile{name: f.Name, sum: sum, path: filepath.Join(m.dir, sum[:16]+"-"+f.Name)}
+		set[f.Role] = m.file(f.Name, sum)
 	}
 	return set, nil
+}
+
+// file is the object called name with content digest sum, in dir.
+func (m *ObjectManager) file(name, sum string) objectFile {
+	return objectFile{name: name, sum: sum, path: filepath.Join(m.dir, sum[:16]+"-"+name)}
+}
+
+// Recorded is, per slot, the set a node that restarts without the control plane
+// loads again, sorted by slot and role: the last one that was declared and
+// loaded, not counting a set whose trial is unresolved or was reverted (nobody
+// confirmed it, and it may be why the node restarted). A slot no longer declared
+// has none.
+func (m *ObjectManager) Recorded() []AppliedObjectSet {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []AppliedObjectSet
+	for slot, set := range m.recorded {
+		s := AppliedObjectSet{Slot: slot}
+		for role, f := range set {
+			s.Files = append(s.Files, AppliedObjectFile{Role: role, Name: f.name, SHA256: f.sum})
+		}
+		sort.Slice(s.Files, func(i, j int) bool { return s.Files[i].Role < s.Files[j].Role })
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Slot < out[j].Slot })
+	return out
+}
+
+// seed tells a new manager what an earlier process recorded (sets that passed
+// check), so that a sync which cannot replace a set does not remove its files. From
+// then on the caller keeps Recorded on disk and calls collect.
+func (m *ObjectManager) seed(sets []AppliedObjectSet) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.checkpointed = true
+	for _, s := range sets {
+		set := map[string]objectFile{}
+		for _, f := range s.Files {
+			set[f.Role] = m.file(f.Name, f.SHA256)
+		}
+		m.recorded[s.Slot] = set
+	}
+}
+
+// restore loads the recorded sets into the slots this process has loaded nothing
+// into. A file that is missing or whose content is not the recorded one (a write
+// the reboot cut short) refuses its set. A slot whose objects were taken over
+// from an earlier run (AdoptedSlot) is left alone: something runs there, with the
+// pods' connections on it, and a load by an agent that could not read its state
+// back would cut them.
+func (m *ObjectManager) restore() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var errs []error
+	for slot, set := range m.recorded {
+		if m.loaded[slot] != nil || m.trials[slot] != nil {
+			continue // the control plane has pushed to this process
+		}
+		s, ok := m.slots[slot]
+		if !ok {
+			errs = append(errs, fmt.Errorf("dp_object slot %q: this node has no such slot", slot))
+			continue
+		}
+		if a, ok := s.(AdoptedSlot); ok && a.Adopted() {
+			m.logger.Info("dp_object: slot not restored: it runs what an earlier run left", "slot", slot)
+			continue
+		}
+		if err := m.restoreSlotLocked(slot, s, set); err != nil {
+			errs = append(errs, fmt.Errorf("dp_object slot %q: %w", slot, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *ObjectManager) restoreSlotLocked(slot string, s ObjectSlot, set map[string]objectFile) error {
+	if err := checkFiles(set); err != nil {
+		return err
+	}
+	paths := map[string]string{}
+	for role, f := range set {
+		paths[role] = f.path
+	}
+	if err := s.Load(paths); err != nil {
+		return fmt.Errorf("load: %w", err)
+	}
+	m.loaded[slot] = set
+	m.logger.Info("dp_object: slot restored", "slot", slot, "files", len(set))
+	return nil
+}
+
+// checkFiles reports whether set's files are there with the recorded content.
+func checkFiles(set map[string]objectFile) error {
+	for _, f := range set {
+		data, err := os.ReadFile(f.path)
+		if err != nil {
+			return err
+		}
+		if h := sha256.Sum256(data); hex.EncodeToString(h[:]) != f.sum {
+			return fmt.Errorf("%s: content is not the recorded sha256:%s", f.path, f.sum)
+		}
+	}
+	return nil
 }
 
 func sameSet(a, b map[string]objectFile) bool {
@@ -490,8 +636,15 @@ func sameSet(a, b map[string]objectFile) bool {
 	return true
 }
 
-// collectLocked removes every file in dir that no loaded set and no unresolved
-// trial's restore set references — including the files of a set that failed to
+// collect removes unreferenced files, for the owner of a checkpointed manager.
+func (m *ObjectManager) collect() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.collectLocked()
+}
+
+// collectLocked removes every file in dir that no loaded or recorded set and no
+// unresolved trial's restore set references — including the files of a set that failed to
 // load (the next sync re-sends them).
 func (m *ObjectManager) collectLocked() error {
 	entries, err := os.ReadDir(m.dir)
@@ -503,6 +656,11 @@ func (m *ObjectManager) collectLocked() error {
 	}
 	keep := map[string]bool{}
 	for _, set := range m.loaded {
+		for _, f := range set {
+			keep[filepath.Base(f.path)] = true
+		}
+	}
+	for _, set := range m.recorded {
 		for _, f := range set {
 			keep[filepath.Base(f.path)] = true
 		}

@@ -181,7 +181,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	// The ServerID derives from the CN alone, so it is known before any connection:
 	// a restored dataplane reports the same LbId the control plane will assign.
 	cfg.Hooks.SetServerID(serverIDFromCN(cn))
-	cp := startCheckpoint(ctx, cfg, fileDir, logger)
+	cp := startCheckpoint(ctx, cfg, fileDir, objects, logger)
 	startLocalStatus(ctx, cfg, logger)
 
 	savePath := filepath.Join(cfg.DataDir, "client."+cfg.App+".boot")
@@ -568,6 +568,15 @@ func (s *dpService) apply(f field, call func() error, update func(*AppliedConfig
 	return s.cp.record(f, call, update)
 }
 
+// applyObjects runs a call that may change what the dp_object slots run and, when
+// the agent checkpoints, records the outcome.
+func (s *dpService) applyObjects(call func() error) error {
+	if s.cp == nil {
+		return call()
+	}
+	return s.cp.recordObjects(s.objects, call)
+}
+
 // storePath resolves a name the control plane sent against the file store ("" stays "").
 func storePath(fileDir, name string) string {
 	if name == "" {
@@ -949,7 +958,7 @@ func (s *dpService) SyncObjects(ctx context.Context, req *pb.DataplaneServiceSyn
 		}
 		trials[d.Slot] = ObjectTrial{ID: d.Trial.Id, Within: d.Trial.Within}
 	}
-	if err := s.objects.SyncTrials(req.Objects, trials); err != nil {
+	if err := s.applyObjects(func() error { return s.objects.SyncTrials(req.Objects, trials) }); err != nil {
 		return nil, err
 	}
 	return &wkt.Empty{}, nil
@@ -957,7 +966,7 @@ func (s *dpService) SyncObjects(ctx context.Context, req *pb.DataplaneServiceSyn
 
 // ConfirmObject confirms the slot's pending trial, so the slot keeps its set.
 func (s *dpService) ConfirmObject(ctx context.Context, req *pb.DataplaneServiceConfirmObjectRequest) (*wkt.Empty, error) {
-	if err := s.objects.Confirm(req.Slot, req.TrialId); err != nil {
+	if err := s.applyObjects(func() error { return s.objects.Confirm(req.Slot, req.TrialId) }); err != nil {
 		return nil, err
 	}
 	return &wkt.Empty{}, nil
@@ -1135,10 +1144,17 @@ func (s *dpService) RemoveDir(ctx context.Context, req *pb.DataplaneServiceRemov
 // said Running — nothing ever restarted them. The dataplane now runs until
 // StopDataplane or the agent exits, exactly as with --auto-start.
 func (s *dpService) StartDataplane(ctx context.Context, _ *wkt.Empty) (*wkt.Empty, error) {
-	return &wkt.Empty{}, s.apply(fieldRun, func() error { return s.hooks.Start(s.runCtx) }, func(c *AppliedConfig) { c.Run = runRunning })
+	start := func() error { return s.hooks.Start(s.runCtx) }
+	if restoreOmits(s.hooks).Run {
+		return &wkt.Empty{}, start()
+	}
+	return &wkt.Empty{}, s.apply(fieldRun, start, func(c *AppliedConfig) { c.Run = runRunning })
 }
 
 func (s *dpService) StopDataplane(ctx context.Context, _ *wkt.Empty) (*wkt.Empty, error) {
+	if restoreOmits(s.hooks).Run {
+		return &wkt.Empty{}, s.hooks.Stop()
+	}
 	return &wkt.Empty{}, s.apply(fieldRun, s.hooks.Stop, func(c *AppliedConfig) { c.Run = runStopped })
 }
 
@@ -1187,6 +1203,9 @@ func (s *dpService) SyncSecret(ctx context.Context, req *pb.DataplaneServiceSync
 		return nil, fmt.Errorf("dataplane: QUIC-LB config_id %d out of range 0..%d", req.ConfigId, MaxSecretConfigID)
 	}
 	cfg := SecretConfig{ConfigID: uint8(req.ConfigId), Key: append([]byte(nil), req.SharedSecret...), AcceptOnly: req.AcceptOnly}
+	if restoreOmits(s.hooks).Secret {
+		return &wkt.Empty{}, s.hooks.SyncSecret(cfg)
+	}
 	return &wkt.Empty{}, s.apply(fieldSecret, func() error { return s.hooks.SyncSecret(cfg) }, func(c *AppliedConfig) { c.setSecret(cfg) })
 }
 

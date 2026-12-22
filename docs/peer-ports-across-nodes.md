@@ -60,6 +60,11 @@ both nodes, and the control plane logs the reason
   (`--netdp-pin-dir`) keeps the earlier ones until the agent's first sync; if
   that sync comes before the push, the connections across nodes are closed in
   between.
+- **A node that reboots without the control plane** runs its containers and
+  their network again from its own records (`workloadagent --restore-after`),
+  but its connections across nodes stay closed until the control plane
+  connects: its pods have new addresses, which only the control plane can tell
+  the other nodes.
 - **A port two containers declare is given to neither** on a node that sees
   both (a container of its own and a remote one, or two remote ones that name
   its pods). The agent logs it (`netdp: remote endpoints`).

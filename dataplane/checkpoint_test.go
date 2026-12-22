@@ -265,7 +265,7 @@ const week = 7 * 24 * time.Hour
 
 func (f *cpFixture) restore(cp *checkpoint, hooks Hooks) bool {
 	return cp.waitAndRestore(bg, fired(), fired, week, func(ac *AppliedConfig) error {
-		return restoreOrder(bg, hooks, f.dir, ac)
+		return restoreOrder(bg, hooks, f.dir, nil, ac)
 	})
 }
 
@@ -664,6 +664,7 @@ func TestStartCheckpointOptInAndDisable(t *testing.T) {
 	defer cancel()
 	dir := t.TempDir()
 	cfg := Config{DataDir: dir, App: "test", Restore: RestoreConfig{After: time.Hour}}
+	objects := NewObjectManager(filepath.Join(dir, "objects"), nil, logger)
 	path := CheckpointPath(cfg)
 	tmp := filepath.Join(dir, ".applied.test.json.tmp-123")
 	for _, p := range []string{path, tmp} {
@@ -673,7 +674,7 @@ func TestStartCheckpointOptInAndDisable(t *testing.T) {
 	}
 
 	cfg.Hooks = nopHooks{} // not Restorable: nothing recorded, no file touched
-	if cp := startCheckpoint(ctx, cfg, dir, logger); cp != nil {
+	if cp := startCheckpoint(ctx, cfg, dir, objects, logger); cp != nil {
 		t.Fatal("checkpoint for Hooks without Restorable")
 	}
 	for _, p := range []string{path, tmp} {
@@ -683,7 +684,7 @@ func TestStartCheckpointOptInAndDisable(t *testing.T) {
 	}
 
 	cfg.Hooks = &restoreHooks{}
-	if cp := startCheckpoint(ctx, cfg, dir, logger); cp == nil {
+	if cp := startCheckpoint(ctx, cfg, dir, objects, logger); cp == nil {
 		t.Fatal("no checkpoint for Restorable Hooks")
 	}
 	if _, err := os.Stat(tmp); !errors.Is(err, os.ErrNotExist) {
@@ -691,7 +692,7 @@ func TestStartCheckpointOptInAndDisable(t *testing.T) {
 	}
 
 	cfg.Restore.After = 0 // disabled: no checkpoint, and the secret is not left at rest
-	if cp := startCheckpoint(ctx, cfg, dir, logger); cp != nil {
+	if cp := startCheckpoint(ctx, cfg, dir, objects, logger); cp != nil {
 		t.Fatal("checkpoint while disabled")
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

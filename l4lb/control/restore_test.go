@@ -55,7 +55,7 @@ func TestRestoredL4lbYieldsToTheControlPlane(t *testing.T) {
 		Dests: &restoredDests,
 		Run:   "running",
 	}
-	if err := dataplane.RestoreCheckpoint(context.Background(), c, t.TempDir(), ac); err != nil {
+	if err := dataplane.RestoreCheckpoint(context.Background(), c, t.TempDir(), nil, ac); err != nil {
 		t.Fatal(err)
 	}
 	if drv == nil {
