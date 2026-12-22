@@ -35,8 +35,17 @@ import (
 // (RenewIfExpired), which the control plane accepts within its expired-renew window. When
 // that is refused, a non-empty token enrolls afresh (callers in this repo pass a token
 // only when nothing is cached, so for them this does not arise); without one the expired cert is
-// returned as before, the caller's handshake is refused, and its next attempt tries the
-// renewal again (the control plane may be back by then).
+// returned as before, the caller's handshake is refused (Connect's error then names the
+// expiry), and its next attempt tries the renewal again (the control plane may be back by
+// then).
+//
+// A cached cert that has not expired but is due for renewal (RenewIfDue: a third of its
+// lifetime has passed) is renewed with itself too, and the result cached. Nothing else
+// renews the certificate of a client without a RenewCertLoop (cli, katui, remoteshell): the
+// admin's lasted from its enrollment to its NotAfter and then locked the operator out. A
+// failed renewal here is only logged, with the cert's NotAfter; the cached cert is still
+// good and is returned, read again from savePath in case another process renewed it
+// meanwhile (newerSaved).
 func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy) (*ca.BootstrapInfo, error) {
 	var renewErr error
 	if savePath != "" {
@@ -45,6 +54,24 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 			if err != nil {
 				return nil, err
 			}
+			if !certExpired(cached, time.Now()) {
+				got, renewed, err := RenewIfDue(ctx, ep, cid, commonName, app, savePath, cached)
+				if err != nil {
+					// cached was read before the renewal's lock. Another process may have
+					// renewed the file and presented the result since, and the control
+					// plane then refuses cached: return what is saved now when it is newer.
+					use := newerSaved(savePath, cached)
+					slog.Warn("cached certificate is due for renewal and its renewal failed; using the cached one",
+						"common_name", commonName, "path", savePath, "not_after", certNotAfter(use).UTC().Format(time.RFC3339),
+						"renewed_by_another_process", use != cached, "error", err)
+					return use, nil
+				}
+				if renewed {
+					slog.Info("renewed the cached certificate", "common_name", commonName, "path", savePath,
+						"not_after", certNotAfter(got).UTC().Format(time.RFC3339))
+				}
+				return got, nil
+			}
 			renewed, err := RenewIfExpired(ctx, ep, cid, commonName, app, savePath, cached)
 			if err == nil {
 				if renewed != cached {
@@ -52,9 +79,15 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 				}
 				return renewed, nil
 			}
+			if use := newerSaved(savePath, cached); use != cached {
+				// As above: another process renewed the file while this one failed to.
+				slog.Warn("renewal of the expired cached certificate failed; using the one another process saved meanwhile",
+					"common_name", commonName, "path", savePath, "not_after", certNotAfter(use).UTC().Format(time.RFC3339), "error", err)
+				return use, nil
+			}
 			if len(token) == 0 {
 				slog.Warn("cached certificate has expired and its renewal failed; no bootstrap token to enroll again",
-					"common_name", commonName, "path", savePath, "error", err)
+					"common_name", commonName, "path", savePath, "not_after", certNotAfter(cached).UTC().Format(time.RFC3339), "error", err)
 				return cached, nil
 			}
 			renewErr = fmt.Errorf("renew expired cached certificate: %w", err)
@@ -77,11 +110,37 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 // (p.Connection().Close()), the verified CommonName, and any future
 // control-handler / extra streams — and a StreamSource ready to build typed RPC
 // clients over it (rpc.NewTrsfStreamSource). Resource-agnostic.
+//
+// A handshake that fails while boot's certificate is past its NotAfter on this host's clock
+// returns a *CertExpiredError around the handshake's error.
 func Connect(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, app string, boot *ca.BootstrapInfo, pingInterval time.Duration, logger *slog.Logger) (*peer.Peer, *wire.StreamSource, error) {
 	conn, err := ca.HandshakeProtocol(ctx, ep, cid, "client", app, boot)
 	if err != nil {
+		// The control plane gives a certificate it refuses no answer, so what arrives here
+		// is a timeout. The one refusal the client can see for itself is its own expiry.
+		if now := time.Now(); certExpired(boot, now) {
+			return nil, nil, fmt.Errorf("mTLS handshake: %w", &CertExpiredError{NotAfter: certNotAfter(boot), Now: now, Err: err})
+		}
 		return nil, nil, fmt.Errorf("mTLS handshake: %w", err)
 	}
 	p := peer.WrapAcceptedConn(ctx, conn, false, pingInterval, nil, logger, nil)
 	return p, rpc.NewTrsfStreamSource(p.Streams(), logger), nil
 }
+
+// CertExpiredError is a failed handshake whose client certificate had expired on this
+// host's clock: most likely why it failed, though the handshake was still tried, since the
+// control plane's clock decides and this host's may be ahead of it. Err is what the
+// handshake returned, usually a timeout (the control plane does not answer a certificate it
+// refuses).
+type CertExpiredError struct {
+	NotAfter time.Time
+	Now      time.Time
+	Err      error
+}
+
+func (e *CertExpiredError) Error() string {
+	return fmt.Sprintf("the client certificate expired at %s (%s ago by this host's clock), and the control plane gives an expired certificate no answer; unless the control plane renews expired certificates of this kind, set the cached certificate aside and enroll again with a new bootstrap token: %v",
+		e.NotAfter.UTC().Format(time.RFC3339), e.Now.Sub(e.NotAfter).Round(time.Second), e.Err)
+}
+
+func (e *CertExpiredError) Unwrap() error { return e.Err }

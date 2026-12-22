@@ -1835,30 +1835,42 @@ func main() {
 	}
 	defer p.Close()
 
-	// dialShell opens a fresh admin connection for a Monitor remote shell, reusing the
-	// already-enrolled bootstrap (boot) so it never re-enrolls — only a new handshake,
-	// which resets login_time within the remote_shell 10s window. It resolves a NEW
-	// connection id each call (the same endpoint multiplexes both): reusing the startup
-	// cid collides on the endpoint ("connection already exists for …"). The stream
-	// source is unused (shells ride raw EXEC streams, not RPC), so it is dropped.
+	// current is the certificate to connect with now: the cached one, read again. Another
+	// command run from the same data dir (a cli) may have renewed it since startup
+	// (client.Enroll renews one that is due), after which the control plane refuses the one
+	// read then. Only the file is read: no renewal, no token and nothing logged over the
+	// screen. This process renews at startup, in enroll.
+	current := func() *ca.BootstrapInfo {
+		if b := client.CachedCert(client.ClientCertPath(*dataDir, *role)); b != nil {
+			return b
+		}
+		return boot
+	}
+
+	// dialShell opens a fresh admin connection for a Monitor remote shell, with the cached
+	// enrollment (current) — only a new handshake, which resets login_time within the
+	// remote_shell 10s window. It resolves a NEW connection id each call (the same endpoint
+	// multiplexes both): reusing the startup cid collides on the endpoint ("connection
+	// already exists for …"). The stream source is unused (shells ride raw EXEC streams,
+	// not RPC), so it is dropped.
 	dialShell := func() (*peer.Peer, error) {
 		shellCid, err := client.ResolveConnectionID(*addr)
 		if err != nil {
 			return nil, err
 		}
-		sp, _, err := client.Connect(ctx, ep, shellCid, *role, boot, demo.PingInterval, logger)
+		sp, _, err := client.Connect(ctx, ep, shellCid, *role, current(), demo.PingInterval, logger)
 		return sp, err
 	}
 
 	// redial re-establishes the main connection after a loss (CP restart, network
-	// blip), reusing the startup enrollment. Like dialShell it resolves a NEW
+	// blip), with the cached enrollment (current). Like dialShell it resolves a NEW
 	// connection id each attempt — the endpoint may still hold the dead conn's id.
 	redial := func() (*peer.Peer, *wire.StreamSource, error) {
 		rcid, err := client.ResolveConnectionID(*addr)
 		if err != nil {
 			return nil, nil, err
 		}
-		return client.Connect(ctx, ep, rcid, *role, boot, demo.PingInterval, logger)
+		return client.Connect(ctx, ep, rcid, *role, current(), demo.PingInterval, logger)
 	}
 
 	m := model{ctx: ctx, src: src, p: p, redial: redial, dialShell: dialShell, role: *role, addr: *addr, vp: viewport.New(0, 0), editIdx: -1}

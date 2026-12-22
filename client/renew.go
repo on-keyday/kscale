@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/on-keyday/kscale/ca"
@@ -106,19 +107,72 @@ func RenewCertLoop(ctx context.Context, ep objproto.Endpoint, cid objproto.Conne
 	}
 }
 
-// Renewals of one saved certificate are serialized within the process. Two renewals that
-// start from the same certificate both succeed at the CA (the second one presents what is
-// by then the name's previous serial, see ca/renew_grace.go), and the CA then knows only the
-// second result and the certificate both started from: whichever process path kept the
-// first result holds a certificate the CA refuses for everything, renewal included.
-var renewLocks sync.Map // savePath -> *sync.Mutex
+// Renewals of one saved certificate are serialized, within the process and between the
+// processes that share the file. Two renewals that start from the same certificate both
+// succeed at the CA (the second one presents what is by then the name's previous serial, see
+// ca/renew_grace.go), and the CA then knows only the second result and the certificate both
+// started from: whoever kept the first result holds a certificate the CA refuses for
+// everything, renewal included. Within a process the paths that can collide are a reconnect
+// and the periodic loop; between processes they are the commands a person runs from one data
+// dir (two cli invocations at once, a cli beside a katui), each of which may renew on its
+// way in (Enroll).
+var renewLocks sync.Map // savePath -> chan struct{} of capacity 1, held while it has an element
 
-func lockRenewal(savePath string) (unlock func()) {
-	m, _ := renewLocks.LoadOrStore(savePath, new(sync.Mutex))
-	mu := m.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+// lockRenewal takes savePath's renewal lock: the process's own (given up when ctx is done,
+// as the file lock is), then an exclusive lock on
+// the file savePath+".lock" (lockRenewalFile), which is created on first use and left in
+// place. A lock file that cannot be opened or locked is an error and nothing is renewed: a
+// directory that cannot take the lock file could not take the renewed certificate either.
+func lockRenewal(ctx context.Context, savePath string) (unlock func(), _ error) {
+	m, _ := renewLocks.LoadOrStore(savePath, make(chan struct{}, 1))
+	mu := m.(chan struct{})
+	select {
+	case mu <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for this process's renewal of %q: %w", savePath, ctx.Err())
+	}
+	if savePath == "" {
+		return func() { <-mu }, nil
+	}
+	unlockFile, err := lockRenewalFile(ctx, savePath+".lock")
+	if err != nil {
+		<-mu
+		return nil, err
+	}
+	return func() {
+		unlockFile()
+		<-mu
+	}, nil
 }
+
+// lockRenewalFile takes an exclusive flock on path, creating the file when it is missing.
+// While another holder has it, it tries again every renewalLockPoll until ctx is done. The
+// kernel drops the lock when the holder exits, so a process killed in the middle of a
+// renewal does not leave the certificate locked.
+func lockRenewalFile(ctx context.Context, path string) (unlock func(), _ error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if err != syscall.EWOULDBLOCK && err != syscall.EINTR {
+			f.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, fmt.Errorf("waiting for %s: %w", path, ctx.Err())
+		case <-time.After(renewalLockPoll):
+		}
+	}
+}
+
+const renewalLockPoll = 50 * time.Millisecond
 
 // RenewAndSave renews boot with the update-cert protocol over a fresh connection id (cid's
 // transport and address; a fixed id wedges on the previous renewal's lingering connection)
@@ -128,7 +182,7 @@ func lockRenewal(savePath string) (unlock func()) {
 // after boot was read; that certificate is returned as is, with renewed false, because
 // renewing boot again would make the CA forget it (see renewLocks).
 func RenewAndSave(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName, app, savePath string, boot *ca.BootstrapInfo) (_ *ca.BootstrapInfo, renewed bool, _ error) {
-	return renewSaved(ctx, ep, cid, commonName, app, savePath, boot, false)
+	return renewSaved(ctx, ep, cid, commonName, app, savePath, boot, nil)
 }
 
 // RenewIfExpired returns boot when its certificate has not expired on this host's clock.
@@ -141,21 +195,44 @@ func RenewIfExpired(ctx context.Context, ep objproto.Endpoint, cid objproto.Conn
 	if !certExpired(boot, time.Now()) {
 		return boot, nil
 	}
-	got, _, err := renewSaved(ctx, ep, cid, commonName, app, savePath, boot, true)
+	got, _, err := renewSaved(ctx, ep, cid, commonName, app, savePath, boot, certExpired)
 	return got, err
 }
 
-func renewSaved(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName, app, savePath string, boot *ca.BootstrapInfo, onlyExpired bool) (*ca.BootstrapInfo, bool, error) {
-	unlock := lockRenewal(savePath)
+// RenewIfDue returns boot when its certificate is not yet due for renewal on this host's
+// clock (certRenewalDue: a third of its lifetime has passed). When it is due, it renews it
+// as RenewAndSave does and returns the renewed one; renewed reports that a renewal ran here.
+//
+// This is the renewal of a client that has no RenewCertLoop: a command that runs and exits
+// (cli, remoteshell) or holds one enrollment for its whole run (katui). Enroll calls it, so
+// such a certificate is renewed by being used, and expires only when it goes unused for the
+// two thirds of its lifetime that remain after the renewal becomes due.
+func RenewIfDue(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName, app, savePath string, boot *ca.BootstrapInfo) (_ *ca.BootstrapInfo, renewed bool, _ error) {
+	if !certRenewalDue(boot, time.Now()) {
+		return boot, false, nil
+	}
+	return renewSaved(ctx, ep, cid, commonName, app, savePath, boot, certRenewalDue)
+}
+
+// renewSaved renews boot, or the certificate saved at savePath when that one is newer, and
+// saves the result. due, when not nil, limits it to a certificate for which it holds: a
+// newer saved certificate, or boot itself by the time the lock is held, that is not due is
+// returned as is. With due nil boot is always renewed, and a newer saved certificate is
+// returned as is (RenewAndSave).
+func renewSaved(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName, app, savePath string, boot *ca.BootstrapInfo, due func(*ca.BootstrapInfo, time.Time) bool) (*ca.BootstrapInfo, bool, error) {
+	unlock, err := lockRenewal(ctx, savePath)
+	if err != nil {
+		return nil, false, fmt.Errorf("cert renewal: lock: %w", err)
+	}
 	defer unlock()
 	cur := boot
 	if saved := loadSaved(savePath); saved != nil && certNotAfter(saved).After(certNotAfter(boot)) {
 		cur = saved
-		if !onlyExpired || !certExpired(cur, time.Now()) {
+		if due == nil {
 			return cur, false, nil
 		}
 	}
-	if onlyExpired && !certExpired(cur, time.Now()) {
+	if due != nil && !due(cur, time.Now()) {
 		return cur, false, nil
 	}
 	renewCID, err := objproto.NewRandomConnectionID(cid.Transport, cid.Addr)
@@ -178,7 +255,8 @@ func renewSaved(ctx context.Context, ep objproto.Endpoint, cid objproto.Connecti
 	return newInfo, true, nil
 }
 
-// writeFileAtomic replaces path with data through a synced temporary file and a rename.
+// writeFileAtomic replaces path with data through a synced temporary file, a rename, and a
+// sync of the directory.
 // The cached certificate is read on every reconnect, and once it exists the bootstrap token
 // is never read again (EnrollFromDataDir): a half-written file, from a crash or a reader
 // racing the writer, would otherwise leave the node unable to load its identity until
@@ -204,8 +282,39 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	// The rename is durable only once the directory is. After a power loss that undid it the
+	// old certificate would be back; had the new one been presented by then, the CA accepts
+	// neither the old serial (retired) nor anything this host still has.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("sync directory of %s: %w", path, err)
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("sync directory of %s: %w", path, err)
+	}
+	return nil
 }
+
+// newerSaved returns the certificate saved at savePath when it expires later than boot's,
+// and boot otherwise: what to connect with after a renewal of boot did not succeed here.
+// A later NotAfter means a renewal by another holder of the file saved it since boot was
+// read (as in renewSaved).
+func newerSaved(savePath string, boot *ca.BootstrapInfo) *ca.BootstrapInfo {
+	if saved := loadSaved(savePath); saved != nil && certNotAfter(saved).After(certNotAfter(boot)) {
+		return saved
+	}
+	return boot
+}
+
+// CachedCert reads the certificate cached at savePath (ClientCertPath); nil when there is
+// none or it does not load. For a client that holds one enrollment across reconnects and
+// shares the file with other commands: one of them may have renewed it since (Enroll), and
+// the control plane then refuses the certificate read before.
+func CachedCert(savePath string) *ca.BootstrapInfo { return loadSaved(savePath) }
 
 // loadSaved reads the certificate saved at savePath; nil when there is none or it does not
 // load.
@@ -242,4 +351,24 @@ func certNotAfter(boot *ca.BootstrapInfo) time.Time {
 func certExpired(boot *ca.BootstrapInfo, now time.Time) bool {
 	na := certNotAfter(boot)
 	return !na.IsZero() && now.After(na)
+}
+
+// certRenewalDue reports that boot's certificate should be renewed at now: it has expired,
+// or a third of its lifetime (NotBefore to NotAfter) has passed. The fraction is the one
+// kmgm applies by default (renew when less than two thirds of the validity is left); it is
+// early on purpose, because the certificates this decides for are renewed only when a
+// person runs a command, and what is left when it becomes due is how long they may stay
+// away. A certificate that does not parse is not due, as it is not expired.
+func certRenewalDue(boot *ca.BootstrapInfo, now time.Time) bool {
+	if boot == nil {
+		return false
+	}
+	c, err := x509.ParseCertificate(boot.SelfCert)
+	if err != nil {
+		return false
+	}
+	if now.After(c.NotAfter) {
+		return true
+	}
+	return now.After(c.NotBefore.Add(c.NotAfter.Sub(c.NotBefore) / 3))
 }
