@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/on-keyday/kscale/ca/storage"
 )
 
 // SessionGuard closes connections whose certificate stopped being valid after the
@@ -157,8 +159,13 @@ func (g *SessionGuard) revoked(name string) {
 
 // Sweep checks every tracked connection and closes those whose name has no certificate in
 // the index, or whose certificate is past its NotAfter on the CA's clock (as x509 judges
-// it: valid at NotAfter itself). It returns how many it closed. While the storage is being migrated the names cannot be read, and only
-// the NotAfter check runs.
+// it: valid at NotAfter itself). It returns how many it closed.
+//
+// A name counts as revoked only when the index says so (storage.ErrNotExist). A read that
+// failed for another reason proves nothing about the name: the storage is being migrated
+// (ErrOnMigration), or the read itself failed, and closing on that would cut every
+// connection of the name because one sweep could not read the index. Such a name is left up
+// and reported once per sweep.
 func (g *SessionGuard) Sweep() int {
 	g.mu.Lock()
 	all := make([]*guardedSession, 0)
@@ -182,8 +189,12 @@ func (g *SessionGuard) Sweep() int {
 		if !seen {
 			err = g.ca.hasCertificate(s.name)
 			present[s.name] = err
+			if err != nil && !errors.Is(err, storage.ErrNotExist) && !errors.Is(err, ErrOnMigration) {
+				g.logger.Warn("could not read a name's certificate from the index; its connections are left up",
+					"common_name", s.name, "error", err)
+			}
 		}
-		if err != nil && !errors.Is(err, ErrOnMigration) && g.closeSession(s, SessionClosedRevoked, err) {
+		if errors.Is(err, storage.ErrNotExist) && g.closeSession(s, SessionClosedRevoked, err) {
 			closed++
 		}
 	}

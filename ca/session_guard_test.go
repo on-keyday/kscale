@@ -2,10 +2,14 @@ package ca
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/ca/storage"
+	"github.com/on-keyday/kscale/ca/storage/index"
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/trsf"
 	"github.com/on-keyday/objtrsf/trsf/wire"
@@ -216,4 +220,95 @@ func TestSessionGuardSweepClosesNameGoneFromIndex(t *testing.T) {
 		t.Fatalf("sweep closed %d connections, want 1", n)
 	}
 	closedWith(t, a, SessionClosedRevoked)
+}
+
+// readErrorStorage makes the index read of one name fail with a storage error that is not
+// "not found" (an I/O failure, too many open files). Every other name, and every other call
+// of this storage, behaves as the real one.
+type readErrorStorage struct {
+	storage.CertificateStorage
+	cn  string
+	err error
+}
+
+func (s *readErrorStorage) GetCertificateRawIndex(id storage.ManagerID, name string) (*index.CertIndex, error) {
+	if name == s.cn {
+		return nil, s.err
+	}
+	return s.CertificateStorage.GetCertificateRawIndex(id, name)
+}
+
+// warnNames collects the common_name of every warning a guard logs.
+type warnNames struct {
+	mu    sync.Mutex
+	names []string
+}
+
+func (w *warnNames) Enabled(context.Context, slog.Level) bool { return true }
+
+func (w *warnNames) Handle(_ context.Context, r slog.Record) error {
+	if r.Level < slog.LevelWarn {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "common_name" {
+			w.names = append(w.names, a.Value.String())
+		}
+		return true
+	})
+	return nil
+}
+
+func (w *warnNames) WithAttrs([]slog.Attr) slog.Handler { return w }
+func (w *warnNames) WithGroup(string) slog.Handler      { return w }
+
+func (w *warnNames) count(name string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, got := range w.names {
+		if got == name {
+			n++
+		}
+	}
+	return n
+}
+
+// An index read that failed for some reason other than the name being absent proves nothing
+// about the name: the sweep leaves its connections up and warns once for that name. A name
+// the index really reports absent is still closed by the same sweep.
+func TestSessionGuardSweepIgnoresIndexReadError(t *testing.T) {
+	e := newGuardEnv(t)
+	bad := e.enroll(t, "a.grace.test", time.Hour)
+	gone := e.enroll(t, "b.grace.test", time.Hour)
+	a1 := e.connect(t, bad)
+	a2 := e.connect(t, bad)
+	b := e.connect(t, gone)
+	warns := &warnNames{}
+	e.guard.logger = slog.New(warns)
+
+	readErr := errors.New("index read failed: too many open files")
+	e.ca.caLock.Lock()
+	e.ca.storage = &readErrorStorage{CertificateStorage: e.ca.storage, cn: "a.grace.test", err: readErr}
+	err := e.ca.storage.DeleteCertificate(e.ca.mgrID, "b.grace.test")
+	e.ca.caLock.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stillOpen(t, b) // the sweep that finds it gone has not run yet
+	if n := e.guard.Sweep(); n != 1 {
+		t.Fatalf("sweep closed %d connections, want 1: only the name the index reports absent", n)
+	}
+	closedWith(t, b, SessionClosedRevoked)
+	stillOpen(t, a1)
+	stillOpen(t, a2)
+	if n := e.guard.Tracked("a.grace.test"); n != 2 {
+		t.Fatalf("tracking %d connections of the name whose index read failed, want 2", n)
+	}
+	if n := warns.count("a.grace.test"); n != 1 {
+		t.Fatalf("sweep warned %d times for the unreadable name, want once for the name, not once per connection", n)
+	}
 }
