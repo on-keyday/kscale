@@ -37,6 +37,8 @@ type Controller struct {
 	// so the CP's vip.applied_on shows this node (same as the other dataplanes).
 	mu          sync.Mutex
 	appliedVips map[string]struct{}
+	runCtx      context.Context // Start's: the listener's lifetime
+	restored    bool            // see MarkRestored
 	// lc tracks the authoritative app lifecycle, reported as the first Stats entry.
 	lc *stat.AppLifecycle
 }
@@ -67,8 +69,40 @@ func (c *Controller) Start(ctx context.Context) error {
 		c.lc.SetError()
 		return err
 	}
+	c.mu.Lock()
+	c.runCtx = ctx
+	c.mu.Unlock()
 	c.lc.SetRunning()
 	return nil
+}
+
+// RestoresAppliedConfig opts dns into dataplane.Restorable: the VIP arrives through
+// the Hooks, the zone over DnsControlService, which dnsagent records
+// (dataplane.ServiceRecord). dnsagent turns the restore off for the Cloudflare
+// backend.
+func (c *Controller) RestoresAppliedConfig() {}
+
+// RestoreOmits: dns has no use for the QUIC-LB secret.
+func (c *Controller) RestoreOmits() dataplane.RestoreOmits {
+	return dataplane.RestoreOmits{Secret: true}
+}
+
+var (
+	_ dataplane.Restorable     = (*Controller)(nil)
+	_ dataplane.RestoreOmitter = (*Controller)(nil)
+)
+
+// MarkRestored says that the config set so far is a restored one: until
+// ConfigPushed, SetPort may move the running listener.
+func (c *Controller) MarkRestored() { c.setRestored(true) }
+
+// ConfigPushed is called after a config from the control plane is applied.
+func (c *Controller) ConfigPushed() { c.setRestored(false) }
+
+func (c *Controller) setRestored(v bool) {
+	c.mu.Lock()
+	c.restored = v
+	c.mu.Unlock()
 }
 
 // Stop tears the server down. Returns error to satisfy dataplane.Hooks.
@@ -146,8 +180,29 @@ func (c *Controller) setZones(zones []string) {
 // --- live config, called from the dnsagent's DnsControlService handlers ---
 
 // SetPort sets the listen port (built-in server only) and records it in metrics.
+// A running server refuses another port, except one that a restore started: the
+// port it listens on may be out of date, and the control plane, which sees it
+// running, will not start it again. If it cannot listen on the new port it is left
+// stopped with an error status, and the control plane starts it again (node_run).
 func (c *Controller) SetPort(port uint16) error {
-	if err := c.srv.SetPort(port); err != nil {
+	err := c.srv.SetPort(port)
+	c.mu.Lock()
+	move, ctx := c.restored && port != 0, c.runCtx
+	c.mu.Unlock()
+	if err != nil && move && c.lc.Status() == consts.AppStatusRunning {
+		c.logger.Info("dns: the control plane's port differs from the restored one; moving the listener", "port", port)
+		if err := c.Stop(); err != nil {
+			return err
+		}
+		if err := c.srv.SetPort(port); err != nil {
+			return err
+		}
+		if err := c.Start(ctx); err != nil {
+			c.logger.Error("dns: listen on the new port", "port", port, "error", err)
+		}
+		err = nil
+	}
+	if err != nil {
 		return err
 	}
 	c.dns.SetDnsPort(port)

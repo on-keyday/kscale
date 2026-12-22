@@ -136,6 +136,9 @@ type Config struct {
 	OnConnect func(conn context.Context)
 	// Restore applies to Hooks that implement Restorable (see there).
 	Restore RestoreConfig
+	// Services (optional) adds what the RegisterExtra services set to the
+	// checkpoint of a Restorable agent.
+	Services *ServiceRecord
 	// RequireCAPin refuses to enroll unless <DataDir>/bootstrap.<App>.ca-pin names
 	// the control plane's root CA (--require-ca-pin).
 	RequireCAPin bool
@@ -1212,10 +1215,16 @@ func (s *dpService) SyncSecret(ctx context.Context, req *pb.DataplaneServiceSync
 		return nil, fmt.Errorf("dataplane: QUIC-LB config_id %d out of range 0..%d", req.ConfigId, MaxSecretConfigID)
 	}
 	cfg := SecretConfig{ConfigID: uint8(req.ConfigId), Key: append([]byte(nil), req.SharedSecret...), AcceptOnly: req.AcceptOnly}
-	if restoreOmits(s.hooks).Secret {
+	omits := restoreOmits(s.hooks)
+	if omits.Secret || (omits.InactiveSecrets && cfg.AcceptOnly) {
 		return &wkt.Empty{}, s.hooks.SyncSecret(cfg)
 	}
-	return &wkt.Empty{}, s.apply(fieldSecret, func() error { return s.hooks.SyncSecret(cfg) }, func(c *AppliedConfig) { c.setSecret(cfg) })
+	return &wkt.Empty{}, s.apply(fieldSecret, func() error { return s.hooks.SyncSecret(cfg) }, func(c *AppliedConfig) {
+		if omits.InactiveSecrets {
+			c.Secrets = nil
+		}
+		c.setSecret(cfg)
+	})
 }
 
 func (s *dpService) BindInterface(ctx context.Context, req *pb.DataplaneServiceBindInterfaceRequest) (*wkt.Empty, error) {

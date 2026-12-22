@@ -16,10 +16,10 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
@@ -28,86 +28,12 @@ import (
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
-	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 )
 
 // domain is the CA domain; default "kscale.local", overridden by --ca-domain at startup.
 // It MUST match the control plane's --ca-domain (it forms this node's cert CommonName).
 var domain = "kscale.local"
-
-// dnsControl serves DnsControlService, bridging each method onto the dns
-// controller. This is the typed-RPC replacement for ksdk's GenericControl set-dns-*
-// commands and the StreamMagicACME bidi stream (now SetupAcmeChallenge /
-// CleanupAcmeChallenge unary RPCs).
-type dnsControl struct {
-	pb.UnimplementedDnsControlServiceServer
-	c *control.Controller
-}
-
-func (s *dnsControl) SetDnsPort(ctx context.Context, req *pb.DnsControlServiceSetDnsPortRequest) (*wkt.Empty, error) {
-	return empty(s.c.SetPort(req.Port))
-}
-func (s *dnsControl) SetDnsDomain(ctx context.Context, req *pb.DnsControlServiceSetDnsDomainRequest) (*wkt.Empty, error) {
-	return empty(s.c.SetDomain(req.Domain))
-}
-func (s *dnsControl) SetDnsMail(ctx context.Context, req *pb.DnsControlServiceSetDnsMailRequest) (*wkt.Empty, error) {
-	return empty(s.c.SetMailAddress(req.Mail))
-}
-func (s *dnsControl) SetDnsApiToken(ctx context.Context, req *pb.DnsControlServiceSetDnsApiTokenRequest) (*wkt.Empty, error) {
-	return empty(s.c.SetAPIToken(req.Token))
-}
-func (s *dnsControl) SetDnsApiZoneId(ctx context.Context, req *pb.DnsControlServiceSetDnsApiZoneIdRequest) (*wkt.Empty, error) {
-	return empty(s.c.SetZoneID(req.ZoneId))
-}
-
-// ApplyConfig is the combined setter the dns_config resource's reconcile drives:
-// apply port / domain / mail / api-token / api-zone-id in one call. Empty/zero fields
-// leave that setting unchanged. The api-token is never logged.
-func (s *dnsControl) ApplyConfig(ctx context.Context, req *pb.DnsControlServiceApplyConfigRequest) (*wkt.Empty, error) {
-	if req.Port != 0 {
-		if err := s.c.SetPort(uint16(req.Port)); err != nil {
-			return nil, err
-		}
-	}
-	if req.Domain != "" {
-		if err := s.c.SetDomain(req.Domain); err != nil {
-			return nil, err
-		}
-	}
-	if req.Mail != "" {
-		if err := s.c.SetMailAddress(req.Mail); err != nil {
-			return nil, err
-		}
-	}
-	if req.ApiToken != "" {
-		if err := s.c.SetAPIToken(req.ApiToken); err != nil {
-			return nil, err
-		}
-	}
-	if req.ApiZoneId != "" {
-		if err := s.c.SetZoneID(req.ApiZoneId); err != nil {
-			return nil, err
-		}
-	}
-	return &wkt.Empty{}, nil
-}
-func (s *dnsControl) ResetDnsAcme(ctx context.Context, req *pb.DnsControlServiceResetDnsAcmeRequest) (*wkt.Empty, error) {
-	return empty(s.c.ResetAcmeToken(req.Domain))
-}
-func (s *dnsControl) SetupAcmeChallenge(ctx context.Context, req *pb.DnsControlServiceSetupAcmeChallengeRequest) (*wkt.Empty, error) {
-	return empty(s.c.SetAcmeToken(req.Domain, req.Token))
-}
-func (s *dnsControl) CleanupAcmeChallenge(ctx context.Context, req *pb.DnsControlServiceCleanupAcmeChallengeRequest) (*wkt.Empty, error) {
-	return empty(s.c.ClearAcmeToken(req.Domain, req.Token))
-}
-
-func empty(err error) (*wkt.Empty, error) {
-	if err != nil {
-		return nil, err
-	}
-	return &wkt.Empty{}, nil
-}
 
 func main() {
 	logger := logbuf.NewStderrLogger(os.Stderr, slog.LevelInfo)
@@ -122,6 +48,8 @@ func main() {
 	autoStart := fs.Bool("auto-start", false, "start the dns server on connect; default off — wait for an explicit StartDataplane (node start)")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
+	restoreAfter := fs.Duration("restore-after", time.Minute, "builtin backend: if the control plane has not connected this long after startup, answer again for the zone and VIP it last applied (kept in <data>/applied.dns.json); 0 disables and deletes that file")
+	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a zone last confirmed by a connected control plane longer ago than this (0 = no limit)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 	ctx, stop := sigctx.Context()
@@ -133,6 +61,10 @@ func main() {
 		srv = server.NewServer(logger)
 	case "cloudflare", "":
 		srv = server.NewCloudflareDNS()
+		// Cloudflare answers whether or not this agent runs, and starting writes
+		// the VIP to the zone: a restored one could undo a newer change. So
+		// nothing is recorded, the API token included.
+		*restoreAfter = 0
 	default:
 		logger.Error("unknown dns backend", "backend", *backend)
 		os.Exit(1)
@@ -152,6 +84,11 @@ func main() {
 		}
 	}
 	if *autoStart {
+		if *restoreAfter > 0 {
+			// The node answers without the control plane already, with its flags.
+			logger.Info("--auto-start: restoring the last applied config is disabled")
+			*restoreAfter = 0
+		}
 		if err := ctrl.Start(ctx); err != nil {
 			logger.Error("auto-start", "error", err)
 			os.Exit(1)
@@ -159,6 +96,7 @@ func main() {
 		logger.Info("dns server started", "backend", *backend, "domain", *dnsDomain)
 	}
 
+	svc := newDnsControl(ctrl)
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,
 		DataDir:      *dataDir,
@@ -168,9 +106,11 @@ func main() {
 		Domain:       domain,
 		FileDir:      *fileDir,
 		Hooks:        ctrl,
+		Restore:      dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge},
+		Services:     svc.record,
 		// dns-specific RPC service rides the same per-connection manager.
 		RegisterExtra: func(mgr *rpc.RPCManager) {
-			pb.RegisterDnsControlServiceServer(mgr, &dnsControl{c: ctrl})
+			pb.RegisterDnsControlServiceServer(mgr, svc)
 		},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("dnsagent exited", "error", err)

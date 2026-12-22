@@ -94,7 +94,7 @@ func (s *server) SetPort(port uint16) error {
 	}
 	s.confLock.Lock()
 	defer s.confLock.Unlock()
-	if s.canceller != nil {
+	if s.canceller != nil && port != s.portNumber {
 		return fmt.Errorf("dns server: cannot change port while server is running")
 	}
 	s.portNumber = port

@@ -28,6 +28,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
@@ -72,6 +73,22 @@ func (h *netHooks) SyncSecret(dataplane.SecretConfig) error   { return nil }
 func (h *netHooks) UpdateMtu(uint16) error                    { return nil }
 func (h *netHooks) SetServerID(uint32)                        {}
 func (h *netHooks) UpdateDestinations([]stat.DestEntry) error { return nil }
+
+// RestoresAppliedConfig opts in to dataplane.Restorable: the VIP and the tunnels
+// outlive the agent but not a reboot of the node, and everything they are made
+// from arrives through the Hooks. A replay over what is still there ends in
+// the same state (the tunnels are reconciled against the same fronts).
+func (h *netHooks) RestoresAppliedConfig() {}
+
+// RestoreOmits: this agent has no use for the QUIC-LB secret and no start gate.
+func (h *netHooks) RestoreOmits() dataplane.RestoreOmits {
+	return dataplane.RestoreOmits{Secret: true, Run: true}
+}
+
+var (
+	_ dataplane.Restorable     = (*netHooks)(nil)
+	_ dataplane.RestoreOmitter = (*netHooks)(nil)
+)
 
 // PromMetrics is non-nil so the substrate serves /metrics (host/process/go
 // telemetry); nil would leave the CP's ScrapeMetrics on a stream that closes.
@@ -161,6 +178,8 @@ func main() {
 	node := fs.String("node", "node1", "this node's name")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
+	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has not connected this long after startup, set up the VIP and the tunnels it last declared (kept in <data>/applied.net.json); 0 disables and deletes that file")
+	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore what a connected control plane last confirmed longer ago than this (0 = no limit)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 
@@ -176,6 +195,7 @@ func main() {
 		Domain:       domain,
 		FileDir:      *fileDir,
 		Hooks:        newNetHooks(logger),
+		Restore:      dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge},
 	}, logger); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 		logger.Error("netagent exited", "error", err)
 		os.Exit(1)

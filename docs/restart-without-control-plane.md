@@ -1,0 +1,34 @@
+# Restarting a node while the control plane is out of reach
+
+An agent records what the control plane last applied to it. When it starts and no
+connection to the control plane has stayed up within `--restore-after` (default
+1m), it applies the record and serves again. The control plane's pushes replace the
+restored values once it connects. An exception: a field of `popcache_config` or
+`dns_config` that was emptied meanwhile is not pushed (empty means "leave as it
+is"), so its restored value stays until the agent restarts.
+
+| agent | what comes back | record in `<data>/` |
+|---|---|---|
+| dpagent (l4lb) | everything the control plane pushed | `applied.l4lb.json` |
+| netagent | the VIP on `lo` and the tunnels to the l4lb fronts | `applied.net.json` |
+| popcacheagent | origin, ports, TLS paths, qlog, wasm budgets, edge sites, wasm modules, the QUIC-LB config | `applied.popcache.json` |
+| dnsagent, `--backend builtin` | port, domain, mail, VIP | `applied.dns.json` |
+| workloadagent | containers and the pod network's datapath | `applied.workload.*` |
+
+- Only a node that was started (`node start`) starts again. A stopped one stays stopped.
+- A popcache node behind an l4lb needs both popcacheagent and netagent: a reboot
+  removes the VIP and the tunnels as well.
+- Certificates and wasm binaries are read from the file store as they are at the
+  restore. If popcache's default certificate or a wasm module is missing, the node does not
+  start; the restore is tried again every `--restore-after`.
+- Not restored: the HTTP cache, the wasm modules' state, and dnsagent with the
+  Cloudflare backend (Cloudflare keeps answering; starting would write a possibly
+  outdated VIP to the zone).
+- A record is refused when a connected control plane last confirmed it longer ago
+  than `--restore-max-age` (default 7 days, 0 = no limit), when it is damaged or of another
+  version, or when others can read it. The log says why.
+- What the control plane changed or stopped while the node could not hear of it is
+  in force again after a restart, until the node connects.
+- The records are private to the agent's user (0600). l4lb's and popcache's hold the
+  QUIC-LB secret, and workloadagent's the workload secrets.
+- `--restore-after 0` turns this off and deletes the record. `--auto-start` turns it off too.

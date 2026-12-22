@@ -81,6 +81,10 @@ type Server struct {
 	cache                 *cache.Cache
 	sharedSecret          *lbconnid.QUICLBConnIDGenerator
 	runningInstanceCancel context.CancelFunc
+	// instanceDone is closed once the listeners of the running instance, or of the
+	// last one, are closed; listening is what they were opened with.
+	instanceDone chan struct{}
+	listening    listenSettings
 
 	connStat   popmetrics.PoPMetricsWithLock
 	launchOnce sync.Once
@@ -917,7 +921,7 @@ func (s *Server) setTimeout(srv *http.Server) {
 	srv.IdleTimeout = 120 * time.Second
 }
 
-func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errgroup.Group, cancel context.CancelFunc) {
+func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errgroup.Group, cancel context.CancelFunc) error {
 	httpServ := &http.Server{
 		Addr:      s.InsecureListenAddr,
 		Handler:   mux,
@@ -925,17 +929,17 @@ func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errg
 	}
 	s.setTimeout(httpServ)
 	s.trackConns(httpServ)
+	addr := httpServ.Addr
+	if addr == "" {
+		addr = ":http" // as ListenAndServe
+	}
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		s.logger.Error("Failed to listen on TCP", "address", addr, "error", err)
+		return err
+	}
 	gr.Go(func() error {
 		defer cancel()
-		addr := httpServ.Addr
-		if addr == "" {
-			addr = ":http" // as ListenAndServe
-		}
-		lis, err := net.Listen("tcp", addr)
-		if err != nil {
-			s.logger.Error("Failed to listen on TCP", "address", addr, "error", err)
-			return err
-		}
 		if err := httpServ.Serve(s.captureFirstBytes(lis)); err != nil {
 			if errors.Is(err, http.ErrServerClosed) {
 				s.logger.Info("HTTP server closed")
@@ -947,6 +951,7 @@ func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errg
 		return nil
 	})
 	s.setupShutdown(ctx, httpServ, gr)
+	return nil
 }
 
 type ObservedPacketConn struct {
@@ -1222,20 +1227,25 @@ func (s *Server) startServer(ctx context.Context) (err error) {
 	gr := &errgroup.Group{}
 	gr.SetLimit(-1)
 
+	done := make(chan struct{})
+	settings := s.listenSettings()
 	launchWait := func() {
+		defer close(done)
 		defer cancel()
 		if err := gr.Wait(); err != nil {
 			s.logger.Error("Server error", "error", err)
 		}
 	}
 
-	s.setupHTTPServer(cancelCtx, mux, gr, cancel)
+	if err := s.setupHTTPServer(cancelCtx, mux, gr, cancel); err != nil {
+		return err
+	}
 	certPath := s.serverCertFilePath.Load().(string)
 	keyPath := s.serverKeyFilePath.Load().(string)
 
 	if certPath == "" || keyPath == "" {
 		go launchWait()
-		s.runningInstanceCancel = cancel
+		s.runningInstanceCancel, s.instanceDone, s.listening = cancel, done, settings
 		return nil
 	}
 
@@ -1279,7 +1289,7 @@ func (s *Server) startServer(ctx context.Context) (err error) {
 	}
 
 	go launchWait()
-	s.runningInstanceCancel = cancel
+	s.runningInstanceCancel, s.instanceDone, s.listening = cancel, done, settings
 	return nil
 }
 
@@ -1350,6 +1360,47 @@ func (s *Server) Stop() {
 	}
 	s.runningInstanceCancel()
 	s.runningInstanceCancel = nil
+}
+
+// listenSettings are the settings that only a start applies.
+type listenSettings struct {
+	http, https, http3 string
+	tls                bool // without a default certificate only HTTP is served
+	qlog               bool
+}
+
+func (s *Server) listenSettings() listenSettings {
+	return listenSettings{
+		http: s.InsecureListenAddr, https: s.SecureListenAddr, http3: s.HTTP3ListenAddr,
+		tls: s.hasDefaultCertPath(), qlog: s.qlogEnabled.Load(),
+	}
+}
+
+// ListenersOutdated reports whether the server runs with listeners opened under
+// other settings than the current ones.
+func (s *Server) ListenersOutdated() bool {
+	return s.runningInstanceCancel != nil && s.listening != s.listenSettings()
+}
+
+// CheckDefaultCert reports why a start would fail on the default certificate; nil
+// also when none is configured.
+func (s *Server) CheckDefaultCert() error {
+	if !s.hasDefaultCertPath() {
+		return nil
+	}
+	_, err := s.loadKeyPair(s.serverCertFilePath.Load().(string), s.serverKeyFilePath.Load().(string))
+	return err
+}
+
+// Restart closes the listeners, waits until they are closed (a graceful shutdown:
+// at most a few seconds), and opens them with the current settings. After an error
+// the server is stopped.
+func (s *Server) Restart(ctx context.Context) error {
+	if s.runningInstanceCancel != nil {
+		s.Stop()
+		<-s.instanceDone // or the new listeners could find their ports taken
+	}
+	return s.Start(ctx)
 }
 
 // SetCertPath sets the TLS certificate file path (applied on next reload/start).

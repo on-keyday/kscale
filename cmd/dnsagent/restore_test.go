@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"codeberg.org/miekg/dns"
+	"github.com/on-keyday/kscale/dataplane"
+	"github.com/on-keyday/kscale/dns/control"
+	"github.com/on-keyday/kscale/dns/server"
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	"github.com/on-keyday/kscale/protobuf/wkt"
+)
+
+func startAgent(t *testing.T, dir string, after time.Duration) (d *dataplane.Detached, svc *dnsControl, stop func()) {
+	t.Helper()
+	logger := slog.New(slog.DiscardHandler)
+	ctrl := control.New(logger, server.NewServer(logger))
+	svc = newDnsControl(ctrl)
+	ctx, cancel := context.WithCancel(context.Background())
+	d = dataplane.NewDetached(ctx, dataplane.Config{DataDir: dir, App: "dns", Hooks: ctrl, Services: svc.record,
+		Restore: dataplane.RestoreConfig{After: after, MaxAge: time.Hour}}, logger)
+	t.Cleanup(cancel)
+	// Closes the socket, which the end of ctx alone does not; not through
+	// StopDataplane, which would record the node as stopped.
+	return d, svc, func() { cancel(); ctrl.Stop() }
+}
+
+func freePort(t *testing.T) uint32 {
+	t.Helper()
+	c, err := net.ListenPacket("udp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return uint32(c.LocalAddr().(*net.UDPAddr).Port)
+}
+
+// lookup asks for name's A record and returns the answer's text.
+func lookup(port uint32, name string) (string, error) {
+	q := &dns.Msg{}
+	q.ID = 7
+	q.Question = []dns.RR{&dns.A{Hdr: dns.Header{Name: name + ".", Class: dns.ClassINET}}}
+	if err := q.Pack(); err != nil {
+		return "", err
+	}
+	c, err := net.Dial("udp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, err := c.Write(q.Data); err != nil {
+		return "", err
+	}
+	buf := make([]byte, 1500)
+	n, err := c.Read(buf)
+	if err != nil {
+		return "", err
+	}
+	r := &dns.Msg{Data: buf[:n]}
+	if err := r.Unpack(); err != nil {
+		return "", err
+	}
+	if len(r.Answer) == 0 {
+		return "", fmt.Errorf("no answer")
+	}
+	return r.Answer[0].String(), nil
+}
+
+func waitAnswer(t *testing.T, port uint32, name, want string) {
+	t.Helper()
+	var got string
+	var err error
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if got, err = lookup(port, name); err == nil && strings.Contains(got, want) {
+			return
+		}
+	}
+	t.Fatalf("%s at :%d = %q, %v; want %s", name, port, got, err, want)
+}
+
+func ok(t *testing.T, _ *wkt.Empty, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuiltinAnswersAgainWithoutControlPlane(t *testing.T) {
+	dir, ctx := t.TempDir(), t.Context()
+	port := freePort(t)
+	cfg := &pb.DnsControlServiceApplyConfigRequest{Port: port, Domain: "old.example", Mail: "a@old.example"}
+
+	a, svc, stop := startAgent(t, dir, time.Hour)
+	a.Connect()
+	e, err := svc.ApplyConfig(ctx, cfg)
+	ok(t, e, err)
+	for _, vip := range []string{"192.0.2.1", "192.0.2.2"} {
+		e, err = a.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: vip})
+		ok(t, e, err)
+	}
+	e, err = a.SyncSecret(ctx, &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("0123456789abcdef")})
+	ok(t, e, err)
+	e, err = a.StartDataplane(ctx, &wkt.Empty{})
+	ok(t, e, err)
+	// A control plane that connects again pushes the port the server runs on.
+	e, err = svc.ApplyConfig(ctx, cfg)
+	ok(t, e, err)
+	// The built-in server refuses a token; nothing of it may reach the disk.
+	if _, err := svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{ApiToken: "api-token-value", ApiZoneId: "zone-value"}); err == nil {
+		t.Fatal("the built-in server took an API token")
+	}
+	stop()
+	if got, err := lookup(port, "old.example"); err == nil {
+		t.Fatalf("the first process still answers: %s", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "applied.dns.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"api-token-value", "zone-value", "MDEyMzQ1Njc4OWFiY2RlZg"} {
+		if strings.Contains(string(raw), s) {
+			t.Errorf("%q is in the record:\n%s", s, raw)
+		}
+	}
+
+	b, svc, _ := startAgent(t, dir, 50*time.Millisecond)
+	waitAnswer(t, port, "old.example", "192.0.2.2")
+
+	// The control plane is back with another port and zone.
+	b.Connect()
+	next := freePort(t)
+	e, err = svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: next, Domain: "new.example"})
+	ok(t, e, err)
+	waitAnswer(t, next, "new.example", "192.0.2.2")
+	if got, err := lookup(port, "new.example"); err == nil {
+		t.Errorf("the restored port still answers: %s", got)
+	}
+	if _, err := svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: port}); err == nil {
+		t.Error("a later port change on a running server was accepted")
+	}
+}
+
+// The zone comes from flags, so the record has none; the control plane that is
+// back declares another port.
+func TestPortPushAfterARestoreWithoutZone(t *testing.T) {
+	dir, ctx := t.TempDir(), t.Context()
+	port, next := freePort(t), freePort(t)
+	a, svc, stop := startAgent(t, dir, time.Hour)
+	flags := func(c *control.Controller) {
+		ok(t, nil, c.SetPort(uint16(port)))
+		ok(t, nil, c.SetDomain("flag.example"))
+	}
+	e, err := a.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: "192.0.2.1"})
+	ok(t, e, err)
+	flags(svc.c)
+	e, err = a.StartDataplane(ctx, &wkt.Empty{})
+	ok(t, e, err)
+	stop()
+
+	b, svc, _ := startAgent(t, dir, 200*time.Millisecond)
+	flags(svc.c)
+	waitAnswer(t, port, "flag.example", "192.0.2.1")
+	b.Connect()
+	e, err = svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: next, Domain: "new.example"})
+	ok(t, e, err)
+	waitAnswer(t, next, "new.example", "192.0.2.1")
+}

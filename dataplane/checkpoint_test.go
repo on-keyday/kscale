@@ -116,7 +116,7 @@ func newCPFixture(t *testing.T) *cpFixture {
 // over hooks.
 func (f *cpFixture) process(hooks Hooks) (*checkpoint, *dpService) {
 	logger := slog.New(slog.DiscardHandler)
-	cp := newCheckpoint(f.path, hooks.DpType(), f.clock.now, logger)
+	cp := newCheckpoint(f.path, hooks.DpType(), nil, f.clock.now, logger)
 	return cp, &dpService{hooks: hooks, fileDir: f.dir, cp: cp, runCtx: context.Background(), logger: logger}
 }
 
@@ -265,7 +265,7 @@ const week = 7 * 24 * time.Hour
 
 func (f *cpFixture) restore(cp *checkpoint, hooks Hooks) bool {
 	return cp.waitAndRestore(bg, fired(), fired, week, func(ac *AppliedConfig) error {
-		return restoreOrder(bg, hooks, f.dir, nil, ac)
+		return restoreOrder(bg, hooks, f.dir, nil, nil, ac)
 	})
 }
 

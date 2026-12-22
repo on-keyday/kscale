@@ -33,6 +33,12 @@ type Controller struct {
 	serverID   uint32
 	boundIface string
 	started    bool
+	runCtx     context.Context // Start's: the listeners' lifetime
+	restored   bool            // see MarkRestored
+	pushed     bool            // a config was pushed since the restore
+
+	// opMu serializes what opens and closes the listeners.
+	opMu sync.Mutex
 
 	// lc tracks the authoritative app lifecycle, reported as the first Stats entry.
 	lc *stat.AppLifecycle
@@ -82,6 +88,8 @@ func (c *Controller) DpType() string { return "popcache" }
 // reconcile re-issuing it after a CP restart, before this node's stats reached
 // the fresh CP) is a no-op rather than an "already running" error.
 func (c *Controller) Start(ctx context.Context) error {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
 	c.mu.Lock()
 	started := c.started
 	c.mu.Unlock()
@@ -94,6 +102,7 @@ func (c *Controller) Start(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	c.started = true
+	c.runCtx = ctx
 	c.mu.Unlock()
 	c.lc.SetRunning()
 	return nil
@@ -101,12 +110,93 @@ func (c *Controller) Start(ctx context.Context) error {
 
 // Stop tears down the running listeners. Returns error to satisfy dataplane.Hooks.
 func (c *Controller) Stop() error {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
 	c.srv.Stop()
 	c.mu.Lock()
 	c.started = false
+	c.restored = false
 	c.mu.Unlock()
 	c.lc.SetStopped()
 	return nil
+}
+
+// RestoresAppliedConfig opts popcache into dataplane.Restorable. Of the Hooks'
+// values it uses the QUIC-LB secret; its config, sites and wasm modules arrive
+// over its own services, which popcacheagent records (dataplane.ServiceRecord).
+func (c *Controller) RestoresAppliedConfig() {}
+
+// RestoreOmits: popcache issues connection IDs with the active QUIC-LB config and
+// ignores the others.
+func (c *Controller) RestoreOmits() dataplane.RestoreOmits {
+	return dataplane.RestoreOmits{InactiveSecrets: true}
+}
+
+var (
+	_ dataplane.Restorable     = (*Controller)(nil)
+	_ dataplane.RestoreOmitter = (*Controller)(nil)
+	_ dataplane.FileReceiver   = (*Controller)(nil)
+)
+
+// MarkRestored says that the config set so far is a restored one, so the Start
+// that follows opens the listeners before the control plane was heard.
+func (c *Controller) MarkRestored() {
+	c.mu.Lock()
+	c.restored, c.pushed = true, false
+	c.mu.Unlock()
+}
+
+// ConfigPushed is called after a config from the control plane is applied. The
+// first one after a restore reopens the listeners if they were opened with other
+// ports, TLS or qlog settings: without the restore they would open only now, and
+// the control plane, which sees the node running, will not start it again. Later
+// changes of those settings wait for a start, as ever.
+//
+// If the new certificate is not on the node yet, the listeners stay as they are
+// until a file arrives (OnFileReceived, ReloadTlsCert). A failure to open the new
+// ones is not the push's: it leaves the node stopped with an error status, and
+// the control plane starts it again (node_run), which it would not do for a node
+// whose config push failed.
+func (c *Controller) ConfigPushed() {
+	c.mu.Lock()
+	c.pushed = true
+	c.mu.Unlock()
+	c.reopenRestored()
+}
+
+// OnFileReceived (dataplane.FileReceiver) opens the listeners ConfigPushed could not.
+func (c *Controller) OnFileReceived(string) { c.reopenRestored() }
+
+func (c *Controller) reopenRestored() {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	c.mu.Lock()
+	due, started, ctx := c.restored && c.pushed, c.started, c.runCtx
+	c.mu.Unlock()
+	if !due {
+		return
+	}
+	reopen := started && c.srv.ListenersOutdated()
+	if reopen {
+		if err := c.srv.CheckDefaultCert(); err != nil {
+			c.logger.Warn("popcache: the control plane's listen settings differ from the restored ones, but the certificate does not load; keeping the listeners until it does", "error", err)
+			return
+		}
+	}
+	c.mu.Lock()
+	c.restored = false
+	c.mu.Unlock()
+	if !reopen {
+		return
+	}
+	c.logger.Info("popcache: the control plane's listen settings differ from the restored ones; reopening the listeners")
+	if err := c.srv.Restart(ctx); err != nil {
+		c.logger.Error("popcache: reopen the listeners", "error", err)
+		c.mu.Lock()
+		c.started = false
+		c.mu.Unlock()
+		c.lc.SetError()
+	}
 }
 
 // UpdateVip is a no-op: the node's VIP on lo (and the IPIP decap tunnels) belong
@@ -180,7 +270,11 @@ func (c *Controller) SetSites(sites []server.Site) map[string]error { return c.s
 
 // ReloadTlsCert re-reads the certificates (the default one and the sites') from
 // disk and swaps the live ones.
-func (c *Controller) ReloadTlsCert() error { return c.srv.ReloadTlsCert() }
+func (c *Controller) ReloadTlsCert() error {
+	err := c.srv.ReloadTlsCert()
+	c.reopenRestored()
+	return err
+}
 
 // SyncSecret makes an active QUIC-LB config the one new connection IDs are issued
 // with. An accept-only config is for the load balancers alone: a server never issues

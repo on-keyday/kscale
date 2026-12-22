@@ -40,7 +40,7 @@ func (f *cpFixture) restoreObjects(cp *checkpoint, s *dpService) bool {
 	ctx, cancel := context.WithTimeout(bg, 5*time.Second)
 	defer cancel()
 	return cp.waitAndRestore(ctx, fired(), never, week, func(ac *AppliedConfig) error {
-		err := restoreOrder(bg, s.hooks, f.dir, s.objects, ac)
+		err := restoreOrder(bg, s.hooks, f.dir, s.objects, nil, ac)
 		if err != nil {
 			cancel() // one attempt: the test looks at what it did
 		}

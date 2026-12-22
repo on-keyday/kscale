@@ -31,9 +31,10 @@ import (
 // once the control plane connects, its pushes replace the restored values.
 //
 // An agent opts in only when replaying its pushes in restoreOrder, before any
-// control-plane contact, reproduces what it served (l4lb). popcache's config
-// arrives over PopcacheControlService, which does not pass through Hooks. The
-// dp_object sets of the agent's slots are part of it (ObjectManager.Recorded).
+// control-plane contact, reproduces what it served (l4lb). What arrives over the
+// agent's own services, not through Hooks (popcache's config), is part of it when
+// the agent records it (Config.Services). The dp_object sets of the agent's slots
+// are too (ObjectManager.Recorded).
 type Restorable interface {
 	RestoresAppliedConfig()
 }
@@ -48,9 +49,12 @@ type RestoreOmitter interface {
 // control plane sends it to every node; it is not written to the disk of a node
 // that has no use for it), Run for one without a start gate (a Start or Stop
 // push then does not count as the control plane having taken charge).
+// InactiveSecrets for one that uses the active config only (a server, which
+// issues connection IDs with it): the other keys are not written to its disk.
 type RestoreOmits struct {
-	Secret bool
-	Run    bool
+	Secret          bool
+	InactiveSecrets bool
+	Run             bool
 }
 
 func restoreOmits(h Hooks) RestoreOmits {
@@ -122,7 +126,9 @@ type AppliedConfig struct {
 	// that restores without the control plane announces again, as it would
 	// have kept doing had it not restarted.
 	BgpSpeaker *BgpSpeakerSetting `json:"bgp_speaker,omitempty"`
-	Run        string             `json:"run,omitempty"` // runRunning / runStopped / "" (not started or stopped)
+	// Services are the sections of the agent's own services (ServiceRecord).
+	Services map[string]json.RawMessage `json:"services,omitempty"`
+	Run      string                     `json:"run,omitempty"` // runRunning / runStopped / "" (not started or stopped)
 }
 
 // AppliedSecret is one SyncSecret push (a SecretConfig).
@@ -305,7 +311,7 @@ func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 // empty reports whether nothing is recorded.
 func (c *AppliedConfig) empty() bool {
 	return c.Interface == nil && c.MTU == nil && len(c.Secrets) == 0 && len(c.Vips) == 0 && c.Dests == nil &&
-		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && len(c.Objects) == 0 && c.BgpSpeaker == nil && c.Run == ""
+		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && len(c.Objects) == 0 && c.BgpSpeaker == nil && len(c.Services) == 0 && c.Run == ""
 }
 
 // body is the content without SavedAt: what "changed" is compared on.
@@ -348,13 +354,19 @@ type checkpoint struct {
 	// failed, the fields whose latest push on it was refused.
 	session AppliedConfig
 	failed  map[field]bool
+	// failedServices are the sections with a refused push on the connection.
+	failedServices map[string]bool
+	// applied holds the sections as this process has them, over all its
+	// connections and a restore (only Services is used). cur may hold more: what
+	// the file on disk had and this process never applied.
+	applied AppliedConfig
 	// changed is closed and replaced on connect, disconnect and settle.
 	changed chan struct{}
 }
 
 // newCheckpoint starts from the checkpoint at path; an unusable one is logged
 // and ignored (the first write replaces it).
-func newCheckpoint(path, dpType string, now func() time.Time, logger *slog.Logger) *checkpoint {
+func newCheckpoint(path, dpType string, services *ServiceRecord, now func() time.Time, logger *slog.Logger) *checkpoint {
 	c := &checkpoint{
 		path:    path,
 		dpType:  dpType,
@@ -363,8 +375,15 @@ func newCheckpoint(path, dpType string, now func() time.Time, logger *slog.Logge
 		cur:     AppliedConfig{Version: checkpointVersion, DpType: dpType},
 		failed:  map[field]bool{},
 		changed: make(chan struct{}),
+
+		failedServices: map[string]bool{},
 	}
 	ac, err := readCheckpoint(path, dpType)
+	if err == nil && ac != nil {
+		if err = services.checkSections(ac); err != nil {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	switch {
 	case err != nil:
 		logger.Warn("dataplane: ignoring the checkpoint", "error", err)
@@ -478,6 +497,7 @@ func (c *checkpoint) markConnected() int {
 	c.connected = true
 	c.session = AppliedConfig{Version: checkpointVersion, DpType: c.dpType}
 	c.failed = map[field]bool{}
+	c.failedServices = map[string]bool{}
 	c.notifyLocked()
 	return c.conn
 }
@@ -504,6 +524,9 @@ func (c *checkpoint) settle(gen int) {
 	next := c.session
 	for f := range c.failed {
 		next.copyField(&c.cur, f)
+	}
+	for name := range c.failedServices {
+		next.setService(name, c.applied.Services[name])
 	}
 	// Not taken from the session: a control plane that cannot build the node's set
 	// (an ambiguous slot, an unreadable file) sends none, and withdraws nothing. One that declares nothing sends an empty set.
@@ -679,6 +702,9 @@ func (c *checkpoint) waitAndRestore(ctx context.Context, timeout <-chan time.Tim
 		c.logger.Warn("dataplane: control plane unreachable; restoring the last applied config until it connects",
 			"path", c.path, "saved_at", ac.SavedAt, "run", ac.Run)
 		err = apply(ac)
+		if err == nil {
+			c.applied.Services = ac.Services
+		}
 		if err == nil && ac.Run == runRunning {
 			c.procRun = runRunning
 		}
@@ -698,10 +724,10 @@ func (c *checkpoint) waitAndRestore(ctx context.Context, timeout <-chan time.Tim
 
 // restoreOrder replays ac into hooks: interface, MTU, secrets, VIPs,
 // destinations, remotes, port routes, source blocks, port filter, balancer object, dp_object sets (those of
-// objects, which was seeded from ac; nil: the agent has none), BGP speaker, then Start when the
-// checkpoint says running. The first failing step stops the replay before Start,
+// objects, which was seeded from ac; nil: the agent has none), BGP speaker, the agent's own
+// services (services; nil: it records none), then Start when the checkpoint says running. The first failing step stops the replay before Start,
 // so a partly restored config is never started.
-func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, objects *ObjectManager, ac *AppliedConfig) error {
+func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, objects *ObjectManager, services *ServiceRecord, ac *AppliedConfig) error {
 	if ac.Interface != nil {
 		if err := hooks.BindInterface(*ac.Interface); err != nil {
 			return fmt.Errorf("restore interface: %w", err)
@@ -793,6 +819,11 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, objects *Obj
 			return fmt.Errorf("restore bgp speaker: %w", err)
 		}
 	}
+	if services != nil {
+		if err := services.replay(ctx, ac); err != nil {
+			return fmt.Errorf("restore services: %w", err)
+		}
+	}
 	if ac.Run == runRunning {
 		if err := hooks.Start(ctx); err != nil {
 			return fmt.Errorf("restore start: %w", err)
@@ -819,13 +850,16 @@ func startCheckpoint(ctx context.Context, cfg Config, fileDir string, objects *O
 		}
 		return nil
 	}
-	cp := newCheckpoint(path, cfg.Hooks.DpType(), time.Now, logger)
+	cp := newCheckpoint(path, cfg.Hooks.DpType(), cfg.Services, time.Now, logger)
+	if cfg.Services != nil {
+		cfg.Services.cp = cp
+	}
 	objects.seed(cp.cur.Objects)
 	safe.Go(logger, "checkpoint-restore", func() {
 		t := time.NewTimer(cfg.Restore.After)
 		defer t.Stop()
 		restored := cp.waitAndRestore(ctx, t.C, func() <-chan time.Time { return time.After(cfg.Restore.After) }, cfg.Restore.MaxAge,
-			func(ac *AppliedConfig) error { return restoreOrder(ctx, cfg.Hooks, fileDir, objects, ac) })
+			func(ac *AppliedConfig) error { return restoreOrder(ctx, cfg.Hooks, fileDir, objects, cfg.Services, ac) })
 		if restored && cfg.Restore.Restored != nil {
 			cfg.Restore.Restored()
 		}
@@ -849,10 +883,11 @@ func RefreshInterval(maxAge time.Duration) time.Duration {
 
 // RestoreCheckpoint replays ac into hooks exactly as Run does when the control
 // plane stays unreachable (restoreOrder), the dp_object sets through objects (nil:
-// the agent has no slots). Exported for agents' tests.
+// the agent has no slots), without the sections of the agent's own services.
+// Exported for agents' tests.
 func RestoreCheckpoint(ctx context.Context, hooks Hooks, fileDir string, objects *ObjectManager, ac *AppliedConfig) error {
 	if objects != nil {
 		objects.seed(ac.Objects)
 	}
-	return restoreOrder(ctx, hooks, fileDir, objects, ac)
+	return restoreOrder(ctx, hooks, fileDir, objects, nil, ac)
 }
