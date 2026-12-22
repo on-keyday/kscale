@@ -340,6 +340,29 @@ message ResourceDpOperationsActionRealtimeStatsArgsDTO {
 message ResourceDpOperationsActionReportStatusArgsDTO {
 }
 
+message ResourceEdgeSiteActionApplyArgsDTO {
+    string hostname = 1;
+    string cert_path = 2;
+    string key_path = 3;
+    uint64 expect_revision = 4;
+    bool expect_absent = 5;
+}
+
+message ResourceEdgeSiteActionDeleteArgsDTO {
+    string hostname = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceEdgeSiteActionDiffArgsDTO {
+}
+
+message ResourceEdgeSiteActionGetArgsDTO {
+    string hostname = 1;
+}
+
+message ResourceEdgeSiteActionListArgsDTO {
+}
+
 message ResourceExpectedNodeActionApplyArgsDTO {
     string common_name = 1;
     string dp_type = 2;
@@ -1182,6 +1205,32 @@ message ResourceDpObjectActionGetResponseDTO {
 
 message ResourceDpObjectActionListResponseDTO {
     repeated ResourceDpObjectActionGetResponseDTO items = 1;
+}
+
+message ResourceEdgeSiteActionApplyResponseDTO {
+    string hostname = 1;
+    string cert_path = 2;
+    string key_path = 3;
+    uint64 revision = 4;
+}
+
+message ResourceEdgeSiteActionDeleteResponseDTO {
+    string hostname = 1;
+}
+
+message ResourceEdgeSiteActionDiffResponseDTO {
+    repeated string entries = 1;
+}
+
+message ResourceEdgeSiteActionGetResponseDTO {
+    string hostname = 1;
+    string cert_path = 2;
+    string key_path = 3;
+    uint64 revision = 4;
+}
+
+message ResourceEdgeSiteActionListResponseDTO {
+    repeated ResourceEdgeSiteActionGetResponseDTO items = 1;
 }
 
 message ResourceExpectedNodeActionApplyResponseDTO {

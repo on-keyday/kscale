@@ -1,0 +1,26 @@
+{
+    "name": "EdgeSiteMonitor",
+    "policy": "Allow",
+    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: declared edge sites (list/get) and the ones whose certificate is not loaded (diff, a read-only query); apply/delete stay admin-only in EdgeSiteManager.",
+    "resource": "edge_site",
+    "action": [
+        "list",
+        "get",
+        "diff"
+    ],
+    "or": [
+        {
+            "name": "CanEdgeSiteMonitor",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                }
+            ]
+        }
+    ]
+}

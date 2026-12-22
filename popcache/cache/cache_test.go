@@ -75,6 +75,11 @@ func run(t *testing.T, c *Cache, x exchange) (received string, arranged bool) {
 	return string(got), arranged
 }
 
+// keyOf is the key a GET of url is stored under.
+func keyOf(c *Cache, url string) string {
+	return c.GenerateCacheKey(httptest.NewRequest(http.MethodGet, url, nil))
+}
+
 func lookup(t *testing.T, c *Cache, url string, reqHeader http.Header) (*http.Response, string, bool) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, url, nil)
@@ -397,7 +402,7 @@ func TestReplacementKeepsItsPlaceInTheMainQueue(t *testing.T) {
 	run(t, c, exchange{url: url, header: fresh, body: "v1"})
 	lookup(t, c, url, nil)
 	scan("a")
-	if e, ok := c.s.get(url); !ok || !e.inMain {
+	if e, ok := c.s.get(keyOf(c, url)); !ok || !e.inMain {
 		t.Fatalf("the entry that was hit is not in the main queue (stored=%v); the test's premise is wrong", ok)
 	}
 	// It expires; the miss fetches it again.
@@ -407,7 +412,7 @@ func TestReplacementKeepsItsPlaceInTheMainQueue(t *testing.T) {
 	}
 	before := c.Stats()
 	run(t, c, exchange{url: url, header: fresh, body: "v2"})
-	e, ok := c.s.get(url)
+	e, ok := c.s.get(keyOf(c, url))
 	if !ok || !e.inMain {
 		t.Fatalf("the replacement is not in the main queue (stored=%v)", ok)
 	}
@@ -532,7 +537,7 @@ func TestVaryKeepsOnlyNamedRequestFields(t *testing.T) {
 		header:    http.Header{"Cache-Control": {"max-age=60"}, "Vary": {"accept-encoding"}},
 		body:      "gz",
 	})
-	e, ok := c.s.get("http://edge.example/v")
+	e, ok := c.s.get(keyOf(c, "http://edge.example/v"))
 	if !ok {
 		t.Fatal("not stored")
 	}

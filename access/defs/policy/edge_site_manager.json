@@ -1,0 +1,28 @@
+{
+    "name": "EdgeSiteManager",
+    "policy": "Allow",
+    "description": "Declare the host names the popcache nodes serve with their own TLS certificate. Admin only.",
+    "resource": "edge_site",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete",
+        "diff"
+    ],
+    "or": [
+        {
+            "name": "CanManageEdgeSites",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

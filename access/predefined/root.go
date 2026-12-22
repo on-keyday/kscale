@@ -72,6 +72,13 @@ func Resources() []access.ResourceTemplate {
 			ResourcePopcacheConfigActionGet,
 			ResourcePopcacheConfigActionList,
 		}),
+		access.NewResourceTemplate("edge_site", nil, []access.Attribute{}, []access.Action{
+			ResourceEdgeSiteActionApply,
+			ResourceEdgeSiteActionGet,
+			ResourceEdgeSiteActionList,
+			ResourceEdgeSiteActionDelete,
+			ResourceEdgeSiteActionDiff,
+		}),
 		access.NewResourceTemplate("open_port", nil, []access.Attribute{}, []access.Action{
 			ResourceOpenPortActionApply,
 			ResourceOpenPortActionList,
@@ -476,6 +483,28 @@ var ResourcePopcacheConfigActionGet = access.NewAction("get", []string{"name"})
 const ResourcePopcacheConfigActionGetArgName = "name"
 
 var ResourcePopcacheConfigActionList = access.NewAction("list", []string{})
+
+const ResourceEdgeSite = "edge_site"
+
+var ResourceEdgeSiteActionApply = access.NewAction("apply", []string{"hostname", "cert_path", "key_path", "expect_revision", "expect_absent"})
+
+const ResourceEdgeSiteActionApplyArgHostname = "hostname"
+const ResourceEdgeSiteActionApplyArgCertPath = "cert_path"
+const ResourceEdgeSiteActionApplyArgKeyPath = "key_path"
+const ResourceEdgeSiteActionApplyArgExpectRevision = "expect_revision"
+const ResourceEdgeSiteActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceEdgeSiteActionGet = access.NewAction("get", []string{"hostname"})
+
+const ResourceEdgeSiteActionGetArgHostname = "hostname"
+
+var ResourceEdgeSiteActionList = access.NewAction("list", []string{})
+var ResourceEdgeSiteActionDelete = access.NewAction("delete", []string{"hostname", "expect_revision"})
+
+const ResourceEdgeSiteActionDeleteArgHostname = "hostname"
+const ResourceEdgeSiteActionDeleteArgExpectRevision = "expect_revision"
+
+var ResourceEdgeSiteActionDiff = access.NewAction("diff", []string{})
 
 const ResourceOpenPort = "open_port"
 
@@ -1517,6 +1546,38 @@ var PolicyAllowRealtimeStatsAccess = policy.NewAndPolicy("AllowRealtimeStatsAcce
 	),
 )
 
+var PolicyEdgeSiteManager = policy.NewAndPolicy("EdgeSiteManager",
+	policy.MustParsePolicy("ResourceIsEdgeSite", "$resource.name == `edge_site`"),
+	policy.NewOrPolicy("EdgeSiteManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("EdgeSiteManager",
+		policy.NewAndPolicy("CanManageEdgeSites",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyEdgeSiteMonitor = policy.NewAndPolicy("EdgeSiteMonitor",
+	policy.MustParsePolicy("ResourceIsEdgeSite", "$resource.name == `edge_site`"),
+	policy.NewOrPolicy("EdgeSiteMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("EdgeSiteMonitor",
+		policy.NewAndPolicy("CanEdgeSiteMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 var PolicyExpectedNodeManager = policy.NewAndPolicy("ExpectedNodeManager",
 	policy.MustParsePolicy("ResourceIsExpectedNode", "$resource.name == `expected_node`"),
 	policy.NewOrPolicy("ExpectedNodeManagerActions",
@@ -2224,6 +2285,8 @@ func AllowPolicies() []access.Policy {
 		PolicyDpFileManager,
 		PolicyDpObjectManager,
 		PolicyAllowRealtimeStatsAccess,
+		PolicyEdgeSiteManager,
+		PolicyEdgeSiteMonitor,
 		PolicyExpectedNodeManager,
 		PolicyExpectedNodeMonitor,
 		PolicyInterfaceManager,
@@ -2803,6 +2866,41 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Allow: []access.Policy{
 				PolicyAllowL4LBFileDownload,
 				PolicyAllowPoPCacheFileDownload,
+			},
+		},
+	},
+	"edge_site": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeSiteManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeSiteManager,
+				PolicyEdgeSiteMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeSiteManager,
+				PolicyEdgeSiteMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeSiteManager,
+			},
+		},
+		"diff": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeSiteManager,
+				PolicyEdgeSiteMonitor,
 			},
 		},
 	},

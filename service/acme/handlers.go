@@ -42,6 +42,10 @@ type Handlers struct {
 	// Ctx bounds the DNS-01 challenge fan-out RPCs (lego's provider interface
 	// carries no context); set to the control plane's lifetime context.
 	Ctx context.Context
+	// SiteUses reports whether a declared edge_site uses these files. Obtain then
+	// only delivers them: making them the default certificate too would replace
+	// the one of every other host.
+	SiteUses func(certPath, keyPath string) bool
 }
 
 var _ pb.AcmeServiceServer = (*Handlers)(nil)
@@ -68,6 +72,17 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 	sanitized := strings.ReplaceAll(domains[0], "*", "wildcard")
 	certName := sanitized + ".crt"
 	keyName := sanitized + ".key"
+	forSite := false
+	if h.SiteUses != nil {
+		// A site's files are looked up as a lower-case name too: the domain is
+		// case-insensitive, the file name is not.
+		for _, name := range []string{sanitized, strings.ToLower(sanitized)} {
+			if h.SiteUses(name+".crt", name+".key") {
+				forSite, certName, keyName = true, name+".crt", name+".key"
+				break
+			}
+		}
+	}
 	peers := h.Broker.List("popcache")
 	var distributed, failed []string
 	for _, p := range peers {
@@ -85,21 +100,26 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 			continue
 		}
 		pc := pb.NewPopcacheControlServiceClient(src)
-		if _, err := pc.SetCertPath(ctx, &pb.PopcacheControlServiceSetCertPathRequest{Path: certName}); err != nil {
-			h.Logger.Error("acme: set cert path failed", "node", cn, "error", err)
-			failed = append(failed, cn+": set-cert-path "+err.Error())
-			continue
-		}
-		if _, err := pc.SetKeyPath(ctx, &pb.PopcacheControlServiceSetKeyPathRequest{Path: keyName}); err != nil {
-			h.Logger.Error("acme: set key path failed", "node", cn, "error", err)
-			failed = append(failed, cn+": set-key-path "+err.Error())
-			continue
+		if !forSite {
+			if _, err := pc.SetCertPath(ctx, &pb.PopcacheControlServiceSetCertPathRequest{Path: certName}); err != nil {
+				h.Logger.Error("acme: set cert path failed", "node", cn, "error", err)
+				failed = append(failed, cn+": set-cert-path "+err.Error())
+				continue
+			}
+			if _, err := pc.SetKeyPath(ctx, &pb.PopcacheControlServiceSetKeyPathRequest{Path: keyName}); err != nil {
+				h.Logger.Error("acme: set key path failed", "node", cn, "error", err)
+				failed = append(failed, cn+": set-key-path "+err.Error())
+				continue
+			}
 		}
 		// Reload is best-effort: a STOPPED popcache can't reload its TLS now, but it'll pick
 		// up the staged cert/key path when it next starts — so the cert IS distributed (files
 		// written, paths set); don't drop the node to "failed" just because reload no-op'd.
 		if _, err := pc.ReloadTlsCert(ctx, &wkt.Empty{}); err != nil {
 			h.Logger.Warn("acme: tls reload deferred (node not running?)", "node", cn, "error", err)
+			if forSite { // sites load on a stopped node too: this is a real failure
+				failed = append(failed, cn+": reload "+err.Error())
+			}
 		}
 		distributed = append(distributed, cn)
 	}

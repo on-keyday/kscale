@@ -69,6 +69,7 @@ import (
 	"github.com/on-keyday/kscale/service/dnsconfig"
 	"github.com/on-keyday/kscale/service/dpfile"
 	"github.com/on-keyday/kscale/service/dpobject"
+	"github.com/on-keyday/kscale/service/edgesite"
 	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/iface"
 	"github.com/on-keyday/kscale/service/l4lbobject"
@@ -584,6 +585,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterWasmModule(mgr, gd, &wasmmodule.Service{Handlers: wasmStore, Broker: broker, Logger: logger})
 	popcacheConfigStore := popcacheconfig.New()
 	service.RegisterPopcacheConfig(mgr, gd, popcacheConfigStore)
+	// edge_site: host names with their own certificate on the popcache nodes. The
+	// Service wrapper validates and reports a site a node could not load.
+	edgeSiteStore := edgesite.New()
+	service.RegisterEdgeSite(mgr, gd, &edgesite.Service{
+		Handlers:    edgeSiteStore,
+		NotLoadedOn: func(hostname string) []string { return reconcileStatus.Withheld(reconcile.EdgeSiteResource, hostname) },
+		PushError:   func() error { return reconcileStatus.ResourceError(reconcile.EdgeSiteResource) },
+	})
 	routerConfigStore := routerconfig.New()
 	service.RegisterRouterConfig(mgr, gd, routerConfigStore)
 	dnsConfigStore := dnsconfig.New()
@@ -677,7 +686,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
-	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx})
+	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx, SiteUses: edgeSiteStore.UsesFiles})
 
 	// Vip's desired-state store is shared with the reconcile loop (M3); its status
 	// (applied_on) is observed from the actual VIP set the dataplane reports.
@@ -856,6 +865,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	desiredMgr.Register("mtu", mtuStore)
 	desiredMgr.Register("dns_config", dnsConfigStore)
 	desiredMgr.Register("popcache_config", popcacheConfigStore)
+	desiredMgr.Register("edge_site", edgeSiteStore)
 	desiredMgr.Register("router_config", routerConfigStore)
 	desiredMgr.Register("wasm_module", wasmStore)
 	desiredMgr.Register("open_port", openPortStore)
@@ -900,6 +910,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Reconcile desired popcache config onto popcache nodes (replaces the old
 	// imperative dataplane_node.configure_popcache op).
 	reconcile.PopcacheConfig(ctx, popcacheConfigStore, broker, reconcileStatus, logger)
+	// Push every popcache node the full set of edge sites
+	// (PopcacheControlService.SetSites), and again on the tick, on which the
+	// nodes re-read the certificate files.
+	reconcile.EdgeSites(ctx, edgeSiteStore, broker, reconcileStatus, logger, 30*time.Second)
 	// Reconcile each router node's desired connection config (hostname/login) onto
 	// that node (replaces ksdk's GenericControl set-router-* ops).
 	reconcile.RouterConfig(ctx, routerConfigStore, broker, reconcileStatus, logger)
@@ -960,6 +974,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// silent OK (the reconcile loop still retries on reconnect / future change).
 	wasmStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("wasm_module", gen) }
 	popcacheConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("popcache_config", gen) }
+	edgeSiteStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince(reconcile.EdgeSiteResource, gen) }
 	routerConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("router_config", gen) }
 	dnsConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dns_config", gen) }
 	mtuStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("mtu", gen) }

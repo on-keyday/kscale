@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,9 +90,43 @@ func (c *Cache) Sweep() int {
 	return c.s.sweep(c.now())
 }
 
+// GenerateCacheKey returns the key of a request the server received: its target
+// URI (RFC 9111 section 2), written "<scheme>://<host> <path and query>".
+//
+// The scheme and host are the ones the origin is told (X-Forwarded-Proto and
+// X-Forwarded-Host, from the connection and Host / :authority), not req.URL's:
+// those are empty for an HTTP/1.1 or HTTP/2 request and filled in for an
+// HTTP/3 one. Without them one host's answer is served to another, and the
+// redirect a plain HTTP request got to the HTTPS client that followed it.
 func (c *Cache) GenerateCacheKey(req *http.Request) string {
-	reqHeaderStruct := cache.NewParsedHeaders(req.Header)
-	return cache.GenerateCacheKey(req.URL.String(), reqHeaderStruct)
+	scheme, defaultPort := "http", "80"
+	if req.TLS != nil {
+		scheme, defaultPort = "https", "443"
+	}
+	// url.URL escapes a space or '/' in the host, so the first space ends the
+	// host: no HTTP/2 or HTTP/3 :authority can pass for another host and path.
+	site := url.URL{Scheme: scheme, Host: normalizeHost(req.Host, defaultPort)}
+	return cache.GenerateCacheKey(site.String()+" "+req.URL.RequestURI(), cache.NewParsedHeaders(req.Header))
+}
+
+// normalizeHost writes the equivalent spellings of an authority one way
+// (RFC 3986 section 6.2.2.1 and 6.2.3): ASCII letters in lower case, no empty
+// or default port.
+func normalizeHost(host, defaultPort string) string {
+	if i := strings.LastIndexByte(host, ':'); i >= 0 && (host[i+1:] == "" || host[i+1:] == defaultPort) {
+		// Not inside an IPv6 address: that has its port after the bracket.
+		if name := host[:i]; !strings.Contains(name, ":") || strings.HasSuffix(name, "]") {
+			host = name
+		}
+	}
+	// Not strings.ToLower: it turns every invalid UTF-8 byte into the same rune.
+	b := []byte(host)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 func (c *Cache) HasCache(r *http.Request) (string, *http.Response, bool) {

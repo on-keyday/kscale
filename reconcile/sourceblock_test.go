@@ -61,11 +61,17 @@ func (c muxClient) Streams() trsf.Multiplexer       { return c.mux }
 // serveL4lb registers an l4lb peer whose RPCs reach impl.
 func serveL4lb(t *testing.T, b *dpbroker.Broker, cn string, impl pb.DataplaneServiceServer) {
 	t.Helper()
+	servePeer(t, b, "l4lb", cn, func(mgr *rpc.RPCManager) { pb.RegisterDataplaneServiceServer(mgr, impl) })
+}
+
+// servePeer registers a dpType peer that serves what register puts on its manager.
+func servePeer(t *testing.T, b *dpbroker.Broker, dpType, cn string, register func(*rpc.RPCManager)) {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
 	mock.BackgroundIO(t, clientT, serverT)
 	mgr := rpc.NewRPCManager()
-	pb.RegisterDataplaneServiceServer(mgr, impl)
+	register(mgr)
 	go func() {
 		for {
 			conn, err := serverT.AcceptBidirectionalStream(t.Context())
@@ -84,7 +90,7 @@ func serveL4lb(t *testing.T, b *dpbroker.Broker, cn string, impl pb.DataplaneSer
 	}()
 	fc := &l4Conn{done: make(chan struct{})}
 	t.Cleanup(func() { close(fc.done) })
-	b.Add("l4lb", peer.NewPeer(muxClient{conn: fc, mux: clientT}, access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(cn), nil))))
+	b.Add(dpType, peer.NewPeer(muxClient{conn: fc, mux: clientT}, access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(cn), nil))))
 }
 
 // TestSourceBlocksReconcile: an apply reaches the l4lb as the full live set in

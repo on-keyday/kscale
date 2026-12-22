@@ -806,6 +806,136 @@ func RegisterPopcacheConfigServiceServer(reg rpc.Registry, impl PopcacheConfigSe
 		})
 }
 
+type EdgeSiteServiceServer interface {
+	Apply(context.Context, *access.ResourceEdgeSiteActionApplyArgsDTO) (*access.ResourceEdgeSiteActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceEdgeSiteActionGetArgsDTO) (*access.ResourceEdgeSiteActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceEdgeSiteActionListArgsDTO) (*access.ResourceEdgeSiteActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceEdgeSiteActionDeleteArgsDTO) (*access.ResourceEdgeSiteActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceEdgeSiteActionDiffArgsDTO) (*access.ResourceEdgeSiteActionDiffResponseDTO, error)
+}
+
+type UnimplementedEdgeSiteServiceServer struct {
+}
+
+func (s *UnimplementedEdgeSiteServiceServer) Apply(context.Context, *access.ResourceEdgeSiteActionApplyArgsDTO) (*access.ResourceEdgeSiteActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeSiteService.Apply not implemented")
+}
+
+func (s *UnimplementedEdgeSiteServiceServer) Get(context.Context, *access.ResourceEdgeSiteActionGetArgsDTO) (*access.ResourceEdgeSiteActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeSiteService.Get not implemented")
+}
+
+func (s *UnimplementedEdgeSiteServiceServer) List(context.Context, *access.ResourceEdgeSiteActionListArgsDTO) (*access.ResourceEdgeSiteActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeSiteService.List not implemented")
+}
+
+func (s *UnimplementedEdgeSiteServiceServer) Delete(context.Context, *access.ResourceEdgeSiteActionDeleteArgsDTO) (*access.ResourceEdgeSiteActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeSiteService.Delete not implemented")
+}
+
+func (s *UnimplementedEdgeSiteServiceServer) Diff(context.Context, *access.ResourceEdgeSiteActionDiffArgsDTO) (*access.ResourceEdgeSiteActionDiffResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeSiteService.Diff not implemented")
+}
+
+type EdgeSiteServiceClient interface {
+	Apply(context.Context, *access.ResourceEdgeSiteActionApplyArgsDTO) (*access.ResourceEdgeSiteActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceEdgeSiteActionGetArgsDTO) (*access.ResourceEdgeSiteActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceEdgeSiteActionListArgsDTO) (*access.ResourceEdgeSiteActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceEdgeSiteActionDeleteArgsDTO) (*access.ResourceEdgeSiteActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceEdgeSiteActionDiffArgsDTO) (*access.ResourceEdgeSiteActionDiffResponseDTO, error)
+}
+
+type DefaultEdgeSiteServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultEdgeSiteServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceEdgeSiteActionApplyArgsDTO) (*access.ResourceEdgeSiteActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeSiteActionApplyArgsDTO, access.ResourceEdgeSiteActionApplyResponseDTO](arg0, "ksdk.rpc.EdgeSiteService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultEdgeSiteServiceClient) Get(arg0 context.Context, arg1 *access.ResourceEdgeSiteActionGetArgsDTO) (*access.ResourceEdgeSiteActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeSiteActionGetArgsDTO, access.ResourceEdgeSiteActionGetResponseDTO](arg0, "ksdk.rpc.EdgeSiteService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultEdgeSiteServiceClient) List(arg0 context.Context, arg1 *access.ResourceEdgeSiteActionListArgsDTO) (*access.ResourceEdgeSiteActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeSiteActionListArgsDTO, access.ResourceEdgeSiteActionListResponseDTO](arg0, "ksdk.rpc.EdgeSiteService", "List", c.stream, arg1)
+}
+
+func (c *DefaultEdgeSiteServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceEdgeSiteActionDeleteArgsDTO) (*access.ResourceEdgeSiteActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeSiteActionDeleteArgsDTO, access.ResourceEdgeSiteActionDeleteResponseDTO](arg0, "ksdk.rpc.EdgeSiteService", "Delete", c.stream, arg1)
+}
+
+func (c *DefaultEdgeSiteServiceClient) Diff(arg0 context.Context, arg1 *access.ResourceEdgeSiteActionDiffArgsDTO) (*access.ResourceEdgeSiteActionDiffResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeSiteActionDiffArgsDTO, access.ResourceEdgeSiteActionDiffResponseDTO](arg0, "ksdk.rpc.EdgeSiteService", "Diff", c.stream, arg1)
+}
+
+func NewEdgeSiteServiceClient(stream *wire.StreamSource) EdgeSiteServiceClient {
+	return &DefaultEdgeSiteServiceClient{stream: stream}
+}
+
+func RegisterEdgeSiteServiceServer(reg rpc.Registry, impl EdgeSiteServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.EdgeSiteService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeSiteActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeSiteService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeSiteActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeSiteService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeSiteActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeSiteService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeSiteActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeSiteService", "Diff",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeSiteActionDiffArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Diff(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type OpenPortServiceServer interface {
 	Apply(context.Context, *access.ResourceOpenPortActionApplyArgsDTO) (*access.ResourceOpenPortActionApplyResponseDTO, error)
 	List(context.Context, *access.ResourceOpenPortActionListArgsDTO) (*access.ResourceOpenPortActionListResponseDTO, error)

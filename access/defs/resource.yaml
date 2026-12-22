@@ -564,6 +564,49 @@ resources:
                   - {from: wasm_compute_max_ms, to: wasm_compute_max_ms}
                   - {from: cert_path, to: cert_path}
                   - {from: key_path, to: key_path}
+    # edge_site: one host name served by every popcache node, with a certificate of
+    # its own (selected by TLS SNI). A server name no edge_site declares, or none,
+    # gets popcache_config's certificate, which is also what brings HTTPS up: the
+    # sites are added to it. cert_path / key_path are relative to the node's
+    # dp_files store, like popcache_config's; the certificate must be valid for
+    # hostname. To give a new host an ACME certificate, declare the edge_site with
+    # the names `acme obtain` writes ("<domain>.crt" / "<domain>.key", "*" spelled
+    # "wildcard") first: obtain then leaves the default certificate alone. The
+    # nodes re-read the files every 30 s; a site whose certificate does not load
+    # is reported by diff and affects no other site.
+    # Origin and wasm routes are still shared by all hosts. Custom reconcile
+    # (reconcile/edge_site.go): the full set goes to each node at once.
+    - name: edge_site
+      description: A host name served by the popcache nodes with its own TLS certificate, selected by SNI (declarative; reconciled to every popcache node)
+      command_name: edge-site
+      monitor:
+          list: "List the host names declared with their own TLS certificate on the edge (hostname, cert/key path on the popcache nodes)."
+          get: "Get one declared edge site by hostname."
+          diff: "Show the edge sites whose certificate is not loaded on a popcache node, and why, and the last failed push."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: hostname
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          reconcile:
+              custom: true
+              dp_type: popcache
+          fields:
+              - name: hostname
+                type: string
+              - name: cert_path
+                type: string
+              - name: key_path
+                type: string
+      actions:
+          - name: diff
+            command_name: diff
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
     # open_port: carved from the router_management facade as a declarative
     # resource. Its spec carries a list-valued `ports` field ([]string, each
     # "proto:port" — tcp:80 / udp:443 / icmp:echo, the last permitting ICMP echo

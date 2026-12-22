@@ -89,7 +89,10 @@ type Server struct {
 	cacheSyncMu sync.Mutex
 	cacheSynced cache.Stats
 
+	// storedCert is popcache_config's certificate: the one for every server name
+	// no site is declared for, and for none (sites.go has the others).
 	storedCert         atomic.Pointer[tls.Certificate]
+	sites              siteCerts
 	serverCertFilePath atomic.Value // string
 	serverKeyFilePath  atomic.Value // string
 	qlogEnabled        atomic.Bool
@@ -1242,11 +1245,7 @@ func (s *Server) startServer(ctx context.Context) (err error) {
 				"supported_points", chi.SupportedPoints,
 				"extensions", chi.Extensions,
 			)
-			cert := s.storedCert.Load()
-			if cert == nil {
-				return nil, fmt.Errorf("no TLS certificate available")
-			}
-			return cert, nil
+			return s.certificateFor(chi.ServerName)
 		},
 	}
 
@@ -1298,6 +1297,7 @@ func (s *Server) initPortStateFromListenAddrs() {
 }
 
 func (s *Server) tryReloadTLSCert(fileName string) {
+	s.reloadSites(fileName)
 	keyPath := s.serverKeyFilePath.Load().(string)
 	certPath := s.serverCertFilePath.Load().(string)
 	if fileName == keyPath || fileName == certPath || fileName == "" /*manual reload*/ {
@@ -1385,9 +1385,18 @@ func (s *Server) SetQlogEnabled(enabled bool) {
 	s.logger.Info("Set qlog enabled", "enabled", enabled)
 }
 
-// ReloadTlsCert re-reads the configured cert/key from disk and swaps the live
-// certificate atomically.
+// ReloadTlsCert re-reads the configured cert/key and every site's from disk and
+// swaps the live certificates. Each is on its own: one that fails to load keeps
+// its previous certificate, the others are replaced, and the error names it.
 func (s *Server) ReloadTlsCert() error {
+	siteErr := s.reloadSites("")
+	if len(s.sites.load()) > 0 && !s.hasDefaultCertPath() {
+		return siteErr // there is no default to reload
+	}
+	return errors.Join(s.reloadDefaultCert(), siteErr)
+}
+
+func (s *Server) reloadDefaultCert() error {
 	certPath := s.serverCertFilePath.Load().(string)
 	keyPath := s.serverKeyFilePath.Load().(string)
 	cert, err := s.loadKeyPair(certPath, keyPath)

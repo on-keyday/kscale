@@ -61,6 +61,14 @@ service PopcacheConfigService {
     rpc List(ksdk.access.ResourcePopcacheConfigActionListArgsDTO) returns (ksdk.access.ResourcePopcacheConfigActionListResponseDTO);
 }
 
+service EdgeSiteService {
+    rpc Apply(ksdk.access.ResourceEdgeSiteActionApplyArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceEdgeSiteActionGetArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceEdgeSiteActionListArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceEdgeSiteActionDeleteArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionDeleteResponseDTO);
+    rpc Diff(ksdk.access.ResourceEdgeSiteActionDiffArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionDiffResponseDTO);
+}
+
 service OpenPortService {
     rpc Apply(ksdk.access.ResourceOpenPortActionApplyArgsDTO) returns (ksdk.access.ResourceOpenPortActionApplyResponseDTO);
     rpc List(ksdk.access.ResourceOpenPortActionListArgsDTO) returns (ksdk.access.ResourceOpenPortActionListResponseDTO);

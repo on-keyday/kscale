@@ -49,6 +49,27 @@ message PopcacheControlServiceApplyConfigRequest {
     uint32 wasm_compute_max_ms = 9;
 }
 
+// EdgeSite is one declared host name with its own certificate; the paths are
+// relative to the node's file store.
+message EdgeSite {
+    string hostname = 1;
+    string cert_path = 2;
+    string key_path = 3;
+}
+// SetSites carries the full set: a site not in it is dropped.
+message PopcacheControlServiceSetSitesRequest {
+    repeated EdgeSite sites = 1;
+}
+// EdgeSiteFailure: the site is declared on the node, but its certificate did not
+// load. The site keeps its previous certificate, or gets the default one.
+message EdgeSiteFailure {
+    string hostname = 1;
+    string reason = 2;
+}
+message PopcacheControlServiceSetSitesResponse {
+    repeated EdgeSiteFailure failures = 1;
+}
+
 service PopcacheControlService {
     rpc ApplyConfig(PopcacheControlServiceApplyConfigRequest) returns (google.protobuf.Empty);
     rpc SetCertPath(PopcacheControlServiceSetCertPathRequest) returns (google.protobuf.Empty);
@@ -59,4 +80,5 @@ service PopcacheControlService {
     rpc SetOrigin(PopcacheControlServiceSetOriginRequest) returns (google.protobuf.Empty);
     rpc SetQlogEnabled(PopcacheControlServiceSetQlogEnabledRequest) returns (google.protobuf.Empty);
     rpc ReloadTlsCert(google.protobuf.Empty) returns (google.protobuf.Empty);
+    rpc SetSites(PopcacheControlServiceSetSitesRequest) returns (PopcacheControlServiceSetSitesResponse);
 }

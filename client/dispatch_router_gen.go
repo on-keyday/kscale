@@ -28,6 +28,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchWasmModule(ctx, pb.NewWasmModuleServiceClient(src), action, args)
 	case "popcache-config":
 		return DispatchPopcacheConfig(ctx, pb.NewPopcacheConfigServiceClient(src), action, args)
+	case "edge-site":
+		return DispatchEdgeSite(ctx, pb.NewEdgeSiteServiceClient(src), action, args)
 	case "open-port":
 		return DispatchOpenPort(ctx, pb.NewOpenPortServiceClient(src), action, args)
 	case "node-file":

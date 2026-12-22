@@ -95,6 +95,17 @@ func RegisterPopcacheConfig(mgr *rpc.RPCManager, gd GateDeps, inner pb.PopcacheC
 	})
 }
 
+// RegisterEdgeSite wraps inner in EdgeSiteGated (authz + audit) and registers it.
+func RegisterEdgeSite(mgr *rpc.RPCManager, gd GateDeps, inner pb.EdgeSiteServiceServer) {
+	pb.RegisterEdgeSiteServiceServer(mgr, &EdgeSiteGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceEdgeSite],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterOpenPort wraps inner in OpenPortGated (authz + audit) and registers it.
 func RegisterOpenPort(mgr *rpc.RPCManager, gd GateDeps, inner pb.OpenPortServiceServer) {
 	pb.RegisterOpenPortServiceServer(mgr, &OpenPortGated{

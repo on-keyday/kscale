@@ -28,6 +28,7 @@ import (
 	"github.com/on-keyday/kscale/popcache/cache"
 	"github.com/on-keyday/kscale/popcache/control"
 	"github.com/on-keyday/kscale/popcache/reqlog"
+	"github.com/on-keyday/kscale/popcache/server"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
@@ -109,6 +110,20 @@ func (s *popcacheControl) ApplyConfig(ctx context.Context, req *pb.PopcacheContr
 	// knobs from the desired config resets the node.
 	s.c.SetWasmComputeBudgets(req.WasmComputeDefaultMs, req.WasmComputeMaxMs)
 	return &wkt.Empty{}, nil
+}
+
+// SetSites replaces the node's declared sites (edge_site). A certificate that
+// does not load is reported for its site and fails neither the call nor the others.
+func (s *popcacheControl) SetSites(ctx context.Context, req *pb.PopcacheControlServiceSetSitesRequest) (*pb.PopcacheControlServiceSetSitesResponse, error) {
+	sites := make([]server.Site, 0, len(req.Sites))
+	for _, e := range req.Sites {
+		sites = append(sites, server.Site{Hostname: e.Hostname, CertPath: e.CertPath, KeyPath: e.KeyPath})
+	}
+	resp := &pb.PopcacheControlServiceSetSitesResponse{}
+	for host, err := range s.c.SetSites(sites) {
+		resp.Failures = append(resp.Failures, &pb.EdgeSiteFailure{Hostname: host, Reason: err.Error()})
+	}
+	return resp, nil
 }
 func (s *popcacheControl) SetQlogEnabled(ctx context.Context, req *pb.PopcacheControlServiceSetQlogEnabledRequest) (*wkt.Empty, error) {
 	b, err := strconv.ParseBool(req.Enabled)

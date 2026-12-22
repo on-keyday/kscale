@@ -174,7 +174,12 @@ func (c *Controller) SetWasmComputeBudgets(defaultMs, maxMs uint32) {
 	c.srv.SetWasmComputeBudgets(defaultMs, maxMs)
 }
 
-// ReloadTlsCert re-reads the cert/key from disk and swaps the live certificate.
+// SetSites replaces the set of declared sites and returns why a site's
+// certificate did not load, by host name.
+func (c *Controller) SetSites(sites []server.Site) map[string]error { return c.srv.SetSites(sites) }
+
+// ReloadTlsCert re-reads the certificates (the default one and the sites') from
+// disk and swaps the live ones.
 func (c *Controller) ReloadTlsCert() error { return c.srv.ReloadTlsCert() }
 
 // SyncSecret makes an active QUIC-LB config the one new connection IDs are issued
