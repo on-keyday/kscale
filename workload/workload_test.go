@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,6 +56,35 @@ type fakeRuntime struct {
 	// exits are the exit details ContainerStatus reports, by container id (set by
 	// crash).
 	exits map[string]*criapi.ContainerStatus
+	// logDirs / logPaths are the LogDirectory of each sandbox and the LogPath of
+	// each container, by id; reopens the ReopenContainerLog calls, by container
+	// id; reopenErr, if set, fails them.
+	logDirs   map[string]string
+	logPaths  map[string]string
+	reopens   []string
+	reopenErr error
+	stopErr   error // if set, StopContainer fails with it
+}
+
+// ReopenContainerLog does what the runtime does for a running container:
+// opens the log file again by path (creating it), and refuses any other.
+func (f *fakeRuntime) ReopenContainerLog(_ context.Context, r *criapi.ReopenContainerLogRequest) (*criapi.ReopenContainerLogResponse, error) {
+	f.reopens = append(f.reopens, r.ContainerId)
+	if f.reopenErr != nil {
+		return nil, f.reopenErr
+	}
+	c, ok := f.ctrs[r.ContainerId]
+	if !ok || c.State != criapi.ContainerState_CONTAINER_RUNNING {
+		return nil, errors.New("container is not running")
+	}
+	if p := f.logPaths[r.ContainerId]; p != "" {
+		lf, err := os.OpenFile(filepath.Join(f.logDirs[c.PodSandboxId], p), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		if err != nil {
+			return nil, err
+		}
+		lf.Close()
+	}
+	return &criapi.ReopenContainerLogResponse{}, nil
 }
 
 func newFake() *fakeRuntime {
@@ -62,7 +92,8 @@ func newFake() *fakeRuntime {
 		images: map[string]bool{}, modes: map[string]criapi.NamespaceMode{}, podIPs: map[string]string{},
 		mounts: map[string][]*criapi.Mount{}, cdi: map[string][]*criapi.CDIDevice{}, cgroups: map[string]string{},
 		linux: map[string]*criapi.LinuxContainerConfig{}, envs: map[string][]*criapi.KeyValue{},
-		res: map[string]*criapi.LinuxContainerResources{}, exits: map[string]*criapi.ContainerStatus{}}
+		res: map[string]*criapi.LinuxContainerResources{}, exits: map[string]*criapi.ContainerStatus{},
+		logDirs: map[string]string{}, logPaths: map[string]string{}}
 }
 
 // crash makes the named container exit with code/reason after running from
@@ -153,6 +184,7 @@ func (f *fakeRuntime) RunPodSandbox(_ context.Context, r *criapi.RunPodSandboxRe
 	f.pods[id] = &criapi.PodSandbox{Id: id, Metadata: &criapi.PodSandboxMetadata{Name: r.Config.Metadata.Name}, Labels: r.Config.Labels, State: criapi.PodSandboxState_SANDBOX_READY}
 	f.modes[id] = r.Config.Linux.SecurityContext.NamespaceOptions.Network
 	f.cgroups[id] = r.Config.Linux.CgroupParent
+	f.logDirs[id] = r.Config.LogDirectory
 	if f.modes[id] == criapi.NamespaceMode_POD {
 		f.podIPs[id] = fmt.Sprintf("10.200.0.%d", f.nextID)
 	}
@@ -204,6 +236,7 @@ func (f *fakeRuntime) CreateContainer(_ context.Context, r *criapi.CreateContain
 	f.cdi[id] = r.Config.CDIDevices
 	f.linux[id] = r.Config.Linux
 	f.envs[id] = r.Config.Envs
+	f.logPaths[id] = r.Config.LogPath
 	rec := &criapi.LinuxContainerResources{}
 	if r.Config.Linux != nil && r.Config.Linux.Resources != nil {
 		mergeResources(rec, r.Config.Linux.Resources)
@@ -237,6 +270,9 @@ func (f *fakeRuntime) StartContainer(_ context.Context, r *criapi.StartContainer
 
 func (f *fakeRuntime) StopContainer(_ context.Context, r *criapi.StopContainerRequest) (*criapi.StopContainerResponse, error) {
 	f.stops = append(f.stops, r.Timeout)
+	if f.stopErr != nil {
+		return nil, f.stopErr
+	}
 	if c, ok := f.ctrs[r.ContainerId]; ok {
 		c.State = criapi.ContainerState_CONTAINER_EXITED
 	}

@@ -58,6 +58,9 @@ func main() {
 	criSocket := fs.String("cri-socket", "/run/containerd/containerd.sock", "CRI (containerd) unix socket")
 	convergeEvery := fs.Duration("converge-interval", 30*time.Second, "periodic reconcile interval (restart policy + crash healing)")
 	volumeRoot := fs.String("volume-root", "", "directory container volumes are created under (default: volumes/ beside --data). Never mount it into a container")
+	logRoot := fs.String("log-root", "", "directory the containers' stdout / stderr are kept under, one directory per container (default: logs/ beside --data; \"none\" keeps no logs). A directory of the agent's own (owned by its user, writable by no one else), on a filesystem the runtime sees at the same path: the agent deletes the log files of every directory there that belongs to no declared container. Never mount it into a container. A running container keeps the file it was created with: after a change of this flag its log is neither rotated nor read until it is recreated")
+	logMaxSize := fs.Int64("log-max-size", workload.DefaultLogMaxSize, "rotate a container's log file once it reaches this many bytes (0 or less: never; checked on every converge, so a file can exceed it by what the container writes in one --converge-interval)")
+	logMaxFiles := fs.Int("log-max-files", workload.DefaultLogMaxFiles, "log files kept per container, the one being written included (minimum 2); the disk a container's logs can take is about this times --log-max-size")
 	cgroupParent := fs.String("cgroup-parent", "", "cgroup parent of every container's pod sandbox (CRI CgroupParent). Must match the runtime's cgroup driver: a systemd slice such as kscale.slice when the runtime uses SystemdCgroup, a cgroupfs path otherwise. Empty = the runtime's default (a bare cgroupfs path, which runc's systemd driver rejects)")
 	pullTimeout := fs.Duration("pull-timeout", 30*time.Minute, "upper bound on one image pull (pulls run in the background on their own CRI connection; a stalled download is also cut by containerd's own progress timeout)")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
@@ -84,6 +87,21 @@ func main() {
 	if *podSubnetFile == "" {
 		*podSubnetFile = filepath.Join(*dataDir, "pod_subnet")
 	}
+	switch *logRoot {
+	case "":
+		*logRoot = filepath.Join(filepath.Dir(filepath.Clean(*dataDir)), "logs")
+	case "none":
+		*logRoot = ""
+	}
+	if *logRoot != "" {
+		// The runtime resolves the path too, from its own working directory.
+		abs, err := filepath.Abs(*logRoot)
+		if err != nil {
+			logger.Error("workloadagent: log root", "error", err)
+			os.Exit(1)
+		}
+		*logRoot = abs
+	}
 	// The datapath records state from boot; its object arrives from the CP (or
 	// --netdp-obj). A boot object that cannot load is fatal: silently running
 	// without it would leave every pod-network port unreachable.
@@ -103,7 +121,8 @@ func main() {
 		dp = netdp.New(logger)
 	}
 	defer dp.Close() // a pinned datapath keeps running
-	engine := newEngine(criClient, dp, logger, workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent))
+	engine := newEngine(criClient, dp, logger, workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent),
+		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles))
 	defer engine.Close()
 	objects := &netdpObjects{
 		dp:      dp,
@@ -586,6 +605,17 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 		resp.Containers = append(resp.Containers, cs)
 	}
 	return resp, nil
+}
+
+// ReadContainerLog returns the end of one container's log file. It names the
+// container in the agent's log, not the content.
+func (s *workloadService) ReadContainerLog(ctx context.Context, req *pb.WorkloadServiceReadContainerLogRequest) (*pb.WorkloadServiceReadContainerLogResponse, error) {
+	data, more, err := s.engine.TailLog(req.Name, int(min(req.MaxBytes, workload.MaxLogTail)))
+	if err != nil {
+		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
+	s.logger.Info("workloadagent: container log read", "name", req.Name, "bytes", len(data))
+	return &pb.WorkloadServiceReadContainerLogResponse{Data: data, More: more}, nil
 }
 
 // workloadHooks satisfies dataplane.Hooks (and dataplane.FileReceiver,

@@ -84,3 +84,10 @@ func (s *ContainerGated) Diff(ctx context.Context, req *pbaccess.ResourceContain
 	}
 	return s.Inner.Diff(ctx, req)
 }
+
+func (s *ContainerGated) Logs(ctx context.Context, req *pbaccess.ResourceContainerActionLogsArgsDTO) (*pbaccess.ResourceContainerActionLogsResponseDTO, error) {
+	if err := s.authorize(ctx, "logs", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("bytes", int64(req.Bytes))}); err != nil {
+		return nil, err
+	}
+	return s.Inner.Logs(ctx, req)
+}

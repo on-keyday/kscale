@@ -58,6 +58,7 @@ type Runtime interface {
 	ImageStatus(context.Context, *criapi.ImageStatusRequest) (*criapi.ImageStatusResponse, error)
 	ContainerStatus(context.Context, *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error)
 	UpdateContainerResources(context.Context, *criapi.UpdateContainerResourcesRequest) (*criapi.UpdateContainerResourcesResponse, error)
+	ReopenContainerLog(context.Context, *criapi.ReopenContainerLogRequest) (*criapi.ReopenContainerLogResponse, error)
 }
 
 // Spec is one desired container (the WorkloadService wire spec, decoupled from
@@ -359,6 +360,18 @@ type Engine struct {
 	// containerd then asks for "<slice>:cri-containerd:<id>". Left empty, containerd
 	// passes a bare cgroupfs path, which runc's systemd driver rejects.
 	cgroupParent string
+	// logRoot is where container logs are kept ("" = none are; logs.go), with
+	// the size a file is rotated at and the files kept per container. Set at
+	// construction and read without mu (TailLog).
+	logRoot     string
+	logMaxSize  int64
+	logMaxFiles int
+	// logMu serializes the changes to the log files (rotation, removal) with
+	// TailLog. Taken after mu, never before it.
+	logMu sync.Mutex
+	// sweepWarned are the directories under logRoot whose removal failed and
+	// was logged (guarded by mu).
+	sweepWarned map[string]bool
 
 	// netReady is the pod network readiness check (WithNetworkGate; nil = a
 	// pod-network container starts right after it is created).
@@ -394,7 +407,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		rt: rt, logger: logger, desired: map[string]Spec{}, limitErrs: map[string]string{}, pending: map[string]pendingLineage{},
 		puller: rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
-		netWait: map[string]string{}, startFailed: map[string]string{},
+		netWait: map[string]string{}, startFailed: map[string]string{}, sweepWarned: map[string]bool{},
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -509,11 +522,14 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 
 	var errs []error
 
-	// 1. Remove anything managed but no longer desired.
+	// 1. Remove anything managed but no longer desired. left are the names of
+	// which something could not be removed: it may still write its log.
+	left := map[string]bool{}
 	for name, c := range ctrs {
 		if _, ok := e.desired[name]; !ok {
 			if err := e.teardownContainer(ctx, c.Id, DefaultStopTimeout); err != nil {
 				errs = append(errs, fmt.Errorf("remove container %q: %w", name, err))
+				left[name] = true
 			}
 		}
 	}
@@ -521,6 +537,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 		if _, ok := e.desired[name]; !ok {
 			if err := e.teardownSandbox(ctx, p.Id); err != nil {
 				errs = append(errs, fmt.Errorf("remove sandbox %q: %w", name, err))
+				left[name] = true
 			}
 		}
 	}
@@ -532,6 +549,14 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 		}
 	}
 	e.prunePulls()
+	// The logs of what is no longer desired go; those of the rest are rotated.
+	for name := range e.desired {
+		left[name] = true
+	}
+	e.sweepLogs(left)
+	if err := e.rotateLogs(ctx); err != nil {
+		e.logger.Warn("workload: container log rotation", "error", err)
+	}
 	for name := range e.limitErrs {
 		if _, ok := e.desired[name]; !ok {
 			delete(e.limitErrs, name)
@@ -635,6 +660,9 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		return keepRunning(err)
 	}
 	injected := append(fileEnv, secretEnv...)
+	if err := e.ensureLogDir(spec.Name); err != nil {
+		return keepRunning(err)
+	}
 
 	// Recreate: tear down the stale container and sandbox for this name.
 	if lin != (lineage{}) {
@@ -669,7 +697,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		_ = e.teardownSandbox(ctx, run.PodSandboxId)
 		return fmt.Errorf("create container: %w", err)
 	}
-	delete(e.pending, spec.Name) // the new container carries lin now
+	delete(e.pending, spec.Name)   // the new container carries lin now
 	delete(e.limitErrs, spec.Name) // created with the spec's limits
 	delete(e.startFailed, spec.Name)
 	delete(e.netWait, spec.Name)
@@ -764,9 +792,16 @@ func (e *Engine) sandboxConfig(spec Spec) *criapi.PodSandboxConfig {
 	if spec.Network == NetworkPod {
 		mode, network = criapi.NamespaceMode_POD, NetworkPod
 	}
+	// The runtime writes the container's stdout / stderr to LogDirectory joined
+	// with the container's LogPath, and discards them when either is empty.
+	logDir := ""
+	if e.logRoot != "" {
+		logDir = e.logDir(spec.Name)
+	}
 	return &criapi.PodSandboxConfig{
-		Metadata: &criapi.PodSandboxMetadata{Name: spec.Name, Uid: spec.Name, Namespace: sandboxNS},
-		Labels:   map[string]string{labelManaged: "true", labelNetwork: network},
+		Metadata:     &criapi.PodSandboxMetadata{Name: spec.Name, Uid: spec.Name, Namespace: sandboxNS},
+		Labels:       map[string]string{labelManaged: "true", labelNetwork: network},
+		LogDirectory: logDir,
 		Linux: &criapi.LinuxPodSandboxConfig{
 			CgroupParent: e.cgroupParent,
 			SecurityContext: &criapi.LinuxSandboxSecurityContext{
@@ -783,7 +818,12 @@ func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount,
 	if len(injected) > 0 {
 		envs = append(envs, injected...)
 	}
+	logPath := ""
+	if e.logRoot != "" {
+		logPath = logFile
+	}
 	return &criapi.ContainerConfig{
+		LogPath:     logPath,
 		Metadata:    &criapi.ContainerMetadata{Name: spec.Name},
 		Image:       &criapi.ImageSpec{Image: spec.Image},
 		Command:     spec.Command,
@@ -1032,6 +1072,7 @@ func specHash(s Spec) string {
 	// Egress and PeerPorts: the datapath outside it enforces them). The
 	// CPU and memory limits too: they are changed in place (limits.go), and
 	// leaving them out keeps every container's hash from before they existed.
+	// The log file (logs.go) is the agent's setting, not the spec's.
 	// 32 hex chars (128 bit) — collision-safe and within CRI's 63-char label limit.
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }

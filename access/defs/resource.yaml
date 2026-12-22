@@ -824,6 +824,34 @@ resources:
                 fields:
                     - name: entries
                       type: "[]string"
+          # logs: the end of one container's stdout / stderr as its node keeps it
+          # (the workload agent names a log file per container and rotates it;
+          # WorkloadService.ReadContainerLog). name is the declared container;
+          # node picks the node when the declaration matches several connected
+          # ones; bytes is the most to return (the node caps it at 1 MiB).
+          # entries are the lines oldest first in the CRI log format
+          # ("<time> <stdout|stderr> <P|F> <text>"), bytes that are not printable
+          # text escaped; note names the node and says whether older output
+          # exists. Admin only (ContainerManager), not the monitor role: what a
+          # program prints may hold its secrets. Hand-written handler
+          # (service/container/logs.go).
+          - name: logs
+            command_name: logs
+            args:
+                - name: name
+                  type: string
+                - name: node
+                  type: string
+                  default: ""
+                - name: bytes
+                  type: uint32
+                  default: "65536"
+            response:
+                fields:
+                    - name: note
+                      type: string
+                    - name: entries
+                      type: "[]string"
     # l4_route: send VIP-destined traffic for one (proto, port) to ONE node, or
     # spread it per flow over a pool of nodes, instead of spreading it over every
     # popcache backend (B6, notes/ai/2026_11_06_l4_route.md).

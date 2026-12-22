@@ -1,14 +1,15 @@
 {
     "name": "ContainerManager",
     "policy": "Allow",
-    "description": "Declare container workloads that should run on nodes (reconciled to the node's container runtime over CRI). The runtime socket is node-root-equivalent, so admin only.",
+    "description": "Declare container workloads that should run on nodes (reconciled to the node's container runtime over CRI). The runtime socket is node-root-equivalent, so admin only. Also reads a container's stdout / stderr from its node (logs): what a program prints may hold its secrets, so the monitor role does not get it.",
     "resource": "container",
     "action": [
         "apply",
         "get",
         "list",
         "delete",
-        "diff"
+        "diff",
+        "logs"
     ],
     "or": [
         {

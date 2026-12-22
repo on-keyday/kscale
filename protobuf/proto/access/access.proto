@@ -212,6 +212,12 @@ message ResourceContainerActionGetArgsDTO {
 message ResourceContainerActionListArgsDTO {
 }
 
+message ResourceContainerActionLogsArgsDTO {
+    string name = 1;
+    string node = 2;
+    uint32 bytes = 3;
+}
+
 message ResourceControlPlaneActionVersionArgsDTO {
 }
 
@@ -1034,6 +1040,11 @@ message ResourceContainerActionGetResponseDTO {
 
 message ResourceContainerActionListResponseDTO {
     repeated ResourceContainerActionGetResponseDTO items = 1;
+}
+
+message ResourceContainerActionLogsResponseDTO {
+    string note = 1;
+    repeated string entries = 2;
 }
 
 message ResourceControlPlaneActionVersionResponseDTO {

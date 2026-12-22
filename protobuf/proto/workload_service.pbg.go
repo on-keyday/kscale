@@ -3922,6 +3922,342 @@ func (p *WorkloadServiceSetRemoteEndpointsRequest) Append(w []byte) ([]byte, err
 	return w, nil
 }
 
+type WorkloadServiceReadContainerLogRequest struct {
+	Name     string `json:"name,omitempty"`
+	MaxBytes uint32 `json:"max_bytes,omitempty"`
+}
+
+func (p *WorkloadServiceReadContainerLogRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MaxBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MaxBytes = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MaxBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MaxBytes = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MaxBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MaxBytes = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceReadContainerLogRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.MaxBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MaxBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.MaxBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MaxBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.MaxBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MaxBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceReadContainerLogResponse struct {
+	Data []byte `json:"data,omitempty"`
+	More bool   `json:"more,omitempty"`
+}
+
+func (p *WorkloadServiceReadContainerLogResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Data unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Data = (*val)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field More unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.More = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Data unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Data = (*val)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field More unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.More = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Data unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Data = (*val)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field More unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.More = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceReadContainerLogResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Data) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Data))})
+		field.SetValueData(p.Data)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.More {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.More {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Data) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Data))})
+		field.SetValueData(p.Data)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.More {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.More {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceReadContainerLogResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Data) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Data))})
+		field.SetValueData(p.Data)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.More {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.More {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type WorkloadServiceServer interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
@@ -3930,6 +4266,7 @@ type WorkloadServiceServer interface {
 	SetPodSubnet(context.Context, *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error)
 	ListPodEndpoints(context.Context, *wkt.Empty) (*WorkloadServiceListPodEndpointsResponse, error)
 	SetRemoteEndpoints(context.Context, *WorkloadServiceSetRemoteEndpointsRequest) (*wkt.Empty, error)
+	ReadContainerLog(context.Context, *WorkloadServiceReadContainerLogRequest) (*WorkloadServiceReadContainerLogResponse, error)
 }
 
 type UnimplementedWorkloadServiceServer struct {
@@ -3963,6 +4300,10 @@ func (s *UnimplementedWorkloadServiceServer) SetRemoteEndpoints(context.Context,
 	return nil, errors.New("method ksdk.rpc.WorkloadService.SetRemoteEndpoints not implemented")
 }
 
+func (s *UnimplementedWorkloadServiceServer) ReadContainerLog(context.Context, *WorkloadServiceReadContainerLogRequest) (*WorkloadServiceReadContainerLogResponse, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.ReadContainerLog not implemented")
+}
+
 type WorkloadServiceClient interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
@@ -3971,6 +4312,7 @@ type WorkloadServiceClient interface {
 	SetPodSubnet(context.Context, *WorkloadServiceSetPodSubnetRequest) (*wkt.Empty, error)
 	ListPodEndpoints(context.Context, *wkt.Empty) (*WorkloadServiceListPodEndpointsResponse, error)
 	SetRemoteEndpoints(context.Context, *WorkloadServiceSetRemoteEndpointsRequest) (*wkt.Empty, error)
+	ReadContainerLog(context.Context, *WorkloadServiceReadContainerLogRequest) (*WorkloadServiceReadContainerLogResponse, error)
 }
 
 type DefaultWorkloadServiceClient struct {
@@ -4003,6 +4345,10 @@ func (c *DefaultWorkloadServiceClient) ListPodEndpoints(arg0 context.Context, ar
 
 func (c *DefaultWorkloadServiceClient) SetRemoteEndpoints(arg0 context.Context, arg1 *WorkloadServiceSetRemoteEndpointsRequest) (*wkt.Empty, error) {
 	return wire.NewCall[WorkloadServiceSetRemoteEndpointsRequest, wkt.Empty](arg0, "ksdk.rpc.WorkloadService", "SetRemoteEndpoints", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) ReadContainerLog(arg0 context.Context, arg1 *WorkloadServiceReadContainerLogRequest) (*WorkloadServiceReadContainerLogResponse, error) {
+	return wire.NewCall[WorkloadServiceReadContainerLogRequest, WorkloadServiceReadContainerLogResponse](arg0, "ksdk.rpc.WorkloadService", "ReadContainerLog", c.stream, arg1)
 }
 
 func NewWorkloadServiceClient(stream *wire.StreamSource) WorkloadServiceClient {
@@ -4089,6 +4435,18 @@ func RegisterWorkloadServiceServer(reg rpc.Registry, impl WorkloadServiceServer)
 				return nil, err
 			}
 			resp, err := impl.SetRemoteEndpoints(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "ReadContainerLog",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &WorkloadServiceReadContainerLogRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.ReadContainerLog(ctx, req)
 			if err != nil {
 				return nil, err
 			}

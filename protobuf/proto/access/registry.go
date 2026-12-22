@@ -90,6 +90,8 @@ var dtoFactories = map[string]func() DTO{
 	"ResourceContainerActionGetResponseDTO":                  func() DTO { return &ResourceContainerActionGetResponseDTO{} },
 	"ResourceContainerActionListArgsDTO":                     func() DTO { return &ResourceContainerActionListArgsDTO{} },
 	"ResourceContainerActionListResponseDTO":                 func() DTO { return &ResourceContainerActionListResponseDTO{} },
+	"ResourceContainerActionLogsArgsDTO":                     func() DTO { return &ResourceContainerActionLogsArgsDTO{} },
+	"ResourceContainerActionLogsResponseDTO":                 func() DTO { return &ResourceContainerActionLogsResponseDTO{} },
 	"ResourceControlPlaneActionVersionArgsDTO":               func() DTO { return &ResourceControlPlaneActionVersionArgsDTO{} },
 	"ResourceControlPlaneActionVersionResponseDTO":           func() DTO { return &ResourceControlPlaneActionVersionResponseDTO{} },
 	"ResourceCplaneFileActionDeleteArgsDTO":                  func() DTO { return &ResourceCplaneFileActionDeleteArgsDTO{} },

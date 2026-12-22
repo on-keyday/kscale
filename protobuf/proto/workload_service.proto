@@ -177,6 +177,26 @@ message WorkloadServiceSetRemoteEndpointsRequest {
     repeated WorkloadServiceRemoteEndpoint endpoints = 1;
 }
 
+// ReadContainerLog asks for the end of one container's stdout / stderr as the
+// node keeps it (the agent names a log file per container name; the runtime
+// writes it). max_bytes is the most to return; the agent caps it (1 MiB).
+message WorkloadServiceReadContainerLogRequest {
+    string name = 1;
+    uint32 max_bytes = 2;
+}
+
+// data is whole lines in the CRI log format, oldest first:
+// "<RFC 3339 time> <stdout|stderr> <P|F> <text>" (P: the line continues in the
+// next entry). bytes, not string: a container may print anything. A recreated
+// container continues the file of the one before it, so the output of earlier
+// runs precedes the current one's. more: older output exists that was not
+// returned. A container with no log file on the node (never created there, or
+// created by an agent that kept none and not recreated since) is an error.
+message WorkloadServiceReadContainerLogResponse {
+    bytes data = 1;
+    bool more = 2;
+}
+
 service WorkloadService {
     rpc ApplyContainers(WorkloadServiceApplyContainersRequest) returns (google.protobuf.Empty);
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
@@ -185,4 +205,5 @@ service WorkloadService {
     rpc SetPodSubnet(WorkloadServiceSetPodSubnetRequest) returns (google.protobuf.Empty);
     rpc ListPodEndpoints(google.protobuf.Empty) returns (WorkloadServiceListPodEndpointsResponse);
     rpc SetRemoteEndpoints(WorkloadServiceSetRemoteEndpointsRequest) returns (google.protobuf.Empty);
+    rpc ReadContainerLog(WorkloadServiceReadContainerLogRequest) returns (WorkloadServiceReadContainerLogResponse);
 }

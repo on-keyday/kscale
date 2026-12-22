@@ -210,6 +210,30 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			return "", err
 		}
 		return string(b), nil
+	case "logs":
+		dto := &pbaccess.ResourceContainerActionLogsArgsDTO{}
+		dto.Name = args["name"]
+		if v, ok := args["node"]; ok {
+			dto.Node = v
+		} else {
+			dto.Node = ""
+		}
+		if v, ok := args["bytes"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg bytes: %w", err)
+			}
+			dto.Bytes = uint32(n)
+		}
+		resp, err := c.Logs(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}
