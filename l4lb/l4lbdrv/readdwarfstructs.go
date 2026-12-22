@@ -8,6 +8,7 @@ import (
 	"debug/dwarf"
 	"debug/elf"
 	"fmt"
+	"io"
 	"log/slog"
 )
 
@@ -40,10 +41,10 @@ type DWARFStruct struct {
 	Fields map[string]DWARFStructField
 }
 
-func ReadDWARFStructs(binPath string) (map[string]*DWARFStruct, error) {
-	f, err := elf.Open(binPath)
+func ReadDWARFStructs(bin io.ReaderAt) (map[string]*DWARFStruct, error) {
+	f, err := elf.NewFile(bin)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to open bin %q: %w", binPath, err)
+		return nil, fmt.Errorf("Failed to read ELF: %w", err)
 	}
 	defer f.Close()
 

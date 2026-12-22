@@ -182,6 +182,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	// a restored dataplane reports the same LbId the control plane will assign.
 	cfg.Hooks.SetServerID(serverIDFromCN(cn))
 	cp := startCheckpoint(ctx, cfg, fileDir, logger)
+	startLocalStatus(ctx, cfg, logger)
 
 	savePath := filepath.Join(cfg.DataDir, "client."+cfg.App+".boot")
 

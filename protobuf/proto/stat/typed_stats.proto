@@ -169,6 +169,7 @@ message WorkloadStat {
 message DpObjectStat {
     StringList loaded_objects = 1;
     StringList object_trials = 2;
+    StringList refused_objects = 3;
 }
 
 message BuildStat {

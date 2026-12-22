@@ -22,12 +22,19 @@ func TestCrypto(t *testing.T) {
 		return b
 	}
 	key := mustDecodeHex("8f95f09245765f80256934e50c66207f")
-	err := l4lbdrv.InitCrypto(slog.Default(), "../c/init_crypto.o", "/sys/fs/bpf/__crypto_ctx_map", "/sys/fs/bpf/", key)
+	readObj := func(path string) l4lbdrv.Object {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l4lbdrv.Object{Name: path, Data: b}
+	}
+	err := l4lbdrv.InitCrypto(slog.Default(), readObj("../c/init_crypto.o"), "/sys/fs/bpf/__crypto_ctx_map", "/sys/fs/bpf/", key)
 	if err != nil {
 		t.Fatalf("Failed to initialize crypto: %v", err)
 	}
 	t.Log("Crypto initialized successfully")
-	bound, err := l4lbdrv.BindBalancer(slog.Default(), "../c/lb.o", "", "/sys/fs/bpf/")
+	bound, err := l4lbdrv.BindBalancer(slog.Default(), readObj("../c/lb.o"), "", "/sys/fs/bpf/")
 	if err != nil {
 		t.Fatalf("Failed to bind balancer: %v", err)
 	}

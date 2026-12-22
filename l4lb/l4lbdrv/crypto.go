@@ -9,29 +9,20 @@ import (
 	"github.com/cilium/ebpf"
 )
 
+// sharedKeyLen is the length of the QUIC-LB key (AES-128).
+const sharedKeyLen = 16
+
 type CryptoInitBinding struct {
 	CryptoInit   *ebpf.Program `ebpf:"crypto_init"`
 	CryptoCtxMap *ebpf.Map     `ebpf:"__crypto_ctx_map"`
 }
 
-func InitCrypto(logger *slog.Logger, binPath string, cryptoMap, cryptoMapDir string, sharedKey []byte) error {
-	m, err := ReadDWARFStructs(binPath)
+// InitCrypto writes sharedKey into the crypto context map pinned at cryptoMap,
+// creating and pinning the map if there is none, by running obj (init_crypto.o).
+func InitCrypto(logger *slog.Logger, obj Object, cryptoMap, cryptoMapDir string, sharedKey []byte) error {
+	spec, err := obj.cryptoSpec()
 	if err != nil {
-		return fmt.Errorf("ReadDWARFStructs(%q): %w", binPath, err)
-	}
-	if err := Init_cryptoAssertLayout(m); err != nil {
-		return fmt.Errorf("Init_cryptoAssertLayout: %w", err)
-	}
-	logger.Info("Go binding type assertions for crypto passed")
-	f, err := os.Open(binPath)
-	if err != nil {
-		return fmt.Errorf("failed to open balancer bin %q: %w", binPath, err)
-	}
-	defer f.Close()
-
-	spec, err := ebpf.LoadCollectionSpecFromReader(f)
-	if err != nil {
-		return fmt.Errorf("failed to read spec %q: %w", binPath, err)
+		return err
 	}
 
 	var cryptoMapExists bool
@@ -59,7 +50,7 @@ func InitCrypto(logger *slog.Logger, binPath string, cryptoMap, cryptoMapDir str
 				slog.Error("Full verifier log", slog.String("line", line))
 			}
 		}
-		return fmt.Errorf("failed to bind spec: %w", err)
+		return fmt.Errorf("failed to bind spec: %w", loadError(err))
 	}
 	// fail closes what was loaded: a failing reload is retried on every reconnect.
 	fail := func(err error) error {
@@ -68,8 +59,8 @@ func InitCrypto(logger *slog.Logger, binPath string, cryptoMap, cryptoMapDir str
 		return err
 	}
 
-	if len(sharedKey) != 16 {
-		return fail(fmt.Errorf("shared key must be 16 bytes, got %d bytes", len(sharedKey)))
+	if len(sharedKey) != sharedKeyLen {
+		return fail(fmt.Errorf("shared key must be %d bytes, got %d bytes", sharedKeyLen, len(sharedKey)))
 	}
 	var quicLBContext QuiclbSharedKey
 	copy(quicLBContext.Key[:], sharedKey)

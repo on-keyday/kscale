@@ -15,6 +15,9 @@ import (
 	"go.uber.org/multierr"
 )
 
+// FixedConfig is what a driver is built from. BinPath and CryptoBin (lb.o and
+// init_crypto.o) are a pair: both empty means the pair embedded in this binary
+// (embedded.go).
 type FixedConfig struct {
 	BinPath        string
 	XdpCapHookPath string
@@ -73,6 +76,10 @@ type DynamicConfig struct {
 type L4LB struct {
 	cfg       *DynamicConfig
 	fixConfig *FixedConfig
+	// objects is the pair the driver was built from, kept in memory: a later
+	// SyncSecret runs the init_crypto.o that goes with the running lb.o, whatever
+	// is at its path by then.
+	objects *ObjectPair
 
 	bindings     *Bindings
 	linkAttacher *LinkAttacher
@@ -83,7 +90,7 @@ type L4LB struct {
 
 func (l4lb *L4LB) SyncSecret(newSecret []byte, logger *slog.Logger) error {
 	l4lb.cfg.SharedKey = newSecret
-	err := InitCrypto(logger, l4lb.fixConfig.CryptoBin, filepath.Join(l4lb.fixConfig.EBPFPinDir, "__crypto_ctx_map"), l4lb.fixConfig.EBPFPinDir, l4lb.cfg.SharedKey)
+	err := InitCrypto(logger, l4lb.objects.Crypto, filepath.Join(l4lb.fixConfig.EBPFPinDir, "__crypto_ctx_map"), l4lb.fixConfig.EBPFPinDir, l4lb.cfg.SharedKey)
 	if err != nil {
 		return fmt.Errorf("Failed to sync crypto: %w", err)
 	}
@@ -123,12 +130,29 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	if err := PrepSystemForXDP(logger); err != nil {
 		return nil, fmt.Errorf("Failed to prep system for XDP: %w", err)
 	}
+	fix := *fixCfg // the caller's stays as it named the objects
+	fixCfg = &fix
 	err := fixCfg.ToAbsolutePaths()
 	if err != nil {
 		return nil, fmt.Errorf("Failed to get absolute paths: %w", err)
 	}
+	if fixCfg.EBPFPinDir == "" {
+		return nil, errors.New("no eBPF pin dir (l4lb_object's pin_dir or --ebpf-pin-dir)")
+	}
+	if len(cfg.SharedKey) != sharedKeyLen {
+		return nil, fmt.Errorf("Failed to init crypto: shared key must be %d bytes, got %d bytes", sharedKeyLen, len(cfg.SharedKey))
+	}
+	// Both objects are checked before either is loaded, so a pair this binary
+	// cannot run touches neither the kernel nor the pinned crypto map.
+	objects, err := fixCfg.Objects()
+	if err != nil {
+		return nil, err
+	}
+	if err := objects.Check(); err != nil {
+		return nil, &ObjectError{Err: err}
+	}
 	initCrypto := func() error {
-		err := InitCrypto(logger, fixCfg.CryptoBin, filepath.Join(fixCfg.EBPFPinDir, "__crypto_ctx_map"), fixCfg.EBPFPinDir, cfg.SharedKey)
+		err := InitCrypto(logger, objects.Crypto, filepath.Join(fixCfg.EBPFPinDir, "__crypto_ctx_map"), fixCfg.EBPFPinDir, cfg.SharedKey)
 		if err != nil {
 			return fmt.Errorf("Failed to init crypto: %w", err)
 		}
@@ -141,7 +165,7 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 			return nil, err
 		}
 	}
-	bindings, err := BindBalancer(logger, fixCfg.BinPath, fixCfg.XdpCapHookPath, fixCfg.EBPFPinDir)
+	bindings, err := BindBalancer(logger, objects.LB, fixCfg.XdpCapHookPath, fixCfg.EBPFPinDir)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to bind balancer: %w", err)
 	}
@@ -157,6 +181,7 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	lb := &L4LB{
 		cfg:       cfg,
 		fixConfig: fixCfg,
+		objects:   objects,
 		bindings:  bindings,
 	}
 	// Maps before attach: the program sees the VIP, dests and port routes from
@@ -171,7 +196,7 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	}
 	if !lb.PortFilterSupported() && cfg.PortFilter.enforces(cfg) {
 		logger.Warn("l4lb: a port filter is set but the balancer object predates it: every port is forwarded",
-			slog.String("object", fixCfg.BinPath), slog.String("port_filter", cfg.PortFilter.String()))
+			slog.String("object", objects.LB.Name), slog.String("port_filter", cfg.PortFilter.String()))
 	}
 
 	fd := bindings.LBMain.FD()

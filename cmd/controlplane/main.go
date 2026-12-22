@@ -732,8 +732,13 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Broker: broker, Logger: logger,
 		// surface each node's dataplane running state (Running/Stopped/…) from the stat
 		// cache, so `node list/get` shows current state alongside start/stop.
-		AppStatus:        func(cn string) string { return appStatusOf(cn).String() },
-		ReconcileErrors:  reconcileStatus.ErrorsForNode,
+		AppStatus: func(cn string) string { return appStatusOf(cn).String() },
+		// Push failures, plus objects the agent took but could not run (it runs its
+		// embedded ones). Shown only: node_run's start gate reads reconcileStatus,
+		// so a refusal reported this way does not hold back a start.
+		ReconcileErrors: func(cn string) []string {
+			return reconcile.WithRefusedObjects(reconcileStatus.ErrorsForNode(cn), statCache.Get(cn))
+		},
 		ReconcilePending: reconcileStatus.PendingForNode,
 		// the build each node's agent reports on its stat stream (Stats.build), so
 		// `node list/get` shows which commit every node really runs.

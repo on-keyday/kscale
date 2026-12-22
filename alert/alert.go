@@ -149,8 +149,8 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 			}
 		}
 
-		// 2. reconcile push failing for this node.
-		if errs := e.Reconcile.ErrorsForNode(cn); len(errs) > 0 {
+		// 2. reconcile push failing for this node, or objects its agent could not run.
+		if errs := reconcile.WithRefusedObjects(e.Reconcile.ErrorsForNode(cn), e.Stat.Get(cn)); len(errs) > 0 {
 			add(KindReconcileError, SevWarning, cn, strings.Join(errs, "; "))
 		}
 

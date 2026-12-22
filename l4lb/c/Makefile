@@ -41,7 +41,7 @@ KPTR_OBJS=lb.o init_crypto.o
 
 all: lb.o dummy.o init_crypto.o check-kptr
 
-.PHONY: all clean check-kptr
+.PHONY: all clean check-kptr embed
 
 lb.o: lb.c lb.h xdpcap.h
 init_crypto.o: init_crypto.c lb.h
@@ -74,6 +74,16 @@ check-kptr: $(KPTR_OBJS)
 		fi; \
 	done; exit $$bad
 
+# embed puts this source's checked objects where go build embeds them into dpagent
+# (l4lb/l4lbdrv/embedded.go). Run it before every go build of a dpagent that is to be
+# deployed: go build does not know the C sources, and embeds whatever objects are there.
+# The ones there go first, so a failed build leaves none rather than older ones.
+EMBED_DIR=../l4lbdrv/objects
+embed:
+	rm -f $(EMBED_DIR)/*.o
+	$(MAKE) all
+	cp lb.o init_crypto.o $(EMBED_DIR)/
+
 # *.ll: left behind by the clang -emit-llvm | llc build this Makefile used before.
 clean:
-	rm -f *.o *.ll
+	rm -f *.o *.ll $(EMBED_DIR)/*.o

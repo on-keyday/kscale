@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"syscall"
@@ -145,6 +146,18 @@ type Controller struct {
 	// loaded identifies the eBPF objects the running driver was built from (zero
 	// while stopped), so a SetBalancerObject naming the same objects is a no-op.
 	loaded objectIdentity
+	// refused says which selected objects this binary could not run and why (""
+	// when the running ones are the selected ones): the previous or the embedded
+	// pair runs instead, or nothing does. startErr is why the last Start failed.
+	refused  string
+	startErr string
+	// standIn: the running driver is the embedded pair, in place of the selection
+	// c.fix names. triedID is what that selection's files were when last tried.
+	standIn bool
+	triedID objectIdentity
+	// embedded reports whether this binary carries its own objects
+	// (l4lbdrv.EmbeddedObjects; tests replace it).
+	embedded func() (*l4lbdrv.ObjectPair, error)
 	// servingV4 is the IPv4 VIP the running driver programmed without an error
 	// (invalid while stopped, or after a VIP update failed): what the BGP
 	// speaker may announce (bgp.go).
@@ -189,7 +202,8 @@ type Controller struct {
 }
 
 // objectIdentity is what a driver was built from: the object paths and pin dir,
-// plus the content hash of each object file ("" for an unset path).
+// plus the content hash of each object file ("" for an unset path). The embedded
+// pair has the path l4lbdrv.EmbeddedName.
 type objectIdentity struct {
 	bin, crypto, pinDir string
 	binSum, cryptoSum   string
@@ -198,7 +212,15 @@ type objectIdentity struct {
 // identify hashes the object files fix names. An unreadable file is reported as
 // an error: the caller treats that as "changed" and lets the driver build fail
 // with the real cause.
-func identify(fix *l4lbdrv.FixedConfig) (objectIdentity, error) {
+func (c *Controller) identify(fix *l4lbdrv.FixedConfig) (objectIdentity, error) {
+	if fix.UsesEmbedded() {
+		id := objectIdentity{pinDir: fix.EBPFPinDir}
+		if p, err := c.embedded(); err == nil {
+			id.bin, id.crypto = l4lbdrv.EmbeddedName, l4lbdrv.EmbeddedName
+			id.binSum, id.cryptoSum = p.LB.Sum(), p.Crypto.Sum()
+		}
+		return id, nil
+	}
 	id := objectIdentity{bin: fix.BinPath, crypto: fix.CryptoBin, pinDir: fix.EBPFPinDir}
 	var err error
 	if id.binSum, err = fileSum(fix.BinPath); err != nil {
@@ -240,6 +262,7 @@ func (c *Controller) buildLocked(why string, fix *l4lbdrv.FixedConfig, id object
 	}
 	c.drv = d
 	c.fix = fix
+	c.refused, c.startErr, c.standIn = "", "", false
 	c.loaded = id
 	c.servingV4 = netip.Addr{}
 	if c.dyn.VIP.Is4() {
@@ -409,6 +432,7 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 		appliedVips:  map[string]struct{}{},
 		promMetrics:  &stat.PromMetrics{},
 		lc:           stat.NewAppLifecycle(),
+		embedded:     l4lbdrv.EmbeddedObjects,
 		bgpKick:      make(chan struct{}, 1),
 		ifaceAddr:    interfaceIPv4,
 		bgpPollEvery: bgpPoll,
@@ -434,6 +458,58 @@ func (c *Controller) DpType() string { return "l4lb" }
 func (c *Controller) RestoresAppliedConfig() {}
 
 var _ dataplane.Restorable = (*Controller)(nil)
+
+// loadedObjectsLocked names the running driver's objects as dp_object names a
+// slot's: "balancer/<role>=<file>@sha256:<12 hex>".
+func (c *Controller) loadedObjectsLocked() []string {
+	if c.drv == nil {
+		return nil
+	}
+	var out []string
+	for _, o := range []struct{ role, path, sum string }{{"crypto", c.loaded.crypto, c.loaded.cryptoSum}, {"lb", c.loaded.bin, c.loaded.binSum}} {
+		if o.sum != "" {
+			out = append(out, "balancer/"+o.role+"="+filepath.Base(o.path)+"@sha256:"+o.sum[:12])
+		}
+	}
+	return out
+}
+
+func (c *Controller) refusedObjectsLocked() []string {
+	if c.refused == "" {
+		return nil
+	}
+	return []string{"balancer: " + c.refused}
+}
+
+// objectStatLocked reports which objects run and which were refused (nil: neither).
+func (c *Controller) objectStatLocked() *pbstat.Stats {
+	loaded, refused := c.loadedObjectsLocked(), c.refusedObjectsLocked()
+	if len(loaded) == 0 && len(refused) == 0 {
+		return nil
+	}
+	st := &pbstat.DpObjectStat{}
+	if len(loaded) > 0 {
+		st.LoadedObjects = &pbstat.StringList{Items: loaded}
+	}
+	if len(refused) > 0 {
+		st.RefusedObjects = &pbstat.StringList{Items: refused}
+	}
+	return &pbstat.Stats{DpObject: st}
+}
+
+// LocalStatus is what the node's status file says (dataplane.LocalStatusReporter).
+func (c *Controller) LocalStatus() dataplane.LocalStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return dataplane.LocalStatus{
+		AppStatus:      c.lc.Status().String(),
+		Error:          c.startErr,
+		LoadedObjects:  c.loadedObjectsLocked(),
+		RefusedObjects: c.refusedObjectsLocked(),
+	}
+}
+
+var _ dataplane.LocalStatusReporter = (*Controller)(nil)
 
 // Stats returns the per-dp extra Stats entries reported via StreamStats: the
 // observed VIP set as the Vip resource's status, plus the eBPF stat counters when
@@ -468,6 +544,9 @@ func (c *Controller) Stats() []*pbstat.Stats {
 	// eBPF counters -> L4Lb stat + live prometheus update.
 	if l4 := c.sampleL4lbStatLocked(); l4 != nil {
 		entries = append(entries, &pbstat.Stats{L4Lb: l4})
+	}
+	if o := c.objectStatLocked(); o != nil {
+		entries = append(entries, o)
 	}
 	// BGP session, the routes announced and why a VIP is not (bgp.go).
 	if b := c.bgpStatLocked(); b != nil {
@@ -575,17 +654,54 @@ func (c *Controller) Vips() []string {
 // Start builds the eBPF instance from the staged config. The context argument
 // satisfies dataplane.Hooks (StartDataplane); l4lb start is synchronous so it is
 // unused.
+//
+// If the selected objects are what fails (l4lbdrv.ObjectError: another layout, a
+// missing file, a verifier refusal), Start builds from the pair embedded in this
+// binary instead: nothing is serving, and that pair is the one the binary was made
+// with. Any other failure fails the start, and the control plane retries it with the
+// selection. The selection stays the desired one: it is tried again, without a gap,
+// on every push of it and when one of its files changes, and by a later Stop ->
+// Start. The refusal is reported (Stats, LocalStatus).
 func (c *Controller) Start(_ context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.drv != nil {
 		return fmt.Errorf("l4lb: already started")
 	}
-	id, idErr := identify(c.fix)
-	if err := c.buildLocked("start", c.fix, id, idErr, nil); err != nil {
+	c.refused = "" // this attempt's outcome replaces the last one's
+	id, idErr := c.identify(c.fix)
+	err := c.buildLocked("start", c.fix, id, idErr, nil)
+	var objErr *l4lbdrv.ObjectError
+	if err != nil && errors.As(err, &objErr) && !c.fix.UsesEmbedded() {
+		selected, refused := c.fix, refusal(id, objErr)
+		emb := selected.WithEmbedded()
+		if _, eerr := c.embedded(); eerr != nil {
+			err = errors.Join(err, eerr)
+		} else {
+			eid, eidErr := c.identify(emb)
+			if eerr := c.buildLocked("start: selected objects refused, using the embedded ones", emb, eid, eidErr, nil); eerr != nil {
+				err = errors.Join(err, fmt.Errorf("embedded objects: %w", eerr))
+			} else {
+				err = nil
+				c.standIn, c.triedID = true, id
+				if c.logger != nil {
+					c.logger.Error("l4lb: the selected balancer objects cannot run; serving with the embedded ones", "refused", refused)
+				}
+			}
+		}
+		c.fix = selected
+		c.refused = refused
+	}
+	if err != nil {
+		c.startErr = err.Error()
 		return fmt.Errorf("l4lb: start: %w", err)
 	}
 	return nil
+}
+
+// refusal describes selected objects that could not be run.
+func refusal(id objectIdentity, err error) string {
+	return fmt.Sprintf("%s + %s: %v", filepath.Base(id.bin), filepath.Base(id.crypto), err)
 }
 
 // SetBalancerObject configures which eBPF objects this l4lb node loads (the l4lb_object
@@ -607,6 +723,15 @@ func (c *Controller) Start(_ context.Context) error {
 // rebuilds those (from whatever is at their paths by then), not the rejected
 // ones. The CP re-pushes on every reconnect, so the new objects are retried then,
 // each attempt again without a gap.
+//
+// While the dataplane is not started, objects this binary cannot run are staged
+// without an error: the control plane does not start a node whose last push failed
+// (reconcile node_run), and Start can serve with the embedded objects. The refusal
+// is reported once Start has met it (Stats, LocalStatus). While the embedded pair
+// stands in for a selection, a push of that selection tries it again; if it still
+// fails, that is reported the same way and not as an error, which would hold back the
+// start after a later stop. The fixed config names that selection, not the embedded
+// pair, so Stop -> Start tries it again. Both names empty select the embedded pair.
 func (c *Controller) SetBalancerObject(binPath, cryptoBin, pinDir string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -616,13 +741,26 @@ func (c *Controller) SetBalancerObject(binPath, cryptoBin, pinDir string) error 
 	next.EBPFPinDir = pinDir
 	if c.drv == nil {
 		c.fix = &next
-		return nil // staged; applied at the next Start
+		c.refused = "" // about an earlier attempt; Start tries this selection
+		return nil     // staged; applied at the next Start
 	}
-	id, idErr := identify(&next)
+	id, idErr := c.identify(&next)
+	return c.reloadLocked(&next, id, idErr)
+}
+
+// reloadLocked moves the running driver to the objects next names (identified as id),
+// or keeps it and says why (SetBalancerObject). Caller holds c.mu; c.drv is not nil.
+func (c *Controller) reloadLocked(next *l4lbdrv.FixedConfig, id objectIdentity, idErr error) error {
 	if idErr == nil && id == c.loaded {
-		return nil // same objects as running: nothing to reload
+		c.fix, c.refused, c.standIn = next, "", false // the selection is what runs
+		return nil                                    // same objects as running: nothing to reload
 	}
-	if err := c.buildLocked("balancer object changed", &next, id, idErr, c.drv); err != nil {
+	stoodInFor := c.standIn && *next == *c.fix
+	if stoodInFor {
+		c.triedID = id
+	}
+	if err := c.buildLocked("balancer object changed", next, id, idErr, c.drv); err != nil {
+		c.refused = refusal(id, err)
 		if c.logger != nil {
 			c.logger.Warn("l4lb: balancer object rejected; still running the previous one",
 				"object", id.bin, "object_sha256", id.binSum, "crypto_object", id.crypto, "crypto_sha256", id.cryptoSum,
@@ -630,10 +768,33 @@ func (c *Controller) SetBalancerObject(binPath, cryptoBin, pinDir string) error 
 				"running_crypto_object", c.loaded.crypto, "running_crypto_sha256", c.loaded.cryptoSum,
 				"error", err)
 		}
+		if stoodInFor {
+			return nil // reported by c.refused
+		}
 		return fmt.Errorf("l4lb: reload balancer object (previous object still running): %w", err)
 	}
 	return nil
 }
+
+// OnFileReceived tries the selection again when one of its files arrives while the
+// embedded pair stands in for it: the file may have been missing, or another one, when
+// it was last tried (dataplane.FileReceiver). The control plane sends the files again
+// on every reconnect; unchanged ones are left to the push of the selection.
+func (c *Controller) OnFileReceived(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.drv == nil || !c.standIn || (filepath.Base(c.fix.BinPath) != name && filepath.Base(c.fix.CryptoBin) != name) {
+		return
+	}
+	next := *c.fix
+	id, idErr := c.identify(&next)
+	if id == c.triedID {
+		return
+	}
+	_ = c.reloadLocked(&next, id, idErr) // logs and reports its failure
+}
+
+var _ dataplane.FileReceiver = (*Controller)(nil)
 
 // Stop tears the eBPF instance down. A running BGP speaker first withdraws
 // this node's VIP routes (drainBGPBeforeStop), so the router moves the traffic
@@ -654,6 +815,7 @@ func (c *Controller) Stop() error {
 	}
 	c.drv = nil
 	c.loaded = objectIdentity{}
+	c.refused, c.standIn = "", false // the next Start tries the selection again
 	c.servingV4 = netip.Addr{}
 	c.portFilterLive = false
 	c.lc.SetStopped()

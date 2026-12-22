@@ -121,6 +121,8 @@ const StatLoadedObjects = "loaded_objects"
 
 const StatObjectTrials = "object_trials"
 
+const StatRefusedObjects = "refused_objects"
+
 const StatRevision = "revision"
 
 const StatVcsTime = "vcs_time"
@@ -245,6 +247,7 @@ var StatMetricsWorkload = []string{
 var StatMetricsDpObject = []string{
 	StatLoadedObjects,
 	StatObjectTrials,
+	StatRefusedObjects,
 }
 
 var StatMetricsBuild = []string{
@@ -628,6 +631,13 @@ func AppendObjectTrialsString(buf *strings.Builder, indent string, value []strin
 	buf.WriteString("\n")
 }
 
+func AppendRefusedObjectsString(buf *strings.Builder, indent string, value []string) {
+	buf.WriteString(indent)
+	buf.WriteString("Refused Objects: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendRevisionString(buf *strings.Builder, indent string, value string) {
 	buf.WriteString(indent)
 	buf.WriteString("Revision: ")
@@ -810,8 +820,9 @@ type WorkloadStat struct {
 }
 
 type DpObjectStat struct {
-	LoadedObjects []string `json:"loaded_objects"`
-	ObjectTrials  []string `json:"object_trials"`
+	LoadedObjects  []string `json:"loaded_objects"`
+	ObjectTrials   []string `json:"object_trials"`
+	RefusedObjects []string `json:"refused_objects"`
 }
 
 type BuildStat struct {
@@ -1252,12 +1263,16 @@ func (s *DpObjectStat) Equal(other *DpObjectStat) bool {
 	if !slices.Equal(s.ObjectTrials, other.ObjectTrials) {
 		return false
 	}
+	if !slices.Equal(s.RefusedObjects, other.RefusedObjects) {
+		return false
+	}
 	return true
 }
 
 func (s *DpObjectStat) AppendString(buf *strings.Builder, indent string) {
 	AppendLoadedObjectsString(buf, indent, s.LoadedObjects)
 	AppendObjectTrialsString(buf, indent, s.ObjectTrials)
+	AppendRefusedObjectsString(buf, indent, s.RefusedObjects)
 }
 
 func (s *BuildStat) Equal(other *BuildStat) bool {

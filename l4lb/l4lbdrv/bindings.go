@@ -131,25 +131,12 @@ func (b *Bindings) Close() error {
 	)
 }
 
-func BindBalancer(logger *slog.Logger, binPath, xdpcapHookPath, cryptoPinDirPath string) (*Bindings, error) {
-	m, err := ReadDWARFStructs(binPath)
+// BindBalancer loads obj (lb.o) into the kernel against the crypto context map
+// pinned in cryptoPinDirPath.
+func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirPath string) (*Bindings, error) {
+	spec, err := obj.balancerSpec()
 	if err != nil {
-		return nil, fmt.Errorf("ReadDWARFStructs(%q): %w", binPath, err)
-	}
-	if err := LbAssertLayout(m); err != nil {
-		return nil, fmt.Errorf("Htdilb2AssertLayout: %w", err)
-	}
-	logger.Info("Go binding type assertions passed")
-
-	f, err := os.Open(binPath)
-	if err != nil {
-		return nil, fmt.Errorf("Failed to open balancer bin %q: %w", binPath, err)
-	}
-	defer f.Close()
-
-	spec, err := ebpf.LoadCollectionSpecFromReader(f)
-	if err != nil {
-		return nil, fmt.Errorf("Failed to read spec %q: %w", binPath, err)
+		return nil, err
 	}
 
 	spec.Maps["__crypto_ctx_map"].Pinning = ebpf.PinByName
@@ -186,7 +173,7 @@ func BindBalancer(logger *slog.Logger, binPath, xdpcapHookPath, cryptoPinDirPath
 			}
 			slog.Error("Full verifier", slog.String("error", ve.Error()))
 		}
-		return nil, fmt.Errorf("Failed to bind spec: %w", err)
+		return nil, fmt.Errorf("Failed to bind spec: %w", loadError(err))
 	}
 
 	if xdpcapHookPath != "" {

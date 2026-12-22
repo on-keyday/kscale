@@ -7244,8 +7244,9 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 }
 
 type DpObjectStat struct {
-	LoadedObjects *StringList `json:"loaded_objects,omitempty"`
-	ObjectTrials  *StringList `json:"object_trials,omitempty"`
+	LoadedObjects  *StringList `json:"loaded_objects,omitempty"`
+	ObjectTrials   *StringList `json:"object_trials,omitempty"`
+	RefusedObjects *StringList `json:"refused_objects,omitempty"`
 }
 
 func (p *DpObjectStat) Read(data io.Reader) error {
@@ -7275,6 +7276,15 @@ func (p *DpObjectStat) Read(data io.Reader) error {
 			}
 			p.ObjectTrials = new(StringList)
 			if err := p.ObjectTrials.Decode((*val)); err != nil {
+				return err
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RefusedObjects unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RefusedObjects = new(StringList)
+			if err := p.RefusedObjects.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -7312,6 +7322,15 @@ func (p *DpObjectStat) ReadBuffer(data *bytes.Reader) error {
 			if err := p.ObjectTrials.Decode((*val)); err != nil {
 				return err
 			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RefusedObjects unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RefusedObjects = new(StringList)
+			if err := p.RefusedObjects.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -7342,6 +7361,15 @@ func (p *DpObjectStat) Decode(data []byte) error {
 			}
 			p.ObjectTrials = new(StringList)
 			if err := p.ObjectTrials.Decode((*val)); err != nil {
+				return err
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RefusedObjects unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RefusedObjects = new(StringList)
+			if err := p.RefusedObjects.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -7377,6 +7405,23 @@ func (p *DpObjectStat) Encode(w io.Writer) error {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.ObjectTrials.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.RefusedObjects != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.RefusedObjects.Append(mBuf); err != nil {
 				return err
 			} else {
 				mBuf = appendTmp
@@ -7426,6 +7471,23 @@ func (p *DpObjectStat) EncodeBuffer(w *bytes.Buffer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if p.RefusedObjects != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.RefusedObjects.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *DpObjectStat) Append(w []byte) ([]byte, error) {
@@ -7455,6 +7517,25 @@ func (p *DpObjectStat) Append(w []byte) ([]byte, error) {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.ObjectTrials.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.RefusedObjects != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.RefusedObjects.Append(mBuf); err != nil {
 				return nil, err
 			} else {
 				mBuf = appendTmp

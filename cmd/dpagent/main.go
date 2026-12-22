@@ -13,6 +13,11 @@
 // real l4lbdrv.L4LB (--driver l4lb, needs an XDP host). With --restore-after the
 // node keeps serving across a reboot while the control plane is unreachable: it
 // replays the last config the control plane applied (dataplane.Restorable).
+//
+// The balancer's eBPF objects are embedded in the binary (l4lbdrv/embedded.go):
+// they run when the control plane selected none, or selected ones this binary cannot
+// drive. --check-object tells beforehand whether it can, and <data>/status.l4lb.json
+// tells on the node whether the balancer runs (dataplane.LocalStatus).
 package main
 
 import (
@@ -42,7 +47,7 @@ func main() {
 	node := fs.String("node", "node1", "this l4lb node's name")
 	driverKind := fs.String("driver", "stub", "VIP driver: stub | l4lb (l4lb needs an XDP host + eBPF objects)")
 	autoStart := fs.Bool("auto-start", false, "start the dataplane on connect; default off — wait for an explicit StartDataplane (node start)")
-	binPath := fs.String("bin-path", "", "l4lb: compiled XDP balancer object")
+	binPath := fs.String("bin-path", "", "l4lb: compiled XDP balancer object (with --crypto-bin; neither: the pair embedded in this binary)")
 	xdpHook := fs.String("xdp-hook", "", "l4lb: XDP cap-hook object")
 	cryptoBin := fs.String("crypto-bin", "", "l4lb: crypto eBPF object")
 	pinDir := fs.String("ebpf-pin-dir", "", "l4lb: eBPF pin directory")
@@ -50,7 +55,14 @@ func main() {
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
 	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has not connected this long after startup, restore the last config it applied (<data>/applied.l4lb.json, which holds the QUIC-LB shared secret); 0 disables and deletes that file")
 	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a config last confirmed by a connected control plane longer ago than this (0 = no limit)")
+	checkObject := fs.String("check-object", "", "l4lb: check that this binary can drive the balancer object at this path (and the one at --crypto-bin, if given), or, with \"embedded\", the pair embedded in it, then exit: 0 yes, 1 no. Reads the files only: no privilege, control plane or kernel involved, so the kernel's verifier may still refuse an object that passes")
 	_ = fs.Parse(os.Args[1:])
+	checking := false // given at all: an empty path (an unset shell variable) must not start the agent
+	fs.Visit(func(f *flag.Flag) { checking = checking || f.Name == "check-object" })
+	if checking {
+		slog.SetDefault(slog.New(slog.DiscardHandler)) // the DWARF reader warns about every bit field it skips
+		os.Exit(runCheckObject(os.Stdout, os.Stderr, *checkObject, *cryptoBin))
+	}
 	domain = *domainFlag
 	ctx, stop := sigctx.Context()
 	defer stop()

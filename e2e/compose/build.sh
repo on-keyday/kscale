@@ -7,6 +7,8 @@ cd "$(dirname "$0")/../.."
 out=e2e/compose/stage
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/objs"
+# The l4lb objects first: dpagent embeds them.
+make -s -C l4lb/c embed
 for b in controlplane cli dpagent popcacheagent netagent metricsgw katui workloadagent kscale-cni dnsagent; do
 	CGO_ENABLED=0 go build -o "$out/bin/$b" "./cmd/$b"
 done
