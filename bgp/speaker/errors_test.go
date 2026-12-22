@@ -57,6 +57,10 @@ func TestReadPacketHeaderErrors(t *testing.T) {
 		{"length below 19", append(slices.Clone(marker[:]), 0, 18, 4), 2, []byte{0, 18}},
 		{"length above 4096", append(slices.Clone(marker[:]), 0x10, 0x01, 2), 2, []byte{0x10, 0x01}},
 		{"unknown type", rawMessage(9, nil), 3, []byte{9}},
+		// The length is checked before the type: a message too short to hold a
+		// header is a bad length (1/2) whatever its type claims, even one no
+		// message we know has a minimum length for.
+		{"unknown type below 19", append(slices.Clone(marker[:]), 0, 18, 9), 2, []byte{0, 18}},
 		{"keepalive with a body", rawMessage(byte(wire.BGPType_Keepalive), []byte{0}), 2, []byte{0, 20}},
 		{"short open", rawMessage(byte(wire.BGPType_Open), make([]byte, 9)), 2, []byte{0, 28}},
 		{"short update", rawMessage(byte(wire.BGPType_Update), make([]byte, 3)), 2, []byte{0, 22}},
@@ -118,10 +122,9 @@ type testRouter struct {
 	sp   *Speaker
 }
 
-// establishWithSpeaker starts a Speaker announcing p1 (hold time 3s, so a
-// KEEPALIVE every second), accepts its connection, completes the OPEN
-// exchange and waits for the announcement.
-func establishWithSpeaker(t *testing.T) *testRouter {
+// speakerDialing starts a Speaker announcing p1 (hold time 3s, so a
+// KEEPALIVE every second), accepts its connection and reads the OPEN it sent.
+func speakerDialing(t *testing.T) *testRouter {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -148,6 +151,14 @@ func establishWithSpeaker(t *testing.T) *testRouter {
 	if p := r.next(); p.Header.Type != wire.BGPType_Open {
 		t.Fatalf("first message %v, want OPEN", p.Header.Type)
 	}
+	return r
+}
+
+// establishWithSpeaker is speakerDialing plus the OPEN exchange and the
+// announcement of p1: the session is in Established.
+func establishWithSpeaker(t *testing.T) *testRouter {
+	t.Helper()
+	r := speakerDialing(t)
 	r.send(encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1"), nil))
 	r.send(encodeKeepalive())
 	if p := r.next(); p.Header.Type != wire.BGPType_Keepalive {
@@ -189,6 +200,52 @@ func (r *testRouter) next() wire.BGPPacket {
 	return p
 }
 
+// drain: read whatever the speaker has already sent, which must be KEEPALIVEs.
+// It does not wait for one, so a session that sends nothing is not a failure.
+func (r *testRouter) drain() {
+	r.t.Helper()
+	for {
+		select {
+		case res := <-r.msgs:
+			if res.err != nil {
+				r.t.Fatalf("from the speaker: %v", res.err)
+			}
+			if res.pkt.Header.Type != wire.BGPType_Keepalive {
+				r.t.Fatalf("speaker sent %v, want only KEEPALIVEs", res.pkt.Header.Type)
+			}
+		default:
+			return
+		}
+	}
+}
+
+// expectNotification waits for the speaker to send NOTIFICATION code/subcode
+// with data and close the connection, which is what a header or an FSM error
+// must end in. KEEPALIVEs before it are the speaker's own and allowed.
+func (r *testRouter) expectNotification(code, subcode uint8, data []byte) {
+	r.t.Helper()
+	for {
+		p, err := r.c.next(context.Background(), r.msgs, 5*time.Second)
+		var ne *NotificationError
+		if errors.As(err, &ne) {
+			if !ne.FromPeer || ne.Code != code || ne.Subcode != subcode || !bytes.Equal(ne.Data, data) {
+				r.t.Fatalf("got %v, want NOTIFICATION %d/%d data %x", ne, code, subcode, data)
+			}
+			break
+		}
+		if err != nil {
+			r.t.Fatalf("before any NOTIFICATION: %v", err)
+		}
+		if p.Header.Type != wire.BGPType_Keepalive {
+			r.t.Fatalf("speaker sent %v, want a KEEPALIVE or a NOTIFICATION", p.Header.Type)
+		}
+	}
+	if _, err := r.c.next(context.Background(), r.msgs, 5*time.Second); !errors.Is(err, io.EOF) {
+		r.t.Fatalf("after the NOTIFICATION: %v, want the connection closed", err)
+	}
+	waitFor(r.t, "session down", func() bool { return !r.sp.Status().Established })
+}
+
 // TestSpeakerKeepsSessionOverUnreadableUpdates: UPDATEs the generated reader
 // refuses, and one with an attribute it does not know, leave the session in
 // Established: KEEPALIVEs go on, nothing is withdrawn, and the refused ones
@@ -217,6 +274,50 @@ func TestSpeakerKeepsSessionOverUnreadableUpdates(t *testing.T) {
 	}
 }
 
+// TestSpeakerHoldTimerOutlivesOnlyUnreadableUpdates: the router sends nothing
+// but UPDATEs the generated reader refuses, one per second, and never answers
+// the speaker's KEEPALIVEs. The speaker's hold timer is restarted by every
+// message it receives (RFC 4271 4.2), a discarded one included; its own
+// KEEPALIVEs do not restart it. Without that the session would end at the 3s
+// hold timer before the fifth UPDATE.
+func TestSpeakerHoldTimerOutlivesOnlyUnreadableUpdates(t *testing.T) {
+	r := establishWithSpeaker(t)
+	bad := rawUpdate(attrOrigin, attrASPath, attrNextHopLen5)
+	for range 5 {
+		r.send(bad, nil)
+		time.Sleep(time.Second)
+		r.drain() // the speaker's own KEEPALIVEs; nothing else may come
+	}
+	st := r.sp.Status()
+	if !st.Established || !slices.Equal(st.Advertised, []netip.Prefix{p1}) || st.UpdatesDiscarded != 5 || st.LastDiscard == "" {
+		t.Fatalf("status %+v; want established, advertising %v, 5 UPDATEs discarded", st, p1)
+	}
+}
+
+// openTruncatedOptions is an OPEN whose optional-parameters length claims 255
+// octets with none following. The header is sound and Length matches the
+// octets sent, so readPacket reads the whole message: it is the generated
+// reader that runs out, which makes it a *malformedError.
+var openTruncatedOptions = rawMessage(byte(wire.BGPType_Open),
+	[]byte{4, 0, 0xf0, 0, 3, 198, 51, 100, 1, 0xff}) // version 4, AS 240, hold 3, id, optlen 255
+
+// TestSpeakerNotifiesUnreadableOpen: an OPEN the generated reader refuses ends
+// the session, since no session can be built from it: the unspecific OPEN
+// message error while the speaker waits for the peer's OPEN (RFC 4271 4.5),
+// and an FSM error when an OPEN arrives in Established, where none is expected.
+func TestSpeakerNotifiesUnreadableOpen(t *testing.T) {
+	t.Run("before Established", func(t *testing.T) {
+		r := speakerDialing(t)
+		r.send(openTruncatedOptions, nil)
+		r.expectNotification(2, 0, nil)
+	})
+	t.Run("in Established", func(t *testing.T) {
+		r := establishWithSpeaker(t)
+		r.send(openTruncatedOptions, nil)
+		r.expectNotification(5, 0, nil)
+	})
+}
+
 // TestSpeakerNotifiesHeaderErrors: a header error leaves no way to find the
 // next message; the speaker sends the NOTIFICATION RFC 4271 6.1 asks for and
 // ends the session.
@@ -236,26 +337,7 @@ func TestSpeakerNotifiesHeaderErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := establishWithSpeaker(t)
 			r.send(tc.in, nil)
-			for {
-				p, err := r.c.next(context.Background(), r.msgs, 5*time.Second)
-				var ne *NotificationError
-				if errors.As(err, &ne) {
-					if !ne.FromPeer || ne.Code != 1 || ne.Subcode != tc.subcode || !bytes.Equal(ne.Data, tc.data) {
-						t.Fatalf("got %v, want NOTIFICATION 1/%d data %x", ne, tc.subcode, tc.data)
-					}
-					break
-				}
-				if err != nil {
-					t.Fatalf("before any NOTIFICATION: %v", err)
-				}
-				if p.Header.Type != wire.BGPType_Keepalive {
-					t.Fatalf("speaker sent %v", p.Header.Type)
-				}
-			}
-			if _, err := r.c.next(context.Background(), r.msgs, 5*time.Second); !errors.Is(err, io.EOF) {
-				t.Fatalf("after the NOTIFICATION: %v, want the connection closed", err)
-			}
-			waitFor(t, "session down", func() bool { return !r.sp.Status().Established })
+			r.expectNotification(1, tc.subcode, tc.data)
 		})
 	}
 }

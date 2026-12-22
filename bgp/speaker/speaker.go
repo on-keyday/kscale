@@ -734,6 +734,11 @@ func (s *Speaker) discardUpdate(me *malformedError) {
 	if n&(n-1) == 0 {
 		level = slog.LevelWarn
 	}
+	// The hex of the message is only worth building when the level is going to
+	// be written: a discarded UPDATE is up to 4096 octets, 8 KB of text.
+	if !s.log.Enabled(context.Background(), level) {
+		return
+	}
 	s.log.Log(context.Background(), level, "bgp: unreadable UPDATE from the peer discarded, session kept",
 		"peer", s.cfg.Peer, "discarded_total", n, "err", me.Err, "msg", hex.EncodeToString(me.Msg))
 }
