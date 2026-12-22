@@ -336,6 +336,11 @@ type Datapath struct {
 	// no SetEndpoints has run since, so the declarations they came from are
 	// not known: SetRemoteEndpoints must not rebuild them from nothing.
 	adoptedPeers bool
+	// adoptedRemote is the part of a taken-over datapath's peer state that
+	// involves other nodes, held until the control plane sends the remote
+	// endpoints it is made from, or the owner drops it (keepAdoptedRemote,
+	// DropAdoptedRemote). nil otherwise.
+	adoptedRemote *adoptedRemote
 	// adopted: what runs was taken over from pins (Adopted).
 	adopted bool
 }
@@ -1081,6 +1086,13 @@ func (d *Datapath) SetLBSources(srcs []netip.Addr) error {
 	return syncSet(d.coll.Maps["netdp_lb_srcs"], d.lbSrcs, uint8(1))
 }
 
+// linkByName and linkList are how SetEndpoints finds the pods' host veths (a
+// test stands in for the kernel).
+var (
+	linkByName = netlink.LinkByName
+	linkList   = netlink.LinkList
+)
+
 // SetEndpoints makes the port maps, the pod IP -> veth binding and the egress
 // attachments match eps. A port or a pod IP claimed by two endpoints goes to the
 // first by name (eps is sorted by name) and the other claim is reported in the
@@ -1108,7 +1120,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			errs = append(errs, fmt.Errorf("%s: %w", ep.Name, err))
 			continue
 		}
-		l, err := netlink.LinkByName(name)
+		l, err := linkByName(name)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: host veth %s: %w", ep.Name, name, err))
 			continue
@@ -1143,7 +1155,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	// does not know yet, after a restart) keeps its egress program. Under the
 	// default-deny egress the fence is a security property, so it follows the
 	// existence of the veth.
-	if links, err := netlink.LinkList(); err == nil {
+	if links, err := linkList(); err == nil {
 		veths = fencedVeths(veths, links)
 	} else {
 		errs = append(errs, fmt.Errorf("list links: %w", err))
@@ -1151,6 +1163,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	d.peerClaims, d.peerIPOf, d.adoptedPeers = peers, ipOf, false
 	ps, peerErrs := claimAllPeers(peers, ipOf, d.remote)
 	errs = append(errs, peerErrs...)
+	if d.adoptedRemote != nil {
+		keepAdoptedRemote(&ps, d.adoptedRemote, peers, ipOf, podVeth)
+	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
@@ -1208,6 +1223,7 @@ func (d *Datapath) SetRemoteEndpoints(rs []workload.RemoteEndpoint) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.remote = append([]workload.RemoteEndpoint(nil), rs...)
+	d.adoptedRemote = nil // the control plane's set stands from here on
 	if d.adoptedPeers {
 		// Read back from a pinned datapath: they stand until SetEndpoints
 		// brings the declarations they are made from.
@@ -1230,6 +1246,128 @@ func (d *Datapath) SetRemoteEndpoints(rs []workload.RemoteEndpoint) error {
 		syncPeers(d.coll, d.peerIn, d.peerAllow),
 		syncXPeers(d.coll, d.xpeerIn, d.xpeerPods))
 	return errors.Join(errs...)
+}
+
+// holdAdoptedRemoteLocked starts the hold of what the taken-over datapath
+// holds between nodes (keepAdoptedRemote), from the state just read back.
+func (d *Datapath) holdAdoptedRemoteLocked() {
+	d.adoptedRemote = &adoptedRemote{allow: d.peerAllow, xin: d.xpeerIn, xpods: d.xpeerPods, podVeth: d.podVeth}
+}
+
+// DropAdoptedRemote ends the hold of a taken-over datapath's entries between
+// nodes: the next SetEndpoints builds them from the declarations and the
+// remote endpoints alone, so without remote endpoints none is left. The owner
+// calls it before it syncs a set of declarations other than the one the
+// taken-over datapath was last synced with: the hold cannot tell which of the
+// old entries such a set has withdrawn.
+func (d *Datapath) DropAdoptedRemote() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.adoptedRemote = nil
+}
+
+// adoptedRemote is what a taken-over datapath held when it was read back
+// (pin.go): the peer allows, the peer ports owned on other nodes, the pods of
+// other nodes, and which veth each pod IP of this node was bound to.
+type adoptedRemote struct {
+	allow   map[peerAllowKey]bool
+	xin     map[portKey][4]byte
+	xpods   map[[4]byte][4]byte
+	podVeth map[[4]byte]uint32
+}
+
+// keepAdoptedRemote puts back into ps the taken-over entries that involve
+// another node. An agent that restarted knows its own pods again before the
+// control plane has sent the remote endpoints (the pods come from the restored
+// container set, the remote endpoints only from the control plane), and
+// claimAllPeers without them builds a set with no other node in it: syncing
+// that would cut the connections between nodes that the taken-over datapath
+// still carries. So until SetRemoteEndpoints, these stay as they were:
+//
+//   - the pods of other nodes, unless the address is now a pod's here;
+//   - an allow from such a pod to a peer port here, while the owner is the
+//     pod it was (same address on the same veth), still owns the port, and
+//     still names a container that is not on this node;
+//   - a peer port owned on another node that no pod here declares, and the
+//     allows to it from the pods that are what they were.
+//
+// A pod created since (another veth) gets none of them, so an address that
+// was reused does not inherit an allow.
+//
+// The maps hold addresses, not names, so this cannot tell that a declaration
+// here now names another container than the one an allow was made for. The
+// owner therefore keeps the hold only while it syncs the very declarations
+// the taken-over datapath was last synced with, and drops it otherwise
+// (DropAdoptedRemote). What the declarations of the other nodes say now is
+// not known either way; these entries are as old as the agent's restart, and
+// the control plane's set replaces them.
+func keepAdoptedRemote(ps *peerSet, a *adoptedRemote, claims []peerClaim, ipOf map[string][4]byte, podVeth map[[4]byte]uint32) {
+	same := func(ip [4]byte) bool { // the pod at ip is the one the entries were made for
+		idx, ok := podVeth[ip]
+		was, had := a.podVeth[ip]
+		return ok && had && idx == was
+	}
+	for ip, node := range a.xpods {
+		if _, here := podVeth[ip]; !here {
+			if _, known := ps.xpods[ip]; !known {
+				ps.xpods[ip] = node
+			}
+		}
+	}
+	remote := func(ip [4]byte) bool {
+		_, was := a.xpods[ip]
+		_, is := ps.xpods[ip]
+		return was && is
+	}
+	// names[owner address, port]: the owner's declaration names a container
+	// that is not on this node.
+	type ownedPort struct {
+		ip [4]byte
+		k  portKey
+	}
+	names := map[ownedPort]bool{}
+	for _, c := range claims {
+		for _, p := range c.ports {
+			if _, here := ipOf[p.From]; here {
+				continue
+			}
+			if proto, err := protoNumber(p.Proto); err == nil {
+				names[ownedPort{c.dest.PodIP, portKey{Proto: proto, Port: be16(p.Port)}}] = true
+			}
+		}
+	}
+	// A port a pod here declares is not another node's, also when two pods
+	// here contest it and neither owns it.
+	declared := map[portKey]bool{}
+	for _, c := range claims {
+		for _, p := range c.ports {
+			if proto, err := protoNumber(p.Proto); err == nil {
+				declared[portKey{Proto: proto, Port: be16(p.Port)}] = true
+			}
+		}
+	}
+	for k, owner := range a.xin {
+		if declared[k] || !remote(owner) {
+			continue
+		}
+		if _, known := ps.xin[k]; !known && len(ps.xin) < xpeerPortsMax {
+			ps.xin[k] = owner
+		}
+	}
+	for k := range a.allow {
+		pk := portKey{Proto: k.Proto, Port: k.Port}
+		var keep bool
+		switch {
+		case remote(k.SrcIP): // another node's pod to a peer port here
+			owner, ok := ps.in[pk]
+			keep = ok && owner.PodIP == k.DstIP && same(k.DstIP) && names[ownedPort{k.DstIP, pk}]
+		case remote(k.DstIP): // a pod here to a peer port on another node
+			keep = ps.xin[pk] == k.DstIP && same(k.SrcIP)
+		}
+		if keep && len(ps.allow) < peerAllowMax {
+			ps.allow[k] = true
+		}
+	}
 }
 
 // peerClaim is one endpoint's peer_ports declaration, as SetEndpoints collects

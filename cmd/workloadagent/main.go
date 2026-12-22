@@ -68,6 +68,8 @@ func main() {
 	podSubnetFile := fs.String("pod-subnet-file", "", "where this node's pod subnet (pod_subnet, from the control plane) is written for the CNI plugin, which reads it when its config sets the same path as subnetFile (default <data>/pod_subnet)")
 	netdpPinDir := fs.String("netdp-pin-dir", "", "pin the eBPF datapath's links, programs and maps here, so the pods' network keeps running across an agent restart and the restarted agent takes it over (empty: not pinned; the pods are fenced from the agent's exit until its object loads again). A directory on a bpffs, owned by the agent's user and writable by no one else (created 0700 if missing); one that is not is fatal. Removing it fences the pods (do so when turning pinning off)")
 	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives. Loading needs CAP_BPF + CAP_NET_ADMIN")
+	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use); 0 disables and deletes that file. What is restored is the containers: a pod-network container starts once the node's datapath is loaded, which after a node reboot still takes the control plane")
+	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a set the control plane last confirmed longer ago than this (0 = no limit)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 
@@ -121,8 +123,15 @@ func main() {
 		dp = netdp.New(logger)
 	}
 	defer dp.Close() // a pinned datapath keeps running
-	engine := newEngine(criClient, dp, logger, workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent),
-		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles))
+	recordPath := filepath.Join(*dataDir, recordFile)
+	engineOpts := []workload.Option{workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent),
+		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles)}
+	if *restoreAfter > 0 {
+		engineOpts = append(engineOpts, workload.WithRecord(recordPath))
+	} else {
+		workload.RemoveRecord(recordPath, logger)
+	}
+	engine := newEngine(criClient, dp, logger, engineOpts...)
 	defer engine.Close()
 	objects := &netdpObjects{
 		dp:      dp,
@@ -144,8 +153,9 @@ func main() {
 	// last-applied desired set, independent of control-plane pushes. Until the first
 	// ApplyContainers arrives the engine leaves the runtime alone, so a restart while
 	// the CP is out of reach keeps the node's containers running. Their pod-network
-	// ports are not steered (nor local_ports published) until then: the endpoints
-	// come from the desired specs. A finished image pull
+	// ports are not steered (nor local_ports published) until then, or until the
+	// recorded set is restored (restoreWhenDue): the endpoints come from the desired
+	// specs. A finished image pull
 	// triggers one at once so its container starts without waiting a tick.
 	safe.Go(logger, "workload-converge", func() {
 		t := time.NewTicker(*convergeEvery)
@@ -163,6 +173,14 @@ func main() {
 			epSync.run(ctx)
 		}
 	})
+
+	if *restoreAfter > 0 {
+		safe.Go(logger, "workload-restore", func() {
+			t := time.NewTimer(*restoreAfter)
+			defer t.Stop()
+			restoreWhenDue(ctx, engine, t.C, *restoreMaxAge, epSync.run, logger)
+		})
+	}
 
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
@@ -182,9 +200,69 @@ func main() {
 		RegisterExtra: func(mgr *rpc.RPCManager) {
 			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, remote: remote, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), logger: logger})
 		},
+		OnConnect: func(connCtx context.Context) {
+			if *restoreAfter <= 0 {
+				return
+			}
+			conn := conns.Load() // RegisterExtra numbered this connection just before
+			safe.Go(logger, "workload-record-confirm", func() {
+				confirmWhileConnected(connCtx, engine, conn, dataplane.RefreshInterval(*restoreMaxAge))
+			})
+		},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("workloadagent exited", "error", err)
 		os.Exit(1)
+	}
+}
+
+// recordFile is the restore record's name in the data dir (workload/record.go).
+// Not dataplane.CheckpointPath's name: that file is the substrate's record of
+// the Hooks pushes.
+const recordFile = "applied.workload.containers.json"
+
+// recordEngine is the part of workload.Engine the restore record's upkeep uses.
+type recordEngine interface {
+	Restore(ctx context.Context, maxAge time.Duration) (bool, error)
+	ConfirmRecord(conn uint64)
+}
+
+// restoreWhenDue waits for due (--restore-after since startup) and then has the
+// engine run the recorded container set, which it does only if the control
+// plane has sent none by then (workload.Engine.Restore; it logs what it does).
+// synced runs after a restore, as after an Apply: the restored pods' endpoints
+// go into the datapath, and the pod-network containers it is ready for start.
+// A set the control plane sends later replaces the restored one.
+func restoreWhenDue(ctx context.Context, engine recordEngine, due <-chan time.Time, maxAge time.Duration, synced func(context.Context), logger *slog.Logger) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-due:
+	}
+	// The engine logs why a record is not used. After a restore the error is
+	// the first converge's, which the periodic converge retries.
+	restored, err := engine.Restore(ctx, maxAge)
+	if !restored {
+		return
+	}
+	if err != nil {
+		logger.Warn("workload: converge of the restored set", "error", err)
+	}
+	synced(ctx)
+}
+
+// confirmWhileConnected re-stamps the restore record every interval until
+// connCtx (connection conn to the control plane) ends, so the set of a
+// connection that stays up does not age past --restore-max-age.
+func confirmWhileConnected(connCtx context.Context, engine recordEngine, conn uint64, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-connCtx.Done():
+			return
+		case <-t.C:
+			engine.ConfirmRecord(conn)
+		}
 	}
 }
 
@@ -384,6 +462,7 @@ type podReadiness interface {
 type endpointDatapath interface {
 	SetLocalAddrs([]netip.Addr) error
 	SetEndpoints([]workload.Endpoint) error
+	DropAdoptedRemote()
 	SweepSNAT() (netdp.SweepStats, error)
 	LocalReady(sandboxID string) error
 	Ports() ([]string, error)
@@ -423,7 +502,8 @@ func (s *endpointSync) run(ctx context.Context) {
 	defer s.mu.Unlock()
 	if !s.engine.Known() {
 		// No desired set yet (a restarted agent before its control plane
-		// answers): the engine reports no endpoint, and syncing that would
+		// answers, or the recorded set is restored): the engine reports no
+		// endpoint, and syncing that would
 		// empty the pod maps of a datapath taken over from the previous
 		// agent (netdp.NewPinned). What runs is left as it is, as the engine
 		// leaves the containers; only the sessions that are over are freed
@@ -433,6 +513,7 @@ func (s *endpointSync) run(ctx context.Context) {
 		}
 		return
 	}
+	token := s.engine.SyncToken()
 	eps, err := s.engine.Endpoints(ctx)
 	if err != nil {
 		s.logger.Warn("netdp: endpoints", "error", err)
@@ -445,8 +526,20 @@ func (s *endpointSync) run(ctx context.Context) {
 	} else if err := s.dp.SetLocalAddrs(addrs); err != nil {
 		s.logger.Warn("netdp: node addresses", "error", err)
 	}
+	// A datapath taken over from the previous agent keeps what it holds
+	// between nodes (the remote endpoints come only from the control plane)
+	// while the set synced is a restored one that it had been synced with.
+	// Any other set may have withdrawn a peer the datapath still lets in,
+	// which the datapath cannot tell: then nothing is kept. Read after the
+	// endpoints: a set that replaced the restored one in between drops it.
+	if !s.engine.RestoredSynced() {
+		s.dp.DropAdoptedRemote()
+	}
 	if err := s.dp.SetEndpoints(eps); err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
+	} else {
+		// Nothing an earlier set allowed is left in the datapath.
+		s.engine.MarkSynced(token)
 	}
 	// Reported to the control plane from here on, also after an error: that
 	// is about single endpoints, and the pod IPs stand either way.

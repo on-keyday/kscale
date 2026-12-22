@@ -2,6 +2,7 @@ package netdp
 
 import (
 	"encoding/binary"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/vishvananda/netlink"
 
 	"github.com/on-keyday/kscale/workload"
+	"github.com/on-keyday/kscale/workload/podnet"
 )
 
 // Peer ports across nodes: a pod reaches a peer port of a pod on another node
@@ -743,5 +745,198 @@ func TestXPeerSizesGSOBySegment(t *testing.T) {
 		if got := counter(t, d, "xpeer_too_big") - big; (got == 1) != c.answer {
 			t.Errorf("%s: xpeer_too_big +%d, want +%d", c.name, got, btoi(c.answer))
 		}
+	}
+}
+
+// adoptedForTest is what a taken-over datapath held for a (veth 11) and b
+// (veth 12) on this node and r on another: r reaches b's tcp:8080, a reaches
+// r's tcp:7000 and b's tcp:8080.
+func adoptedForTest() *adoptedRemote {
+	return &adoptedRemote{
+		allow: map[peerAllowKey]bool{
+			{SrcIP: podR.As4(), DstIP: podB.As4(), Proto: ipprotoTCP, Port: be16(8080)}: true,
+			{SrcIP: podA.As4(), DstIP: podB.As4(), Proto: ipprotoTCP, Port: be16(8080)}: true,
+			{SrcIP: podA.As4(), DstIP: podR.As4(), Proto: ipprotoTCP, Port: be16(7000)}: true,
+		},
+		xin:     map[portKey][4]byte{{Proto: ipprotoTCP, Port: be16(7000)}: podR.As4()},
+		xpods:   map[[4]byte][4]byte{podR.As4(): remoteNode.As4()},
+		podVeth: map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 12},
+	}
+}
+
+// An agent that restarted without the control plane knows its pods (the
+// restored container set) but no remote endpoint: the set built from that
+// alone has no other node in it, and keepAdoptedRemote puts the taken-over
+// entries between nodes back, for the pods that are what they were.
+func TestKeepAdoptedRemote(t *testing.T) {
+	ipOf := map[string][4]byte{"a": podA.As4(), "b": podB.As4()}
+	claims := []peerClaim{{name: "b", dest: podBDest(), ports: peerRules(t, "b", "tcp:8080:r", "tcp:8080:a")}}
+	rToB := peerAllowKey{SrcIP: podR.As4(), DstIP: podB.As4(), Proto: ipprotoTCP, Port: be16(8080)}
+	aToB := peerAllowKey{SrcIP: podA.As4(), DstIP: podB.As4(), Proto: ipprotoTCP, Port: be16(8080)}
+	aToR := peerAllowKey{SrcIP: podA.As4(), DstIP: podR.As4(), Proto: ipprotoTCP, Port: be16(7000)}
+	x7000 := portKey{Proto: ipprotoTCP, Port: be16(7000)}
+	build := func(claims []peerClaim, ipOf map[string][4]byte, podVeth map[[4]byte]uint32) peerSet {
+		ps, errs := claimAllPeers(claims, ipOf, nil)
+		if len(errs) != 0 {
+			t.Fatalf("claimAllPeers: %v", errs)
+		}
+		if ps.allow[rToB] || ps.allow[aToR] || len(ps.xin) != 0 || len(ps.xpods) != 0 {
+			t.Fatalf("the set without remote endpoints holds another node: %+v", ps)
+		}
+		keepAdoptedRemote(&ps, adoptedForTest(), claims, ipOf, podVeth)
+		return ps
+	}
+
+	// The same pods on the same veths: everything between nodes stays.
+	ps := build(claims, ipOf, map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 12})
+	if !ps.allow[rToB] || !ps.allow[aToR] || !ps.allow[aToB] || len(ps.allow) != 3 {
+		t.Errorf("allows %v, want r->b, a->r and a->b", ps.allow)
+	}
+	if ps.xin[x7000] != podR.As4() || ps.xpods[podR.As4()] != remoteNode.As4() {
+		t.Errorf("remote owner %v, remote pods %v: want r's tcp:7000 on its node", ps.xin, ps.xpods)
+	}
+
+	// b was recreated (another veth): nothing is let in to the new pod; a,
+	// unchanged, still reaches r.
+	ps = build(claims, ipOf, map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 99})
+	if ps.allow[rToB] || !ps.allow[aToR] {
+		t.Errorf("b recreated: allows %v, want a->r kept and r->b gone", ps.allow)
+	}
+	// a was recreated: it does not inherit the allow to r.
+	ps = build(claims, ipOf, map[[4]byte]uint32{podA.As4(): 98, podB.As4(): 12})
+	if ps.allow[aToR] || !ps.allow[rToB] {
+		t.Errorf("a recreated: allows %v, want r->b kept and a->r gone", ps.allow)
+	}
+
+	// b's declaration no longer names a container of another node: r's allow goes.
+	onlyA := []peerClaim{{name: "b", dest: podBDest(), ports: peerRules(t, "b", "tcp:8080:a")}}
+	ps = build(onlyA, ipOf, map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 12})
+	if ps.allow[rToB] {
+		t.Errorf("r->b kept though b names no container of another node: %v", ps.allow)
+	}
+	// b no longer declares the port at all.
+	ps = build(nil, ipOf, map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 12})
+	if ps.allow[rToB] || len(ps.in) != 0 {
+		t.Errorf("r->b kept though b declares nothing: %v", ps.allow)
+	}
+
+	// r's address is now a pod's of this node: nothing of r stays.
+	withC := map[string][4]byte{"a": podA.As4(), "b": podB.As4(), "c": podR.As4()}
+	ps = build(claims, withC, map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 12, podR.As4(): 13})
+	if len(ps.xpods) != 0 || len(ps.xin) != 0 || ps.allow[rToB] || ps.allow[aToR] {
+		t.Errorf("r's address reused here: %+v", ps)
+	}
+
+	// Two pods here now declare tcp:7000: neither owns it, and r does not
+	// get it back either.
+	both := append([]peerClaim{
+		{name: "a", dest: podDest{Ifindex: 11, PodIP: podA.As4()}, ports: peerRules(t, "a", "tcp:7000:b")},
+		{name: "b2", dest: podBDest(), ports: peerRules(t, "b2", "tcp:7000:a")},
+	}, claims...)
+	contested, errs := claimAllPeers(both, ipOf, nil)
+	if _, owned := contested.in[x7000]; owned || len(errs) != 1 {
+		t.Fatalf("tcp:7000 declared twice here: owner %v, errs %v; want no owner and one error", contested.in, errs)
+	}
+	keepAdoptedRemote(&contested, adoptedForTest(), both, ipOf, map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 12})
+	if _, ok := contested.xin[x7000]; ok || contested.allow[aToR] {
+		t.Errorf("tcp:7000 contested here: remote owner %v allows %v, want r not to get it", contested.xin, contested.allow)
+	}
+
+	// A pod here that now declares tcp:7000 owns it: r's entry does not come back.
+	owns := append([]peerClaim{{name: "a", dest: podDest{Ifindex: 11, PodIP: podA.As4()}, ports: peerRules(t, "a", "tcp:7000:b")}}, claims...)
+	ps = build(owns, ipOf, map[[4]byte]uint32{podA.As4(): 11, podB.As4(): 12})
+	if _, ok := ps.xin[x7000]; ok || ps.allow[aToR] {
+		t.Errorf("tcp:7000 declared here: remote owner %v allows %v", ps.xin, ps.allow)
+	}
+}
+
+// stubLinks makes SetEndpoints find the host veth of each sandbox in veths
+// (sandbox ID -> ifindex) without a kernel.
+func stubLinks(t *testing.T, veths map[string]int) {
+	t.Helper()
+	byName := map[string]int{}
+	for sandbox, idx := range veths {
+		name, err := podnet.HostVethName(sandbox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byName[name] = idx
+	}
+	lookup, list := linkByName, linkList
+	linkByName = func(name string) (netlink.Link, error) {
+		idx, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("no link %s", name)
+		}
+		return &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: name, Index: idx}}, nil
+	}
+	linkList = func() ([]netlink.Link, error) { return nil, nil }
+	t.Cleanup(func() { linkByName, linkList = lookup, list })
+}
+
+// adoptedDatapathForTest is a Datapath as taking over pins leaves it (pin.go:
+// the state read back, then the hold), without an object: SetEndpoints then
+// computes the state it would write.
+func adoptedDatapathForTest(t *testing.T) (*Datapath, []workload.Endpoint) {
+	t.Helper()
+	// The host veth is named after the head of the sandbox ID.
+	sbA, sbB := "a"+strings.Repeat("0", 63), "b"+strings.Repeat("0", 63)
+	stubLinks(t, map[string]int{sbA: 11, sbB: 12})
+	a := adoptedForTest()
+	d := New(nil)
+	d.peerAllow, d.xpeerIn, d.xpeerPods, d.podVeth = a.allow, a.xin, a.xpods, a.podVeth
+	d.adoptedPeers = true
+	d.holdAdoptedRemoteLocked()
+	return d, []workload.Endpoint{
+		{Name: "a", SandboxID: sbA, PodIP: podA},
+		{Name: "b", SandboxID: sbB, PodIP: podB, PeerPorts: peerRules(t, "b", "tcp:8080:r", "tcp:8080:a")},
+	}
+}
+
+// The path of an agent that restarted without the control plane: it takes the
+// pinned datapath over, then syncs the endpoints of the restored set, with no
+// remote endpoint. What the datapath held between nodes is still there after
+// that sync, and after the next one.
+func TestSetEndpointsKeepsAdoptedRemote(t *testing.T) {
+	d, eps := adoptedDatapathForTest(t)
+	rToB := peerAllowKey{SrcIP: podR.As4(), DstIP: podB.As4(), Proto: ipprotoTCP, Port: be16(8080)}
+	aToB := peerAllowKey{SrcIP: podA.As4(), DstIP: podB.As4(), Proto: ipprotoTCP, Port: be16(8080)}
+	aToR := peerAllowKey{SrcIP: podA.As4(), DstIP: podR.As4(), Proto: ipprotoTCP, Port: be16(7000)}
+	x7000 := portKey{Proto: ipprotoTCP, Port: be16(7000)}
+	for i := 0; i < 2; i++ {
+		if err := d.SetEndpoints(eps); err != nil {
+			t.Fatal(err)
+		}
+		if !d.peerAllow[rToB] || !d.peerAllow[aToR] || !d.peerAllow[aToB] {
+			t.Fatalf("sync %d: allows %v, want r->b, a->r and a->b", i, d.peerAllow)
+		}
+		if d.xpeerIn[x7000] != podR.As4() || d.xpeerPods[podR.As4()] != remoteNode.As4() {
+			t.Fatalf("sync %d: remote owner %v, remote pods %v: want r's tcp:7000 on its node", i, d.xpeerIn, d.xpeerPods)
+		}
+	}
+	// The control plane's remote endpoints end the hold: an empty set leaves
+	// nothing between nodes, and the allow inside the node stays.
+	if err := d.SetRemoteEndpoints(nil); err != nil {
+		t.Fatal(err)
+	}
+	if d.peerAllow[rToB] || d.peerAllow[aToR] || len(d.xpeerIn) != 0 || len(d.xpeerPods) != 0 || !d.peerAllow[aToB] {
+		t.Fatalf("after SetRemoteEndpoints(nil): allows %v, remote owners %v, remote pods %v", d.peerAllow, d.xpeerIn, d.xpeerPods)
+	}
+}
+
+// The owner drops the hold before it syncs declarations other than the ones
+// the taken-over datapath was synced with (here b names r2, not r, any more):
+// the maps hold addresses, so the hold could not tell that r is no longer
+// named, and nothing between nodes is kept.
+func TestDropAdoptedRemoteKeepsNothing(t *testing.T) {
+	d, eps := adoptedDatapathForTest(t)
+	eps[1].PeerPorts = peerRules(t, "b", "tcp:8080:r2", "tcp:8080:a")
+	d.DropAdoptedRemote()
+	if err := d.SetEndpoints(eps); err != nil {
+		t.Fatal(err)
+	}
+	aToB := peerAllowKey{SrcIP: podA.As4(), DstIP: podB.As4(), Proto: ipprotoTCP, Port: be16(8080)}
+	if len(d.peerAllow) != 1 || !d.peerAllow[aToB] || len(d.xpeerIn) != 0 || len(d.xpeerPods) != 0 {
+		t.Fatalf("after the drop: allows %v, remote owners %v, remote pods %v; want a->b alone", d.peerAllow, d.xpeerIn, d.xpeerPods)
 	}
 }

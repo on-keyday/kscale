@@ -284,6 +284,9 @@ func TestPinnedDatapathOutlivesTheAgent(t *testing.T) {
 	if !d.Adopted() {
 		t.Fatal("not adopted")
 	}
+	if d.adoptedRemote == nil {
+		t.Fatal("taking the pins over did not start the hold of the entries between nodes")
+	}
 	if ok, obj := d.Loaded(); !ok || obj != "pinned:"+e.dir {
 		t.Fatalf("Loaded = %v %q, want the pinned object", ok, obj)
 	}

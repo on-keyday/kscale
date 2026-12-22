@@ -76,9 +76,11 @@ type gateDatapath struct {
 	attached bool
 	synced   map[string]netip.Addr // sandbox ID -> pod IP, from the last SetEndpoints
 	asked    int
+	dropped  int // DropAdoptedRemote calls
 }
 
 func (d *gateDatapath) SetLocalAddrs([]netip.Addr) error { return nil }
+func (d *gateDatapath) DropAdoptedRemote()               { d.dropped++ }
 func (d *gateDatapath) SetEndpoints(eps []workload.Endpoint) error {
 	d.synced = map[string]netip.Addr{}
 	for _, ep := range eps {
@@ -87,7 +89,7 @@ func (d *gateDatapath) SetEndpoints(eps []workload.Endpoint) error {
 	return nil
 }
 func (d *gateDatapath) SweepSNAT() (netdp.SweepStats, error) { return netdp.SweepStats{}, nil }
-func (d *gateDatapath) LocalReady(string) error             { return errors.New("not used") }
+func (d *gateDatapath) LocalReady(string) error              { return errors.New("not used") }
 func (d *gateDatapath) Ports() ([]string, error)             { return nil, nil }
 func (d *gateDatapath) PodReady(sandboxID string, podIP netip.Addr) error {
 	d.asked++

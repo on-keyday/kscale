@@ -715,8 +715,8 @@ func TestRefreshInterval(t *testing.T) {
 		{2 * time.Hour, 30 * time.Minute},
 		{time.Minute, time.Minute},
 	} {
-		if got := refreshInterval(c.maxAge); got != c.want {
-			t.Errorf("refreshInterval(%s) = %s, want %s", c.maxAge, got, c.want)
+		if got := RefreshInterval(c.maxAge); got != c.want {
+			t.Errorf("RefreshInterval(%s) = %s, want %s", c.maxAge, got, c.want)
 		}
 	}
 }

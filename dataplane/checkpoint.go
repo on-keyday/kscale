@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/on-keyday/kscale/internal/privfile"
 	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/stat"
 )
@@ -379,7 +379,7 @@ func (c *checkpoint) persistLocked(force, stamp bool) {
 		c.logger.Error("dataplane: checkpoint encode", "error", err)
 		return
 	}
-	if err := writeFileDurable(c.path, data, 0o600); err != nil {
+	if err := privfile.WriteDurable(c.path, data, 0o600); err != nil {
 		c.logger.Error("dataplane: checkpoint write (the node will not restore this change)", "path", c.path, "error", err)
 		return
 	}
@@ -464,7 +464,7 @@ func (c *checkpoint) watchConnection(ctx context.Context, gen int, settleAfter, 
 // (nil, nil). The file must belong to this user and be private to it: the agent
 // runs privileged and the checkpoint names the eBPF objects it loads.
 func readCheckpoint(path, dpType string) (*AppliedConfig, error) {
-	f, err := os.Open(path)
+	f, err := privfile.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -472,16 +472,6 @@ func readCheckpoint(path, dpType string) (*AppliedConfig, error) {
 		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%s: mode %v, want a regular file private to its owner", path, fi.Mode())
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
-		return nil, fmt.Errorf("%s: owned by uid %d, not this agent (%d)", path, st.Uid, os.Geteuid())
-	}
 	var ac AppliedConfig
 	if err := json.NewDecoder(f).Decode(&ac); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", path, err)
@@ -716,11 +706,7 @@ func startCheckpoint(ctx context.Context, cfg Config, fileDir string, logger *sl
 	}
 	path := CheckpointPath(cfg)
 	// Temp files a crash left behind hold the secret too.
-	if tmps, err := filepath.Glob(filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")); err == nil {
-		for _, t := range tmps {
-			_ = os.Remove(t)
-		}
-	}
+	privfile.RemoveTemps(path)
 	if cfg.Restore.After <= 0 {
 		// Disabled: keep no copy of the shared secret at rest.
 		if err := os.Remove(path); err == nil {
@@ -740,9 +726,10 @@ func startCheckpoint(ctx context.Context, cfg Config, fileDir string, logger *sl
 	return cp
 }
 
-// refreshInterval is how often a connected agent re-stamps its checkpoint: a
-// quarter of maxAge, within [1m, 1h].
-func refreshInterval(maxAge time.Duration) time.Duration {
+// RefreshInterval is how often a connected agent re-stamps what it restores
+// from, so that a record confirmed by a long-lived connection does not age past
+// maxAge: a quarter of maxAge, within [1m, 1h].
+func RefreshInterval(maxAge time.Duration) time.Duration {
 	d := maxAge / 4
 	if maxAge <= 0 || d > time.Hour {
 		d = time.Hour
@@ -757,38 +744,4 @@ func refreshInterval(maxAge time.Duration) time.Duration {
 // plane stays unreachable (restoreOrder). Exported for agents' tests.
 func RestoreCheckpoint(ctx context.Context, hooks Hooks, fileDir string, ac *AppliedConfig) error {
 	return restoreOrder(ctx, hooks, fileDir, ac)
-}
-
-// writeFileDurable is writeFileAtomic plus fsync of the file and its directory:
-// the checkpoint exists to survive a reboot, which an unsynced rename may not.
-func writeFileDurable(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op once renamed
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
 }

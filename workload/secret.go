@@ -14,8 +14,8 @@ import (
 // holds. Tag enters the spec hash (a changed value recreates the container); the
 // agent never derives anything from the value itself.
 type Secret struct {
-	Value string
-	Tag   string
+	Value string `json:"value"`
+	Tag   string `json:"tag"`
 }
 
 // SecretEnv is one parsed Spec.SecretEnv entry: env var Key gets the value of the

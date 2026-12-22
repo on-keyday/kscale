@@ -130,6 +130,10 @@ type Config struct {
 	FileDir       string
 	Hooks         Hooks
 	RegisterExtra func(mgr *rpc.RPCManager)
+	// OnConnect (optional) is called once per connection to the control plane,
+	// after RegisterExtra, with a context that ends when that connection is
+	// over (its peer's context ends, or serving it returns). It must not block.
+	OnConnect func(conn context.Context)
 	// Restore applies to Hooks that implement Restorable (see there).
 	Restore RestoreConfig
 	// RequireCAPin refuses to enroll unless <DataDir>/bootstrap.<App>.ca-pin names
@@ -226,7 +230,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		if cp != nil {
 			gen = cp.markConnected()
 			safe.Go(logger, "checkpoint-connection", func() {
-				cp.watchConnection(p.Context(), gen, cfg.Restore.After, refreshInterval(cfg.Restore.MaxAge))
+				cp.watchConnection(p.Context(), gen, cfg.Restore.After, RefreshInterval(cfg.Restore.MaxAge))
 			})
 		}
 
@@ -285,6 +289,12 @@ func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, ob
 	pb.RegisterDataplaneServiceServer(mgr, &dpService{hooks: cfg.Hooks, fileDir: fileDir, objects: objects, cp: cp, cn: cn, peer: p, runCtx: runCtx, logger: logger})
 	if cfg.RegisterExtra != nil {
 		cfg.RegisterExtra(mgr)
+	}
+	if cfg.OnConnect != nil {
+		// serve may return before the peer's context ends.
+		connCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		cfg.OnConnect(connCtx)
 	}
 
 	// Magic registry: every accepted stream is routed by its leading magic.

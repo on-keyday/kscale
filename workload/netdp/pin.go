@@ -200,6 +200,7 @@ func (d *Datapath) adoptLocked() error {
 	}
 	d.coll, d.object = coll, "pinned:"+d.pinDir
 	d.adoptedPeers = true
+	d.holdAdoptedRemoteLocked()
 	d.adoptNICLocked()
 	d.logger.Info("netdp: pinned datapath taken over", "dir", d.pinDir, "veths", len(d.vethLinks), "nic_ifindex", d.nicIdx,
 		"ports", len(d.in), "egress_allows", len(d.egress))

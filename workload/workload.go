@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,52 +63,54 @@ type Runtime interface {
 }
 
 // Spec is one desired container (the WorkloadService wire spec, decoupled from
-// protobuf so the engine and its tests don't depend on the pb types).
+// protobuf so the engine and its tests don't depend on the pb types). The JSON
+// names are the format of the restore record (record.go): renaming one, or
+// changing what a field means, takes a new recordVersion.
 type Spec struct {
-	Name    string
-	Image   string
-	Command []string
-	Args    []string
-	Env     []string // "KEY=VALUE"
-	Mounts  []string // raw "hostPath:containerPath" — always rejected (see volume.go)
-	Restart string   // "always" | "never"
-	Network string   // "" / "host" (node netns) | "pod" (own netns via the kscale CNI)
-	Ports   []string // "tcp:8080" / "udp:4433"; only for Network "pod"
-	Volumes []string // "name:/containerPath[:ro]" — agent-managed dirs (volume.go)
-	Devices []string // CDI names "vendor/class=name", e.g. "nvidia.com/gpu=all" (device.go)
+	Name    string   `json:"name"`
+	Image   string   `json:"image,omitempty"`
+	Command []string `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	Env     []string `json:"env,omitempty"`     // "KEY=VALUE"
+	Mounts  []string `json:"mounts,omitempty"`  // raw "hostPath:containerPath" — always rejected (see volume.go)
+	Restart string   `json:"restart,omitempty"` // "always" | "never"
+	Network string   `json:"network,omitempty"` // "" / "host" (node netns) | "pod" (own netns via the kscale CNI)
+	Ports   []string `json:"ports,omitempty"`   // "tcp:8080" / "udp:4433"; only for Network "pod"
+	Volumes []string `json:"volumes,omitempty"` // "name:/containerPath[:ro]" — agent-managed dirs (volume.go)
+	Devices []string `json:"devices,omitempty"` // CDI names "vendor/class=name", e.g. "nvidia.com/gpu=all" (device.go)
 	// Capabilities are Linux capabilities to add, from an allowlist (security.go).
-	Capabilities []string
+	Capabilities []string `json:"capabilities,omitempty"`
 	// EnvFiles are "KEY=volume/path": KEY gets the file's content, read on the node
 	// when the container is created, so the secret is never in the declaration.
-	EnvFiles []string
+	EnvFiles []string `json:"env_files,omitempty"`
 	// StopTimeout is the SIGTERM grace in seconds (0 = DefaultStopTimeout).
-	StopTimeout uint32
+	StopTimeout uint32 `json:"stop_timeout,omitempty"`
 	// LocalPorts are "tcp:<host port>:<container port>": the container port is
 	// published on the node's 127.0.0.1:<host port> only, relayed by the agent
 	// (workload/localport). Only for Network "pod". Not part of the spec hash.
-	LocalPorts []string
+	LocalPorts []string `json:"local_ports,omitempty"`
 	// Egress are "proto:<IPv4 CIDR>[:port]": what the container may start on
 	// its own, SNATed to the node's address by the datapath (egress.go). Only
 	// for Network "pod"; without it the pod starts nothing. Not part of the
 	// spec hash: the datapath follows a change without recreating the container.
-	Egress []string
+	Egress []string `json:"egress,omitempty"`
 	// PeerPorts are "proto:port:<container name>": that container (pod
 	// network, same node) may reach this one's port by dialling the pods'
 	// gateway address on it (peer.go). Only for Network "pod"; without it no
 	// other pod reaches this one. Not part of the spec hash: the datapath
 	// follows a change without recreating the container.
-	PeerPorts []string
+	PeerPorts []string `json:"peer_ports,omitempty"`
 	// CPULimitMillicores and MemoryLimitBytes are the container's ceiling (0 =
 	// none; limits.go). Not part of the spec hash: a change is applied in place.
-	CPULimitMillicores uint32
-	MemoryLimitBytes   uint64
+	CPULimitMillicores uint32 `json:"cpu_limit_millicores,omitempty"`
+	MemoryLimitBytes   uint64 `json:"memory_limit_bytes,omitempty"`
 	// SecretEnv are "KEY=<workload_secret name>": KEY gets that secret's value
 	// from Secrets (secret.go). The declaration holds only the name.
-	SecretEnv []string
+	SecretEnv []string `json:"secret_env,omitempty"`
 	// Secrets are the workload_secrets SecretEnv references, by name, as the
 	// control plane sent them (only the ones this node's containers reference).
 	// A referenced name missing here fails the create.
-	Secrets map[string]Secret
+	Secrets map[string]Secret `json:"secrets,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -323,11 +326,25 @@ type Engine struct {
 
 	mu      sync.Mutex
 	desired map[string]Spec
-	// known is set by the first Apply: from then on desired is the control
-	// plane's set. Until then desired is empty only because nothing has
-	// arrived (a restarted agent before its CP connects), and converge must not
-	// read that as "remove every managed container" (guarded by mu).
+	// known is set by the first Apply, or by Restore: from then on desired is
+	// the control plane's set (with restored, the last one this node recorded).
+	// Until then desired is empty only because nothing has arrived (a restarted
+	// agent before its CP connects), and converge must not read that as "remove
+	// every managed container" (guarded by mu).
 	known bool
+	// restored: desired came from the restore record and no Apply has replaced
+	// it yet (record.go; guarded by mu). recordPath is that record's file ("" =
+	// none is kept), set at construction.
+	restored   bool
+	recordPath string
+	// recordGen counts the desired sets (SyncToken); recordSynced: the owner's
+	// datapath has been synced with the current one (MarkSynced);
+	// restoredSynced: the record a restored set came from said so;
+	// recordStamp is the record's saved_at. All guarded by mu.
+	recordGen      uint64
+	recordSynced   bool
+	restoredSynced bool
+	recordStamp    time.Time
 	// waitLogged: Converge has said once that it waits for the first Apply.
 	waitLogged bool
 	// applied is the order of the last push ApplyAt applied (guarded by mu). In
@@ -447,19 +464,31 @@ func (e *Engine) applyAtLocked(ctx context.Context, order PushOrder, specs []Spe
 	return e.replaceLocked(ctx, specs)
 }
 
-// replaceLocked makes specs the desired set and converges once.
+// replaceLocked makes specs the desired set, records it for a restart without
+// the control plane (record.go), and converges once. Recorded before the
+// converge and whatever it returns: the set is the control plane's either way.
 func (e *Engine) replaceLocked(ctx context.Context, specs []Spec) error {
 	next := make(map[string]Spec, len(specs))
 	for _, s := range specs {
 		next[s.Name] = s
 	}
+	if e.restored {
+		e.logger.Info("workload: the control plane's desired set replaces the restored one", "containers", len(next))
+	}
+	// The same set again (the control plane pushes on every connect) is still
+	// the one the datapath was synced with; any other is not, until MarkSynced.
+	e.recordSynced = e.known && !e.restored && e.recordSynced && reflect.DeepEqual(e.desired, next)
+	e.recordGen++
 	e.desired = next
 	e.known = true
+	e.restored = false
+	e.saveRecordLocked(true)
 	return e.convergeLocked(ctx)
 }
 
-// Known reports whether the control plane's desired set has arrived (the first
-// Apply). Before it, Endpoints reports none only because nothing has arrived.
+// Known reports whether there is a desired set: the control plane's (the first
+// Apply) or, until that arrives, the restored one (Restore). Before it,
+// Endpoints reports none only because nothing has arrived.
 func (e *Engine) Known() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -470,7 +499,8 @@ func (e *Engine) Known() bool {
 // so exited containers with restart=always come back and crashed sandboxes are
 // rebuilt without a fresh Apply. Before the first Apply it does nothing: the
 // managed containers a previous agent process left keep running (none is
-// removed, none restarted) until the control plane sends the set.
+// removed, none restarted) until the control plane sends the set, or the owner
+// gives up waiting for it and restores the recorded one (Restore).
 func (e *Engine) Converge(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -742,7 +772,7 @@ func (e *Engine) waitsForNetwork(spec Spec, hash string, pod *criapi.PodSandbox,
 // StartReady starts each held pod-network container (WithNetworkGate) whose
 // pod network the readiness check passes, and records why the others wait
 // (Status.NetworkWait). The owner calls it after pushing the endpoints into
-// its datapath; it does nothing before the first Apply (as Converge). A start
+// its datapath; it does nothing before the first Apply or Restore (as Converge). A start
 // that fails marks the container, and the next converge recreates it.
 func (e *Engine) StartReady(ctx context.Context) error {
 	if e.netReady == nil {
