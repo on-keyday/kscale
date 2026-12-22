@@ -1089,7 +1089,11 @@ func (s *dpService) ListFiles(ctx context.Context, req *pb.DataplaneServiceListF
 
 func (s *dpService) SendFile(ctx context.Context, req *pb.DataplaneServiceSendFileRequest) (*wkt.Empty, error) {
 	name := filepath.Base(req.SaveAs)
-	if err := writeFileAtomic(filepath.Join(s.fileDir, name), req.Content, 0o644); err != nil {
+	perm := os.FileMode(0o644)
+	if req.Private {
+		perm = 0o600
+	}
+	if err := writeFileAtomic(filepath.Join(s.fileDir, name), req.Content, perm); err != nil {
 		return nil, err
 	}
 	s.logger.Info("dataplane: SendFile received", "name", name, "bytes", len(req.Content))
@@ -1114,6 +1118,11 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	// On disk before the rename, or a power loss could leave the name with no content.
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}

@@ -148,6 +148,9 @@ message DataplaneServiceSendFileRequest {
     // The file content, pushed inline (unary). Small files only (config / WASM ~
     // 100s of KB); a large-blob path would stream instead.
     bytes content = 3;
+    // The content holds a secret (a private key): the file is readable by the
+    // agent's user only. An agent that predates this field writes it like any other.
+    bool private = 4;
 }
 
 // LogAttr is one structured slog attribute (key plus the value rendered to its

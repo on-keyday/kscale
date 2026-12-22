@@ -1,0 +1,28 @@
+{
+    "name": "EdgeCertificateManager",
+    "policy": "Allow",
+    "description": "Declare the public TLS certificates the control plane obtains and renews by ACME for the popcache nodes. Admin only.",
+    "resource": "edge_certificate",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete",
+        "diff"
+    ],
+    "or": [
+        {
+            "name": "CanManageEdgeCertificates",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

@@ -70,6 +70,14 @@ service EdgeSiteService {
     rpc Diff(ksdk.access.ResourceEdgeSiteActionDiffArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionDiffResponseDTO);
 }
 
+service EdgeCertificateService {
+    rpc Apply(ksdk.access.ResourceEdgeCertificateActionApplyArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceEdgeCertificateActionGetArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceEdgeCertificateActionListArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceEdgeCertificateActionDeleteArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionDeleteResponseDTO);
+    rpc Diff(ksdk.access.ResourceEdgeCertificateActionDiffArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionDiffResponseDTO);
+}
+
 service OpenPortService {
     rpc Apply(ksdk.access.ResourceOpenPortActionApplyArgsDTO) returns (ksdk.access.ResourceOpenPortActionApplyResponseDTO);
     rpc List(ksdk.access.ResourceOpenPortActionListArgsDTO) returns (ksdk.access.ResourceOpenPortActionListResponseDTO);

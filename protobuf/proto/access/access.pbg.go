@@ -11075,6 +11075,783 @@ func (p *ResourceDpOperationsActionReportStatusArgsDTO) Append(w []byte) ([]byte
 	return w, nil
 }
 
+type ResourceEdgeCertificateActionApplyArgsDTO struct {
+	Name           string   `json:"name,omitempty"`
+	Domains        []string `json:"domains,omitempty"`
+	CaDirUrl       string   `json:"ca_dir_url,omitempty"`
+	Email          string   `json:"email,omitempty"`
+	ExpectRevision uint64   `json:"expect_revision,omitempty"`
+	ExpectAbsent   bool     `json:"expect_absent,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionApplyArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectAbsent = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionApplyArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.ExpectAbsent {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ExpectAbsent {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionDeleteArgsDTO struct {
+	Name           string `json:"name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionDeleteArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionDeleteArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionDiffArgsDTO struct {
+}
+
+func (p *ResourceEdgeCertificateActionDiffArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionDiffArgsDTO) Encode(w io.Writer) error {
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffArgsDTO) Append(w []byte) ([]byte, error) {
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionGetArgsDTO struct {
+	Name string `json:"name,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionGetArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionGetArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionListArgsDTO struct {
+}
+
+func (p *ResourceEdgeCertificateActionListArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionListArgsDTO) Encode(w io.Writer) error {
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListArgsDTO) Append(w []byte) ([]byte, error) {
+	return w, nil
+}
+
 type ResourceEdgeSiteActionApplyArgsDTO struct {
 	Hostname       string `json:"hostname,omitempty"`
 	CertPath       string `json:"cert_path,omitempty"`
@@ -41634,6 +42411,1605 @@ func (p *ResourceDpObjectActionListResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 	return nil
 }
 func (p *ResourceDpObjectActionListResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Items {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionApplyResponseDTO struct {
+	Name        string   `json:"name,omitempty"`
+	Domains     []string `json:"domains,omitempty"`
+	CaDirUrl    string   `json:"ca_dir_url,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	File        string   `json:"file,omitempty"`
+	NotAfter    string   `json:"not_after,omitempty"`
+	RenewAt     string   `json:"renew_at,omitempty"`
+	Failures    uint32   `json:"failures,omitempty"`
+	NextAttempt string   `json:"next_attempt,omitempty"`
+	LastError   string   `json:"last_error,omitempty"`
+	Revision    uint64   `json:"revision,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionApplyResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field File unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.File = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RenewAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RenewAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Failures unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Failures = uint32((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NextAttempt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NextAttempt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field File unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.File = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RenewAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RenewAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Failures unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Failures = uint32((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NextAttempt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NextAttempt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field File unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.File = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RenewAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RenewAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Failures unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Failures = uint32((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NextAttempt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NextAttempt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionApplyResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.File) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.File))})
+		field.SetValueData([]byte(p.File))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.NotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NotAfter))})
+		field.SetValueData([]byte(p.NotAfter))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if len(p.RenewAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RenewAt))})
+		field.SetValueData([]byte(p.RenewAt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Failures != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Failures)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.NextAttempt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NextAttempt))})
+		field.SetValueData([]byte(p.NextAttempt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.LastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastError))})
+		field.SetValueData([]byte(p.LastError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.File) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.File))})
+		field.SetValueData([]byte(p.File))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.NotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NotAfter))})
+		field.SetValueData([]byte(p.NotAfter))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if len(p.RenewAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RenewAt))})
+		field.SetValueData([]byte(p.RenewAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Failures != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Failures)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.NextAttempt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NextAttempt))})
+		field.SetValueData([]byte(p.NextAttempt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.LastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastError))})
+		field.SetValueData([]byte(p.LastError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionApplyResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.File) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.File))})
+		field.SetValueData([]byte(p.File))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.NotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NotAfter))})
+		field.SetValueData([]byte(p.NotAfter))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if len(p.RenewAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RenewAt))})
+		field.SetValueData([]byte(p.RenewAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Failures != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Failures)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.NextAttempt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NextAttempt))})
+		field.SetValueData([]byte(p.NextAttempt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.LastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastError))})
+		field.SetValueData([]byte(p.LastError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionDeleteResponseDTO struct {
+	Name string `json:"name,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionDeleteResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionDeleteResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDeleteResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionDiffResponseDTO struct {
+	Entries []string `json:"entries,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionDiffResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Entries unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Entries = append(p.Entries, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Entries unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Entries = append(p.Entries, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Entries unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Entries = append(p.Entries, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionDiffResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Entries {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Entries {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionDiffResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Entries {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionGetResponseDTO struct {
+	Name        string   `json:"name,omitempty"`
+	Domains     []string `json:"domains,omitempty"`
+	CaDirUrl    string   `json:"ca_dir_url,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	File        string   `json:"file,omitempty"`
+	NotAfter    string   `json:"not_after,omitempty"`
+	RenewAt     string   `json:"renew_at,omitempty"`
+	Failures    uint32   `json:"failures,omitempty"`
+	NextAttempt string   `json:"next_attempt,omitempty"`
+	LastError   string   `json:"last_error,omitempty"`
+	Revision    uint64   `json:"revision,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionGetResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field File unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.File = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RenewAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RenewAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Failures unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Failures = uint32((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NextAttempt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NextAttempt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field File unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.File = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RenewAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RenewAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Failures unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Failures = uint32((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NextAttempt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NextAttempt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Domains unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Domains = append(p.Domains, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaDirUrl unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaDirUrl = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Email unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Email = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field File unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.File = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RenewAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RenewAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Failures unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Failures = uint32((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NextAttempt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NextAttempt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionGetResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.File) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.File))})
+		field.SetValueData([]byte(p.File))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.NotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NotAfter))})
+		field.SetValueData([]byte(p.NotAfter))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if len(p.RenewAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RenewAt))})
+		field.SetValueData([]byte(p.RenewAt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Failures != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Failures)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.NextAttempt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NextAttempt))})
+		field.SetValueData([]byte(p.NextAttempt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.LastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastError))})
+		field.SetValueData([]byte(p.LastError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.File) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.File))})
+		field.SetValueData([]byte(p.File))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.NotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NotAfter))})
+		field.SetValueData([]byte(p.NotAfter))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if len(p.RenewAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RenewAt))})
+		field.SetValueData([]byte(p.RenewAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Failures != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Failures)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.NextAttempt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NextAttempt))})
+		field.SetValueData([]byte(p.NextAttempt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.LastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastError))})
+		field.SetValueData([]byte(p.LastError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionGetResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Domains {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.CaDirUrl) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaDirUrl))})
+		field.SetValueData([]byte(p.CaDirUrl))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Email) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Email))})
+		field.SetValueData([]byte(p.Email))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.File) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.File))})
+		field.SetValueData([]byte(p.File))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.NotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NotAfter))})
+		field.SetValueData([]byte(p.NotAfter))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if len(p.RenewAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RenewAt))})
+		field.SetValueData([]byte(p.RenewAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.Failures != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Failures)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.NextAttempt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NextAttempt))})
+		field.SetValueData([]byte(p.NextAttempt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.LastError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastError))})
+		field.SetValueData([]byte(p.LastError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceEdgeCertificateActionListResponseDTO struct {
+	Items []*ResourceEdgeCertificateActionGetResponseDTO `json:"items,omitempty"`
+}
+
+func (p *ResourceEdgeCertificateActionListResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Items unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *ResourceEdgeCertificateActionGetResponseDTO
+				tmp = new(ResourceEdgeCertificateActionGetResponseDTO)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Items = append(p.Items, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Items unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *ResourceEdgeCertificateActionGetResponseDTO
+				tmp = new(ResourceEdgeCertificateActionGetResponseDTO)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Items = append(p.Items, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Items unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *ResourceEdgeCertificateActionGetResponseDTO
+				tmp = new(ResourceEdgeCertificateActionGetResponseDTO)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Items = append(p.Items, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceEdgeCertificateActionListResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Items {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Items {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceEdgeCertificateActionListResponseDTO) Append(w []byte) ([]byte, error) {
 	var field wire.Field
 	field.Tag.SetNumber(1)
 	for _, v := range p.Items {

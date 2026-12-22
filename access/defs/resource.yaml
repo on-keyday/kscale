@@ -607,6 +607,72 @@ resources:
                 fields:
                     - name: entries
                       type: "[]string"
+    # edge_certificate: a public TLS certificate the control plane obtains by ACME
+    # (DNS-01), renews in time by itself and delivers to every popcache node. The
+    # certificate and its key arrive as ONE file, "edge-cert-<name>.pem" (readonly
+    # field file), so a node never holds a new certificate with an old key. Name that
+    # file as both cert_path and key_path of popcache_config (the default
+    # certificate) or of an edge_site. ca_dir_url has no default: the CA, staging or
+    # production, is the declaration's to say. A certificate `acme obtain` stored for
+    # the same domains (same order) and CA is adopted, not requested again.
+    # delete stops the renewal and leaves the file on the nodes (and the stored
+    # pair, see `acme delete-cert`); delete + apply also forgets past failures and so
+    # tries again at once. With the built-in DNS server (not the cloudflare backend) do
+    # not list a domain and its wildcard together: it holds one challenge at a time.
+    # Renewal: service/edgecertificate; delivery: reconcile/edge_certificate.go.
+    - name: edge_certificate
+      description: A public TLS certificate obtained and renewed by ACME and delivered to every popcache node (declarative)
+      command_name: edge-certificate
+      monitor:
+          list: "List the edge's managed public TLS certificates: domains, expiry (not_after), planned renewal (renew_at), and failed renewal attempts with the last error."
+          get: "Get one managed edge certificate by name, with its expiry and renewal state."
+          diff: "Show the managed edge certificates that are missing, expiring or failing to renew, and the popcache nodes one was not delivered to."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          reconcile:
+              custom: true
+              dp_type: popcache
+          fields:
+              - name: name
+                type: string
+              - name: domains
+                type: "[]string"
+              - name: ca_dir_url
+                type: string
+              # email: the ACME account's contact, used only when the account at
+              # ca_dir_url is created. Optional.
+              - name: email
+                type: string
+              - name: file
+                type: string
+                readonly: true
+              - name: not_after
+                type: string
+                readonly: true
+              - name: renew_at
+                type: string
+                readonly: true
+              - name: failures
+                type: uint32
+                readonly: true
+              - name: next_attempt
+                type: string
+                readonly: true
+              - name: last_error
+                type: string
+                readonly: true
+      actions:
+          - name: diff
+            command_name: diff
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
     # open_port: carved from the router_management facade as a declarative
     # resource. Its spec carries a list-valued `ports` field ([]string, each
     # "proto:port" — tcp:80 / udp:443 / icmp:echo, the last permitting ICMP echo

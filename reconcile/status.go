@@ -86,6 +86,14 @@ func (s *Status) Withheld(resource, item string) []string {
 	return out
 }
 
+// WithheldOn returns the reasons node's last push of resource left something out,
+// by item. Not to be modified.
+func (s *Status) WithheldOn(resource, node string) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withheld[statusKey{resource, node}].items
+}
+
 // Record stores the outcome of pushing generation gen of resource's config to node
 // (err == nil means OK). now is passed in so callers can stamp a real time (the
 // generated reconcile loops pass time.Now()). An outcome older than the one already

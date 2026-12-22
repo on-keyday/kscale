@@ -69,6 +69,7 @@ import (
 	"github.com/on-keyday/kscale/service/cplanefile"
 	"github.com/on-keyday/kscale/service/dataplanenode"
 	"github.com/on-keyday/kscale/service/dpfile"
+	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/edgesite"
 	"github.com/on-keyday/kscale/service/iface"
 	"github.com/on-keyday/kscale/service/l4route"
@@ -601,6 +602,28 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		NotLoadedOn: func(hostname string) []string { return reconcileStatus.Withheld(reconcile.EdgeSiteResource, hostname) },
 		PushError:   func() error { return reconcileStatus.ResourceError(reconcile.EdgeSiteResource) },
 	})
+	// edge_certificate: public certificates obtained and renewed by ACME. The
+	// Renewer decides when; reconcile.EdgeCertificates delivers (both started below).
+	edgeCertStore, edgeCertRenewer := stores.edgeCert, stores.edgeCertRenewer
+	edgeCertRenewer.Issuer = &acme.Issuer{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx}
+	edgeCertRenewer.Logger = logger
+	service.RegisterEdgeCertificate(mgr, gd, &edgecertificate.Service{
+		Handlers: edgeCertStore,
+		Renewer:  edgeCertRenewer,
+		NotDelivered: func() []string {
+			var out []string
+			if err := reconcileStatus.ResourceError(reconcile.EdgeCertificateResource); err != nil {
+				out = append(out, err.Error())
+			}
+			for _, r := range reconcileStatus.Withheld(reconcile.EdgeCertificateResource, reconcile.EdgeCertificateReload) {
+				out = append(out, "delivered, but the TLS reload failed on "+r)
+			}
+			for _, r := range reconcileStatus.Withheld(reconcile.EdgeCertificateResource, reconcile.EdgeCertificateUnread) {
+				out = append(out, "not all certificates could be read for "+r)
+			}
+			return out
+		},
+	})
 	routerConfigStore := stores.routerConfig
 	service.RegisterRouterConfig(mgr, gd, routerConfigStore)
 	dnsConfigStore := stores.dnsConfig
@@ -694,7 +717,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
-	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx, SiteUses: edgeSiteStore.UsesFiles})
+	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx, SiteUses: edgeSiteStore.UsesFiles, ManagedBy: edgeCertStore.ManagedBy})
 
 	// Vip's desired-state store is shared with the reconcile loop (M3); its status
 	// (applied_on) is observed from the actual VIP set the dataplane reports.
@@ -802,7 +825,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterConnection(mgr, gd, &connection.Handlers{Endpoint: ep, Broker: broker})
 	// alert: deterministic evaluator over broker / stat cache / reconcile status / CA cert
 	// validity. Logs transitions (so they hit the log feed) and exposes the active set.
-	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger}
+	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses}
 	safe.Go(logger, "alert-evaluator", func() { alertEval.Run(ctx, 30*time.Second) })
 	service.RegisterAlert(mgr, gd, &alertsvc.Handlers{Eval: alertEval})
 	service.RegisterCplaneFile(mgr, gd, &cplanefile.Handlers{Store: cplaneFiles, InUse: func(name string) []string {
@@ -912,6 +935,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// (PopcacheControlService.SetSites), and again on the tick, on which the
 	// nodes re-read the certificate files.
 	reconcile.EdgeSites(ctx, edgeSiteStore, broker, reconcileStatus, logger, 30*time.Second)
+	// Deliver the managed public certificates to the popcache nodes, and renew them.
+	reconcile.EdgeCertificates(ctx, edgeCertRenewer, broker, reconcileStatus, logger, 30*time.Second)
+	edgeCertRenewer.Flush = desiredMgr.Flush
+	safe.Go(logger, "edge-certificate-renewal", func() { edgeCertRenewer.Run(ctx, time.Minute) })
 	// Reconcile each router node's desired connection config (hostname/login) onto
 	// that node (replaces ksdk's GenericControl set-router-* ops).
 	reconcile.RouterConfig(ctx, routerConfigStore, broker, reconcileStatus, logger)
@@ -973,6 +1000,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	wasmStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("wasm_module", gen) }
 	popcacheConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("popcache_config", gen) }
 	edgeSiteStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince(reconcile.EdgeSiteResource, gen) }
+	edgeCertStore.ConfirmPush = func(gen uint64) error {
+		return reconcileStatus.ResourceErrorSince(reconcile.EdgeCertificateResource, gen)
+	}
 	routerConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("router_config", gen) }
 	dnsConfigStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dns_config", gen) }
 	mtuStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("mtu", gen) }

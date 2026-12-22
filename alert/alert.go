@@ -22,6 +22,7 @@ import (
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/reconcile"
+	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/stats"
 )
 
@@ -30,6 +31,13 @@ const (
 	KindReconcileError = "reconcile_error"
 	KindAppError       = "app_error"
 	KindResourceHigh   = "resource_high"
+	// A managed public certificate (edge_certificate) that runs out, or that cannot
+	// be renewed. Node names the certificate: "edge_certificate/<name>".
+	KindEdgeCertExpiring = "edge_cert_expiring"
+	KindEdgeCertRenewal  = "edge_cert_renewal"
+	// A popcache node has the managed certificates but its TLS reload failed: it may
+	// go on serving an old one.
+	KindEdgeCertNotLoaded = "edge_cert_not_loaded"
 
 	SevWarning  = "warning"
 	SevCritical = "critical"
@@ -53,6 +61,8 @@ type Evaluator struct {
 	Reconcile *reconcile.Status
 	CA        *ca.CA
 	Logger    *slog.Logger
+	// EdgeCertificates returns the state of the managed public certificates (nil: none).
+	EdgeCertificates func() []edgecertificate.Status
 
 	// Thresholds (zero -> a sensible default in Run).
 	CertExpiryWarn time.Duration // alert when a connected node's cert expires within this
@@ -134,6 +144,21 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 	}
 
+	if e.EdgeCertificates != nil {
+		for _, st := range e.EdgeCertificates() {
+			for _, p := range st.Problems(now) {
+				kind, sev := KindEdgeCertRenewal, SevWarning
+				if p.Expiring {
+					kind = KindEdgeCertExpiring
+				}
+				if p.Critical {
+					sev = SevCritical
+				}
+				add(kind, sev, "edge_certificate/"+st.Name, p.Message)
+			}
+		}
+	}
+
 	for _, n := range e.Broker.Nodes() {
 		cn := n.CommonName
 
@@ -152,6 +177,10 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		// 2. reconcile push failing for this node, or objects its agent could not run.
 		if errs := reconcile.WithRefusedObjects(e.Reconcile.ErrorsForNode(cn), e.Stat.Get(cn)); len(errs) > 0 {
 			add(KindReconcileError, SevWarning, cn, strings.Join(errs, "; "))
+		}
+
+		if why := e.Reconcile.WithheldOn(reconcile.EdgeCertificateResource, cn)[reconcile.EdgeCertificateReload]; why != "" {
+			add(KindEdgeCertNotLoaded, SevWarning, cn, "renewed certificates delivered, but the TLS reload failed: "+why)
 		}
 
 		// 3 & 4: app state + host resource, from the stat cache.

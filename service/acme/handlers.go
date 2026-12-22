@@ -46,23 +46,28 @@ type Handlers struct {
 	// only delivers them: making them the default certificate too would replace
 	// the one of every other host.
 	SiteUses func(certPath, keyPath string) bool
+	// ManagedBy returns the edge_certificate declared for these domains and CA, or
+	// "". Obtain and DeleteCert refuse those.
+	ManagedBy func(domains []string, caDirURL string) string
 }
 
 var _ pb.AcmeServiceServer = (*Handlers)(nil)
 
 func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionObtainArgsDTO) (*pbaccess.ResourceAcmeActionObtainResponseDTO, error) {
-	provider := &dnsProvider{broker: h.Broker, logger: h.Logger, ctx: h.Ctx}
-	agent, err := encrypt.SetupAcme(h.CA, provider, req.Email, req.CaDirUrl)
-	if err != nil {
-		return nil, fmt.Errorf("acme setup: %w", err)
-	}
 	domains := splitDomains(req.Domain)
 	if len(domains) == 0 {
 		return nil, fmt.Errorf("acme obtain: no domain given")
 	}
-	res, err := agent.GetCertificate(ctx, h.Logger, domains)
+	// obtain writes files of its own and may make them the default certificate; a
+	// domain set edge_certificate manages is renewed and delivered by that alone.
+	if h.ManagedBy != nil {
+		if name := h.ManagedBy(domains, req.CaDirUrl); name != "" {
+			return nil, fmt.Errorf("acme obtain %s: edge_certificate %s obtains and renews this certificate (see its last_error; delete and apply it to try again at once)", req.Domain, name)
+		}
+	}
+	res, err := h.getCertificate(ctx, domains, req)
 	if err != nil {
-		return nil, fmt.Errorf("acme obtain %s: %w", req.Domain, err)
+		return nil, err
 	}
 
 	// Distribute the obtained cert/key to every popcache node over the transport. Written
@@ -139,6 +144,24 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 	}, nil
 }
 
+func (h *Handlers) getCertificate(ctx context.Context, domains []string, req *pbaccess.ResourceAcmeActionObtainArgsDTO) (*encrypt.AcmeResponse, error) {
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err // the caller left while another order ran
+	}
+	provider := &dnsProvider{broker: h.Broker, logger: h.Logger, ctx: h.Ctx}
+	agent, err := encrypt.SetupAcme(h.CA, provider, req.Email, req.CaDirUrl)
+	if err != nil {
+		return nil, fmt.Errorf("acme setup: %w", err)
+	}
+	res, err := agent.GetCertificate(ctx, h.Logger, domains)
+	if err != nil {
+		return nil, fmt.Errorf("acme obtain %s: %w", req.Domain, err)
+	}
+	return res, nil
+}
+
 // setup builds the AcmeAgent for a management op. No email is needed — the account is
 // loaded from CA storage (created on the first obtain); reconstructing it is cheap, so
 // each op is stateless (matching obtain's auto-setup). caDirURL selects the account.
@@ -176,6 +199,11 @@ func (h *Handlers) GetCert(ctx context.Context, req *pbaccess.ResourceAcmeAction
 }
 
 func (h *Handlers) DeleteCert(ctx context.Context, req *pbaccess.ResourceAcmeActionDeleteCertArgsDTO) (*pbaccess.ResourceAcmeActionDeleteCertResponseDTO, error) {
+	if h.ManagedBy != nil {
+		if name := h.ManagedBy(splitDomains(req.Domain), req.CaDirUrl); name != "" {
+			return nil, fmt.Errorf("acme delete-cert %s: edge_certificate %s would order it again at once; delete that first", req.Domain, name)
+		}
+	}
 	agent, err := h.setup(req.CaDirUrl)
 	if err != nil {
 		return nil, fmt.Errorf("acme setup: %w", err)

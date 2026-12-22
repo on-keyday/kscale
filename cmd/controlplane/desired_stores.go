@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log/slog"
+
 	"github.com/on-keyday/kscale/desiredstate"
 	"github.com/on-keyday/kscale/service/agentmemory"
 	"github.com/on-keyday/kscale/service/applyset"
@@ -9,6 +11,7 @@ import (
 	"github.com/on-keyday/kscale/service/container"
 	"github.com/on-keyday/kscale/service/dnsconfig"
 	"github.com/on-keyday/kscale/service/dpobject"
+	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/edgesite"
 	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/iface"
@@ -33,34 +36,37 @@ import (
 // holds. The control plane and `controlplane restore` both take them from here, so a
 // restore reads a backup's desired state into every store the control plane has.
 type desiredStores struct {
-	vip            *vip.Store
-	secret         *secret.Store
-	iface          *iface.Store
-	mtu            *mtu.Handlers
-	dnsConfig      *dnsconfig.Handlers
-	popcacheConfig *popcacheconfig.Handlers
-	edgeSite       *edgesite.Handlers
-	routerConfig   *routerconfig.Handlers
-	wasm           *wasmmodule.Handlers
-	openPort       *openport.Handlers
-	expectedNode   *expectednode.Handlers
-	nodeFile       *nodefile.Handlers
-	container      *container.Handlers
-	workloadSecret *workloadsecret.Store
-	l4lbObject     *l4lbobject.Handlers
-	l4Route        *l4route.Handlers
-	sourceBlock    *sourceblock.Handlers
-	bgpSpeaker     *bgpspeaker.Handlers
-	netService     *netservice.Handlers
-	connector      *connector.Handlers
-	netdpObject    *workloadnetdpobject.Handlers
-	podSubnet      *podsubnet.Handlers
-	dpObject       *dpobject.Handlers
-	agentMemory    *agentmemory.Handlers
-	applySet       *applyset.Handlers
+	vip             *vip.Store
+	secret          *secret.Store
+	iface           *iface.Store
+	mtu             *mtu.Handlers
+	dnsConfig       *dnsconfig.Handlers
+	popcacheConfig  *popcacheconfig.Handlers
+	edgeSite        *edgesite.Handlers
+	edgeCert        *edgecertificate.Handlers
+	edgeCertRenewer *edgecertificate.Renewer
+	routerConfig    *routerconfig.Handlers
+	wasm            *wasmmodule.Handlers
+	openPort        *openport.Handlers
+	expectedNode    *expectednode.Handlers
+	nodeFile        *nodefile.Handlers
+	container       *container.Handlers
+	workloadSecret  *workloadsecret.Store
+	l4lbObject      *l4lbobject.Handlers
+	l4Route         *l4route.Handlers
+	sourceBlock     *sourceblock.Handlers
+	bgpSpeaker      *bgpspeaker.Handlers
+	netService      *netservice.Handlers
+	connector       *connector.Handlers
+	netdpObject     *workloadnetdpobject.Handlers
+	podSubnet       *podsubnet.Handlers
+	dpObject        *dpobject.Handlers
+	agentMemory     *agentmemory.Handlers
+	applySet        *applyset.Handlers
 }
 
 func newDesiredStores() *desiredStores {
+	edgeCert := edgecertificate.New()
 	return &desiredStores{
 		vip:            vip.NewStore(),
 		secret:         secret.NewStore(),
@@ -69,24 +75,27 @@ func newDesiredStores() *desiredStores {
 		dnsConfig:      dnsconfig.New(),
 		popcacheConfig: popcacheconfig.New(),
 		edgeSite:       edgesite.New(),
-		routerConfig:   routerconfig.New(),
-		wasm:           wasmmodule.New(),
-		openPort:       openport.New(),
-		expectedNode:   expectednode.New(),
-		nodeFile:       nodefile.New(),
-		container:      container.New(),
-		workloadSecret: workloadsecret.New(),
-		l4lbObject:     l4lbobject.New(),
-		l4Route:        l4route.New(),
-		sourceBlock:    sourceblock.New(),
-		bgpSpeaker:     bgpspeaker.New(),
-		netService:     netservice.New(),
-		connector:      connector.New(),
-		netdpObject:    workloadnetdpobject.New(),
-		podSubnet:      podsubnet.New(),
-		dpObject:       dpobject.New(),
-		agentMemory:    agentmemory.New(),
-		applySet:       applyset.New(),
+		edgeCert:       edgeCert,
+		// Without an issuer it only holds the renewal states; run gives it one.
+		edgeCertRenewer: edgecertificate.NewRenewer(edgeCert, nil, slog.New(slog.DiscardHandler)),
+		routerConfig:    routerconfig.New(),
+		wasm:            wasmmodule.New(),
+		openPort:        openport.New(),
+		expectedNode:    expectednode.New(),
+		nodeFile:        nodefile.New(),
+		container:       container.New(),
+		workloadSecret:  workloadsecret.New(),
+		l4lbObject:      l4lbobject.New(),
+		l4Route:         l4route.New(),
+		sourceBlock:     sourceblock.New(),
+		bgpSpeaker:      bgpspeaker.New(),
+		netService:      netservice.New(),
+		connector:       connector.New(),
+		netdpObject:     workloadnetdpobject.New(),
+		podSubnet:       podsubnet.New(),
+		dpObject:        dpobject.New(),
+		agentMemory:     agentmemory.New(),
+		applySet:        applyset.New(),
 	}
 }
 
@@ -100,6 +109,8 @@ func (s *desiredStores) register(m *desiredstate.Manager) {
 	m.Register("dns_config", s.dnsConfig)
 	m.Register("popcache_config", s.popcacheConfig)
 	m.Register("edge_site", s.edgeSite)
+	m.Register("edge_certificate", s.edgeCert)
+	m.Register("edge_certificate_renewal", s.edgeCertRenewer)
 	m.Register("router_config", s.routerConfig)
 	m.Register("wasm_module", s.wasm)
 	m.Register("open_port", s.openPort)

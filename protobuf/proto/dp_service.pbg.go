@@ -4016,6 +4016,7 @@ type DataplaneServiceSendFileRequest struct {
 	FileName string `json:"file_name,omitempty"`
 	SaveAs   string `json:"save_as,omitempty"`
 	Content  []byte `json:"content,omitempty"`
+	Private  bool   `json:"private,omitempty"`
 }
 
 func (p *DataplaneServiceSendFileRequest) Read(data io.Reader) error {
@@ -4047,6 +4048,12 @@ func (p *DataplaneServiceSendFileRequest) Read(data io.Reader) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Private unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Private = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -4082,6 +4089,12 @@ func (p *DataplaneServiceSendFileRequest) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Private unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Private = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -4114,6 +4127,12 @@ func (p *DataplaneServiceSendFileRequest) Decode(data []byte) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Private unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Private = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -4151,6 +4170,20 @@ func (p *DataplaneServiceSendFileRequest) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(4)
+	if p.Private {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Private {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *DataplaneServiceSendFileRequest) EncodeBuffer(w *bytes.Buffer) error {
@@ -4178,6 +4211,20 @@ func (p *DataplaneServiceSendFileRequest) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Content))})
 		field.SetValueData(p.Content)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Private {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Private {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -4213,6 +4260,22 @@ func (p *DataplaneServiceSendFileRequest) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Content))})
 		field.SetValueData(p.Content)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Private {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Private {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

@@ -343,6 +343,30 @@ message ResourceDpOperationsActionRealtimeStatsArgsDTO {
 message ResourceDpOperationsActionReportStatusArgsDTO {
 }
 
+message ResourceEdgeCertificateActionApplyArgsDTO {
+    string name = 1;
+    repeated string domains = 2;
+    string ca_dir_url = 3;
+    string email = 4;
+    uint64 expect_revision = 5;
+    bool expect_absent = 6;
+}
+
+message ResourceEdgeCertificateActionDeleteArgsDTO {
+    string name = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceEdgeCertificateActionDiffArgsDTO {
+}
+
+message ResourceEdgeCertificateActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceEdgeCertificateActionListArgsDTO {
+}
+
 message ResourceEdgeSiteActionApplyArgsDTO {
     string hostname = 1;
     string cert_path = 2;
@@ -1208,6 +1232,46 @@ message ResourceDpObjectActionGetResponseDTO {
 
 message ResourceDpObjectActionListResponseDTO {
     repeated ResourceDpObjectActionGetResponseDTO items = 1;
+}
+
+message ResourceEdgeCertificateActionApplyResponseDTO {
+    string name = 1;
+    repeated string domains = 2;
+    string ca_dir_url = 3;
+    string email = 4;
+    string file = 5;
+    string not_after = 6;
+    string renew_at = 7;
+    uint32 failures = 8;
+    string next_attempt = 9;
+    string last_error = 10;
+    uint64 revision = 11;
+}
+
+message ResourceEdgeCertificateActionDeleteResponseDTO {
+    string name = 1;
+}
+
+message ResourceEdgeCertificateActionDiffResponseDTO {
+    repeated string entries = 1;
+}
+
+message ResourceEdgeCertificateActionGetResponseDTO {
+    string name = 1;
+    repeated string domains = 2;
+    string ca_dir_url = 3;
+    string email = 4;
+    string file = 5;
+    string not_after = 6;
+    string renew_at = 7;
+    uint32 failures = 8;
+    string next_attempt = 9;
+    string last_error = 10;
+    uint64 revision = 11;
+}
+
+message ResourceEdgeCertificateActionListResponseDTO {
+    repeated ResourceEdgeCertificateActionGetResponseDTO items = 1;
 }
 
 message ResourceEdgeSiteActionApplyResponseDTO {

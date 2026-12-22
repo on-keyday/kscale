@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -35,7 +36,13 @@ func keyAuthToValue(keyAuth string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
+// challengeTimeout bounds one challenge fan-out: a dns node that never answers
+// must not hold up every later order.
+const challengeTimeout = 30 * time.Second
+
 func (p *dnsProvider) fanout(setup bool, domain, value string) error {
+	ctx, cancel := context.WithTimeout(p.ctx, challengeTimeout)
+	defer cancel()
 	peers := p.broker.List("dns")
 	if len(peers) == 0 {
 		return fmt.Errorf("acme dns-01: no dns dataplane node connected")
@@ -44,9 +51,9 @@ func (p *dnsProvider) fanout(setup bool, domain, value string) error {
 		c := pb.NewDnsControlServiceClient(rpc.NewTrsfStreamSource(peer.Streams(), p.logger))
 		var err error
 		if setup {
-			_, err = c.SetupAcmeChallenge(p.ctx, &pb.DnsControlServiceSetupAcmeChallengeRequest{Domain: domain, Token: value})
+			_, err = c.SetupAcmeChallenge(ctx, &pb.DnsControlServiceSetupAcmeChallengeRequest{Domain: domain, Token: value})
 		} else {
-			_, err = c.CleanupAcmeChallenge(p.ctx, &pb.DnsControlServiceCleanupAcmeChallengeRequest{Domain: domain, Token: value})
+			_, err = c.CleanupAcmeChallenge(ctx, &pb.DnsControlServiceCleanupAcmeChallengeRequest{Domain: domain, Token: value})
 		}
 		if err != nil {
 			return fmt.Errorf("acme dns-01 %s on %s: %w", domain, peer.CommonName(), err)

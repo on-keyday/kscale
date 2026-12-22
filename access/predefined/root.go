@@ -79,6 +79,13 @@ func Resources() []access.ResourceTemplate {
 			ResourceEdgeSiteActionDelete,
 			ResourceEdgeSiteActionDiff,
 		}),
+		access.NewResourceTemplate("edge_certificate", nil, []access.Attribute{}, []access.Action{
+			ResourceEdgeCertificateActionApply,
+			ResourceEdgeCertificateActionGet,
+			ResourceEdgeCertificateActionList,
+			ResourceEdgeCertificateActionDelete,
+			ResourceEdgeCertificateActionDiff,
+		}),
 		access.NewResourceTemplate("open_port", nil, []access.Attribute{}, []access.Action{
 			ResourceOpenPortActionApply,
 			ResourceOpenPortActionList,
@@ -506,6 +513,29 @@ const ResourceEdgeSiteActionDeleteArgHostname = "hostname"
 const ResourceEdgeSiteActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceEdgeSiteActionDiff = access.NewAction("diff", []string{})
+
+const ResourceEdgeCertificate = "edge_certificate"
+
+var ResourceEdgeCertificateActionApply = access.NewAction("apply", []string{"name", "domains", "ca_dir_url", "email", "expect_revision", "expect_absent"})
+
+const ResourceEdgeCertificateActionApplyArgName = "name"
+const ResourceEdgeCertificateActionApplyArgDomains = "domains"
+const ResourceEdgeCertificateActionApplyArgCaDirUrl = "ca_dir_url"
+const ResourceEdgeCertificateActionApplyArgEmail = "email"
+const ResourceEdgeCertificateActionApplyArgExpectRevision = "expect_revision"
+const ResourceEdgeCertificateActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceEdgeCertificateActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceEdgeCertificateActionGetArgName = "name"
+
+var ResourceEdgeCertificateActionList = access.NewAction("list", []string{})
+var ResourceEdgeCertificateActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
+
+const ResourceEdgeCertificateActionDeleteArgName = "name"
+const ResourceEdgeCertificateActionDeleteArgExpectRevision = "expect_revision"
+
+var ResourceEdgeCertificateActionDiff = access.NewAction("diff", []string{})
 
 const ResourceOpenPort = "open_port"
 
@@ -1557,6 +1587,38 @@ var PolicyAllowRealtimeStatsAccess = policy.NewAndPolicy("AllowRealtimeStatsAcce
 	),
 )
 
+var PolicyEdgeCertificateManager = policy.NewAndPolicy("EdgeCertificateManager",
+	policy.MustParsePolicy("ResourceIsEdgeCertificate", "$resource.name == `edge_certificate`"),
+	policy.NewOrPolicy("EdgeCertificateManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("EdgeCertificateManager",
+		policy.NewAndPolicy("CanManageEdgeCertificates",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyEdgeCertificateMonitor = policy.NewAndPolicy("EdgeCertificateMonitor",
+	policy.MustParsePolicy("ResourceIsEdgeCertificate", "$resource.name == `edge_certificate`"),
+	policy.NewOrPolicy("EdgeCertificateMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+	),
+	policy.NewOrPolicy("EdgeCertificateMonitor",
+		policy.NewAndPolicy("CanEdgeCertificateMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 var PolicyEdgeSiteManager = policy.NewAndPolicy("EdgeSiteManager",
 	policy.MustParsePolicy("ResourceIsEdgeSite", "$resource.name == `edge_site`"),
 	policy.NewOrPolicy("EdgeSiteManagerActions",
@@ -2298,6 +2360,8 @@ func AllowPolicies() []access.Policy {
 		PolicyDpFileManager,
 		PolicyDpObjectManager,
 		PolicyAllowRealtimeStatsAccess,
+		PolicyEdgeCertificateManager,
+		PolicyEdgeCertificateMonitor,
 		PolicyEdgeSiteManager,
 		PolicyEdgeSiteMonitor,
 		PolicyExpectedNodeManager,
@@ -2885,6 +2949,41 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Allow: []access.Policy{
 				PolicyAllowL4LBFileDownload,
 				PolicyAllowPoPCacheFileDownload,
+			},
+		},
+	},
+	"edge_certificate": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeCertificateManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeCertificateManager,
+				PolicyEdgeCertificateMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeCertificateManager,
+				PolicyEdgeCertificateMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeCertificateManager,
+			},
+		},
+		"diff": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyEdgeCertificateManager,
+				PolicyEdgeCertificateMonitor,
 			},
 		},
 	},

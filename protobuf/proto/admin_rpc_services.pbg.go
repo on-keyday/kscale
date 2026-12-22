@@ -936,6 +936,136 @@ func RegisterEdgeSiteServiceServer(reg rpc.Registry, impl EdgeSiteServiceServer)
 		})
 }
 
+type EdgeCertificateServiceServer interface {
+	Apply(context.Context, *access.ResourceEdgeCertificateActionApplyArgsDTO) (*access.ResourceEdgeCertificateActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceEdgeCertificateActionGetArgsDTO) (*access.ResourceEdgeCertificateActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceEdgeCertificateActionListArgsDTO) (*access.ResourceEdgeCertificateActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceEdgeCertificateActionDeleteArgsDTO) (*access.ResourceEdgeCertificateActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceEdgeCertificateActionDiffArgsDTO) (*access.ResourceEdgeCertificateActionDiffResponseDTO, error)
+}
+
+type UnimplementedEdgeCertificateServiceServer struct {
+}
+
+func (s *UnimplementedEdgeCertificateServiceServer) Apply(context.Context, *access.ResourceEdgeCertificateActionApplyArgsDTO) (*access.ResourceEdgeCertificateActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeCertificateService.Apply not implemented")
+}
+
+func (s *UnimplementedEdgeCertificateServiceServer) Get(context.Context, *access.ResourceEdgeCertificateActionGetArgsDTO) (*access.ResourceEdgeCertificateActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeCertificateService.Get not implemented")
+}
+
+func (s *UnimplementedEdgeCertificateServiceServer) List(context.Context, *access.ResourceEdgeCertificateActionListArgsDTO) (*access.ResourceEdgeCertificateActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeCertificateService.List not implemented")
+}
+
+func (s *UnimplementedEdgeCertificateServiceServer) Delete(context.Context, *access.ResourceEdgeCertificateActionDeleteArgsDTO) (*access.ResourceEdgeCertificateActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeCertificateService.Delete not implemented")
+}
+
+func (s *UnimplementedEdgeCertificateServiceServer) Diff(context.Context, *access.ResourceEdgeCertificateActionDiffArgsDTO) (*access.ResourceEdgeCertificateActionDiffResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.EdgeCertificateService.Diff not implemented")
+}
+
+type EdgeCertificateServiceClient interface {
+	Apply(context.Context, *access.ResourceEdgeCertificateActionApplyArgsDTO) (*access.ResourceEdgeCertificateActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceEdgeCertificateActionGetArgsDTO) (*access.ResourceEdgeCertificateActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceEdgeCertificateActionListArgsDTO) (*access.ResourceEdgeCertificateActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceEdgeCertificateActionDeleteArgsDTO) (*access.ResourceEdgeCertificateActionDeleteResponseDTO, error)
+	Diff(context.Context, *access.ResourceEdgeCertificateActionDiffArgsDTO) (*access.ResourceEdgeCertificateActionDiffResponseDTO, error)
+}
+
+type DefaultEdgeCertificateServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultEdgeCertificateServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceEdgeCertificateActionApplyArgsDTO) (*access.ResourceEdgeCertificateActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeCertificateActionApplyArgsDTO, access.ResourceEdgeCertificateActionApplyResponseDTO](arg0, "ksdk.rpc.EdgeCertificateService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultEdgeCertificateServiceClient) Get(arg0 context.Context, arg1 *access.ResourceEdgeCertificateActionGetArgsDTO) (*access.ResourceEdgeCertificateActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeCertificateActionGetArgsDTO, access.ResourceEdgeCertificateActionGetResponseDTO](arg0, "ksdk.rpc.EdgeCertificateService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultEdgeCertificateServiceClient) List(arg0 context.Context, arg1 *access.ResourceEdgeCertificateActionListArgsDTO) (*access.ResourceEdgeCertificateActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeCertificateActionListArgsDTO, access.ResourceEdgeCertificateActionListResponseDTO](arg0, "ksdk.rpc.EdgeCertificateService", "List", c.stream, arg1)
+}
+
+func (c *DefaultEdgeCertificateServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceEdgeCertificateActionDeleteArgsDTO) (*access.ResourceEdgeCertificateActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeCertificateActionDeleteArgsDTO, access.ResourceEdgeCertificateActionDeleteResponseDTO](arg0, "ksdk.rpc.EdgeCertificateService", "Delete", c.stream, arg1)
+}
+
+func (c *DefaultEdgeCertificateServiceClient) Diff(arg0 context.Context, arg1 *access.ResourceEdgeCertificateActionDiffArgsDTO) (*access.ResourceEdgeCertificateActionDiffResponseDTO, error) {
+	return wire.NewCall[access.ResourceEdgeCertificateActionDiffArgsDTO, access.ResourceEdgeCertificateActionDiffResponseDTO](arg0, "ksdk.rpc.EdgeCertificateService", "Diff", c.stream, arg1)
+}
+
+func NewEdgeCertificateServiceClient(stream *wire.StreamSource) EdgeCertificateServiceClient {
+	return &DefaultEdgeCertificateServiceClient{stream: stream}
+}
+
+func RegisterEdgeCertificateServiceServer(reg rpc.Registry, impl EdgeCertificateServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.EdgeCertificateService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeCertificateActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeCertificateService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeCertificateActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeCertificateService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeCertificateActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeCertificateService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeCertificateActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.EdgeCertificateService", "Diff",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceEdgeCertificateActionDiffArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Diff(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type OpenPortServiceServer interface {
 	Apply(context.Context, *access.ResourceOpenPortActionApplyArgsDTO) (*access.ResourceOpenPortActionApplyResponseDTO, error)
 	List(context.Context, *access.ResourceOpenPortActionListArgsDTO) (*access.ResourceOpenPortActionListResponseDTO, error)

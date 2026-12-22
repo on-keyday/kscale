@@ -106,6 +106,17 @@ func RegisterEdgeSite(mgr *rpc.RPCManager, gd GateDeps, inner pb.EdgeSiteService
 	})
 }
 
+// RegisterEdgeCertificate wraps inner in EdgeCertificateGated (authz + audit) and registers it.
+func RegisterEdgeCertificate(mgr *rpc.RPCManager, gd GateDeps, inner pb.EdgeCertificateServiceServer) {
+	pb.RegisterEdgeCertificateServiceServer(mgr, &EdgeCertificateGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceEdgeCertificate],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterOpenPort wraps inner in OpenPortGated (authz + audit) and registers it.
 func RegisterOpenPort(mgr *rpc.RPCManager, gd GateDeps, inner pb.OpenPortServiceServer) {
 	pb.RegisterOpenPortServiceServer(mgr, &OpenPortGated{

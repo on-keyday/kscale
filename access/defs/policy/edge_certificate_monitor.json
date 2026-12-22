@@ -1,0 +1,26 @@
+{
+    "name": "EdgeCertificateMonitor",
+    "policy": "Allow",
+    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: managed edge certificates with their expiry and renewal state (list/get) and what is wrong with them (diff, a read-only query); no response carries a private key; apply/delete stay admin-only in EdgeCertificateManager.",
+    "resource": "edge_certificate",
+    "action": [
+        "list",
+        "get",
+        "diff"
+    ],
+    "or": [
+        {
+            "name": "CanEdgeCertificateMonitor",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                }
+            ]
+        }
+    ]
+}

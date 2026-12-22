@@ -1192,9 +1192,11 @@ func (s *Server) loadKeyPair(certPath, keyPath string) (*tls.Certificate, error)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read certificate file: %w", err)
 	}
-	keyData, err := s.FileDir.ReadFile(keyPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read key file: %w", err)
+	keyData := certData // one file may hold both (edge_certificate); read once, it is one version
+	if keyPath != certPath {
+		if keyData, err = s.FileDir.ReadFile(keyPath); err != nil {
+			return nil, fmt.Errorf("failed to read key file: %w", err)
+		}
 	}
 	cert, err := tls.X509KeyPair(certData, keyData)
 	if err != nil {
@@ -1405,7 +1407,7 @@ func (s *Server) SetQlogEnabled(enabled bool) {
 // its previous certificate, the others are replaced, and the error names it.
 func (s *Server) ReloadTlsCert() error {
 	siteErr := s.reloadSites("")
-	if len(s.sites.load()) > 0 && !s.hasDefaultCertPath() {
+	if !s.hasDefaultCertPath() {
 		return siteErr // there is no default to reload
 	}
 	return errors.Join(s.reloadDefaultCert(), siteErr)

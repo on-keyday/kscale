@@ -130,47 +130,79 @@ func (a *AcmeAgent) DeleteCertificate(ctx context.Context, logger *slog.Logger, 
 	return nil
 }
 
-func (a *AcmeAgent) GetCertificate(ctx context.Context, logger *slog.Logger, domain []string) (*AcmeResponse, error) {
-	domainCertKey := domainNameKey(domain, a.caDirURL)
-	priv, pubKey, err := a.ca.LoadKeyPair(letsEncryptStorageKey, domainCertKey)
-	if err == nil {
-		// check public key expiry
-		x509Pub, err := x509.ParseCertificates(pubKey)
-		if err != nil {
-			return nil, fmt.Errorf("acme agent: failed to parse existing certificate for domain %s: %w", domain, err)
-		}
-		if len(x509Pub) == 0 {
-			return nil, fmt.Errorf("acme agent: no certificates found in stored cert for domain %s", domain)
-		}
-		// assume first cert is domain cert
-		cert := x509Pub[0]
-		if cert.NotAfter.After(time.Now().AddDate(0, 1, 0)) {
-			// convert to pem
-			pem := bytes.NewBuffer(nil)
-			for _, c := range x509Pub {
-				pem.Write(certcrypto.PEMEncode(certcrypto.DERCertificateBytes(c.Raw)))
-			}
-			priv := certcrypto.PEMEncode(priv)
-			return &AcmeResponse{
-				Certificates: x509Pub,
-				PrivateKey:   priv,
-				CertPEM:      pem.Bytes(),
-				KeyPEM:       priv,
-				Cached:       true,
-			}, nil
-		}
-		// else expired or expiring soon, obtain new cert
-		logger.Info("acme agent: certificate for domain is expiring soon or expired, obtaining new certificate", "domain", domain)
-	} else if !errors.Is(err, storage.ErrNotExist) {
+// StoredCertificate returns the certificate and key the CA storage holds for
+// domain (in this order) from the CA at caDirURL, or an error wrapping
+// storage.ErrNotExist. It does not contact the CA.
+func StoredCertificate(caStorage *ca.CA, domain []string, caDirURL string) (*AcmeResponse, error) {
+	priv, der, err := caStorage.LoadKeyPair(letsEncryptStorageKey, domainNameKey(domain, caDirURL))
+	if err != nil {
 		return nil, fmt.Errorf("acme agent: failed to load existing certificate for domain %s: %w", domain, err)
-	} else {
-		logger.Info("acme agent: no existing certificate for domain, obtaining new certificate", "domain", domain)
 	}
-	response, err := a.Client.Certificate.Obtain(certificate.ObtainRequest{
+	certs, err := x509.ParseCertificates(der)
+	if err != nil {
+		return nil, fmt.Errorf("acme agent: failed to parse existing certificate for domain %s: %w", domain, err)
+	}
+	if len(certs) == 0 {
+		return nil, fmt.Errorf("acme agent: no certificates found in stored cert for domain %s", domain)
+	}
+	var chain bytes.Buffer
+	for _, c := range certs {
+		chain.Write(certcrypto.PEMEncode(certcrypto.DERCertificateBytes(c.Raw)))
+	}
+	return &AcmeResponse{
+		Certificates: certs, // the first is the domain's
+		PrivateKey:   priv,
+		CertPEM:      chain.Bytes(),
+		KeyPEM:       certcrypto.PEMEncode(priv),
+		Cached:       true,
+	}, nil
+}
+
+// GetCertificate returns the stored certificate for domain, or orders one when
+// there is none or its renewal is due (RenewAt, without asking the CA).
+func (a *AcmeAgent) GetCertificate(ctx context.Context, logger *slog.Logger, domain []string) (*AcmeResponse, error) {
+	stored, err := StoredCertificate(a.ca, domain, a.caDirURL)
+	if errors.Is(err, storage.ErrNotExist) {
+		logger.Info("acme agent: no existing certificate for domain, obtaining new certificate", "domain", domain)
+		return a.OrderCertificate(domain, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	leaf := stored.Certificates[0]
+	if time.Now().Before(RenewAt(leaf.NotBefore, leaf.NotAfter, nil, 0)) {
+		return stored, nil
+	}
+	logger.Info("acme agent: certificate for domain is expiring soon or expired, obtaining new certificate", "domain", domain)
+	return a.OrderCertificate(domain, nil)
+}
+
+// RenewalInfo asks the CA when to renew leaf (ARI, RFC 9773). retryAfter is when
+// the CA wants to be asked again, 0 if it does not say.
+func (a *AcmeAgent) RenewalInfo(leaf *x509.Certificate) (w Window, retryAfter time.Duration, err error) {
+	info, err := a.Client.Certificate.GetRenewalInfo(certificate.RenewalInfoRequest{Cert: leaf})
+	if err != nil {
+		return Window{}, 0, fmt.Errorf("acme agent: renewal info: %w", err)
+	}
+	return Window{Start: info.SuggestedWindow.Start, End: info.SuggestedWindow.End}, info.RetryAfter, nil
+}
+
+// OrderCertificate orders a new certificate for domain and stores it. replaces is
+// the certificate it takes the place of (nil: none), which the order names to a
+// CA that has ARI (RFC 9773 section 5). The CA may refuse the order because of it;
+// the same order without it is as valid.
+func (a *AcmeAgent) OrderCertificate(domain []string, replaces *x509.Certificate) (*AcmeResponse, error) {
+	req := certificate.ObtainRequest{
 		Domains:        domain,
 		Bundle:         true,
 		PreferredChain: "ISRG Root X1", // Let's Encrypt default
-	})
+	}
+	if replaces != nil {
+		if id, err := certificate.MakeARICertID(replaces); err == nil {
+			req.ReplacesCertID = id
+		}
+	}
+	response, err := a.Client.Certificate.Obtain(req)
 	if err != nil {
 		return nil, fmt.Errorf("acme agent: failed to obtain certificate for domain %s: %w", domain, err)
 	}
@@ -196,7 +228,7 @@ func (a *AcmeAgent) GetCertificate(ctx context.Context, logger *slog.Logger, dom
 		return nil, fmt.Errorf("acme agent: obtained private key for domain %s is not a crypto.Signer", domain)
 	}
 	// store cert and key
-	err = a.ca.SaveOrUpdateKeyPair(letsEncryptStorageKey, serial, domainCertKey, storage.ValidityInfo{
+	err = a.ca.SaveOrUpdateKeyPair(letsEncryptStorageKey, serial, domainNameKey(domain, a.caDirURL), storage.ValidityInfo{
 		NotBefore: certs[0].NotBefore,
 		NotAfter:  certs[0].NotAfter,
 	}, signer, certBytes)
