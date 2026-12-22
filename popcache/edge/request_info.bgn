@@ -148,6 +148,58 @@ format FetchResponseInfo:
     else:
         header :Header
 
+# Host callback: state that outlives the request, kept per module on this node.
+# Guest encodes a StateRequest and calls state(req_ptr, req_size, out_ptr,
+# out_size) -> total size of the encoded StateResponse. As with get_request_body,
+# a total > out_size means the buffer was too small: a get can be called again
+# with a larger one. 0 = nothing was done: bad encoding, an out buffer under 21
+# bytes (the longest answer to a write, so none is done without the module
+# learning it), or the module was unregistered as the request started.
+#
+# All operations go through this one function, and a request has every field
+# whatever its op is: a module built for a newer op still starts on a host that
+# knows the function but not the op, and is answered `unsupported`.
+enum StateOp:
+    :u8
+    get
+    set
+    add # value += delta, a missing key counts as 0. The value is a u64 (8 bytes, little endian)
+    delete
+
+# When a write (set, add, delete) is done; otherwise it is answered `conflict`.
+enum StateCond:
+    :u8
+    always
+    absent # only if the key has no value
+    version # only if the key has a value and its version is the given one
+
+format StateRequest:
+    op :StateOp
+    cond :StateCond
+    version :u64 # for StateCond.version
+    ttl_ms :u32 # set, add: the value expires this long from now; 0 = host default, clamped by a host-side maximum
+    keep_expiry :u1 # set, add: a key that has a value keeps its expiry (ttl_ms is for a new one)
+    reserved :u7
+    delta :u64 # add: wraps around, so a negative one is its two's complement
+    key :String
+    value_len :u32
+    value :[value_len]u8 # set
+
+enum StateResult:
+    :u8
+    ok
+    not_found # get, delete: never written, expired, deleted or evicted
+    conflict # the condition does not hold; nothing was changed
+    too_large # key or value over the host's limit; nothing was changed
+    not_number # add: the value is not 8 bytes; nothing was changed
+    unsupported # the host does not know the op or the condition
+
+format StateResponse:
+    result :StateResult
+    version :u64 # get, set, add: the value's version. It changes with every write and never comes back for the key
+    value_len :u32
+    value :[value_len]u8 # get: the value; add: the new one
+
 enum DiffDataType:
     :u8
     header # for multiple fields

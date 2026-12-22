@@ -3538,6 +3538,10 @@ type PopcacheStat struct {
 	CacheBytes                  uint64 `json:"cache_bytes,omitempty"`
 	CacheEvictionsTotal         uint64 `json:"cache_evictions_total,omitempty"`
 	CacheTooLargeTotal          uint64 `json:"cache_too_large_total,omitempty"`
+	WasmStateEntries            uint64 `json:"wasm_state_entries,omitempty"`
+	WasmStateBytes              uint64 `json:"wasm_state_bytes,omitempty"`
+	WasmStateEvictionsTotal     uint64 `json:"wasm_state_evictions_total,omitempty"`
+	WasmStateTooLargeTotal      uint64 `json:"wasm_state_too_large_total,omitempty"`
 }
 
 func (p *PopcacheStat) Read(data io.Reader) error {
@@ -3743,6 +3747,30 @@ func (p *PopcacheStat) Read(data io.Reader) error {
 				return fmt.Errorf("field CacheTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.CacheTooLargeTotal = uint64((*val).Value)
+		case 33:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateEntries unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateEntries = uint64((*val).Value)
+		case 34:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateBytes = uint64((*val).Value)
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateEvictionsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateEvictionsTotal = uint64((*val).Value)
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateTooLargeTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3952,6 +3980,30 @@ func (p *PopcacheStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field CacheTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.CacheTooLargeTotal = uint64((*val).Value)
+		case 33:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateEntries unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateEntries = uint64((*val).Value)
+		case 34:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateBytes = uint64((*val).Value)
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateEvictionsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateEvictionsTotal = uint64((*val).Value)
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateTooLargeTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4158,6 +4210,30 @@ func (p *PopcacheStat) Decode(data []byte) error {
 				return fmt.Errorf("field CacheTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.CacheTooLargeTotal = uint64((*val).Value)
+		case 33:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateEntries unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateEntries = uint64((*val).Value)
+		case 34:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateBytes = uint64((*val).Value)
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateEvictionsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateEvictionsTotal = uint64((*val).Value)
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field WasmStateTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.WasmStateTooLargeTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4424,6 +4500,38 @@ func (p *PopcacheStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(33)
+	if p.WasmStateEntries != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateEntries)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(34)
+	if p.WasmStateBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(35)
+	if p.WasmStateEvictionsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateEvictionsTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(36)
+	if p.WasmStateTooLargeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateTooLargeTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -4680,6 +4788,38 @@ func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.CacheTooLargeTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.CacheTooLargeTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(33)
+	if p.WasmStateEntries != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateEntries)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(34)
+	if p.WasmStateBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(35)
+	if p.WasmStateEvictionsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateEvictionsTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(36)
+	if p.WasmStateTooLargeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateTooLargeTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -5002,6 +5142,46 @@ func (p *PopcacheStat) Append(w []byte) ([]byte, error) {
 	if p.CacheTooLargeTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.CacheTooLargeTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(33)
+	if p.WasmStateEntries != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateEntries)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(34)
+	if p.WasmStateBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(35)
+	if p.WasmStateEvictionsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateEvictionsTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(36)
+	if p.WasmStateTooLargeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateTooLargeTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

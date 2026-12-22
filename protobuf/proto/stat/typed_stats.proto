@@ -111,6 +111,10 @@ message PopcacheStat {
     uint64 cache_bytes = 30;
     uint64 cache_evictions_total = 31;
     uint64 cache_too_large_total = 32;
+    uint64 wasm_state_entries = 33;
+    uint64 wasm_state_bytes = 34;
+    uint64 wasm_state_evictions_total = 35;
+    uint64 wasm_state_too_large_total = 36;
 }
 
 message DnsStat {

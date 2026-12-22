@@ -149,6 +149,24 @@
         {
             "name": "cache_too_large_total",
             "type": "uint64"
+        },
+        {
+            "name": "wasm_state_entries",
+            "type": "uint64",
+            "kind": "gauge"
+        },
+        {
+            "name": "wasm_state_bytes",
+            "type": "uint64",
+            "kind": "gauge"
+        },
+        {
+            "name": "wasm_state_evictions_total",
+            "type": "uint64"
+        },
+        {
+            "name": "wasm_state_too_large_total",
+            "type": "uint64"
         }
     ]
 }

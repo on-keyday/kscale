@@ -137,19 +137,13 @@ type openStreams struct {
 	byClient map[netip.Prefix]int
 }
 
-// clientKey is who a stream counts against: an IPv4 address, or an IPv6 /64,
-// which one host has to itself.
+// clientKey is who a stream counts against (edge.ClientKey).
 func clientKey(remoteAddr string) netip.Prefix {
 	ap, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
 		return netip.Prefix{}
 	}
-	a, bits := ap.Addr().Unmap(), 64
-	if a.Is4() {
-		bits = 32
-	}
-	p, _ := a.Prefix(bits)
-	return p
+	return edge.ClientKey(ap.Addr())
 }
 
 // acquire takes a place for one more stream, or names the limit that is reached.

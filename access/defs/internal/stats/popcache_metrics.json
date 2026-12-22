@@ -263,6 +263,70 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_popcache_wasm_state_entries",
+            "help": "Popcache metric wasm_state_entries",
+            "long_name": "PopcacheWasmStateEntries",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.WasmStateEntries)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_wasm_state_bytes",
+            "help": "Popcache metric wasm_state_bytes",
+            "long_name": "PopcacheWasmStateBytes",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.WasmStateBytes)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_wasm_state_evictions_total",
+            "help": "Popcache metric wasm_state_evictions_total",
+            "long_name": "PopcacheWasmStateEvictionsTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.WasmStateEvictionsTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_wasm_state_too_large_total",
+            "help": "Popcache metric wasm_state_too_large_total",
+            "long_name": "PopcacheWasmStateTooLargeTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.WasmStateTooLargeTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

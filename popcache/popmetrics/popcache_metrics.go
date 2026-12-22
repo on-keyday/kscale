@@ -42,6 +42,10 @@ type PoPMetrics struct {
     CacheBytes uint64
     CacheEvictionsTotal uint64
     CacheTooLargeTotal uint64
+    WasmStateEntries uint64
+    WasmStateBytes uint64
+    WasmStateEvictionsTotal uint64
+    WasmStateTooLargeTotal uint64
 }
 
 type PoPMetricsWithLock struct {
@@ -639,6 +643,66 @@ func (p *PoPMetricsWithLock) IncrementCacheTooLargeTotal() {
     p.metrics.IncrementCacheTooLargeTotal()
 }
 
+func (p *PoPMetrics) SetWasmStateEntries(v uint64) {
+    atomic.StoreUint64(&p.WasmStateEntries, uint64(v))
+}
+
+func (p *PoPMetricsWithLock) SetWasmStateEntries(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetWasmStateEntries(v)
+}
+
+func (p *PoPMetrics) SetWasmStateBytes(v uint64) {
+    atomic.StoreUint64(&p.WasmStateBytes, uint64(v))
+}
+
+func (p *PoPMetricsWithLock) SetWasmStateBytes(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetWasmStateBytes(v)
+}
+
+func (p *PoPMetrics) AddWasmStateEvictionsTotal(v uint64) {
+    atomic.AddUint64(&p.WasmStateEvictionsTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementWasmStateEvictionsTotal() {
+    p.AddWasmStateEvictionsTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddWasmStateEvictionsTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddWasmStateEvictionsTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementWasmStateEvictionsTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementWasmStateEvictionsTotal()
+}
+
+func (p *PoPMetrics) AddWasmStateTooLargeTotal(v uint64) {
+    atomic.AddUint64(&p.WasmStateTooLargeTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementWasmStateTooLargeTotal() {
+    p.AddWasmStateTooLargeTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddWasmStateTooLargeTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddWasmStateTooLargeTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementWasmStateTooLargeTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementWasmStateTooLargeTotal()
+}
+
 type PoPMetricsMetricsInterface interface {
     AddRequestsTotal(v uint64)
     IncrementRequestsTotal()
@@ -699,6 +763,12 @@ type PoPMetricsMetricsInterface interface {
     IncrementCacheEvictionsTotal()
     AddCacheTooLargeTotal(v uint64)
     IncrementCacheTooLargeTotal()
+    SetWasmStateEntries(v uint64)
+    SetWasmStateBytes(v uint64)
+    AddWasmStateEvictionsTotal(v uint64)
+    IncrementWasmStateEvictionsTotal()
+    AddWasmStateTooLargeTotal(v uint64)
+    IncrementWasmStateTooLargeTotal()
 }
 
 func (p *PoPMetrics) String() string {
@@ -831,6 +901,22 @@ func (p *PoPMetrics) String() string {
  if p.CacheTooLargeTotal != 0 {
     if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("CacheTooLargeTotal: %v", p.CacheTooLargeTotal))
+ }
+ if p.WasmStateEntries != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("WasmStateEntries: %v", p.WasmStateEntries))
+ }
+ if p.WasmStateBytes != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("WasmStateBytes: %v", p.WasmStateBytes))
+ }
+ if p.WasmStateEvictionsTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("WasmStateEvictionsTotal: %v", p.WasmStateEvictionsTotal))
+ }
+ if p.WasmStateTooLargeTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("WasmStateTooLargeTotal: %v", p.WasmStateTooLargeTotal))
  }
     buf.WriteString("}")
     return buf.String()

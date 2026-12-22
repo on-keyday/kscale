@@ -88,6 +88,7 @@ type Server struct {
 	// cacheSynced is the cache's totals as of the last syncCacheMetrics.
 	cacheSyncMu sync.Mutex
 	cacheSynced cache.Stats
+	stateSynced edge.StateStats // likewise, of the wasm modules' state
 
 	// storedCert is popcache_config's certificate: the one for every server name
 	// no site is declared for, and for none (sites.go has the others).
@@ -288,6 +289,19 @@ func (s *Server) syncCacheMetrics() {
 	}
 }
 
+// syncStateMetrics drops what expired of the wasm modules' state and copies its
+// use into the popcache metrics, like syncCacheMetrics.
+func (s *Server) syncStateMetrics() {
+	s.cacheSyncMu.Lock()
+	defer s.cacheSyncMu.Unlock()
+	st := s.ec.SweepState()
+	s.connStat.SetWasmStateEntries(uint64(st.Entries))
+	s.connStat.SetWasmStateBytes(uint64(st.Bytes))
+	s.connStat.AddWasmStateEvictionsTotal(st.Evictions - s.stateSynced.Evictions)
+	s.connStat.AddWasmStateTooLargeTotal(st.TooLarge - s.stateSynced.TooLarge)
+	s.stateSynced = st
+}
+
 func (s *Server) sendMetrics(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -307,6 +321,7 @@ func (s *Server) sendMetrics(ctx context.Context) {
 				s.cache.Sweep()
 			}
 			s.syncCacheMetrics()
+			s.syncStateMetrics()
 			metricsCopy := s.connStat.GetMetrics()
 			originURL := s.originURL.Load()
 			ps := stat.PopcacheStat{

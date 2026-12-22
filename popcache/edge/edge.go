@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -41,6 +42,9 @@ type EdgeComputer interface {
 	// Answers: the request's module answers every request itself
 	// (ModuleSpec.Answers) — it must never fall through to the origin.
 	Answers(reqID uint64) bool
+	// SweepState removes what expired of the modules' state (state.go) and
+	// returns its use; to be called regularly.
+	SweepState() StateStats
 
 	ModifyRequest(ctx context.Context, reqID uint64, modify func(d []DiffData) error, shouldClear bool) error
 	ModifyResponse(ctx context.Context, reqID uint64, modify func(d []DiffData) error, shouldClear bool) error
@@ -321,6 +325,9 @@ type HandleContext struct {
 	// module's allowlist off this.
 	moduleID uint32
 	answers  bool // the module's ModuleSpec.Answers
+	// state is the module's store (state.go); nil if it was unregistered while the
+	// request started.
+	state *moduleState
 	// watchdog is the compute clock of the hook currently executing (set by
 	// callHook around the wasm call); blocking host calls pause it.
 	watchdog *computeWatchdog
@@ -413,6 +420,10 @@ type RoutingRegistry struct {
 	// segments longest-first, so the longest registered prefix wins.
 	prefixPathToID map[string]uint32
 	idToMethodPath map[uint32]*ModuleInfo
+	// idToState holds each registered module's state (state.go): made by the first
+	// Register of an id, kept by later ones, dropped by Unregister.
+	idToState     map[uint32]*moduleState
+	stateCounters *stateCounters
 }
 
 // indexKeys returns every map key under which info is (or should be) stored —
@@ -477,7 +488,23 @@ func (r *RoutingRegistry) Register(spec ModuleSpec, fileSize int64, digest [32]b
 		m[k] = spec.ID
 	}
 	r.idToMethodPath[spec.ID] = info
+	if r.idToState[spec.ID] == nil {
+		r.idToState[spec.ID] = newModuleState(defaultStateLimits, r.stateCounters)
+	}
 	return nil
+}
+
+// state returns the state of module id, nil if it is not registered.
+func (r *RoutingRegistry) state(id uint32) *moduleState {
+	r.registerRW.RLock()
+	defer r.registerRW.RUnlock()
+	return r.idToState[id]
+}
+
+func (r *RoutingRegistry) states() []*moduleState {
+	r.registerRW.RLock()
+	defer r.registerRW.RUnlock()
+	return slices.Collect(maps.Values(r.idToState))
 }
 
 // Current returns a copy of the registered module info for id, if any.
@@ -504,6 +531,7 @@ func (r *RoutingRegistry) Unregister(id uint32) error {
 		r.deleteKeys(info)
 	}
 	delete(r.idToMethodPath, id)
+	delete(r.idToState, id)
 	return nil
 }
 
@@ -626,6 +654,8 @@ func NewRoutingRegistry() *RoutingRegistry {
 		methodPathToID: make(map[string]uint32),
 		prefixPathToID: make(map[string]uint32),
 		idToMethodPath: make(map[uint32]*ModuleInfo),
+		idToState:      make(map[uint32]*moduleState),
+		stateCounters:  &stateCounters{},
 	}
 }
 
@@ -898,6 +928,7 @@ func (r *edgeComputing) initRequestHandler() error {
 	kscale.NewFunctionBuilder().WithFunc(r.hostFetch).Export("fetch")
 	kscale.NewFunctionBuilder().WithFunc(r.getFetchResponse).Export("get_fetch_response")
 	kscale.NewFunctionBuilder().WithFunc(r.getFetchBody).Export("get_fetch_body")
+	kscale.NewFunctionBuilder().WithFunc(r.hostState).Export("state")
 	_, err = kscale.Instantiate(context.Background())
 	if err != nil {
 		return fmt.Errorf("failed to instantiate kscale module: %w", err)
@@ -1409,6 +1440,7 @@ func (r *edgeComputing) StartRequest(ctx context.Context, p *http.Request) (uint
 		mod:      mod,
 		moduleID: moduleID,
 		answers:  spec.Answers,
+		state:    r.routing.state(moduleID),
 	}
 	r.handlerRW.Lock()
 	if _, exists := r.handleContext[reqID]; exists {

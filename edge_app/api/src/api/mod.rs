@@ -39,6 +39,12 @@ extern "C" {
     fn host_fetch(req_ptr: *const u8, req_size: u32) -> u32;
     fn get_fetch_response(id: u32, out_ptr: *mut u8, out_size: u32) -> u32;
     fn get_fetch_body(id: u32, out_ptr: *mut u8, out_size: u32) -> u32;
+
+    // state(req_ptr, req_size, out_ptr, out_size) -> total size of the encoded
+    // StateResponse (> out_size: a get may be called again with a larger buffer;
+    // 0 = nothing was done). See the state_* functions below.
+    #[link_name = "state"]
+    fn host_state(req_ptr: *const u8, req_size: u32, out_ptr: *mut u8, out_size: u32) -> u32;
 }
 
 // 1. 独自のロガー構造体を定義
@@ -532,6 +538,147 @@ pub fn fetch(
         headers: headers_out,
         body: pull_fetch(id, get_fetch_body),
     })
+}
+
+// State that outlives the request.
+//
+// Every request runs on a new instance, so statics are gone when it ends. The
+// state_* functions keep small values in the host, per module and per node:
+//
+// - It is best effort. Another node does not see it (the next connection of the
+//   same client may arrive there), a restart of popcache clears it, and when it is
+//   full the least recently used entries go. Have an answer for a missing key.
+// - Every value expires: ttl_ms after the write, 0 = the host's default (1 hour),
+//   at most 7 days.
+// - A key is at most 256 bytes, a value 32 KiB. One client (IPv4 address or IPv6
+//   /64) can make a module hold 256 KiB, beyond it the oldest entries that it was
+//   the last to write go. So a client can make a counter that others share start
+//   again: do not base a security decision on one.
+// - They work in every hook, on_stream too: a stream can wait for what another
+//   request wrote.
+// - A module that uses them does not start on a popcache that lacks the host
+//   function (its requests go to the origin; with `answers` the connection is
+//   dropped). Update popcache first.
+
+/// When a state write is done; if the condition does not hold, it is
+/// `StateError::Conflict` and nothing changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateIf {
+    Always,
+    /// Only if the key has no value.
+    Absent,
+    /// Only if the key still has the version that a read or write returned.
+    Version(u64),
+}
+
+/// How long a written value lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateTtl {
+    /// This many ms from now; 0 = the host's default.
+    Ms(u32),
+    /// The same for a new key; a key that has a value keeps its expiry (to count
+    /// what happens within a fixed window).
+    KeepOr(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateError {
+    Conflict,
+    TooLarge,
+    /// state_add on a value that is not a number.
+    NotNumber,
+    /// The host does not know the operation.
+    Unsupported,
+    /// The host did nothing (the module was unregistered as the request started).
+    Unavailable,
+}
+
+pub struct StateValue {
+    pub value: Vec<u8>,
+    pub version: u64,
+}
+
+impl StateValue {
+    /// The number that state_add keeps under the key.
+    pub fn number(&self) -> Option<i64> {
+        Some(i64::from_le_bytes(self.value.as_slice().try_into().ok()?))
+    }
+}
+
+/// None = the key has no value.
+fn state_call(req: &edge::StateRequest) -> Result<Option<StateValue>, StateError> {
+    let encoded = req.encode_to_vec().map_err(|_| StateError::TooLarge)?;
+    let mut buf = vec![0u8; 1024];
+    loop {
+        let total = unsafe {
+            host_state(encoded.as_ptr(), encoded.len() as u32, buf.as_mut_ptr(), buf.len() as u32)
+        } as usize;
+        if total > buf.len() {
+            // Only a get answers more than a few bytes, so this repeats no write.
+            buf = vec![0u8; total];
+            continue;
+        }
+        if total == 0 {
+            return Err(StateError::Unavailable);
+        }
+        let resp = edge::StateResponse::decode_exact(&buf[..total]).map_err(|_| StateError::Unavailable)?;
+        return match resp.result {
+            edge::StateResult::ok => Ok(Some(StateValue { value: resp.value.to_vec(), version: resp.version })),
+            edge::StateResult::not_found => Ok(None),
+            edge::StateResult::conflict => Err(StateError::Conflict),
+            edge::StateResult::too_large => Err(StateError::TooLarge),
+            edge::StateResult::not_number => Err(StateError::NotNumber),
+            _ => Err(StateError::Unsupported),
+        };
+    }
+}
+
+fn state_request<'a>(op: edge::StateOp, key: &'a [u8], cond: StateIf, ttl: StateTtl) -> Result<edge::StateRequest<'a>, StateError> {
+    let mut req = edge::StateRequest::default();
+    req.op = op;
+    req.key.set_data(std::borrow::Cow::Borrowed(key)).map_err(|_| StateError::TooLarge)?;
+    match cond {
+        StateIf::Always => req.cond = edge::StateCond::always,
+        StateIf::Absent => req.cond = edge::StateCond::absent,
+        StateIf::Version(v) => {
+            req.cond = edge::StateCond::version;
+            req.version = v;
+        }
+    }
+    match ttl {
+        StateTtl::Ms(ms) => req.ttl_ms = ms,
+        StateTtl::KeepOr(ms) => {
+            req.ttl_ms = ms;
+            req.set_keep_expiry(true).map_err(|_| StateError::Unsupported)?;
+        }
+    }
+    Ok(req)
+}
+
+/// Read a value; None if the key has none (never written, expired or evicted).
+pub fn state_get(key: &[u8]) -> Result<Option<StateValue>, StateError> {
+    state_call(&state_request(edge::StateOp::get, key, StateIf::Always, StateTtl::Ms(0))?)
+}
+
+/// Write a value and return its version. To change a value that depends on the
+/// old one, pass the version read with it and start over on Conflict.
+pub fn state_set(key: &[u8], value: &[u8], cond: StateIf, ttl: StateTtl) -> Result<u64, StateError> {
+    let mut req = state_request(edge::StateOp::set, key, cond, ttl)?;
+    req.set_value(std::borrow::Cow::Borrowed(value)).map_err(|_| StateError::TooLarge)?;
+    state_call(&req)?.map(|v| v.version).ok_or(StateError::Unavailable)
+}
+
+/// Add to a number (a missing key counts as 0) and return the new one. No
+/// addition is lost, however many requests add at once.
+pub fn state_add(key: &[u8], delta: i64, ttl: StateTtl) -> Result<i64, StateError> {
+    let mut req = state_request(edge::StateOp::add, key, StateIf::Always, ttl)?;
+    req.delta = delta as u64;
+    state_call(&req)?.and_then(|v| v.number()).ok_or(StateError::Unavailable)
+}
+
+/// Delete a value; false if the key had none.
+pub fn state_delete(key: &[u8], cond: StateIf) -> Result<bool, StateError> {
+    Ok(state_call(&state_request(edge::StateOp::delete, key, cond, StateTtl::Ms(0))?)?.is_some())
 }
 
 pub struct ChangeSet<'a> {
