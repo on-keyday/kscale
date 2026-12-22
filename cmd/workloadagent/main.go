@@ -68,7 +68,7 @@ func main() {
 	podSubnetFile := fs.String("pod-subnet-file", "", "where this node's pod subnet (pod_subnet, from the control plane) is written for the CNI plugin, which reads it when its config sets the same path as subnetFile (default <data>/pod_subnet)")
 	netdpPinDir := fs.String("netdp-pin-dir", "", "pin the eBPF datapath's links, programs and maps here, so the pods' network keeps running across an agent restart and the restarted agent takes it over (empty: not pinned; the pods are fenced from the agent's exit until its object loads again). A directory on a bpffs, owned by the agent's user and writable by no one else (created 0700 if missing); one that is not is fatal. Removing it fences the pods (do so when turning pinning off)")
 	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives, or once the last one it sent is restored (--restore-after). Loading needs CAP_BPF + CAP_NET_ADMIN")
-	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use), and load the pod network's datapath as the control plane last declared it (its dp_object, interface, VIP and l4lb sources, kept in <data>/applied.workload.json) if no connection to the control plane has stayed up by then. The pods' egress is what those containers declare. Peer ports across nodes stay closed until the control plane connects. 0 disables and deletes both files")
+	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use), and load the pod network's datapath as the control plane last declared it (its dp_object, interface, VIP and l4lb sources, kept in <data>/applied.workload.json) if no connection to the control plane has stayed up by then. The pods' egress is what those containers declare. Peer ports across nodes stay closed until the control plane connects. 0 disables and deletes both files, and with them <data>/"+rolloutFile+" (the last healthy declaration of each container, secret values included): an update_deadline then has nothing to roll back to after an agent restart")
 	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a container set or datapath the control plane last confirmed longer ago than this (0 = no limit)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
@@ -124,12 +124,14 @@ func main() {
 	}
 	defer dp.Close() // a pinned datapath keeps running
 	recordPath := filepath.Join(*dataDir, recordFile)
+	rolloutPath := filepath.Join(*dataDir, rolloutFile)
 	engineOpts := []workload.Option{workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent),
 		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles)}
 	if *restoreAfter > 0 {
-		engineOpts = append(engineOpts, workload.WithRecord(recordPath))
+		engineOpts = append(engineOpts, workload.WithRecord(recordPath), workload.WithRolloutRecord(rolloutPath))
 	} else {
 		workload.RemoveRecord(recordPath, logger)
+		workload.RemoveRecord(rolloutPath, logger)
 	}
 	engine := newEngine(criClient, dp, logger, engineOpts...)
 	defer engine.Close()
@@ -222,6 +224,9 @@ func main() {
 // Not dataplane.CheckpointPath's name: that file is the substrate's record of
 // the Hooks pushes.
 const recordFile = "applied.workload.containers.json"
+
+// rolloutFile is the rollout record's name in the data dir (workload/rollout.go).
+const rolloutFile = "rollout.workload.containers.json"
 
 // recordEngine is the part of workload.Engine the restore record's upkeep uses.
 type recordEngine interface {
@@ -636,6 +641,8 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		MemoryLimitBytes:   c.MemoryLimitBytes,
 		SecretEnv:          c.SecretEnv,
 		Secrets:            secrets,
+		UpdateDeadline:     c.UpdateDeadline,
+		Revision:           c.Revision,
 	}
 }
 
@@ -697,6 +704,10 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 		}
 		if !st.RestartAt.IsZero() {
 			cs.RestartAtUnixMs = st.RestartAt.UnixMilli()
+		}
+		cs.UpdateState, cs.UpdateReason = st.Update.State, st.Update.Reason
+		if !st.Update.Deadline.IsZero() {
+			cs.UpdateDeadlineUnixMs = st.Update.Deadline.UnixMilli()
 		}
 		resp.Containers = append(resp.Containers, cs)
 	}

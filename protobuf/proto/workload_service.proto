@@ -44,6 +44,13 @@ message WorkloadServiceContainerSpec {
     repeated string secret_env = 18; // "KEY=<secret name>", resolved against the request's secrets
     repeated string egress = 19; // "tcp|udp:<IPv4 CIDR>[:port]"; what the pod may start (SNATed); network "pod" only
     repeated string peer_ports = 20; // "tcp|udp:<port>:<container>"; who on this node may reach the port at the pods' gateway; network "pod" only
+    // Seconds (60-3600; 0 = off) an update has to become healthy before the agent
+    // goes back to the last declaration that was (workload/rollout.go).
+    uint32 update_deadline = 21;
+    // The container resource's revision, set only with update_deadline: it names
+    // the attempt. A push of the same declaration at the same revision does not
+    // try a rolled back update again; one at a new revision does.
+    uint64 revision = 22;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is
@@ -108,6 +115,14 @@ message WorkloadServiceContainerStatus {
     // Crash-loop backoff: when this exited container will be recreated (0 = not
     // waiting).
     int64 restart_at_unix_ms = 18;
+    // The update of a container that sets update_deadline: "" (none, or healthy) |
+    // "PENDING" (not healthy yet) | "ROLLED_BACK" (the container is the last healthy
+    // declaration's, not the current one's) | "FAILED" (past its deadline and not
+    // rolled back, or not yet). A container with a state here has an entry even while the
+    // runtime has no container for it.
+    string update_state = 19;
+    string update_reason = 20; // ROLLED_BACK, FAILED: why; PENDING: why it has not begun
+    int64 update_deadline_unix_ms = 21; // PENDING: when it fails (0 = it has not begun)
 }
 
 message WorkloadServiceListContainersResponse {

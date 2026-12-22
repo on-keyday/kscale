@@ -67,7 +67,8 @@ type fakeRuntime struct {
 	// asRuntime, if set, runs fn as the runtime's user (see openLog).
 	logFiles  map[string]*os.File
 	asRuntime func(fn func())
-	stopErr   error // if set, StopContainer fails with it
+	stopErr   error  // if set, StopContainer fails with it
+	stopHook  func() // if set, runs in StopContainer: a stop that takes time
 }
 
 // ReopenContainerLog does what the runtime does for a running container:
@@ -314,6 +315,9 @@ func (f *fakeRuntime) StartContainer(_ context.Context, r *criapi.StartContainer
 
 func (f *fakeRuntime) StopContainer(_ context.Context, r *criapi.StopContainerRequest) (*criapi.StopContainerResponse, error) {
 	f.stops = append(f.stops, r.Timeout)
+	if f.stopHook != nil {
+		f.stopHook()
+	}
 	if f.stopErr != nil {
 		return nil, f.stopErr
 	}

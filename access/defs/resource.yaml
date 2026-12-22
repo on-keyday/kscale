@@ -919,6 +919,20 @@ resources:
               # entry cuts that peer's live connections too.
               - name: peer_ports
                 type: "[]string"
+              # update_deadline: seconds (60-3600; 0 = off) a changed declaration
+              # has, from its container's first start, to show one run that stays up
+              # for 30s. If it does not, the node itself goes back to the last
+              # declaration that did, and container diff says so. An update that
+              # cannot be created yet (image, secret) has not begun; if nothing runs
+              # meanwhile, the last healthy declaration does. Only what recreates the
+              # container goes back; egress, peer_ports, local_ports, the limits and
+              # the secrets it still references stay as they are now, and a port
+              # another container declares by now stays that one's. Not rolled back:
+              # a first declaration, and one that changes network. Applying the
+              # container again, unchanged or not, is a new attempt; with 0 it runs
+              # as declared whatever happens. Needs restart "always".
+              - name: update_deadline
+                type: uint32
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

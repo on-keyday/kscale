@@ -34,6 +34,8 @@ type WorkloadServiceContainerSpec struct {
 	SecretEnv          []string `json:"secret_env,omitempty"`
 	Egress             []string `json:"egress,omitempty"`
 	PeerPorts          []string `json:"peer_ports,omitempty"`
+	UpdateDeadline     uint32   `json:"update_deadline,omitempty"`
+	Revision           uint64   `json:"revision,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -219,6 +221,18 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UpdateDeadline unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UpdateDeadline = uint32((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -408,6 +422,18 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UpdateDeadline unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UpdateDeadline = uint32((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -594,6 +620,18 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
 			}
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UpdateDeadline unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UpdateDeadline = uint32((*val).Value)
+		case 22:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Revision = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -781,6 +819,22 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(21)
+	if p.UpdateDeadline != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UpdateDeadline)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -958,6 +1012,22 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.UpdateDeadline != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UpdateDeadline)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1177,6 +1247,26 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.UpdateDeadline != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UpdateDeadline)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.Revision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -1712,6 +1802,9 @@ type WorkloadServiceContainerStatus struct {
 	LastExitReason       string `json:"last_exit_reason,omitempty"`
 	LastFinishedAtUnixMs int64  `json:"last_finished_at_unix_ms,omitempty"`
 	RestartAtUnixMs      int64  `json:"restart_at_unix_ms,omitempty"`
+	UpdateState          string `json:"update_state,omitempty"`
+	UpdateReason         string `json:"update_reason,omitempty"`
+	UpdateDeadlineUnixMs int64  `json:"update_deadline_unix_ms,omitempty"`
 }
 
 func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
@@ -1833,6 +1926,24 @@ func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
 				return fmt.Errorf("field RestartAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RestartAtUnixMs = int64((*val).Value)
+		case 19:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UpdateState unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UpdateState = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UpdateReason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UpdateReason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UpdateDeadlineUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UpdateDeadlineUnixMs = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1958,6 +2069,24 @@ func (p *WorkloadServiceContainerStatus) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field RestartAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RestartAtUnixMs = int64((*val).Value)
+		case 19:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UpdateState unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UpdateState = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UpdateReason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UpdateReason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UpdateDeadlineUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UpdateDeadlineUnixMs = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -2080,6 +2209,24 @@ func (p *WorkloadServiceContainerStatus) Decode(data []byte) error {
 				return fmt.Errorf("field RestartAtUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RestartAtUnixMs = int64((*val).Value)
+		case 19:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UpdateState unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UpdateState = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UpdateReason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UpdateReason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UpdateDeadlineUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UpdateDeadlineUnixMs = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -2244,6 +2391,32 @@ func (p *WorkloadServiceContainerStatus) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(19)
+	if len(p.UpdateState) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UpdateState))})
+		field.SetValueData([]byte(p.UpdateState))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if len(p.UpdateReason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UpdateReason))})
+		field.SetValueData([]byte(p.UpdateReason))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.UpdateDeadlineUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UpdateDeadlineUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
@@ -2398,6 +2571,32 @@ func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
 	if p.RestartAtUnixMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RestartAtUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(19)
+	if len(p.UpdateState) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UpdateState))})
+		field.SetValueData([]byte(p.UpdateState))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if len(p.UpdateReason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UpdateReason))})
+		field.SetValueData([]byte(p.UpdateReason))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.UpdateDeadlineUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UpdateDeadlineUnixMs)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -2590,6 +2789,38 @@ func (p *WorkloadServiceContainerStatus) Append(w []byte) ([]byte, error) {
 	if p.RestartAtUnixMs != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RestartAtUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(19)
+	if len(p.UpdateState) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UpdateState))})
+		field.SetValueData([]byte(p.UpdateState))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(20)
+	if len(p.UpdateReason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UpdateReason))})
+		field.SetValueData([]byte(p.UpdateReason))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.UpdateDeadlineUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UpdateDeadlineUnixMs)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

@@ -148,6 +148,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.PeerPorts = l
 		}
+		if v, ok := args["update_deadline"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg update_deadline: %w", err)
+			}
+			dto.UpdateDeadline = uint32(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

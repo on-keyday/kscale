@@ -313,7 +313,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 20 {
+	if len(all) != 22 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {
@@ -371,5 +371,22 @@ func TestContainerPushCarriesItsGeneration(t *testing.T) {
 	}
 	if e, _ := status.Get("container", ""); !e.OK || e.Generation != genS {
 		t.Fatalf("status = %+v, want OK at %d", e, genS)
+	}
+}
+
+// The revision goes out only with update_deadline, so a container without one is
+// still sent to an agent that knows neither field.
+func TestRevisionIsSentOnlyWithUpdateDeadline(t *testing.T) {
+	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Image: "img", Revision: 7}
+	if _, withheld := ContainerWithheld(ContainerSpecOf(item), LegacyContainerSpecFields()); withheld {
+		t.Fatal("a container without update_deadline is withheld")
+	}
+	item.UpdateDeadline = 60
+	spec := ContainerSpecOf(item)
+	if spec.UpdateDeadline != 60 || spec.Revision != 7 {
+		t.Fatalf("spec = %+v", spec)
+	}
+	if reason, withheld := ContainerWithheld(spec, LegacyContainerSpecFields()); !withheld || !strings.Contains(reason, "update_deadline") {
+		t.Fatalf("withheld %v: %q", withheld, reason)
 	}
 }

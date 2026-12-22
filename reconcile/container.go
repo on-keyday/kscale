@@ -163,7 +163,7 @@ func ContainerWithheld(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFie
 
 // ContainerSpecOf is the wire spec of a desired container.
 func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.WorkloadServiceContainerSpec {
-	return &pb.WorkloadServiceContainerSpec{
+	spec := &pb.WorkloadServiceContainerSpec{
 		Name:         item.Name,
 		Image:        item.Image,
 		Command:      item.Command,
@@ -185,7 +185,14 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		CpuLimitMillicores: item.CpuLimitMillicores,
 		MemoryLimitBytes:   item.MemoryLimitBytes,
 		SecretEnv:          item.SecretEnv,
+		UpdateDeadline:     item.UpdateDeadline,
 	}
+	// Only with update_deadline: on every container, the field would withhold
+	// all of them from an agent that does not know it.
+	if item.UpdateDeadline != 0 {
+		spec.Revision = item.Revision
+	}
+	return spec
 }
 
 // containerRequest builds one node's ApplyContainers request: every desired

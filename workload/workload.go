@@ -111,6 +111,12 @@ type Spec struct {
 	// control plane sent them (only the ones this node's containers reference).
 	// A referenced name missing here fails the create.
 	Secrets map[string]Secret `json:"secrets,omitempty"`
+	// UpdateDeadline is how many seconds an update has to become healthy before
+	// the node goes back to the last declaration that was (0 = never;
+	// rollout.go). Revision is the control plane's revision of the declaration,
+	// sent with it to name the attempt. Neither is part of the spec hash.
+	UpdateDeadline uint32 `json:"update_deadline,omitempty"`
+	Revision       uint64 `json:"revision,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -225,6 +231,9 @@ func (s Spec) Validate() error {
 	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes); err != nil {
 		return err
 	}
+	if err := validateUpdateDeadline(s); err != nil {
+		return err
+	}
 	switch s.Network {
 	case "", NetworkHost:
 		if len(s.Ports) > 0 {
@@ -314,6 +323,9 @@ type Status struct {
 	// yet: the last readiness check of its pod network failed with it (see
 	// WithNetworkGate; "" = not waiting, or not checked yet).
 	NetworkWait string
+	// Update is where an update with a deadline stands (rollout.go). A desired
+	// container that has one gets a Status even with no container.
+	Update Update
 }
 
 // Engine converges a desired container set onto a Runtime. Safe for concurrent
@@ -356,6 +368,12 @@ type Engine struct {
 	// pending is the lineage of a restart torn down but not yet recreated, by
 	// name (restart.go; guarded by mu).
 	pending map[string]pendingLineage
+	// rollouts is each desired container's last healthy declaration and the
+	// update in progress, by name; rolloutsDirty: the record at rolloutPath ("" =
+	// none is kept) is behind it (rollout.go; guarded by mu).
+	rollouts      map[string]*rollout
+	rolloutsDirty bool
+	rolloutPath   string
 
 	puller     Puller
 	pullSem    chan struct{}
@@ -422,7 +440,8 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 	}
 	e := &Engine{
 		rt: rt, logger: logger, desired: map[string]Spec{}, limitErrs: map[string]string{}, pending: map[string]pendingLineage{},
-		puller: rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
+		rollouts: map[string]*rollout{},
+		puller:   rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 		netWait: map[string]string{}, startFailed: map[string]string{}, sweepWarned: map[string]bool{},
 	}
@@ -545,6 +564,7 @@ func (e *Engine) managed(ctx context.Context) (pods map[string]*criapi.PodSandbo
 }
 
 func (e *Engine) convergeLocked(ctx context.Context) error {
+	seen := e.now()
 	pods, ctrs, err := e.managed(ctx)
 	if err != nil {
 		return err
@@ -574,10 +594,22 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 
 	// 2. Ensure each desired container exists, matches, and (per restart) runs.
 	for name, spec := range e.desired {
-		if err := e.ensure(ctx, spec, pods[name], ctrs[name]); err != nil {
+		run, stepErr := e.rolloutStep(ctx, seen, spec, pods[name], ctrs[name])
+		if stepErr != nil {
+			errs = append(errs, fmt.Errorf("update %q: %w", name, stepErr))
+		}
+		err := e.ensure(ctx, run, pods[name], ctrs[name])
+		if err != nil {
 			errs = append(errs, fmt.Errorf("ensure %q: %w", name, err))
 		}
+		if r := e.rollouts[name]; r != nil {
+			r.lastErr = ""
+			if err != nil {
+				r.lastErr = err.Error()
+			}
+		}
 	}
+	e.pruneRollouts()
 	e.prunePulls()
 	// The logs of what is no longer desired go; those of the rest are rotated.
 	for name := range e.desired {
@@ -695,6 +727,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	}
 
 	// Recreate: tear down the stale container and sandbox for this name.
+	e.rolloutReplacing(spec)
 	if lin != (lineage{}) {
 		e.pending[spec.Name] = pendingLineage{hash: hash, lin: lin}
 	} else {
@@ -742,6 +775,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if _, err := e.rt.StartContainer(ctx, &criapi.StartContainerRequest{ContainerId: created.ContainerId}); err != nil {
 		return fmt.Errorf("start container: %w", err)
 	}
+	e.rolloutStarted(spec, created.ContainerId)
 	e.logStarted(spec, created.ContainerId, lin)
 	return nil
 }
@@ -792,7 +826,11 @@ func (e *Engine) StartReady(ctx context.Context) error {
 	var errs []error
 	for name, c := range ctrs {
 		spec, ok := e.desired[name]
-		if !ok || !e.waitsForNetwork(spec, specHash(spec), pods[name], c) {
+		if !ok {
+			continue
+		}
+		spec = e.effective(spec)
+		if !e.waitsForNetwork(spec, specHash(spec), pods[name], c) {
 			continue
 		}
 		ip, err := e.podIP(ctx, c.PodSandboxId)
@@ -812,6 +850,7 @@ func (e *Engine) StartReady(ctx context.Context) error {
 			continue
 		}
 		delete(e.netWait, name)
+		e.rolloutStarted(spec, c.Id)
 		e.logStarted(spec, c.Id, lineageOf(c.Annotations))
 	}
 	return errors.Join(errs...)
@@ -898,7 +937,8 @@ func (e *Engine) teardownSandbox(ctx context.Context, id string) error {
 }
 
 // List reports the observed state of every managed container, plus an entry for
-// each desired container that has none yet but whose image is pulling. Pull
+// each desired container that has none yet but whose image is pulling or whose
+// update is pending or failed. Pull
 // carries a pending pull either way (see Status).
 func (e *Engine) List(ctx context.Context) ([]Status, error) {
 	e.mu.Lock()
@@ -921,6 +961,13 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 			PodSandboxID: c.PodSandboxId,
 		}
 		spec, desired := e.desired[name]
+		if desired {
+			st.Update = e.updateOf(spec, c)
+			if e.rollouts[name].waitsOn(spec) {
+				st.Pull = e.pullInfo(spec.Image)
+			}
+			spec = e.effective(spec)
+		}
 		if desired && spec.Image != image {
 			st.Pull = e.pullInfo(spec.Image)
 		}
@@ -957,8 +1004,12 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		if _, ok := ctrs[name]; ok {
 			continue
 		}
-		if pi := e.pullInfo(spec.Image); pi.State != "" {
-			out = append(out, Status{Name: name, Image: spec.Image, Pull: pi})
+		up := e.updateOf(spec, nil)
+		if !e.rollouts[name].waitsOn(spec) {
+			spec = e.effective(spec)
+		}
+		if pi := e.pullInfo(spec.Image); pi.State != "" || up.State != "" {
+			out = append(out, Status{Name: name, Image: spec.Image, Pull: pi, Update: up})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -986,10 +1037,13 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 		if !ok {
 			continue
 		}
+		desired := spec
+		spec = e.effective(spec)
 		ports, err := ParsePorts(spec.Ports)
 		if err != nil {
 			continue // Validate() already failed this spec at ensure time
 		}
+		ports, _ = e.yieldPorts(desired, ports)
 		local, err := ParseLocalPorts(spec.LocalPorts)
 		if err != nil {
 			continue // likewise
@@ -1099,11 +1153,14 @@ func specHash(s Spec) string {
 			write(ref, tag)
 		}
 	}
+	// A field left out here must be taken from the current declaration by
+	// rollbackSpec (rollout.go).
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
 	// not how it runs. LocalPorts too: the relay lives outside the container (and
 	// Egress and PeerPorts: the datapath outside it enforces them). The
 	// CPU and memory limits too: they are changed in place (limits.go), and
 	// leaving them out keeps every container's hash from before they existed.
+	// UpdateDeadline and Revision say how the update is judged, not what runs.
 	// The log file (logs.go) is the agent's setting, not the spec's.
 	// 32 hex chars (128 bit) — collision-safe and within CRI's 63-char label limit.
 	return hex.EncodeToString(h.Sum(nil))[:32]

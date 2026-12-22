@@ -421,6 +421,7 @@ func fullSpec(t *testing.T) Spec {
 		LocalPorts: []string{"tcp:9000:9001"}, Egress: []string{"tcp:203.0.113.0/24:443"}, PeerPorts: []string{"tcp:8081:web"},
 		CPULimitMillicores: 500, MemoryLimitBytes: 64 << 20,
 		SecretEnv: []string{"API_KEY=api"}, Secrets: map[string]Secret{"api": {Value: "v", Tag: "t"}},
+		UpdateDeadline: 60, Revision: 3,
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {

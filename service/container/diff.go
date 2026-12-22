@@ -51,6 +51,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: -extra   (kscale-managed but not desired — pending removal)
 //	<node> <name>: state=EXITED [(exit 3 Error, restarts=N, restart in Ns)] [image desired=X actual=Y] [(pulling X)]   (present but not RUNNING / image drift / its replacement image still pulling)
 //	<node> <name>: limits desired=cpu=500m memory=N actual=none [(limits: E)]   (running without the declared CPU / memory limits)
+//	<node> <name>: [image desired=X actual=Y] (update rolled back to the last healthy declaration: R)   (update_deadline passed; also "update not healthy yet, fails in Ns" and "update failed: R")
 //	<node> <name>: withheld (the node's workload agent does not support F, ...; update the agent)   (not sent: the agent would drop fields the spec uses)
 //
 // The limits line catches every way a declared limit is not in force: an agent
@@ -115,6 +116,11 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 			if haveIt && a.PullState != "" {
 				reason += "; " + pullNote(a)
 			}
+			if haveIt {
+				if n := updateNote(a); n != "" {
+					reason += "; " + n
+				}
+			}
 			entries = append(entries, fmt.Sprintf("%s %s: +missing (%s)", node, name, reason))
 		case !wantIt && haveIt:
 			entries = append(entries, fmt.Sprintf("%s %s: -extra (present, not desired)", node, name))
@@ -131,6 +137,9 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 			}
 			if a.PullState != "" {
 				notes = append(notes, "("+pullNote(a)+")")
+			}
+			if n := updateNote(a); n != "" {
+				notes = append(notes, "("+n+")")
 			}
 			if a.State == "RUNNING" {
 				notes = append(notes, limitsNotes(d, a)...)
@@ -173,6 +182,25 @@ func pullNote(a *pb.WorkloadServiceContainerStatus) string {
 		note += fmt.Sprintf(", retry in %s", in)
 	}
 	return note
+}
+
+// updateNote renders the state of an update under update_deadline; empty when
+// there is none or it is healthy.
+func updateNote(a *pb.WorkloadServiceContainerStatus) string {
+	switch a.UpdateState {
+	case "":
+		return ""
+	case workload.UpdatePending:
+		if a.UpdateDeadlineUnixMs == 0 {
+			return "update " + a.UpdateReason
+		}
+		in := max(time.Until(time.UnixMilli(a.UpdateDeadlineUnixMs)), 0).Round(time.Second)
+		return fmt.Sprintf("update not healthy yet, fails in %s", in)
+	case workload.UpdateRolledBack:
+		return "update rolled back to the last healthy declaration: " + a.UpdateReason
+	default:
+		return "update " + strings.ToLower(a.UpdateState) + ": " + a.UpdateReason
+	}
 }
 
 // exitNote renders a stopped container's last exit and crash-loop state:

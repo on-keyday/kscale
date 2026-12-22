@@ -133,13 +133,18 @@ func (e *Engine) finishPull(image string, err error) {
 	}
 }
 
-// prunePulls forgets settled (not in-flight) pull records of images no desired
-// spec uses any more, so a failure for a since-replaced image neither lingers
+// prunePulls forgets settled (not in-flight) pull records of images no spec to
+// run (effective), or waited for, uses any more, so a failure for a since-replaced image neither lingers
 // nor delays a later re-request through its backoff. Called with e.mu held.
 func (e *Engine) prunePulls() {
 	want := map[string]bool{}
 	for _, s := range e.desired {
-		want[s.Image] = true
+		want[e.effective(s).Image] = true
+		if r := e.rollouts[s.Name]; r.waitsOn(s) {
+			want[s.Image] = true
+		} else if r.failedOn(s) && !r.back && r.good != nil {
+			want[r.good.Image] = true
+		}
 	}
 	e.pmu.Lock()
 	defer e.pmu.Unlock()

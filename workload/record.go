@@ -58,7 +58,7 @@ func WithRecord(path string) Option {
 // writeRecordFile writes the record's file (a test makes it fail).
 var writeRecordFile = privfile.WriteDurable
 
-// RemoveRecord deletes the restore record at path, for an agent that runs with
+// RemoveRecord deletes the restore record (or the rollout record) at path, for an agent that runs with
 // restoring turned off: no copy of the secrets stays on disk.
 func RemoveRecord(path string, logger *slog.Logger) {
 	removed, err := privfile.Remove(path)

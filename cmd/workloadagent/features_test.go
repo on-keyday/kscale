@@ -31,7 +31,7 @@ func TestFeaturesReportsEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resp.ContainerSpecFields) != 20 || resp.ContainerSpecFields[0] != 1 || resp.ContainerSpecFields[19] != 20 {
+	if len(resp.ContainerSpecFields) != 22 || resp.ContainerSpecFields[0] != 1 || resp.ContainerSpecFields[21] != 22 {
 		t.Fatalf("fields = %v", resp.ContainerSpecFields)
 	}
 }

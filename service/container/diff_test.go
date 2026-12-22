@@ -109,3 +109,25 @@ func TestNodeDiffShowsWithheld(t *testing.T) {
 		t.Fatalf("pre-Features agent diff:\n%s\nwant:\n%s", strings.Join(legacy, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestNodeDiffShowsUpdates(t *testing.T) {
+	desired := map[string]*pbaccess.ResourceContainerActionGetResponseDTO{
+		"waiting": {Name: "waiting", Image: "web:2"},
+		"back":    {Name: "back", Image: "web:2"}, "failed": {Name: "failed", Image: "web:2"}, "uncreated": {Name: "uncreated", Image: "web:2"},
+	}
+	got := nodeDiff("n", desired, []*pb.WorkloadServiceContainerStatus{
+		{Name: "back", ContainerId: "c1", Image: "web:1", State: "RUNNING", UpdateState: "ROLLED_BACK", UpdateReason: "R"},
+		{Name: "failed", ContainerId: "c2", Image: "web:2", State: "EXITED", UpdateState: "FAILED", UpdateReason: "R"},
+		{Name: "uncreated", UpdateState: "PENDING", UpdateDeadlineUnixMs: 1},
+		{Name: "waiting", ContainerId: "c3", Image: "web:1", State: "RUNNING", UpdateState: "PENDING", UpdateReason: "not begun: R"},
+	}, reconcile.AllContainerSpecFields())
+	want := []string{
+		"n back: image desired=web:2 actual=web:1 (update rolled back to the last healthy declaration: R)",
+		"n failed: state=EXITED (update failed: R)",
+		"n uncreated: +missing (desired, not present; update not healthy yet, fails in 0s)",
+		"n waiting: image desired=web:2 actual=web:1 (update not begun: R)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("diff:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

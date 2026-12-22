@@ -71,7 +71,9 @@ effect on that node.
   spec sets, the container is withheld. No field is currently safe to drop.
   The limits and `secret_env` change what runs. `egress`, `peer_ports` and
   `local_ports` leave a container that cannot do what it declares, and nothing
-  shows why. A future field that an old agent may ignore safely, such as a
+  shows why. Without `update_deadline` (and `revision`, sent only with it) a
+  broken update stays, although its declaration says that it is rolled back. A
+  future field that an old agent may ignore safely, such as a
   pure annotation, needs an explicit "ignorable" set on the control-plane side.
   This is the ext4 compat / incompat split.
 - **Only top-level fields are checked.** A field added inside a nested message
