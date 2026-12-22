@@ -34,8 +34,11 @@ func (f *fakeEdge) StartRequest(context.Context, *http.Request) (uint64, error) 
 }
 func (f *fakeEdge) ProcessRequest(context.Context, uint64, uint32, *http.Request) error { return nil }
 func (f *fakeEdge) ProcessResponse(context.Context, uint64, *http.Response) error       { return nil }
-func (f *fakeEdge) FinishRequest(context.Context, uint64) error                         { return nil }
-func (f *fakeEdge) Answers(uint64) bool                                                 { return false }
+func (f *fakeEdge) ProcessStream(context.Context, uint64) (edge.StreamStep, error) {
+	return edge.StreamStep{}, errors.New("not a stream")
+}
+func (f *fakeEdge) FinishRequest(context.Context, uint64) error { return nil }
+func (f *fakeEdge) Answers(uint64) bool                         { return false }
 func (f *fakeEdge) ModifyRequest(_ context.Context, _ uint64, modify func([]edge.DiffData) error, _ bool) error {
 	return modify(f.reqDiffs)
 }

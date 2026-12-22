@@ -115,6 +115,14 @@ type Server struct {
 	// debugPrefix, if set before Start, is the secret path under which the
 	// debug endpoints answer (<prefix>/statusz ...); empty = they don't exist.
 	debugPrefix string
+
+	// Answers a module sends piece by piece (stream.go). runCtx is the context of
+	// the running listeners: it ends their open streams.
+	streamLimits streamLimits
+	openStreams  openStreams
+	runCtx       atomic.Pointer[context.Context]
+
+	http2WriteByteTimeout time.Duration
 }
 
 // SetDebugPrefix puts the debug endpoints (/statusz, /latencyz, /streamz, /ipz —
@@ -363,6 +371,8 @@ func NewServer(config Config, logger *slog.Logger) (*Server, error) {
 		logger:       logger,
 		promMetrics:  &stat.PromMetrics{},
 		geo:          geo,
+
+		http2WriteByteTimeout: defaultHTTP2WriteByteTimeout,
 	}
 	s.originURL.Store(originURL)
 	// Seed the cert/key path atomics so Set*/Reload*/startServer never observe an
@@ -448,6 +458,8 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 	// answers: the module answers every request itself (ModuleSpec.Answers);
 	// edgeFailed: its hooks failed. Such a request never reaches the origin.
 	answers, edgeFailed := false, false
+	finishCtx := r.Context()
+	var body *clientBody // nil = none, or no module
 	if errors.Is(err, edge.ErrAnswersModuleFailed) {
 		s.logger.Error("Edge module that answers every request could not start; dropping the connection", "error", err)
 		reqlog.SetHandler(r.Context(), "wasm-abort")
@@ -464,8 +476,12 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.logger.Info("Edge function started", "method", r.Method, "path", r.URL.Path, "req_id", reqID)
 		answers = s.ec.Answers(reqID)
+		if r.Body != nil && r.Body != http.NoBody {
+			body = &clientBody{ReadCloser: r.Body}
+			r.Body = body
+		}
 		defer func() {
-			if err := s.ec.FinishRequest(r.Context(), reqID); err != nil {
+			if err := s.ec.FinishRequest(finishCtx, reqID); err != nil {
 				s.logger.Error("Failed to finish request", "error", err)
 			}
 		}()
@@ -572,6 +588,19 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 			reqlog.SetHandler(r.Context(), "wasm-abort")
 			doAbort()
 			return
+		}
+		if routing == edge.Routing_Stream && !edgeFailed {
+			dropLength(resp.Header)
+			if streamable(r.Method, resp.StatusCode) {
+				// A stream often ends by the client leaving, which cancels r's
+				// context. on_finish runs all the same, so the module learns of
+				// the end, unless the end came during an on_stream call: that
+				// kills the instance.
+				finishCtx = context.WithoutCancel(r.Context())
+				s.serveStream(w, r, body, reqID, resp, answers)
+				return
+			}
+			resp.Body = nil // no Content-Length made from the first part of a stream
 		}
 		for k, v := range resp.Header {
 			w.Header()[k] = v
@@ -1074,6 +1103,10 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 	return nil
 }
 
+// defaultHTTP2WriteByteTimeout closes an HTTP/2 connection that has data to send but
+// takes not one byte for this long.
+const defaultHTTP2WriteByteTimeout = time.Minute
+
 // tcpTLSConfig is the TLS config of the TCP (HTTPS) listener: the shared one plus
 // ALPN h2 and http/1.1. Serving a hand-made tls.NewListener, net/http never adds
 // h2 itself (http2.ConfigureServer no longer touches NextProtos either), so
@@ -1107,7 +1140,10 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 	}
 	lis = tls.NewListener(s.captureFirstBytes(lis), tcpConf)
 
-	err = http2.ConfigureServer(tlsServ, &http2.Server{})
+	// Without WriteByteTimeout a client that stops reading its TCP connection
+	// holds the handlers of all its streams for ever: a stream's write deadline
+	// only queues a reset behind the frame that is stuck.
+	err = http2.ConfigureServer(tlsServ, &http2.Server{WriteByteTimeout: s.http2WriteByteTimeout})
 	if err != nil {
 		s.logger.Error("Failed to configure HTTP/2 server", "error", err)
 		return err
@@ -1159,6 +1195,7 @@ func (s *Server) startServer(ctx context.Context) (err error) {
 		}
 	}()
 	s.logger.Info("Starting HTTP server", "address", s.InsecureListenAddr)
+	s.runCtx.Store(&cancelCtx)
 
 	mux := s.setHandlers()
 

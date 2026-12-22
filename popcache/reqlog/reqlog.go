@@ -46,8 +46,8 @@ type Record struct {
 	Headers       map[string][]string `json:"headers"`
 	Body          []byte              `json:"body,omitempty"` // first MaxBody bytes (base64 in JSON)
 	BodyTruncated bool                `json:"body_truncated,omitempty"`
-	Status        int                 `json:"status"`
-	Handler       string              `json:"handler,omitempty"` // who answered: origin, cache, wasm-deny, abort, ...
+	Status        int                 `json:"status"`            // 0 = no answer was sent
+	Handler       string              `json:"handler,omitempty"` // who answered, or why nobody did in full: origin, cache, wasm-deny, wasm-abort, wasm-stream-cut:<why>, ...
 	RespBytes     int64               `json:"resp_bytes"`
 	DurationMs    float64             `json:"duration_ms"`
 	Conn          *ConnInfo           `json:"conn,omitempty"`      // KindConn only
@@ -152,9 +152,10 @@ func Middleware(next http.Handler, o Options) http.Handler {
 		var handler atomic.Pointer[string]
 		r = r.WithContext(context.WithValue(r.Context(), handlerKey{}, &handler))
 		rw := &recordingWriter{ResponseWriter: w}
+		returned := false // stays false when the handler panics (http.ErrAbortHandler)
 		defer func() {
 			rec.Status = rw.status
-			if rec.Status == 0 && !rw.hijacked {
+			if rec.Status == 0 && !rw.hijacked && returned {
 				rec.Status = http.StatusOK
 			}
 			rec.RespBytes = rw.bytes
@@ -165,6 +166,7 @@ func Middleware(next http.Handler, o Options) http.Handler {
 			o.Sink.Write(rec)
 		}()
 		next.ServeHTTP(rw, r)
+		returned = true
 	})
 }
 
@@ -215,10 +217,11 @@ func (w *recordingWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-func (w *recordingWriter) Flush() {
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+func (w *recordingWriter) Flush() { _ = w.FlushError() }
+
+// FlushError is what http.ResponseController calls; it reports a client that is gone.
+func (w *recordingWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *recordingWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {

@@ -34,6 +34,9 @@ type EdgeComputer interface {
 	StartRequest(ctx context.Context, p *http.Request) (uint64, error)
 	ProcessRequest(ctx context.Context, reqID uint64, popID uint32, p *http.Request) error
 	ProcessResponse(ctx context.Context, reqID uint64, p *http.Response) error
+	// ProcessStream runs the module's on_stream hook once: the next piece of an
+	// answer whose response phase asked for routing stream.
+	ProcessStream(ctx context.Context, reqID uint64) (StreamStep, error)
 	FinishRequest(ctx context.Context, reqID uint64) error
 	// Answers: the request's module answers every request itself
 	// (ModuleSpec.Answers) — it must never fall through to the origin.
@@ -319,7 +322,7 @@ type HandleContext struct {
 	moduleID uint32
 	answers  bool // the module's ModuleSpec.Answers
 	// watchdog is the compute clock of the hook currently executing (set by
-	// executeWasm around the wasm call); blocking host calls pause it.
+	// callHook around the wasm call); blocking host calls pause it.
 	watchdog *computeWatchdog
 	req               *RequestInfo
 	requestChangeSet  []DiffData
@@ -1122,6 +1125,18 @@ const hookOnFinish = "on_finish"
 
 var hooks = []string{hookOnRequest, hookOnResponse, hookOnFinish}
 
+// hookOnStream produces an answer piece by piece. After a respond whose response
+// phase set routing stream, the host calls it again and again on the same
+// instance (its memory carries the state), each call under a compute budget of
+// its own; nothing runs between two calls. The hook adds this piece to the
+// response body with change_response_info and returns an i32: the milliseconds
+// until the next call, or a negative number when this piece is the last.
+//
+// It needs no host function of its own on purpose: on a host that does not know
+// it, the module still instantiates and its answer is sent once, without the
+// pieces, where a new import would keep the module from starting at all.
+const hookOnStream = "on_stream"
+
 func (r *edgeComputing) Register(ctx context.Context, spec ModuleSpec, binary []byte) error {
 	digest := sha256.Sum256(binary)
 	// Idempotent no-op when the desired module is already registered unchanged —
@@ -1147,6 +1162,12 @@ func (r *edgeComputing) Register(ctx context.Context, spec ModuleSpec, binary []
 			}
 			// return values are ignored, so we don't check them.
 			hasLeastOne = true
+		}
+	}
+	if f, ok := exported[hookOnStream]; ok {
+		if len(f.ParamTypes()) != 0 || !slices.Equal(f.ResultTypes(), []api.ValueType{api.ValueTypeI32}) {
+			mod.Close(ctx)
+			return fmt.Errorf("function %s must have no parameters and return one i32", hookOnStream)
 		}
 	}
 	if !hasLeastOne {
@@ -1417,14 +1438,22 @@ func (r *edgeComputing) getHandleContext(reqID uint64) (*HandleContext, error) {
 	return handleCtx, nil
 }
 
+// executeWasm runs one hook; a module without it is not an error.
 func (r *edgeComputing) executeWasm(ctx context.Context, mod api.Module, reqID uint64, fname string) error {
 	f := mod.ExportedFunction(fname)
 	if f == nil {
 		return nil
 	}
+	_, err := r.callHook(ctx, f, reqID, fname)
+	return err
+}
+
+// callHook runs the exported function f under one compute budget and returns its
+// results.
+func (r *edgeComputing) callHook(ctx context.Context, f api.Function, reqID uint64, fname string) ([]uint64, error) {
 	handleCtx, err := r.getHandleContext(reqID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ctx = context.WithValue(ctx, requestIDKey{}, reqID)
 	var moduleID uint32
@@ -1440,10 +1469,11 @@ func (r *edgeComputing) executeWasm(ctx context.Context, mod api.Module, reqID u
 	defer wd.stop()
 	handleCtx.withLock(func(h *HandleContext) error { h.watchdog = wd; return nil })
 	defer handleCtx.withLock(func(h *HandleContext) error { h.watchdog = nil; return nil })
-	if _, err := f.Call(ctx); err != nil {
-		return fmt.Errorf("failed to call %s function: %w", fname, err)
+	results, err := f.Call(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to call %s function: %w", fname, err)
 	}
-	return nil
+	return results, nil
 }
 
 // computeBudgetFor resolves one hook execution's compute budget:
@@ -1600,6 +1630,69 @@ func (r *edgeComputing) ProcessResponse(ctx context.Context, reqID uint64, resp 
 		return fmt.Errorf("failed to process request for request ID %d: %w", reqID, err)
 	}
 	return r.executeWasm(ctx, mod, reqID, hookOnResponse)
+}
+
+// StreamStep is what one on_stream call produced.
+type StreamStep struct {
+	Chunk []byte        // the next bytes of the body; may be empty
+	End   bool          // the last piece: the answer is complete
+	Next  time.Duration // until the next call, when not End
+}
+
+// ErrStreamAborted: the module's on_stream hook set routing abort.
+var ErrStreamAborted = errors.New("module aborted the stream")
+
+// ProcessStream runs on_stream once. Only body changes and routing abort mean
+// anything here: the status and header are already sent, changes to them are
+// dropped.
+func (r *edgeComputing) ProcessStream(ctx context.Context, reqID uint64) (StreamStep, error) {
+	handleCtx, err := r.getHandleContext(reqID)
+	if err != nil {
+		return StreamStep{}, err
+	}
+	mod, err := handleCtx.getModule(reqID, nil)
+	if err != nil {
+		return StreamStep{}, err
+	}
+	f := mod.ExportedFunction(hookOnStream)
+	if f == nil {
+		return StreamStep{}, fmt.Errorf("module set routing stream but does not export %s", hookOnStream)
+	}
+	results, err := r.callHook(ctx, f, reqID, hookOnStream)
+	if err != nil {
+		return StreamStep{}, err
+	}
+	// The body changes build this piece the way they build a whole body.
+	piece := &http.Response{Header: make(http.Header), Body: http.NoBody}
+	err = r.ModifyResponse(ctx, reqID, func(d []DiffData) error {
+		for i := range d {
+			if rt := d[i].Routing(); rt != nil && *rt == Routing_Abort {
+				return ErrStreamAborted
+			}
+			if d[i].DiffType != DiffDataType_Body {
+				continue
+			}
+			if err := DefaultModifyResponse(&d[i], piece); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, true)
+	if err != nil {
+		return StreamStep{}, err
+	}
+	var step StreamStep
+	if piece.Body != nil {
+		if step.Chunk, err = io.ReadAll(piece.Body); err != nil {
+			return StreamStep{}, err
+		}
+	}
+	if next := api.DecodeI32(results[0]); next < 0 {
+		step.End = true
+	} else {
+		step.Next = time.Duration(next) * time.Millisecond
+	}
+	return step, nil
 }
 
 func (r *edgeComputing) FinishRequest(ctx context.Context, reqID uint64) error {

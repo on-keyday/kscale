@@ -131,6 +131,9 @@ fn loosy_or_unknown(data: &[u8]) -> &str {
 pub type Routing = edge::Routing;
 pub type DiffKind = edge::DiffKind;
 
+/// What `on_stream` returns after the last piece (see `ChangeSet::stream`).
+pub const STREAM_END: i32 = -1;
+
 impl Request<'_> {
     pub fn method(&self) -> &str {
         if self.info.method.method == edge::Method::OTHER {
@@ -585,6 +588,29 @@ impl<'a> ChangeSet<'a> {
         r.diff_type = edge::DiffDataType::routing;
         r.set_routing(routing).unwrap();
         self.add_response_diff(r)
+    }
+
+    /// Send this answer piece by piece. Only for a request answered with
+    /// `request_routing(Routing::respond)`: the host sends the status, header and
+    /// body set so far, then calls the module's `on_stream` export until it ends:
+    ///
+    /// ```ignore
+    /// #[no_mangle]
+    /// pub extern "C" fn on_stream() -> i32 {
+    ///     let mut cs = api::ChangeSet::new();
+    ///     cs.response_body(b"data: tick\n\n"); // this piece; may be left out
+    ///     cs.apply().unwrap();
+    ///     1000 // ms until the next call; api::STREAM_END after the last piece
+    /// }
+    /// ```
+    ///
+    /// Statics keep their values between the calls of one request. The host cuts
+    /// a stream that is open too long or sends too much. HTTP/3 closes a
+    /// connection that is quiet for 30 seconds (less if the client asks), so send
+    /// something more often than that: in an event stream, a comment line. A host
+    /// that does not know `stream` sends the answer without the pieces.
+    pub fn stream(&mut self) -> &mut Self {
+        self.response_routing(edge::Routing::stream)
     }
 
     pub fn path_info(&mut self, path: edge::PathInfo<'a>) -> &mut Self {

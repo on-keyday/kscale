@@ -154,7 +154,7 @@ impl Protocol {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Struct702<'a> {
+pub struct Struct701<'a> {
     pub len: u8,
     pub protocol_name: Cow<'a, [u8]>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
@@ -165,16 +165,16 @@ pub struct Struct702<'a> {
 pub enum Variant555<'a> {
     #[default]
     None,
-    V0(Struct702<'a>),
+    V0(Struct701<'a>),
 }
 
 impl<'a> Variant555<'a> {
     #[inline(always)]
-    fn get_v0(&self) -> &Struct702<'a> {
+    fn get_v0(&self) -> &Struct701<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
     #[inline(always)]
-    fn get_mut_v0(&mut self) -> &mut Struct702<'a> {
+    fn get_mut_v0(&mut self) -> &mut Struct701<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
 }
@@ -182,26 +182,26 @@ impl<'a> Variant555<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProtocolInfo<'a> {
     pub protocol: Protocol,
-    pub tmp701: Variant555<'a>,
+    pub tmp699: Variant555<'a>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
 
 impl<'a> ProtocolInfo<'a> {
     pub fn len(&self) -> Option<&u8> {
         if self.protocol == Protocol::other {
-            if !matches!(self.tmp701, Variant555::V0(_)) {
+            if !matches!(self.tmp699, Variant555::V0(_)) {
                 return None;
             }
-            return Some(&self.tmp701.get_v0().len);
+            return Some(&self.tmp699.get_v0().len);
         }
         return None;
     }
     pub fn set_len(&mut self, tmp1213: u8) -> Result<(), Error> {
         if self.protocol == Protocol::other {
-            if !matches!(self.tmp701, Variant555::V0(_)) {
-                self.tmp701 = Variant555::V0(Default::default());
+            if !matches!(self.tmp699, Variant555::V0(_)) {
+                self.tmp699 = Variant555::V0(Default::default());
             }
-            self.tmp701.get_mut_v0().len = tmp1213;
+            self.tmp699.get_mut_v0().len = tmp1213;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
@@ -209,23 +209,23 @@ impl<'a> ProtocolInfo<'a> {
     
     pub fn protocol_name(&self) -> Option<&Cow<'a, [u8]>> {
         if self.protocol == Protocol::other {
-            if !matches!(self.tmp701, Variant555::V0(_)) {
+            if !matches!(self.tmp699, Variant555::V0(_)) {
                 return None;
             }
-            return Some(&self.tmp701.get_v0().protocol_name);
+            return Some(&self.tmp699.get_v0().protocol_name);
         }
         return None;
     }
-    pub fn set_protocol_name(&mut self, tmp1222: Cow<'a, [u8]>) -> Result<(), Error> {
+    pub fn set_protocol_name(&mut self, tmp1224: Cow<'a, [u8]>) -> Result<(), Error> {
         if self.protocol == Protocol::other {
-            if !matches!(self.tmp701, Variant555::V0(_)) {
-                self.tmp701 = Variant555::V0(Default::default());
+            if !matches!(self.tmp699, Variant555::V0(_)) {
+                self.tmp699 = Variant555::V0(Default::default());
             }
-            if tmp1222.len() > (255 as usize) {
+            if tmp1224.len() > (255 as usize) {
                 return Err(Error::PropertySetterError("setter failed"));
             }
-            self.tmp701.get_mut_v0().len = tmp1222.len() as u8;
-            self.tmp701.get_mut_v0().protocol_name = tmp1222;
+            self.tmp699.get_mut_v0().len = tmp1224.len() as u8;
+            self.tmp699.get_mut_v0().protocol_name = tmp1224;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
@@ -239,21 +239,21 @@ impl<'a> ProtocolInfo<'a> {
         tmp201.write_all(&tmp94[.._sz]).map_err(|e| Error::EncodeError("ProtocolInfo::protocol", e))?;
         }
         if self.protocol == Protocol::other {
-            if !matches!(self.tmp701, Variant555::V0(_)) {
+            if !matches!(self.tmp699, Variant555::V0(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
-            let mut tmp1237: [u8; 1] = [Default::default();1];
-            tmp1237[0 as usize] = self.tmp701.get_v0().len;
+            let mut tmp1238: [u8; 1] = [Default::default();1];
+            tmp1238[0 as usize] = self.tmp699.get_v0().len;
             {
             let _sz = 1 as usize;
-            tmp201.write_all(&tmp1237[.._sz]).map_err(|e| Error::EncodeError("ProtocolInfo::tmp701::len", e))?;
+            tmp201.write_all(&tmp1238[.._sz]).map_err(|e| Error::EncodeError("ProtocolInfo::tmp699::len", e))?;
             }
-            if self.tmp701.get_v0().protocol_name.len() != (self.tmp701.get_v0().len as usize) as usize {
-                return Err(Error::ArrayLengthMismatch("ProtocolInfo::tmp701::protocol_name", (self.tmp701.get_v0().len as usize) as usize, self.tmp701.get_v0().protocol_name.len()));
+            if self.tmp699.get_v0().protocol_name.len() != (self.tmp699.get_v0().len as usize) as usize {
+                return Err(Error::ArrayLengthMismatch("ProtocolInfo::tmp699::protocol_name", (self.tmp699.get_v0().len as usize) as usize, self.tmp699.get_v0().protocol_name.len()));
             }
             {
-            let _sz = (self.tmp701.get_v0().len as usize) as usize;
-            tmp201.write_all(&self.tmp701.get_v0().protocol_name[.._sz]).map_err(|e| Error::EncodeError("ProtocolInfo::tmp701::protocol_name", e))?;
+            let _sz = (self.tmp699.get_v0().len as usize) as usize;
+            tmp201.write_all(&self.tmp699.get_v0().protocol_name[.._sz]).map_err(|e| Error::EncodeError("ProtocolInfo::tmp699::protocol_name", e))?;
             }
         }
         return Ok(());
@@ -278,16 +278,16 @@ impl<'a> ProtocolInfo<'a> {
         tmp365 = tmp67[0 as usize];
         self.protocol = Protocol::from(tmp365 as u8);
         if self.protocol == Protocol::other {
-            if !matches!(self.tmp701, Variant555::V0(_)) {
-                self.tmp701 = Variant555::V0(Default::default());
+            if !matches!(self.tmp699, Variant555::V0(_)) {
+                self.tmp699 = Variant555::V0(Default::default());
             }
-            let mut tmp1248: [u8; 1] = [Default::default();1];
-            tmp202.read_exact(&mut tmp1248).map_err(|e| Error::DecodeError("ProtocolInfo::tmp701::len", e))?;
-            self.tmp701.get_mut_v0().len = tmp1248[0 as usize];
+            let mut tmp1254: [u8; 1] = [Default::default();1];
+            tmp202.read_exact(&mut tmp1254).map_err(|e| Error::DecodeError("ProtocolInfo::tmp699::len", e))?;
+            self.tmp699.get_mut_v0().len = tmp1254[0 as usize];
             {
-            let _sz = (self.tmp701.get_mut_v0().len as usize) as usize;
-            self.tmp701.get_mut_v0().protocol_name.to_mut().resize(_sz,0);
-            tmp202.read_exact(self.tmp701.get_mut_v0().protocol_name.to_mut()).map_err(|e| Error::DecodeError("ProtocolInfo::tmp701::protocol_name", e))?;
+            let _sz = (self.tmp699.get_mut_v0().len as usize) as usize;
+            self.tmp699.get_mut_v0().protocol_name.to_mut().resize(_sz,0);
+            tmp202.read_exact(self.tmp699.get_mut_v0().protocol_name.to_mut()).map_err(|e| Error::DecodeError("ProtocolInfo::tmp699::protocol_name", e))?;
             }
         }
         return Ok(());
@@ -306,25 +306,25 @@ impl<'a> ProtocolInfo<'a> {
         tmp365 = tmp67[0 as usize];
         self.protocol = Protocol::from(tmp365 as u8);
         if self.protocol == Protocol::other {
-            if !matches!(self.tmp701, Variant555::V0(_)) {
-                self.tmp701 = Variant555::V0(Default::default());
+            if !matches!(self.tmp699, Variant555::V0(_)) {
+                self.tmp699 = Variant555::V0(Default::default());
             }
-            let mut tmp1248: [u8; 1] = [Default::default();1];
+            let mut tmp1254: [u8; 1] = [Default::default();1];
             {
-            let _n = tmp1248.len();
+            let _n = tmp1254.len();
             if tmp202.len() - *tmp202_off < _n {
-                return Err(Error::DecodeError("ProtocolInfo::tmp701::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp202", _n))));
+                return Err(Error::DecodeError("ProtocolInfo::tmp699::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp202", _n))));
             }
-            tmp1248.copy_from_slice(&tmp202[*tmp202_off..*tmp202_off+_n]);
+            tmp1254.copy_from_slice(&tmp202[*tmp202_off..*tmp202_off+_n]);
             *tmp202_off += _n;
             }
-            self.tmp701.get_mut_v0().len = tmp1248[0 as usize];
+            self.tmp699.get_mut_v0().len = tmp1254[0 as usize];
             {
-            let _sz = (self.tmp701.get_mut_v0().len as usize) as usize;
+            let _sz = (self.tmp699.get_mut_v0().len as usize) as usize;
             if tmp202.len() - *tmp202_off < _sz {
-                return Err(Error::DecodeError("ProtocolInfo::tmp701::protocol_name", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp202", _sz))));
+                return Err(Error::DecodeError("ProtocolInfo::tmp699::protocol_name", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp202", _sz))));
             }
-            self.tmp701.get_mut_v0().protocol_name = Cow::Borrowed(&tmp202[*tmp202_off..*tmp202_off+_sz]);
+            self.tmp699.get_mut_v0().protocol_name = Cow::Borrowed(&tmp202[*tmp202_off..*tmp202_off+_sz]);
             *tmp202_off += _sz;
             }
         }
@@ -442,7 +442,7 @@ impl Method {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Struct669<'a> {
+pub struct Struct672<'a> {
     pub len: u8,
     pub method_name: Cow<'a, [u8]>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
@@ -450,19 +450,19 @@ pub struct Struct669<'a> {
 
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Variant547<'a> {
+pub enum Variant545<'a> {
     #[default]
     None,
-    V0(Struct669<'a>),
+    V0(Struct672<'a>),
 }
 
-impl<'a> Variant547<'a> {
+impl<'a> Variant545<'a> {
     #[inline(always)]
-    fn get_v0(&self) -> &Struct669<'a> {
+    fn get_v0(&self) -> &Struct672<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
     #[inline(always)]
-    fn get_mut_v0(&mut self) -> &mut Struct669<'a> {
+    fn get_mut_v0(&mut self) -> &mut Struct672<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
 }
@@ -470,26 +470,26 @@ impl<'a> Variant547<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MethodInfo<'a> {
     pub method: Method,
-    pub tmp670: Variant547<'a>,
+    pub tmp673: Variant545<'a>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
 
 impl<'a> MethodInfo<'a> {
     pub fn len(&self) -> Option<&u8> {
         if self.method == Method::OTHER {
-            if !matches!(self.tmp670, Variant547::V0(_)) {
+            if !matches!(self.tmp673, Variant545::V0(_)) {
                 return None;
             }
-            return Some(&self.tmp670.get_v0().len);
+            return Some(&self.tmp673.get_v0().len);
         }
         return None;
     }
-    pub fn set_len(&mut self, tmp1197: u8) -> Result<(), Error> {
+    pub fn set_len(&mut self, tmp1201: u8) -> Result<(), Error> {
         if self.method == Method::OTHER {
-            if !matches!(self.tmp670, Variant547::V0(_)) {
-                self.tmp670 = Variant547::V0(Default::default());
+            if !matches!(self.tmp673, Variant545::V0(_)) {
+                self.tmp673 = Variant545::V0(Default::default());
             }
-            self.tmp670.get_mut_v0().len = tmp1197;
+            self.tmp673.get_mut_v0().len = tmp1201;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
@@ -497,51 +497,51 @@ impl<'a> MethodInfo<'a> {
     
     pub fn method_name(&self) -> Option<&Cow<'a, [u8]>> {
         if self.method == Method::OTHER {
-            if !matches!(self.tmp670, Variant547::V0(_)) {
+            if !matches!(self.tmp673, Variant545::V0(_)) {
                 return None;
             }
-            return Some(&self.tmp670.get_v0().method_name);
+            return Some(&self.tmp673.get_v0().method_name);
         }
         return None;
     }
-    pub fn set_method_name(&mut self, tmp1189: Cow<'a, [u8]>) -> Result<(), Error> {
+    pub fn set_method_name(&mut self, tmp1196: Cow<'a, [u8]>) -> Result<(), Error> {
         if self.method == Method::OTHER {
-            if !matches!(self.tmp670, Variant547::V0(_)) {
-                self.tmp670 = Variant547::V0(Default::default());
+            if !matches!(self.tmp673, Variant545::V0(_)) {
+                self.tmp673 = Variant545::V0(Default::default());
             }
-            if tmp1189.len() > (255 as usize) {
+            if tmp1196.len() > (255 as usize) {
                 return Err(Error::PropertySetterError("setter failed"));
             }
-            self.tmp670.get_mut_v0().len = tmp1189.len() as u8;
-            self.tmp670.get_mut_v0().method_name = tmp1189;
+            self.tmp673.get_mut_v0().len = tmp1196.len() as u8;
+            self.tmp673.get_mut_v0().method_name = tmp1196;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
     }
     
     pub fn encode<W: std::io::Write>(&self, tmp136: &mut W) -> Result<(), Error> {
-        let mut tmp1196: [u8; 1] = [Default::default();1];
-        tmp1196[0 as usize] = u8::from(self.method) as u8;
+        let mut tmp1217: [u8; 1] = [Default::default();1];
+        tmp1217[0 as usize] = u8::from(self.method) as u8;
         {
         let _sz = 1 as usize;
-        tmp136.write_all(&tmp1196[.._sz]).map_err(|e| Error::EncodeError("MethodInfo::method", e))?;
+        tmp136.write_all(&tmp1217[.._sz]).map_err(|e| Error::EncodeError("MethodInfo::method", e))?;
         }
         if self.method == Method::OTHER {
-            if !matches!(self.tmp670, Variant547::V0(_)) {
+            if !matches!(self.tmp673, Variant545::V0(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
-            let mut tmp1190: [u8; 1] = [Default::default();1];
-            tmp1190[0 as usize] = self.tmp670.get_v0().len;
+            let mut tmp1195: [u8; 1] = [Default::default();1];
+            tmp1195[0 as usize] = self.tmp673.get_v0().len;
             {
             let _sz = 1 as usize;
-            tmp136.write_all(&tmp1190[.._sz]).map_err(|e| Error::EncodeError("MethodInfo::tmp670::len", e))?;
+            tmp136.write_all(&tmp1195[.._sz]).map_err(|e| Error::EncodeError("MethodInfo::tmp673::len", e))?;
             }
-            if self.tmp670.get_v0().method_name.len() != (self.tmp670.get_v0().len as usize) as usize {
-                return Err(Error::ArrayLengthMismatch("MethodInfo::tmp670::method_name", (self.tmp670.get_v0().len as usize) as usize, self.tmp670.get_v0().method_name.len()));
+            if self.tmp673.get_v0().method_name.len() != (self.tmp673.get_v0().len as usize) as usize {
+                return Err(Error::ArrayLengthMismatch("MethodInfo::tmp673::method_name", (self.tmp673.get_v0().len as usize) as usize, self.tmp673.get_v0().method_name.len()));
             }
             {
-            let _sz = (self.tmp670.get_v0().len as usize) as usize;
-            tmp136.write_all(&self.tmp670.get_v0().method_name[.._sz]).map_err(|e| Error::EncodeError("MethodInfo::tmp670::method_name", e))?;
+            let _sz = (self.tmp673.get_v0().len as usize) as usize;
+            tmp136.write_all(&self.tmp673.get_v0().method_name[.._sz]).map_err(|e| Error::EncodeError("MethodInfo::tmp673::method_name", e))?;
             }
         }
         return Ok(());
@@ -559,61 +559,61 @@ impl<'a> MethodInfo<'a> {
         Ok(&data[0..written])
     }
     
-    pub fn decode<R: std::io::Read>(&mut self, tmp137: &mut R) -> Result<(), Error> {
-        let mut tmp1210: u8 = 0;
-        let mut tmp1208: [u8; 1] = [Default::default();1];
-        tmp137.read_exact(&mut tmp1208).map_err(|e| Error::DecodeError("MethodInfo::method", e))?;
-        tmp1210 = tmp1208[0 as usize];
-        self.method = Method::from(tmp1210 as u8);
+    pub fn decode<R: std::io::Read>(&mut self, tmp138: &mut R) -> Result<(), Error> {
+        let mut tmp1209: u8 = 0;
+        let mut tmp1211: [u8; 1] = [Default::default();1];
+        tmp138.read_exact(&mut tmp1211).map_err(|e| Error::DecodeError("MethodInfo::method", e))?;
+        tmp1209 = tmp1211[0 as usize];
+        self.method = Method::from(tmp1209 as u8);
         if self.method == Method::OTHER {
-            if !matches!(self.tmp670, Variant547::V0(_)) {
-                self.tmp670 = Variant547::V0(Default::default());
+            if !matches!(self.tmp673, Variant545::V0(_)) {
+                self.tmp673 = Variant545::V0(Default::default());
             }
-            let mut tmp1205: [u8; 1] = [Default::default();1];
-            tmp137.read_exact(&mut tmp1205).map_err(|e| Error::DecodeError("MethodInfo::tmp670::len", e))?;
-            self.tmp670.get_mut_v0().len = tmp1205[0 as usize];
+            let mut tmp1204: [u8; 1] = [Default::default();1];
+            tmp138.read_exact(&mut tmp1204).map_err(|e| Error::DecodeError("MethodInfo::tmp673::len", e))?;
+            self.tmp673.get_mut_v0().len = tmp1204[0 as usize];
             {
-            let _sz = (self.tmp670.get_mut_v0().len as usize) as usize;
-            self.tmp670.get_mut_v0().method_name.to_mut().resize(_sz,0);
-            tmp137.read_exact(self.tmp670.get_mut_v0().method_name.to_mut()).map_err(|e| Error::DecodeError("MethodInfo::tmp670::method_name", e))?;
+            let _sz = (self.tmp673.get_mut_v0().len as usize) as usize;
+            self.tmp673.get_mut_v0().method_name.to_mut().resize(_sz,0);
+            tmp138.read_exact(self.tmp673.get_mut_v0().method_name.to_mut()).map_err(|e| Error::DecodeError("MethodInfo::tmp673::method_name", e))?;
             }
         }
         return Ok(());
     }
-    pub fn decode_direct(&mut self, tmp137: &'a [u8], tmp137_off: &mut usize) -> Result<(), Error> {
-        let mut tmp1210: u8 = 0;
-        let mut tmp1208: [u8; 1] = [Default::default();1];
+    pub fn decode_direct(&mut self, tmp138: &'a [u8], tmp138_off: &mut usize) -> Result<(), Error> {
+        let mut tmp1209: u8 = 0;
+        let mut tmp1211: [u8; 1] = [Default::default();1];
         {
-        let _n = tmp1208.len();
-        if tmp137.len() - *tmp137_off < _n {
-            return Err(Error::DecodeError("MethodInfo::method", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp137", _n))));
+        let _n = tmp1211.len();
+        if tmp138.len() - *tmp138_off < _n {
+            return Err(Error::DecodeError("MethodInfo::method", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp138", _n))));
         }
-        tmp1208.copy_from_slice(&tmp137[*tmp137_off..*tmp137_off+_n]);
-        *tmp137_off += _n;
+        tmp1211.copy_from_slice(&tmp138[*tmp138_off..*tmp138_off+_n]);
+        *tmp138_off += _n;
         }
-        tmp1210 = tmp1208[0 as usize];
-        self.method = Method::from(tmp1210 as u8);
+        tmp1209 = tmp1211[0 as usize];
+        self.method = Method::from(tmp1209 as u8);
         if self.method == Method::OTHER {
-            if !matches!(self.tmp670, Variant547::V0(_)) {
-                self.tmp670 = Variant547::V0(Default::default());
+            if !matches!(self.tmp673, Variant545::V0(_)) {
+                self.tmp673 = Variant545::V0(Default::default());
             }
-            let mut tmp1205: [u8; 1] = [Default::default();1];
+            let mut tmp1204: [u8; 1] = [Default::default();1];
             {
-            let _n = tmp1205.len();
-            if tmp137.len() - *tmp137_off < _n {
-                return Err(Error::DecodeError("MethodInfo::tmp670::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp137", _n))));
+            let _n = tmp1204.len();
+            if tmp138.len() - *tmp138_off < _n {
+                return Err(Error::DecodeError("MethodInfo::tmp673::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp138", _n))));
             }
-            tmp1205.copy_from_slice(&tmp137[*tmp137_off..*tmp137_off+_n]);
-            *tmp137_off += _n;
+            tmp1204.copy_from_slice(&tmp138[*tmp138_off..*tmp138_off+_n]);
+            *tmp138_off += _n;
             }
-            self.tmp670.get_mut_v0().len = tmp1205[0 as usize];
+            self.tmp673.get_mut_v0().len = tmp1204[0 as usize];
             {
-            let _sz = (self.tmp670.get_mut_v0().len as usize) as usize;
-            if tmp137.len() - *tmp137_off < _sz {
-                return Err(Error::DecodeError("MethodInfo::tmp670::method_name", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp137", _sz))));
+            let _sz = (self.tmp673.get_mut_v0().len as usize) as usize;
+            if tmp138.len() - *tmp138_off < _sz {
+                return Err(Error::DecodeError("MethodInfo::tmp673::method_name", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp138", _sz))));
             }
-            self.tmp670.get_mut_v0().method_name = Cow::Borrowed(&tmp137[*tmp137_off..*tmp137_off+_sz]);
-            *tmp137_off += _sz;
+            self.tmp673.get_mut_v0().method_name = Cow::Borrowed(&tmp138[*tmp138_off..*tmp138_off+_sz]);
+            *tmp138_off += _sz;
             }
         }
         return Ok(());
@@ -655,33 +655,33 @@ pub struct PathInfo<'a> {
 }
 
 impl<'a> PathInfo<'a> {
-    pub fn set_query(&mut self, tmp1116: Cow<'a, [Field<'a>]>) -> Result<(), Error> {
-        if tmp1116.len() > (255 as usize) {
+    pub fn set_query(&mut self, tmp1119: Cow<'a, [Field<'a>]>) -> Result<(), Error> {
+        if tmp1119.len() > (255 as usize) {
             return Err(Error::PropertySetterError("setter failed"));
         }
-        self.query_len = tmp1116.len() as u8;
-        self.query = tmp1116;
+        self.query_len = tmp1119.len() as u8;
+        self.query = tmp1119;
         return Ok(());
     }
     
     pub fn encode<W: std::io::Write>(&self, tmp152: &mut W) -> Result<(), Error> {
-        let tmp1127: Result<(), Error> = self.path.encode(tmp152);
-        if let Err(err) = tmp1127 {
+        let tmp1130: Result<(), Error> = self.path.encode(tmp152);
+        if let Err(err) = tmp1130 {
             return Err(err);
         }
-        let mut tmp1125: [u8; 1] = [Default::default();1];
-        tmp1125[0 as usize] = self.query_len;
+        let mut tmp1128: [u8; 1] = [Default::default();1];
+        tmp1128[0 as usize] = self.query_len;
         {
         let _sz = 1 as usize;
-        tmp152.write_all(&tmp1125[.._sz]).map_err(|e| Error::EncodeError("PathInfo::query_len", e))?;
+        tmp152.write_all(&tmp1128[.._sz]).map_err(|e| Error::EncodeError("PathInfo::query_len", e))?;
         }
         if self.query.len() != (self.query_len as usize) as usize {
             return Err(Error::ArrayLengthMismatch("PathInfo::query", (self.query_len as usize) as usize, self.query.len()));
         }
         let mut tmp193: usize = 0 as usize;
         while tmp193 < (self.query_len as usize) {
-            let tmp1120: Result<(), Error> = self.query[tmp193 as usize].encode(tmp152);
-            if let Err(err) = tmp1120 {
+            let tmp1123: Result<(), Error> = self.query[tmp193 as usize].encode(tmp152);
+            if let Err(err) = tmp1123 {
                 return Err(err);
             }
             tmp193 = tmp193 + (1 as usize);
@@ -702,18 +702,18 @@ impl<'a> PathInfo<'a> {
     }
     
     pub fn decode<R: std::io::Read>(&mut self, tmp153: &mut R) -> Result<(), Error> {
-        let tmp1138: Result<(), Error> = self.path.decode(tmp153);
-        if let Err(err) = tmp1138 {
+        let tmp1141: Result<(), Error> = self.path.decode(tmp153);
+        if let Err(err) = tmp1141 {
             return Err(err);
         }
-        let mut tmp1136: [u8; 1] = [Default::default();1];
-        tmp153.read_exact(&mut tmp1136).map_err(|e| Error::DecodeError("PathInfo::query_len", e))?;
-        self.query_len = tmp1136[0 as usize];
+        let mut tmp1139: [u8; 1] = [Default::default();1];
+        tmp153.read_exact(&mut tmp1139).map_err(|e| Error::DecodeError("PathInfo::query_len", e))?;
+        self.query_len = tmp1139[0 as usize];
         let mut tmp657: usize = 0 as usize;
         while tmp657 < (self.query_len as usize) {
             let mut tmp656: Field<'a> = Default::default();
-            let tmp1133: Result<(), Error> = tmp656.decode(tmp153);
-            if let Err(err) = tmp1133 {
+            let tmp1136: Result<(), Error> = tmp656.decode(tmp153);
+            if let Err(err) = tmp1136 {
                 return Err(err);
             }
             self.query.to_mut().push(tmp656);
@@ -722,25 +722,25 @@ impl<'a> PathInfo<'a> {
         return Ok(());
     }
     pub fn decode_direct(&mut self, tmp153: &'a [u8], tmp153_off: &mut usize) -> Result<(), Error> {
-        let tmp1138: Result<(), Error> = self.path.decode_direct(tmp153, tmp153_off);
-        if let Err(err) = tmp1138 {
+        let tmp1141: Result<(), Error> = self.path.decode_direct(tmp153, tmp153_off);
+        if let Err(err) = tmp1141 {
             return Err(err);
         }
-        let mut tmp1136: [u8; 1] = [Default::default();1];
+        let mut tmp1139: [u8; 1] = [Default::default();1];
         {
-        let _n = tmp1136.len();
+        let _n = tmp1139.len();
         if tmp153.len() - *tmp153_off < _n {
             return Err(Error::DecodeError("PathInfo::query_len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp153", _n))));
         }
-        tmp1136.copy_from_slice(&tmp153[*tmp153_off..*tmp153_off+_n]);
+        tmp1139.copy_from_slice(&tmp153[*tmp153_off..*tmp153_off+_n]);
         *tmp153_off += _n;
         }
-        self.query_len = tmp1136[0 as usize];
+        self.query_len = tmp1139[0 as usize];
         let mut tmp657: usize = 0 as usize;
         while tmp657 < (self.query_len as usize) {
             let mut tmp656: Field<'a> = Default::default();
-            let tmp1133: Result<(), Error> = tmp656.decode_direct(tmp153, tmp153_off);
-            if let Err(err) = tmp1133 {
+            let tmp1136: Result<(), Error> = tmp656.decode_direct(tmp153, tmp153_off);
+            if let Err(err) = tmp1136 {
                 return Err(err);
             }
             self.query.to_mut().push(tmp656);
@@ -784,29 +784,29 @@ pub struct String<'a> {
 }
 
 impl<'a> String<'a> {
-    pub fn set_data(&mut self, tmp1162: Cow<'a, [u8]>) -> Result<(), Error> {
-        if tmp1162.len() > (65535 as usize) {
+    pub fn set_data(&mut self, tmp1163: Cow<'a, [u8]>) -> Result<(), Error> {
+        if tmp1163.len() > (65535 as usize) {
             return Err(Error::PropertySetterError("setter failed"));
         }
-        self.len = tmp1162.len() as u16;
-        self.data = tmp1162;
+        self.len = tmp1163.len() as u16;
+        self.data = tmp1163;
         return Ok(());
     }
     
-    pub fn encode<W: std::io::Write>(&self, tmp113: &mut W) -> Result<(), Error> {
+    pub fn encode<W: std::io::Write>(&self, tmp114: &mut W) -> Result<(), Error> {
         let mut tmp75: [u8; 2] = [Default::default();2];
         tmp75[0 as usize] = ((self.len >> (0 as u16)) & (255 as u16)) as u8;
         tmp75[1 as usize] = ((self.len >> (8 as u16)) & (255 as u16)) as u8;
         {
         let _sz = 2 as usize;
-        tmp113.write_all(&tmp75[.._sz]).map_err(|e| Error::EncodeError("String::len", e))?;
+        tmp114.write_all(&tmp75[.._sz]).map_err(|e| Error::EncodeError("String::len", e))?;
         }
         if self.data.len() != (self.len as usize) as usize {
             return Err(Error::ArrayLengthMismatch("String::data", (self.len as usize) as usize, self.data.len()));
         }
         {
         let _sz = (self.len as usize) as usize;
-        tmp113.write_all(&self.data[.._sz]).map_err(|e| Error::EncodeError("String::data", e))?;
+        tmp114.write_all(&self.data[.._sz]).map_err(|e| Error::EncodeError("String::data", e))?;
         }
         return Ok(());
     }
@@ -823,35 +823,35 @@ impl<'a> String<'a> {
         Ok(&data[0..written])
     }
     
-    pub fn decode<R: std::io::Read>(&mut self, tmp114: &mut R) -> Result<(), Error> {
+    pub fn decode<R: std::io::Read>(&mut self, tmp115: &mut R) -> Result<(), Error> {
         let mut tmp76: [u8; 2] = [Default::default();2];
-        tmp114.read_exact(&mut tmp76).map_err(|e| Error::DecodeError("String::len", e))?;
+        tmp115.read_exact(&mut tmp76).map_err(|e| Error::DecodeError("String::len", e))?;
         self.len = ((tmp76[0 as usize] as u16) << (0 as u16)) | ((tmp76[1 as usize] as u16) << (8 as u16));
         {
         let _sz = (self.len as usize) as usize;
         self.data.to_mut().resize(_sz,0);
-        tmp114.read_exact(self.data.to_mut()).map_err(|e| Error::DecodeError("String::data", e))?;
+        tmp115.read_exact(self.data.to_mut()).map_err(|e| Error::DecodeError("String::data", e))?;
         }
         return Ok(());
     }
-    pub fn decode_direct(&mut self, tmp114: &'a [u8], tmp114_off: &mut usize) -> Result<(), Error> {
+    pub fn decode_direct(&mut self, tmp115: &'a [u8], tmp115_off: &mut usize) -> Result<(), Error> {
         let mut tmp76: [u8; 2] = [Default::default();2];
         {
         let _n = tmp76.len();
-        if tmp114.len() - *tmp114_off < _n {
-            return Err(Error::DecodeError("String::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp114", _n))));
+        if tmp115.len() - *tmp115_off < _n {
+            return Err(Error::DecodeError("String::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp115", _n))));
         }
-        tmp76.copy_from_slice(&tmp114[*tmp114_off..*tmp114_off+_n]);
-        *tmp114_off += _n;
+        tmp76.copy_from_slice(&tmp115[*tmp115_off..*tmp115_off+_n]);
+        *tmp115_off += _n;
         }
         self.len = ((tmp76[0 as usize] as u16) << (0 as u16)) | ((tmp76[1 as usize] as u16) << (8 as u16));
         {
         let _sz = (self.len as usize) as usize;
-        if tmp114.len() - *tmp114_off < _sz {
-            return Err(Error::DecodeError("String::data", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp114", _sz))));
+        if tmp115.len() - *tmp115_off < _sz {
+            return Err(Error::DecodeError("String::data", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp115", _sz))));
         }
-        self.data = Cow::Borrowed(&tmp114[*tmp114_off..*tmp114_off+_sz]);
-        *tmp114_off += _sz;
+        self.data = Cow::Borrowed(&tmp115[*tmp115_off..*tmp115_off+_sz]);
+        *tmp115_off += _sz;
         }
         return Ok(());
     }
@@ -891,13 +891,13 @@ pub struct Field<'a> {
 }
 
 impl<'a> Field<'a> {
-    pub fn encode<W: std::io::Write>(&self, tmp255: &mut W) -> Result<(), Error> {
-        let tmp1146: Result<(), Error> = self.key.encode(tmp255);
-        if let Err(err) = tmp1146 {
+    pub fn encode<W: std::io::Write>(&self, tmp256: &mut W) -> Result<(), Error> {
+        let tmp1147: Result<(), Error> = self.key.encode(tmp256);
+        if let Err(err) = tmp1147 {
             return Err(err);
         }
-        let tmp1144: Result<(), Error> = self.value.encode(tmp255);
-        if let Err(err) = tmp1144 {
+        let tmp1145: Result<(), Error> = self.value.encode(tmp256);
+        if let Err(err) = tmp1145 {
             return Err(err);
         }
         return Ok(());
@@ -915,23 +915,23 @@ impl<'a> Field<'a> {
         Ok(&data[0..written])
     }
     
-    pub fn decode<R: std::io::Read>(&mut self, tmp256: &mut R) -> Result<(), Error> {
-        let tmp1152: Result<(), Error> = self.key.decode(tmp256);
+    pub fn decode<R: std::io::Read>(&mut self, tmp258: &mut R) -> Result<(), Error> {
+        let tmp1152: Result<(), Error> = self.key.decode(tmp258);
         if let Err(err) = tmp1152 {
             return Err(err);
         }
-        let tmp1150: Result<(), Error> = self.value.decode(tmp256);
+        let tmp1150: Result<(), Error> = self.value.decode(tmp258);
         if let Err(err) = tmp1150 {
             return Err(err);
         }
         return Ok(());
     }
-    pub fn decode_direct(&mut self, tmp256: &'a [u8], tmp256_off: &mut usize) -> Result<(), Error> {
-        let tmp1152: Result<(), Error> = self.key.decode_direct(tmp256, tmp256_off);
+    pub fn decode_direct(&mut self, tmp258: &'a [u8], tmp258_off: &mut usize) -> Result<(), Error> {
+        let tmp1152: Result<(), Error> = self.key.decode_direct(tmp258, tmp258_off);
         if let Err(err) = tmp1152 {
             return Err(err);
         }
-        let tmp1150: Result<(), Error> = self.value.decode_direct(tmp256, tmp256_off);
+        let tmp1150: Result<(), Error> = self.value.decode_direct(tmp258, tmp258_off);
         if let Err(err) = tmp1150 {
             return Err(err);
         }
@@ -973,33 +973,33 @@ pub struct Header<'a> {
 }
 
 impl<'a> Header<'a> {
-    pub fn set_fields(&mut self, tmp1101: Cow<'a, [Field<'a>]>) -> Result<(), Error> {
-        if tmp1101.len() > (65535 as usize) {
+    pub fn set_fields(&mut self, tmp1104: Cow<'a, [Field<'a>]>) -> Result<(), Error> {
+        if tmp1104.len() > (65535 as usize) {
             return Err(Error::PropertySetterError("setter failed"));
         }
-        self.len = tmp1101.len() as u16;
-        self.fields = tmp1101;
+        self.len = tmp1104.len() as u16;
+        self.fields = tmp1104;
         return Ok(());
     }
     
-    pub fn encode<W: std::io::Write>(&self, tmp107: &mut W) -> Result<(), Error> {
-        let mut tmp1109: [u8; 2] = [Default::default();2];
-        tmp1109[0 as usize] = ((self.len >> (0 as u16)) & (255 as u16)) as u8;
-        tmp1109[1 as usize] = ((self.len >> (8 as u16)) & (255 as u16)) as u8;
+    pub fn encode<W: std::io::Write>(&self, tmp108: &mut W) -> Result<(), Error> {
+        let mut tmp1112: [u8; 2] = [Default::default();2];
+        tmp1112[0 as usize] = ((self.len >> (0 as u16)) & (255 as u16)) as u8;
+        tmp1112[1 as usize] = ((self.len >> (8 as u16)) & (255 as u16)) as u8;
         {
         let _sz = 2 as usize;
-        tmp107.write_all(&tmp1109[.._sz]).map_err(|e| Error::EncodeError("Header::len", e))?;
+        tmp108.write_all(&tmp1112[.._sz]).map_err(|e| Error::EncodeError("Header::len", e))?;
         }
         if self.fields.len() != (self.len as usize) as usize {
             return Err(Error::ArrayLengthMismatch("Header::fields", (self.len as usize) as usize, self.fields.len()));
         }
-        let mut tmp645: usize = 0 as usize;
-        while tmp645 < (self.len as usize) {
-            let tmp1105: Result<(), Error> = self.fields[tmp645 as usize].encode(tmp107);
-            if let Err(err) = tmp1105 {
+        let mut tmp647: usize = 0 as usize;
+        while tmp647 < (self.len as usize) {
+            let tmp1108: Result<(), Error> = self.fields[tmp647 as usize].encode(tmp108);
+            if let Err(err) = tmp1108 {
                 return Err(err);
             }
-            tmp645 = tmp645 + (1 as usize);
+            tmp647 = tmp647 + (1 as usize);
         }
         return Ok(());
     }
@@ -1016,42 +1016,42 @@ impl<'a> Header<'a> {
         Ok(&data[0..written])
     }
     
-    pub fn decode<R: std::io::Read>(&mut self, tmp108: &mut R) -> Result<(), Error> {
-        let mut tmp1112: [u8; 2] = [Default::default();2];
-        tmp108.read_exact(&mut tmp1112).map_err(|e| Error::DecodeError("Header::len", e))?;
-        self.len = ((tmp1112[0 as usize] as u16) << (0 as u16)) | ((tmp1112[1 as usize] as u16) << (8 as u16));
-        let mut tmp648: usize = 0 as usize;
-        while tmp648 < (self.len as usize) {
-            let mut tmp1110: Field<'a> = Default::default();
-            let tmp1183: Result<(), Error> = tmp1110.decode(tmp108);
-            if let Err(err) = tmp1183 {
+    pub fn decode<R: std::io::Read>(&mut self, tmp109: &mut R) -> Result<(), Error> {
+        let mut tmp1115: [u8; 2] = [Default::default();2];
+        tmp109.read_exact(&mut tmp1115).map_err(|e| Error::DecodeError("Header::len", e))?;
+        self.len = ((tmp1115[0 as usize] as u16) << (0 as u16)) | ((tmp1115[1 as usize] as u16) << (8 as u16));
+        let mut tmp650: usize = 0 as usize;
+        while tmp650 < (self.len as usize) {
+            let mut tmp1113: Field<'a> = Default::default();
+            let tmp1186: Result<(), Error> = tmp1113.decode(tmp109);
+            if let Err(err) = tmp1186 {
                 return Err(err);
             }
-            self.fields.to_mut().push(tmp1110);
-            tmp648 = tmp648 + (1 as usize);
+            self.fields.to_mut().push(tmp1113);
+            tmp650 = tmp650 + (1 as usize);
         }
         return Ok(());
     }
-    pub fn decode_direct(&mut self, tmp108: &'a [u8], tmp108_off: &mut usize) -> Result<(), Error> {
-        let mut tmp1112: [u8; 2] = [Default::default();2];
+    pub fn decode_direct(&mut self, tmp109: &'a [u8], tmp109_off: &mut usize) -> Result<(), Error> {
+        let mut tmp1115: [u8; 2] = [Default::default();2];
         {
-        let _n = tmp1112.len();
-        if tmp108.len() - *tmp108_off < _n {
-            return Err(Error::DecodeError("Header::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp108", _n))));
+        let _n = tmp1115.len();
+        if tmp109.len() - *tmp109_off < _n {
+            return Err(Error::DecodeError("Header::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp109", _n))));
         }
-        tmp1112.copy_from_slice(&tmp108[*tmp108_off..*tmp108_off+_n]);
-        *tmp108_off += _n;
+        tmp1115.copy_from_slice(&tmp109[*tmp109_off..*tmp109_off+_n]);
+        *tmp109_off += _n;
         }
-        self.len = ((tmp1112[0 as usize] as u16) << (0 as u16)) | ((tmp1112[1 as usize] as u16) << (8 as u16));
-        let mut tmp648: usize = 0 as usize;
-        while tmp648 < (self.len as usize) {
-            let mut tmp1110: Field<'a> = Default::default();
-            let tmp1183: Result<(), Error> = tmp1110.decode_direct(tmp108, tmp108_off);
-            if let Err(err) = tmp1183 {
+        self.len = ((tmp1115[0 as usize] as u16) << (0 as u16)) | ((tmp1115[1 as usize] as u16) << (8 as u16));
+        let mut tmp650: usize = 0 as usize;
+        while tmp650 < (self.len as usize) {
+            let mut tmp1113: Field<'a> = Default::default();
+            let tmp1186: Result<(), Error> = tmp1113.decode_direct(tmp109, tmp109_off);
+            if let Err(err) = tmp1186 {
                 return Err(err);
             }
-            self.fields.to_mut().push(tmp1110);
-            tmp648 = tmp648 + (1 as usize);
+            self.fields.to_mut().push(tmp1113);
+            tmp650 = tmp650 + (1 as usize);
         }
         return Ok(());
     }
@@ -1092,33 +1092,33 @@ pub struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    pub fn set_body(&mut self, tmp1094: Cow<'a, [u8]>) -> Result<(), Error> {
-        if tmp1094.len() > (4294967295 as usize) {
+    pub fn set_body(&mut self, tmp1098: Cow<'a, [u8]>) -> Result<(), Error> {
+        if tmp1098.len() > (4294967295 as usize) {
             return Err(Error::PropertySetterError("setter failed"));
         }
-        self.len = tmp1094.len() as u32;
-        self.body = tmp1094;
+        self.len = tmp1098.len() as u32;
+        self.body = tmp1098;
         return Ok(());
     }
     
     pub fn encode<W: std::io::Write>(&self, tmp191: &mut W) -> Result<(), Error> {
-        let mut tmp243: [u8; 4] = [Default::default();4];
-        tmp243[0 as usize] = ((self.offset >> (0 as u32)) & (255 as u32)) as u8;
-        tmp243[1 as usize] = ((self.offset >> (8 as u32)) & (255 as u32)) as u8;
-        tmp243[2 as usize] = ((self.offset >> (16 as u32)) & (255 as u32)) as u8;
-        tmp243[3 as usize] = ((self.offset >> (24 as u32)) & (255 as u32)) as u8;
+        let mut tmp245: [u8; 4] = [Default::default();4];
+        tmp245[0 as usize] = ((self.offset >> (0 as u32)) & (255 as u32)) as u8;
+        tmp245[1 as usize] = ((self.offset >> (8 as u32)) & (255 as u32)) as u8;
+        tmp245[2 as usize] = ((self.offset >> (16 as u32)) & (255 as u32)) as u8;
+        tmp245[3 as usize] = ((self.offset >> (24 as u32)) & (255 as u32)) as u8;
         {
         let _sz = 4 as usize;
-        tmp191.write_all(&tmp243[.._sz]).map_err(|e| Error::EncodeError("Body::offset", e))?;
+        tmp191.write_all(&tmp245[.._sz]).map_err(|e| Error::EncodeError("Body::offset", e))?;
         }
-        let mut tmp1087: [u8; 4] = [Default::default();4];
-        tmp1087[0 as usize] = ((self.len >> (0 as u32)) & (255 as u32)) as u8;
-        tmp1087[1 as usize] = ((self.len >> (8 as u32)) & (255 as u32)) as u8;
-        tmp1087[2 as usize] = ((self.len >> (16 as u32)) & (255 as u32)) as u8;
-        tmp1087[3 as usize] = ((self.len >> (24 as u32)) & (255 as u32)) as u8;
+        let mut tmp1091: [u8; 4] = [Default::default();4];
+        tmp1091[0 as usize] = ((self.len >> (0 as u32)) & (255 as u32)) as u8;
+        tmp1091[1 as usize] = ((self.len >> (8 as u32)) & (255 as u32)) as u8;
+        tmp1091[2 as usize] = ((self.len >> (16 as u32)) & (255 as u32)) as u8;
+        tmp1091[3 as usize] = ((self.len >> (24 as u32)) & (255 as u32)) as u8;
         {
         let _sz = 4 as usize;
-        tmp191.write_all(&tmp1087[.._sz]).map_err(|e| Error::EncodeError("Body::len", e))?;
+        tmp191.write_all(&tmp1091[.._sz]).map_err(|e| Error::EncodeError("Body::len", e))?;
         }
         if self.body.len() != (self.len as usize) as usize {
             return Err(Error::ArrayLengthMismatch("Body::body", (self.len as usize) as usize, self.body.len()));
@@ -1146,9 +1146,9 @@ impl<'a> Body<'a> {
         let mut tmp244: [u8; 4] = [Default::default();4];
         tmp190.read_exact(&mut tmp244).map_err(|e| Error::DecodeError("Body::offset", e))?;
         self.offset = ((((tmp244[0 as usize] as u32) << (0 as u32)) | ((tmp244[1 as usize] as u32) << (8 as u32))) | ((tmp244[2 as usize] as u32) << (16 as u32))) | ((tmp244[3 as usize] as u32) << (24 as u32));
-        let mut tmp1096: [u8; 4] = [Default::default();4];
-        tmp190.read_exact(&mut tmp1096).map_err(|e| Error::DecodeError("Body::len", e))?;
-        self.len = ((((tmp1096[0 as usize] as u32) << (0 as u32)) | ((tmp1096[1 as usize] as u32) << (8 as u32))) | ((tmp1096[2 as usize] as u32) << (16 as u32))) | ((tmp1096[3 as usize] as u32) << (24 as u32));
+        let mut tmp1100: [u8; 4] = [Default::default();4];
+        tmp190.read_exact(&mut tmp1100).map_err(|e| Error::DecodeError("Body::len", e))?;
+        self.len = ((((tmp1100[0 as usize] as u32) << (0 as u32)) | ((tmp1100[1 as usize] as u32) << (8 as u32))) | ((tmp1100[2 as usize] as u32) << (16 as u32))) | ((tmp1100[3 as usize] as u32) << (24 as u32));
         {
         let _sz = (self.len as usize) as usize;
         self.body.to_mut().resize(_sz,0);
@@ -1167,16 +1167,16 @@ impl<'a> Body<'a> {
         *tmp190_off += _n;
         }
         self.offset = ((((tmp244[0 as usize] as u32) << (0 as u32)) | ((tmp244[1 as usize] as u32) << (8 as u32))) | ((tmp244[2 as usize] as u32) << (16 as u32))) | ((tmp244[3 as usize] as u32) << (24 as u32));
-        let mut tmp1096: [u8; 4] = [Default::default();4];
+        let mut tmp1100: [u8; 4] = [Default::default();4];
         {
-        let _n = tmp1096.len();
+        let _n = tmp1100.len();
         if tmp190.len() - *tmp190_off < _n {
             return Err(Error::DecodeError("Body::len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp190", _n))));
         }
-        tmp1096.copy_from_slice(&tmp190[*tmp190_off..*tmp190_off+_n]);
+        tmp1100.copy_from_slice(&tmp190[*tmp190_off..*tmp190_off+_n]);
         *tmp190_off += _n;
         }
-        self.len = ((((tmp1096[0 as usize] as u32) << (0 as u32)) | ((tmp1096[1 as usize] as u32) << (8 as u32))) | ((tmp1096[2 as usize] as u32) << (16 as u32))) | ((tmp1096[3 as usize] as u32) << (24 as u32));
+        self.len = ((((tmp1100[0 as usize] as u32) << (0 as u32)) | ((tmp1100[1 as usize] as u32) << (8 as u32))) | ((tmp1100[2 as usize] as u32) << (16 as u32))) | ((tmp1100[3 as usize] as u32) << (24 as u32));
         {
         let _sz = (self.len as usize) as usize;
         if tmp190.len() - *tmp190_off < _sz {
@@ -1216,14 +1216,14 @@ impl<'a> Body<'a> {
     
 }
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Struct1083<'a> {
+pub struct Struct1086<'a> {
     pub addr_v6: [u8; 16],
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
 
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Struct1081<'a> {
+pub struct Struct1084<'a> {
     pub addr_v4: [u8; 4],
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
@@ -1233,33 +1233,33 @@ pub struct Struct1081<'a> {
 pub enum Variant402<'a> {
     #[default]
     None,
-    V0(Struct1083<'a>),
-    V1(Struct1081<'a>),
+    V0(Struct1086<'a>),
+    V1(Struct1084<'a>),
 }
 
 impl<'a> Variant402<'a> {
     #[inline(always)]
-    fn get_v0(&self) -> &Struct1083<'a> {
+    fn get_v0(&self) -> &Struct1086<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
     #[inline(always)]
-    fn get_mut_v0(&mut self) -> &mut Struct1083<'a> {
+    fn get_mut_v0(&mut self) -> &mut Struct1086<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
     #[inline(always)]
-    fn get_v1(&self) -> &Struct1081<'a> {
+    fn get_v1(&self) -> &Struct1084<'a> {
         if let Self::V1(x) = self { x } else { unreachable!() }
     }
     #[inline(always)]
-    fn get_mut_v1(&mut self) -> &mut Struct1081<'a> {
+    fn get_mut_v1(&mut self) -> &mut Struct1084<'a> {
         if let Self::V1(x) = self { x } else { unreachable!() }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Address<'a> {
-    tmp265: u8,
-    pub tmp638: Variant402<'a>,
+    tmp267: u8,
+    pub tmp640: Variant402<'a>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
 
@@ -1268,21 +1268,21 @@ impl<'a> Address<'a> {
         if self.is_v6_raw() == 1 {
             return None;
         } else {
-            if !matches!(self.tmp638, Variant402::V1(_)) {
+            if !matches!(self.tmp640, Variant402::V1(_)) {
                 return None;
             }
-            return Some(&self.tmp638.get_v1().addr_v4);
+            return Some(&self.tmp640.get_v1().addr_v4);
         }
         return None;
     }
-    pub fn set_addr_v4(&mut self, tmp1209: [u8; 4]) -> Result<(), Error> {
+    pub fn set_addr_v4(&mut self, tmp1205: [u8; 4]) -> Result<(), Error> {
         if self.is_v6_raw() == 1 {
             return Err(Error::PropertySetterError("setter failed"));
         } else {
-            if !matches!(self.tmp638, Variant402::V1(_)) {
-                self.tmp638 = Variant402::V1(Default::default());
+            if !matches!(self.tmp640, Variant402::V1(_)) {
+                self.tmp640 = Variant402::V1(Default::default());
             }
-            self.tmp638.get_mut_v1().addr_v4 = tmp1209;
+            self.tmp640.get_mut_v1().addr_v4 = tmp1205;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
@@ -1290,47 +1290,47 @@ impl<'a> Address<'a> {
     
     pub fn addr_v6(&self) -> Option<&[u8; 16]> {
         if self.is_v6_raw() == 1 {
-            if !matches!(self.tmp638, Variant402::V0(_)) {
+            if !matches!(self.tmp640, Variant402::V0(_)) {
                 return None;
             }
-            return Some(&self.tmp638.get_v0().addr_v6);
+            return Some(&self.tmp640.get_v0().addr_v6);
         }
         return None;
     }
-    pub fn set_addr_v6(&mut self, tmp1142: [u8; 16]) -> Result<(), Error> {
+    pub fn set_addr_v6(&mut self, tmp1078: [u8; 16]) -> Result<(), Error> {
         if self.is_v6_raw() == 1 {
-            if !matches!(self.tmp638, Variant402::V0(_)) {
-                self.tmp638 = Variant402::V0(Default::default());
+            if !matches!(self.tmp640, Variant402::V0(_)) {
+                self.tmp640 = Variant402::V0(Default::default());
             }
-            self.tmp638.get_mut_v0().addr_v6 = tmp1142;
+            self.tmp640.get_mut_v0().addr_v6 = tmp1078;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
     }
     
     pub fn encode<W: std::io::Write>(&self, tmp147: &mut W) -> Result<(), Error> {
-        let mut tmp1259: [u8; 1] = [Default::default();1];
-        tmp1259[0 as usize] = (self.is_v6_raw() & 1) as u8;
-        tmp1259[0 as usize] = tmp1259[0 as usize] | (((self.reserved() & 127) as u8) << (1 as u8));
+        let mut tmp1258: [u8; 1] = [Default::default();1];
+        tmp1258[0 as usize] = (self.is_v6_raw() & 1) as u8;
+        tmp1258[0 as usize] = tmp1258[0 as usize] | (((self.reserved() & 127) as u8) << (1 as u8));
         {
         let _sz = 1 as usize;
-        tmp147.write_all(&tmp1259[.._sz]).map_err(|e| Error::EncodeError("Address::reserved", e))?;
+        tmp147.write_all(&tmp1258[.._sz]).map_err(|e| Error::EncodeError("Address::reserved", e))?;
         }
         if self.is_v6_raw() == 1 {
-            if !matches!(self.tmp638, Variant402::V0(_)) {
+            if !matches!(self.tmp640, Variant402::V0(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             {
             let _sz = 16 as usize;
-            tmp147.write_all(&self.tmp638.get_v0().addr_v6[.._sz]).map_err(|e| Error::EncodeError("Address::tmp638::addr_v6", e))?;
+            tmp147.write_all(&self.tmp640.get_v0().addr_v6[.._sz]).map_err(|e| Error::EncodeError("Address::tmp640::addr_v6", e))?;
             }
         } else {
-            if !matches!(self.tmp638, Variant402::V1(_)) {
+            if !matches!(self.tmp640, Variant402::V1(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             {
             let _sz = 4 as usize;
-            tmp147.write_all(&self.tmp638.get_v1().addr_v4[.._sz]).map_err(|e| Error::EncodeError("Address::tmp638::addr_v4", e))?;
+            tmp147.write_all(&self.tmp640.get_v1().addr_v4[.._sz]).map_err(|e| Error::EncodeError("Address::tmp640::addr_v4", e))?;
             }
         }
         return Ok(());
@@ -1348,71 +1348,71 @@ impl<'a> Address<'a> {
         Ok(&data[0..written])
     }
     
-    pub fn decode<R: std::io::Read>(&mut self, tmp106: &mut R) -> Result<(), Error> {
-        let mut tmp1275: [u8; 1] = [Default::default();1];
+    pub fn decode<R: std::io::Read>(&mut self, tmp107: &mut R) -> Result<(), Error> {
+        let mut tmp1274: [u8; 1] = [Default::default();1];
         let mut tmp1272: [u8; 1] = [Default::default();1];
-        tmp106.read_exact(&mut tmp1272).map_err(|e| Error::DecodeError("tmp514", e))?;
-        tmp1275[0 as usize] = tmp1272[0 as usize];
-        let mut tmp703: u8 = 0;
-        tmp703 = (tmp1275[0 as usize] & (1 as u8)) as u8;
-        self.set_is_v6_raw(tmp703)?;
+        tmp107.read_exact(&mut tmp1272).map_err(|e| Error::DecodeError("tmp515", e))?;
+        tmp1274[0 as usize] = tmp1272[0 as usize];
+        let mut tmp702: u8 = 0;
+        tmp702 = (tmp1274[0 as usize] & (1 as u8)) as u8;
+        self.set_is_v6_raw(tmp702)?;
         let mut tmp700: u8 = 0;
-        tmp700 = ((tmp1275[0 as usize] & 254) >> (1 as u8)) as u8;
+        tmp700 = ((tmp1274[0 as usize] & 254) >> (1 as u8)) as u8;
         self.set_reserved(tmp700)?;
         if self.is_v6_raw() == 1 {
-            if !matches!(self.tmp638, Variant402::V0(_)) {
-                self.tmp638 = Variant402::V0(Default::default());
+            if !matches!(self.tmp640, Variant402::V0(_)) {
+                self.tmp640 = Variant402::V0(Default::default());
             }
-            tmp106.read_exact(&mut self.tmp638.get_mut_v0().addr_v6).map_err(|e| Error::DecodeError("Address::tmp638::addr_v6", e))?;
+            tmp107.read_exact(&mut self.tmp640.get_mut_v0().addr_v6).map_err(|e| Error::DecodeError("Address::tmp640::addr_v6", e))?;
         } else {
-            if !matches!(self.tmp638, Variant402::V1(_)) {
-                self.tmp638 = Variant402::V1(Default::default());
+            if !matches!(self.tmp640, Variant402::V1(_)) {
+                self.tmp640 = Variant402::V1(Default::default());
             }
-            tmp106.read_exact(&mut self.tmp638.get_mut_v1().addr_v4).map_err(|e| Error::DecodeError("Address::tmp638::addr_v4", e))?;
+            tmp107.read_exact(&mut self.tmp640.get_mut_v1().addr_v4).map_err(|e| Error::DecodeError("Address::tmp640::addr_v4", e))?;
         }
         return Ok(());
     }
-    pub fn decode_direct(&mut self, tmp106: &'a [u8], tmp106_off: &mut usize) -> Result<(), Error> {
-        let mut tmp1275: [u8; 1] = [Default::default();1];
+    pub fn decode_direct(&mut self, tmp107: &'a [u8], tmp107_off: &mut usize) -> Result<(), Error> {
+        let mut tmp1274: [u8; 1] = [Default::default();1];
         let mut tmp1272: [u8; 1] = [Default::default();1];
         {
         let _n = tmp1272.len();
-        if tmp106.len() - *tmp106_off < _n {
-            return Err(Error::DecodeError("tmp514", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp106", _n))));
+        if tmp107.len() - *tmp107_off < _n {
+            return Err(Error::DecodeError("tmp515", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp107", _n))));
         }
-        tmp1272.copy_from_slice(&tmp106[*tmp106_off..*tmp106_off+_n]);
-        *tmp106_off += _n;
+        tmp1272.copy_from_slice(&tmp107[*tmp107_off..*tmp107_off+_n]);
+        *tmp107_off += _n;
         }
-        tmp1275[0 as usize] = tmp1272[0 as usize];
-        let mut tmp703: u8 = 0;
-        tmp703 = (tmp1275[0 as usize] & (1 as u8)) as u8;
-        self.set_is_v6_raw(tmp703)?;
+        tmp1274[0 as usize] = tmp1272[0 as usize];
+        let mut tmp702: u8 = 0;
+        tmp702 = (tmp1274[0 as usize] & (1 as u8)) as u8;
+        self.set_is_v6_raw(tmp702)?;
         let mut tmp700: u8 = 0;
-        tmp700 = ((tmp1275[0 as usize] & 254) >> (1 as u8)) as u8;
+        tmp700 = ((tmp1274[0 as usize] & 254) >> (1 as u8)) as u8;
         self.set_reserved(tmp700)?;
         if self.is_v6_raw() == 1 {
-            if !matches!(self.tmp638, Variant402::V0(_)) {
-                self.tmp638 = Variant402::V0(Default::default());
+            if !matches!(self.tmp640, Variant402::V0(_)) {
+                self.tmp640 = Variant402::V0(Default::default());
             }
             {
-            let _n = self.tmp638.get_mut_v0().addr_v6.len();
-            if tmp106.len() - *tmp106_off < _n {
-                return Err(Error::DecodeError("Address::tmp638::addr_v6", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp106", _n))));
+            let _n = self.tmp640.get_mut_v0().addr_v6.len();
+            if tmp107.len() - *tmp107_off < _n {
+                return Err(Error::DecodeError("Address::tmp640::addr_v6", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp107", _n))));
             }
-            self.tmp638.get_mut_v0().addr_v6.copy_from_slice(&tmp106[*tmp106_off..*tmp106_off+_n]);
-            *tmp106_off += _n;
+            self.tmp640.get_mut_v0().addr_v6.copy_from_slice(&tmp107[*tmp107_off..*tmp107_off+_n]);
+            *tmp107_off += _n;
             }
         } else {
-            if !matches!(self.tmp638, Variant402::V1(_)) {
-                self.tmp638 = Variant402::V1(Default::default());
+            if !matches!(self.tmp640, Variant402::V1(_)) {
+                self.tmp640 = Variant402::V1(Default::default());
             }
             {
-            let _n = self.tmp638.get_mut_v1().addr_v4.len();
-            if tmp106.len() - *tmp106_off < _n {
-                return Err(Error::DecodeError("Address::tmp638::addr_v4", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp106", _n))));
+            let _n = self.tmp640.get_mut_v1().addr_v4.len();
+            if tmp107.len() - *tmp107_off < _n {
+                return Err(Error::DecodeError("Address::tmp640::addr_v4", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp107", _n))));
             }
-            self.tmp638.get_mut_v1().addr_v4.copy_from_slice(&tmp106[*tmp106_off..*tmp106_off+_n]);
-            *tmp106_off += _n;
+            self.tmp640.get_mut_v1().addr_v4.copy_from_slice(&tmp107[*tmp107_off..*tmp107_off+_n]);
+            *tmp107_off += _n;
             }
         }
         return Ok(());
@@ -1448,23 +1448,23 @@ impl<'a> Address<'a> {
         self.is_v6_raw() != 0
     }
     pub fn is_v6_raw(&self) -> u8 {
-        return (((self.tmp265 >> (7 as u8)) & (1 as u8)) as u8);
+        return (((self.tmp267 >> (7 as u8)) & (1 as u8)) as u8);
     }
     
     pub fn set_is_v6(&mut self, value: bool) -> Result<(), Error> {
         self.set_is_v6_raw(value as u8)
     }
-    pub fn set_is_v6_raw(&mut self, tmp1230: u8) -> Result<(), Error> {
-        self.tmp265 = (self.tmp265 & (! ((1 as u8) << (7 as u8)))) | (((tmp1230 as u8) & (1 as u8)) << (7 as u8));
+    pub fn set_is_v6_raw(&mut self, tmp1243: u8) -> Result<(), Error> {
+        self.tmp267 = (self.tmp267 & (! ((1 as u8) << (7 as u8)))) | (((tmp1243 as u8) & (1 as u8)) << (7 as u8));
         return Ok(());
     }
     
     pub fn reserved(&self) -> u8 {
-        return (((self.tmp265 >> (0 as u8)) & (127 as u8)) as u8);
+        return (((self.tmp267 >> (0 as u8)) & (127 as u8)) as u8);
     }
     
     pub fn set_reserved(&mut self, tmp1235: u8) -> Result<(), Error> {
-        self.tmp265 = (self.tmp265 & (! ((127 as u8) << (0 as u8)))) | (((tmp1235 as u8) & (127 as u8)) << (0 as u8));
+        self.tmp267 = (self.tmp267 & (! ((127 as u8) << (0 as u8)))) | (((tmp1235 as u8) & (127 as u8)) << (0 as u8));
         return Ok(());
     }
     
@@ -1478,16 +1478,16 @@ pub struct AddrPort<'a> {
 
 impl<'a> AddrPort<'a> {
     pub fn encode<W: std::io::Write>(&self, tmp329: &mut W) -> Result<(), Error> {
-        let tmp1069: Result<(), Error> = self.addr.encode(tmp329);
-        if let Err(err) = tmp1069 {
+        let tmp1070: Result<(), Error> = self.addr.encode(tmp329);
+        if let Err(err) = tmp1070 {
             return Err(err);
         }
-        let mut tmp1067: [u8; 2] = [Default::default();2];
-        tmp1067[0 as usize] = ((self.port >> (0 as u16)) & (255 as u16)) as u8;
-        tmp1067[1 as usize] = ((self.port >> (8 as u16)) & (255 as u16)) as u8;
+        let mut tmp1068: [u8; 2] = [Default::default();2];
+        tmp1068[0 as usize] = ((self.port >> (0 as u16)) & (255 as u16)) as u8;
+        tmp1068[1 as usize] = ((self.port >> (8 as u16)) & (255 as u16)) as u8;
         {
         let _sz = 2 as usize;
-        tmp329.write_all(&tmp1067[.._sz]).map_err(|e| Error::EncodeError("AddrPort::port", e))?;
+        tmp329.write_all(&tmp1068[.._sz]).map_err(|e| Error::EncodeError("AddrPort::port", e))?;
         }
         return Ok(());
     }
@@ -1505,30 +1505,30 @@ impl<'a> AddrPort<'a> {
     }
     
     pub fn decode<R: std::io::Read>(&mut self, tmp331: &mut R) -> Result<(), Error> {
-        let tmp1074: Result<(), Error> = self.addr.decode(tmp331);
-        if let Err(err) = tmp1074 {
+        let tmp1075: Result<(), Error> = self.addr.decode(tmp331);
+        if let Err(err) = tmp1075 {
             return Err(err);
         }
-        let mut tmp1072: [u8; 2] = [Default::default();2];
-        tmp331.read_exact(&mut tmp1072).map_err(|e| Error::DecodeError("AddrPort::port", e))?;
-        self.port = ((tmp1072[0 as usize] as u16) << (0 as u16)) | ((tmp1072[1 as usize] as u16) << (8 as u16));
+        let mut tmp1073: [u8; 2] = [Default::default();2];
+        tmp331.read_exact(&mut tmp1073).map_err(|e| Error::DecodeError("AddrPort::port", e))?;
+        self.port = ((tmp1073[0 as usize] as u16) << (0 as u16)) | ((tmp1073[1 as usize] as u16) << (8 as u16));
         return Ok(());
     }
     pub fn decode_direct(&mut self, tmp331: &'a [u8], tmp331_off: &mut usize) -> Result<(), Error> {
-        let tmp1074: Result<(), Error> = self.addr.decode_direct(tmp331, tmp331_off);
-        if let Err(err) = tmp1074 {
+        let tmp1075: Result<(), Error> = self.addr.decode_direct(tmp331, tmp331_off);
+        if let Err(err) = tmp1075 {
             return Err(err);
         }
-        let mut tmp1072: [u8; 2] = [Default::default();2];
+        let mut tmp1073: [u8; 2] = [Default::default();2];
         {
-        let _n = tmp1072.len();
+        let _n = tmp1073.len();
         if tmp331.len() - *tmp331_off < _n {
             return Err(Error::DecodeError("AddrPort::port", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp331", _n))));
         }
-        tmp1072.copy_from_slice(&tmp331[*tmp331_off..*tmp331_off+_n]);
+        tmp1073.copy_from_slice(&tmp331[*tmp331_off..*tmp331_off+_n]);
         *tmp331_off += _n;
         }
-        self.port = ((tmp1072[0 as usize] as u16) << (0 as u16)) | ((tmp1072[1 as usize] as u16) << (8 as u16));
+        self.port = ((tmp1073[0 as usize] as u16) << (0 as u16)) | ((tmp1073[1 as usize] as u16) << (8 as u16));
         return Ok(());
     }
     pub fn decode_slice<'buf>(data: &'buf [u8]) -> Result<(Self, &'buf [u8]), Error> {
@@ -1571,44 +1571,44 @@ pub struct TlsInfo<'a> {
 }
 
 impl<'a> TlsInfo<'a> {
-    pub fn set_client_cert(&mut self, tmp1093: Cow<'a, [u8]>) -> Result<(), Error> {
-        if tmp1093.len() > (65535 as usize) {
+    pub fn set_client_cert(&mut self, tmp1094: Cow<'a, [u8]>) -> Result<(), Error> {
+        if tmp1094.len() > (65535 as usize) {
             return Err(Error::PropertySetterError("setter failed"));
         }
-        self.client_cert_len = tmp1093.len() as u16;
-        self.client_cert = tmp1093;
+        self.client_cert_len = tmp1094.len() as u16;
+        self.client_cert = tmp1094;
         return Ok(());
     }
     
     pub fn encode<W: std::io::Write>(&self, tmp72: &mut W) -> Result<(), Error> {
-        let mut tmp1053: [u8; 2] = [Default::default();2];
-        tmp1053[0 as usize] = ((self.version >> (0 as u16)) & (255 as u16)) as u8;
-        tmp1053[1 as usize] = ((self.version >> (8 as u16)) & (255 as u16)) as u8;
+        let mut tmp1054: [u8; 2] = [Default::default();2];
+        tmp1054[0 as usize] = ((self.version >> (0 as u16)) & (255 as u16)) as u8;
+        tmp1054[1 as usize] = ((self.version >> (8 as u16)) & (255 as u16)) as u8;
         {
         let _sz = 2 as usize;
-        tmp72.write_all(&tmp1053[.._sz]).map_err(|e| Error::EncodeError("TlsInfo::version", e))?;
+        tmp72.write_all(&tmp1054[.._sz]).map_err(|e| Error::EncodeError("TlsInfo::version", e))?;
         }
-        let mut tmp1051: [u8; 2] = [Default::default();2];
-        tmp1051[0 as usize] = ((self.cipher_suite >> (0 as u16)) & (255 as u16)) as u8;
-        tmp1051[1 as usize] = ((self.cipher_suite >> (8 as u16)) & (255 as u16)) as u8;
+        let mut tmp1052: [u8; 2] = [Default::default();2];
+        tmp1052[0 as usize] = ((self.cipher_suite >> (0 as u16)) & (255 as u16)) as u8;
+        tmp1052[1 as usize] = ((self.cipher_suite >> (8 as u16)) & (255 as u16)) as u8;
         {
         let _sz = 2 as usize;
-        tmp72.write_all(&tmp1051[.._sz]).map_err(|e| Error::EncodeError("TlsInfo::cipher_suite", e))?;
+        tmp72.write_all(&tmp1052[.._sz]).map_err(|e| Error::EncodeError("TlsInfo::cipher_suite", e))?;
         }
-        let tmp1048: Result<(), Error> = self.sni.encode(tmp72);
-        if let Err(err) = tmp1048 {
+        let tmp1049: Result<(), Error> = self.sni.encode(tmp72);
+        if let Err(err) = tmp1049 {
             return Err(err);
         }
-        let tmp1046: Result<(), Error> = self.alpn.encode(tmp72);
-        if let Err(err) = tmp1046 {
+        let tmp1047: Result<(), Error> = self.alpn.encode(tmp72);
+        if let Err(err) = tmp1047 {
             return Err(err);
         }
-        let mut tmp1044: [u8; 2] = [Default::default();2];
-        tmp1044[0 as usize] = ((self.client_cert_len >> (0 as u16)) & (255 as u16)) as u8;
-        tmp1044[1 as usize] = ((self.client_cert_len >> (8 as u16)) & (255 as u16)) as u8;
+        let mut tmp1045: [u8; 2] = [Default::default();2];
+        tmp1045[0 as usize] = ((self.client_cert_len >> (0 as u16)) & (255 as u16)) as u8;
+        tmp1045[1 as usize] = ((self.client_cert_len >> (8 as u16)) & (255 as u16)) as u8;
         {
         let _sz = 2 as usize;
-        tmp72.write_all(&tmp1044[.._sz]).map_err(|e| Error::EncodeError("TlsInfo::client_cert_len", e))?;
+        tmp72.write_all(&tmp1045[.._sz]).map_err(|e| Error::EncodeError("TlsInfo::client_cert_len", e))?;
         }
         if self.client_cert.len() != (self.client_cert_len as usize) as usize {
             return Err(Error::ArrayLengthMismatch("TlsInfo::client_cert", (self.client_cert_len as usize) as usize, self.client_cert.len()));
@@ -1633,23 +1633,23 @@ impl<'a> TlsInfo<'a> {
     }
     
     pub fn decode<R: std::io::Read>(&mut self, tmp73: &mut R) -> Result<(), Error> {
-        let mut tmp1064: [u8; 2] = [Default::default();2];
-        tmp73.read_exact(&mut tmp1064).map_err(|e| Error::DecodeError("TlsInfo::version", e))?;
-        self.version = ((tmp1064[0 as usize] as u16) << (0 as u16)) | ((tmp1064[1 as usize] as u16) << (8 as u16));
-        let mut tmp1062: [u8; 2] = [Default::default();2];
-        tmp73.read_exact(&mut tmp1062).map_err(|e| Error::DecodeError("TlsInfo::cipher_suite", e))?;
-        self.cipher_suite = ((tmp1062[0 as usize] as u16) << (0 as u16)) | ((tmp1062[1 as usize] as u16) << (8 as u16));
-        let tmp1059: Result<(), Error> = self.sni.decode(tmp73);
-        if let Err(err) = tmp1059 {
+        let mut tmp1065: [u8; 2] = [Default::default();2];
+        tmp73.read_exact(&mut tmp1065).map_err(|e| Error::DecodeError("TlsInfo::version", e))?;
+        self.version = ((tmp1065[0 as usize] as u16) << (0 as u16)) | ((tmp1065[1 as usize] as u16) << (8 as u16));
+        let mut tmp1063: [u8; 2] = [Default::default();2];
+        tmp73.read_exact(&mut tmp1063).map_err(|e| Error::DecodeError("TlsInfo::cipher_suite", e))?;
+        self.cipher_suite = ((tmp1063[0 as usize] as u16) << (0 as u16)) | ((tmp1063[1 as usize] as u16) << (8 as u16));
+        let tmp1060: Result<(), Error> = self.sni.decode(tmp73);
+        if let Err(err) = tmp1060 {
             return Err(err);
         }
-        let tmp1057: Result<(), Error> = self.alpn.decode(tmp73);
-        if let Err(err) = tmp1057 {
+        let tmp1058: Result<(), Error> = self.alpn.decode(tmp73);
+        if let Err(err) = tmp1058 {
             return Err(err);
         }
-        let mut tmp1055: [u8; 2] = [Default::default();2];
-        tmp73.read_exact(&mut tmp1055).map_err(|e| Error::DecodeError("TlsInfo::client_cert_len", e))?;
-        self.client_cert_len = ((tmp1055[0 as usize] as u16) << (0 as u16)) | ((tmp1055[1 as usize] as u16) << (8 as u16));
+        let mut tmp1056: [u8; 2] = [Default::default();2];
+        tmp73.read_exact(&mut tmp1056).map_err(|e| Error::DecodeError("TlsInfo::client_cert_len", e))?;
+        self.client_cert_len = ((tmp1056[0 as usize] as u16) << (0 as u16)) | ((tmp1056[1 as usize] as u16) << (8 as u16));
         {
         let _sz = (self.client_cert_len as usize) as usize;
         self.client_cert.to_mut().resize(_sz,0);
@@ -1658,44 +1658,44 @@ impl<'a> TlsInfo<'a> {
         return Ok(());
     }
     pub fn decode_direct(&mut self, tmp73: &'a [u8], tmp73_off: &mut usize) -> Result<(), Error> {
-        let mut tmp1064: [u8; 2] = [Default::default();2];
+        let mut tmp1065: [u8; 2] = [Default::default();2];
         {
-        let _n = tmp1064.len();
+        let _n = tmp1065.len();
         if tmp73.len() - *tmp73_off < _n {
             return Err(Error::DecodeError("TlsInfo::version", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp73", _n))));
         }
-        tmp1064.copy_from_slice(&tmp73[*tmp73_off..*tmp73_off+_n]);
+        tmp1065.copy_from_slice(&tmp73[*tmp73_off..*tmp73_off+_n]);
         *tmp73_off += _n;
         }
-        self.version = ((tmp1064[0 as usize] as u16) << (0 as u16)) | ((tmp1064[1 as usize] as u16) << (8 as u16));
-        let mut tmp1062: [u8; 2] = [Default::default();2];
+        self.version = ((tmp1065[0 as usize] as u16) << (0 as u16)) | ((tmp1065[1 as usize] as u16) << (8 as u16));
+        let mut tmp1063: [u8; 2] = [Default::default();2];
         {
-        let _n = tmp1062.len();
+        let _n = tmp1063.len();
         if tmp73.len() - *tmp73_off < _n {
             return Err(Error::DecodeError("TlsInfo::cipher_suite", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp73", _n))));
         }
-        tmp1062.copy_from_slice(&tmp73[*tmp73_off..*tmp73_off+_n]);
+        tmp1063.copy_from_slice(&tmp73[*tmp73_off..*tmp73_off+_n]);
         *tmp73_off += _n;
         }
-        self.cipher_suite = ((tmp1062[0 as usize] as u16) << (0 as u16)) | ((tmp1062[1 as usize] as u16) << (8 as u16));
-        let tmp1059: Result<(), Error> = self.sni.decode_direct(tmp73, tmp73_off);
-        if let Err(err) = tmp1059 {
+        self.cipher_suite = ((tmp1063[0 as usize] as u16) << (0 as u16)) | ((tmp1063[1 as usize] as u16) << (8 as u16));
+        let tmp1060: Result<(), Error> = self.sni.decode_direct(tmp73, tmp73_off);
+        if let Err(err) = tmp1060 {
             return Err(err);
         }
-        let tmp1057: Result<(), Error> = self.alpn.decode_direct(tmp73, tmp73_off);
-        if let Err(err) = tmp1057 {
+        let tmp1058: Result<(), Error> = self.alpn.decode_direct(tmp73, tmp73_off);
+        if let Err(err) = tmp1058 {
             return Err(err);
         }
-        let mut tmp1055: [u8; 2] = [Default::default();2];
+        let mut tmp1056: [u8; 2] = [Default::default();2];
         {
-        let _n = tmp1055.len();
+        let _n = tmp1056.len();
         if tmp73.len() - *tmp73_off < _n {
             return Err(Error::DecodeError("TlsInfo::client_cert_len", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp73", _n))));
         }
-        tmp1055.copy_from_slice(&tmp73[*tmp73_off..*tmp73_off+_n]);
+        tmp1056.copy_from_slice(&tmp73[*tmp73_off..*tmp73_off+_n]);
         *tmp73_off += _n;
         }
-        self.client_cert_len = ((tmp1055[0 as usize] as u16) << (0 as u16)) | ((tmp1055[1 as usize] as u16) << (8 as u16));
+        self.client_cert_len = ((tmp1056[0 as usize] as u16) << (0 as u16)) | ((tmp1056[1 as usize] as u16) << (8 as u16));
         {
         let _sz = (self.client_cert_len as usize) as usize;
         if tmp73.len() - *tmp73_off < _sz {
@@ -1735,26 +1735,26 @@ impl<'a> TlsInfo<'a> {
     
 }
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Struct1040<'a> {
+pub struct Struct1041<'a> {
     pub tls: TlsInfo<'a>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
 
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Variant491<'a> {
+pub enum Variant492<'a> {
     #[default]
     None,
-    V0(Struct1040<'a>),
+    V0(Struct1041<'a>),
 }
 
-impl<'a> Variant491<'a> {
+impl<'a> Variant492<'a> {
     #[inline(always)]
-    fn get_v0(&self) -> &Struct1040<'a> {
+    fn get_v0(&self) -> &Struct1041<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
     #[inline(always)]
-    fn get_mut_v0(&mut self) -> &mut Struct1040<'a> {
+    fn get_mut_v0(&mut self) -> &mut Struct1041<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
     }
 }
@@ -1769,27 +1769,27 @@ pub struct RequestInfo<'a> {
     pub method: MethodInfo<'a>,
     pub path: PathInfo<'a>,
     pub header: Header<'a>,
-    tmp267: u8,
-    pub tmp631: Variant491<'a>,
+    tmp268: u8,
+    pub tmp632: Variant492<'a>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
 
 impl<'a> RequestInfo<'a> {
     pub fn tls(&self) -> Option<&TlsInfo<'a>> {
         if self.has_tls_raw() == 1 {
-            if !matches!(self.tmp631, Variant491::V0(_)) {
+            if !matches!(self.tmp632, Variant492::V0(_)) {
                 return None;
             }
-            return Some(&self.tmp631.get_v0().tls);
+            return Some(&self.tmp632.get_v0().tls);
         }
         return None;
     }
-    pub fn set_tls(&mut self, tmp1175: TlsInfo<'a>) -> Result<(), Error> {
+    pub fn set_tls(&mut self, tmp1178: TlsInfo<'a>) -> Result<(), Error> {
         if self.has_tls_raw() == 1 {
-            if !matches!(self.tmp631, Variant491::V0(_)) {
-                self.tmp631 = Variant491::V0(Default::default());
+            if !matches!(self.tmp632, Variant492::V0(_)) {
+                self.tmp632 = Variant492::V0(Default::default());
             }
-            self.tmp631.get_mut_v0().tls = tmp1175;
+            self.tmp632.get_mut_v0().tls = tmp1178;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
@@ -1842,18 +1842,18 @@ impl<'a> RequestInfo<'a> {
         if let Err(err) = tmp988 {
             return Err(err);
         }
-        let mut tmp1227: [u8; 1] = [Default::default();1];
-        tmp1227[0 as usize] = (self.has_tls_raw() & 1) as u8;
-        tmp1227[0 as usize] = tmp1227[0 as usize] | (((self.reserved() & 127) as u8) << (1 as u8));
+        let mut tmp1226: [u8; 1] = [Default::default();1];
+        tmp1226[0 as usize] = (self.has_tls_raw() & 1) as u8;
+        tmp1226[0 as usize] = tmp1226[0 as usize] | (((self.reserved() & 127) as u8) << (1 as u8));
         {
         let _sz = 1 as usize;
-        tmp53.write_all(&tmp1227[.._sz]).map_err(|e| Error::EncodeError("RequestInfo::reserved", e))?;
+        tmp53.write_all(&tmp1226[.._sz]).map_err(|e| Error::EncodeError("RequestInfo::reserved", e))?;
         }
         if self.has_tls_raw() == 1 {
-            if !matches!(self.tmp631, Variant491::V0(_)) {
+            if !matches!(self.tmp632, Variant492::V0(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
-            let tmp985: Result<(), Error> = self.tmp631.get_v0().tls.encode(tmp53);
+            let tmp985: Result<(), Error> = self.tmp632.get_v0().tls.encode(tmp53);
             if let Err(err) = tmp985 {
                 return Err(err);
             }
@@ -1874,51 +1874,51 @@ impl<'a> RequestInfo<'a> {
     }
     
     pub fn decode<R: std::io::Read>(&mut self, tmp40: &mut R) -> Result<(), Error> {
-        let mut tmp1038: [u8; 4] = [Default::default();4];
-        tmp40.read_exact(&mut tmp1038).map_err(|e| Error::DecodeError("RequestInfo::popID", e))?;
-        self.popID = ((((tmp1038[0 as usize] as u32) << (0 as u32)) | ((tmp1038[1 as usize] as u32) << (8 as u32))) | ((tmp1038[2 as usize] as u32) << (16 as u32))) | ((tmp1038[3 as usize] as u32) << (24 as u32));
-        let mut tmp1036: [u8; 8] = [Default::default();8];
-        tmp40.read_exact(&mut tmp1036).map_err(|e| Error::DecodeError("RequestInfo::reqID", e))?;
-        self.reqID = ((((((((tmp1036[0 as usize] as u64) << (0 as u64)) | ((tmp1036[1 as usize] as u64) << (8 as u64))) | ((tmp1036[2 as usize] as u64) << (16 as u64))) | ((tmp1036[3 as usize] as u64) << (24 as u64))) | ((tmp1036[4 as usize] as u64) << (32 as u64))) | ((tmp1036[5 as usize] as u64) << (40 as u64))) | ((tmp1036[6 as usize] as u64) << (48 as u64))) | ((tmp1036[7 as usize] as u64) << (56 as u64));
-        let tmp1024: Result<(), Error> = self.protocol.decode(tmp40);
-        if let Err(err) = tmp1024 {
+        let mut tmp1039: [u8; 4] = [Default::default();4];
+        tmp40.read_exact(&mut tmp1039).map_err(|e| Error::DecodeError("RequestInfo::popID", e))?;
+        self.popID = ((((tmp1039[0 as usize] as u32) << (0 as u32)) | ((tmp1039[1 as usize] as u32) << (8 as u32))) | ((tmp1039[2 as usize] as u32) << (16 as u32))) | ((tmp1039[3 as usize] as u32) << (24 as u32));
+        let mut tmp1037: [u8; 8] = [Default::default();8];
+        tmp40.read_exact(&mut tmp1037).map_err(|e| Error::DecodeError("RequestInfo::reqID", e))?;
+        self.reqID = ((((((((tmp1037[0 as usize] as u64) << (0 as u64)) | ((tmp1037[1 as usize] as u64) << (8 as u64))) | ((tmp1037[2 as usize] as u64) << (16 as u64))) | ((tmp1037[3 as usize] as u64) << (24 as u64))) | ((tmp1037[4 as usize] as u64) << (32 as u64))) | ((tmp1037[5 as usize] as u64) << (40 as u64))) | ((tmp1037[6 as usize] as u64) << (48 as u64))) | ((tmp1037[7 as usize] as u64) << (56 as u64));
+        let tmp1025: Result<(), Error> = self.protocol.decode(tmp40);
+        if let Err(err) = tmp1025 {
             return Err(err);
         }
-        let tmp1020: Result<(), Error> = self.remote.decode(tmp40);
-        if let Err(err) = tmp1020 {
+        let tmp1021: Result<(), Error> = self.remote.decode(tmp40);
+        if let Err(err) = tmp1021 {
             return Err(err);
         }
-        let tmp1018: Result<(), Error> = self.local.decode(tmp40);
-        if let Err(err) = tmp1018 {
+        let tmp1019: Result<(), Error> = self.local.decode(tmp40);
+        if let Err(err) = tmp1019 {
             return Err(err);
         }
-        let tmp1016: Result<(), Error> = self.method.decode(tmp40);
-        if let Err(err) = tmp1016 {
+        let tmp1017: Result<(), Error> = self.method.decode(tmp40);
+        if let Err(err) = tmp1017 {
             return Err(err);
         }
-        let tmp1014: Result<(), Error> = self.path.decode(tmp40);
-        if let Err(err) = tmp1014 {
+        let tmp1015: Result<(), Error> = self.path.decode(tmp40);
+        if let Err(err) = tmp1015 {
             return Err(err);
         }
-        let tmp1012: Result<(), Error> = self.header.decode(tmp40);
-        if let Err(err) = tmp1012 {
+        let tmp1013: Result<(), Error> = self.header.decode(tmp40);
+        if let Err(err) = tmp1013 {
             return Err(err);
         }
-        let mut tmp1254: [u8; 1] = [Default::default();1];
-        let mut tmp1243: [u8; 1] = [Default::default();1];
-        tmp40.read_exact(&mut tmp1243).map_err(|e| Error::DecodeError("tmp488", e))?;
-        tmp1254[0 as usize] = tmp1243[0 as usize];
+        let mut tmp1261: [u8; 1] = [Default::default();1];
+        let mut tmp1248: [u8; 1] = [Default::default();1];
+        tmp40.read_exact(&mut tmp1248).map_err(|e| Error::DecodeError("tmp489", e))?;
+        tmp1261[0 as usize] = tmp1248[0 as usize];
         let mut tmp1009: u8 = 0;
-        tmp1009 = (tmp1254[0 as usize] & (1 as u8)) as u8;
+        tmp1009 = (tmp1261[0 as usize] & (1 as u8)) as u8;
         self.set_has_tls_raw(tmp1009)?;
         let mut tmp1260: u8 = 0;
-        tmp1260 = ((tmp1254[0 as usize] & 254) >> (1 as u8)) as u8;
+        tmp1260 = ((tmp1261[0 as usize] & 254) >> (1 as u8)) as u8;
         self.set_reserved(tmp1260)?;
         if self.has_tls_raw() == 1 {
-            if !matches!(self.tmp631, Variant491::V0(_)) {
-                self.tmp631 = Variant491::V0(Default::default());
+            if !matches!(self.tmp632, Variant492::V0(_)) {
+                self.tmp632 = Variant492::V0(Default::default());
             }
-            let tmp1006: Result<(), Error> = self.tmp631.get_mut_v0().tls.decode(tmp40);
+            let tmp1006: Result<(), Error> = self.tmp632.get_mut_v0().tls.decode(tmp40);
             if let Err(err) = tmp1006 {
                 return Err(err);
             }
@@ -1926,72 +1926,72 @@ impl<'a> RequestInfo<'a> {
         return Ok(());
     }
     pub fn decode_direct(&mut self, tmp40: &'a [u8], tmp40_off: &mut usize) -> Result<(), Error> {
-        let mut tmp1038: [u8; 4] = [Default::default();4];
+        let mut tmp1039: [u8; 4] = [Default::default();4];
         {
-        let _n = tmp1038.len();
+        let _n = tmp1039.len();
         if tmp40.len() - *tmp40_off < _n {
             return Err(Error::DecodeError("RequestInfo::popID", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp40", _n))));
         }
-        tmp1038.copy_from_slice(&tmp40[*tmp40_off..*tmp40_off+_n]);
+        tmp1039.copy_from_slice(&tmp40[*tmp40_off..*tmp40_off+_n]);
         *tmp40_off += _n;
         }
-        self.popID = ((((tmp1038[0 as usize] as u32) << (0 as u32)) | ((tmp1038[1 as usize] as u32) << (8 as u32))) | ((tmp1038[2 as usize] as u32) << (16 as u32))) | ((tmp1038[3 as usize] as u32) << (24 as u32));
-        let mut tmp1036: [u8; 8] = [Default::default();8];
+        self.popID = ((((tmp1039[0 as usize] as u32) << (0 as u32)) | ((tmp1039[1 as usize] as u32) << (8 as u32))) | ((tmp1039[2 as usize] as u32) << (16 as u32))) | ((tmp1039[3 as usize] as u32) << (24 as u32));
+        let mut tmp1037: [u8; 8] = [Default::default();8];
         {
-        let _n = tmp1036.len();
+        let _n = tmp1037.len();
         if tmp40.len() - *tmp40_off < _n {
             return Err(Error::DecodeError("RequestInfo::reqID", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp40", _n))));
         }
-        tmp1036.copy_from_slice(&tmp40[*tmp40_off..*tmp40_off+_n]);
+        tmp1037.copy_from_slice(&tmp40[*tmp40_off..*tmp40_off+_n]);
         *tmp40_off += _n;
         }
-        self.reqID = ((((((((tmp1036[0 as usize] as u64) << (0 as u64)) | ((tmp1036[1 as usize] as u64) << (8 as u64))) | ((tmp1036[2 as usize] as u64) << (16 as u64))) | ((tmp1036[3 as usize] as u64) << (24 as u64))) | ((tmp1036[4 as usize] as u64) << (32 as u64))) | ((tmp1036[5 as usize] as u64) << (40 as u64))) | ((tmp1036[6 as usize] as u64) << (48 as u64))) | ((tmp1036[7 as usize] as u64) << (56 as u64));
-        let tmp1024: Result<(), Error> = self.protocol.decode_direct(tmp40, tmp40_off);
-        if let Err(err) = tmp1024 {
+        self.reqID = ((((((((tmp1037[0 as usize] as u64) << (0 as u64)) | ((tmp1037[1 as usize] as u64) << (8 as u64))) | ((tmp1037[2 as usize] as u64) << (16 as u64))) | ((tmp1037[3 as usize] as u64) << (24 as u64))) | ((tmp1037[4 as usize] as u64) << (32 as u64))) | ((tmp1037[5 as usize] as u64) << (40 as u64))) | ((tmp1037[6 as usize] as u64) << (48 as u64))) | ((tmp1037[7 as usize] as u64) << (56 as u64));
+        let tmp1025: Result<(), Error> = self.protocol.decode_direct(tmp40, tmp40_off);
+        if let Err(err) = tmp1025 {
             return Err(err);
         }
-        let tmp1020: Result<(), Error> = self.remote.decode_direct(tmp40, tmp40_off);
-        if let Err(err) = tmp1020 {
+        let tmp1021: Result<(), Error> = self.remote.decode_direct(tmp40, tmp40_off);
+        if let Err(err) = tmp1021 {
             return Err(err);
         }
-        let tmp1018: Result<(), Error> = self.local.decode_direct(tmp40, tmp40_off);
-        if let Err(err) = tmp1018 {
+        let tmp1019: Result<(), Error> = self.local.decode_direct(tmp40, tmp40_off);
+        if let Err(err) = tmp1019 {
             return Err(err);
         }
-        let tmp1016: Result<(), Error> = self.method.decode_direct(tmp40, tmp40_off);
-        if let Err(err) = tmp1016 {
+        let tmp1017: Result<(), Error> = self.method.decode_direct(tmp40, tmp40_off);
+        if let Err(err) = tmp1017 {
             return Err(err);
         }
-        let tmp1014: Result<(), Error> = self.path.decode_direct(tmp40, tmp40_off);
-        if let Err(err) = tmp1014 {
+        let tmp1015: Result<(), Error> = self.path.decode_direct(tmp40, tmp40_off);
+        if let Err(err) = tmp1015 {
             return Err(err);
         }
-        let tmp1012: Result<(), Error> = self.header.decode_direct(tmp40, tmp40_off);
-        if let Err(err) = tmp1012 {
+        let tmp1013: Result<(), Error> = self.header.decode_direct(tmp40, tmp40_off);
+        if let Err(err) = tmp1013 {
             return Err(err);
         }
-        let mut tmp1254: [u8; 1] = [Default::default();1];
-        let mut tmp1243: [u8; 1] = [Default::default();1];
+        let mut tmp1261: [u8; 1] = [Default::default();1];
+        let mut tmp1248: [u8; 1] = [Default::default();1];
         {
-        let _n = tmp1243.len();
+        let _n = tmp1248.len();
         if tmp40.len() - *tmp40_off < _n {
-            return Err(Error::DecodeError("tmp488", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp40", _n))));
+            return Err(Error::DecodeError("tmp489", std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("unexpected EOF: need {} bytes from tmp40", _n))));
         }
-        tmp1243.copy_from_slice(&tmp40[*tmp40_off..*tmp40_off+_n]);
+        tmp1248.copy_from_slice(&tmp40[*tmp40_off..*tmp40_off+_n]);
         *tmp40_off += _n;
         }
-        tmp1254[0 as usize] = tmp1243[0 as usize];
+        tmp1261[0 as usize] = tmp1248[0 as usize];
         let mut tmp1009: u8 = 0;
-        tmp1009 = (tmp1254[0 as usize] & (1 as u8)) as u8;
+        tmp1009 = (tmp1261[0 as usize] & (1 as u8)) as u8;
         self.set_has_tls_raw(tmp1009)?;
         let mut tmp1260: u8 = 0;
-        tmp1260 = ((tmp1254[0 as usize] & 254) >> (1 as u8)) as u8;
+        tmp1260 = ((tmp1261[0 as usize] & 254) >> (1 as u8)) as u8;
         self.set_reserved(tmp1260)?;
         if self.has_tls_raw() == 1 {
-            if !matches!(self.tmp631, Variant491::V0(_)) {
-                self.tmp631 = Variant491::V0(Default::default());
+            if !matches!(self.tmp632, Variant492::V0(_)) {
+                self.tmp632 = Variant492::V0(Default::default());
             }
-            let tmp1006: Result<(), Error> = self.tmp631.get_mut_v0().tls.decode_direct(tmp40, tmp40_off);
+            let tmp1006: Result<(), Error> = self.tmp632.get_mut_v0().tls.decode_direct(tmp40, tmp40_off);
             if let Err(err) = tmp1006 {
                 return Err(err);
             }
@@ -2029,23 +2029,23 @@ impl<'a> RequestInfo<'a> {
         self.has_tls_raw() != 0
     }
     pub fn has_tls_raw(&self) -> u8 {
-        return (((self.tmp267 >> (7 as u8)) & (1 as u8)) as u8);
+        return (((self.tmp268 >> (7 as u8)) & (1 as u8)) as u8);
     }
     
     pub fn set_has_tls(&mut self, value: bool) -> Result<(), Error> {
         self.set_has_tls_raw(value as u8)
     }
-    pub fn set_has_tls_raw(&mut self, tmp1267: u8) -> Result<(), Error> {
-        self.tmp267 = (self.tmp267 & (! ((1 as u8) << (7 as u8)))) | (((tmp1267 as u8) & (1 as u8)) << (7 as u8));
+    pub fn set_has_tls_raw(&mut self, tmp1259: u8) -> Result<(), Error> {
+        self.tmp268 = (self.tmp268 & (! ((1 as u8) << (7 as u8)))) | (((tmp1259 as u8) & (1 as u8)) << (7 as u8));
         return Ok(());
     }
     
     pub fn reserved(&self) -> u8 {
-        return (((self.tmp267 >> (0 as u8)) & (127 as u8)) as u8);
+        return (((self.tmp268 >> (0 as u8)) & (127 as u8)) as u8);
     }
     
-    pub fn set_reserved(&mut self, tmp1249: u8) -> Result<(), Error> {
-        self.tmp267 = (self.tmp267 & (! ((127 as u8) << (0 as u8)))) | (((tmp1249 as u8) & (127 as u8)) << (0 as u8));
+    pub fn set_reserved(&mut self, tmp1253: u8) -> Result<(), Error> {
+        self.tmp268 = (self.tmp268 & (! ((127 as u8) << (0 as u8)))) | (((tmp1253 as u8) & (127 as u8)) << (0 as u8));
         return Ok(());
     }
     
@@ -2471,12 +2471,12 @@ pub struct FetchRequest<'a> {
 }
 
 impl<'a> FetchRequest<'a> {
-    pub fn set_body(&mut self, tmp1090: Cow<'a, [u8]>) -> Result<(), Error> {
-        if tmp1090.len() > (4294967295 as usize) {
+    pub fn set_body(&mut self, tmp1093: Cow<'a, [u8]>) -> Result<(), Error> {
+        if tmp1093.len() > (4294967295 as usize) {
             return Err(Error::PropertySetterError("setter failed"));
         }
-        self.body_len = tmp1090.len() as u32;
-        self.body = tmp1090;
+        self.body_len = tmp1093.len() as u32;
+        self.body = tmp1093;
         return Ok(());
     }
     
@@ -2688,12 +2688,12 @@ impl<'a> FetchResponseInfo<'a> {
         }
         return None;
     }
-    pub fn set_error(&mut self, tmp1170: String<'a>) -> Result<(), Error> {
+    pub fn set_error(&mut self, tmp1171: String<'a>) -> Result<(), Error> {
         if self.status == 0 {
             if !matches!(self.tmp613, Variant386::V0(_)) {
                 self.tmp613 = Variant386::V0(Default::default());
             }
-            self.tmp613.get_mut_v0().error = tmp1170;
+            self.tmp613.get_mut_v0().error = tmp1171;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
@@ -2710,14 +2710,14 @@ impl<'a> FetchResponseInfo<'a> {
         }
         return None;
     }
-    pub fn set_header(&mut self, tmp1172: Header<'a>) -> Result<(), Error> {
+    pub fn set_header(&mut self, tmp1165: Header<'a>) -> Result<(), Error> {
         if self.status == 0 {
             return Err(Error::PropertySetterError("setter failed"));
         } else {
             if !matches!(self.tmp613, Variant386::V1(_)) {
                 self.tmp613 = Variant386::V1(Default::default());
             }
-            self.tmp613.get_mut_v1().header = tmp1172;
+            self.tmp613.get_mut_v1().header = tmp1165;
             return Ok(());
         }
         return Err(Error::PropertySetterError("setter failed"));
@@ -2965,6 +2965,7 @@ impl Routing {
     pub const deny:Self = Self(5);
     pub const abort:Self = Self(6);
     pub const respond:Self = Self(7);
+    pub const stream:Self = Self(8);
 }
 impl From<u8> for Routing {
     fn from(value: u8) -> Self {
@@ -2987,6 +2988,7 @@ impl std::fmt::Display for Routing {
             Routing::deny => f.write_str("deny"),
             Routing::abort => f.write_str("abort"),
             Routing::respond => f.write_str("respond"),
+            Routing::stream => f.write_str("stream"),
             _ => write!(f, "Routing({})", self.0),
         }
     }
@@ -3002,6 +3004,7 @@ impl From<Routing> for Option<&'static str> {
             Routing::deny => Some("deny"),
             Routing::abort => Some("abort"),
             Routing::respond => Some("respond"),
+            Routing::stream => Some("stream"),
             _ => None,
         }
     }
@@ -3017,6 +3020,7 @@ impl Routing {
             Routing::deny => true,
             Routing::abort => true,
             Routing::respond => true,
+            Routing::stream => true,
             _ => false,
         }
     }
@@ -3071,7 +3075,7 @@ pub struct Struct885<'a> {
 
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Variant119<'a> {
+pub enum Variant120<'a> {
     #[default]
     None,
     V0(Struct897<'a>),
@@ -3083,7 +3087,7 @@ pub enum Variant119<'a> {
     V6(Struct885<'a>),
 }
 
-impl<'a> Variant119<'a> {
+impl<'a> Variant120<'a> {
     #[inline(always)]
     fn get_v0(&self) -> &Struct897<'a> {
         if let Self::V0(x) = self { x } else { unreachable!() }
@@ -3146,7 +3150,7 @@ impl<'a> Variant119<'a> {
 pub struct DiffData<'a> {
     pub diff_type: DiffDataType,
     pub kind: DiffKind,
-    pub tmp610: Variant119<'a>,
+    pub tmp610: Variant120<'a>,
     pub _phantom: std::marker::PhantomData<&'a ()>,
 }
 
@@ -3155,7 +3159,7 @@ impl<'a> DiffData<'a> {
         if ((((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type)) || (DiffDataType::path == self.diff_type)) || (DiffDataType::status == self.diff_type) {
             return None;
         } else if self.diff_type == DiffDataType::body {
-            if !matches!(self.tmp610, Variant119::V5(_)) {
+            if !matches!(self.tmp610, Variant120::V5(_)) {
                 return None;
             }
             return Some(&self.tmp610.get_v5().body);
@@ -3166,8 +3170,8 @@ impl<'a> DiffData<'a> {
         if ((((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type)) || (DiffDataType::path == self.diff_type)) || (DiffDataType::status == self.diff_type) {
             return Err(Error::PropertySetterError("setter failed"));
         } else if self.diff_type == DiffDataType::body {
-            if !matches!(self.tmp610, Variant119::V5(_)) {
-                self.tmp610 = Variant119::V5(Default::default());
+            if !matches!(self.tmp610, Variant120::V5(_)) {
+                self.tmp610 = Variant120::V5(Default::default());
             }
             self.tmp610.get_mut_v5().body = tmp785;
             return Ok(());
@@ -3179,7 +3183,7 @@ impl<'a> DiffData<'a> {
         if self.diff_type == DiffDataType::header {
             return None;
         } else if self.diff_type == DiffDataType::field {
-            if !matches!(self.tmp610, Variant119::V1(_)) {
+            if !matches!(self.tmp610, Variant120::V1(_)) {
                 return None;
             }
             return Some(&self.tmp610.get_v1().field);
@@ -3190,8 +3194,8 @@ impl<'a> DiffData<'a> {
         if self.diff_type == DiffDataType::header {
             return Err(Error::PropertySetterError("setter failed"));
         } else if self.diff_type == DiffDataType::field {
-            if !matches!(self.tmp610, Variant119::V1(_)) {
-                self.tmp610 = Variant119::V1(Default::default());
+            if !matches!(self.tmp610, Variant120::V1(_)) {
+                self.tmp610 = Variant120::V1(Default::default());
             }
             self.tmp610.get_mut_v1().field = tmp782;
             return Ok(());
@@ -3201,7 +3205,7 @@ impl<'a> DiffData<'a> {
     
     pub fn header(&self) -> Option<&Header<'a>> {
         if self.diff_type == DiffDataType::header {
-            if !matches!(self.tmp610, Variant119::V0(_)) {
+            if !matches!(self.tmp610, Variant120::V0(_)) {
                 return None;
             }
             return Some(&self.tmp610.get_v0().header);
@@ -3210,8 +3214,8 @@ impl<'a> DiffData<'a> {
     }
     pub fn set_header(&mut self, tmp779: Header<'a>) -> Result<(), Error> {
         if self.diff_type == DiffDataType::header {
-            if !matches!(self.tmp610, Variant119::V0(_)) {
-                self.tmp610 = Variant119::V0(Default::default());
+            if !matches!(self.tmp610, Variant120::V0(_)) {
+                self.tmp610 = Variant120::V0(Default::default());
             }
             self.tmp610.get_mut_v0().header = tmp779;
             return Ok(());
@@ -3223,7 +3227,7 @@ impl<'a> DiffData<'a> {
         if (DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type) {
             return None;
         } else if self.diff_type == DiffDataType::method {
-            if !matches!(self.tmp610, Variant119::V2(_)) {
+            if !matches!(self.tmp610, Variant120::V2(_)) {
                 return None;
             }
             return Some(&self.tmp610.get_v2().method);
@@ -3234,8 +3238,8 @@ impl<'a> DiffData<'a> {
         if (DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type) {
             return Err(Error::PropertySetterError("setter failed"));
         } else if self.diff_type == DiffDataType::method {
-            if !matches!(self.tmp610, Variant119::V2(_)) {
-                self.tmp610 = Variant119::V2(Default::default());
+            if !matches!(self.tmp610, Variant120::V2(_)) {
+                self.tmp610 = Variant120::V2(Default::default());
             }
             self.tmp610.get_mut_v2().method = tmp770;
             return Ok(());
@@ -3247,7 +3251,7 @@ impl<'a> DiffData<'a> {
         if ((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type) {
             return None;
         } else if self.diff_type == DiffDataType::path {
-            if !matches!(self.tmp610, Variant119::V3(_)) {
+            if !matches!(self.tmp610, Variant120::V3(_)) {
                 return None;
             }
             return Some(&self.tmp610.get_v3().path);
@@ -3258,8 +3262,8 @@ impl<'a> DiffData<'a> {
         if ((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type) {
             return Err(Error::PropertySetterError("setter failed"));
         } else if self.diff_type == DiffDataType::path {
-            if !matches!(self.tmp610, Variant119::V3(_)) {
-                self.tmp610 = Variant119::V3(Default::default());
+            if !matches!(self.tmp610, Variant120::V3(_)) {
+                self.tmp610 = Variant120::V3(Default::default());
             }
             self.tmp610.get_mut_v3().path = tmp759;
             return Ok(());
@@ -3271,7 +3275,7 @@ impl<'a> DiffData<'a> {
         if (((((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type)) || (DiffDataType::path == self.diff_type)) || (DiffDataType::status == self.diff_type)) || (DiffDataType::body == self.diff_type) {
             return None;
         } else if self.diff_type == DiffDataType::routing {
-            if !matches!(self.tmp610, Variant119::V6(_)) {
+            if !matches!(self.tmp610, Variant120::V6(_)) {
                 return None;
             }
             return Some(&self.tmp610.get_v6().routing);
@@ -3282,8 +3286,8 @@ impl<'a> DiffData<'a> {
         if (((((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type)) || (DiffDataType::path == self.diff_type)) || (DiffDataType::status == self.diff_type)) || (DiffDataType::body == self.diff_type) {
             return Err(Error::PropertySetterError("setter failed"));
         } else if self.diff_type == DiffDataType::routing {
-            if !matches!(self.tmp610, Variant119::V6(_)) {
-                self.tmp610 = Variant119::V6(Default::default());
+            if !matches!(self.tmp610, Variant120::V6(_)) {
+                self.tmp610 = Variant120::V6(Default::default());
             }
             self.tmp610.get_mut_v6().routing = tmp742;
             return Ok(());
@@ -3295,7 +3299,7 @@ impl<'a> DiffData<'a> {
         if (((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type)) || (DiffDataType::path == self.diff_type) {
             return None;
         } else if self.diff_type == DiffDataType::status {
-            if !matches!(self.tmp610, Variant119::V4(_)) {
+            if !matches!(self.tmp610, Variant120::V4(_)) {
                 return None;
             }
             return Some(&self.tmp610.get_v4().status);
@@ -3306,8 +3310,8 @@ impl<'a> DiffData<'a> {
         if (((DiffDataType::header == self.diff_type) || (DiffDataType::field == self.diff_type)) || (DiffDataType::method == self.diff_type)) || (DiffDataType::path == self.diff_type) {
             return Err(Error::PropertySetterError("setter failed"));
         } else if self.diff_type == DiffDataType::status {
-            if !matches!(self.tmp610, Variant119::V4(_)) {
-                self.tmp610 = Variant119::V4(Default::default());
+            if !matches!(self.tmp610, Variant120::V4(_)) {
+                self.tmp610 = Variant120::V4(Default::default());
             }
             self.tmp610.get_mut_v4().status = tmp729;
             return Ok(());
@@ -3329,7 +3333,7 @@ impl<'a> DiffData<'a> {
         tmp38.write_all(&tmp831[.._sz]).map_err(|e| Error::EncodeError("DiffData::kind", e))?;
         }
         if self.diff_type == DiffDataType::header {
-            if !matches!(self.tmp610, Variant119::V0(_)) {
+            if !matches!(self.tmp610, Variant120::V0(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             let tmp827: Result<(), Error> = self.tmp610.get_v0().header.encode(tmp38);
@@ -3337,7 +3341,7 @@ impl<'a> DiffData<'a> {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::field {
-            if !matches!(self.tmp610, Variant119::V1(_)) {
+            if !matches!(self.tmp610, Variant120::V1(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             let tmp823: Result<(), Error> = self.tmp610.get_v1().field.encode(tmp38);
@@ -3345,7 +3349,7 @@ impl<'a> DiffData<'a> {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::method {
-            if !matches!(self.tmp610, Variant119::V2(_)) {
+            if !matches!(self.tmp610, Variant120::V2(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             let tmp819: Result<(), Error> = self.tmp610.get_v2().method.encode(tmp38);
@@ -3353,7 +3357,7 @@ impl<'a> DiffData<'a> {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::path {
-            if !matches!(self.tmp610, Variant119::V3(_)) {
+            if !matches!(self.tmp610, Variant120::V3(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             let tmp815: Result<(), Error> = self.tmp610.get_v3().path.encode(tmp38);
@@ -3361,7 +3365,7 @@ impl<'a> DiffData<'a> {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::status {
-            if !matches!(self.tmp610, Variant119::V4(_)) {
+            if !matches!(self.tmp610, Variant120::V4(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             let mut tmp811: [u8; 2] = [Default::default();2];
@@ -3372,7 +3376,7 @@ impl<'a> DiffData<'a> {
             tmp38.write_all(&tmp811[.._sz]).map_err(|e| Error::EncodeError("DiffData::tmp610::status", e))?;
             }
         } else if self.diff_type == DiffDataType::body {
-            if !matches!(self.tmp610, Variant119::V5(_)) {
+            if !matches!(self.tmp610, Variant120::V5(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             let tmp806: Result<(), Error> = self.tmp610.get_v5().body.encode(tmp38);
@@ -3380,7 +3384,7 @@ impl<'a> DiffData<'a> {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::routing {
-            if !matches!(self.tmp610, Variant119::V6(_)) {
+            if !matches!(self.tmp610, Variant120::V6(_)) {
                 return Err(Error::AssertError("unexpected value"));
             }
             let mut tmp801: [u8; 1] = [Default::default();1];
@@ -3417,55 +3421,55 @@ impl<'a> DiffData<'a> {
         tmp872 = tmp871[0 as usize];
         self.kind = DiffKind::from(tmp872 as u8);
         if self.diff_type == DiffDataType::header {
-            if !matches!(self.tmp610, Variant119::V0(_)) {
-                self.tmp610 = Variant119::V0(Default::default());
+            if !matches!(self.tmp610, Variant120::V0(_)) {
+                self.tmp610 = Variant120::V0(Default::default());
             }
             let tmp867: Result<(), Error> = self.tmp610.get_mut_v0().header.decode(tmp39);
             if let Err(err) = tmp867 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::field {
-            if !matches!(self.tmp610, Variant119::V1(_)) {
-                self.tmp610 = Variant119::V1(Default::default());
+            if !matches!(self.tmp610, Variant120::V1(_)) {
+                self.tmp610 = Variant120::V1(Default::default());
             }
             let tmp863: Result<(), Error> = self.tmp610.get_mut_v1().field.decode(tmp39);
             if let Err(err) = tmp863 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::method {
-            if !matches!(self.tmp610, Variant119::V2(_)) {
-                self.tmp610 = Variant119::V2(Default::default());
+            if !matches!(self.tmp610, Variant120::V2(_)) {
+                self.tmp610 = Variant120::V2(Default::default());
             }
             let tmp859: Result<(), Error> = self.tmp610.get_mut_v2().method.decode(tmp39);
             if let Err(err) = tmp859 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::path {
-            if !matches!(self.tmp610, Variant119::V3(_)) {
-                self.tmp610 = Variant119::V3(Default::default());
+            if !matches!(self.tmp610, Variant120::V3(_)) {
+                self.tmp610 = Variant120::V3(Default::default());
             }
             let tmp855: Result<(), Error> = self.tmp610.get_mut_v3().path.decode(tmp39);
             if let Err(err) = tmp855 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::status {
-            if !matches!(self.tmp610, Variant119::V4(_)) {
-                self.tmp610 = Variant119::V4(Default::default());
+            if !matches!(self.tmp610, Variant120::V4(_)) {
+                self.tmp610 = Variant120::V4(Default::default());
             }
             let mut tmp851: [u8; 2] = [Default::default();2];
             tmp39.read_exact(&mut tmp851).map_err(|e| Error::DecodeError("DiffData::tmp610::status", e))?;
             self.tmp610.get_mut_v4().status = ((tmp851[0 as usize] as u16) << (0 as u16)) | ((tmp851[1 as usize] as u16) << (8 as u16));
         } else if self.diff_type == DiffDataType::body {
-            if !matches!(self.tmp610, Variant119::V5(_)) {
-                self.tmp610 = Variant119::V5(Default::default());
+            if !matches!(self.tmp610, Variant120::V5(_)) {
+                self.tmp610 = Variant120::V5(Default::default());
             }
             let tmp845: Result<(), Error> = self.tmp610.get_mut_v5().body.decode(tmp39);
             if let Err(err) = tmp845 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::routing {
-            if !matches!(self.tmp610, Variant119::V6(_)) {
-                self.tmp610 = Variant119::V6(Default::default());
+            if !matches!(self.tmp610, Variant120::V6(_)) {
+                self.tmp610 = Variant120::V6(Default::default());
             }
             let mut tmp841: u8 = 0;
             let mut tmp840: [u8; 1] = [Default::default();1];
@@ -3501,40 +3505,40 @@ impl<'a> DiffData<'a> {
         tmp872 = tmp871[0 as usize];
         self.kind = DiffKind::from(tmp872 as u8);
         if self.diff_type == DiffDataType::header {
-            if !matches!(self.tmp610, Variant119::V0(_)) {
-                self.tmp610 = Variant119::V0(Default::default());
+            if !matches!(self.tmp610, Variant120::V0(_)) {
+                self.tmp610 = Variant120::V0(Default::default());
             }
             let tmp867: Result<(), Error> = self.tmp610.get_mut_v0().header.decode_direct(tmp39, tmp39_off);
             if let Err(err) = tmp867 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::field {
-            if !matches!(self.tmp610, Variant119::V1(_)) {
-                self.tmp610 = Variant119::V1(Default::default());
+            if !matches!(self.tmp610, Variant120::V1(_)) {
+                self.tmp610 = Variant120::V1(Default::default());
             }
             let tmp863: Result<(), Error> = self.tmp610.get_mut_v1().field.decode_direct(tmp39, tmp39_off);
             if let Err(err) = tmp863 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::method {
-            if !matches!(self.tmp610, Variant119::V2(_)) {
-                self.tmp610 = Variant119::V2(Default::default());
+            if !matches!(self.tmp610, Variant120::V2(_)) {
+                self.tmp610 = Variant120::V2(Default::default());
             }
             let tmp859: Result<(), Error> = self.tmp610.get_mut_v2().method.decode_direct(tmp39, tmp39_off);
             if let Err(err) = tmp859 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::path {
-            if !matches!(self.tmp610, Variant119::V3(_)) {
-                self.tmp610 = Variant119::V3(Default::default());
+            if !matches!(self.tmp610, Variant120::V3(_)) {
+                self.tmp610 = Variant120::V3(Default::default());
             }
             let tmp855: Result<(), Error> = self.tmp610.get_mut_v3().path.decode_direct(tmp39, tmp39_off);
             if let Err(err) = tmp855 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::status {
-            if !matches!(self.tmp610, Variant119::V4(_)) {
-                self.tmp610 = Variant119::V4(Default::default());
+            if !matches!(self.tmp610, Variant120::V4(_)) {
+                self.tmp610 = Variant120::V4(Default::default());
             }
             let mut tmp851: [u8; 2] = [Default::default();2];
             {
@@ -3547,16 +3551,16 @@ impl<'a> DiffData<'a> {
             }
             self.tmp610.get_mut_v4().status = ((tmp851[0 as usize] as u16) << (0 as u16)) | ((tmp851[1 as usize] as u16) << (8 as u16));
         } else if self.diff_type == DiffDataType::body {
-            if !matches!(self.tmp610, Variant119::V5(_)) {
-                self.tmp610 = Variant119::V5(Default::default());
+            if !matches!(self.tmp610, Variant120::V5(_)) {
+                self.tmp610 = Variant120::V5(Default::default());
             }
             let tmp845: Result<(), Error> = self.tmp610.get_mut_v5().body.decode_direct(tmp39, tmp39_off);
             if let Err(err) = tmp845 {
                 return Err(err);
             }
         } else if self.diff_type == DiffDataType::routing {
-            if !matches!(self.tmp610, Variant119::V6(_)) {
-                self.tmp610 = Variant119::V6(Default::default());
+            if !matches!(self.tmp610, Variant120::V6(_)) {
+                self.tmp610 = Variant120::V6(Default::default());
             }
             let mut tmp841: u8 = 0;
             let mut tmp840: [u8; 1] = [Default::default();1];
