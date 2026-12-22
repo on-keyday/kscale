@@ -8,6 +8,7 @@ package l4route
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -114,6 +115,31 @@ type StatSource interface {
 	Get(commonName string) *pbstat.StatBatch
 }
 
+// PortState is what is known of the receiver of one port on one node.
+type PortState int
+
+const (
+	// PortReady: it is up, or nothing says what it is (a host process, a
+	// host-network container: they declare no ports), which is not judged.
+	PortReady PortState = iota
+	// PortUnknown: a container declares the port there, but its node has not
+	// reported its containers, or not for too long.
+	PortUnknown
+	// PortSettling: the container came up too recently to be ready.
+	PortSettling
+	// PortNotReady: a container declares the port there and is not up.
+	PortNotReady
+)
+
+// Readiness tells whether what receives (proto, port) on the node with address
+// addr is up; reason explains the states other than PortReady.
+type Readiness interface {
+	PortState(addr netip.Addr, proto string, port uint16) (state PortState, reason string)
+	// LastPool is the addresses of the pool last computed for the l4lbs for
+	// (proto, port) (nil: none yet, as after the control plane started).
+	LastPool(proto string, port uint16) []netip.Addr
+}
+
 // Member is one node of a route, resolved to the address the l4lb sends to.
 type Member struct {
 	Node string // the resolved node's CommonName
@@ -125,9 +151,19 @@ type Target struct {
 	Name    string
 	Proto   string
 	Port    uint16
-	Members []Member // the members that resolved, in declaration order (empty only when Resolve fails)
-	// Unresolved says, per member left out, why ("<selector>: <reason>").
+	Members []Member // the members to send to, in declaration order (empty only when Resolve fails)
+	// Unresolved says, per member left out because its node or address is not
+	// known, why ("<selector>: <reason>").
 	Unresolved []string
+	// NotReady says the same per member that resolves but whose receiver of the
+	// port is not up, or not for long enough. They are left out of Members,
+	// unless FailOpen keeps them.
+	NotReady []string
+	// FailOpen: no member that resolves is up, so Members has those of the last
+	// pool, or all of them.
+	FailOpen bool
+	// Unknown lists the members in Members whose readiness is not known yet.
+	Unknown []string
 }
 
 // Resolve resolves one declaration: each node selector must name exactly one
@@ -139,7 +175,25 @@ type Target struct {
 // (listed in Unresolved) and the rest carry the port; a second selector for a
 // node already a member adds nothing (and is not listed). Resolve fails only
 // when no member resolves.
-func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache StatSource) (Target, error) {
+//
+// Of the members that resolve, those whose receiver of the port is not up are
+// left out too (NotReady; ready nil: not judged). One that just came up
+// (PortSettling) joins at once while no member is ready, and then stays as long
+// as it is up: a member in the last pool is not taken out for having settled
+// later than another, which would move its flows away and back. Once a member is
+// ready, one that comes up waits until it has settled. Until then, that is for
+// the first seconds of a recovery, a crash loop's short runs do join and leave:
+// which of the containers that just came up will last is not known yet.
+//
+// When no member is up at all, the last pool stays, or without one (none of its
+// members resolves, or the control plane just started) all members (FailOpen).
+// Dropping
+// the route would hand the port to the consistent hash, whose nodes do not run
+// the service either. Keeping the last pool, not widening it to all, means that
+// one container in a crash loop among nodes that are down does not switch the
+// pool at every exit and start. So a route to one node is never changed by
+// readiness, only reported.
+func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache StatSource, ready Readiness) (Target, error) {
 	proto, port, err := ParsePort(it.Port)
 	if err != nil {
 		return Target{}, err
@@ -147,6 +201,13 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	t := Target{Name: it.Name, Proto: proto, Port: port}
 	nodes := map[string]bool{}
 	addrs := map[netip.Addr]string{}
+	var last []netip.Addr
+	if ready != nil {
+		last = ready.LastPool(proto, port)
+	}
+	var states []PortState // of t.Members
+	var reasons []string
+	count := map[PortState]int{}
 	for _, sel := range Members(it.Node, it.Nodes) {
 		p, err := broker.Resolve(sel)
 		if err != nil {
@@ -168,12 +229,68 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 		}
 		nodes[cn] = true
 		addrs[dest.IPAddr] = cn
-		t.Members = append(t.Members, Member{Node: cn, Dest: dest})
+		m := Member{Node: cn, Dest: dest}
+		t.Members = append(t.Members, m)
+		state, reason := PortReady, ""
+		if ready != nil {
+			state, reason = ready.PortState(dest.IPAddr, proto, port)
+		}
+		states = append(states, state)
+		reasons = append(reasons, fmt.Sprintf("%s: %s", sel, reason))
+		count[state]++
 	}
 	if len(t.Members) == 0 {
 		return t, fmt.Errorf("no node resolves: %s", strings.Join(t.Unresolved, "; "))
 	}
+	anyReady := count[PortReady]+count[PortUnknown] > 0
+	t.FailOpen = !anyReady && count[PortSettling] == 0
+	var pool, kept []Member // kept: the members of the last pool
+	for i, m := range t.Members {
+		inLast := slices.Contains(last, m.Dest.IPAddr)
+		if inLast {
+			kept = append(kept, m)
+		}
+		switch states[i] {
+		case PortNotReady:
+			t.NotReady = append(t.NotReady, reasons[i])
+			continue
+		case PortSettling:
+			if anyReady && !inLast {
+				t.NotReady = append(t.NotReady, reasons[i])
+				continue
+			}
+		case PortUnknown:
+			t.Unknown = append(t.Unknown, reasons[i])
+		}
+		pool = append(pool, m)
+	}
+	switch {
+	case !t.FailOpen:
+		t.Members = pool
+	case len(kept) > 0:
+		t.Members = kept
+	}
 	return t, nil
+}
+
+// NotReadyNotes is the diff lines about members that are not ready, or not known
+// to be, each starting with prefix.
+func (t Target) NotReadyNotes(prefix string) []string {
+	var out []string
+	for _, u := range t.NotReady {
+		out = append(out, fmt.Sprintf("%s: node not ready: %s", prefix, u))
+	}
+	for _, u := range t.Unknown {
+		out = append(out, fmt.Sprintf("%s: node readiness unknown, sent to: %s", prefix, u))
+	}
+	if t.FailOpen {
+		var to []string
+		for _, m := range t.Members {
+			to = append(to, m.Node)
+		}
+		out = append(out, fmt.Sprintf("%s: no node is ready: still sent to %s", prefix, strings.Join(to, ", ")))
+	}
+	return out
 }
 
 // NodeAddr reads a node's bound interface MAC/IP out of its reported stats: the

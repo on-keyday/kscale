@@ -63,7 +63,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 	}
 	pool := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "tcp:8443", Node: "net/g1", Nodes: []string{"net/g2", "net/g3", "net/g9"}}
 	var unresolved []string
-	routes := l4routeRequest(pool, b, cache, &unresolved, nil)
+	routes := l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil)
 	if len(routes) != 3 {
 		t.Fatalf("routes = %v", routes)
 	}
@@ -79,7 +79,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 
 	delete(cache, "g2.net.dp.system.kscale.local") // g2 stops reporting an address
 	unresolved = nil
-	routes = l4routeRequest(pool, b, cache, &unresolved, nil)
+	routes = l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil)
 	if len(routes) != 2 || routes[0].Dest.IpAddr != "198.51.100.1" || routes[1].Dest.IpAddr != "198.51.100.3" {
 		t.Fatalf("routes without g2 = %v", routes)
 	}
@@ -88,14 +88,14 @@ func TestL4RouteRequestPool(t *testing.T) {
 	}
 
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, &unresolved, nil); len(routes) != 0 {
+	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, nil, &unresolved, nil, nil); len(routes) != 0 {
 		t.Fatalf("a route with no node resolving pushed %v", routes)
 	}
 	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "down (udp:9443): net/g9") {
 		t.Fatalf("unresolved = %q", unresolved)
 	}
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, &unresolved, nil); len(routes) != 0 || len(unresolved) != 1 {
+	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, nil, &unresolved, nil, nil); len(routes) != 0 || len(unresolved) != 1 {
 		t.Fatalf("bad port: routes %v, unresolved %q", routes, unresolved)
 	}
 }
@@ -135,7 +135,7 @@ func TestL4RouteFromNetService(t *testing.T) {
 		out := map[string][]string{}
 		var unresolved []string
 		for _, it := range src.Desired() {
-			for _, r := range l4routeRequest(it, b, cache, &unresolved, nil) {
+			for _, r := range l4routeRequest(it, b, cache, nil, &unresolved, nil, nil) {
 				k := fmt.Sprintf("%s:%d", r.Proto, r.Port)
 				out[k] = append(out[k], r.Dest.IpAddr)
 			}
@@ -164,8 +164,16 @@ type l4Store struct {
 }
 
 func (s *l4Store) Desired() []*pbaccess.ResourceL4RouteActionGetResponseDTO { return s.items }
-func (s *l4Store) OnChange(f func())                                        { s.onChange = f }
-func (s *l4Store) Generation() uint64                                       { return 1 }
+func (s *l4Store) OnChange(f func()) {
+	prev := s.onChange
+	s.onChange = func() {
+		if prev != nil {
+			prev()
+		}
+		f()
+	}
+}
+func (s *l4Store) Generation() uint64 { return 1 }
 
 func l4Peer(t *testing.T, cn string) *peer.Peer {
 	fc := &l4Conn{done: make(chan struct{})}
@@ -200,7 +208,7 @@ func l4Pushes(t *testing.T, grace time.Duration, now func() time.Time) (b *dpbro
 		return nil
 	}
 	start := now()
-	l4routeLoop(ctx, store, cache, b, NewStatus(), newStartupHold(start, grace, now), push, time.Hour, slog.New(slog.DiscardHandler))
+	l4routeLoop(ctx, store, cache, nil, b, NewStatus(), newStartupHold(start, grace, now), push, time.Hour, slog.New(slog.DiscardHandler))
 	return b, cache, store.onChange, pushes
 }
 

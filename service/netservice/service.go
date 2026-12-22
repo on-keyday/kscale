@@ -27,6 +27,8 @@ type Service struct {
 	OpenPorts  Lister[*aclDTO]
 	Broker     *dpbroker.Broker
 	Cache      l4route.StatSource
+	// Ready judges the nodes' receivers of the ports (l4route.Resolve). Optional.
+	Ready l4route.Readiness
 	// PushError reports the last push failures of the loops the services feed
 	// (router ACL, l4lb routes). Optional.
 	PushError func() error
@@ -104,11 +106,15 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceAc
 //	<service>: no connected connector: ports closed
 //	net_service/<service> <proto:port>: denied by policy | already routed by <x> | ...: not routed
 //	net_service/<service> <proto:port>: node unresolved: <selector>: <why>
+//	net_service/<service> <proto:port>: node not ready: <selector>: <why>
+//	net_service/<service> <proto:port>: node readiness unknown, sent to: <selector>: <why>
+//	net_service/<service> <proto:port>: no node is ready: still sent to <node>, ...
 //	net_service/<service> <proto:port>: no node resolves (the port falls back to the popcache hash)
 //	<service> <proto:port>: also opened by open_port <acl>: cutting the connectors does not close it
 //	push: <error>
 //
-// Empty means every service has a connected connector whose node resolves, and
+// Empty means every service has a connected connector whose node resolves
+// and is ready, and
 // its ports are opened and routed by it alone. Read-only.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceNetServiceActionDiffArgsDTO) (*pbaccess.ResourceNetServiceActionDiffResponseDTO, error) {
 	services := s.Handlers.Desired()
@@ -133,10 +139,11 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceNetServiceAction
 		if s.Broker == nil || s.Cache == nil {
 			break
 		}
-		t, err := l4route.Resolve(r, s.Broker, s.Cache)
+		t, err := l4route.Resolve(r, s.Broker, s.Cache, s.Ready)
 		for _, u := range t.Unresolved {
 			entries = append(entries, fmt.Sprintf("%s %s: node unresolved: %s", r.Name, r.Port, u))
 		}
+		entries = append(entries, t.NotReadyNotes(r.Name+" "+r.Port)...)
 		if err != nil {
 			entries = append(entries, fmt.Sprintf("%s %s: no node resolves (the port falls back to the popcache hash)", r.Name, r.Port))
 		}

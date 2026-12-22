@@ -38,7 +38,9 @@ type L4RouteDesired interface {
 // consistent hash. That is NOT recorded as the l4lb's error: the status feeds
 // node_run's start gate, and a workload node being down must not keep the l4lb
 // from starting. `l4-route apply` and `l4-route diff` report unresolved members
-// instead; the status carries only SetPortRoutes push failures. The whole loop
+// instead; the status carries only SetPortRoutes push failures. A member whose
+// container for the port is not up is left out too while another member can
+// carry the port (ready, see PortReadiness and l4route.Resolve). The whole loop
 // runs under one lock, so its pushes never overlap (a slow l4lb holds up the
 // others; the set is small).
 //
@@ -48,20 +50,22 @@ type L4RouteDesired interface {
 // moment replaced working routes with a partial set and sent those ports to the
 // consistent hash until the members came back. So for startupGrace after the loop
 // starts, a set with a member left out is not pushed and the l4lb keeps what it
-// has. The hold ends for good at the first set in which every member resolves, or
+// has. A member whose container state has not been read yet counts as left out
+// here (the checkpoint may already leave it out); one known to be down does not.
+// The hold ends for good at the first set in which every member resolves, or
 // when startupGrace has passed; from then on the rule above applies (a member
 // still missing is taken as down). The hold is over the whole set, because the
 // push replaces the whole set: one member that never resolves (a node gone for
 // good but still named in a route) keeps every l4lb at what it has, and any
 // declaration change waiting to be pushed, for the full startupGrace after each
 // start. The holding log line names the members it waits for.
-func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger) {
+func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, ready *PortReadiness, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger) {
 	push := func(ctx context.Context, p *peer.Peer, req *pb.DataplaneServiceSetPortRoutesRequest) error {
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		_, err := c.SetPortRoutes(ctx, req)
 		return err
 	}
-	l4routeLoop(ctx, store, cache, broker, status, newStartupHold(time.Now(), startupGrace, time.Now), push, 3*time.Second, logger)
+	l4routeLoop(ctx, store, cache, ready, broker, status, newStartupHold(time.Now(), startupGrace, time.Now), push, 3*time.Second, logger)
 }
 
 // startupHold decides whether a port-route set with members left out is held back
@@ -107,7 +111,7 @@ func (h *startupHold) hold(missing []string, logger *slog.Logger) bool {
 	return true
 }
 
-func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, broker *dpbroker.Broker, status *Status, startup *startupHold,
+func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, ready *PortReadiness, broker *dpbroker.Broker, status *Status, startup *startupHold,
 	push func(context.Context, *peer.Peer, *pb.DataplaneServiceSetPortRoutesRequest) error, tick time.Duration, logger *slog.Logger) {
 	var mu sync.Mutex
 	pushed := map[string]string{} // l4lb CN -> fingerprint of the last successful push
@@ -116,8 +120,9 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 		mu.Lock()
 		defer mu.Unlock()
 		req := &pb.DataplaneServiceSetPortRoutesRequest{}
-		var unresolved []string   // logged once per change of the set
-		var missing []string      // the members among them (not a bad port)
+		var unresolved []string // logged once per change of the set
+		var missing []string    // the members among them (not a bad port), and those of unknown readiness
+		var notReady []string
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
 		items := store.Desired()
 		// (Name, Port): a net_service's routes share one name, one per port, and the
@@ -129,11 +134,12 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 			return items[i].Port < items[j].Port
 		})
 		for _, it := range items {
-			req.Routes = append(req.Routes, l4routeRequest(it, broker, cache, &unresolved, &missing)...)
+			req.Routes = append(req.Routes, l4routeRequest(it, broker, cache, ready, &unresolved, &missing, &notReady)...)
 		}
 		if startup.hold(missing, logger) {
 			return // evaluated again on the next tick, change or connect
 		}
+		ready.setPools(req)
 		fp := fingerprint(req)
 		for _, p := range broker.List("l4lb") {
 			cn := p.CommonName()
@@ -148,11 +154,12 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 				continue
 			}
 			pushed[cn] = fp
-			logger.Info("reconcile l4_route: pushed port routes", "node", cn, "routes", len(req.Routes), "unresolved", unresolved)
+			logger.Info("reconcile l4_route: pushed port routes", "node", cn, "routes", len(req.Routes), "unresolved", unresolved, "not_ready", notReady)
 		}
 	}
 
 	store.OnChange(reconcile)
+	ready.OnChange(reconcile)
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpType == "l4lb" {
 			mu.Lock()
@@ -186,17 +193,26 @@ func fingerprint(req *pb.DataplaneServiceSetPortRoutesRequest) string {
 }
 
 // l4routeRequest is one declaration's share of the push: a PortRoute per member
-// that resolves. Each member left out is appended to unresolved and to missing (nil:
-// not collected); a declaration that fails for another reason (a bad port) only to
-// unresolved.
-func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache l4route.StatSource, unresolved, missing *[]string) []*pb.PortRoute {
-	t, err := l4route.Resolve(it, broker, cache)
+// of its Target. Each member that does not resolve is appended to unresolved and
+// to missing (nil: not collected); a declaration that fails for another reason (a
+// bad port) only to unresolved. A member whose readiness is not known yet is sent
+// and appended to missing; one that is not ready is appended to notReady.
+func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache l4route.StatSource, ready l4route.Readiness, unresolved, missing, notReady *[]string) []*pb.PortRoute {
+	t, err := l4route.Resolve(it, broker, cache, ready)
 	for _, u := range t.Unresolved {
 		m := fmt.Sprintf("%s (%s): %s", it.Name, it.Port, u)
 		*unresolved = append(*unresolved, m)
 		if missing != nil {
 			*missing = append(*missing, m)
 		}
+	}
+	if missing != nil {
+		for _, u := range t.Unknown {
+			*missing = append(*missing, fmt.Sprintf("%s (%s): %s", it.Name, it.Port, u))
+		}
+	}
+	if notReady != nil {
+		*notReady = append(*notReady, t.NotReadyNotes(fmt.Sprintf("%s (%s)", it.Name, it.Port))...)
 	}
 	if err != nil {
 		if t.Unresolved == nil { // a bad port, not a node

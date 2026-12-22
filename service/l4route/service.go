@@ -28,6 +28,8 @@ type Service struct {
 	Broker    *dpbroker.Broker
 	Cache     StatSource
 	OpenPorts OpenPorts
+	// Ready judges the members' receivers (Resolve). Optional.
+	Ready Readiness
 	// Claimed is the ports other declarations route (the net_services',
 	// netservice.Claims): apply refuses a route on one of them. Optional.
 	Claimed func() []*pbaccess.ResourceL4RouteActionGetResponseDTO
@@ -70,8 +72,11 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 		return resp, err
 	}
 	// Stored either way (the nodes may join later); say so when it cannot be
-	// programmed yet, or only for some of its nodes, instead of a silent OK.
-	t, rerr := Resolve(next[0], s.Broker, s.Cache)
+	// programmed yet, or only for some of its nodes, instead of a silent OK. A
+	// member whose container is not up is diff's to report, not an error here:
+	// it joins by itself, and a container applied together with its route is
+	// always still starting.
+	t, rerr := Resolve(next[0], s.Broker, s.Cache, s.Ready)
 	if rerr != nil {
 		return resp, fmt.Errorf("l4_route %q stored, but not programmed yet: %w (see l4-route diff)", req.Name, rerr)
 	}
@@ -85,11 +90,14 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 // Diff reports what keeps a declared route from working, one line per problem:
 //
 //	<name> <proto:port>: node unresolved: <selector>: <why>  (no connected node / no address: that node gets no traffic)
+//	<name> <proto:port>: node not ready: <selector>: <why>  (the container that declares the port there is not up: that node gets no traffic, unless a "no node is ready" line names it)
+//	<name> <proto:port>: node readiness unknown, sent to: <selector>: <why>  (its agent does not report its containers)
+//	<name> <proto:port>: no node is ready: still sent to <node>, ...  (the last pool, or every node)
 //	<name> <proto:port>: no node resolves                 (not programmed: the port falls back to the popcache hash)
 //	<name> <proto:port>: not opened by open_port          (the router ACL drops it before the l4lb; OpenPorts may include the net_services' ports)
 //	l4lb push: <error>                                    (the last SetPortRoutes push failed)
 //
-// Empty means every route's every node resolves, its port is open, and the l4lbs
+// Empty means every route's every node resolves and is ready, its port is open, and the l4lbs
 // took the set.
 // Read-only.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceL4RouteActionDiffArgsDTO) (*pbaccess.ResourceL4RouteActionDiffResponseDTO, error) {
@@ -113,10 +121,11 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceL4RouteActionDif
 			continue
 		}
 		key := fmt.Sprintf("%s:%d", proto, port)
-		t, err := Resolve(it, s.Broker, s.Cache)
+		t, err := Resolve(it, s.Broker, s.Cache, s.Ready)
 		for _, u := range t.Unresolved {
 			entries = append(entries, fmt.Sprintf("%s %s: node unresolved: %s", it.Name, key, u))
 		}
+		entries = append(entries, t.NotReadyNotes(it.Name+" "+key)...)
 		if err != nil {
 			entries = append(entries, fmt.Sprintf("%s %s: no node resolves", it.Name, key))
 		}

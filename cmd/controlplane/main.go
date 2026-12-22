@@ -669,8 +669,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// apply-time validation and Diff (route resolution + open_port coverage); the
 	// inner store feeds the reconcile loop, persistence and ConfirmPush.
 	l4RouteStore := stores.l4Route
+	// Which backend containers are up, for the routes' pools (started below).
+	portReadiness := reconcile.NewPortReadiness(containerStore, statCache, broker, logger)
 	service.RegisterL4Route(mgr, gd, &l4route.Service{
-		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: aclSource,
+		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: aclSource, Ready: portReadiness,
 		Lock: publishLock,
 		Claimed: func() []*pbaccess.ResourceL4RouteActionGetResponseDTO {
 			return netservice.Claims(netServiceStore.Desired())
@@ -692,7 +694,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	routeSource := &netservice.RouteSource{Routes: l4RouteStore, Services: netServiceStore, Connectors: connectorStore}
 	service.RegisterNetService(mgr, gd, &netservice.Service{
 		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore,
-		Broker: broker, Cache: statCache, Lock: publishLock,
+		Broker: broker, Cache: statCache, Ready: portReadiness, Lock: publishLock,
 		PushError: func() error {
 			return errors.Join(reconcileStatus.ResourceError("open_port"), reconcileStatus.ResourceError("l4_route"))
 		},
@@ -962,7 +964,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.L4LbObject(ctx, l4lbObjectStore, broker, reconcileStatus, logger)
 	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes): the
 	// l4_routes plus a route per port of each net_service with a connected connector.
-	reconcile.L4Route(ctx, routeSource, statCache, broker, reconcileStatus, l4RouteStartupGrace, logger)
+	// A pool member whose container for the port is not up is left out: portReadiness
+	// asks the workload nodes that run such containers for their state.
+	portReadiness.Run(ctx, routeSource)
+	reconcile.L4Route(ctx, routeSource, statCache, portReadiness, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
 	// and delete expired declarations.
 	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)

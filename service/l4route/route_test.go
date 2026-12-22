@@ -220,7 +220,7 @@ func TestResolvePool(t *testing.T) {
 	b, cache := poolFixture(t)
 	it := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "udp:9443", Node: "net/g2",
 		Nodes: []string{"net/g1", "net/g3", "net/g5", "g2", "net/g4"}}
-	tg, err := Resolve(it, b, cache)
+	tg, err := Resolve(it, b, cache, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,12 +235,12 @@ func TestResolvePool(t *testing.T) {
 	}
 
 	// The single-node form resolves as before.
-	tg, err = Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "one", Port: "tcp:8443", Node: "net/g1"}, b, cache)
+	tg, err = Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "one", Port: "tcp:8443", Node: "net/g1"}, b, cache, nil)
 	if err != nil || len(tg.Members) != 1 || len(tg.Unresolved) != 0 {
 		t.Fatalf("single node: %+v %v", tg, err)
 	}
 
-	_, err = Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "none", Port: "tcp:8443", Nodes: []string{"net/g3", "net/g5"}}, b, cache)
+	_, err = Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "none", Port: "tcp:8443", Nodes: []string{"net/g3", "net/g5"}}, b, cache, nil)
 	if err == nil || !strings.Contains(err.Error(), "net/g3") || !strings.Contains(err.Error(), "net/g5") {
 		t.Fatalf("no member resolves: %v", err)
 	}
@@ -282,5 +282,114 @@ func TestDiffPool(t *testing.T) {
 	_, err = s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "pool", Port: "tcp:8443", Nodes: []string{"net/g1", "net/g3"}})
 	if err == nil || !strings.Contains(err.Error(), "programmed to 1 node(s); left out: net/g3: ") {
 		t.Fatalf("partial apply: %v", err)
+	}
+}
+
+// downAt is a Readiness by address: the reason a node is not ready, or "?" for
+// one not known yet, or "new" for one that just came up.
+type downAt map[string]string
+
+func (d downAt) PortState(addr netip.Addr, _ string, _ uint16) (PortState, string) {
+	switch why := d[addr.String()]; why {
+	case "":
+		return PortReady, ""
+	case "?":
+		return PortUnknown, "not reported yet"
+	case "new":
+		return PortSettling, "just came up"
+	default:
+		return PortNotReady, why
+	}
+}
+
+func (d downAt) LastPool(string, uint16) []netip.Addr { return nil }
+
+// withLast is downAt after a pool was sent.
+type withLast struct {
+	downAt
+	last []netip.Addr
+}
+
+func (w withLast) LastPool(string, uint16) []netip.Addr { return w.last }
+
+// TestResolveReadiness: a member that is not ready is left out with its reason
+// while another one can carry the port; one that just came up joins while none
+// is ready, and is not taken out again; when none is up the last pool stays, or
+// all; a member of unknown readiness stays.
+func TestResolveReadiness(t *testing.T) {
+	b, cache := poolFixture(t)
+	const g1, g2 = "g1.net.dp.system.kscale.local", "g2.net.dp.system.kscale.local"
+	for _, c := range []struct {
+		name     string
+		nodes    []string
+		down     downAt
+		members  []string
+		notReady int
+		failOpen bool
+		unknown  int
+		last     string
+	}{
+		{"all ready", []string{"net/g1", "net/g2"}, downAt{}, []string{g1, g2}, 0, false, 0, ""},
+		{"one down", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED"}, []string{g2}, 1, false, 0, "198.51.100.1"},
+		{"all down", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED", "198.51.100.2": "EXITED"}, []string{g1, g2}, 2, true, 0, ""},
+		{"all down, last pool one", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED", "198.51.100.2": "EXITED"}, []string{g2}, 2, true, 0, "198.51.100.2"},
+		{"all down, last pool gone", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED", "198.51.100.2": "EXITED"}, []string{g1, g2}, 2, true, 0, "198.51.100.9"},
+		{"the other does not resolve", []string{"net/g1", "net/g5"}, downAt{"198.51.100.1": "EXITED"}, []string{g1}, 1, true, 0, ""},
+		{"one down, one unknown", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED", "198.51.100.2": "?"}, []string{g2}, 1, false, 1, ""},
+		{"one up, one new", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "new"}, []string{g2}, 1, false, 0, "198.51.100.2"},
+		{"one up, one new in the pool", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "new"}, []string{g1, g2}, 0, false, 0, "198.51.100.1"},
+		{"both new, one in the pool", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "new", "198.51.100.2": "new"}, []string{g1, g2}, 0, false, 0, "198.51.100.1"},
+		{"one down, one new", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED", "198.51.100.2": "new"}, []string{g2}, 1, false, 0, "198.51.100.1"},
+		{"single node new", []string{"net/g1"}, downAt{"198.51.100.1": "new"}, []string{g1}, 0, false, 0, ""},
+		{"single node down", []string{"net/g1"}, downAt{"198.51.100.1": "EXITED"}, []string{g1}, 1, true, 0, ""},
+	} {
+		ready := withLast{downAt: c.down}
+		if c.last != "" {
+			ready.last = []netip.Addr{netip.MustParseAddr(c.last)}
+		}
+		tg, err := Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "tcp:8443", Nodes: c.nodes}, b, cache, ready)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		var got []string
+		for _, m := range tg.Members {
+			got = append(got, m.Node)
+		}
+		if strings.Join(got, " ") != strings.Join(c.members, " ") || len(tg.NotReady) != c.notReady || tg.FailOpen != c.failOpen || len(tg.Unknown) != c.unknown {
+			t.Errorf("%s: %+v", c.name, tg)
+		}
+	}
+}
+
+// TestDiffNotReady: diff names the member left out, and says when readiness is
+// ignored because no member is ready. Apply does not fail on either.
+func TestDiffNotReady(t *testing.T) {
+	b, cache := poolFixture(t)
+	s := &Service{Handlers: New(), Broker: b, Cache: cache, Ready: downAt{"198.51.100.1": "container web is EXITED"}}
+	ctx := context.Background()
+	for _, req := range []*pbaccess.ResourceL4RouteActionApplyArgsDTO{
+		{Name: "pool", Port: "tcp:8443", Nodes: []string{"net/g1", "net/g2"}},
+		{Name: "one", Port: "tcp:8444", Node: "net/g1"},
+	} {
+		if _, err := s.Apply(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp, err := s.Diff(ctx, &pbaccess.ResourceL4RouteActionDiffArgsDTO{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := "\n" + strings.Join(resp.Entries, "\n") + "\n"
+	for _, want := range []string{
+		"\npool tcp:8443: node not ready: net/g1: container web is EXITED\n",
+		"\none tcp:8444: node not ready: net/g1: container web is EXITED\n",
+		"\none tcp:8444: no node is ready: still sent to g1.net.dp.system.kscale.local\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diff lacks %q:%s", want, got)
+		}
+	}
+	if strings.Contains(got, "pool tcp:8443: no node is ready") {
+		t.Errorf("diff:%s", got)
 	}
 }
