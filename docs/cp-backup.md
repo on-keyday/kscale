@@ -39,7 +39,8 @@ A version of a cplane file that is lost on the CP's disk (gone, changed, or an I
 is left out, so that it does not prevent the rest from being backed up. The exit code
 tells:
 
-- **0**: everything is in the file.
+- **0**: every cplane file is in the file. A certificate record that is gone from the CP's
+  disk is not noticed here, only by the check below, so run that on every backup you keep.
 - **3**: the file was saved and restores, but lost versions are not in it. The CLI prints
   how many; the CP's log has their digests. Taking the backup again does not help. Upload
   the file again if the check below names it. A lost previous version goes away when newer
