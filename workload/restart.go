@@ -28,11 +28,19 @@ import (
 // believe (a finished_at after now, left by a clock step) measures nothing: the
 // wait is then measured from the start of the run that ended, and only when the
 // runtime reports no believable time at all is that exit recreated without
-// waiting (see nextRestart).
+// waiting (see nextRestart). A finished_at a hair after the reading (the clock
+// was set back a little since) still says how long the container ran
+// (restartStampSkew).
 const (
 	restartBackoffBase  = 10 * time.Second
 	restartBackoffMax   = 5 * time.Minute
 	restartBackoffReset = 10 * time.Minute
+	// restartStampSkew is how far after the agent's clock reading a finished_at
+	// may be and still say how long the container ran. The agent reads the clock
+	// after the runtime answers for the container, so on a steady clock no
+	// finished_at is ahead of the reading. One this little ahead comes from a small
+	// correction of the clock, which changes a run length by no more than itself.
+	restartStampSkew = time.Second
 )
 
 // Annotation keys of a container's lineage. Annotations, not labels: they are
@@ -110,19 +118,26 @@ func nextRestart(prev lineage, st *criapi.ContainerStatus, now time.Time) (next 
 	started := unixNano(st.StartedAt)
 	// A stamp after now was written by a clock the agent's clock has since moved
 	// away from, so it is not a time to count from (see below). What is left is
-	// always at or before now.
-	stamp := func(t time.Time) time.Time {
-		if t.IsZero() || t.After(now) {
+	// always at or before now — except how long the run lasted, which a stamp up
+	// to restartStampSkew after the reading still reports (see below).
+	stamp := func(t time.Time, slack time.Duration) time.Time {
+		if t.IsZero() || t.After(now.Add(slack)) {
 			return time.Time{}
 		}
 		return t
 	}
-	finished, began := stamp(exit.FinishedAt), stamp(started)
+	finished, began := stamp(exit.FinishedAt, 0), stamp(started, 0)
 	crashes := prev.crashes
 	// It ran long enough: this exit is not part of a loop. Only a believable
 	// finished_at says how long it ran, and the run length an unbelievable one
-	// reports is a clock step, not the container's (see below).
-	if !finished.IsZero() && !began.IsZero() && finished.Sub(began) >= restartBackoffReset {
+	// reports is a clock step, not the container's (see below). For this decision
+	// alone the stamp is believed within restartStampSkew of the reading: when the
+	// clock was set back a little right after the exit, a container that ran for
+	// hours would otherwise keep its count. So small a correction hardly changes
+	// whether the run reached restartBackoffReset. The wait is not measured from
+	// such a stamp (see below).
+	ran := stamp(exit.FinishedAt, restartStampSkew)
+	if !ran.IsZero() && !began.IsZero() && ran.Sub(began) >= restartBackoffReset {
 		crashes = 0
 	}
 	// The shift is capped so it can't overflow; 10s<<5 already exceeds the max.
@@ -148,6 +163,13 @@ func nextRestart(prev lineage, st *criapi.ContainerStatus, now time.Time) (next 
 	// started_at + delay has already passed is recreated on the spot as well;
 	// neither costs the ladder, which lives in the annotations, and the next
 	// exit measures its wait from its own finished_at.
+	//
+	// While the finished_at stays ahead of the clock, started_at + delay is the
+	// time it is recreated at. Once the clock catches up with that stamp the stamp
+	// is a time to measure from again, so the deadline moves to finished_at +
+	// delay: once, by finished_at - started_at, which is less than the delay, and
+	// not again, because both are fixed stamps, not times taken from each
+	// converge's clock.
 	from := finished
 	if from.IsZero() {
 		from = began

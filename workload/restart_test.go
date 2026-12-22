@@ -372,6 +372,153 @@ func TestCrashLoopRebootExitKeepsTheLadder(t *testing.T) {
 	}
 }
 
+// crashLoopTo exits "web" n times on a clock the agent believes, each wait run
+// out to its end, so the container stands at crashes n. That is 10s<<n of
+// backoff the tests below restart from.
+func crashLoopTo(t *testing.T, f *fakeRuntime, e *Engine, clock *time.Time, n int) {
+	t.Helper()
+	ctx := context.Background()
+	for range n {
+		f.crash("web", 1, "Error", clock.Add(-time.Second), *clock)
+		*clock = clock.Add(restartBackoffMax)
+		if err := e.Converge(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l := lineageOf(f.byName("web").Annotations); l.crashes != n || l.restarts != n {
+		t.Fatalf("lineage before the exit = %+v, want crashes and restarts %d", l, n)
+	}
+}
+
+// listedRestartAt is the deadline a waiting container is listed with.
+func listedRestartAt(t *testing.T, e *Engine) time.Time {
+	t.Helper()
+	list, err := e.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list[0].RestartAt
+}
+
+// TestBackoffHeldUntilTheStartedAtDeadline: while finished_at is ahead of the
+// clock the wait is measured from started_at, and that deadline is held to the
+// second: the container is still stopped just before it and recreated exactly at
+// it. Its run began only 30s ago, and its finished_at is a minute from now, so
+// this is the case TestCrashLoopRebootExitKeepsTheLadder cannot tell the designs
+// apart in: there the exit started 30 minutes back, so its started_at + delay
+// deadline had long since passed and a rule that recreated such an exit at once
+// would pass too. Here the deadline is 50s ahead, and only a wait measured from
+// started_at reaches it.
+func TestBackoffHeldUntilTheStartedAtDeadline(t *testing.T) {
+	f, e, clock := crashLoopEngine(t)
+	ctx := context.Background()
+	crashLoopTo(t, f, e, clock, 3) // 10s<<3
+	now := *clock
+	started, finished := now.Add(-30*time.Second), now.Add(time.Minute)
+	crashed := f.crash("web", 0, "Unknown", started, finished)
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := started.Add(80 * time.Second)
+	if c := f.byName("web"); c.Id != crashed.Id {
+		t.Fatalf("recreated at once because its finished_at could not be believed: %+v", c)
+	}
+	if at := listedRestartAt(t, e); !at.Equal(deadline) {
+		t.Fatalf("listed restart_at = %v, want %v: started_at + 80s", at, deadline)
+	}
+
+	*clock = deadline.Add(-time.Millisecond)
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id != crashed.Id {
+		t.Fatalf("recreated before its %v backoff deadline: %+v", deadline, c)
+	}
+	*clock = deadline // finished_at is still ahead of the clock here
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := f.byName("web")
+	if c.Id == crashed.Id {
+		t.Fatalf("not recreated at its backoff deadline: %+v", c)
+	}
+	if c.State != criapi.ContainerState_CONTAINER_RUNNING {
+		t.Fatalf("recreated as %+v", c)
+	}
+	if l := lineageOf(c.Annotations); l.crashes != 4 || l.restarts != 4 {
+		t.Fatalf("lineage after the recreate = %+v, want crashes 4, restarts 4", l)
+	}
+}
+
+// TestBackoffDeadlineMovesOnceWhenTheStampBecomesBelievable: a finished_at that
+// starts the wait ahead of the clock leaves it measured from started_at; when
+// the clock catches up with that stamp the deadline moves later, once, by
+// finished_at - started_at — less than the delay — and then stands, because it
+// is a fixed stamp and not a time taken from each converge's clock.
+func TestBackoffDeadlineMovesOnceWhenTheStampBecomesBelievable(t *testing.T) {
+	f, e, clock := crashLoopEngine(t)
+	ctx := context.Background()
+	crashLoopTo(t, f, e, clock, 3) // 10s<<3
+	now := *clock
+	started, finished := now.Add(-10*time.Second), now.Add(5*time.Second)
+	crashed := f.crash("web", 0, "Unknown", started, finished)
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fromStart := started.Add(80 * time.Second)
+	if c := f.byName("web"); c.Id != crashed.Id {
+		t.Fatalf("recreated within its backoff: %+v", c)
+	}
+	if at := listedRestartAt(t, e); !at.Equal(fromStart) {
+		t.Fatalf("listed restart_at = %v, want %v: the stamp is ahead of the clock, so started_at measures it", at, fromStart)
+	}
+
+	*clock = finished.Add(time.Millisecond) // the clock passes the stamp: it is a time to count from now on
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fromFinished := finished.Add(80 * time.Second)
+	if c := f.byName("web"); c.Id != crashed.Id {
+		t.Fatal("recreated when its finished_at became believable")
+	}
+	if at := listedRestartAt(t, e); !at.Equal(fromFinished) {
+		t.Fatalf("listed restart_at = %v, want %v: the deadline moved to the stamp it now measures from", at, fromFinished)
+	}
+
+	// It moves no further: every converge measures from the same finished_at.
+	for _, later := range []time.Duration{20 * time.Second, 40 * time.Second} {
+		*clock = finished.Add(later)
+		if err := e.Converge(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if c := f.byName("web"); c.Id != crashed.Id {
+			t.Fatalf("recreated %v after its stamp, before %v: %+v", later, fromFinished, c)
+		}
+		if at := listedRestartAt(t, e); !at.Equal(fromFinished) {
+			t.Fatalf("listed restart_at = %v, want the unchanged deadline %v", at, fromFinished)
+		}
+	}
+
+	*clock = fromFinished.Add(-time.Millisecond)
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id != crashed.Id {
+		t.Fatalf("recreated before its %v backoff deadline: %+v", fromFinished, c)
+	}
+	*clock = fromFinished
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := f.byName("web")
+	if c.Id == crashed.Id {
+		t.Fatalf("not recreated at its backoff deadline: %+v", c)
+	}
+	if l := lineageOf(c.Annotations); l.crashes != 4 || l.restarts != 4 {
+		t.Fatalf("lineage after the recreate = %+v, want crashes 4, restarts 4", l)
+	}
+}
+
 // TestClockStaysSkewed: a runtime whose clock stays ahead of the agent's stamps
 // both halves of every exit after now, so neither is a time to count from. Each
 // such exit is recreated on the next converge: there is no wait there for
@@ -457,6 +604,51 @@ func TestNextRestartTrustsOnlyTheCurrentClock(t *testing.T) {
 		{"no times at all", lineage{}, st(time.Time{}, time.Time{}), time.Time{}, 1},
 		{"a believable long run starts the ladder over", looping, st(longAgo, past), past.Add(restartBackoffBase), 1},
 		{"a future finished_at does not", looping, st(longAgo, now.Add(40*time.Minute)), longAgo.Add(80 * time.Second), 4},
+	} {
+		next, at := nextRestart(c.prev, c.st, now)
+		if !at.Equal(c.wantAt) {
+			t.Errorf("%s: at = %v, want %v", c.name, at, c.wantAt)
+		}
+		if next.crashes != c.wantCrashes {
+			t.Errorf("%s: crashes = %d, want %d", c.name, next.crashes, c.wantCrashes)
+		}
+	}
+}
+
+// TestNextRestartBelievesASlightSkewForTheReset: now is read after the runtime
+// answers for a container, so an exit that has just happened is reported a little
+// after the reading. That is not a clock step, and whether the run that ended
+// reached restartBackoffReset is the one thing a hair of skew cannot distort: a
+// container that ran for hours gets its count started over even when its
+// finished_at is 0.5s — or exactly restartStampSkew — ahead of now. A stamp
+// further ahead than the tolerance was left by a step and measures nothing, and
+// either way the wait is still measured from started_at, not from the stamp.
+func TestNextRestartBelievesASlightSkewForTheReset(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	st := func(started, finished time.Time) *criapi.ContainerStatus {
+		c := &criapi.ContainerStatus{Reason: "Error"}
+		if !started.IsZero() {
+			c.StartedAt = started.UnixNano()
+		}
+		if !finished.IsZero() {
+			c.FinishedAt = finished.UnixNano()
+		}
+		return c
+	}
+	longAgo := now.Add(-40 * time.Minute)
+	looping := lineage{restarts: 3, crashes: 3}
+	for _, c := range []struct {
+		name        string
+		prev        lineage
+		st          *criapi.ContainerStatus
+		wantAt      time.Time
+		wantCrashes int
+	}{
+		{"a 40m run, finished 0.5s after the reading", looping, st(longAgo, now.Add(500*time.Millisecond)), longAgo.Add(restartBackoffBase), 1},
+		{"a 40m run, finished restartStampSkew after the reading", looping, st(longAgo, now.Add(restartStampSkew)), longAgo.Add(restartBackoffBase), 1},
+		{"a 40m run, finished 2s after the reading", looping, st(longAgo, now.Add(2*time.Second)), longAgo.Add(80 * time.Second), 4},
+		{"the tolerance does not invent a long run", looping, st(now.Add(-9*time.Minute), now.Add(500*time.Millisecond)), now.Add(-9*time.Minute + 80*time.Second), 4},
+		{"started_at too far ahead to measure from", looping, st(now.Add(200*time.Millisecond), now.Add(500*time.Millisecond)), time.Time{}, 4},
 	} {
 		next, at := nextRestart(c.prev, c.st, now)
 		if !at.Equal(c.wantAt) {
