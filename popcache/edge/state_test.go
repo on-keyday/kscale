@@ -422,6 +422,20 @@ func TestStateOutlivesRequest(t *testing.T) {
 	}
 }
 
+// What a request writes counts against the address it came from.
+func TestStateCountsAgainstSender(t *testing.T) {
+	e := newStateEdge(t)
+	e.register(t, 1, "/one", stateWasm("state", stateOut))
+	if r := e.call(t, "/one", stateReq(StateOp_Set, "k", withValue([]byte("v")))); r == nil || r.Result != StateResult_Ok {
+		t.Fatalf("set: %+v", r)
+	}
+	// httptest.NewRequest's RemoteAddr.
+	want := netip.MustParsePrefix("192.0.2.1/32")
+	if got := e.routing.state(1).items["k"].client.addr; got != want {
+		t.Errorf("the entry counts against %v, want %v", got, want)
+	}
+}
+
 // Requests at the same time, each on its own instance: no addition is lost, and
 // of the writes that expect one version a single one is done.
 func TestStateConcurrentRequests(t *testing.T) {
