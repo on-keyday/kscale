@@ -1777,6 +1777,18 @@ resources:
                       type: bool
                     - name: go_version
                       type: string
+          # backup: the CP's persistent state (CA, desired state, cplane files) as one
+          # age file, taken at one point in time and streamed. It is encrypted to the
+          # recipients the CP was started with (--backup-recipients); the caller
+          # cannot name one, so the op hands out ciphertext only, and it is refused
+          # when the CP has none. `cli --backup FILE` receives it, `controlplane
+          # restore` reads it (docs/cp-backup.md).
+          - name: backup
+            command_name: backup
+            args: []
+            response:
+                stream: true
+                use: pb.BackupChunk
     # connection: EVERY live transport connection on the control plane endpoint
     # (ep.ListActiveConnections()), not the one-per-node broker view that
     # dataplane_node gives. Multiple connections per node are normal — the main

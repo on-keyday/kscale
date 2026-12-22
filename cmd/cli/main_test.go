@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,5 +32,25 @@ func TestNoResourceArgShadowsGlobalFlag(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A backup without some versions is saved and reported, and still told apart from both a
+// whole one and a failure by the exit code.
+func TestReportBackup(t *testing.T) {
+	var out strings.Builder
+	if err := reportBackup(&out, "b.age", client.SavedBackup{Size: 5, SHA256: "ab"}); err != nil {
+		t.Errorf("a whole backup: %v", err)
+	}
+	out.Reset()
+	err := reportBackup(&out, "b.age", client.SavedBackup{Size: 5, SHA256: "ab", LostVersions: 2})
+	if err == nil || !strings.Contains(err.Error(), "without 2 version") || exitCode(fmt.Errorf("x: %w", err)) != exitIncompleteBackup {
+		t.Errorf("err = %v", err)
+	}
+	if !strings.Contains(out.String(), "ab  b.age\n5 bytes") {
+		t.Errorf("the saved file is not reported: %q", out.String())
+	}
+	if c := exitCode(errors.New("x")); c != 1 {
+		t.Errorf("another failure exits with %d", c)
 	}
 }

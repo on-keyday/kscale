@@ -13,8 +13,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -30,8 +32,40 @@ func main() {
 	logger := logbuf.NewStderrLogger(os.Stderr, slog.LevelInfo)
 	if err := run(context.Background(), logger, os.Args[1:]); err != nil {
 		logger.Error("cli failed", "error", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitIncompleteBackup is the exit code of a --backup that saved the file without some
+// versions of cplane files, which the control plane's disk lost. Not 0: a scheduled backup
+// that only checks the exit code would never tell anyone. Not 1: the file is there, it
+// restores, and taking it again does not make it better.
+const exitIncompleteBackup = 3
+
+type incompleteBackupError struct {
+	path string
+	lost int
+}
+
+func (e incompleteBackupError) Error() string {
+	return fmt.Sprintf("%s was saved, but without %d version(s) of cplane files that are lost on the control plane's disk (its log and `controlplane restore --check` say which)", e.path, e.lost)
+}
+
+func exitCode(err error) int {
+	var incomplete incompleteBackupError
+	if errors.As(err, &incomplete) {
+		return exitIncompleteBackup
+	}
+	return 1
+}
+
+// reportBackup prints what was saved.
+func reportBackup(w io.Writer, path string, b client.SavedBackup) error {
+	fmt.Fprintf(w, "%s  %s\n%d bytes\n", b.SHA256, path, b.Size)
+	if b.LostVersions > 0 {
+		return incompleteBackupError{path, b.LostVersions}
+	}
+	return nil
 }
 
 func run(ctx context.Context, logger *slog.Logger, args []string) error {
@@ -50,6 +84,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	setName := fs.String("set", "", "with --apply/--plan: treat the config as this named set; an apply deletes the set's members the config no longer holds (only those: nothing another writer or set made)")
 	applySchema := fs.Bool("apply-schema", false, "print a yaml-apply config skeleton for the declarative resources, then exit (no connection)")
 	dump := fs.Bool("dump", false, "dump the live desired state of every declarative resource as a yaml-apply config (re-appliable with --apply); sensitive fields are blanked; re-applying keeps the values the CP already stores")
+	backupFile := fs.String("backup", "", "save an encrypted backup of the control plane's state (CA, desired state, cplane files) to this new file; only `controlplane restore` with the key for the control plane's --backup-recipients reads it")
 	validateFile := fs.String("validate", "", "validate a yaml-apply config offline (no connection) and report problems, then exit")
 	fs.String("resource", "authority", "resource command_name (see the list below)")
 	fs.String("op", "list", "action command_name (see the list below)")
@@ -104,6 +139,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 	})
 
+	if resourceName == "cplane" && op == "backup" {
+		return fmt.Errorf("use --backup FILE to take a backup of the control plane")
+	}
 	if *setName != "" && *applyFile == "" && *planFile == "" {
 		return fmt.Errorf("--set names the set of an --apply or --plan document")
 	}
@@ -149,6 +187,16 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return err
 	}
 	defer p.Close()
+
+	// --backup: save the control plane's encrypted state. A refusal is an error here (a
+	// script must not take it for a backup), unlike a denied --resource/--op below.
+	if *backupFile != "" {
+		saved, err := client.SaveBackup(ctx, src, *backupFile)
+		if err != nil {
+			return fmt.Errorf("backup: %w", err)
+		}
+		return reportBackup(os.Stdout, *backupFile, saved)
+	}
 
 	// --dump: render the live desired state of every declarative resource as a
 	// yaml-apply config (the inverse of --apply). Sensitive fields are blanked.

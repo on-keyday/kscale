@@ -632,3 +632,37 @@ func TestOverLimitStoreTakesReplacements(t *testing.T) {
 		t.Fatal("an upload growing an over-limit store succeeded")
 	}
 }
+
+// index.json may come from a backup file someone else made: its names and digests must not
+// lead out of the store.
+func TestOpenRefusesAForgedIndex(t *testing.T) {
+	good := Digest([]byte("x"))
+	for name, files := range map[string]string{
+		"path up":      `{"../../evil": {"current": {"digest": "` + good + `", "size": 1}}}`,
+		"absolute":     `{"/evil": {"current": {"digest": "` + good + `", "size": 1}}}`,
+		"nothing":      `{"a": null}`,
+		"digest":       `{"a": {"current": {"digest": "sha256:../../../evil", "size": 1}}}`,
+		"older digest": `{"a": {"current": {"digest": "` + good + `", "size": 1}, "history": [{"digest": "evil"}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "x", "store")
+			blobs := filepath.Join(dir, blobsDir)
+			if err := os.MkdirAll(blobs, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(blobs, good[len(DigestPrefix):]), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, indexFile), []byte(`{"version": 1, "files": `+files+`}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := NewStore(dir, Options{FlatDir: filepath.Join(parent, "x", "flat")}); err == nil || !strings.Contains(err.Error(), "index.json has") {
+				t.Errorf("err = %v", err)
+			}
+			if left, _ := os.ReadDir(parent); len(left) != 1 {
+				t.Errorf("written outside the store: %v", left)
+			}
+		})
+	}
+}

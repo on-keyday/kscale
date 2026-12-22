@@ -56,3 +56,10 @@ func (s *ControlPlaneGated) Version(ctx context.Context, req *pbaccess.ResourceC
 	}
 	return s.Inner.Version(ctx, req)
 }
+
+func (s *ControlPlaneGated) Backup(ctx context.Context, req *pbaccess.ResourceControlPlaneActionBackupArgsDTO, stream *pb.ControlPlaneServiceBackupServerStream) error {
+	if err := s.authorize(ctx, "backup", nil); err != nil {
+		return err
+	}
+	return s.Inner.Backup(ctx, req, stream)
+}

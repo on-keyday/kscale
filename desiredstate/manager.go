@@ -56,6 +56,7 @@ package desiredstate
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,6 +110,10 @@ type Manager struct {
 	entries  []entry
 	lastHash [32]byte
 
+	// snapMu makes snapshot safe to call from Snapshot while Run saves: it updates
+	// carry and lostLogged.
+	snapMu sync.Mutex
+
 	// What Load read and no store understands, to write back (see the package doc).
 	unknownResources map[string]json.RawMessage
 	carry            map[string]carried
@@ -147,6 +152,8 @@ func (m *Manager) Register(name string, s Store) {
 // and no store knows put back. Deterministic (json.Marshal sorts map keys) so an
 // unchanged state hashes identically.
 func (m *Manager) snapshot() ([]byte, error) {
+	m.snapMu.Lock()
+	defer m.snapMu.Unlock()
 	out := make(map[string]json.RawMessage, len(m.entries)+len(m.unknownResources)+1)
 	maps.Copy(out, m.unknownResources)
 	for _, e := range m.entries {
@@ -180,6 +187,28 @@ func (m *Manager) snapshot() ([]byte, error) {
 	}
 	out[formatKey] = json.RawMessage(strconv.Itoa(FormatVersion))
 	return json.Marshal(out)
+}
+
+// Snapshot returns the desired state as it is now, in the form the file holds before it is
+// encrypted: secrets in the clear, and changes the next save has yet to write included.
+// It may be called while Run runs, but not during Load. Each store is read under its own
+// lock, one after the other, as for a save.
+func (m *Manager) Snapshot() ([]byte, error) { return m.snapshot() }
+
+// ResourceDigests returns the sha256 (hex) of each resource's part of a snapshot, without
+// the format marker.
+func ResourceDigests(snapshot []byte) (map[string]string, error) {
+	var blob map[string]json.RawMessage
+	if err := json.Unmarshal(snapshot, &blob); err != nil {
+		return nil, err
+	}
+	delete(blob, formatKey)
+	out := make(map[string]string, len(blob))
+	for name, raw := range blob {
+		sum := sha256.Sum256(raw)
+		out[name] = hex.EncodeToString(sum[:])
+	}
+	return out, nil
 }
 
 // logLost logs, once per path, unknown fields a change by this binary dropped.

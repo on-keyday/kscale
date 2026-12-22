@@ -171,6 +171,32 @@ func StreamResource(ctx context.Context, src *wire.StreamSource, resource, actio
 				}
 			}
 		}
+	case "cplane":
+		c := pb.NewControlPlaneServiceClient(src)
+		switch action {
+		case "backup":
+			dto := &pbaccess.ResourceControlPlaneActionBackupArgsDTO{}
+			stream, err := c.Backup(ctx, dto)
+			if err != nil {
+				return err
+			}
+			for {
+				item, err := stream.Recv(ctx)
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				b, err := json.MarshalIndent(item, "", "  ")
+				if err != nil {
+					return err
+				}
+				if err := sink(string(b)); err != nil {
+					return err
+				}
+			}
+		}
 	case "stats":
 		c := pb.NewStatsServiceClient(src)
 		switch action {

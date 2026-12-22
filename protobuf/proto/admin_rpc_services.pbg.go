@@ -3487,8 +3487,11 @@ func RegisterDataplaneNodeServiceServer(reg rpc.Registry, impl DataplaneNodeServ
 
 type ControlPlaneServiceServer interface {
 	Version(context.Context, *access.ResourceControlPlaneActionVersionArgsDTO) (*access.ResourceControlPlaneActionVersionResponseDTO, error)
+	Backup(context.Context, *access.ResourceControlPlaneActionBackupArgsDTO, *ControlPlaneServiceBackupServerStream) error
 }
 
+type ControlPlaneServiceBackupClientStream = wire.ReceiveStream[access.ResourceControlPlaneActionBackupArgsDTO, BackupChunk, *access.ResourceControlPlaneActionBackupArgsDTO, *BackupChunk]
+type ControlPlaneServiceBackupServerStream = wire.ServerSendStream[BackupChunk, *BackupChunk]
 type UnimplementedControlPlaneServiceServer struct {
 }
 
@@ -3496,8 +3499,13 @@ func (s *UnimplementedControlPlaneServiceServer) Version(context.Context, *acces
 	return nil, errors.New("method ksdk.rpc.ControlPlaneService.Version not implemented")
 }
 
+func (s *UnimplementedControlPlaneServiceServer) Backup(context.Context, *access.ResourceControlPlaneActionBackupArgsDTO, *ControlPlaneServiceBackupServerStream) error {
+	return errors.New("method ksdk.rpc.ControlPlaneService.Backup not implemented")
+}
+
 type ControlPlaneServiceClient interface {
 	Version(context.Context, *access.ResourceControlPlaneActionVersionArgsDTO) (*access.ResourceControlPlaneActionVersionResponseDTO, error)
+	Backup(context.Context, *access.ResourceControlPlaneActionBackupArgsDTO) (*ControlPlaneServiceBackupClientStream, error)
 }
 
 type DefaultControlPlaneServiceClient struct {
@@ -3506,6 +3514,10 @@ type DefaultControlPlaneServiceClient struct {
 
 func (c *DefaultControlPlaneServiceClient) Version(arg0 context.Context, arg1 *access.ResourceControlPlaneActionVersionArgsDTO) (*access.ResourceControlPlaneActionVersionResponseDTO, error) {
 	return wire.NewCall[access.ResourceControlPlaneActionVersionArgsDTO, access.ResourceControlPlaneActionVersionResponseDTO](arg0, "ksdk.rpc.ControlPlaneService", "Version", c.stream, arg1)
+}
+
+func (c *DefaultControlPlaneServiceClient) Backup(arg0 context.Context, arg1 *access.ResourceControlPlaneActionBackupArgsDTO) (*ControlPlaneServiceBackupClientStream, error) {
+	return wire.NewReceiveStream[access.ResourceControlPlaneActionBackupArgsDTO, BackupChunk](arg0, "ksdk.rpc.ControlPlaneService", "Backup", c.stream, arg1)
 }
 
 func NewControlPlaneServiceClient(stream *wire.StreamSource) ControlPlaneServiceClient {
@@ -3524,6 +3536,15 @@ func RegisterControlPlaneServiceServer(reg rpc.Registry, impl ControlPlaneServic
 				return nil, err
 			}
 			return resp.Append(nil)
+		})
+	reg.RegisterStreamMethod("ksdk.rpc.ControlPlaneService", "Backup",
+		func(ctx context.Context, body []byte, send func([]byte) error) error {
+			req := &access.ResourceControlPlaneActionBackupArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return err
+			}
+			stream := wire.NewServerSendStream[BackupChunk, *BackupChunk](send)
+			return impl.Backup(ctx, req, stream)
 		})
 }
 

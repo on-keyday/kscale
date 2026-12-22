@@ -125,6 +125,7 @@ type Store struct {
 
 	// Seams for failure tests; the os functions in production.
 	rename    func(oldpath, newpath string) error
+	open      func(name string) (*os.File, error)
 	writeFile func(f *os.File, data []byte) (int, error)
 	syncDir   func(dir string) error
 	now       func() time.Time
@@ -145,6 +146,7 @@ func NewStore(dir string, opts Options) (*Store, error) {
 	s := &Store{
 		dir: dir, opts: opts, logger: opts.Logger,
 		rename:    os.Rename,
+		open:      os.Open,
 		writeFile: func(f *os.File, data []byte) (int, error) { return f.Write(data) },
 		syncDir:   syncDir,
 		now:       time.Now,
@@ -646,6 +648,21 @@ func (s *Store) loadIndex() (*index, error) {
 	}
 	if idx.Files == nil {
 		idx.Files = map[string]*Entry{}
+	}
+	// The names and digests become file paths, and the index may come out of a backup file
+	// anyone could have made (package cpbackup).
+	for name, e := range idx.Files {
+		if clean, err := CleanName(name); err != nil || clean != name {
+			return nil, fmt.Errorf("cplane_file: %s has the invalid file name %q", indexFile, name)
+		}
+		if e == nil {
+			return nil, fmt.Errorf("cplane_file: %s has nothing for %q", indexFile, name)
+		}
+		for _, d := range append([]Descriptor{e.Current}, e.History...) {
+			if !validDigest(d.Digest) {
+				return nil, fmt.Errorf("cplane_file: %s has the invalid digest %q for %q", indexFile, d.Digest, name)
+			}
+		}
 	}
 	return &idx, nil
 }

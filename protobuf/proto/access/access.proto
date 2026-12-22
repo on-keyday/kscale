@@ -218,6 +218,9 @@ message ResourceContainerActionLogsArgsDTO {
     uint32 bytes = 3;
 }
 
+message ResourceControlPlaneActionBackupArgsDTO {
+}
+
 message ResourceControlPlaneActionVersionArgsDTO {
 }
 

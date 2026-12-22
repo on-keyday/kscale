@@ -4,7 +4,9 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -27,6 +29,27 @@ func DispatchControlPlane(ctx context.Context, c pb.ControlPlaneServiceClient, a
 			return "", err
 		}
 		return string(b), nil
+	case "backup":
+		dto := &pbaccess.ResourceControlPlaneActionBackupArgsDTO{}
+		stream, err := c.Backup(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		for {
+			item, err := stream.Recv(ctx)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return "", err
+			}
+			b, err := json.MarshalIndent(item, "", "  ")
+			if err != nil {
+				return "", err
+			}
+			fmt.Println(string(b))
+		}
+		return "", nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

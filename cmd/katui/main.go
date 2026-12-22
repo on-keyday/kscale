@@ -549,6 +549,14 @@ func (m model) visibleResources() []client.ResourceSpec {
 // run executes the selected action: a server-streaming action (watch/logs) opens a
 // live stream into the viewport; a unary action returns a single result.
 func (m model) run(args map[string]string) (model, tea.Cmd) {
+	if m.curRes.Command == "cplane" && m.curAct.Command == "backup" {
+		// A binary file, of no use on a screen.
+		m.streamResult = false
+		m.result = stErr.Render("use `cli --backup FILE` to take a backup of the control plane")
+		m.setResult()
+		m.stage = stgResult
+		return m, nil
+	}
 	if m.curAct.Stream {
 		return m.startStream(args)
 	}

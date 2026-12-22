@@ -1,0 +1,19 @@
+{
+    "name": "ControlPlaneBackup",
+    "policy": "Allow",
+    "description": "Take an encrypted backup of the control plane's state. Admin only: the caller gets ciphertext for the recipients the control plane was started with, never a key or the plaintext.",
+    "resource": "control_plane",
+    "action": [
+        "backup"
+    ],
+    "and": [
+        {
+            "name": "UserAuthorityIsManager",
+            "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+        },
+        {
+            "name": "UserIsAdmin",
+            "condition": "$user.roles list_contains `admin`"
+        }
+    ]
+}

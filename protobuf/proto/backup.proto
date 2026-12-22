@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package ksdk.rpc;
+
+option go_package = "github.com/on-keyday/kscale/protobuf/proto";
+
+// BackupChunk is a piece of the encrypted archive ControlPlaneService.Backup streams;
+// the chunks' data, concatenated in order, are the age file. The archive is whole only
+// when the last chunk's sha256 is there and matches.
+message BackupChunk {
+    bytes data = 1;
+    // Last chunk only, which has no data: the hex sha256 of all the data before it.
+    string sha256 = 2;
+    // Last chunk only: how many versions of cplane files are not in the archive because
+    // they are lost on the control plane's disk.
+    uint32 lost_versions = 3;
+}

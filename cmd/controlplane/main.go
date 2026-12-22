@@ -5,6 +5,8 @@
 // collector, and the reconcile loops (vip/secret/wasm_module/popcache_config) that
 // fan desired state out to the connected dataplane agents.
 //
+// `controlplane restore` unpacks and checks a backup of a control plane (restore.go).
+//
 // The admin-facing client is a separate binary, cmd/cli.
 package main
 
@@ -26,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/on-keyday/kscale/access"
@@ -36,6 +39,7 @@ import (
 	castorage "github.com/on-keyday/kscale/ca/storage"
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/consts"
+	"github.com/on-keyday/kscale/cpbackup"
 	"github.com/on-keyday/kscale/desiredstate"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/internal/buildinfo"
@@ -54,9 +58,7 @@ import (
 	rpcwire "github.com/on-keyday/kscale/rpc/wire"
 	"github.com/on-keyday/kscale/service"
 	"github.com/on-keyday/kscale/service/acme"
-	"github.com/on-keyday/kscale/service/agentmemory"
 	alertsvc "github.com/on-keyday/kscale/service/alert"
-	"github.com/on-keyday/kscale/service/applyset"
 	"github.com/on-keyday/kscale/service/bgpspeaker"
 	"github.com/on-keyday/kscale/service/bootstraptoken"
 	"github.com/on-keyday/kscale/service/certificate"
@@ -66,31 +68,21 @@ import (
 	"github.com/on-keyday/kscale/service/controlplane"
 	"github.com/on-keyday/kscale/service/cplanefile"
 	"github.com/on-keyday/kscale/service/dataplanenode"
-	"github.com/on-keyday/kscale/service/dnsconfig"
 	"github.com/on-keyday/kscale/service/dpfile"
-	"github.com/on-keyday/kscale/service/dpobject"
 	"github.com/on-keyday/kscale/service/edgesite"
-	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/iface"
-	"github.com/on-keyday/kscale/service/l4lbobject"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/logs"
 	"github.com/on-keyday/kscale/service/monitorchat"
-	"github.com/on-keyday/kscale/service/mtu"
 	"github.com/on-keyday/kscale/service/netservice"
-	"github.com/on-keyday/kscale/service/nodefile"
 	"github.com/on-keyday/kscale/service/openport"
 	"github.com/on-keyday/kscale/service/podsubnet"
-	"github.com/on-keyday/kscale/service/popcacheconfig"
-	"github.com/on-keyday/kscale/service/routerconfig"
 	"github.com/on-keyday/kscale/service/secret"
 	"github.com/on-keyday/kscale/service/sourceblock"
 	"github.com/on-keyday/kscale/service/stats"
 	"github.com/on-keyday/kscale/service/userhierarchyauthority"
 	"github.com/on-keyday/kscale/service/vip"
 	"github.com/on-keyday/kscale/service/wasmmodule"
-	"github.com/on-keyday/kscale/service/workloadnetdpobject"
-	"github.com/on-keyday/kscale/service/workloadsecret"
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/transport"
 	"github.com/on-keyday/objtrsf/trsf"
@@ -101,6 +93,13 @@ func main() {
 	// Capture the control plane's own logs into logbuf so `cli logs` (empty
 	// common_name) can stream them, just like the dataplane agents do.
 	logger := logbuf.NewStderrLogger(os.Stderr, slog.LevelInfo)
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		if err := runRestore(logger, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			logger.Error("restore failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := sigctx.Context()
 	defer stop()
 	if err := run(ctx, logger, os.Args[1:]); err != nil {
@@ -334,6 +333,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected.")
 	cplaneFileMaxBytes := fs.Int64("cplane-file-max-bytes", cplanefile.DefaultMaxFileBytes, "largest file one cplane-file upload may carry, in bytes")
 	cplaneFileMaxTotalBytes := fs.Int64("cplane-file-max-total-bytes", cplanefile.DefaultMaxTotalBytes, "most bytes the cplane-file store may hold, counting each distinct content once (previous versions included); an upload that would exceed it is refused")
+	backupRecipientsFile := fs.String("backup-recipients", "", "file of age recipients (public keys, one per line) that `cli --backup` archives are encrypted to. Keep the matching identity off this host. Empty (default): the backup op is refused.")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag // configure the shared CA domain before it's used below
 
@@ -343,6 +343,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	sourceBlockProtected, err := sourceblock.ParseProtected(*sourceBlockProtect)
 	if err != nil {
 		return fmt.Errorf("--source-block-protect: %w", err)
+	}
+	var backupRecipients []age.Recipient
+	if *backupRecipientsFile != "" {
+		if backupRecipients, err = readBackupRecipients(*backupRecipientsFile); err != nil {
+			return fmt.Errorf("--backup-recipients: %w", err)
+		}
 	}
 	caObj, err := setupCAWithRetention(*dataDir, *expiredRenewWindow)
 	if err != nil {
@@ -578,34 +584,36 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Count:  caObj.GetCertificateCount,
 		CAInfo: caObj.CAInfo,
 	})
-	wasmStore := wasmmodule.New()
+	// Every store desired.dat persists (desired_stores.go).
+	stores := newDesiredStores()
+	wasmStore := stores.wasm
 	// Register the Service wrapper (generated store + hand-written Diff action, which
 	// queries each popcache node's actual attached modules); wasmStore is still used
 	// directly below for reconcile, desired-state, and ConfirmPush.
 	service.RegisterWasmModule(mgr, gd, &wasmmodule.Service{Handlers: wasmStore, Broker: broker, Logger: logger})
-	popcacheConfigStore := popcacheconfig.New()
+	popcacheConfigStore := stores.popcacheConfig
 	service.RegisterPopcacheConfig(mgr, gd, popcacheConfigStore)
 	// edge_site: host names with their own certificate on the popcache nodes. The
 	// Service wrapper validates and reports a site a node could not load.
-	edgeSiteStore := edgesite.New()
+	edgeSiteStore := stores.edgeSite
 	service.RegisterEdgeSite(mgr, gd, &edgesite.Service{
 		Handlers:    edgeSiteStore,
 		NotLoadedOn: func(hostname string) []string { return reconcileStatus.Withheld(reconcile.EdgeSiteResource, hostname) },
 		PushError:   func() error { return reconcileStatus.ResourceError(reconcile.EdgeSiteResource) },
 	})
-	routerConfigStore := routerconfig.New()
+	routerConfigStore := stores.routerConfig
 	service.RegisterRouterConfig(mgr, gd, routerConfigStore)
-	dnsConfigStore := dnsconfig.New()
+	dnsConfigStore := stores.dnsConfig
 	service.RegisterDnsConfig(mgr, gd, dnsConfigStore)
-	mtuStore := mtu.New()
+	mtuStore := stores.mtu
 	service.RegisterMtu(mgr, gd, mtuStore)
-	openPortStore := openport.New()
+	openPortStore := stores.openPort
 	// net_service + connector: a published service (router ACL, ports) and its
 	// backend nodes, connected or cut. They are not reconciled on their own: the
 	// router ACL and the l4lb routes are derived from them, merged into open_port's
 	// and l4_route's sets (aclSource / routeSource below feed those loops).
-	netServiceStore := netservice.New()
-	connectorStore := connector.New()
+	netServiceStore := stores.netService
+	connectorStore := stores.connector
 	// One lock over the applies of l4_route, net_service and connector: each checks
 	// the others' stores before it stores, and two at once could both pass.
 	publishLock := &sync.Mutex{}
@@ -614,12 +622,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// needs the broker to query routers; it dry-runs the merged ACL set); the inner
 	// store is still used for persistence and ConfirmPush below.
 	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired})
-	nodeFileStore := nodefile.New()
+	nodeFileStore := stores.nodeFile
 	service.RegisterNodeFile(mgr, gd, nodeFileStore)
 	// container: declarative container workloads reconciled to nodes over CRI. The
 	// store is live (admin CRUD) now; the reconcile consumer lands with the workload
 	// dp_type agent (reconcile/container.go).
-	containerStore := container.New()
+	containerStore := stores.container
 	// Register the Service wrapper (generated store + hand-written Diff action, which
 	// queries each workload node's actual CRI state); containerStore is still used
 	// directly below for reconcile, desired-state, and ConfirmPush.
@@ -630,14 +638,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// workload_secret: values containers receive by name (secret_env). Write-only
 	// northbound; the container reconcile sends each node only the ones its own
 	// containers reference.
-	workloadSecretStore := workloadsecret.New()
+	workloadSecretStore := stores.workloadSecret
 	service.RegisterWorkloadSecret(mgr, gd, workloadSecretStore)
-	l4lbObjectStore := l4lbobject.New()
+	l4lbObjectStore := stores.l4lbObject
 	service.RegisterL4LbObject(mgr, gd, l4lbObjectStore)
 	// l4_route: VIP proto:port sent to one node or a pool (B6). The Service wrapper adds
 	// apply-time validation and Diff (route resolution + open_port coverage); the
 	// inner store feeds the reconcile loop, persistence and ConfirmPush.
-	l4RouteStore := l4route.New()
+	l4RouteStore := stores.l4Route
 	service.RegisterL4Route(mgr, gd, &l4route.Service{
 		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: aclSource,
 		Lock: publishLock,
@@ -649,14 +657,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// source_block: source prefixes every l4lb drops (VIP-destined) until an expiry.
 	// The Service wrapper adds the apply-time bounds (width, non-global and
 	// --source-block-protect ranges, overlap, count) and Diff.
-	sourceBlockStore := sourceblock.New()
+	sourceBlockStore := stores.sourceBlock
 	service.RegisterSourceBlock(mgr, gd, &sourceblock.Service{
 		Handlers: sourceBlockStore, Protected: sourceBlockProtected,
 		PushError: func() error { return reconcileStatus.ResourceError("source_block") }, Logger: logger,
 	})
 	// bgp_speaker: the BGP session each l4lb node announces its VIP/32 routes over.
 	// The Service wrapper refuses a session the l4lb could not run.
-	bgpSpeakerStore := bgpspeaker.New()
+	bgpSpeakerStore := stores.bgpSpeaker
 	service.RegisterBgpSpeaker(mgr, gd, &bgpspeaker.Service{Handlers: bgpSpeakerStore})
 	routeSource := &netservice.RouteSource{Routes: l4RouteStore, Services: netServiceStore, Connectors: connectorStore}
 	service.RegisterNetService(mgr, gd, &netservice.Service{
@@ -667,21 +675,21 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		},
 	})
 	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Lock: publishLock})
-	netdpObjectStore := workloadnetdpobject.New()
+	netdpObjectStore := stores.netdpObject
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
 	// pod_subnet: each workload node's pod subnet; the Service wrapper refuses
 	// one that overlaps another node's.
-	podSubnetStore := podsubnet.New()
+	podSubnetStore := stores.podSubnet
 	service.RegisterPodSubnet(mgr, gd, &podsubnet.Service{Handlers: podSubnetStore})
-	dpObjectStore := dpobject.New()
+	dpObjectStore := stores.dpObject
 	service.RegisterDpObject(mgr, gd, dpObjectStore)
 	// agent_memory: notes the monitoring agents carry across runs (CP-only, nothing
 	// reconciled); persisted with the rest of the desired state.
-	agentMemoryStore := agentmemory.New()
+	agentMemoryStore := stores.agentMemory
 	service.RegisterAgentMemory(mgr, gd, agentMemoryStore)
 	// apply_set: the inventory of each named yaml-apply document (`cli --apply
 	// --set`), which the next apply of the set prunes against (CP-only).
-	applySetStore := applyset.New()
+	applySetStore := stores.applySet
 	service.RegisterApplySet(mgr, gd, applySetStore)
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
@@ -690,23 +698,23 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 
 	// Vip's desired-state store is shared with the reconcile loop (M3); its status
 	// (applied_on) is observed from the actual VIP set the dataplane reports.
-	vipStore := vip.NewStore()
+	vipStore := stores.vip
 	vipObserver := reconcile.NewVipObserver(statCache, broker)
 	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, ConfirmPush: func(gen uint64) error {
 		// port_filter is pushed by reconcile.PortFilter, not with UpdateVip.
 		return errors.Join(reconcileStatus.ResourceErrorSince("vip", gen), reconcileStatus.ResourceErrorSince(reconcile.PortFilterResource, gen))
 	}})
-	secretStore := secret.NewStore()
+	secretStore := stores.secret
 	service.RegisterSecret(mgr, gd, &secret.Handlers{Store: secretStore, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("secret", gen) }})
 	// interface: the XDP interface l4lb nodes attach to, reconciled via BindInterface.
-	ifaceStore := iface.NewStore()
+	ifaceStore := stores.iface
 	ifaceObserver := reconcile.NewInterfaceObserver(statCache, broker)
 	service.RegisterInterface(mgr, gd, &iface.Handlers{Store: ifaceStore, Observer: ifaceObserver, Broker: broker, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("interface", gen) }})
 	// expected_node: the declared node inventory (written by the deploy tooling)
 	// plus each node's desired run-state (written by `node start`/`stop`). Feeds
 	// dataplane_node's NotConnected fold-in below; the run-state is converged by
 	// reconcile.NodeRun (wired after the desired-state load, into nodeRunCtrl).
-	expectedNodeStore := expectednode.New()
+	expectedNodeStore := stores.expectedNode
 	service.RegisterExpectedNode(mgr, gd, expectedNodeStore)
 	// declaredNodes is the declared inventory, common_name -> dp_type.
 	declaredNodes := func() map[string]string {
@@ -766,7 +774,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		ExpectedNodes: declaredNodes,
 	})
 	// control_plane: the CP's own build (`cplane version`), to compare with the nodes'.
-	service.RegisterControlPlane(mgr, gd, &controlplane.Handlers{})
+	// Its Backup is set below, once everything it backs up is there.
+	cplaneSvc := &controlplane.Handlers{Logger: logger}
+	service.RegisterControlPlane(mgr, gd, cplaneSvc)
 	// cplane_store keeps content by digest with history; cplane_files, the store of
 	// control planes before it, stays holding every file's current content so a
 	// rollback to such a binary serves the same files, and what that binary changed
@@ -858,34 +868,22 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return err
 	}
 	desiredMgr := desiredstate.NewManager(filepath.Join(*dataDir, "desired.dat"), desiredKey, logger)
-	desiredMgr.Register("vip", vipStore)
-	desiredMgr.Register("vip_port_filter", vip.PortFilterPersist{Store: vipStore})
-	desiredMgr.Register("secret", secretStore)
-	desiredMgr.Register("interface", ifaceStore)
-	desiredMgr.Register("mtu", mtuStore)
-	desiredMgr.Register("dns_config", dnsConfigStore)
-	desiredMgr.Register("popcache_config", popcacheConfigStore)
-	desiredMgr.Register("edge_site", edgeSiteStore)
-	desiredMgr.Register("router_config", routerConfigStore)
-	desiredMgr.Register("wasm_module", wasmStore)
-	desiredMgr.Register("open_port", openPortStore)
-	desiredMgr.Register("expected_node", expectedNodeStore)
-	desiredMgr.Register("node_file", nodeFileStore)
-	desiredMgr.Register("container", containerStore)
-	desiredMgr.Register("workload_secret", workloadSecretStore)
-	desiredMgr.Register("l4lb_object", l4lbObjectStore)
-	desiredMgr.Register("l4_route", l4RouteStore)
-	desiredMgr.Register("source_block", sourceBlockStore)
-	desiredMgr.Register("bgp_speaker", bgpSpeakerStore)
-	desiredMgr.Register("net_service", netServiceStore)
-	desiredMgr.Register("connector", connectorStore)
-	desiredMgr.Register("workload_netdp_object", netdpObjectStore)
-	desiredMgr.Register("pod_subnet", podSubnetStore)
-	desiredMgr.Register("dp_object", dpObjectStore)
-	desiredMgr.Register("agent_memory", agentMemoryStore)
-	desiredMgr.Register("apply_set", applySetStore)
+	stores.register(desiredMgr)
 	if err := desiredMgr.Load(); err != nil {
 		return err
+	}
+	if len(backupRecipients) > 0 {
+		src := cpbackup.Source{CA: caObj, CASecret: desiredKey, Desired: desiredMgr, Files: cplaneFiles}
+		cplaneSvc.WriteBackup = func(w io.Writer) (int, error) {
+			m, err := cpbackup.Write(w, src, backupRecipients)
+			if err != nil {
+				return 0, err
+			}
+			if len(m.DamagedBlobs) > 0 {
+				logger.Error("cplane file versions lost on this disk are not in the backup; upload the files again", "digests", m.DamagedBlobs)
+			}
+			return len(m.DamagedBlobs), nil
+		}
 	}
 	safe.Go(logger, "desired-state-persist", func() { desiredMgr.Run(ctx, 5*time.Second) })
 

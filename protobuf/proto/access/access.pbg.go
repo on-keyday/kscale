@@ -7007,6 +7007,69 @@ func (p *ResourceContainerActionLogsArgsDTO) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type ResourceControlPlaneActionBackupArgsDTO struct {
+}
+
+func (p *ResourceControlPlaneActionBackupArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceControlPlaneActionBackupArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceControlPlaneActionBackupArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceControlPlaneActionBackupArgsDTO) Encode(w io.Writer) error {
+	return nil
+}
+func (p *ResourceControlPlaneActionBackupArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	return nil
+}
+func (p *ResourceControlPlaneActionBackupArgsDTO) Append(w []byte) ([]byte, error) {
+	return w, nil
+}
+
 type ResourceControlPlaneActionVersionArgsDTO struct {
 }
 

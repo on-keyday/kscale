@@ -222,6 +222,7 @@ func Resources() []access.ResourceTemplate {
 		}),
 		access.NewResourceTemplate("control_plane", nil, []access.Attribute{}, []access.Action{
 			ResourceControlPlaneActionVersion,
+			ResourceControlPlaneActionBackup,
 		}),
 		access.NewResourceTemplate("connection", nil, []access.Attribute{}, []access.Action{
 			ResourceConnectionActionList,
@@ -980,6 +981,7 @@ const ResourceDataplaneNodeActionStopArgCommonName = "common_name"
 const ResourceControlPlane = "control_plane"
 
 var ResourceControlPlaneActionVersion = access.NewAction("version", []string{})
+var ResourceControlPlaneActionBackup = access.NewAction("backup", []string{})
 
 const ResourceConnection = "connection"
 
@@ -1330,6 +1332,15 @@ var PolicyContainerMonitor = policy.NewAndPolicy("ContainerMonitor",
 			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
 			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
 		),
+	),
+)
+
+var PolicyControlPlaneBackup = policy.NewAndPolicy("ControlPlaneBackup",
+	policy.MustParsePolicy("ResourceIsControlPlane", "$resource.name == `control_plane`"),
+	policy.MustParsePolicy("ActionIsBackup", "$action.name == `backup`"),
+	policy.NewAndPolicy("ControlPlaneBackup",
+		policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+		policy.MustParsePolicy("UserIsAdmin", "$user.roles list_contains `admin`"),
 	),
 )
 
@@ -2275,6 +2286,7 @@ func AllowPolicies() []access.Policy {
 		PolicyConnectorMonitor,
 		PolicyContainerManager,
 		PolicyContainerMonitor,
+		PolicyControlPlaneBackup,
 		PolicyControlPlaneViewer,
 		PolicyCplaneFileManager,
 		PolicyAllowCreateAuthority,
@@ -2600,6 +2612,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 		},
 	},
 	"control_plane": map[string]*access.PolicyList{
+		"backup": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyControlPlaneBackup,
+			},
+		},
 		"version": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{

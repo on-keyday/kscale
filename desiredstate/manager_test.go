@@ -807,3 +807,28 @@ func TestFlushReportsDirSyncFailure(t *testing.T) {
 		t.Fatalf("file holds %+v, want k=v", got)
 	}
 }
+
+// Snapshot may run beside Run's saves, also while both update what is kept of a newer
+// version's fields. Fails under -race without snapMu.
+func TestSnapshotBesideSaves(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	nv := newerCP(path)
+	nv.container.data = map[string]newContainer{"web": {Image: "web:1", Egress: "deny"}}
+	if err := nv.m.save(); err != nil {
+		t.Fatal(err)
+	}
+	ov := olderCP(path)
+	if err := ov.m.Load(); err != nil {
+		t.Fatal(err)
+	}
+	ov.container.data["db"] = oldContainer{Image: "db:1"} // both find the change to merge
+	done := make(chan error)
+	go func() { done <- ov.m.save() }()
+	snap, err := ov.m.Snapshot()
+	if err := errors.Join(err, <-done); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(snap, []byte(`"egress":"deny"`)) {
+		t.Errorf("the newer version's field is not in the snapshot: %s", snap)
+	}
+}

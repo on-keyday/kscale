@@ -6,6 +6,7 @@ package ksdk.rpc;
 option go_package = "github.com/on-keyday/kscale/protobuf/proto";
 
 import "proto/access/access.proto";
+import "proto/backup.proto";
 import "proto/dp_service.proto";
 import "proto/monitor_chat.proto";
 import "proto/stat/stat.proto";
@@ -235,6 +236,7 @@ service DataplaneNodeService {
 
 service ControlPlaneService {
     rpc Version(ksdk.access.ResourceControlPlaneActionVersionArgsDTO) returns (ksdk.access.ResourceControlPlaneActionVersionResponseDTO);
+    rpc Backup(ksdk.access.ResourceControlPlaneActionBackupArgsDTO) returns (stream BackupChunk);
 }
 
 service ConnectionService {

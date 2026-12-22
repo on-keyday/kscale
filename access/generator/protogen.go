@@ -109,6 +109,7 @@ var useResponseProto = map[string]struct{ message, importPath string }{
 	"pb.TransferInternalStates": {"TransferInternalStates", "proto/dp_service.proto"},
 	"pb.LogRecord":              {"LogRecord", "proto/dp_service.proto"},
 	"pb.ChatEvent":              {"ChatEvent", "proto/monitor_chat.proto"},
+	"pb.BackupChunk":            {"BackupChunk", "proto/backup.proto"},
 	// StatBatch lives in proto package ksdk.stat (proto/stat/stat.proto), not
 	// ksdk.rpc, so it is referenced with the ksdk.stat. qualifier (the only
 	// cross-package use: entry so far). Used by dp_management.realtime_stats
