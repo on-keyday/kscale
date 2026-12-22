@@ -26,6 +26,10 @@ import (
 
 // Limits of Config.
 const (
+	// MinSnaplen is the smallest snaplen: capture.c discards a record that
+	// copies less than the Ethernet header (ETH_HLEN), so a smaller snaplen
+	// would reserve the ring buffer and record nothing.
+	MinSnaplen       = 14
 	DefaultSnaplen   = 160 // Ethernet 14 + outer IPv4 20 + inner IPv6 40 + TCP with options 60 = 134
 	MaxSnaplen       = 4096
 	DefaultRate      = 200
@@ -39,7 +43,8 @@ const (
 
 // Config is fixed when the object is loaded; a zero field takes its default.
 type Config struct {
-	// Snaplen is how many bytes of each watched frame are copied (1..MaxSnaplen).
+	// Snaplen is how many bytes of each watched frame are copied
+	// (MinSnaplen..MaxSnaplen).
 	Snaplen uint32
 	// RatePerCPU and BurstPerCPU size each CPU's token bucket: records per second
 	// and the most taken at once. The machine-wide ceiling is the CPU count times these.
@@ -69,6 +74,8 @@ func (c Config) withDefaults() (Config, error) {
 		c.MaxWatch = DefaultMaxWatch
 	}
 	switch {
+	case c.Snaplen < MinSnaplen:
+		return c, fmt.Errorf("snaplen %d: below %d", c.Snaplen, MinSnaplen)
 	case c.Snaplen > MaxSnaplen:
 		return c, fmt.Errorf("snaplen %d: above %d", c.Snaplen, MaxSnaplen)
 	case c.RatePerCPU > MaxRate:

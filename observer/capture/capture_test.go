@@ -425,6 +425,8 @@ func TestSetWatchlistIPv4Mapped(t *testing.T) {
 
 func TestConfigLimits(t *testing.T) {
 	for _, cfg := range []Config{
+		{Snaplen: 1},
+		{Snaplen: 13},
 		{Snaplen: MaxSnaplen + 1},
 		{RatePerCPU: MaxRate + 1},
 		{BurstPerCPU: MaxBurst + 1},
@@ -435,6 +437,12 @@ func TestConfigLimits(t *testing.T) {
 	} {
 		if _, err := cfg.withDefaults(); err == nil {
 			t.Errorf("%+v accepted", cfg)
+		}
+	}
+	for _, cfg := range []Config{{Snaplen: MinSnaplen}, {Snaplen: MaxSnaplen}} {
+		got, err := cfg.withDefaults()
+		if err != nil || got.Snaplen != cfg.Snaplen {
+			t.Errorf("%+v: %+v, %v", cfg, got, err)
 		}
 	}
 	got, err := Config{}.withDefaults()
