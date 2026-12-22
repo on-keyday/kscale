@@ -107,6 +107,10 @@ message PopcacheStat {
     uint32 http_port = 26;
     uint32 https_port = 27;
     uint32 http3_port = 28;
+    uint64 cache_entries = 29;
+    uint64 cache_bytes = 30;
+    uint64 cache_evictions_total = 31;
+    uint64 cache_too_large_total = 32;
 }
 
 message DnsStat {

@@ -3534,6 +3534,10 @@ type PopcacheStat struct {
 	HttpPort                    uint32 `json:"http_port,omitempty"`
 	HttpsPort                   uint32 `json:"https_port,omitempty"`
 	Http3Port                   uint32 `json:"http3_port,omitempty"`
+	CacheEntries                uint64 `json:"cache_entries,omitempty"`
+	CacheBytes                  uint64 `json:"cache_bytes,omitempty"`
+	CacheEvictionsTotal         uint64 `json:"cache_evictions_total,omitempty"`
+	CacheTooLargeTotal          uint64 `json:"cache_too_large_total,omitempty"`
 }
 
 func (p *PopcacheStat) Read(data io.Reader) error {
@@ -3715,6 +3719,30 @@ func (p *PopcacheStat) Read(data io.Reader) error {
 				return fmt.Errorf("field Http3Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Http3Port = uint32((*val).Value)
+		case 29:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheEntries unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheEntries = uint64((*val).Value)
+		case 30:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheBytes = uint64((*val).Value)
+		case 31:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheEvictionsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheEvictionsTotal = uint64((*val).Value)
+		case 32:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheTooLargeTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3900,6 +3928,30 @@ func (p *PopcacheStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Http3Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Http3Port = uint32((*val).Value)
+		case 29:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheEntries unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheEntries = uint64((*val).Value)
+		case 30:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheBytes = uint64((*val).Value)
+		case 31:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheEvictionsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheEvictionsTotal = uint64((*val).Value)
+		case 32:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheTooLargeTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4082,6 +4134,30 @@ func (p *PopcacheStat) Decode(data []byte) error {
 				return fmt.Errorf("field Http3Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Http3Port = uint32((*val).Value)
+		case 29:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheEntries unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheEntries = uint64((*val).Value)
+		case 30:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheBytes = uint64((*val).Value)
+		case 31:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheEvictionsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheEvictionsTotal = uint64((*val).Value)
+		case 32:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheTooLargeTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4316,6 +4392,38 @@ func (p *PopcacheStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(29)
+	if p.CacheEntries != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheEntries)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(30)
+	if p.CacheBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(31)
+	if p.CacheEvictionsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheEvictionsTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(32)
+	if p.CacheTooLargeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheTooLargeTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -4540,6 +4648,38 @@ func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.Http3Port != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Http3Port)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(29)
+	if p.CacheEntries != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheEntries)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(30)
+	if p.CacheBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(31)
+	if p.CacheEvictionsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheEvictionsTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(32)
+	if p.CacheTooLargeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheTooLargeTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -4822,6 +4962,46 @@ func (p *PopcacheStat) Append(w []byte) ([]byte, error) {
 	if p.Http3Port != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Http3Port)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(29)
+	if p.CacheEntries != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheEntries)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(30)
+	if p.CacheBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(31)
+	if p.CacheEvictionsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheEvictionsTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(32)
+	if p.CacheTooLargeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheTooLargeTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

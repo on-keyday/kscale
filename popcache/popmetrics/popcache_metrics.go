@@ -38,6 +38,10 @@ type PoPMetrics struct {
     HttpPort uint32
     HttpsPort uint32
     Http3Port uint32
+    CacheEntries uint64
+    CacheBytes uint64
+    CacheEvictionsTotal uint64
+    CacheTooLargeTotal uint64
 }
 
 type PoPMetricsWithLock struct {
@@ -575,6 +579,66 @@ func (p *PoPMetricsWithLock) SetHttp3Port(v uint16) {
     p.metrics.SetHttp3Port(v)
 }
 
+func (p *PoPMetrics) SetCacheEntries(v uint64) {
+    atomic.StoreUint64(&p.CacheEntries, uint64(v))
+}
+
+func (p *PoPMetricsWithLock) SetCacheEntries(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetCacheEntries(v)
+}
+
+func (p *PoPMetrics) SetCacheBytes(v uint64) {
+    atomic.StoreUint64(&p.CacheBytes, uint64(v))
+}
+
+func (p *PoPMetricsWithLock) SetCacheBytes(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetCacheBytes(v)
+}
+
+func (p *PoPMetrics) AddCacheEvictionsTotal(v uint64) {
+    atomic.AddUint64(&p.CacheEvictionsTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementCacheEvictionsTotal() {
+    p.AddCacheEvictionsTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddCacheEvictionsTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddCacheEvictionsTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementCacheEvictionsTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementCacheEvictionsTotal()
+}
+
+func (p *PoPMetrics) AddCacheTooLargeTotal(v uint64) {
+    atomic.AddUint64(&p.CacheTooLargeTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementCacheTooLargeTotal() {
+    p.AddCacheTooLargeTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddCacheTooLargeTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddCacheTooLargeTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementCacheTooLargeTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementCacheTooLargeTotal()
+}
+
 type PoPMetricsMetricsInterface interface {
     AddRequestsTotal(v uint64)
     IncrementRequestsTotal()
@@ -629,6 +693,12 @@ type PoPMetricsMetricsInterface interface {
     SetHttpPort(v uint16)
     SetHttpsPort(v uint16)
     SetHttp3Port(v uint16)
+    SetCacheEntries(v uint64)
+    SetCacheBytes(v uint64)
+    AddCacheEvictionsTotal(v uint64)
+    IncrementCacheEvictionsTotal()
+    AddCacheTooLargeTotal(v uint64)
+    IncrementCacheTooLargeTotal()
 }
 
 func (p *PoPMetrics) String() string {
@@ -745,6 +815,22 @@ func (p *PoPMetrics) String() string {
  if p.Http3Port != 0 {
     if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("Http3Port: %v", p.Http3Port))
+ }
+ if p.CacheEntries != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheEntries: %v", p.CacheEntries))
+ }
+ if p.CacheBytes != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheBytes: %v", p.CacheBytes))
+ }
+ if p.CacheEvictionsTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheEvictionsTotal: %v", p.CacheEvictionsTotal))
+ }
+ if p.CacheTooLargeTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheTooLargeTotal: %v", p.CacheTooLargeTotal))
  }
     buf.WriteString("}")
     return buf.String()

@@ -15,6 +15,7 @@ import (
 
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dataplane"
+	"github.com/on-keyday/kscale/popcache/cache"
 	"github.com/on-keyday/kscale/popcache/server"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/stat"
@@ -41,7 +42,8 @@ type Controller struct {
 // before Run). fileDir is the node-local file root — shared with the dataplane
 // substrate's file plane so WasmService.Register reads the same files DpFile.send
 // writes; "" falls back to the working directory.
-func New(logger *slog.Logger, fileDir string) (*Controller, error) {
+// cacheLimits bounds the HTTP cache's memory; the zero value means the defaults.
+func New(logger *slog.Logger, fileDir string, cacheLimits cache.Limits) (*Controller, error) {
 	if fileDir == "" {
 		fileDir = "."
 	}
@@ -56,6 +58,7 @@ func New(logger *slog.Logger, fileDir string) (*Controller, error) {
 		HTTP3ListenAddr:    ":443",
 		OriginURL:          "http://127.0.0.1:8080",
 		FileDir:            root,
+		CacheLimits:        cacheLimits,
 	}, logger)
 	if err != nil {
 		return nil, err

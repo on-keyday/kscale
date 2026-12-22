@@ -86,6 +86,10 @@ type PromMetrics struct {
 	PopcacheHttpPort                        uint16
 	PopcacheHttpsPort                       uint16
 	PopcacheHttp3Port                       uint16
+	PopcacheCacheEntries                    uint64
+	PopcacheCacheBytes                      uint64
+	PopcacheCacheEvictionsTotal             uint64
+	PopcacheCacheTooLargeTotal              uint64
 	PopcacheEnabled                         bool
 	CpuUsages                               []float64
 	MemoryUsage                             uint64
@@ -219,6 +223,10 @@ func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
 	s.PopcacheHttpPort = uint16(stat.PopcacheStats.HttpPort)
 	s.PopcacheHttpsPort = uint16(stat.PopcacheStats.HttpsPort)
 	s.PopcacheHttp3Port = uint16(stat.PopcacheStats.Http3Port)
+	s.PopcacheCacheEntries = uint64(stat.PopcacheStats.CacheEntries)
+	s.PopcacheCacheBytes = uint64(stat.PopcacheStats.CacheBytes)
+	s.PopcacheCacheEvictionsTotal = uint64(stat.PopcacheStats.CacheEvictionsTotal)
+	s.PopcacheCacheTooLargeTotal = uint64(stat.PopcacheStats.CacheTooLargeTotal)
 	/*set by user*/
 }
 
@@ -591,6 +599,18 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_http3_port", "Popcache metric http3_port", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.PopcacheHttp3Port), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_entries", "Popcache metric cache_entries", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.PopcacheCacheEntries), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_bytes", "Popcache metric cache_bytes", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.PopcacheCacheBytes), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_evictions_total", "Popcache metric cache_evictions_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheCacheEvictionsTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_too_large_total", "Popcache metric cache_too_large_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheCacheTooLargeTotal), s.CommonName)
 	}
 	for i, v := range s.CpuUsages {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_cpu_usage_percentage", "CPU usage percentage", []string{"instance", "core"}, nil), prometheus.GaugeValue, v, s.CommonName, fmt.Sprintf("cpu%d", i))

@@ -306,6 +306,10 @@ func (s *PopcacheStat) ToProto() *pbstat.PopcacheStat {
 	out.HttpPort = s.PopcacheStats.HttpPort
 	out.HttpsPort = s.PopcacheStats.HttpsPort
 	out.Http3Port = s.PopcacheStats.Http3Port
+	out.CacheEntries = s.PopcacheStats.CacheEntries
+	out.CacheBytes = s.PopcacheStats.CacheBytes
+	out.CacheEvictionsTotal = s.PopcacheStats.CacheEvictionsTotal
+	out.CacheTooLargeTotal = s.PopcacheStats.CacheTooLargeTotal
 	return out
 }
 
@@ -341,6 +345,10 @@ func (s *PopcacheStat) FromProto(in *pbstat.PopcacheStat) {
 	s.PopcacheStats.HttpPort = in.HttpPort
 	s.PopcacheStats.HttpsPort = in.HttpsPort
 	s.PopcacheStats.Http3Port = in.Http3Port
+	s.PopcacheStats.CacheEntries = in.CacheEntries
+	s.PopcacheStats.CacheBytes = in.CacheBytes
+	s.PopcacheStats.CacheEvictionsTotal = in.CacheEvictionsTotal
+	s.PopcacheStats.CacheTooLargeTotal = in.CacheTooLargeTotal
 }
 
 func (s *DnsStat) ToProto() *pbstat.DnsStat {

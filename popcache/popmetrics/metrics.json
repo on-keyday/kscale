@@ -131,6 +131,24 @@
             "type": "uint16",
             "hold_type": "uint32",
             "kind": "gauge"
+        },
+        {
+            "name": "cache_entries",
+            "type": "uint64",
+            "kind": "gauge"
+        },
+        {
+            "name": "cache_bytes",
+            "type": "uint64",
+            "kind": "gauge"
+        },
+        {
+            "name": "cache_evictions_total",
+            "type": "uint64"
+        },
+        {
+            "name": "cache_too_large_total",
+            "type": "uint64"
         }
     ]
 }

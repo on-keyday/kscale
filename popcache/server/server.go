@@ -54,6 +54,9 @@ type Config struct {
 	ServerKeyFile      string
 	OriginURL          string
 	FileDir            *os.Root
+	// CacheLimits bounds the HTTP cache's memory. The zero value means the
+	// defaults (cache.DefaultMaxBytes, cache.DefaultMaxObjectBytes).
+	CacheLimits cache.Limits
 }
 
 // PacketConnListener optionally overrides how the HTTP/3 UDP listener is
@@ -81,6 +84,10 @@ type Server struct {
 
 	connStat   popmetrics.PoPMetricsWithLock
 	launchOnce sync.Once
+
+	// cacheSynced is the cache's totals as of the last syncCacheMetrics.
+	cacheSyncMu sync.Mutex
+	cacheSynced cache.Stats
 
 	storedCert         atomic.Pointer[tls.Certificate]
 	serverCertFilePath atomic.Value // string
@@ -247,6 +254,29 @@ func (s *Server) Metrics() (*pbstat.PopcacheStat, *pbstat.PopcacheSpecStat) {
 	return s.latestPopcacheStat.Load(), s.latestPopcacheSpecStat.Load()
 }
 
+// cacheSweepTicks is how many metric ticks (seconds) pass between two sweeps of
+// expired cache entries.
+const cacheSweepTicks = 60
+
+// syncCacheMetrics copies the cache's counters into the popcache metrics. The
+// cache counts by itself (it does not know the metrics); the two totals are
+// advanced by what they grew since the last call.
+func (s *Server) syncCacheMetrics() {
+	st := s.cache.Stats()
+	s.cacheSyncMu.Lock()
+	defer s.cacheSyncMu.Unlock()
+	s.connStat.SetCacheEntries(uint64(st.Entries))
+	s.connStat.SetCacheBytes(uint64(st.Bytes))
+	if st.Evictions > s.cacheSynced.Evictions {
+		s.connStat.AddCacheEvictionsTotal(st.Evictions - s.cacheSynced.Evictions)
+		s.cacheSynced.Evictions = st.Evictions
+	}
+	if st.TooLarge > s.cacheSynced.TooLarge {
+		s.connStat.AddCacheTooLargeTotal(st.TooLarge - s.cacheSynced.TooLarge)
+		s.cacheSynced.TooLarge = st.TooLarge
+	}
+}
+
 func (s *Server) sendMetrics(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -255,11 +285,17 @@ func (s *Server) sendMetrics(ctx context.Context) {
 	})
 	prev := stat.PopcacheStat{}
 	prevSpec := stat.PopcacheSpecStat{}
+	tick := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			tick++
+			if tick%cacheSweepTicks == 0 {
+				s.cache.Sweep()
+			}
+			s.syncCacheMetrics()
 			metricsCopy := s.connStat.GetMetrics()
 			originURL := s.originURL.Load()
 			ps := stat.PopcacheStat{
@@ -301,7 +337,10 @@ func parseOriginURL(originStr string) (*url.URL, error) {
 // identical to the old NewServerAgent; only the framework Agent return type is
 // dropped in favour of the concrete *Server.
 func NewServer(config Config, logger *slog.Logger) (*Server, error) {
-	c := cache.NewCache()
+	if config.CacheLimits == (cache.Limits{}) {
+		config.CacheLimits = cache.Limits{MaxBytes: cache.DefaultMaxBytes, MaxObjectBytes: cache.DefaultMaxObjectBytes}
+	}
+	c := cache.NewCacheWithLimits(config.CacheLimits)
 	conf := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
 	rt := wazero.NewRuntimeWithConfig(context.Background(), conf)
 	// Load the geoip databases from the node-local file store, if present, and
@@ -574,6 +613,10 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 			if routing == edge.Routing_SkipResponseExecIfCached {
 				handleResponse(resp)
 			}
+			// The stored header fields describe the stored body (Content-Type,
+			// Content-Encoding), carry the rest of the response (Location) and its
+			// age; without them the body alone is not the response.
+			copyEndToEndHeader(w.Header(), resp.Header)
 			w.Header().Set("X-KScale-PoPCache-Hit", "true")
 			w.WriteHeader(resp.StatusCode)
 			if _, err := io.Copy(w, resp.Body); err != nil {
@@ -599,13 +642,14 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 				doAbort()
 				return nil
 			}
-			if routing != edge.Routing_NoCache {
-				if cacheData, ok := s.cache.IsCacheable(resp); ok || routing == edge.Routing_ForceCache {
-					if cacheKey == "" {
-						cacheKey = s.cache.GenerateCacheKey(resp.Request)
-					}
-					s.cache.SetCache(cacheKey, r, resp, cacheData)
-				}
+			// cacheKey is empty when the lookup was skipped (SkipCache at the
+			// request phase, or a method that is never looked up). Nothing is
+			// stored then: before, such a response went under a key made from
+			// the origin's URL, which no lookup used, so it was never served.
+			if routing != edge.Routing_NoCache && cacheKey != "" {
+				// Store does not read the body; it captures it while the proxy
+				// copies it to the client.
+				s.cache.Store(cacheKey, r, resp, routing == edge.Routing_ForceCache)
 			}
 			s.connStat.IncrementCacheMissesTotal()
 			resp.Header.Set("X-KScale-PoPCache-Hit", "false")
@@ -613,6 +657,32 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	reverseProxy.ServeHTTP(w, r)
+}
+
+// hopByHopHeader lists the fields that belong to one connection, not to the
+// response (RFC 9110 section 7.6.1, and the ones httputil.ReverseProxy drops).
+var hopByHopHeader = []string{
+	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
+	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade",
+}
+
+// copyEndToEndHeader copies src's fields into dst, except the hop-by-hop ones
+// and the ones src's Connection field names (RFC 9111 section 3.1).
+func copyEndToEndHeader(dst, src http.Header) {
+	skip := make(map[string]bool, len(hopByHopHeader))
+	for _, name := range hopByHopHeader {
+		skip[name] = true
+	}
+	for _, v := range src.Values("Connection") {
+		for name := range strings.SplitSeq(v, ",") {
+			skip[http.CanonicalHeaderKey(strings.TrimSpace(name))] = true
+		}
+	}
+	for name, values := range src {
+		if !skip[http.CanonicalHeaderKey(name)] {
+			dst[name] = append([]string(nil), values...)
+		}
+	}
 }
 
 func (s *Server) setHandlers() http.Handler {

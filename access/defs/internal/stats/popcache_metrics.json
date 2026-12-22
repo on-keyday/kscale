@@ -199,6 +199,70 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_entries",
+            "help": "Popcache metric cache_entries",
+            "long_name": "PopcacheCacheEntries",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheEntries)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_bytes",
+            "help": "Popcache metric cache_bytes",
+            "long_name": "PopcacheCacheBytes",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheBytes)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_evictions_total",
+            "help": "Popcache metric cache_evictions_total",
+            "long_name": "PopcacheCacheEvictionsTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheEvictionsTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_too_large_total",
+            "help": "Popcache metric cache_too_large_total",
+            "long_name": "PopcacheCacheTooLargeTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheTooLargeTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

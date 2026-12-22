@@ -25,6 +25,7 @@ import (
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
+	"github.com/on-keyday/kscale/popcache/cache"
 	"github.com/on-keyday/kscale/popcache/control"
 	"github.com/on-keyday/kscale/popcache/reqlog"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -146,7 +147,13 @@ func main() {
 	reqLogMax := fs.Int64("request-log-max-bytes", 100<<20, "disk cap of the request log (two rotated files together)")
 	debugPrefixFile := fs.String("debug-prefix-file", "", "file holding a secret path prefix (e.g. /3f9c...) under which the debug endpoints /statusz /latencyz /streamz /ipz answer; empty = no debug endpoints. A file, so the secret stays out of the process list and the unit")
 	reqLogDB := fs.String("request-log-db-file", "", "file holding the Postgres DSN (insert-only role) the request log is shipped to; empty = keep it on local disk only. A file, so the password stays out of the process list and the unit")
+	cacheMaxBytes := fs.Int64("cache-max-bytes", cache.DefaultMaxBytes, "limit of what the HTTP cache stores (key, header, body and a per-entry overhead of every response): entries are evicted to stay within it. Responses still being received are bounded by the same amount again; 0 = store nothing")
+	cacheMaxObjectBytes := fs.Int64("cache-max-object-bytes", cache.DefaultMaxObjectBytes, "largest single response the HTTP cache stores; a larger one is streamed to the client and not stored. Capped at --cache-max-bytes")
 	_ = fs.Parse(os.Args[1:])
+	if *cacheMaxBytes < 0 || *cacheMaxObjectBytes <= 0 {
+		logger.Error("--cache-max-bytes must be >= 0 and --cache-max-object-bytes > 0", "cache-max-bytes", *cacheMaxBytes, "cache-max-object-bytes", *cacheMaxObjectBytes)
+		os.Exit(1)
+	}
 	domain = *domainFlag
 	ctx, stop := sigctx.Context()
 	defer stop()
@@ -161,7 +168,7 @@ func main() {
 		logger.Error("file dir", "error", err)
 		os.Exit(1)
 	}
-	ctrl, err := control.New(logger, fdir)
+	ctrl, err := control.New(logger, fdir, cache.Limits{MaxBytes: *cacheMaxBytes, MaxObjectBytes: *cacheMaxObjectBytes})
 	if err != nil {
 		logger.Error("controller", "error", err)
 		os.Exit(1)
