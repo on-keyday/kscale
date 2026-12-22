@@ -63,6 +63,10 @@ type fakeRuntime struct {
 	logPaths  map[string]string
 	reopens   []string
 	reopenErr error
+	// logFiles are the log files the runtime holds open, by container id.
+	// asRuntime, if set, runs fn as the runtime's user (see openLog).
+	logFiles  map[string]*os.File
+	asRuntime func(fn func())
 	stopErr   error // if set, StopContainer fails with it
 }
 
@@ -77,14 +81,50 @@ func (f *fakeRuntime) ReopenContainerLog(_ context.Context, r *criapi.ReopenCont
 	if !ok || c.State != criapi.ContainerState_CONTAINER_RUNNING {
 		return nil, errors.New("container is not running")
 	}
-	if p := f.logPaths[r.ContainerId]; p != "" {
-		lf, err := os.OpenFile(filepath.Join(f.logDirs[c.PodSandboxId], p), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
-		if err != nil {
-			return nil, err
-		}
-		lf.Close()
+	if err := f.openLog(r.ContainerId); err != nil {
+		return nil, err
 	}
 	return &criapi.ReopenContainerLogResponse{}, nil
+}
+
+// openLog opens a container's log file as the runtime does at every start and
+// reopen (append, created if missing) and holds it open: what the container
+// prints goes to that file, renamed or not, until the next open. A file the
+// runtime had to create is its own user's, not the agent's. Unless asRuntime
+// makes that so, mode 0 stands in for it: the agent cannot open the file
+// (except as root, which can open any).
+func (f *fakeRuntime) openLog(id string) error {
+	f.closeLog(id)
+	p := f.logPaths[id]
+	if p == "" {
+		return nil
+	}
+	path := filepath.Join(f.logDirs[f.ctrs[id].PodSandboxId], p)
+	open := func() error {
+		_, statErr := os.Lstat(path)
+		lf, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		if err != nil {
+			return err
+		}
+		f.logFiles[id] = lf
+		if statErr != nil && f.asRuntime == nil {
+			return lf.Chmod(0)
+		}
+		return nil
+	}
+	if f.asRuntime == nil {
+		return open()
+	}
+	var err error
+	f.asRuntime(func() { err = open() })
+	return err
+}
+
+func (f *fakeRuntime) closeLog(id string) {
+	if lf := f.logFiles[id]; lf != nil {
+		lf.Close()
+		delete(f.logFiles, id)
+	}
 }
 
 func newFake() *fakeRuntime {
@@ -93,7 +133,7 @@ func newFake() *fakeRuntime {
 		mounts: map[string][]*criapi.Mount{}, cdi: map[string][]*criapi.CDIDevice{}, cgroups: map[string]string{},
 		linux: map[string]*criapi.LinuxContainerConfig{}, envs: map[string][]*criapi.KeyValue{},
 		res: map[string]*criapi.LinuxContainerResources{}, exits: map[string]*criapi.ContainerStatus{},
-		logDirs: map[string]string{}, logPaths: map[string]string{}}
+		logDirs: map[string]string{}, logPaths: map[string]string{}, logFiles: map[string]*os.File{}}
 }
 
 // crash makes the named container exit with code/reason after running from
@@ -101,6 +141,7 @@ func newFake() *fakeRuntime {
 func (f *fakeRuntime) crash(name string, code int32, reason string, started, finished time.Time) *criapi.Container {
 	c := f.byName(name)
 	c.State = criapi.ContainerState_CONTAINER_EXITED
+	f.closeLog(c.Id)
 	f.exits[c.Id] = &criapi.ContainerStatus{StartedAt: started.UnixNano(), FinishedAt: finished.UnixNano(), ExitCode: code, Reason: reason}
 	return c
 }
@@ -262,6 +303,9 @@ func (f *fakeRuntime) StartContainer(_ context.Context, r *criapi.StartContainer
 		return nil, err
 	}
 	if c, ok := f.ctrs[r.ContainerId]; ok {
+		if err := f.openLog(r.ContainerId); err != nil {
+			return nil, err
+		}
 		c.State = criapi.ContainerState_CONTAINER_RUNNING
 		f.starts = append(f.starts, r.ContainerId)
 	}
@@ -275,6 +319,7 @@ func (f *fakeRuntime) StopContainer(_ context.Context, r *criapi.StopContainerRe
 	}
 	if c, ok := f.ctrs[r.ContainerId]; ok {
 		c.State = criapi.ContainerState_CONTAINER_EXITED
+		f.closeLog(r.ContainerId)
 	}
 	return &criapi.StopContainerResponse{}, nil
 }

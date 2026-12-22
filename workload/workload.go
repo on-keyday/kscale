@@ -711,6 +711,8 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		}
 	}
 
+	e.replaceUnreadableLog(ctx, spec.Name)
+
 	sandboxConfig := e.sandboxConfig(spec)
 	run, err := e.rt.RunPodSandbox(ctx, &criapi.RunPodSandboxRequest{Config: sandboxConfig})
 	if err != nil {
