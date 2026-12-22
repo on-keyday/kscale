@@ -667,6 +667,31 @@ static __always_inline int fresh(__u64 seen, __u64 now, __u64 timeout) {
   return (__s64)(now - seen) < (__s64)timeout;
 }
 
+// live_flow returns the entry of the flow fk that lets a reply through, or NULL
+// when there is none: the one in flows, or, for a TCP handshake in progress (the
+// SYN-ACK, or TCP Fast Open data before the client's ACK), the one in half_open.
+// An expired entry counts as absent. It stays in its table until the LRU needs
+// the room, and a client that comes back on the same source port writes only
+// half_open with its SYN: the old entry must not hide the new one. Each table's
+// value starts with the time the client was last seen.
+// Test the result for NULL right where it is returned, with no helper call in
+// between, and leave on NULL: when the compiler keeps the NULL in a register and
+// tests it later, kernels before 6.17 refuse the use after the test from a loader
+// without CAP_PERFMON (they also verify the path where the test goes wrong).
+static __always_inline void *live_flow(void *flows, void *half_open, struct flow_key *fk) {
+  __u64 now = bpf_ktime_get_coarse_ns();
+  __u64 timeout = flow_timeout(fk->proto);
+  __u64 *seen = bpf_map_lookup_elem(flows, fk);
+  if (seen && fresh(*seen, now, timeout)) return seen;
+  if (fk->proto != IPPROTO_TCP) return NULL;
+  seen = bpf_map_lookup_elem(half_open, fk);
+  if (seen && fresh(*seen, now, timeout)) return seen;
+  return NULL;
+}
+
+_Static_assert(__builtin_offsetof(struct peer_flow, seen) == 0, "live_flow reads seen at the start");
+_Static_assert(__builtin_offsetof(struct xpeer_flow, seen) == 0, "live_flow reads seen at the start");
+
 // session_timeout is how long the session v of proto stays valid after the
 // pod's last packet, by its state. Every candidate is loaded, then one is
 // chosen among scalars (see flow_timeout).
@@ -1321,10 +1346,8 @@ static __always_inline int peer_reply(struct __sk_buff *skb, struct iphdr *ip, s
   }
   struct flow_key fk = {
       .client_ip = peer_ip, .pod_ip = own_ip, .client_port = l4->dest, .port = l4->source, .proto = proto};
-  struct peer_flow *pf = bpf_map_lookup_elem(&netdp_peer_flows, &fk);
-  // A handshake in progress is answered from the half-open table.
-  if (!pf && proto == IPPROTO_TCP) pf = bpf_map_lookup_elem(&netdp_peer_flows_syn, &fk);
-  if (!pf || !fresh(pf->seen, bpf_ktime_get_coarse_ns(), flow_timeout(proto))) {
+  struct peer_flow *pf = live_flow(&netdp_peer_flows, &netdp_peer_flows_syn, &fk);
+  if (!pf) {
     count(C_OUT_NO_FLOW);
     return TC_ACT_SHOT;
   }
@@ -1379,10 +1402,8 @@ static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, 
   }
   struct flow_key fk = {
       .client_ip = peer_ip, .pod_ip = own_ip, .client_port = l4->dest, .port = l4->source, .proto = proto};
-  struct xpeer_flow *xf = bpf_map_lookup_elem(&netdp_xpeer_flows, &fk);
-  // A handshake in progress is answered from the half-open table.
-  if (!xf && proto == IPPROTO_TCP) xf = bpf_map_lookup_elem(&netdp_xpeer_flows_syn, &fk);
-  if (!xf || !fresh(xf->seen, bpf_ktime_get_coarse_ns(), flow_timeout(proto))) {
+  struct xpeer_flow *xf = live_flow(&netdp_xpeer_flows, &netdp_xpeer_flows_syn, &fk);
+  if (!xf) {
     count(C_OUT_NO_FLOW);
     return TC_ACT_SHOT;
   }
@@ -1460,13 +1481,14 @@ static __always_inline int xpeer_ingress(struct __sk_buff *skb, struct iphdr *ou
   if (owner && *owner == (__u32)src_ip && !pure_syn) {
     struct flow_key fk = {
         .client_ip = dst_ip, .pod_ip = src_ip, .client_port = dport, .port = sport, .proto = proto};
-    struct peer_flow *pf = bpf_map_lookup_elem(&netdp_peer_flows, &fk);
-    if (!pf && proto == IPPROTO_TCP) pf = bpf_map_lookup_elem(&netdp_peer_flows_syn, &fk);
     struct peer_allow_key ak = {.src_ip = dst_ip, .dst_ip = src_ip, .proto = proto, .port = sport};
     __u32 dialler = dst_ip;
     __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &dialler);
-    if (pf && fresh(pf->seen, bpf_ktime_get_coarse_ns(), flow_timeout(proto)) &&
-        bpf_map_lookup_elem(&netdp_peer_allow, &ak) && veth && *veth == pf->ifindex) {
+    struct peer_flow *pf;
+    // The flow last, so that no helper call comes before its NULL test (see
+    // live_flow).
+    if (veth && bpf_map_lookup_elem(&netdp_peer_allow, &ak) &&
+        (pf = live_flow(&netdp_peer_flows, &netdp_peer_flows_syn, &fk)) && *veth == pf->ifindex) {
       ifindex = pf->ifindex;
       opaque64(ifindex);
       __builtin_memcpy(macs, pf->pod_mac, ETH_ALEN);
@@ -1688,28 +1710,17 @@ int netdp_egress(struct __sk_buff *skb) {
     }
     return egress_snat(skb, eth, ip, l4, data_end, proto, &l4c);
   }
-  __u64 timeout = 0;
-  __u32 zero = 0;
-  struct flow_cfg *fc = bpf_map_lookup_elem(&netdp_flow_cfg, &zero);
   if (proto == IPPROTO_TCP) {
     // A pure SYN is never a reply. Re-check the TCP header where the flags are
     // read, for the same reason as on the local_out path above.
     struct tcphdr *th = (struct tcphdr *)l4;
     if ((void *)(th + 1) > data_end) goto deny;
     if (th->syn && !th->ack) goto deny;
-    if (fc) timeout = fc->tcp_timeout_ns;
-  } else if (fc) {
-    timeout = fc->udp_timeout_ns;
   }
   // Only to a client the ingress steered into this pod, recently enough.
   struct flow_key fk = {
       .client_ip = ip->daddr, .pod_ip = ip->saddr, .client_port = l4->dest, .port = l4->source, .proto = proto};
-  __u64 *seen = bpf_map_lookup_elem(&netdp_flows, &fk);
-  // A handshake in progress (the SYN-ACK, or TCP Fast Open data before the
-  // client's ACK) is answered from the half-open table.
-  if (!seen && proto == IPPROTO_TCP) seen = bpf_map_lookup_elem(&netdp_flows_syn, &fk);
-  // Signed: a flow refreshed on another CPU a moment "after" now is fresh.
-  if (!seen || (__s64)(bpf_ktime_get_coarse_ns() - *seen) >= (__s64)timeout) {
+  if (!live_flow(&netdp_flows, &netdp_flows_syn, &fk)) {
     count(C_OUT_NO_FLOW);
     return TC_ACT_SHOT;
   }
