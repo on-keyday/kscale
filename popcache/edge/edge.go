@@ -3,6 +3,7 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -443,7 +444,11 @@ func (r *RoutingRegistry) deleteKeys(info *ModuleInfo) {
 	}
 }
 
-func (r *RoutingRegistry) Register(spec ModuleSpec, fileSize int64, mod wazero.CompiledModule) error {
+// Register stores the compiled module and its info under spec.ID, replacing any
+// module already registered under that id. digest is sha256 of the module's
+// bytes; it is what edgeComputing.Register compares to decide whether a
+// re-push describes the same module (see there).
+func (r *RoutingRegistry) Register(spec ModuleSpec, fileSize int64, digest [32]byte, mod wazero.CompiledModule) error {
 	r.registerRW.Lock()
 	defer r.registerRW.Unlock()
 	if old, ok := r.compiled[spec.ID]; ok {
@@ -458,6 +463,7 @@ func (r *RoutingRegistry) Register(spec ModuleSpec, fileSize int64, mod wazero.C
 	info := &ModuleInfo{
 		ModuleSpec: spec,
 		FileSize:   fileSize,
+		Digest:     digest,
 	}
 	keys, prefix := indexKeys(info)
 	m := r.methodPathToID
@@ -593,6 +599,12 @@ var ErrAnswersModuleFailed = errors.New("module that answers every request could
 type ModuleInfo struct {
 	ModuleSpec
 	FileSize int64
+	// Digest is sha256 over the module's bytes: a re-pushed module whose content
+	// changed but whose size did not counts as a change. What it cannot see is
+	// out of scope: a host function whose behaviour changed while keeping its
+	// signature, or a module that imports a function this agent does not export
+	// — nothing compares a module's imports with the host's exports.
+	Digest [32]byte
 }
 
 func (r *RoutingRegistry) ListRegistered() []*ModuleInfo {
@@ -1111,11 +1123,13 @@ const hookOnFinish = "on_finish"
 var hooks = []string{hookOnRequest, hookOnResponse, hookOnFinish}
 
 func (r *edgeComputing) Register(ctx context.Context, spec ModuleSpec, binary []byte) error {
+	digest := sha256.Sum256(binary)
 	// Idempotent no-op when the desired module is already registered unchanged —
 	// the reconcile re-pushes the full desired set on every converge, so skip the
-	// recompile in that common case.
+	// recompile in that common case. The module is identified by its content
+	// (sha256), not its size: a same-size rewrite of the file is a new module.
 	if cur, ok := r.routing.Current(spec.ID); ok &&
-		cur.ModuleSpec.equal(&spec) && cur.FileSize == int64(len(binary)) {
+		cur.ModuleSpec.equal(&spec) && cur.Digest == digest {
 		return nil
 	}
 	mod, err := r.rt.CompileModule(ctx, binary)
@@ -1139,7 +1153,7 @@ func (r *edgeComputing) Register(ctx context.Context, spec ModuleSpec, binary []
 		mod.Close(ctx)
 		return fmt.Errorf("module must export at least one of the following functions: %v", hooks)
 	}
-	if err := r.routing.Register(spec, int64(len(binary)), mod); err != nil {
+	if err := r.routing.Register(spec, int64(len(binary)), digest, mod); err != nil {
 		mod.Close(ctx)
 		return fmt.Errorf("failed to register edge function %s %s with ID %d: %w", spec.Method, spec.Path, spec.ID, err)
 	}

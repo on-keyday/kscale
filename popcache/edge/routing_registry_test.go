@@ -24,7 +24,7 @@ func (fakeCompiledModule) Close(context.Context) error                       { r
 
 func mustRegister(t *testing.T, r *RoutingRegistry, id uint32, method, path, matchType string) {
 	t.Helper()
-	if err := r.Register(ModuleSpec{ID: id, Method: method, Path: path, MatchType: matchType, FilePath: path + ".wasm"}, 1, fakeCompiledModule{}); err != nil {
+	if err := r.Register(ModuleSpec{ID: id, Method: method, Path: path, MatchType: matchType, FilePath: path + ".wasm"}, 1, [32]byte{}, fakeCompiledModule{}); err != nil {
 		t.Fatalf("Register(%d,%q,%q,%q): %v", id, method, path, matchType, err)
 	}
 }

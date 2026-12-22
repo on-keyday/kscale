@@ -31,7 +31,7 @@ func TestComputeBudgetResolution(t *testing.T) {
 			}
 			const id = 7
 			spec := ModuleSpec{ID: id, Method: "GET", Path: "/x", FilePath: "x.wasm", ComputeBudget: tc.module}
-			if err := r.routing.Register(spec, 1, fakeCompiledModule{}); err != nil {
+			if err := r.routing.Register(spec, 1, [32]byte{}, fakeCompiledModule{}); err != nil {
 				t.Fatalf("Register: %v", err)
 			}
 			if got := r.computeBudgetFor(id); got != tc.want {
