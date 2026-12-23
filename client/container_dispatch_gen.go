@@ -287,6 +287,40 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			return "", err
 		}
 		return string(b), nil
+	case "volumes":
+		dto := &pbaccess.ResourceContainerActionVolumesArgsDTO{}
+		if v, ok := args["volume"]; ok {
+			dto.Volume = v
+		} else {
+			dto.Volume = ""
+		}
+		if v, ok := args["node"]; ok {
+			dto.Node = v
+		} else {
+			dto.Node = ""
+		}
+		resp, err := c.Volumes(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "delete-volume":
+		dto := &pbaccess.ResourceContainerActionDeleteVolumeArgsDTO{}
+		dto.Volume = args["volume"]
+		dto.Node = args["node"]
+		resp, err := c.DeleteVolume(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

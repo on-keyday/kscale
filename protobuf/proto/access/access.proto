@@ -226,6 +226,11 @@ message ResourceContainerActionDeleteArgsDTO {
     uint64 expect_revision = 2;
 }
 
+message ResourceContainerActionDeleteVolumeArgsDTO {
+    string volume = 1;
+    string node = 2;
+}
+
 message ResourceContainerActionDiffArgsDTO {
 }
 
@@ -245,6 +250,11 @@ message ResourceContainerActionLogsArgsDTO {
     string name = 1;
     string node = 2;
     uint32 bytes = 3;
+}
+
+message ResourceContainerActionVolumesArgsDTO {
+    string volume = 1;
+    string node = 2;
 }
 
 message ResourceControlPlaneActionBackupArgsDTO {
@@ -1182,6 +1192,10 @@ message ResourceContainerActionDeleteResponseDTO {
     string name = 1;
 }
 
+message ResourceContainerActionDeleteVolumeResponseDTO {
+    string note = 1;
+}
+
 message ResourceContainerActionDiffResponseDTO {
     repeated string entries = 1;
 }
@@ -1235,6 +1249,10 @@ message ResourceContainerActionListResponseDTO {
 message ResourceContainerActionLogsResponseDTO {
     string note = 1;
     repeated string entries = 2;
+}
+
+message ResourceContainerActionVolumesResponseDTO {
+    repeated string entries = 1;
 }
 
 message ResourceControlPlaneActionVersionResponseDTO {

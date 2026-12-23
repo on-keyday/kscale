@@ -1122,6 +1122,44 @@ resources:
                 fields:
                     - name: entries
                       type: "[]string"
+          # volumes: the volumes there are on the connected workload nodes
+          # (WorkloadService.ListVolumes), one line each: which containers declared
+          # on the node use it (volumes or env_files), or that it is orphaned, and
+          # when it was last given to a container. A volume stays on its node when its
+          # container is deleted or moved. volume and node narrow it down ("" = all).
+          # Admin only (ContainerManager). Hand-written handler
+          # (service/container/volumes.go), docs/container-volumes.md.
+          - name: volumes
+            command_name: volumes
+            args:
+                - name: volume
+                  type: string
+                  default: ""
+                - name: node
+                  type: string
+                  default: ""
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
+          # delete_volume: deletes one volume of one node with its data, for good
+          # (WorkloadService.DeleteVolume). Refused while a container declared on the
+          # node uses it, or one that is still there. Nothing deletes a volume without
+          # this. node names one connected workload node: "*" and "workload/*" are refused.
+          # No error = the volume is gone, and the note says if files of it are left.
+          # Hand-written handler, as volumes.
+          - name: delete_volume
+            command_name: delete-volume
+            audit_key: [node, volume]
+            args:
+                - name: volume
+                  type: string
+                - name: node
+                  type: string
+            response:
+                fields:
+                    - name: note
+                      type: string
     # l4_route: send VIP-destined traffic for one (proto, port) to ONE node, or
     # spread it per flow over a pool of nodes, instead of spreading it over every
     # popcache backend (B6, notes/ai/2026_11_06_l4_route.md).

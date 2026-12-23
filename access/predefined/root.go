@@ -113,6 +113,8 @@ func Resources() []access.ResourceTemplate {
 			ResourceContainerActionDiff,
 			ResourceContainerActionLogs,
 			ResourceContainerActionDrops,
+			ResourceContainerActionVolumes,
+			ResourceContainerActionDeleteVolume,
 		}),
 		access.NewResourceTemplate("l4_route", nil, []access.Attribute{}, []access.Action{
 			ResourceL4RouteActionApply,
@@ -668,6 +670,16 @@ var ResourceContainerActionDrops = access.NewAction("drops", []string{"name", "n
 
 const ResourceContainerActionDropsArgName = "name"
 const ResourceContainerActionDropsArgNode = "node"
+
+var ResourceContainerActionVolumes = access.NewAction("volumes", []string{"volume", "node"})
+
+const ResourceContainerActionVolumesArgVolume = "volume"
+const ResourceContainerActionVolumesArgNode = "node"
+
+var ResourceContainerActionDeleteVolume = access.NewAction("delete_volume", []string{"volume", "node"})
+
+const ResourceContainerActionDeleteVolumeArgVolume = "volume"
+const ResourceContainerActionDeleteVolumeArgNode = "node"
 
 const ResourceL4Route = "l4_route"
 
@@ -1441,6 +1453,8 @@ var PolicyContainerManager = policy.NewAndPolicy("ContainerManager",
 		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
 		policy.MustParsePolicy("ActionIsLogs", "$action.name == `logs`"),
 		policy.MustParsePolicy("ActionIsDrops", "$action.name == `drops`"),
+		policy.MustParsePolicy("ActionIsVolumes", "$action.name == `volumes`"),
+		policy.MustParsePolicy("ActionIsDeleteVolume", "$action.name == `delete_volume`"),
 	),
 	policy.NewOrPolicy("ContainerManager",
 		policy.NewAndPolicy("CanManageContainers",
@@ -2842,6 +2856,18 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"drops": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyContainerManager,
+			},
+		},
+		"volumes": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyContainerManager,
+			},
+		},
+		"delete_volume": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyContainerManager,

@@ -71,5 +71,26 @@ echo "$out"
 if echo "$out" | grep -q ' web: '; then echo "FAIL: web drifted while nocmd failed" >&2; exit 1; fi
 must --resource container --op delete --name nocmd
 
+echo "=== the volume: listed, kept while web is declared, orphaned after, deleted when told to ==="
+fail() { echo "FAIL: $1" >&2; echo "$out" >&2; exit 1; }
+out=$(cli --resource container --op volumes)
+echo "$out" | grep -q "$WL www: declared by web given to web at " || fail "www is not listed as web's"
+out=$(cli --resource container --op delete-volume --volume www --node workload/node1)
+echo "$out" | grep -q 'used on .* by the declared container(s) web' || fail "the volume of a declared container was not refused"
+ex workloadnode "test -s /volumes/www/index.html" || fail "the refused delete-volume removed files"
+must --resource container --op delete --name web
+i=0
+until out=$(cli --resource container --op volumes --volume www) && echo "$out" | grep -q "www: orphaned given to web at "; do
+	i=$((i+1)); [ $i -gt 20 ] && fail "www is not orphaned"
+	sleep 3
+done
+echo "$out"
+ex workloadnode "test -s /volumes/www/index.html" || fail "www did not outlive web"
+out=$(cli --resource container --op delete-volume --volume www --node workload/node1)
+echo "$out" | grep -q 'volume www deleted' || fail "delete-volume"
+[ -z "$(ex workloadnode 'ls -A /volumes')" ] || fail "something is left in the volume root"
+out=$(cli --resource container --op volumes)
+if echo "$out" | grep -q 'www'; then fail "www is still listed"; fi
+
 echo "=== result ==="
 if [ "$ok" -eq 3 ]; then echo "PASS: 3/3 VIP:8080 reached the CRI workload"; else echo "FAIL: $ok/3"; exit 1; fi

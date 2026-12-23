@@ -44,7 +44,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	if err := s.checkNode(req.Node); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
-	resp, err := s.Handlers.Apply(ctx, req)
+	resp, err := s.store(ctx, req)
 	if err != nil {
 		// Refused, or its push not confirmed: the withheld record may describe
 		// an older spec.
@@ -56,6 +56,16 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	}
 	resp.CapacityNotes = s.capacityNotes(req.Node)
 	return resp, nil
+}
+
+// store stores and pushes the declaration, unless a volume it uses is being deleted.
+func (s *Service) store(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
+	done, err := s.beginApply(req)
+	if err != nil {
+		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
+	defer done()
+	return s.Handlers.Apply(ctx, req)
 }
 
 // withPending adds to an apply's error the nodes the change is pending on: a

@@ -25,7 +25,8 @@ import (
 // container sees, and is Lstat-checked to be a real directory before every use.
 //
 // Volumes outlive their containers (a model cache survives a recreate) and are
-// shared by name across containers on the same node. Nothing removes them yet.
+// shared by name across containers on the same node. Only DeleteVolume removes one
+// (volumeadmin.go).
 
 // DefaultVolumeRoot is where volumes live unless WithVolumeRoot says otherwise.
 const DefaultVolumeRoot = "/var/lib/kscale-workload/volumes"
@@ -48,6 +49,10 @@ type Volume struct {
 	ReadOnly      bool
 }
 
+func validVolumeName(name string) bool {
+	return volumeName.MatchString(name) && !strings.Contains(name, "..")
+}
+
 // ParseVolumes parses "name:/containerPath[:ro]" entries, rejecting anything
 // that is not a flat volume name or a clean absolute container path.
 func ParseVolumes(vols []string) ([]Volume, error) {
@@ -58,7 +63,7 @@ func ParseVolumes(vols []string) ([]Volume, error) {
 			return nil, fmt.Errorf("volume %q: want name:/containerPath[:ro]", v)
 		}
 		name, cpath := parts[0], parts[1]
-		if !volumeName.MatchString(name) || name == "." || name == ".." || strings.Contains(name, "..") {
+		if !validVolumeName(name) {
 			return nil, fmt.Errorf("volume %q: name must match %s", v, volumeName)
 		}
 		if !path.IsAbs(cpath) || path.Clean(cpath) != cpath || cpath == "/" {
@@ -109,6 +114,7 @@ func (e *Engine) ensureVolumes(vols []Volume, user *RunAs) ([]*criapi.Mount, err
 				return nil, fmt.Errorf("volume %s: %w", v.Name, err)
 			}
 			created = true
+			e.noteVolumeCreated(v.Name)
 			if fi, err = os.Lstat(dir); err != nil {
 				return nil, fmt.Errorf("volume %s: %w", v.Name, err)
 			}

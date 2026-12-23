@@ -1420,6 +1420,8 @@ type ContainerServiceServer interface {
 	Diff(context.Context, *access.ResourceContainerActionDiffArgsDTO) (*access.ResourceContainerActionDiffResponseDTO, error)
 	Logs(context.Context, *access.ResourceContainerActionLogsArgsDTO) (*access.ResourceContainerActionLogsResponseDTO, error)
 	Drops(context.Context, *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error)
+	Volumes(context.Context, *access.ResourceContainerActionVolumesArgsDTO) (*access.ResourceContainerActionVolumesResponseDTO, error)
+	DeleteVolume(context.Context, *access.ResourceContainerActionDeleteVolumeArgsDTO) (*access.ResourceContainerActionDeleteVolumeResponseDTO, error)
 }
 
 type UnimplementedContainerServiceServer struct {
@@ -1453,6 +1455,14 @@ func (s *UnimplementedContainerServiceServer) Drops(context.Context, *access.Res
 	return nil, errors.New("method ksdk.rpc.ContainerService.Drops not implemented")
 }
 
+func (s *UnimplementedContainerServiceServer) Volumes(context.Context, *access.ResourceContainerActionVolumesArgsDTO) (*access.ResourceContainerActionVolumesResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ContainerService.Volumes not implemented")
+}
+
+func (s *UnimplementedContainerServiceServer) DeleteVolume(context.Context, *access.ResourceContainerActionDeleteVolumeArgsDTO) (*access.ResourceContainerActionDeleteVolumeResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ContainerService.DeleteVolume not implemented")
+}
+
 type ContainerServiceClient interface {
 	Apply(context.Context, *access.ResourceContainerActionApplyArgsDTO) (*access.ResourceContainerActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceContainerActionGetArgsDTO) (*access.ResourceContainerActionGetResponseDTO, error)
@@ -1461,6 +1471,8 @@ type ContainerServiceClient interface {
 	Diff(context.Context, *access.ResourceContainerActionDiffArgsDTO) (*access.ResourceContainerActionDiffResponseDTO, error)
 	Logs(context.Context, *access.ResourceContainerActionLogsArgsDTO) (*access.ResourceContainerActionLogsResponseDTO, error)
 	Drops(context.Context, *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error)
+	Volumes(context.Context, *access.ResourceContainerActionVolumesArgsDTO) (*access.ResourceContainerActionVolumesResponseDTO, error)
+	DeleteVolume(context.Context, *access.ResourceContainerActionDeleteVolumeArgsDTO) (*access.ResourceContainerActionDeleteVolumeResponseDTO, error)
 }
 
 type DefaultContainerServiceClient struct {
@@ -1493,6 +1505,14 @@ func (c *DefaultContainerServiceClient) Logs(arg0 context.Context, arg1 *access.
 
 func (c *DefaultContainerServiceClient) Drops(arg0 context.Context, arg1 *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error) {
 	return wire.NewCall[access.ResourceContainerActionDropsArgsDTO, access.ResourceContainerActionDropsResponseDTO](arg0, "ksdk.rpc.ContainerService", "Drops", c.stream, arg1)
+}
+
+func (c *DefaultContainerServiceClient) Volumes(arg0 context.Context, arg1 *access.ResourceContainerActionVolumesArgsDTO) (*access.ResourceContainerActionVolumesResponseDTO, error) {
+	return wire.NewCall[access.ResourceContainerActionVolumesArgsDTO, access.ResourceContainerActionVolumesResponseDTO](arg0, "ksdk.rpc.ContainerService", "Volumes", c.stream, arg1)
+}
+
+func (c *DefaultContainerServiceClient) DeleteVolume(arg0 context.Context, arg1 *access.ResourceContainerActionDeleteVolumeArgsDTO) (*access.ResourceContainerActionDeleteVolumeResponseDTO, error) {
+	return wire.NewCall[access.ResourceContainerActionDeleteVolumeArgsDTO, access.ResourceContainerActionDeleteVolumeResponseDTO](arg0, "ksdk.rpc.ContainerService", "DeleteVolume", c.stream, arg1)
 }
 
 func NewContainerServiceClient(stream *wire.StreamSource) ContainerServiceClient {
@@ -1579,6 +1599,30 @@ func RegisterContainerServiceServer(reg rpc.Registry, impl ContainerServiceServe
 				return nil, err
 			}
 			resp, err := impl.Drops(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ContainerService", "Volumes",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceContainerActionVolumesArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Volumes(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ContainerService", "DeleteVolume",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceContainerActionDeleteVolumeArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.DeleteVolume(ctx, req)
 			if err != nil {
 				return nil, err
 			}

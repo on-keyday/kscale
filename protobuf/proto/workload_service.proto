@@ -322,6 +322,45 @@ message WorkloadServiceListDropsResponse {
     uint64 unrecorded = 2;
 }
 
+// Volume is one volume directory on the node, or what is left of a deleted one.
+message WorkloadServiceVolume {
+    string name = 1;
+    // What uses it as far as the node knows: the containers of the set it was sent
+    // (volumes, env_files), the last healthy declaration a container may go back to, and
+    // the containers of its runtime that have it mounted. For people, not only names.
+    repeated string used_by = 2;
+    // The container it was last given to and when that was created. "" and 0 = not
+    // known (not since the agent began to record it).
+    string last_container = 3;
+    int64 last_given_unix_ms = 4;
+    int64 created_unix_ms = 5; // when the agent made the directory; 0 = not known
+    string problem = 6; // why it cannot be mounted: not a plain directory; "" = it can
+    // Set: the volume was deleted, and this is where files of it still are on the node.
+    // The name is free again: another entry may have it.
+    string leftover = 7;
+    bool deleting = 8; // leftover: the agent is removing them now
+    string delete_error = 9; // leftover: why the last attempt did not remove them all
+}
+
+message WorkloadServiceListVolumesResponse {
+    repeated WorkloadServiceVolume volumes = 1;
+}
+
+// DeleteVolume deletes a volume that nothing uses (Volume.used_by). Refused before the
+// control plane's set has arrived: the agent does not know then what uses it. With the
+// last part of a Volume.leftover as the name it removes what is left there instead. An
+// agent that did not get to it within 10 seconds deletes nothing and answers with an error.
+message WorkloadServiceDeleteVolumeRequest {
+    string name = 1;
+}
+
+// An answer without an error says that the volume is gone. With a leftover as the name,
+// files that could not be removed are an error.
+message WorkloadServiceDeleteVolumeResponse {
+    bool unfinished = 1; // files of it are there still (ListVolumes has them as leftover)
+    string left = 2; // unfinished: where they are and why they were not removed; "" = they are being removed
+}
+
 service WorkloadService {
     rpc ApplyContainers(WorkloadServiceApplyContainersRequest) returns (google.protobuf.Empty);
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
@@ -335,4 +374,8 @@ service WorkloadService {
     rpc InstallIdentity(WorkloadServiceInstallIdentityRequest) returns (google.protobuf.Empty);
     // An older agent answers Unimplemented: container drops then has an ERROR line for the node.
     rpc ListDrops(google.protobuf.Empty) returns (WorkloadServiceListDropsResponse);
+    // An older agent answers Unimplemented: container volumes then has an ERROR line for the node.
+    rpc ListVolumes(google.protobuf.Empty) returns (WorkloadServiceListVolumesResponse);
+    // An older agent answers Unimplemented: container delete_volume fails with it, and nothing is deleted.
+    rpc DeleteVolume(WorkloadServiceDeleteVolumeRequest) returns (WorkloadServiceDeleteVolumeResponse);
 }

@@ -50,6 +50,13 @@ type Service struct {
 	// capacity check, nil Reserved = nothing is reserved.
 	HostSpec func(commonName string) *pbstat.HostSpecStat
 	Reserved func(commonName string) (memoryBytes, cpuMillicores uint64)
+
+	// applying are the declarations that Apply is storing, and deleting the volumes that
+	// DeleteVolume is deleting: each refuses what the other has under way with the same
+	// volume (volumes.go). volumeMu guards both, and is not held over a call to a node.
+	volumeMu sync.Mutex
+	applying map[*pbaccess.ResourceContainerActionApplyArgsDTO]struct{}
+	deleting map[volumeOnNode]struct{}
 }
 
 var _ pb.ContainerServiceServer = (*Service)(nil)

@@ -146,7 +146,7 @@ func main() {
 		logger.Error("workloadagent: data dir", "error", err)
 		os.Exit(1)
 	}
-	engineOpts := []workload.Option{workload.WithHostsRoot(hostsRoot), workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
+	engineOpts := []workload.Option{workload.WithHostsRoot(hostsRoot), workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithVolumeRecord(filepath.Join(*dataDir, volumesFile)), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
 		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles)}
 	if *restoreAfter > 0 {
 		engineOpts = append(engineOpts, workload.WithRecord(recordPath), workload.WithRolloutRecord(rolloutPath))
@@ -268,6 +268,9 @@ func main() {
 // Not dataplane.CheckpointPath's name: that file is the substrate's record of
 // the Hooks pushes.
 const recordFile = "applied.workload.containers.json"
+
+// volumesFile is the volume record's name in the data dir (workload/volumeadmin.go).
+const volumesFile = "volumes.workload.json"
 
 // hostsDir is where the pods' /etc/hosts files are in the data dir (workload/podfiles.go).
 const hostsDir = "pod_hosts"
@@ -844,6 +847,37 @@ func (s *workloadService) ListDrops(context.Context, *wkt.Empty) (*pb.WorkloadSe
 		})
 	}
 	return resp, nil
+}
+
+// ListVolumes reports the volumes on this node.
+func (s *workloadService) ListVolumes(ctx context.Context, _ *wkt.Empty) (*pb.WorkloadServiceListVolumesResponse, error) {
+	vols, err := s.engine.Volumes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ms := func(t time.Time) int64 {
+		if t.IsZero() {
+			return 0
+		}
+		return t.UnixMilli()
+	}
+	resp := &pb.WorkloadServiceListVolumesResponse{}
+	for _, v := range vols {
+		resp.Volumes = append(resp.Volumes, &pb.WorkloadServiceVolume{
+			Name: v.Name, UsedBy: v.UsedBy, LastContainer: v.LastContainer, LastGivenUnixMs: ms(v.LastGiven), CreatedUnixMs: ms(v.Created),
+			Problem: v.Problem, Leftover: v.Leftover, Deleting: v.Deleting, DeleteError: v.DeleteError,
+		})
+	}
+	return resp, nil
+}
+
+// DeleteVolume deletes a volume that nothing uses.
+func (s *workloadService) DeleteVolume(ctx context.Context, req *pb.WorkloadServiceDeleteVolumeRequest) (*pb.WorkloadServiceDeleteVolumeResponse, error) {
+	finished, left, err := s.engine.DeleteVolume(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.WorkloadServiceDeleteVolumeResponse{Unfinished: !finished, Left: left}, nil
 }
 
 // workloadHooks satisfies dataplane.Hooks (and dataplane.FileReceiver,

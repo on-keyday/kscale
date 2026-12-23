@@ -468,6 +468,17 @@ type Engine struct {
 	pulls      map[pullKey]*pullState
 	now        func() time.Time
 	volumeRoot string
+	// volumeUses is what is known of each volume's past, by name, kept in the file
+	// volumeRecord ("" = none); volumeUsesDirty: the file is behind it
+	// (volumeadmin.go; guarded by mu).
+	volumeUses      map[string]volumeUse
+	volumeUsesDirty bool
+	volumeRecord    string
+	// removals are the deleted volumes' directories whose files are being removed
+	// ("") or could not all be (why), by path. Guarded by removalMu, which is taken
+	// after mu, never before it.
+	removalMu  sync.Mutex
+	removals   map[string]string
 	secretRoot string // "" = no secret files (secretfile.go) and no identities (identity.go)
 	// identityMu guards identityKeys, the private keys of NewIdentityKey that wait for
 	// their certificate, by container name, and the files under identityDir. Taken
@@ -529,8 +540,8 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		rollouts: map[string]*rollout{},
 		puller:   rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[pullKey]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
-		identityKeys: map[string]ed25519.PrivateKey{},
-		startFailed:  map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
+		identityKeys: map[string]ed25519.PrivateKey{}, volumeUses: map[string]volumeUse{}, removals: map[string]string{},
+		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -707,6 +718,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 		}
 	}
 	e.pruneRollouts()
+	e.saveVolumeUses()
 	e.prunePulls()
 	// The logs of what is no longer desired go; those of the rest are rotated.
 	for name := range e.desired {
@@ -898,6 +910,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		}
 		return failedStep(ReasonCreateFailed, fmt.Errorf("create container: %w", hideValues(err, e.secretValues(spec))))
 	}
+	e.noteVolumesGiven(spec)
 	delete(e.pending, spec.Name)   // the new container carries lin now
 	delete(e.limitErrs, spec.Name) // created with the spec's limits
 	delete(e.startFailed, spec.Name)

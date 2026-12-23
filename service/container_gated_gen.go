@@ -111,3 +111,22 @@ func (s *ContainerGated) Drops(ctx context.Context, req *pbaccess.ResourceContai
 	}
 	return s.Inner.Drops(ctx, req)
 }
+
+func (s *ContainerGated) Volumes(ctx context.Context, req *pbaccess.ResourceContainerActionVolumesArgsDTO) (*pbaccess.ResourceContainerActionVolumesResponseDTO, error) {
+	if err := s.authorize(ctx, "volumes", []access.Attribute{access.NewAttribute("volume", req.Volume), access.NewAttribute("node", req.Node)}); err != nil {
+		return nil, err
+	}
+	return s.Inner.Volumes(ctx, req)
+}
+
+func (s *ContainerGated) DeleteVolume(ctx context.Context, req *pbaccess.ResourceContainerActionDeleteVolumeArgsDTO) (resp *pbaccess.ResourceContainerActionDeleteVolumeResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "container", Action: "delete_volume", Key: req.Node + "/" + req.Volume, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
+	if err := s.authorize(ctx, "delete_volume", []access.Attribute{access.NewAttribute("volume", req.Volume), access.NewAttribute("node", req.Node)}); err != nil {
+		return nil, err
+	}
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.DeleteVolume(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
+}

@@ -397,10 +397,10 @@ func (f *fakeRuntime) ContainerStatus(_ context.Context, r *criapi.ContainerStat
 		return nil, fmt.Errorf("container %q not found", r.ContainerId)
 	}
 	if f.noRes {
-		return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: r.ContainerId, ImageRef: f.imageDigest}}, nil
+		return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: r.ContainerId, ImageRef: f.imageDigest, Mounts: f.mounts[r.ContainerId]}}, nil
 	}
 	cp := *rec
-	st := &criapi.ContainerStatus{Id: r.ContainerId, ImageRef: f.imageDigest, Resources: &criapi.ContainerResources{Linux: &cp}}
+	st := &criapi.ContainerStatus{Id: r.ContainerId, ImageRef: f.imageDigest, Mounts: f.mounts[r.ContainerId], Resources: &criapi.ContainerResources{Linux: &cp}}
 	if x := f.exits[r.ContainerId]; x != nil {
 		st.StartedAt, st.FinishedAt, st.ExitCode, st.Reason = x.StartedAt, x.FinishedAt, x.ExitCode, x.Reason
 	}
