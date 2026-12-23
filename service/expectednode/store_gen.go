@@ -54,8 +54,10 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 		return nil, err
 	}
 	obj := &pbaccess.ResourceExpectedNodeActionGetResponseDTO{
-		CommonName: req.CommonName,
-		DpType:     req.DpType,
+		CommonName:            req.CommonName,
+		DpType:                req.DpType,
+		MemoryReservedBytes:   req.MemoryReservedBytes,
+		CpuReservedMillicores: req.CpuReservedMillicores,
 	}
 	if prev != nil {
 		obj.DesiredRun = prev.DesiredRun
@@ -70,14 +72,16 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceExpectedNodeActionApplyResponseDTO{
-		CommonName:         req.CommonName,
-		DpType:             req.DpType,
-		DesiredRun:         obj.DesiredRun,
-		RunGeneration:      obj.RunGeneration,
-		Revision:           obj.Revision,
-		DrainedAt:          obj.DrainedAt,
-		DrainEntryRevision: obj.DrainEntryRevision,
-		Declared:           obj.Declared,
+		CommonName:            req.CommonName,
+		DpType:                req.DpType,
+		DesiredRun:            obj.DesiredRun,
+		RunGeneration:         obj.RunGeneration,
+		Revision:              obj.Revision,
+		DrainedAt:             obj.DrainedAt,
+		DrainEntryRevision:    obj.DrainEntryRevision,
+		Declared:              obj.Declared,
+		MemoryReservedBytes:   req.MemoryReservedBytes,
+		CpuReservedMillicores: req.CpuReservedMillicores,
 	}
 	h.mu.Unlock()
 	h.notify()

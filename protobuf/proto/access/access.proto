@@ -415,6 +415,8 @@ message ResourceExpectedNodeActionApplyArgsDTO {
     string dp_type = 2;
     uint64 expect_revision = 3;
     bool expect_absent = 4;
+    uint64 memory_reserved_bytes = 5;
+    uint32 cpu_reserved_millicores = 6;
 }
 
 message ResourceExpectedNodeActionDeleteArgsDTO {
@@ -1119,6 +1121,7 @@ message ResourceContainerActionApplyResponseDTO {
     string no_new_privs = 31;
     bool readonly_rootfs = 32;
     string identity_dir = 33;
+    repeated string capacity_notes = 34;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1161,6 +1164,7 @@ message ResourceContainerActionGetResponseDTO {
     string no_new_privs = 29;
     bool readonly_rootfs = 30;
     string identity_dir = 31;
+    repeated string capacity_notes = 32;
 }
 
 message ResourceContainerActionListResponseDTO {
@@ -1227,6 +1231,16 @@ message ResourceDataplaneNodeActionGetResponseDTO {
     repeated string reconcile_pending = 10;
     string drained_at = 11;
     repeated string drain_remaining = 12;
+    uint64 memory_capacity_bytes = 13;
+    uint64 memory_reserved_bytes = 14;
+    uint64 memory_declared_bytes = 15;
+    uint64 cpu_capacity_millicores = 16;
+    uint64 cpu_reserved_millicores = 17;
+    uint64 cpu_declared_millicores = 18;
+    uint32 containers_declared = 19;
+    uint32 containers_without_memory_limit = 20;
+    uint32 containers_without_cpu_limit = 21;
+    repeated string over_capacity = 22;
 }
 
 message ResourceDataplaneNodeActionListResponseDTO {
@@ -1258,6 +1272,16 @@ message ResourceDataplaneNodeActionWatchResponseDTO {
     repeated string reconcile_pending = 10;
     string drained_at = 11;
     repeated string drain_remaining = 12;
+    uint64 memory_capacity_bytes = 13;
+    uint64 memory_reserved_bytes = 14;
+    uint64 memory_declared_bytes = 15;
+    uint64 cpu_capacity_millicores = 16;
+    uint64 cpu_reserved_millicores = 17;
+    uint64 cpu_declared_millicores = 18;
+    uint32 containers_declared = 19;
+    uint32 containers_without_memory_limit = 20;
+    uint32 containers_without_cpu_limit = 21;
+    repeated string over_capacity = 22;
 }
 
 message ResourceDnsConfigActionApplyResponseDTO {
@@ -1399,6 +1423,8 @@ message ResourceExpectedNodeActionApplyResponseDTO {
     string drained_at = 6;
     uint64 drain_entry_revision = 7;
     bool declared = 8;
+    uint64 memory_reserved_bytes = 9;
+    uint32 cpu_reserved_millicores = 10;
 }
 
 message ResourceExpectedNodeActionDeleteResponseDTO {
@@ -1414,6 +1440,8 @@ message ResourceExpectedNodeActionGetResponseDTO {
     string drained_at = 6;
     uint64 drain_entry_revision = 7;
     bool declared = 8;
+    uint64 memory_reserved_bytes = 9;
+    uint32 cpu_reserved_millicores = 10;
 }
 
 message ResourceExpectedNodeActionListResponseDTO {

@@ -92,6 +92,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 	}
 	if prev != nil {
 		obj.Drift = prev.Drift
+		obj.CapacityNotes = prev.CapacityNotes
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -130,6 +131,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		NoNewPrivs:         req.NoNewPrivs,
 		ReadonlyRootfs:     req.ReadonlyRootfs,
 		IdentityDir:        req.IdentityDir,
+		CapacityNotes:      obj.CapacityNotes,
 	}
 	h.mu.Unlock()
 	h.notify()

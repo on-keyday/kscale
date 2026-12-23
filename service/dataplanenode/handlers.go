@@ -75,6 +75,9 @@ type Handlers struct {
 	DrainedAt      func(commonName string) string
 	DrainRemaining func(commonName, dpType string) []string
 	SetDrained     func(nodes map[string]string, at string)
+	// AddCapacity fills in a row's capacity columns (container.Service.AddCapacity).
+	// Optional — nil leaves them empty.
+	AddCapacity func(row *pbaccess.ResourceDataplaneNodeActionGetResponseDTO)
 }
 
 var _ pb.DataplaneNodeServiceServer = (*Handlers)(nil)
@@ -118,6 +121,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 			}
 		}
 		h.addDrain(row)
+		h.addCapacity(row)
 		out = append(out, row)
 	}
 	if h.ExpectedNodes != nil {
@@ -137,6 +141,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 				ReconcilePending: h.pending(cn),
 			}
 			h.addDrain(row)
+			h.addCapacity(row)
 			out = append(out, row)
 		}
 	}
@@ -150,6 +155,12 @@ func (h *Handlers) addDrain(row *pbaccess.ResourceDataplaneNodeActionGetResponse
 	}
 	if row.DrainedAt = h.DrainedAt(row.CommonName); row.DrainedAt != "" && h.DrainRemaining != nil {
 		row.DrainRemaining = h.DrainRemaining(row.CommonName, row.DpType)
+	}
+}
+
+func (h *Handlers) addCapacity(row *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) {
+	if h.AddCapacity != nil {
+		h.AddCapacity(row)
 	}
 }
 
@@ -197,6 +208,17 @@ func watchRow(n *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) *pbaccess.R
 		ReconcilePending: n.ReconcilePending,
 		DrainedAt:        n.DrainedAt,
 		DrainRemaining:   n.DrainRemaining,
+
+		MemoryCapacityBytes:          n.MemoryCapacityBytes,
+		MemoryReservedBytes:          n.MemoryReservedBytes,
+		MemoryDeclaredBytes:          n.MemoryDeclaredBytes,
+		CpuCapacityMillicores:        n.CpuCapacityMillicores,
+		CpuReservedMillicores:        n.CpuReservedMillicores,
+		CpuDeclaredMillicores:        n.CpuDeclaredMillicores,
+		ContainersDeclared:           n.ContainersDeclared,
+		ContainersWithoutMemoryLimit: n.ContainersWithoutMemoryLimit,
+		ContainersWithoutCpuLimit:    n.ContainersWithoutCpuLimit,
+		OverCapacity:                 n.OverCapacity,
 	}
 }
 

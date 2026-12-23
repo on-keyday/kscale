@@ -53,7 +53,7 @@ func (s *ExpectedNodeGated) authorize(ctx context.Context, action string, args [
 func (s *ExpectedNodeGated) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNodeActionApplyArgsDTO) (resp *pbaccess.ResourceExpectedNodeActionApplyResponseDTO, err error) {
 	change := audit.ChangeRecord{Resource: "expected_node", Action: "apply", Key: req.CommonName, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("dp_type", req.DpType), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("dp_type", req.DpType), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("memory_reserved_bytes", int64(req.MemoryReservedBytes)), access.NewAttribute("cpu_reserved_millicores", int64(req.CpuReservedMillicores))}); err != nil {
 		return nil, err
 	}
 	change.Outcome = audit.ChangeFailed // unless Inner returns

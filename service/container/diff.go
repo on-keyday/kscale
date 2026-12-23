@@ -15,6 +15,7 @@ import (
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/reconcile"
 	"github.com/on-keyday/kscale/rpc"
@@ -42,6 +43,12 @@ type Service struct {
 	// into pushed and pending (reconcile.Status.Delivery for "container"), and
 	// marks the pending ones in the reconcile status. nil = no report.
 	Reached func(gen uint64, targets []string) (pushed, pending []string)
+	// HostSpec returns what a node last reported of its hardware, nil when it has
+	// reported nothing (stats.Cache.HostSpec), and Reserved what of it is declared as
+	// not for containers (expectednode.Handlers.Reserved). nil HostSpec = no
+	// capacity check, nil Reserved = nothing is reserved.
+	HostSpec func(commonName string) *pbstat.HostSpecStat
+	Reserved func(commonName string) (memoryBytes, cpuMillicores uint64)
 }
 
 var _ pb.ContainerServiceServer = (*Service)(nil)

@@ -1,6 +1,7 @@
 package stat
 
 import (
+	"errors"
 	"fmt"
 
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
@@ -33,4 +34,23 @@ func GetMachineStat() (*pbstat.HostRealtimeStat, error) {
 		out.LoadAvg = []float64{la.Load1, la.Load5, la.Load15}
 	}
 	return out, nil
+}
+
+// GetHostCapacity returns the logical CPU count and the memory of this host, and nothing
+// else of its spec: every reader of the stats sees it. A part that could not be read is 0
+// and in the error.
+func GetHostCapacity() (*pbstat.HostSpecStat, error) {
+	out := &pbstat.HostSpecStat{}
+	var errs []error
+	if n, err := cpu.Counts(true); err != nil {
+		errs = append(errs, fmt.Errorf("cpu count: %w", err))
+	} else {
+		out.CpuCount = uint32(n)
+	}
+	if vmem, err := mem.VirtualMemory(); err != nil {
+		errs = append(errs, fmt.Errorf("virtual memory: %w", err))
+	} else {
+		out.MemoryTotal = vmem.Total
+	}
+	return out, errors.Join(errs...)
 }

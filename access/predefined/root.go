@@ -893,12 +893,14 @@ const ResourceBootstrapTokenActionRevokeArgToken = "token"
 
 const ResourceExpectedNode = "expected_node"
 
-var ResourceExpectedNodeActionApply = access.NewAction("apply", []string{"common_name", "dp_type", "expect_revision", "expect_absent"})
+var ResourceExpectedNodeActionApply = access.NewAction("apply", []string{"common_name", "dp_type", "expect_revision", "expect_absent", "memory_reserved_bytes", "cpu_reserved_millicores"})
 
 const ResourceExpectedNodeActionApplyArgCommonName = "common_name"
 const ResourceExpectedNodeActionApplyArgDpType = "dp_type"
 const ResourceExpectedNodeActionApplyArgExpectRevision = "expect_revision"
 const ResourceExpectedNodeActionApplyArgExpectAbsent = "expect_absent"
+const ResourceExpectedNodeActionApplyArgMemoryReservedBytes = "memory_reserved_bytes"
+const ResourceExpectedNodeActionApplyArgCpuReservedMillicores = "cpu_reserved_millicores"
 
 var ResourceExpectedNodeActionList = access.NewAction("list", []string{})
 var ResourceExpectedNodeActionDelete = access.NewAction("delete", []string{"common_name", "expect_revision"})

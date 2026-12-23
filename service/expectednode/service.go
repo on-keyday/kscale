@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 
 	"github.com/on-keyday/kscale/access"
@@ -38,6 +39,12 @@ var _ pb.ExpectedNodeServiceServer = (*Service)(nil)
 
 // Apply is the store's, and marks the entry as declared by someone.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNodeActionApplyArgsDTO) (*pbaccess.ResourceExpectedNodeActionApplyResponseDTO, error) {
+	if req.MemoryReservedBytes > math.MaxInt64 { // a negative number, as the client sends it
+		return nil, fmt.Errorf("expected_node %q: memory_reserved_bytes %d: out of range", req.CommonName, req.MemoryReservedBytes)
+	}
+	if req.DpType != "workload" && (req.MemoryReservedBytes != 0 || req.CpuReservedMillicores != 0) {
+		return nil, fmt.Errorf("expected_node %q: memory_reserved_bytes and cpu_reserved_millicores are for workload nodes, the ones that run containers (dp_type is %q)", req.CommonName, req.DpType)
+	}
 	resp, err := s.Handlers.Apply(ctx, req)
 	if resp != nil { // stored, whatever became of the push
 		s.markDeclared(req.CommonName)

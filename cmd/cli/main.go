@@ -375,4 +375,7 @@ func printOutcome(verb string, r client.ApplyResult) {
 	} else {
 		fmt.Printf("%s %s: OK\n", verb, r.Resource)
 	}
+	for _, n := range r.CapacityNotes() {
+		fmt.Printf("  capacity: %s\n", n)
+	}
 }

@@ -1022,6 +1022,15 @@ resources:
               - name: identity_dir
                 type: string
                 policy_verbatim: apply refuses every path that is not clean and absolute
+              # capacity_notes: what apply found when it compared the limits declared
+              # on each node this container targets with what the node has: a node
+              # they exceed, and the nodes that could not be checked. A warning, the
+              # container is stored and sent all the same. Set in apply's response
+              # only (never stored): service/container/capacity.go,
+              # docs/container-capacity.md.
+              - name: capacity_notes
+                type: "[]string"
+                readonly: true
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for
@@ -1700,6 +1709,16 @@ resources:
               - name: declared
                 type: bool
                 readonly: true
+              # memory_reserved_bytes / cpu_reserved_millicores: what of a workload
+              # node's memory and CPU is not for containers, because the system, the
+              # kscale agents, VMs and other services there use it (0 = nothing is
+              # set aside). The containers' limits are compared with the rest
+              # (docs/container-capacity.md). Nothing enforces it on the node. As
+              # every field, an apply without it sets it to 0.
+              - name: memory_reserved_bytes
+                type: uint64
+              - name: cpu_reserved_millicores
+                type: uint32
       actions:
           # retire revokes the certificate of a node that is out of the inventory, so
           # it can come back only by enrolling again, at the node. Apart from delete
@@ -1963,8 +1982,8 @@ resources:
       description: A connected dataplane node (inventory + connection + lifecycle)
       command_name: node
       monitor:
-          list: "List every dataplane node with its dp_type, connection state, and lifecycle status (RUNNING/STOPPED). Start here for 'which servers/nodes are up', 'is X connected', or fleet inventory."
-          get: "Get one dataplane node's inventory, connection, lifecycle status, and the build revision its agent runs, by common_name."
+          list: "List every dataplane node with its dp_type, connection state, and lifecycle status (RUNNING/STOPPED). Start here for 'which servers/nodes are up', 'is X connected', or fleet inventory. For a workload node also its memory and CPU capacity, the reserve and the sum of its containers' limits; over_capacity set = more is declared than fits, which can be on purpose."
+          get: "Get one dataplane node's inventory, connection, lifecycle status, the build revision its agent runs, and for a workload node its capacity and what is declared on it, by common_name."
       kind: resource
       rpc_service: true
       schema:
@@ -2027,6 +2046,34 @@ resources:
               - name: drained_at
                 type: string
               - name: drain_remaining
+                type: "[]string"
+              # Workload nodes only, 0 / empty on others: what the node has, what of
+              # it is not for containers (expected_node), and the sum of the limits of
+              # the containers declared on it, running or not. A container without a
+              # limit is not in the sum but in the containers_without_*_limit count.
+              # A capacity of 0 = unknown: the node is not connected, has not sent a
+              # stat yet, or its agent could not read it or predates the report. over_capacity: a line for
+              # each of memory and cpu whose sum is more than the capacity less the
+              # reserve. docs/container-capacity.md.
+              - name: memory_capacity_bytes
+                type: uint64
+              - name: memory_reserved_bytes
+                type: uint64
+              - name: memory_declared_bytes
+                type: uint64
+              - name: cpu_capacity_millicores
+                type: uint64
+              - name: cpu_reserved_millicores
+                type: uint64
+              - name: cpu_declared_millicores
+                type: uint64
+              - name: containers_declared
+                type: uint32
+              - name: containers_without_memory_limit
+                type: uint32
+              - name: containers_without_cpu_limit
+                type: uint32
+              - name: over_capacity
                 type: "[]string"
       actions:
           # common_name is a node selector: a node, "<dp_type>/*", or "*"/"*/*" for all.

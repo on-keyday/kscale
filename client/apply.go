@@ -43,6 +43,18 @@ func (r ApplyResult) Delivery() (pushed, pending []string, reported bool) {
 	return resp.PushedTo, resp.PendingOn, true
 }
 
+// CapacityNotes returns what a successful container apply noted about the capacity
+// of its nodes (capacity_notes); empty for another resource.
+func (r ApplyResult) CapacityNotes() []string {
+	var resp struct {
+		CapacityNotes []string `json:"capacity_notes"`
+	}
+	if r.Err != nil || json.Unmarshal([]byte(r.Output), &resp) != nil {
+		return nil
+	}
+	return resp.CapacityNotes
+}
+
 func deliveryResource(command string) bool {
 	for _, s := range ResourceSpecs {
 		if s.Command == command {

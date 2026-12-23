@@ -17,6 +17,9 @@ import (
 // workload node (checkNode), before it is stored, so the caller gets
 // the error instead of a desired entry that silently never converges. The agent
 // validates again on its side: this is feedback, not the enforcement point.
+//
+// Limits that add up to more than a node has are not refused but noted in the
+// response (capacityNotes).
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
 	spec := workload.Spec{
 		Name: req.Name, Image: req.Image, Command: req.Command, Args: req.Args, Env: req.Env,
@@ -46,6 +49,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		resp.PushedTo = withoutWithheld(resp.PushedTo, s.Withheld(req.Name))
 		return resp, withPending(resp, err)
 	}
+	resp.CapacityNotes = s.capacityNotes(req.Node)
 	return resp, nil
 }
 

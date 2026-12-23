@@ -2,7 +2,9 @@ package dataplanenode
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"reflect"
 	"testing"
 
 	"github.com/on-keyday/kscale/dpbroker"
@@ -44,5 +46,33 @@ func TestSnapshotFoldsInExpectedNodes(t *testing.T) {
 	})
 	if err != nil || got.AppStatus != AppStatusNotConnected {
 		t.Fatalf("Get = %+v, %v", got, err)
+	}
+}
+
+// Watch sends the same fields as get: watchRow copies them by hand.
+func TestWatchRowHasEveryField(t *testing.T) {
+	row := &pbaccess.ResourceDataplaneNodeActionGetResponseDTO{}
+	v := reflect.ValueOf(row).Elem()
+	for i := range v.NumField() {
+		switch f := v.Field(i); f.Kind() {
+		case reflect.String:
+			f.SetString("x")
+		case reflect.Bool:
+			f.SetBool(true)
+		case reflect.Uint32, reflect.Uint64:
+			f.SetUint(uint64(i) + 1)
+		case reflect.Slice:
+			f.Set(reflect.ValueOf([]string{"x"}))
+		default:
+			t.Fatalf("%s: a kind this test does not set", v.Type().Field(i).Name)
+		}
+	}
+	got, err := json.Marshal(watchRow(row))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(row)
+	if err != nil || string(got) != string(want) {
+		t.Fatalf("watch %s, get %s (%v)", got, want, err)
 	}
 }

@@ -96,3 +96,14 @@ func (h *Handlers) markDeclared(cn string) {
 		h.store[cn] = &obj
 	}
 }
+
+// Reserved returns what of a node's memory and CPU is declared as not for
+// containers; 0 for a node that is not declared.
+func (h *Handlers) Reserved(cn string) (memoryBytes, cpuMillicores uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if e := h.store[cn]; e != nil {
+		return e.MemoryReservedBytes, uint64(e.CpuReservedMillicores)
+	}
+	return 0, 0
+}

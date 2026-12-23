@@ -50,3 +50,15 @@ func TestDumpOrderDeclaresNodesFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyResultCapacityNotes(t *testing.T) {
+	r := ApplyResult{Resource: "container", Output: `{"name": "web", "capacity_notes": ["w1: memory: M"]}`}
+	if got := r.CapacityNotes(); !slices.Equal(got, []string{"w1: memory: M"}) {
+		t.Errorf("notes = %q", got)
+	}
+	for _, r := range []ApplyResult{{Output: `{"vip": "192.0.2.10"}`}, {Output: "not json"}, {Output: r.Output, Err: errors.New("push failed")}} {
+		if got := r.CapacityNotes(); got != nil {
+			t.Errorf("%+v: %q", r, got)
+		}
+	}
+}

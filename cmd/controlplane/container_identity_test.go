@@ -23,6 +23,7 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	wire "github.com/on-keyday/kscale/protobuf/wire"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
@@ -76,9 +77,24 @@ func (s *identityNodeStub) boot(container string) *ca.BootstrapInfo {
 	return s.boots[container]
 }
 
+// hostSpecStub reports what the node has, as an agent's stat stream does.
+type hostSpecStub struct {
+	pb.UnimplementedDataplaneServiceServer
+}
+
+func (*hostSpecStub) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.DataplaneServiceStreamStatsServerStream) error {
+	spec := &pbstat.HostSpecStat{CpuCount: 2, MemoryTotal: 1 << 30}
+	if err := stream.Send(&pbstat.StatBatch{Stats: []*pbstat.Stats{{HostSpec: spec}}}); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
+}
+
 func (s *identityNodeStub) serve(p *peer.Peer, logger *slog.Logger) {
 	mgr := rpc.NewRPCManager()
 	pb.RegisterWorkloadServiceServer(mgr, s)
+	pb.RegisterDataplaneServiceServer(mgr, &hostSpecStub{})
 	for {
 		stream, err := p.Streams().AcceptBidirectionalStream(p.Context())
 		if err != nil {
@@ -196,6 +212,8 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 	if stub.boot("web") == nil || stub.boot("api") == nil || stub.boot("plain") != nil {
 		t.Fatal("identities were not delivered to exactly the containers that declare one")
 	}
+
+	checkNodeCapacity(ctx, t, admin, nodeCN, waitUntil)
 
 	web := stub.boot("web")
 	leaf, err := x509.ParseCertificate(web.SelfCert)
@@ -344,5 +362,31 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 	}
 	if _, _, err := dial("container", with(stub.boot("web"))); err == nil {
 		t.Fatal("connected with a deleted container's certificate")
+	}
+}
+
+// What the node reports, what is declared as reserved, and the containers' limits meet in
+// node get and in the answer of container apply.
+func checkNodeCapacity(ctx context.Context, t *testing.T, admin *wire.StreamSource, nodeCN string, waitUntil func(string, func() bool)) {
+	t.Helper()
+	if _, err := pb.NewExpectedNodeServiceClient(admin).Apply(ctx, &pbaccess.ResourceExpectedNodeActionApplyArgsDTO{CommonName: nodeCN, DpType: "workload", MemoryReservedBytes: 1 << 29, CpuReservedMillicores: 500}); err != nil {
+		t.Fatal(err)
+	}
+	var row *pbaccess.ResourceDataplaneNodeActionGetResponseDTO
+	waitUntil("the node's capacity", func() bool {
+		var err error
+		row, err = pb.NewDataplaneNodeServiceClient(admin).Get(ctx, &pbaccess.ResourceDataplaneNodeActionGetArgsDTO{CommonName: nodeCN})
+		return err == nil && row.MemoryCapacityBytes != 0
+	})
+	if row.MemoryCapacityBytes != 1<<30 || row.CpuCapacityMillicores != 2000 || row.MemoryReservedBytes != 1<<29 || row.CpuReservedMillicores != 500 || row.ContainersWithoutMemoryLimit != 3 {
+		t.Fatalf("node get: %+v", row)
+	}
+	containers := pb.NewContainerServiceClient(admin)
+	resp, err := containers.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "big", Node: nodeCN, Image: "img:1", MemoryLimitBytes: 1<<29 + 1})
+	if err != nil || len(resp.CapacityNotes) != 1 || !strings.HasPrefix(resp.CapacityNotes[0], nodeCN+": memory: ") {
+		t.Fatalf("apply over the capacity: %+v, %v", resp, err)
+	}
+	if _, err := containers.Delete(ctx, &pbaccess.ResourceContainerActionDeleteArgsDTO{Name: "big"}); err != nil {
+		t.Fatal(err)
 	}
 }

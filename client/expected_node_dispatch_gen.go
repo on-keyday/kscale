@@ -33,6 +33,20 @@ func DispatchExpectedNode(ctx context.Context, c pb.ExpectedNodeServiceClient, a
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		if v, ok := args["memory_reserved_bytes"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg memory_reserved_bytes: %w", err)
+			}
+			dto.MemoryReservedBytes = uint64(n)
+		}
+		if v, ok := args["cpu_reserved_millicores"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg cpu_reserved_millicores: %w", err)
+			}
+			dto.CpuReservedMillicores = uint32(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

@@ -13404,10 +13404,12 @@ func (p *ResourceEdgeSiteActionListArgsDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceExpectedNodeActionApplyArgsDTO struct {
-	CommonName     string `json:"common_name,omitempty"`
-	DpType         string `json:"dp_type,omitempty"`
-	ExpectRevision uint64 `json:"expect_revision,omitempty"`
-	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
+	CommonName            string `json:"common_name,omitempty"`
+	DpType                string `json:"dp_type,omitempty"`
+	ExpectRevision        uint64 `json:"expect_revision,omitempty"`
+	ExpectAbsent          bool   `json:"expect_absent,omitempty"`
+	MemoryReservedBytes   uint64 `json:"memory_reserved_bytes,omitempty"`
+	CpuReservedMillicores uint32 `json:"cpu_reserved_millicores,omitempty"`
 }
 
 func (p *ResourceExpectedNodeActionApplyArgsDTO) Read(data io.Reader) error {
@@ -13445,6 +13447,18 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -13486,6 +13500,18 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -13524,6 +13550,18 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -13574,6 +13612,22 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -13614,6 +13668,22 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) e
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -13664,6 +13734,26 @@ func (p *ResourceExpectedNodeActionApplyArgsDTO) Append(w []byte) ([]byte, error
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -36186,6 +36276,7 @@ type ResourceContainerActionApplyResponseDTO struct {
 	NoNewPrivs         string   `json:"no_new_privs,omitempty"`
 	ReadonlyRootfs     bool     `json:"readonly_rootfs,omitempty"`
 	IdentityDir        string   `json:"identity_dir,omitempty"`
+	CapacityNotes      []string `json:"capacity_notes,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -36465,6 +36556,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field IdentityDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.IdentityDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 34:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CapacityNotes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.CapacityNotes = append(p.CapacityNotes, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -36748,6 +36849,16 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field IdentityDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.IdentityDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 34:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CapacityNotes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.CapacityNotes = append(p.CapacityNotes, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -37028,6 +37139,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field IdentityDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.IdentityDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 34:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CapacityNotes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.CapacityNotes = append(p.CapacityNotes, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -37335,6 +37456,15 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(34)
+	for _, v := range p.CapacityNotes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -37632,6 +37762,15 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.IdentityDir))})
 		field.SetValueData([]byte(p.IdentityDir))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(34)
+	for _, v := range p.CapacityNotes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -38003,6 +38142,17 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(34)
+	for _, v := range p.CapacityNotes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
@@ -38278,6 +38428,7 @@ type ResourceContainerActionGetResponseDTO struct {
 	NoNewPrivs         string   `json:"no_new_privs,omitempty"`
 	ReadonlyRootfs     bool     `json:"readonly_rootfs,omitempty"`
 	IdentityDir        string   `json:"identity_dir,omitempty"`
+	CapacityNotes      []string `json:"capacity_notes,omitempty"`
 }
 
 func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
@@ -38537,6 +38688,16 @@ func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field IdentityDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.IdentityDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 32:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CapacityNotes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.CapacityNotes = append(p.CapacityNotes, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -38800,6 +38961,16 @@ func (p *ResourceContainerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field IdentityDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.IdentityDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 32:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CapacityNotes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.CapacityNotes = append(p.CapacityNotes, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -39060,6 +39231,16 @@ func (p *ResourceContainerActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field IdentityDir unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.IdentityDir = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 32:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CapacityNotes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.CapacityNotes = append(p.CapacityNotes, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -39349,6 +39530,15 @@ func (p *ResourceContainerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(32)
+	for _, v := range p.CapacityNotes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -39628,6 +39818,15 @@ func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.IdentityDir))})
 		field.SetValueData([]byte(p.IdentityDir))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(32)
+	for _, v := range p.CapacityNotes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -39971,6 +40170,17 @@ func (p *ResourceContainerActionGetResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.IdentityDir))})
 		field.SetValueData([]byte(p.IdentityDir))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(32)
+	for _, v := range p.CapacityNotes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -41841,18 +42051,28 @@ func (p *ResourceDataplaneNodeActionDrainResponseDTO) Append(w []byte) ([]byte, 
 }
 
 type ResourceDataplaneNodeActionGetResponseDTO struct {
-	CommonName       string   `json:"common_name,omitempty"`
-	DpType           string   `json:"dp_type,omitempty"`
-	ConnectionId     string   `json:"connection_id,omitempty"`
-	RemoteAddress    string   `json:"remote_address,omitempty"`
-	AppStatus        string   `json:"app_status,omitempty"`
-	ReconcileErrors  []string `json:"reconcile_errors,omitempty"`
-	Revision         string   `json:"revision,omitempty"`
-	RevisionTime     string   `json:"revision_time,omitempty"`
-	Modified         bool     `json:"modified,omitempty"`
-	ReconcilePending []string `json:"reconcile_pending,omitempty"`
-	DrainedAt        string   `json:"drained_at,omitempty"`
-	DrainRemaining   []string `json:"drain_remaining,omitempty"`
+	CommonName                   string   `json:"common_name,omitempty"`
+	DpType                       string   `json:"dp_type,omitempty"`
+	ConnectionId                 string   `json:"connection_id,omitempty"`
+	RemoteAddress                string   `json:"remote_address,omitempty"`
+	AppStatus                    string   `json:"app_status,omitempty"`
+	ReconcileErrors              []string `json:"reconcile_errors,omitempty"`
+	Revision                     string   `json:"revision,omitempty"`
+	RevisionTime                 string   `json:"revision_time,omitempty"`
+	Modified                     bool     `json:"modified,omitempty"`
+	ReconcilePending             []string `json:"reconcile_pending,omitempty"`
+	DrainedAt                    string   `json:"drained_at,omitempty"`
+	DrainRemaining               []string `json:"drain_remaining,omitempty"`
+	MemoryCapacityBytes          uint64   `json:"memory_capacity_bytes,omitempty"`
+	MemoryReservedBytes          uint64   `json:"memory_reserved_bytes,omitempty"`
+	MemoryDeclaredBytes          uint64   `json:"memory_declared_bytes,omitempty"`
+	CpuCapacityMillicores        uint64   `json:"cpu_capacity_millicores,omitempty"`
+	CpuReservedMillicores        uint64   `json:"cpu_reserved_millicores,omitempty"`
+	CpuDeclaredMillicores        uint64   `json:"cpu_declared_millicores,omitempty"`
+	ContainersDeclared           uint32   `json:"containers_declared,omitempty"`
+	ContainersWithoutMemoryLimit uint32   `json:"containers_without_memory_limit,omitempty"`
+	ContainersWithoutCpuLimit    uint32   `json:"containers_without_cpu_limit,omitempty"`
+	OverCapacity                 []string `json:"over_capacity,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
@@ -41949,6 +42169,70 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.DrainRemaining = append(p.DrainRemaining, tmp)
+			}
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryCapacityBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryCapacityBytes = uint64((*val).Value)
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryDeclaredBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryDeclaredBytes = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuCapacityMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuCapacityMillicores = uint64((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuDeclaredMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuDeclaredMillicores = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersDeclared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersDeclared = uint32((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutMemoryLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutMemoryLimit = uint32((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutCpuLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutCpuLimit = uint32((*val).Value)
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OverCapacity unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
 		default:
 			// skip unknown
@@ -42051,6 +42335,70 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) ReadBuffer(data *bytes.Reade
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.DrainRemaining = append(p.DrainRemaining, tmp)
 			}
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryCapacityBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryCapacityBytes = uint64((*val).Value)
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryDeclaredBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryDeclaredBytes = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuCapacityMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuCapacityMillicores = uint64((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuDeclaredMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuDeclaredMillicores = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersDeclared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersDeclared = uint32((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutMemoryLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutMemoryLimit = uint32((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutCpuLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutCpuLimit = uint32((*val).Value)
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OverCapacity unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.OverCapacity = append(p.OverCapacity, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -42148,6 +42496,70 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Decode(data []byte) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.DrainRemaining = append(p.DrainRemaining, tmp)
+			}
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryCapacityBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryCapacityBytes = uint64((*val).Value)
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryDeclaredBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryDeclaredBytes = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuCapacityMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuCapacityMillicores = uint64((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuDeclaredMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuDeclaredMillicores = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersDeclared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersDeclared = uint32((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutMemoryLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutMemoryLimit = uint32((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutCpuLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutCpuLimit = uint32((*val).Value)
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OverCapacity unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
 		default:
 			// skip unknown
@@ -42272,6 +42684,87 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(13)
+	if p.MemoryCapacityBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryCapacityBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.MemoryDeclaredBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryDeclaredBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuCapacityMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuCapacityMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.CpuDeclaredMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuDeclaredMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.ContainersDeclared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersDeclared)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.ContainersWithoutMemoryLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutMemoryLimit)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainersWithoutCpuLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutCpuLimit)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	for _, v := range p.OverCapacity {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -42382,6 +42875,87 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer
 	}
 	field.Tag.SetNumber(12)
 	for _, v := range p.DrainRemaining {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.MemoryCapacityBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryCapacityBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.MemoryDeclaredBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryDeclaredBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuCapacityMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuCapacityMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.CpuDeclaredMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuDeclaredMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.ContainersDeclared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersDeclared)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.ContainersWithoutMemoryLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutMemoryLimit)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainersWithoutCpuLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutCpuLimit)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	for _, v := range p.OverCapacity {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -42521,6 +43095,107 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Append(w []byte) ([]byte, er
 	}
 	field.Tag.SetNumber(12)
 	for _, v := range p.DrainRemaining {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.MemoryCapacityBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryCapacityBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.MemoryDeclaredBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryDeclaredBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuCapacityMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuCapacityMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.CpuDeclaredMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuDeclaredMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.ContainersDeclared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersDeclared)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.ContainersWithoutMemoryLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutMemoryLimit)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainersWithoutCpuLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutCpuLimit)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(22)
+	for _, v := range p.OverCapacity {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -43071,18 +43746,28 @@ func (p *ResourceDataplaneNodeActionUndrainResponseDTO) Append(w []byte) ([]byte
 }
 
 type ResourceDataplaneNodeActionWatchResponseDTO struct {
-	CommonName       string   `json:"common_name,omitempty"`
-	DpType           string   `json:"dp_type,omitempty"`
-	ConnectionId     string   `json:"connection_id,omitempty"`
-	RemoteAddress    string   `json:"remote_address,omitempty"`
-	AppStatus        string   `json:"app_status,omitempty"`
-	ReconcileErrors  []string `json:"reconcile_errors,omitempty"`
-	Revision         string   `json:"revision,omitempty"`
-	RevisionTime     string   `json:"revision_time,omitempty"`
-	Modified         bool     `json:"modified,omitempty"`
-	ReconcilePending []string `json:"reconcile_pending,omitempty"`
-	DrainedAt        string   `json:"drained_at,omitempty"`
-	DrainRemaining   []string `json:"drain_remaining,omitempty"`
+	CommonName                   string   `json:"common_name,omitempty"`
+	DpType                       string   `json:"dp_type,omitempty"`
+	ConnectionId                 string   `json:"connection_id,omitempty"`
+	RemoteAddress                string   `json:"remote_address,omitempty"`
+	AppStatus                    string   `json:"app_status,omitempty"`
+	ReconcileErrors              []string `json:"reconcile_errors,omitempty"`
+	Revision                     string   `json:"revision,omitempty"`
+	RevisionTime                 string   `json:"revision_time,omitempty"`
+	Modified                     bool     `json:"modified,omitempty"`
+	ReconcilePending             []string `json:"reconcile_pending,omitempty"`
+	DrainedAt                    string   `json:"drained_at,omitempty"`
+	DrainRemaining               []string `json:"drain_remaining,omitempty"`
+	MemoryCapacityBytes          uint64   `json:"memory_capacity_bytes,omitempty"`
+	MemoryReservedBytes          uint64   `json:"memory_reserved_bytes,omitempty"`
+	MemoryDeclaredBytes          uint64   `json:"memory_declared_bytes,omitempty"`
+	CpuCapacityMillicores        uint64   `json:"cpu_capacity_millicores,omitempty"`
+	CpuReservedMillicores        uint64   `json:"cpu_reserved_millicores,omitempty"`
+	CpuDeclaredMillicores        uint64   `json:"cpu_declared_millicores,omitempty"`
+	ContainersDeclared           uint32   `json:"containers_declared,omitempty"`
+	ContainersWithoutMemoryLimit uint32   `json:"containers_without_memory_limit,omitempty"`
+	ContainersWithoutCpuLimit    uint32   `json:"containers_without_cpu_limit,omitempty"`
+	OverCapacity                 []string `json:"over_capacity,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error {
@@ -43179,6 +43864,70 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.DrainRemaining = append(p.DrainRemaining, tmp)
+			}
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryCapacityBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryCapacityBytes = uint64((*val).Value)
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryDeclaredBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryDeclaredBytes = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuCapacityMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuCapacityMillicores = uint64((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuDeclaredMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuDeclaredMillicores = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersDeclared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersDeclared = uint32((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutMemoryLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutMemoryLimit = uint32((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutCpuLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutCpuLimit = uint32((*val).Value)
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OverCapacity unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
 		default:
 			// skip unknown
@@ -43281,6 +44030,70 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) ReadBuffer(data *bytes.Rea
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.DrainRemaining = append(p.DrainRemaining, tmp)
 			}
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryCapacityBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryCapacityBytes = uint64((*val).Value)
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryDeclaredBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryDeclaredBytes = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuCapacityMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuCapacityMillicores = uint64((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuDeclaredMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuDeclaredMillicores = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersDeclared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersDeclared = uint32((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutMemoryLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutMemoryLimit = uint32((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutCpuLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutCpuLimit = uint32((*val).Value)
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OverCapacity unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.OverCapacity = append(p.OverCapacity, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -43378,6 +44191,70 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Decode(data []byte) error 
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.DrainRemaining = append(p.DrainRemaining, tmp)
+			}
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryCapacityBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryCapacityBytes = uint64((*val).Value)
+		case 14:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 15:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryDeclaredBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryDeclaredBytes = uint64((*val).Value)
+		case 16:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuCapacityMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuCapacityMillicores = uint64((*val).Value)
+		case 17:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint64((*val).Value)
+		case 18:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuDeclaredMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuDeclaredMillicores = uint64((*val).Value)
+		case 19:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersDeclared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersDeclared = uint32((*val).Value)
+		case 20:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutMemoryLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutMemoryLimit = uint32((*val).Value)
+		case 21:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ContainersWithoutCpuLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ContainersWithoutCpuLimit = uint32((*val).Value)
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OverCapacity unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
 		default:
 			// skip unknown
@@ -43502,6 +44379,87 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Encode(w io.Writer) error 
 			return err
 		}
 	}
+	field.Tag.SetNumber(13)
+	if p.MemoryCapacityBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryCapacityBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.MemoryDeclaredBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryDeclaredBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuCapacityMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuCapacityMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.CpuDeclaredMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuDeclaredMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.ContainersDeclared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersDeclared)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.ContainersWithoutMemoryLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutMemoryLimit)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainersWithoutCpuLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutCpuLimit)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	for _, v := range p.OverCapacity {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -43612,6 +44570,87 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buff
 	}
 	field.Tag.SetNumber(12)
 	for _, v := range p.DrainRemaining {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.MemoryCapacityBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryCapacityBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.MemoryDeclaredBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryDeclaredBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuCapacityMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuCapacityMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.CpuDeclaredMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuDeclaredMillicores)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.ContainersDeclared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersDeclared)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.ContainersWithoutMemoryLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutMemoryLimit)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainersWithoutCpuLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutCpuLimit)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	for _, v := range p.OverCapacity {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -43751,6 +44790,107 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Append(w []byte) ([]byte, 
 	}
 	field.Tag.SetNumber(12)
 	for _, v := range p.DrainRemaining {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.MemoryCapacityBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryCapacityBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(14)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(15)
+	if p.MemoryDeclaredBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryDeclaredBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(16)
+	if p.CpuCapacityMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuCapacityMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(17)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(18)
+	if p.CpuDeclaredMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuDeclaredMillicores)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(19)
+	if p.ContainersDeclared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersDeclared)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.ContainersWithoutMemoryLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutMemoryLimit)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainersWithoutCpuLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ContainersWithoutCpuLimit)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(22)
+	for _, v := range p.OverCapacity {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -48690,14 +49830,16 @@ func (p *ResourceEdgeSiteActionListResponseDTO) Append(w []byte) ([]byte, error)
 }
 
 type ResourceExpectedNodeActionApplyResponseDTO struct {
-	CommonName         string `json:"common_name,omitempty"`
-	DpType             string `json:"dp_type,omitempty"`
-	DesiredRun         string `json:"desired_run,omitempty"`
-	RunGeneration      uint64 `json:"run_generation,omitempty"`
-	Revision           uint64 `json:"revision,omitempty"`
-	DrainedAt          string `json:"drained_at,omitempty"`
-	DrainEntryRevision uint64 `json:"drain_entry_revision,omitempty"`
-	Declared           bool   `json:"declared,omitempty"`
+	CommonName            string `json:"common_name,omitempty"`
+	DpType                string `json:"dp_type,omitempty"`
+	DesiredRun            string `json:"desired_run,omitempty"`
+	RunGeneration         uint64 `json:"run_generation,omitempty"`
+	Revision              uint64 `json:"revision,omitempty"`
+	DrainedAt             string `json:"drained_at,omitempty"`
+	DrainEntryRevision    uint64 `json:"drain_entry_revision,omitempty"`
+	Declared              bool   `json:"declared,omitempty"`
+	MemoryReservedBytes   uint64 `json:"memory_reserved_bytes,omitempty"`
+	CpuReservedMillicores uint32 `json:"cpu_reserved_millicores,omitempty"`
 }
 
 func (p *ResourceExpectedNodeActionApplyResponseDTO) Read(data io.Reader) error {
@@ -48759,6 +49901,18 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Read(data io.Reader) error 
 				return fmt.Errorf("field Declared unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Declared = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -48824,6 +49978,18 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) ReadBuffer(data *bytes.Read
 				return fmt.Errorf("field Declared unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Declared = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -48886,6 +50052,18 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Declared unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Declared = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -48970,6 +50148,22 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -49044,6 +50238,22 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffe
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -49136,6 +50346,26 @@ func (p *ResourceExpectedNodeActionApplyResponseDTO) Append(w []byte) ([]byte, e
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -49260,14 +50490,16 @@ func (p *ResourceExpectedNodeActionDeleteResponseDTO) Append(w []byte) ([]byte, 
 }
 
 type ResourceExpectedNodeActionGetResponseDTO struct {
-	CommonName         string `json:"common_name,omitempty"`
-	DpType             string `json:"dp_type,omitempty"`
-	DesiredRun         string `json:"desired_run,omitempty"`
-	RunGeneration      uint64 `json:"run_generation,omitempty"`
-	Revision           uint64 `json:"revision,omitempty"`
-	DrainedAt          string `json:"drained_at,omitempty"`
-	DrainEntryRevision uint64 `json:"drain_entry_revision,omitempty"`
-	Declared           bool   `json:"declared,omitempty"`
+	CommonName            string `json:"common_name,omitempty"`
+	DpType                string `json:"dp_type,omitempty"`
+	DesiredRun            string `json:"desired_run,omitempty"`
+	RunGeneration         uint64 `json:"run_generation,omitempty"`
+	Revision              uint64 `json:"revision,omitempty"`
+	DrainedAt             string `json:"drained_at,omitempty"`
+	DrainEntryRevision    uint64 `json:"drain_entry_revision,omitempty"`
+	Declared              bool   `json:"declared,omitempty"`
+	MemoryReservedBytes   uint64 `json:"memory_reserved_bytes,omitempty"`
+	CpuReservedMillicores uint32 `json:"cpu_reserved_millicores,omitempty"`
 }
 
 func (p *ResourceExpectedNodeActionGetResponseDTO) Read(data io.Reader) error {
@@ -49329,6 +50561,18 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Declared unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Declared = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -49394,6 +50638,18 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field Declared unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Declared = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -49456,6 +50712,18 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Declared unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Declared = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MemoryReservedBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MemoryReservedBytes = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CpuReservedMillicores unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CpuReservedMillicores = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -49540,6 +50808,22 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceExpectedNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -49614,6 +50898,22 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer)
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -49706,6 +51006,26 @@ func (p *ResourceExpectedNodeActionGetResponseDTO) Append(w []byte) ([]byte, err
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.MemoryReservedBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MemoryReservedBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CpuReservedMillicores != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CpuReservedMillicores)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

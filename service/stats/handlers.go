@@ -82,6 +82,18 @@ func (c *Cache) Build(commonName, connID string) *pbstat.BuildStat {
 	return nil
 }
 
+// HostSpec returns the host spec (CPU count, memory) in a node's latest batch, or
+// nil when there is none: not connected, no batch yet, or an agent that predates
+// sending it.
+func (c *Cache) HostSpec(commonName string) *pbstat.HostSpecStat {
+	for _, st := range c.Get(commonName).Stats {
+		if st != nil && st.HostSpec != nil {
+			return st.HostSpec
+		}
+	}
+	return nil
+}
+
 // All merges every node's latest batch into one (sorted by node for stability).
 func (c *Cache) All() *pbstat.StatBatch {
 	c.mu.Lock()

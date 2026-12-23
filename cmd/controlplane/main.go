@@ -706,7 +706,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// directly below for reconcile, desired-state, and ConfirmPush.
 	// Nodes and Reached are set below, with the store's Delivery hook.
 	containerSvc := &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
-		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) }}
+		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) },
+		HostSpec: statCache.HostSpec, Reserved: stores.expectedNode.Reserved}
 	service.RegisterContainer(mgr, gd, containerSvc)
 	// workload_secret: values containers receive by name (secret_env,
 	// secret_files). Write-only northbound; the container reconcile sends each node only the ones its own
@@ -863,6 +864,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// the build each node's agent reports on its stat stream (Stats.build), so
 		// `node list/get` shows which commit every node really runs.
 		Build: statCache.Build,
+		// what a workload node has, and what the containers declared on it may use.
+		AddCapacity: containerSvc.AddCapacity,
 		// start/stop as declarative sugar: write desired_run + generation bump,
 		// then read back the inline node_run push outcome per node.
 		SetDesiredRun:  expectedNodeStore.SetDesiredRun,
