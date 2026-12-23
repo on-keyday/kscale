@@ -1,9 +1,11 @@
 package workload
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,12 +20,14 @@ import (
 // usageFake is fakeRuntime with stats: a container has them if it is in stats.
 type usageFake struct {
 	*fakeRuntime
-	stats     map[string]*criapi.ContainerStats // by container id
-	statsErr  error
-	statsHang bool // if set, ListContainerStats does not answer before ctx ends
-	listErr   error
-	pids      map[string]int // by container id
-	verbose   error          // if set, ContainerStatus fails with it
+	stats      map[string]*criapi.ContainerStats // by container id
+	statsErr   error
+	statsHang  bool // if set, ListContainerStats does not answer before ctx ends
+	statsCalls int  // how often ListContainerStats was asked for
+	listErr    error
+	pids       map[string]int // by container id
+	verbose    error          // if set, ContainerStatus fails with it
+	statusHang bool           // if set, ContainerStatus does not answer before ctx ends
 }
 
 func (f *usageFake) ListContainers(ctx context.Context, r *criapi.ListContainersRequest) (*criapi.ListContainersResponse, error) {
@@ -34,6 +38,7 @@ func (f *usageFake) ListContainers(ctx context.Context, r *criapi.ListContainers
 }
 
 func (f *usageFake) ListContainerStats(ctx context.Context, r *criapi.ListContainerStatsRequest) (*criapi.ListContainerStatsResponse, error) {
+	f.statsCalls++
 	if f.statsHang {
 		<-ctx.Done()
 		return nil, fmt.Errorf("runtime did not answer: %w", ctx.Err())
@@ -51,6 +56,10 @@ func (f *usageFake) ListContainerStats(ctx context.Context, r *criapi.ListContai
 }
 
 func (f *usageFake) ContainerStatus(ctx context.Context, r *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error) {
+	if f.statusHang {
+		<-ctx.Done()
+		return nil, fmt.Errorf("runtime did not answer: %w", ctx.Err())
+	}
 	if f.verbose != nil {
 		return nil, f.verbose
 	}
@@ -262,6 +271,67 @@ func TestUsageOfUnansweredStatsKeepsTheRest(t *testing.T) {
 	for _, name := range []string{"web", "db"} {
 		b.want(name, samples([]string{"usage_measured/usage=0"}, limitSamples, cgroupSamples)...)
 	}
+}
+
+// A runtime that keeps ContainerStatus from answering uses the sample's limit before
+// the stats are ever asked for. The usage part says the call was not asked for: it is
+// not the runtime refusing a stats call it was given, and no stats call is made.
+func TestUsageStatsNotAskedForIsSaidAsSuch(t *testing.T) {
+	b := newUsageBed(t, "web", "db")
+	b.f.statusHang = true
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	_, failed := b.c.sample(ctx)
+	if b.f.statsCalls != 0 {
+		t.Errorf("ListContainerStats asked for %d times, want never", b.f.statsCalls)
+	}
+	for _, name := range []string{"web", "db"} {
+		err := failed[name+" "+usagePartUsage]
+		if err == nil {
+			t.Errorf("%s: the usage part is not said to have failed", name)
+			continue
+		}
+		if !strings.HasPrefix(err.Error(), "container stats not asked for: ") {
+			t.Errorf("%s: usage failure = %q, want it to say the call was not asked for", name, err)
+		}
+	}
+	// A stats call that was asked for and failed keeps its own wording.
+	b.f.statusHang, b.f.statsErr = false, errors.New("stats down")
+	_, failed = b.c.sample(context.Background())
+	if err := failed["web "+usagePartUsage]; err == nil || !strings.HasPrefix(err.Error(), "list container stats: ") {
+		t.Errorf("a stats call that failed: %q", err)
+	}
+}
+
+// A sample cut short because the agent is stopping says nothing about the runtime: the
+// last sample stays reported and no "not measured" warning is left in the log. A sample
+// cut by its own limit is the runtime being slow, and is still said.
+func TestUsageOfSampleCutByStoppingAgent(t *testing.T) {
+	b := newUsageBed(t, "web")
+	var log bytes.Buffer
+	b.c.logger = slog.New(slog.NewTextHandler(&log, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.c.Sample(ctx)
+	want := samples(usageSamples, limitSamples, cgroupSamples)
+	b.want("web", want...)
+
+	b.f.statusHook = func(string) { cancel() } // the agent stops while the sample is taken
+	b.c.Sample(ctx)
+	if s := log.String(); strings.Contains(s, "not measured") {
+		t.Errorf("the cut short sample warned: %s", s)
+	}
+	b.want("web", want...) // the sample before it is still what is reported
+	b.wantSampled(1)
+
+	b.f.statusHook, b.f.statsHang = nil, true
+	slow, cancelSlow := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancelSlow()
+	b.c.Sample(slow)
+	if !strings.Contains(log.String(), "not measured") {
+		t.Error("a sample cut by its own limit did not say the usage was not measured")
+	}
+	b.want("web", samples([]string{"usage_measured/usage=0"}, limitSamples, cgroupSamples)...)
 }
 
 func TestUsageOfStoppedContainerIsDropped(t *testing.T) {

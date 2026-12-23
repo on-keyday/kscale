@@ -151,9 +151,16 @@ func (c *UsageCollector) maxAge() time.Duration { return 2*c.interval + 2*usageT
 
 // Sample measures every managed container that runs. Not for concurrent use.
 func (c *UsageCollector) Sample(ctx context.Context) {
+	agent := ctx // canceled when the agent is stopping, which is not the runtime's fault
 	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	defer cancel()
 	usages, failed := c.sample(ctx)
+	if errors.Is(agent.Err(), context.Canceled) {
+		// The agent is on its way out and this sample is cut short by it. Nothing here
+		// says anything about the runtime: keep the last sample as reported (until it
+		// is too old, in Collect) and leave no "not measured" warning in the log.
+		return
+	}
 	c.mu.Lock()
 	c.last, c.ok, c.at = usages, failed["all"] == nil, c.now()
 	c.mu.Unlock()
@@ -213,22 +220,29 @@ func (c *UsageCollector) sample(ctx context.Context) ([]containerUsage, map[stri
 		return out, failed // none of them runs any more: nothing to measure
 	}
 	stats := map[string]*criapi.ContainerStats{}
-	var resp *criapi.ListContainerStatsResponse
+	// The status reads can use up the sample's limit. Then the call is not asked for at
+	// all, and to report it as one that failed would blame the runtime for a stats call
+	// it was never given.
 	statsErr := ctx.Err()
-	if statsErr == nil {
+	if statsErr != nil {
+		statsErr = fmt.Errorf("container stats not asked for: %w", statsErr)
+	} else {
+		var resp *criapi.ListContainerStatsResponse
 		resp, statsErr = c.rt.ListContainerStats(ctx, &criapi.ListContainerStatsRequest{Filter: &criapi.ContainerStatsFilter{LabelSelector: managed}})
-	}
-	if statsErr == nil {
-		for _, st := range resp.Stats {
-			if st.Attributes != nil {
-				stats[st.Attributes.Id] = st
+		if statsErr != nil {
+			statsErr = fmt.Errorf("list container stats: %w", statsErr)
+		} else {
+			for _, st := range resp.Stats {
+				if st.Attributes != nil {
+					stats[st.Attributes.Id] = st
+				}
 			}
 		}
 	}
 	for i := range out {
 		u := &out[i]
 		if statsErr != nil {
-			note(u, usagePartUsage, fmt.Errorf("list container stats: %w", statsErr))
+			note(u, usagePartUsage, statsErr)
 		} else {
 			note(u, usagePartUsage, u.readStats(stats[u.id]))
 		}
