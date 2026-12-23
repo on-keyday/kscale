@@ -74,6 +74,8 @@ type PromMetrics struct {
 	SourceIPSynCount                        l4lbdrv.SrcIPCounts
 	PortFilterDropTotal                     uint64
 	QUICLongHeaderCount                     l4lbdrv.QUICLongCounts
+	FragNeededForwardTotal                  uint64
+	FragNeededDropTotal                     uint64
 	PopcacheRequestsTotal                   uint64
 	PopcacheRequestsEndTotal                uint64
 	PopcacheConnectTotal                    uint64
@@ -222,6 +224,8 @@ func (s *PromMetrics) UpdateL4lbStat(stat *L4lbStat) {
 	s.SourceIPSynCount = stat.SourceIPSynCount
 	s.PortFilterDropTotal = stat.PortFilterDropTotal
 	s.QUICLongHeaderCount = stat.QUICLongHeaderCount
+	s.FragNeededForwardTotal = stat.FragNeededForwardTotal
+	s.FragNeededDropTotal = stat.FragNeededDropTotal
 }
 
 func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
@@ -499,7 +503,7 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_echo_reply_total", "Number of ICMPv4 echo replies sent for VIP-destined echo requests.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpEchoReplyTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_dropped_total", "Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every non-echo ICMP to the VIP).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpDroppedTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_dropped_total", "Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed passed on to a destination).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpDroppedTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_port_route_forward_total", "Number of VIP-destined packets forwarded by a port route (port_route_map) instead of the consistent hash / QUIC-LB.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfPortRouteForwardTotal), s.CommonName)
@@ -541,6 +545,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 			ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_quic_long_header_map", "L4LB eBPF VIP-bound UDP datagrams starting with a QUIC long header, per source, destination port and header fields as sent (version, fixed bit, long packet type bits, DCID and SCID length; scid_len is empty when the datagram ended before it), counted before the datagram is dropped or routed", []string{"instance", "src_ip", "port", "version", "fixed_bit", "long_type", "dcid_len", "scid_len"}, nil), prometheus.CounterValue, float64(e.Count), s.CommonName, e.SrcIP, e.Port, e.Version, e.FixedBit, e.LongType, e.DCIDLen, e.SCIDLen)
 		}
 
+	}
+	if s.L4lbEbpfEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_frag_needed_forward_total", "Number of ICMPv4 Fragmentation Needed to the VIP encapsulated to the destination the TCP connection they quote is balanced to (frag_needed_map).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.FragNeededForwardTotal), s.CommonName)
+	}
+	if s.L4lbEbpfEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_frag_needed_drop_total", "Number of ICMPv4 Fragmentation Needed to the VIP dropped (malformed, fragmented or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.FragNeededDropTotal), s.CommonName)
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_requests_total", "Popcache metric requests_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheRequestsTotal), s.CommonName)

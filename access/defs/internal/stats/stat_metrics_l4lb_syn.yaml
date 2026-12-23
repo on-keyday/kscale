@@ -1,6 +1,7 @@
 # L4lb stat fields added after the first four, in the order they were added:
 # per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map), the port
-# filter's drop count, per-source QUIC long header counts.
+# filter's drop count, per-source QUIC long header counts, the ICMP Fragmentation
+# Needed counts.
 #
 # Kept in its own file, sorted after stat_metrics.json, because L4lbStat proto
 # field numbers follow the order metrics are loaded (files in name order):
@@ -116,6 +117,16 @@ metrics:
         from_proto: 'if v, err := l4lbdrv.QUICLongCountFromBytes($src); err == nil && v != nil { $dst = *v }'
         equal_check: l4lbdrv.EqualQUICLongCounts($src1.Map, $src2.Map)
         string_format: $src.String()
+    -
+        name: frag_needed_forward_total
+        display_name: Frag Needed Forward Total
+        type: uint64
+        category: l4lb
+    -
+        name: frag_needed_drop_total
+        display_name: Frag Needed Drop Total
+        type: uint64
+        category: l4lb
 
 prometheus:
     - 
@@ -183,3 +194,23 @@ prometheus:
             for _, e := range $src.Series() {
                 ch <- prometheus.MustNewConstMetric($desc, prometheus.CounterValue, float64(e.Count) $labels)
             }
+    -
+        metric_name: ksdk_l4lb_ebpf_frag_needed_forward_total
+        help: Number of ICMPv4 Fragmentation Needed to the VIP encapsulated to the destination the TCP connection they quote is balanced to (frag_needed_map).
+        value_type: counter
+        source_metric: frag_needed_forward_total
+        labels:
+            -
+                name: instance
+        optional: true
+        optional_condtition: $self.L4lbEbpfEnabled
+    -
+        metric_name: ksdk_l4lb_ebpf_frag_needed_drop_total
+        help: Number of ICMPv4 Fragmentation Needed to the VIP dropped (malformed, fragmented or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).
+        value_type: counter
+        source_metric: frag_needed_drop_total
+        labels:
+            -
+                name: instance
+        optional: true
+        optional_condtition: $self.L4lbEbpfEnabled

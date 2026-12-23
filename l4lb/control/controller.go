@@ -84,6 +84,14 @@ type portFilterStatSource interface {
 
 var _ portFilterStatSource = (*l4lbdrv.L4LB)(nil)
 
+// fragNeededStatSource is the counts of ICMP Fragmentation Needed to the VIP,
+// read apart from statSource like the port filter's.
+type fragNeededStatSource interface {
+	FragNeededCounts() (forwarded, dropped uint64, err error)
+}
+
+var _ fragNeededStatSource = (*l4lbdrv.L4LB)(nil)
+
 // packetSizeBuckets / isnLsbBuckets are the histogram thresholds the eBPF stat
 // maps are aggregated into — copied verbatim from ksdk's sendEBPFStats so the
 // prometheus series line up with the data plane's kernel-side bucketing.
@@ -615,6 +623,13 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		}
 		pfDrops = tcp + udp
 	}
+	var fnForwarded, fnDropped uint64
+	if fn, ok := c.drv.(fragNeededStatSource); ok {
+		if fnForwarded, fnDropped, err = fn.FragNeededCounts(); err != nil {
+			c.logf("get frag needed counts", err)
+			return nil
+		}
+	}
 	newStat := stat.L4lbStat{
 		EbpfStats:                           *counters,
 		SourceIPPacketCount:                 *ips,
@@ -623,6 +638,8 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		PacketSizeDistribution:              *pkts,
 		ISNLeastSignificantByteDistribution: *dist,
 		PortFilterDropTotal:                 pfDrops,
+		FragNeededForwardTotal:              fnForwarded,
+		FragNeededDropTotal:                 fnDropped,
 	}
 	c.promMetrics.L4lbEbpfEnabled = true
 	c.promMetrics.UpdateL4lbStat(&newStat)

@@ -144,6 +144,8 @@ type L4LbStat struct {
 	SrcSynIps                []byte `json:"src_syn_ips,omitempty"`
 	PortFilterDropTotal      uint64 `json:"port_filter_drop_total,omitempty"`
 	QuicLongHeaders          []byte `json:"quic_long_headers,omitempty"`
+	FragNeededForwardTotal   uint64 `json:"frag_needed_forward_total,omitempty"`
+	FragNeededDropTotal      uint64 `json:"frag_needed_drop_total,omitempty"`
 }
 
 func (p *L4LbStat) Read(data io.Reader) error {
@@ -199,6 +201,18 @@ func (p *L4LbStat) Read(data io.Reader) error {
 				return fmt.Errorf("field QuicLongHeaders unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.QuicLongHeaders = (*val)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FragNeededForwardTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FragNeededForwardTotal = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FragNeededDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FragNeededDropTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -258,6 +272,18 @@ func (p *L4LbStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field QuicLongHeaders unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.QuicLongHeaders = (*val)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FragNeededForwardTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FragNeededForwardTotal = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FragNeededDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FragNeededDropTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -314,6 +340,18 @@ func (p *L4LbStat) Decode(data []byte) error {
 				return fmt.Errorf("field QuicLongHeaders unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.QuicLongHeaders = (*val)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FragNeededForwardTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FragNeededForwardTotal = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FragNeededDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FragNeededDropTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -386,6 +424,22 @@ func (p *L4LbStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(8)
+	if p.FragNeededForwardTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededForwardTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.FragNeededDropTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededDropTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -448,6 +502,22 @@ func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.QuicLongHeaders))})
 		field.SetValueData(p.QuicLongHeaders)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.FragNeededForwardTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededForwardTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.FragNeededDropTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededDropTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -526,6 +596,26 @@ func (p *L4LbStat) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.QuicLongHeaders))})
 		field.SetValueData(p.QuicLongHeaders)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.FragNeededForwardTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededForwardTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.FragNeededDropTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededDropTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

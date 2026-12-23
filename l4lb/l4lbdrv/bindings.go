@@ -71,6 +71,25 @@ func standInPortFilterDropMap(spec *ebpf.CollectionSpec) bool {
 	return true
 }
 
+const fragNeededMapName = "frag_needed_map"
+
+// standInFragNeededMap adds an unused frag_needed_map to a spec whose object
+// predates it (such an object drops every ICMP error to the VIP); it reports
+// whether it had to.
+func standInFragNeededMap(spec *ebpf.CollectionSpec) bool {
+	if _, ok := spec.Maps[fragNeededMapName]; ok {
+		return false
+	}
+	spec.Maps[fragNeededMapName] = &ebpf.MapSpec{
+		Name:       "frag_nd_standin", // kernel object names are at most 15 bytes
+		Type:       ebpf.PerCPUArray,
+		KeySize:    4,
+		ValueSize:  8,
+		MaxEntries: 2,
+	}
+	return true
+}
+
 // poolFlowMapName is lb.c's pool_flow_map, the established TCP flows of the port
 // routes. Only the program uses it, so it has no field in Bindings.
 const poolFlowMapName = "pool_flow_map"
@@ -147,6 +166,9 @@ type coreBindings struct {
 	// SrcIPSynCounters: assignTarget chooses between two structs, which does
 	// not extend to objects that have one optional map and not the other.
 	QUICLongCounters *ebpf.Map `ebpf:"quic_long_counters_map"`
+	// FragNeeded is lb.c's frag_needed_map; an object that predates it gets an
+	// unused stand-in, like PortFilterDrop.
+	FragNeeded *ebpf.Map `ebpf:"frag_needed_map"`
 }
 
 // Close releases the programs and maps. A program still attached to a link
@@ -168,6 +190,7 @@ func (b *Bindings) Close() error {
 		b.SourceBlockDropped.Close(),
 		b.PortFilterDrop.Close(),
 		b.QUICLongCounters.Close(),
+		b.FragNeeded.Close(),
 		b.SrcIPSynCounters.Close(),
 	)
 }
@@ -195,6 +218,10 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 		bindings.quicLongUnreadable = true
 		logger.Warn("balancer object has no readable QUIC long header counter map; QUIC long header counts are unavailable",
 			slog.String("map", quicLongCountersMapName), slog.Bool("in_object", has))
+	}
+	if standInFragNeededMap(spec) {
+		logger.Warn("balancer object does not pass ICMP Fragmentation Needed on to the destinations; path MTU discovery of the connections behind the VIP depends on TCP MTU probing there",
+			slog.String("map", fragNeededMapName))
 	}
 	assignTo := bindings.assignTarget(spec)
 	if assignTo != any(&bindings) {

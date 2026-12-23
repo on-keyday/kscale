@@ -187,22 +187,11 @@ func (lb *L4LB) UpdatePortFilter(f *PortFilter) error {
 // dropped since this driver's maps were created (summed over CPUs). Zero with an
 // lb.o that predates the filter.
 func (lb *L4LB) PortFilterDrops() (tcp, udp uint64, err error) {
-	read := func(slot uint32) (uint64, error) {
-		var per []uint64
-		if err := lb.bindings.PortFilterDrop.Lookup(slot, &per); err != nil {
-			return 0, fmt.Errorf("port filter drop count %d: %w", slot, err)
-		}
-		var sum uint64
-		for _, n := range per {
-			sum += n
-		}
-		return sum, nil
+	if tcp, err = sumPerCPUSlot(lb.bindings.PortFilterDrop, PORT_FILTER_DROP_TCP); err != nil {
+		return 0, 0, fmt.Errorf("port filter drop count: %w", err)
 	}
-	if tcp, err = read(PORT_FILTER_DROP_TCP); err != nil {
-		return 0, 0, err
-	}
-	if udp, err = read(PORT_FILTER_DROP_UDP); err != nil {
-		return 0, 0, err
+	if udp, err = sumPerCPUSlot(lb.bindings.PortFilterDrop, PORT_FILTER_DROP_UDP); err != nil {
+		return 0, 0, fmt.Errorf("port filter drop count: %w", err)
 	}
 	return tcp, udp, nil
 }

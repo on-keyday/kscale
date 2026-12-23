@@ -42,6 +42,8 @@ func (d *statDriver) GetISNLsbDistribution([]uint8) (*l4lbdrv.ISNLeastSignifican
 
 func (d *statDriver) PortFilterDrops() (uint64, uint64, error) { return 3, 4, nil }
 
+func (d *statDriver) FragNeededCounts() (uint64, uint64, error) { return 5, 6, nil }
+
 func sampleWith(t *testing.T, d *statDriver) (src, syn *l4lbdrv.SrcIPCounts, ok bool) {
 	t.Helper()
 	d.StubDriver = StubDriver{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -101,8 +103,9 @@ func TestSampleDroppedOnSynReadFailure(t *testing.T) {
 	}
 }
 
-// The port filter's drop count (both protocols) rides on the L4Lb stat.
-func TestSampleCarriesPortFilterDrops(t *testing.T) {
+// The port filter's drop count (both protocols) and the frag needed counts ride
+// on the L4Lb stat.
+func TestSampleCarriesDatapathCounts(t *testing.T) {
 	d := &statDriver{syn: &l4lbdrv.SrcIPCounts{}}
 	d.StubDriver = StubDriver{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) {
@@ -116,5 +119,8 @@ func TestSampleCarriesPortFilterDrops(t *testing.T) {
 	c.mu.Unlock()
 	if p == nil || p.PortFilterDropTotal != 7 {
 		t.Fatalf("sample = %+v, want port_filter_drop_total 7", p)
+	}
+	if p.FragNeededForwardTotal != 5 || p.FragNeededDropTotal != 6 {
+		t.Fatalf("sample = %+v, want frag_needed_forward_total 5 and frag_needed_drop_total 6", p)
 	}
 }

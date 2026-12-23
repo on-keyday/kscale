@@ -24,6 +24,7 @@
 // only as bitfields, and how linux/tcp.h splits the four bits differs between
 // versions (res1:4, later ae:1 + res1:3).
 #define IP_DF             0x4000
+#define IP_MF             0x2000
 #define IP_OFFMASK        0x1fff
 #define IPV6_VERSION      0x60
 #define IPV6_VERSION_MASK 0xf0
@@ -129,7 +130,7 @@ struct stat_counters { /* go:Add,String */
 
   uint64_t buggy_dest_ip_zero_total; // HELP Number of times a destination entry with IP address 0 is encountered (indicating a bug).
   uint64_t icmp_echo_reply_total; // HELP Number of ICMPv4 echo replies sent for VIP-destined echo requests.
-  uint64_t icmp_dropped_total; // HELP Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every non-echo ICMP to the VIP).
+  uint64_t icmp_dropped_total; // HELP Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed passed on to a destination).
   uint64_t port_route_forward_total; // HELP Number of VIP-destined packets forwarded by a port route (port_route_map) instead of the consistent hash / QUIC-LB.
   uint64_t src_block_drop_total; // HELP Number of VIP-destined packets dropped because their source is in a declared source block (source_block_map).
 } ALIGN8;
@@ -271,6 +272,27 @@ struct {
 __always_inline void count_port_filter_drop(uint8_t proto) {
   uint32_t slot = proto == IPPROTO_UDP ? PORT_FILTER_DROP_UDP : PORT_FILTER_DROP_TCP;
   __u64* n = bpf_map_lookup_elem(&port_filter_drop_map, &slot);
+  if (n) {
+    *n += 1; // per-CPU slot
+  }
+}
+
+// frag_needed_map counts the ICMPv4 Fragmentation Needed to the VIP (per CPU):
+// slot FRAG_NEEDED_FORWARDED, sent on to the destination its connection is
+// balanced to (frag_needed_dest); slot FRAG_NEEDED_DROPPED, dropped (also counted in
+// icmp_dropped_total). A map of its own for the same reason as
+// port_filter_drop_map.
+#define FRAG_NEEDED_FORWARDED 0 /* go: */
+#define FRAG_NEEDED_DROPPED 1 /* go: */
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 2);
+  __type(key, uint32_t);
+  __type(value, __u64);
+} frag_needed_map SEC(".maps");
+
+__always_inline void count_frag_needed(uint32_t slot) {
+  __u64* n = bpf_map_lookup_elem(&frag_needed_map, &slot);
   if (n) {
     *n += 1; // per-CPU slot
   }
@@ -462,6 +484,35 @@ struct {
   __type(value, uint32_t); // the member's ip_address
 } pool_flow_map SEC(".maps");
 
+// init_pool_flow_key fills key (zeroed by the caller) for the flow from
+// src_addr:src_port_be over route.
+__always_inline void init_pool_flow_key(struct pool_flow_key* key, const struct port_route_key* route, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be) {
+  key->route = *route;
+  if (src_is_v6) {
+    __builtin_memcpy(key->src_addr, src_addr, 16);
+  } else {
+    key->src_addr[10] = 0xff;
+    key->src_addr[11] = 0xff;
+    __builtin_memcpy(&key->src_addr[12], src_addr, 4);
+  }
+  key->src_port = src_port_be;
+}
+
+// pool_member_at returns the pool's member with the address ip, or NULL when it
+// is not in the pool.
+__always_inline struct destination_entry* pool_member_at(struct port_route_value* v, uint32_t ip) {
+  uint32_t n = v->num_members;
+  for (uint32_t i = 0; i < PORT_ROUTE_POOL_MAX; ++i) {
+    if (i >= n) {
+      break;
+    }
+    if (v->members[i].ip_address == ip) {
+      return &v->members[i];
+    }
+  }
+  return NULL;
+}
+
 // pick_tcp_member chooses the member for a TCP segment. An established flow goes
 // where pool_flow_map has it, while that member is in the pool. Everything else
 // is hashed (pick_pool_member): a new connection, a flow the table does not hold,
@@ -481,26 +532,12 @@ struct {
 // member joins.
 __always_inline struct destination_entry* pick_tcp_member(struct port_route_value* v, const struct port_route_key* route, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, uint8_t tcp_flags) {
   struct pool_flow_key key = {};
-  key.route = *route;
-  if (src_is_v6) {
-    __builtin_memcpy(key.src_addr, src_addr, 16);
-  } else {
-    key.src_addr[10] = 0xff;
-    key.src_addr[11] = 0xff;
-    __builtin_memcpy(&key.src_addr[12], src_addr, 4);
-  }
-  key.src_port = src_port_be;
+  init_pool_flow_key(&key, route, src_addr, src_is_v6, src_port_be);
   uint32_t* pinned = bpf_map_lookup_elem(&pool_flow_map, &key);
   if (pinned && (tcp_flags & (TH_SYN | TH_ACK)) != TH_SYN) {
-    uint32_t ip = *pinned;
-    uint32_t n = v->num_members;
-    for (uint32_t i = 0; i < PORT_ROUTE_POOL_MAX; ++i) {
-      if (i >= n) {
-        break;
-      }
-      if (v->members[i].ip_address == ip) {
-        return &v->members[i];
-      }
+    struct destination_entry* member = pool_member_at(v, *pinned);
+    if (member) {
+      return member;
     }
   }
   struct destination_entry* dest = pick_pool_member(v, config, src_addr, src_is_v6, src_port_be);
@@ -896,6 +933,10 @@ __always_inline uint32_t hash_server_id(struct lb_config* config,uint8_t* src_ip
     // debugk("DEBUG: hash_server_id: src_ip=%u, src_port=%u, connid_first=%u, hash=%u", src_ip, src_port, connid_first, hash);
     return hash;
 }
+
+// What hash_server_id takes in place of the first connection ID byte for a TCP
+// flow, which has none.
+#define TCP_HASH_CONNID 0x55
 
 __always_inline struct destination_entry* search_consistent_hash_based_destination(struct lb_config* config,uint32_t server_id) {
   // destination map is sorted by server_id, so we can use binary search
@@ -1586,7 +1627,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
         EXIT(XDP_DROP);
       }
       if (!*dest) {
-        *dest = search_consistent_hash_based_destination(config, hash_server_id(config, src_addr, ntohs(tcp->source), 0x55));
+        *dest = search_consistent_hash_based_destination(config, hash_server_id(config, src_addr, ntohs(tcp->source), TCP_HASH_CONNID));
       }
       if (!*dest) {
         ++c->tcp_no_dest_entry_total;
@@ -1734,6 +1775,89 @@ __always_inline bool is_pure_syn(void* data, void* data_end, uint8_t protocol) {
    return (TCP_FLAGS(tcp) & TH_SYN) != 0 && (TCP_FLAGS(tcp) & TH_ACK) == 0;
 }
 
+// The smallest MTU an IPv4 link may have (RFC 791).
+#define IPV4_MIN_MTU 68
+
+// frag_needed_dest returns the destination of the TCP connection that an ICMPv4
+// Fragmentation Needed to the VIP is about, or NULL when the error is to be
+// dropped. ip is the error's own header (IPv4 without options, to the VIP), in
+// bounds together with the ICMP header behind it.
+//
+// Replies go from the destination straight to the client (DSR) with the VIP as
+// their source, so a router on the way that cannot pass one tells the VIP, and
+// the error arrives here; the connection, whose path MTU must shrink, is on the
+// destination. The error quotes the reply's IP header and first 8 bytes (RFC
+// 792): from VIP:port to client:port. The destination is the one a segment from
+// that client gets on this front (handle_transport): the port route's member that
+// pool_flow_map holds for the flow, else the hashed member, else the consistent
+// hash. With several fronts the error may arrive at one that does not carry the
+// flow (its outer source is the router); that front has no entry for it, and after
+// a pool change its hash can name another member, whose kernel ignores the error.
+//
+// The table is not written: anybody can send such an error, and one must not
+// place, move or replace a flow (the lookup does mark an entry as recently used).
+//
+// Dropped:
+//   - a fragment (the other ones have no ICMP header and quote to go by);
+//   - a quote cut short, not of a TCP segment from the VIP, with IP options (the
+//     destinations send none) or of a non-first fragment (it has no ports);
+//   - a next-hop MTU no IPv4 link can have. 0 passes: a router older than RFC 1191
+//     leaves the field zero. The lower bound for what is believed is the
+//     kernel's that has the socket (net.ipv4.route.min_pmtu), and so is the check
+//     that the quoted sequence number is in flight (RFC 5927);
+//   - an error about a port the port filter does not let in;
+//   - an error that would not fit the MTU once encapsulated: an ICMP error is not
+//     answered with another (RFC 1122 3.2.2).
+// UDP is dropped too: a QUIC connection is found by its connection ID, which the
+// quote need not hold.
+__always_inline struct destination_entry* frag_needed_dest(const struct iphdr* ip, const void* data_end, struct lb_config* config) {
+  const struct icmphdr* icmp = (const struct icmphdr*)(ip + 1);
+  const struct iphdr* quote = (const struct iphdr*)(icmp + 1);
+  const struct transport_header* ports = (const struct transport_header*)(quote + 1);
+  const uint16_t least = 2 * sizeof(struct iphdr) + sizeof(struct icmphdr) + 8;
+  if ((const void*)ip + least > data_end || ntohs(ip->tot_len) < least) {
+    return NULL;
+  }
+  if ((ip->frag_off & htons(IP_MF | IP_OFFMASK)) != 0 ||
+      (data_end - (const void*)ip) + sizeof(struct iphdr) > config->mtu) {
+    return NULL;
+  }
+  uint16_t mtu = ntohs(icmp->un.frag.mtu);
+  if (mtu != 0 && mtu < IPV4_MIN_MTU) {
+    return NULL;
+  }
+  if (quote->version != 4 || quote->ihl != 5 || quote->protocol != IPPROTO_TCP ||
+      (quote->frag_off & htons(IP_OFFMASK)) != 0 || quote->saddr != config->vip_address) {
+    return NULL;
+  }
+  uint8_t* client = (uint8_t*)&quote->daddr;
+  uint16_t client_port_be = ports->dest_port;
+
+  struct port_route_key route = {};
+  route.vip[10] = 0xff;
+  route.vip[11] = 0xff;
+  __builtin_memcpy(&route.vip[12], &quote->saddr, 4);
+  route.port = ports->src_port;
+  route.proto = IPPROTO_TCP;
+  struct port_route_value* v = bpf_map_lookup_elem(&port_route_map, &route);
+  if (!v && port_filter_enforced(config, false)) {
+    return NULL;
+  }
+  if (v && v->action == PORT_ROUTE_ACTION_FORWARD) {
+    struct pool_flow_key flow = {};
+    init_pool_flow_key(&flow, &route, client, false, client_port_be);
+    uint32_t* pinned = bpf_map_lookup_elem(&pool_flow_map, &flow);
+    struct destination_entry* dest = pinned ? pool_member_at(v, *pinned) : NULL;
+    if (!dest) {
+      dest = pick_pool_member(v, config, client, false, client_port_be);
+    }
+    if (dest) {
+      return dest;
+    }
+  }
+  return search_consistent_hash_based_destination(config, hash_server_id(config, client, ntohs(client_port_be), TCP_HASH_CONNID));
+}
+
 SEC("xdp")
 int lb_main(struct xdp_md* ctx) {
   
@@ -1836,10 +1960,11 @@ int lb_main(struct xdp_md* ctx) {
         EXIT(XDP_DROP);
       }
 
-      // VIP-destined ICMPv4 echo request: answer it here (echo-reply mode) or drop
-      // it. The VIP is not assigned on this host, so passing it to the kernel would
-      // just be a wasted round-trip to the same no-response. Handled before
-      // handle_transport, which is TCP/UDP-only.
+      // VIP-destined ICMPv4. An echo request is answered here (echo-reply mode) or
+      // dropped: the VIP is not assigned on this host, so passing it to the kernel
+      // would just be a wasted round-trip to the same no-response. A Fragmentation
+      // Needed is encapsulated to the destination whose connection it is about.
+      // Handled apart from handle_transport, which is TCP/UDP-only.
       if (ip->protocol == IPPROTO_ICMP) {
         if (data + sizeof(struct ethhdr) + sizeof(struct iphdr) + sizeof(struct icmphdr) > data_end) {
           ++c->too_short_packet_total;
@@ -1851,10 +1976,20 @@ int lb_main(struct xdp_md* ctx) {
           ++c->icmp_echo_reply_total;
           EXIT(XDP_TX);
         }
-        // Everything else VIP-destined ICMP (echo with reply mode off, or any
-        // non-echo type) is dropped: the kernel has no VIP, so it cannot answer.
-        ++c->icmp_dropped_total;
-        EXIT(XDP_DROP);
+        // Of the rest (echo with reply mode off, any other type) only a
+        // Fragmentation Needed goes on; the kernel has no VIP, so it cannot answer.
+        bool frag_needed = icmp->type == ICMP_DEST_UNREACH && icmp->code == ICMP_FRAG_NEEDED;
+        dest = frag_needed ? frag_needed_dest(ip, data_end, config) : NULL;
+        if (!dest) {
+          if (frag_needed) {
+            count_frag_needed(FRAG_NEEDED_DROPPED);
+          }
+          ++c->icmp_dropped_total;
+          EXIT(XDP_DROP);
+        }
+        count_frag_needed(FRAG_NEEDED_FORWARDED);
+        total_len = ntohs(ip->tot_len);
+        goto encap;
       }
 
       // A non-first fragment carries no TCP/UDP header, so its port cannot be
@@ -1934,6 +2069,7 @@ int lb_main(struct xdp_md* ctx) {
 
 
 
+encap:
   debugk("dest ip=%pI4", &dest->ip_address);
   debugk("dest mac=%02x:%02x:%02x", dest->mac_address[0], dest->mac_address[1], dest->mac_address[2]);
   debugk("         %02x:%02x:%02x", dest->mac_address[3], dest->mac_address[4], dest->mac_address[5]);

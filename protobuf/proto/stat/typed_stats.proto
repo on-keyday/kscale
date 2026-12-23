@@ -20,6 +20,8 @@ message L4lbStat {
     bytes src_syn_ips = 5;
     uint64 port_filter_drop_total = 6;
     bytes quic_long_headers = 7;
+    uint64 frag_needed_forward_total = 8;
+    uint64 frag_needed_drop_total = 9;
 }
 
 message ConnectionStat {

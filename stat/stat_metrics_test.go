@@ -84,6 +84,10 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 		Sum: 1542,
 	}
 
+	s.FragNeededForwardTotal = uint64(10000000)
+
+	s.FragNeededDropTotal = uint64(10000000)
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -465,6 +469,10 @@ func TestL4lbStatAppendString(t *testing.T) {
 		Sum: 1542,
 	}
 
+	s.FragNeededForwardTotal = uint64(10000000)
+
+	s.FragNeededDropTotal = uint64(10000000)
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -488,6 +496,12 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "QUIC Long Header Count: ") {
 		t.Errorf("AppendString output missing metric QUIC Long Header Count")
+	}
+	if !strings.Contains(output, "Frag Needed Forward Total: ") {
+		t.Errorf("AppendString output missing metric Frag Needed Forward Total")
+	}
+	if !strings.Contains(output, "Frag Needed Drop Total: ") {
+		t.Errorf("AppendString output missing metric Frag Needed Drop Total")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

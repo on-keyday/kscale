@@ -348,6 +348,32 @@ func (lb *L4LB) GetCounters() (*StatCounters, error) {
 	return lb.bindings.ReadStatCountersAggregate()
 }
 
+// FragNeededCounts returns how many ICMPv4 Fragmentation Needed to the VIP were
+// sent on to a destination and how many were dropped, since this driver's maps
+// were created (summed over CPUs). Zero with an lb.o that predates the counts.
+func (lb *L4LB) FragNeededCounts() (forwarded, dropped uint64, err error) {
+	if forwarded, err = sumPerCPUSlot(lb.bindings.FragNeeded, FRAG_NEEDED_FORWARDED); err != nil {
+		return 0, 0, fmt.Errorf("frag needed count: %w", err)
+	}
+	if dropped, err = sumPerCPUSlot(lb.bindings.FragNeeded, FRAG_NEEDED_DROPPED); err != nil {
+		return 0, 0, fmt.Errorf("frag needed count: %w", err)
+	}
+	return forwarded, dropped, nil
+}
+
+// sumPerCPUSlot sums one uint64 slot of a per-CPU array over the CPUs.
+func sumPerCPUSlot(m *ebpf.Map, slot uint32) (uint64, error) {
+	var per []uint64
+	if err := m.Lookup(slot, &per); err != nil {
+		return 0, fmt.Errorf("slot %d: %w", slot, err)
+	}
+	var sum uint64
+	for _, n := range per {
+		sum += n
+	}
+	return sum, nil
+}
+
 func (lb *L4LB) GetSrcIPCounters() (*SrcIPCounts, error) {
 	m, totalSize, err := lb.bindings.ReadSrcIPCounters()
 	if err != nil {

@@ -688,7 +688,7 @@
 	},
 	{
 		"metric_name": "ksdk_l4lb_ebpf_icmp_dropped_total",
-		"help": "Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every non-echo ICMP to the VIP).",
+		"help": "Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed passed on to a destination).",
 		"long_name": "L4lbEbpfIcmpDroppedTotal",
 		"value_type": "counter",
 		"source_metric": "ebpf_stats",

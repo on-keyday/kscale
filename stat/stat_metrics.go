@@ -147,6 +147,10 @@ const StatPortFilterDropTotal = "port_filter_drop_total"
 
 const StatQUICLongHeaderCount = "quic_long_headers"
 
+const StatFragNeededForwardTotal = "frag_needed_forward_total"
+
+const StatFragNeededDropTotal = "frag_needed_drop_total"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
@@ -155,6 +159,8 @@ var StatMetricsL4lb = []string{
 	StatSourceIPSynCount,
 	StatPortFilterDropTotal,
 	StatQUICLongHeaderCount,
+	StatFragNeededForwardTotal,
+	StatFragNeededDropTotal,
 }
 
 var StatMetricsConnection = []string{
@@ -722,6 +728,20 @@ func AppendQUICLongHeaderCountString(buf *strings.Builder, indent string, value 
 	buf.WriteString("\n")
 }
 
+func AppendFragNeededForwardTotalString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Frag Needed Forward Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendFragNeededDropTotalString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Frag Needed Drop Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
@@ -730,6 +750,8 @@ type L4lbStat struct {
 	SourceIPSynCount                    l4lbdrv.SrcIPCounts                `json:"src_syn_ips"`
 	PortFilterDropTotal                 uint64                             `json:"port_filter_drop_total"`
 	QUICLongHeaderCount                 l4lbdrv.QUICLongCounts             `json:"quic_long_headers"`
+	FragNeededForwardTotal              uint64                             `json:"frag_needed_forward_total"`
+	FragNeededDropTotal                 uint64                             `json:"frag_needed_drop_total"`
 }
 
 type ConnectionStat struct {
@@ -920,6 +942,12 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if !(l4lbdrv.EqualQUICLongCounts(s.QUICLongHeaderCount.Map, other.QUICLongHeaderCount.Map)) {
 		return false
 	}
+	if s.FragNeededForwardTotal != other.FragNeededForwardTotal {
+		return false
+	}
+	if s.FragNeededDropTotal != other.FragNeededDropTotal {
+		return false
+	}
 	return true
 }
 
@@ -931,6 +959,8 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendSourceIPSynCountString(buf, indent, s.SourceIPSynCount)
 	AppendPortFilterDropTotalString(buf, indent, s.PortFilterDropTotal)
 	AppendQUICLongHeaderCountString(buf, indent, s.QUICLongHeaderCount)
+	AppendFragNeededForwardTotalString(buf, indent, s.FragNeededForwardTotal)
+	AppendFragNeededDropTotalString(buf, indent, s.FragNeededDropTotal)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {

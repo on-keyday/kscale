@@ -43,6 +43,8 @@ func (s *L4lbStat) ToProto() *pbstat.L4LbStat {
 	out.SrcSynIps = l4lbdrv.SrcIPCountToBytes(s.SourceIPSynCount.Map)
 	out.PortFilterDropTotal = s.PortFilterDropTotal
 	out.QuicLongHeaders = l4lbdrv.QUICLongCountToBytes(s.QUICLongHeaderCount.Map)
+	out.FragNeededForwardTotal = s.FragNeededForwardTotal
+	out.FragNeededDropTotal = s.FragNeededDropTotal
 	return out
 }
 
@@ -71,6 +73,8 @@ func (s *L4lbStat) FromProto(in *pbstat.L4LbStat) {
 	if v, err := l4lbdrv.QUICLongCountFromBytes(in.QuicLongHeaders); err == nil && v != nil {
 		s.QUICLongHeaderCount = *v
 	}
+	s.FragNeededForwardTotal = in.FragNeededForwardTotal
+	s.FragNeededDropTotal = in.FragNeededDropTotal
 }
 
 func (s *ConnectionStat) ToProto() *pbstat.ConnectionStat {
