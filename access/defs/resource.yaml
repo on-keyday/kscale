@@ -1194,8 +1194,11 @@ resources:
     #     service no connector has named yet. An ACL a service shares with
     #     open_port stays pushed while the service has connectors, so deleting
     #     the open_port entry then closes open_port's ports too.
+    #     A port whose only connected backends are containers is open while one
+    #     of them is declared with that port.
     #   - l4lb: each port is a route whose pool is the nodes of the connected
-    #     connectors, resolved like an l4_route's nodes.
+    #     connectors, resolved like an l4_route's nodes. A connector that names a
+    #     container stands for the workload nodes the container is declared on.
     # A proto:port belongs to one route: apply refuses a port another net_service
     # or an l4_route already has (and l4_route apply refuses one a net_service
     # has). The open_port deny policies (control ports, ssh) apply to net_service
@@ -1237,20 +1240,33 @@ resources:
                 fields:
                     - name: entries
                       type: "[]string"
-    # connector: one backend of a net_service — (service, node) — with a state:
-    # "connected" (the default) puts the node in the service's pool and, for the
-    # first one, opens the service's ports in the router ACL; "cut" takes the node
-    # out but keeps the declaration, so it can be connected again with one apply.
+    # connector: one backend of a net_service — (service, node) or (service,
+    # container) — with a state: "connected" (the default) puts the backend in the
+    # service's pool and, for the first one, opens the service's ports in the
+    # router ACL; "cut" takes it out but keeps the declaration, so it can be
+    # connected again with one apply. Exactly one of node and container is set.
     # node is one node selector (no wildcard) resolving like an l4_route node:
     # "net/<node>" for host processes, or a popcache node. At most one connector
     # per (service, node), at most 16 connected per service (the l4lb pool).
+    # container is the name of a declared container on the pod network. The pool
+    # then follows the container: every declared or connected workload node its
+    # node selector picks, of which the l4_route loop leaves out those where it is
+    # not up and those in maintenance, and takes at most 16. Declare the nodes
+    # (expected_node): after a start the control plane waits only for nodes it
+    # knows, up to a minute for one that is declared but down. The container is a
+    # backend only for the ports it declares itself (container ports): apply
+    # refuses to connect one that lacks a port of the service, or that shares one
+    # with another container on the same node (the node gives the port to one of
+    # them, not to the one connected), and a port it loses later is no longer
+    # sent to it. The name is what counts: a container
+    # deleted and declared again under the same name is the backend again.
     # apply refuses a service that is not declared, or whose ports the deny
     # policies refuse. Custom reconcile: read by the open_port and l4_route loops.
     - name: connector
-      description: One backend (node) of a net_service, connected or cut (declarative; feeds the router ACL and the l4lb pool)
+      description: One backend (a node, or a container wherever it runs) of a net_service, connected or cut (declarative; feeds the router ACL and the l4lb pool)
       command_name: connector
       monitor:
-          list: "List declared connectors (service, node, connected or cut)."
+          list: "List declared connectors (service, node or container, connected or cut)."
           get: "Get one declared connector by name."
       kind: resource
       rpc_service: true
@@ -1258,6 +1274,7 @@ resources:
           key: name
           declarative: true
           generated_store: true
+          revision_after: state
           verbs: [apply, get, list, delete]
           reconcile:
               custom: true
@@ -1271,6 +1288,9 @@ resources:
                 type: string
               # state: "connected" (default when empty) or "cut".
               - name: state
+                type: string
+              # container: the name of a container, instead of node.
+              - name: container
                 type: string
     # bgp_speaker: the BGP session an l4lb node keeps with the router in front of
     # it, over which the node announces its VIPs (IPv4 /32, IPv6 /128) with its

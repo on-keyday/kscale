@@ -157,6 +157,7 @@ message ResourceConnectorActionApplyArgsDTO {
     string state = 4;
     uint64 expect_revision = 5;
     bool expect_absent = 6;
+    string container = 7;
 }
 
 message ResourceConnectorActionDeleteArgsDTO {
@@ -1057,6 +1058,7 @@ message ResourceConnectorActionApplyResponseDTO {
     string node = 3;
     string state = 4;
     uint64 revision = 5;
+    string container = 6;
 }
 
 message ResourceConnectorActionDeleteResponseDTO {
@@ -1069,6 +1071,7 @@ message ResourceConnectorActionGetResponseDTO {
     string node = 3;
     string state = 4;
     uint64 revision = 5;
+    string container = 6;
 }
 
 message ResourceConnectorActionListResponseDTO {

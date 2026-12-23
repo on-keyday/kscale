@@ -639,9 +639,33 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterDnsConfig(mgr, gd, dnsConfigStore)
 	mtuStore := stores.mtu
 	service.RegisterMtu(mgr, gd, mtuStore)
+	// declaredNodes is the declared inventory, common_name -> dp_type.
+	declaredNodes := func() map[string]string {
+		resp, err := stores.expectedNode.List(ctx, &pbaccess.ResourceExpectedNodeActionListArgsDTO{})
+		if err != nil {
+			return nil
+		}
+		m := make(map[string]string, len(resp.Items))
+		for _, it := range resp.Items {
+			m[it.CommonName] = it.DpType
+		}
+		return m
+	}
+	// knownNodes adds the connected nodes to it. A connected node's dp_type wins
+	// over a stale declaration.
+	knownNodes := func() map[string]string {
+		nodes := declaredNodes()
+		if nodes == nil {
+			nodes = map[string]string{}
+		}
+		for _, n := range broker.Nodes() {
+			nodes[n.CommonName] = n.DpType
+		}
+		return nodes
+	}
 	openPortStore := stores.openPort
 	// net_service + connector: a published service (router ACL, ports) and its
-	// backend nodes, connected or cut. They are not reconciled on their own: the
+	// backends (nodes, or containers), connected or cut. They are not reconciled on their own: the
 	// router ACL and the l4lb routes are derived from them, merged into open_port's
 	// and l4_route's sets (aclSource / routeSource below feed those loops).
 	netServiceStore := stores.netService
@@ -649,7 +673,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// One lock over the applies of l4_route, net_service and connector: each checks
 	// the others' stores before it stores, and two at once could both pass.
 	publishLock := &sync.Mutex{}
-	aclSource := &netservice.ACLSource{OpenPorts: openPortStore, Services: netServiceStore, Connectors: connectorStore}
+	aclSource := &netservice.ACLSource{OpenPorts: openPortStore, Services: netServiceStore, Connectors: connectorStore, Containers: stores.container}
 	// Register the Service wrapper (generated store + hand-written Diff action, which
 	// needs the broker to query routers; it dry-runs the merged ACL set); the inner
 	// store is still used for persistence and ConfirmPush below.
@@ -707,15 +731,33 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// The Service wrapper refuses a session the l4lb could not run.
 	bgpSpeakerStore := stores.bgpSpeaker
 	service.RegisterBgpSpeaker(mgr, gd, &bgpspeaker.Service{Handlers: bgpSpeakerStore})
-	routeSource := &netservice.RouteSource{Routes: l4RouteStore, Services: netServiceStore, Connectors: connectorStore}
+	routeSource := &netservice.RouteSource{
+		Routes: l4RouteStore, Services: netServiceStore, Connectors: connectorStore, Containers: containerStore,
+		// The nodes a connector's container can be on. An undeclared node whose agent
+		// is reconnecting still counts.
+		Nodes: func() []string {
+			nodes := knownNodes()
+			for _, cn := range portReadiness.WorkloadNodes() {
+				nodes[cn] = "workload"
+			}
+			var out []string
+			for cn, dpType := range nodes {
+				if dpType == "workload" {
+					out = append(out, cn)
+				}
+			}
+			return out
+		},
+	}
+	portReadiness.Follows = routeSource.Follows
 	service.RegisterNetService(mgr, gd, &netservice.Service{
-		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore,
+		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore, Placement: routeSource.Placement,
 		Broker: broker, Cache: statCache, Ready: portReadiness, Lock: publishLock,
 		PushError: func() error {
 			return errors.Join(reconcileStatus.ResourceError("open_port"), reconcileStatus.ResourceError("l4_route"))
 		},
 	})
-	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Lock: publishLock})
+	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Placement: routeSource.Placement, Lock: publishLock})
 	netdpObjectStore := stores.netdpObject
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
 	// pod_subnet: each workload node's pod subnet; the Service wrapper refuses
@@ -770,18 +812,6 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Connected: func(cn string) bool { _, ok := broker.Find(cn); return ok },
 	}
 	service.RegisterExpectedNode(mgr, gd, expectedNodes)
-	// declaredNodes is the declared inventory, common_name -> dp_type.
-	declaredNodes := func() map[string]string {
-		resp, err := expectedNodeStore.List(ctx, &pbaccess.ResourceExpectedNodeActionListArgsDTO{})
-		if err != nil {
-			return nil
-		}
-		m := make(map[string]string, len(resp.Items))
-		for _, it := range resp.Items {
-			m[it.CommonName] = it.DpType
-		}
-		return m
-	}
 	// appStatusOf reads a node's observed lifecycle state (Running/Stopped/
 	// Initialized/Error) from the stat cache — Unknown until it has reported.
 	// Shared by the northbound app_status column and the node_run reconcile.
@@ -1064,19 +1094,15 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	netServiceStore.ConfirmPush = confirmDerived
 	connectorStore.ConfirmPush = confirmDerived
 	nodeFileStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("node_file", gen) }
-	containerStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("container", gen) }
-	// apply's pushed_to / pending_on: the declared and connected workload nodes the
-	// change targets. A connected node's dp_type wins over a stale declaration.
-	containerSvc.Nodes = func() map[string]string {
-		nodes := declaredNodes()
-		if nodes == nil {
-			nodes = map[string]string{}
-		}
-		for _, n := range broker.Nodes() {
-			nodes[n.CommonName] = n.DpType
-		}
-		return nodes
+	// A container that is a net_service's backend can open or close router ports; that
+	// push is not retried by itself, so its failure is the apply's to report. Any other
+	// container change pushes no ACL, and no open_port result has its generation.
+	containerStore.ConfirmPush = func(gen uint64) error {
+		return errors.Join(reconcileStatus.ResourceErrorSince("container", gen), reconcileStatus.ResourceErrorSince("open_port", gen))
 	}
+	// apply's pushed_to / pending_on: the declared and connected workload nodes the
+	// change targets.
+	containerSvc.Nodes = knownNodes
 	containerSvc.Reached = func(gen uint64, targets []string) ([]string, []string) {
 		return reconcileStatus.Delivery("container", gen, targets)
 	}

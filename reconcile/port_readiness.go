@@ -80,6 +80,11 @@ type PortReadiness struct {
 	now        func() time.Time
 	// Drains is the nodes in maintenance; set before the loops start (nil: none).
 	Drains *NodeDrains
+	// Follows reports whether the workload node cn is in the pool of the port
+	// because a container is declared there (netservice.RouteSource.Follows), and
+	// not because a declaration names the node. Set before the loops start (nil:
+	// every member is named).
+	Follows func(cn, proto string, port uint16) bool
 
 	mu       sync.Mutex
 	nodes    map[string]nodeSeen            // node CN -> its last answer (no entry: none yet)
@@ -224,10 +229,13 @@ func (r *PortReadiness) PortState(addr netip.Addr, proto string, port uint16) (l
 		}
 		for _, name := range here {
 			s, why := r.containerState(cn, name)
+			if s == l4route.PortUnreported && (r.Follows == nil || !r.Follows(cn, proto, port)) {
+				s = l4route.PortUnknown
+			}
 			if s == l4route.PortReady {
 				return s, ""
 			}
-			// The best of them: unknown, then settling, then down.
+			// The best of them: unknown, then unreported, then settling, then down.
 			if reason == "" || s < state {
 				state, reason = s, why
 			}
@@ -235,6 +243,11 @@ func (r *PortReadiness) PortState(addr netip.Addr, proto string, port uint16) (l
 	}
 	return state, reason
 }
+
+// WorkloadNodes is the workload nodes that are connected, or were a moment ago:
+// one whose agent reconnects is not gone from a pool that is derived from its
+// container's node selector (netservice.Placement).
+func (r *PortReadiness) WorkloadNodes() []string { return r.known() }
 
 // known is the connected workload nodes and those whose last answer still counts.
 func (r *PortReadiness) known() []string {
@@ -270,7 +283,7 @@ func (r *PortReadiness) containerState(cn, name string) (l4route.PortState, stri
 	defer r.mu.Unlock()
 	node, answered := r.nodes[cn]
 	if !answered {
-		return l4route.PortUnknown, fmt.Sprintf("node %s has not reported its containers yet", cn)
+		return l4route.PortUnreported, fmt.Sprintf("node %s has not reported its containers yet", cn)
 	}
 	if !r.trusted(node) {
 		return l4route.PortUnknown, fmt.Sprintf("node %s has not reported its containers for %v", cn, portReadinessTrust)

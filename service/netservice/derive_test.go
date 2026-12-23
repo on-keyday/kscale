@@ -202,7 +202,7 @@ func TestRoutesL4RouteWins(t *testing.T) {
 	s.route(t, "gpu", "tcp:8443", "net/g9")
 	s.service(t, "web", "edge", "tcp:8443", "tcp:9000")
 	s.connector(t, "web-g1", "web", "net/g1", "connected")
-	routes, problems := netservice.Routes(s.l4.Desired(), s.svc.Desired(), s.con.Desired())
+	routes, problems := netservice.Routes(s.l4.Desired(), s.svc.Desired(), s.con.Desired(), netservice.Placement{})
 	got := map[string][]string{}
 	for _, r := range routes {
 		got[r.Port] = l4route.Members(r.Node, r.Nodes)
@@ -228,7 +228,7 @@ func TestDeriveDropsDeniedPorts(t *testing.T) {
 	if got, want := s.routes(), map[string][]string{"tcp:8443": {"net/g1"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("routes = %v, want %v", got, want)
 	}
-	_, problems := netservice.Routes(nil, s.svc.Desired(), s.con.Desired())
+	_, problems := netservice.Routes(nil, s.svc.Desired(), s.con.Desired(), netservice.Placement{})
 	if len(problems) != 2 {
 		t.Errorf("problems = %v, want the two denied ports", problems)
 	}

@@ -53,7 +53,7 @@ func (s *ConnectorGated) authorize(ctx context.Context, action string, args []ac
 func (s *ConnectorGated) Apply(ctx context.Context, req *pbaccess.ResourceConnectorActionApplyArgsDTO) (resp *pbaccess.ResourceConnectorActionApplyResponseDTO, err error) {
 	change := audit.ChangeRecord{Resource: "connector", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("service", req.Service), access.NewAttribute("node", req.Node), access.NewAttribute("state", req.State), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("service", req.Service), access.NewAttribute("node", req.Node), access.NewAttribute("state", req.State), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("container", req.Container)}); err != nil {
 		return nil, err
 	}
 	change.Outcome = audit.ChangeFailed // unless Inner returns

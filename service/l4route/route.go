@@ -125,6 +125,10 @@ const (
 	// PortUnknown: a container declares the port there, but its node has not
 	// reported its containers, or not for too long.
 	PortUnknown
+	// PortUnreported: as PortUnknown, of a node that is a member only because a
+	// container is declared on it, not because someone named it, and that has
+	// never said whether the container is there.
+	PortUnreported
 	// PortSettling: the container came up too recently to be ready.
 	PortSettling
 	// PortNotReady: a container declares the port there and is not up.
@@ -185,6 +189,8 @@ type Target struct {
 	// DrainKept is the members in Members although their node is in maintenance:
 	// no other member can take over.
 	DrainKept []Member
+	// Full lists the members left out only because the pool has MaxNodes others.
+	Full []Member
 }
 
 // Resolve resolves one declaration: each node selector must name exactly one
@@ -225,6 +231,15 @@ type Target struct {
 // Nor is a port handed over to a member that is only held, which may be dead; one
 // that took over before is trusted while held. Otherwise the drained members count as the others (DrainKept): the node is still
 // there, and leaving it out would end the service before the maintenance does.
+//
+// A member that is PortUnreported waits outside a pool that has another member
+// which may be up: a container just declared on more nodes is not up there yet.
+// Otherwise it counts as PortUnknown.
+//
+// Of more than MaxNodes members left after all that (the nodes of a net_service's
+// container; a declaration cannot name so many) the pool takes those of the last
+// pool first, then the others in order: a node that comes back does not push
+// another one out.
 func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache StatSource, ready Readiness) (Target, error) {
 	proto, port, err := ParsePort(it.Port)
 	if err != nil {
@@ -287,6 +302,7 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	if len(t.Members) == 0 {
 		return t, fmt.Errorf("no node resolves: %s", strings.Join(append(slices.Clone(t.Unresolved), t.DrainedAway...), "; "))
 	}
+	t.judgeUnreported(last, states)
 	if ready != nil {
 		states, reasons = t.leaveOutDrained(ready, last, holding, states, reasons)
 	}
@@ -321,6 +337,7 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	case len(kept) > 0:
 		t.Members = kept
 	}
+	t.limit(last)
 	if ready != nil {
 		for _, m := range t.Members {
 			if ready.Drained(m.Node) {
@@ -329,6 +346,46 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 		}
 	}
 	return t, nil
+}
+
+// judgeUnreported replaces PortUnreported in states (see Resolve).
+func (t *Target) judgeUnreported(last []netip.Addr, states []PortState) {
+	others := slices.ContainsFunc(states, func(s PortState) bool { return s != PortUnreported && s != PortNotReady })
+	for i, m := range t.Members {
+		if states[i] != PortUnreported {
+			continue
+		}
+		states[i] = PortUnknown
+		if others && len(last) > 0 && !slices.Contains(last, m.Dest.IPAddr) {
+			states[i] = PortNotReady
+		}
+	}
+}
+
+// limit moves the members past MaxNodes from t.Members to t.Full (see Resolve).
+func (t *Target) limit(last []netip.Addr) {
+	if len(t.Members) <= MaxNodes {
+		return
+	}
+	free := MaxNodes // the places not taken by members of the last pool
+	for _, m := range t.Members {
+		if slices.Contains(last, m.Dest.IPAddr) {
+			free--
+		}
+	}
+	var pool []Member
+	for _, m := range t.Members {
+		inLast := slices.Contains(last, m.Dest.IPAddr)
+		if len(pool) == MaxNodes || !inLast && free <= 0 {
+			t.Full = append(t.Full, m)
+			continue
+		}
+		if !inLast {
+			free--
+		}
+		pool = append(pool, m)
+	}
+	t.Members = pool
 }
 
 // leaveOutDrained moves the members in maintenance from t.Members to t.Drained if
@@ -387,7 +444,8 @@ func resolveMember(sel string, broker *dpbroker.Broker, cache StatSource) (Membe
 }
 
 // NotReadyNotes is the diff lines about members that are not ready, or not known
-// to be, do not resolve and stay for a moment, or are in maintenance, each
+// to be, do not resolve and stay for a moment, are in maintenance, or do not fit
+// in the pool, each
 // starting with prefix.
 func (t Target) NotReadyNotes(prefix string) []string {
 	var out []string
@@ -408,6 +466,9 @@ func (t Target) NotReadyNotes(prefix string) []string {
 	}
 	for _, m := range t.DrainKept {
 		out = append(out, fmt.Sprintf("%s: node in maintenance, still sent to (no other node is ready): %s", prefix, m.Node))
+	}
+	for _, m := range t.Full {
+		out = append(out, fmt.Sprintf("%s: the pool is full (%d nodes), left out: %s", prefix, MaxNodes, m.Node))
 	}
 	if t.FailOpen {
 		var to []string

@@ -295,6 +295,8 @@ func (d downAt) PortState(addr netip.Addr, _ string, _ uint16) (PortState, strin
 		return PortReady, ""
 	case "?":
 		return PortUnknown, "not reported yet"
+	case "unreported":
+		return PortUnreported, "not reported yet"
 	case "new":
 		return PortSettling, "just came up"
 	default:
@@ -343,6 +345,11 @@ func TestResolveReadiness(t *testing.T) {
 		{"one up, one new in the pool", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "new"}, []string{g1, g2}, 0, false, 0, "198.51.100.1"},
 		{"both new, one in the pool", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "new", "198.51.100.2": "new"}, []string{g1, g2}, 0, false, 0, "198.51.100.1"},
 		{"one down, one new", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED", "198.51.100.2": "new"}, []string{g2}, 1, false, 0, "198.51.100.1"},
+		{"one up, one unreported", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "unreported"}, []string{g2}, 1, false, 0, "198.51.100.2"},
+		{"one up, one unreported in the pool", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "unreported"}, []string{g1, g2}, 0, false, 1, "198.51.100.1"},
+		{"one up, one unreported, nothing sent before", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "unreported"}, []string{g1, g2}, 0, false, 1, ""},
+		{"one down, one unreported", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "unreported", "198.51.100.2": "EXITED"}, []string{g1}, 1, false, 1, "198.51.100.2"},
+		{"one new, one unreported", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "unreported", "198.51.100.2": "new"}, []string{g2}, 1, false, 0, "198.51.100.2"},
 		{"single node new", []string{"net/g1"}, downAt{"198.51.100.1": "new"}, []string{g1}, 0, false, 0, ""},
 		{"single node down", []string{"net/g1"}, downAt{"198.51.100.1": "EXITED"}, []string{g1}, 1, true, 0, ""},
 	} {
@@ -361,6 +368,54 @@ func TestResolveReadiness(t *testing.T) {
 		if strings.Join(got, " ") != strings.Join(c.members, " ") || len(tg.NotReady) != c.notReady || tg.FailOpen != c.failOpen || len(tg.Unknown) != c.unknown {
 			t.Errorf("%s: %+v", c.name, tg)
 		}
+	}
+}
+
+// TestResolveFull: of more nodes than a pool takes, those that are down take no
+// place, those of the last pool keep theirs, and the rest is reported.
+func TestResolveFull(t *testing.T) {
+	b, cache := dpbroker.New(), statMap{}
+	it := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "tcp:8443"}
+	addr := func(i int) string { return fmt.Sprintf("198.51.100.%d", i+1) }
+	for i := range MaxNodes + 3 {
+		cn := fmt.Sprintf("g%02d.workload.dp.system.kscale.local", i)
+		b.Add("workload", connectedPeer(t, cn))
+		cache[cn] = reported(addr(i))
+		it.Nodes = append(it.Nodes, cn)
+	}
+	resolve := func(r Readiness) (pool []string, tg Target) {
+		tg, err := Resolve(it, b, cache, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range tg.Members {
+			pool = append(pool, m.Node)
+		}
+		return pool, tg
+	}
+	for _, r := range []Readiness{nil, downAt{}} {
+		if pool, tg := resolve(r); strings.Join(pool, " ") != strings.Join(it.Nodes[:MaxNodes], " ") || len(tg.Full) != 3 {
+			t.Errorf("all ready: %v, full %v", pool, tg.Full)
+		}
+	}
+	down := downAt{addr(0): "EXITED"}
+	pool, tg := resolve(down)
+	if strings.Join(pool, " ") != strings.Join(it.Nodes[1:MaxNodes+1], " ") || len(tg.Full) != 2 {
+		t.Fatalf("g00 down: %v, full %v", pool, tg.Full)
+	}
+	if notes := strings.Join(tg.NotReadyNotes("svc"), "\n"); !strings.Contains(notes, "svc: the pool is full (16 nodes), left out: g17.") {
+		t.Errorf("notes: %s", notes)
+	}
+	last := withLast{downAt: downAt{}}
+	for _, m := range tg.Members {
+		last.last = append(last.last, m.Dest.IPAddr)
+	}
+	if again, tg := resolve(last); strings.Join(again, " ") != strings.Join(pool, " ") || len(tg.Full) != 3 {
+		t.Errorf("g00 back: %v, want the pool of before %v", again, pool)
+	}
+	last.last = last.last[1:] // g01 was not in it: its place goes to the first that waits
+	if again, _ := resolve(last); again[0] != it.Nodes[0] || again[1] != it.Nodes[2] || len(again) != MaxNodes {
+		t.Errorf("one place free: %v", again)
 	}
 }
 

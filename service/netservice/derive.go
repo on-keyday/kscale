@@ -1,9 +1,10 @@
 // Package netservice is the net_service resource and the derivation that turns
 // net_services and their connectors into the router ACL (merged into open_port's
 // ACLs) and the l4lb port table (merged into the l4_routes). A net_service names
-// what is published (router ACL, ports); each connector names one backend node
-// and whether it is connected or cut. A service's ports are open, and routed to
-// the pool of its connected nodes, while at least one connector is connected.
+// what is published (router ACL, ports); each connector names one backend, a node
+// or a container, and whether it is connected or cut. A service's ports are open,
+// and routed to the pool of its connected backends' nodes, while at least one
+// connector is connected (backends.go: the nodes of a container).
 package netservice
 
 import (
@@ -33,7 +34,7 @@ type (
 	routeDTO     = pbaccess.ResourceL4RouteActionGetResponseDTO
 )
 
-// IsConnected reports whether a connector state puts its node in the pool.
+// IsConnected reports whether a connector state puts its backend in the pool.
 func IsConnected(state string) bool { return state == "" || state == StateConnected }
 
 // ParsePorts checks a service's ports and returns them as canonical
@@ -131,20 +132,6 @@ func hasConnector(conns []*connectorDTO) map[string]bool {
 	return out
 }
 
-// connectedNodes is each service's connected node selectors, in connector-name
-// order.
-func connectedNodes(conns []*connectorDTO) map[string][]string {
-	sorted := append([]*connectorDTO(nil), conns...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	out := map[string][]string{}
-	for _, c := range sorted {
-		if IsConnected(c.State) {
-			out[c.Service] = append(out[c.Service], c.Node)
-		}
-	}
-	return out
-}
-
 func sortedServices(services []*serviceDTO) []*serviceDTO {
 	out := append([]*serviceDTO(nil), services...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -172,18 +159,19 @@ func openPorts(s *serviceDTO) []string {
 
 // ACLs is the router ACL set to push: every open_port ACL as declared, with the
 // ports of each service that has a connected connector added to its acl_name
-// (an entry open_port already lists is not repeated). The ACL of a service with
+// (an entry open_port already lists is not repeated); a port whose only connected
+// backends are containers is added while one of them is declared with it. The ACL of a service with
 // connectors that are all cut is present with no port from it, so the router
 // closes what it opened. A service no connector names yet adds nothing: the
 // router's ACL is left alone until the service is first connected (a typo in
 // acl_name, or an ACL kept by hand, is not synced to empty). A port the deny
 // policies refuse is left out. Sorted by ACL name.
-func ACLs(openPortACLs []*aclDTO, services []*serviceDTO, conns []*connectorDTO) []*aclDTO {
+func ACLs(openPortACLs []*aclDTO, services []*serviceDTO, conns []*connectorDTO, containers []*containerDTO) []*aclDTO {
 	byName := map[string]*aclDTO{}
 	for _, a := range openPortACLs {
 		byName[a.AclName] = &aclDTO{AclName: a.AclName, Ports: append([]string(nil), a.Ports...), Revision: a.Revision}
 	}
-	connected := connectedNodes(conns)
+	connected := connectedBackends(conns, containers)
 	named := hasConnector(conns)
 	for _, s := range sortedServices(services) {
 		if s.AclName == "" || !named[s.Name] {
@@ -194,10 +182,7 @@ func ACLs(openPortACLs []*aclDTO, services []*serviceDTO, conns []*connectorDTO)
 			a = &aclDTO{AclName: s.AclName, Ports: []string{}}
 			byName[s.AclName] = a
 		}
-		if len(connected[s.Name]) == 0 {
-			continue
-		}
-		for _, p := range openPorts(s) {
+		for _, p := range connected[s.Name].opened(s) {
 			if !contains(a.Ports, p) {
 				a.Ports = append(a.Ports, p)
 			}
@@ -243,14 +228,16 @@ func Claims(services []*serviceDTO) []*routeDTO {
 
 // Routes is the l4lb route set: every l4_route as declared, then one route per
 // port of each service that has a connected connector, whose nodes are the
-// connected connectors' nodes (in connector-name order). A derived route is
+// connected connectors' nodes (in connector-name order), then the nodes pl gives
+// for their containers. A derived route is
 // left out, and the reason returned, when its port is denied by policy, when
 // an l4_route or an earlier service (by name) already routes the port, when the
-// set would pass l4route.MaxRoutes; a pool past l4route.MaxNodes is cut to it.
+// set would pass l4route.MaxRoutes, or when none of its containers has the port;
+// named nodes past l4route.MaxNodes are cut to it.
 // Apply refuses all of these; they can still meet here through a restored
 // desired state or a policy added later, and one bad route must not make every
 // l4lb refuse the whole set.
-func Routes(l4Routes []*routeDTO, services []*serviceDTO, conns []*connectorDTO) (out []*routeDTO, problems []string) {
+func Routes(l4Routes []*routeDTO, services []*serviceDTO, conns []*connectorDTO, pl Placement) (out []*routeDTO, problems []string) {
 	owner := map[string]string{}
 	for _, r := range l4Routes {
 		out = append(out, r)
@@ -258,16 +245,16 @@ func Routes(l4Routes []*routeDTO, services []*serviceDTO, conns []*connectorDTO)
 			owner[fmt.Sprintf("%s:%d", proto, port)] = r.Name
 		}
 	}
-	connected := connectedNodes(conns)
+	connected := connectedBackends(conns, pl.Containers)
 	for _, s := range sortedServices(services) {
-		nodes := connected[s.Name]
-		if len(nodes) == 0 {
+		b := connected[s.Name]
+		if b.empty() {
 			continue
 		}
 		name := RouteName(s.Name)
-		if len(nodes) > l4route.MaxNodes {
-			problems = append(problems, fmt.Sprintf("%s: %d connected nodes, the pool takes the first %d", name, len(nodes), l4route.MaxNodes))
-			nodes = nodes[:l4route.MaxNodes]
+		if len(b.nodes) > l4route.MaxNodes {
+			problems = append(problems, fmt.Sprintf("%s: %d connected nodes, the pool takes the first %d", name, len(b.nodes), l4route.MaxNodes))
+			b.nodes = b.nodes[:l4route.MaxNodes]
 		}
 		ports, err := ParsePorts(s.Ports)
 		if err != nil {
@@ -287,8 +274,15 @@ func Routes(l4Routes []*routeDTO, services []*serviceDTO, conns []*connectorDTO)
 			case len(out) >= l4route.MaxRoutes:
 				problems = append(problems, fmt.Sprintf("%s %s: the l4lb takes at most %d routes: not routed", name, p, l4route.MaxRoutes))
 			default:
+				nodes, why := b.members(p, pl)
+				for _, w := range why {
+					problems = append(problems, fmt.Sprintf("%s %s: %s", name, p, w))
+				}
+				if len(nodes) == 0 {
+					continue
+				}
 				owner[p] = name
-				out = append(out, &routeDTO{Name: name, Port: p, Nodes: append([]string(nil), nodes...)})
+				out = append(out, &routeDTO{Name: name, Port: p, Nodes: nodes})
 			}
 		}
 	}

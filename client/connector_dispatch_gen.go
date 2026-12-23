@@ -35,6 +35,7 @@ func DispatchConnector(ctx context.Context, c pb.ConnectorServiceClient, action 
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		dto.Container = args["container"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

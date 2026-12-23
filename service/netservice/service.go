@@ -25,8 +25,11 @@ type Service struct {
 	Connectors Lister[*connectorDTO]
 	L4Routes   Lister[*routeDTO]
 	OpenPorts  Lister[*aclDTO]
-	Broker     *dpbroker.Broker
-	Cache      l4route.StatSource
+	// Placement is where the connectors' containers run (RouteSource.Placement).
+	// Optional: without it no container is a backend.
+	Placement func() Placement
+	Broker    *dpbroker.Broker
+	Cache     l4route.StatSource
 	// Ready judges the nodes' receivers of the ports (l4route.Resolve). Optional.
 	Ready l4route.Readiness
 	// PushError reports the last push failures of the loops the services feed
@@ -41,7 +44,8 @@ type Service struct {
 var _ pb.NetServiceServiceServer = (*Service)(nil)
 
 // Apply refuses a malformed declaration, a port another service or an l4_route
-// already has, and a set the l4lb cannot take, before it is stored.
+// already has, a port that a connected container of the service does not declare,
+// and a set the l4lb cannot take, before it is stored.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceActionApplyArgsDTO) (*pbaccess.ResourceNetServiceActionApplyResponseDTO, error) {
 	if err := Validate(req.Name, req.AclName, req.Ports); err != nil {
 		return nil, fmt.Errorf("net_service %q: %w", req.Name, err)
@@ -75,6 +79,19 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceAct
 	if n := len(set) + len(mine); n > l4route.MaxRoutes {
 		return nil, fmt.Errorf("net_service %q: %d routes with it: the l4lb takes at most %d", req.Name, n, l4route.MaxRoutes)
 	}
+	if s.Placement != nil && s.Connectors != nil {
+		for _, c := range connectedBackends(s.Connectors.Desired(), s.Placement().Containers)[req.Name].containers {
+			for _, r := range mine {
+				// One that is gone does not block the service: diff reports it.
+				if c.item == nil {
+					continue
+				}
+				if err := c.check(r.Port); err != nil {
+					return nil, fmt.Errorf("net_service %q: a connected backend cannot serve %s: %w (change the container first, or cut its connector)", req.Name, r.Port, err)
+				}
+			}
+		}
+	}
 	return s.Handlers.Apply(ctx, req)
 }
 
@@ -105,6 +122,9 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceAc
 //
 //	<service>: no connected connector: ports closed
 //	net_service/<service> <proto:port>: denied by policy | already routed by <x> | ...: not routed
+//	net_service/<service> <proto:port>: container <name> is not declared | does not declare port <port> | ...: not a backend
+//	net_service/<service> <proto:port>: container <name>: its node selector <selector> picks no declared or connected workload node
+//	net_service/<service> <proto:port>: container <name>: the port is also declared by <container> on <node>, ...: only one of them gets it there
 //	net_service/<service> <proto:port>: node unresolved: <selector>: <why>
 //	net_service/<service> <proto:port>: node unresolved, sent to for a moment more: <selector>: <why>
 //	net_service/<service> <proto:port>: node not ready: <selector>: <why>
@@ -113,6 +133,7 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceAc
 //	net_service/<service> <proto:port>: node in maintenance, left out: <node>
 //	net_service/<service> <proto:port>: node in maintenance, unresolved: <selector>: <why>
 //	net_service/<service> <proto:port>: node in maintenance, still sent to (no other node is ready): <node>
+//	net_service/<service> <proto:port>: the pool is full (16 nodes), left out: <node>
 //	net_service/<service> <proto:port>: no node resolves (the port falls back to the popcache hash)
 //	<service> <proto:port>: also opened by open_port <acl>: cutting the connectors does not close it
 //	push: <error>
@@ -131,13 +152,17 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceNetServiceAction
 		l4 = s.L4Routes.Desired()
 	}
 	var entries []string
-	connected := connectedNodes(conns)
+	var pl Placement
+	if s.Placement != nil {
+		pl = s.Placement()
+	}
+	connected := connectedBackends(conns, pl.Containers)
 	for _, svc := range services {
-		if len(connected[svc.Name]) == 0 {
+		if connected[svc.Name].empty() {
 			entries = append(entries, fmt.Sprintf("%s: no connected connector: ports closed", svc.Name))
 		}
 	}
-	routes, problems := Routes(l4, services, conns)
+	routes, problems := Routes(l4, services, conns, pl)
 	entries = append(entries, problems...)
 	for _, r := range routes[len(l4):] {
 		if s.Broker == nil || s.Cache == nil {

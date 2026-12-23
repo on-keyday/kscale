@@ -51,10 +51,11 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceConnectorAct
 		return nil, err
 	}
 	obj := &pbaccess.ResourceConnectorActionGetResponseDTO{
-		Name:    req.Name,
-		Service: req.Service,
-		Node:    req.Node,
-		State:   req.State,
+		Name:      req.Name,
+		Service:   req.Service,
+		Node:      req.Node,
+		State:     req.State,
+		Container: req.Container,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -62,11 +63,12 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceConnectorAct
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceConnectorActionApplyResponseDTO{
-		Name:     req.Name,
-		Service:  req.Service,
-		Node:     req.Node,
-		State:    req.State,
-		Revision: obj.Revision,
+		Name:      req.Name,
+		Service:   req.Service,
+		Node:      req.Node,
+		State:     req.State,
+		Revision:  obj.Revision,
+		Container: req.Container,
 	}
 	h.mu.Unlock()
 	h.notify()

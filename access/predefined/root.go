@@ -728,7 +728,7 @@ var ResourceNetServiceActionDiff = access.NewAction("diff", []string{})
 
 const ResourceConnector = "connector"
 
-var ResourceConnectorActionApply = access.NewAction("apply", []string{"name", "service", "node", "state", "expect_revision", "expect_absent"})
+var ResourceConnectorActionApply = access.NewAction("apply", []string{"name", "service", "node", "state", "expect_revision", "expect_absent", "container"})
 
 const ResourceConnectorActionApplyArgName = "name"
 const ResourceConnectorActionApplyArgService = "service"
@@ -736,6 +736,7 @@ const ResourceConnectorActionApplyArgNode = "node"
 const ResourceConnectorActionApplyArgState = "state"
 const ResourceConnectorActionApplyArgExpectRevision = "expect_revision"
 const ResourceConnectorActionApplyArgExpectAbsent = "expect_absent"
+const ResourceConnectorActionApplyArgContainer = "container"
 
 var ResourceConnectorActionGet = access.NewAction("get", []string{"name"})
 

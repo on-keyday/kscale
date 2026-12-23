@@ -17,6 +17,7 @@ import (
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service/connector"
 	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/netservice"
@@ -389,7 +390,7 @@ func TestPortReadinessNetService(t *testing.T) {
 	f := newPRFixture(t)
 	routes, problems := netservice.Routes(nil,
 		[]*pbaccess.ResourceNetServiceActionGetResponseDTO{{Name: "web", AclName: "edge", Ports: []string{"tcp:8081"}}},
-		[]*pbaccess.ResourceConnectorActionGetResponseDTO{{Name: "a", Service: "web", Node: "workload/g1"}, {Name: "b", Service: "web", Node: "workload/g2"}})
+		[]*pbaccess.ResourceConnectorActionGetResponseDTO{{Name: "a", Service: "web", Node: "workload/g1"}, {Name: "b", Service: "web", Node: "workload/g2"}}, netservice.Placement{})
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -398,6 +399,65 @@ func TestPortReadinessNetService(t *testing.T) {
 	f.join()
 	f.pass()
 	f.want("g1 down", prTwo)
+}
+
+// TestPortReadinessContainerBackend: the pool of a net_service whose connector
+// names the container is the nodes that report it up. A node the container is
+// newly declared on, or that just connected, is not sent to before it said that
+// the container is there, and one that leaves is out after the usual hold.
+func TestPortReadinessContainerBackend(t *testing.T) {
+	f := newPRFixture(t)
+	f.ctrs.items[0].Node = "workload/g1"
+	services, conns := netservice.New(), connector.New()
+	ctx := context.Background()
+	if _, err := services.Apply(ctx, &pbaccess.ResourceNetServiceActionApplyArgsDTO{Name: "web", AclName: "edge", Ports: []string{"tcp:8081"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conns.Apply(ctx, &pbaccess.ResourceConnectorActionApplyArgsDTO{Name: "web", Service: "web", Container: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	src := &netservice.RouteSource{Routes: l4route.New(), Services: services, Connectors: conns, Containers: f.ctrs, Nodes: f.ready.WorkloadNodes}
+	f.ready.Follows = src.Follows
+	update := func() { f.routes.items = src.Desired(); f.change() }
+	pass := func() { f.pass(); update() }
+
+	update()
+	f.states[prW2] = ""
+	f.join()
+	update()
+	f.want("nothing answered yet (startup hold)")
+	pass()
+	f.want("on g1", prOne)
+
+	f.ctrs.items[0].Node = "workload/*"
+	update()
+	f.want("declared on g2, which has not answered", prOne)
+	pass()
+	f.want("g2 has not created it", prOne)
+	f.states[prW2] = "RUNNING"
+	pass()
+	f.want("g2 settling", prOne)
+	f.now = f.now.Add(portReadinessSettle)
+	pass()
+	f.want("g2 up", prOne, prBoth)
+
+	delete(f.cache, prW2)
+	f.leave2()
+	for i := 0; len(f.b.List("workload")) != 1; i++ {
+		if i > 1000 {
+			t.Fatal("g2 never left the broker")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	pass()
+	f.want("g2 away, held", prOne, prBoth)
+	f.now = f.now.Add(memberHold)
+	pass()
+	f.want("g2 gone", prOne, prBoth, prOne)
+
+	f.ctrs.items = nil
+	pass()
+	f.want("container deleted", prOne, prBoth, prOne, []string{})
 }
 
 // run starts Run in a synctest bubble (its clock is the fixture's) and returns
