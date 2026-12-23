@@ -8,8 +8,9 @@ import (
 )
 
 // ValidateActionArgs checks each supplied value against its arg's declared type — the
-// same parses the generated dispatch performs (parseStringList for []string, strconv
-// for ints, time.ParseDuration for durations) — so a malformed value is rejected BEFORE the
+// same parses the generated dispatch performs (parseStringList for []string,
+// strconv.ParseUint for uint32 and ParseInt for the other ints, time.ParseDuration for
+// durations) — so a malformed value is rejected BEFORE the
 // request is built (e.g. by the TUI the moment you submit a form, instead of failing
 // only at apply). Blank values are skipped (treated as unset). Unknown args are ignored
 // (arg-name validity is a separate, structural check). Returns the first problem, or nil.
@@ -48,8 +49,15 @@ func validateArgValue(a ArgSpec, v string) error {
 		if _, err := time.ParseDuration(v); err != nil {
 			return fmt.Errorf("%s: invalid duration %q (e.g. 5m, 1h30m)", a.Name, v)
 		}
+	case "uint32":
+		// The same strconv call the dispatch emits for a uint32 arg
+		// (intArgParseExpr in access/generator/clientdispatch_gen.go). ParseInt would
+		// accept "-1" or 4294967296 here, and only the apply would refuse them.
+		if _, err := strconv.ParseUint(v, 10, 32); err != nil {
+			return fmt.Errorf("%s: %q is not a whole number in 0..4294967295", a.Name, v)
+		}
 	case "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64":
+		"uint", "uint8", "uint16", "uint64":
 		if _, err := strconv.ParseInt(v, 10, 64); err != nil {
 			return fmt.Errorf("%s: %q is not a whole number", a.Name, v)
 		}
