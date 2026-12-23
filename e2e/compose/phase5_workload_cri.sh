@@ -58,5 +58,18 @@ for i in 1 2 3; do
 	[ "$body" = "workload-ok" ] && ok=$((ok+1))
 done
 
+echo "=== a command that does not exist: container diff says why it does not start ==="
+cli --resource container --op apply --name nocmd --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --restart always --command '["/no/such/command"]' >/dev/null
+why='nocmd: .*Container/StartFailed: start container: .*/no/such/command'
+i=0
+until out=$(cli --resource container --op diff) && echo "$out" | grep -q "$why"; do
+	i=$((i+1)); [ $i -gt 20 ] && { echo "FAIL: container diff does not say why nocmd does not start" >&2; echo "$out" >&2; exit 1; }
+	sleep 3
+done
+echo "$out"
+if echo "$out" | grep -q ' web: '; then echo "FAIL: web drifted while nocmd failed" >&2; exit 1; fi
+must --resource container --op delete --name nocmd
+
 echo "=== result ==="
 if [ "$ok" -eq 3 ]; then echo "PASS: 3/3 VIP:8080 reached the CRI workload"; else echo "FAIL: $ok/3"; exit 1; fi

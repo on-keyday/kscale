@@ -91,10 +91,24 @@ message WorkloadServiceApplyContainersRequest {
     uint64 generation = 3;
 }
 
+// ContainerProblem is one part of a container's declaration that the node does
+// not have in force, and why. It is a Kubernetes condition reduced to the ones
+// that do not hold (so without a status), under an area that names the part.
+// A new kind of failure is a new area or reason, not a new field (workload/problem.go
+// has them all): a reader shows ones it does not know as they are.
+message WorkloadServiceContainerProblem {
+    string area = 1; // "Container" | "PodNetwork" | "LocalPorts"
+    string reason = 2; // for programs: "CreateFailed", "EnvFileFailed", "PodNotFenced", ...
+    string message = 3; // for people: one line; no value of an env file or a secret
+    int64 since_unix_ms = 4; // when the area was first seen failing
+    uint32 failures = 5; // checks in a row that found it failing since
+}
+
 // ContainerStatus is the observed state of one managed container. A desired
 // container whose image is still being pulled in the background also gets an
 // entry: with no container yet (container_id/state empty) or, when it replaces a
 // running one, on that container's entry with pull_image naming the next image.
+// So does one with problems.
 message WorkloadServiceContainerStatus {
     string name = 1;
     string container_id = 2;
@@ -133,6 +147,10 @@ message WorkloadServiceContainerStatus {
     string update_state = 19;
     string update_reason = 20; // ROLLED_BACK, FAILED: why; PENDING: why it has not begun
     int64 update_deadline_unix_ms = 21; // PENDING: when it fails (0 = it has not begun)
+    // The parts of the declaration that are not in force. None = all are, or an
+    // agent that predates the field. Not repeated here is what the fields above
+    // report: a pull, the limits, an exit after a start that worked, an update's state.
+    repeated WorkloadServiceContainerProblem problems = 22;
 }
 
 message WorkloadServiceListContainersResponse {

@@ -131,3 +131,36 @@ func TestNodeDiffShowsUpdates(t *testing.T) {
 		t.Fatalf("diff:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// Each problem a node reports is in the container's line, whatever the rest of the
+// line says; one that the update's note already tells is not told twice.
+func TestNodeDiffShowsProblems(t *testing.T) {
+	desired := map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}
+	for _, n := range []string{"local", "missing", "start", "update"} {
+		desired[n] = &pbaccess.ResourceContainerActionGetResponseDTO{Name: n, Image: "i"}
+	}
+	one := func(area, reason, message string) []*pb.WorkloadServiceContainerProblem {
+		return []*pb.WorkloadServiceContainerProblem{{Area: area, Reason: reason, Message: message, Failures: 1}}
+	}
+	missing := one("Container", "CreateFailed", "no device")
+	missing[0].Failures, missing[0].SinceUnixMs = 3, time.Now().Add(-time.Minute).UnixMilli()
+	got := nodeDiff("n", desired, []*pb.WorkloadServiceContainerStatus{
+		{Name: "extra", ContainerId: "c0", State: "RUNNING", Problems: one("Container", "RemoveFailed", "stop: E")},
+		{Name: "local", ContainerId: "c1", Image: "i", State: "RUNNING", Problems: one("LocalPorts", "PodNotFenced", "not published: E")},
+		{Name: "missing", Problems: missing},
+		{Name: "start", ContainerId: "c2", Image: "i", State: "EXITED", LastExitCode: 128, LastExitReason: "StartError", LastFinishedAtUnixMs: 1,
+			Problems: one("Container", "StartFailed", "no such file")},
+		{Name: "update", ContainerId: "c3", Image: "i", State: "RUNNING", UpdateState: "PENDING", UpdateReason: "not begun: E1",
+			Problems: one("Container", "SecretMissing", "E1")},
+	}, reconcile.AllContainerSpecFields())
+	want := []string{
+		"n extra: -extra (present, not desired; Container/RemoveFailed: stop: E)",
+		"n local: (LocalPorts/PodNotFenced: not published: E)",
+		"n missing: +missing (desired, not present; Container/CreateFailed: no device; failed 3 times in 1m0s)",
+		"n start: state=EXITED (exit 128 StartError) (Container/StartFailed: no such file)",
+		"n update: (update not begun: E1)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("diff:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/on-keyday/kscale/workload"
@@ -21,13 +22,13 @@ func TestLocalTargetsFailClosed(t *testing.T) {
 		}
 		return errors.New("egress not attached")
 	}
-	targets, skipped := localTargets(eps, isReady)
+	targets, failing := localTargets(eps, isReady)
 	if len(targets) != 1 || targets[0].Name != "ready" || targets[0].PodIP != ready ||
 		len(targets[0].Ports) != 1 || targets[0].Ports[0] != (workload.LocalPort{HostPort: 8090, ContainerPort: 8080}) {
 		t.Fatalf("targets %+v, want only the fenced endpoint", targets)
 	}
-	if len(skipped) != 1 {
-		t.Fatalf("skipped %v, want the unfenced endpoint only (vip-only has no local ports)", skipped)
+	if p := failing["unfenced"]; len(failing) != 1 || p.Reason != workload.ReasonPodNotFenced || !strings.Contains(p.Message, "egress not attached") {
+		t.Fatalf("failing %v, want the unfenced endpoint only (vip-only has no local ports)", failing)
 	}
 }
 

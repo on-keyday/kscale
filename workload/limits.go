@@ -144,7 +144,7 @@ func (e *Engine) syncLimits(ctx context.Context, spec Spec, ctrID string) error 
 	have, err := e.observedLimits(ctx, ctrID)
 	if err != nil {
 		e.limitErrs[spec.Name] = err.Error()
-		return err
+		return failedStep(reasonLimits, err)
 	}
 	if have == want {
 		delete(e.limitErrs, spec.Name)
@@ -155,7 +155,7 @@ func (e *Engine) syncLimits(ctx context.Context, spec Spec, ctrID string) error 
 	}); uerr != nil {
 		uerr = fmt.Errorf("update limits to %s: %w", want, uerr)
 		e.limitErrs[spec.Name] = uerr.Error()
-		return uerr
+		return failedStep(reasonLimits, uerr)
 	}
 	delete(e.limitErrs, spec.Name)
 	e.logger.Info("workload: limits updated in place", "name", spec.Name, "container_id", ctrID, "from", have, "to", want)

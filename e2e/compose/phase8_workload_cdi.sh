@@ -80,6 +80,8 @@ sleep 15 # a few 5s converges
 diff_out=$(cli --resource container --op diff)
 echo "$diff_out"
 echo "$diff_out" | grep -q 'nodev-sim: +missing' || fail "unresolvable device: container diff does not report nodev-sim missing"
+echo "$diff_out" | grep -q 'nodev-sim: .*Container/CreateFailed: .*unresolvable CDI devices kscale.test/null=nope' \
+	|| fail "container diff does not say why nodev-sim is missing"
 if echo "$diff_out" | grep -q 'gpu-sim'; then fail "gpu-sim drifted while nodev-sim failed"; fi
 
 must --resource container --op delete --name nodev-sim

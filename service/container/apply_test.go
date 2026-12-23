@@ -178,3 +178,21 @@ func TestApplyReportsWithheldContainer(t *testing.T) {
 		t.Fatalf("unconfirmed apply answered with a possibly stale withheld record: %v", err)
 	}
 }
+
+// Get hands out a copy: the drift it adds must not reach the stored entry, which
+// is pushed to the nodes and persisted.
+func TestGetReturnsACopy(t *testing.T) {
+	ctx := context.Background()
+	s := &container.Service{Handlers: container.New()}
+	if _, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "a", Node: "*", Image: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "a"})
+	if err != nil || got.Image != "x" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	got.Drift = []string{"line"}
+	if d := s.Desired(); len(d) != 1 || d[0].Drift != nil {
+		t.Fatalf("the stored entry changed: %+v", d)
+	}
+}

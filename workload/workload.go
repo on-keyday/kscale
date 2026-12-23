@@ -350,13 +350,13 @@ type Status struct {
 	Restarts  int
 	LastExit  Exit
 	RestartAt time.Time
-	// NetworkWait is why a created pod-network container has not been started
-	// yet: the last readiness check of its pod network failed with it (see
-	// WithNetworkGate; "" = not waiting, or not checked yet).
-	NetworkWait string
 	// Update is where an update with a deadline stands (rollout.go). A desired
 	// container that has one gets a Status even with no container.
 	Update Update
+	// Problems are the parts of the declaration that are not in force, and why
+	// (problem.go). A desired container that has one gets a Status even with no
+	// container.
+	Problems []Problem
 }
 
 // Engine converges a desired container set onto a Runtime. Safe for concurrent
@@ -443,11 +443,12 @@ type Engine struct {
 	// netReady is the pod network readiness check (WithNetworkGate; nil = a
 	// pod-network container starts right after it is created).
 	netReady func(sandboxID string, podIP netip.Addr) error
-	// netWait is why each created pod-network container waits, by name, and
-	// startFailed the container whose StartContainer failed in StartReady (it
-	// is recreated as a start that never happened). Both guarded by mu.
-	netWait     map[string]string
+	// startFailed is the container whose StartContainer failed in StartReady (it
+	// is recreated as a start that never happened), by name (guarded by mu).
 	startFailed map[string]string
+	// problems is what is not as declared, by name and Problem.Area (problem.go;
+	// guarded by mu).
+	problems map[string]map[string]*problem
 }
 
 // WithNetworkGate holds every pod-network container between CreateContainer
@@ -475,7 +476,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		rollouts: map[string]*rollout{},
 		puller:   rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
-		netWait: map[string]string{}, startFailed: map[string]string{}, sweepWarned: map[string]bool{},
+		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -614,6 +615,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 			if err := e.teardownContainer(ctx, c.Id, DefaultStopTimeout); err != nil {
 				errs = append(errs, fmt.Errorf("remove container %q: %w", name, err))
 				left[name] = true
+				e.noteProblem(name, AreaContainer, ReasonRemoveFailed, err.Error(), "")
 			} else {
 				e.removeSecretFiles(name, c.Labels[labelSpecHash])
 			}
@@ -635,6 +637,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("update %q: %w", name, stepErr))
 		}
 		err := e.ensure(ctx, run, pods[name], ctrs[name])
+		e.noteEnsure(run, err)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("ensure %q: %w", name, err))
 		}
@@ -651,6 +654,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 	for name := range e.desired {
 		left[name] = true
 	}
+	e.pruneProblems(left)
 	e.sweepLogs(left)
 	if err := e.rotateLogs(ctx); err != nil {
 		e.logger.Warn("workload: container log rotation", "error", err)
@@ -665,11 +669,9 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 			delete(e.pending, name)
 		}
 	}
-	for _, m := range []map[string]string{e.netWait, e.startFailed} {
-		for name := range m {
-			if _, ok := e.desired[name]; !ok {
-				delete(m, name)
-			}
+	for name := range e.startFailed {
+		if _, ok := e.desired[name]; !ok {
+			delete(e.startFailed, name)
 		}
 	}
 
@@ -687,7 +689,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 // for the length of the download.
 func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, ctr *criapi.Container) error {
 	if err := spec.Validate(); err != nil {
-		return err
+		return failedStep(ReasonSpecInvalid, err)
 	}
 	hash := specHash(spec)
 	// lin is what the new container inherits: nothing on a first create or a
@@ -696,6 +698,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if ctr != nil && ctr.Labels[labelSpecHash] == hash {
 		switch ctr.State {
 		case criapi.ContainerState_CONTAINER_RUNNING:
+			e.clearProblem(spec.Name, AreaContainer)
 			return e.syncLimits(ctx, spec, ctr.Id)
 		case criapi.ContainerState_CONTAINER_EXITED:
 			if spec.Restart != "always" {
@@ -703,7 +706,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 			}
 			next, at, wait, err := e.restartOf(ctx, ctr)
 			if err != nil {
-				return err
+				return failedStep(ReasonStatusFailed, err)
 			}
 			if wait {
 				e.wakeAt(at)
@@ -724,6 +727,9 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	}
 
 	if ok, err := e.imageReady(ctx, spec.Image); err != nil || !ok {
+		if err != nil {
+			err = failedStep(ReasonImageStatusFailed, err)
+		}
 		// !ok: pulling in the background; a later converge recreates. Until
 		// then the old container keeps running, so it gets the spec's limits:
 		// a limit lowered together with an image change must not wait on the
@@ -736,13 +742,14 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	vols, _ := ParseVolumes(spec.Volumes) // validated above
 	mounts, err := e.ensureVolumes(vols)
 	if err != nil {
-		return err
+		return failedStep(ReasonVolumeFailed, err)
 	}
 	// Before teardown: a missing env_files file or workload_secret must not take
 	// down the running container. That container still gets the spec's limits,
 	// as while a replacement image pulls (a missing secret changes the hash, so
 	// the in-place path above is not taken).
-	keepRunning := func(err error) error {
+	keepRunning := func(reason string, err error) error {
+		err = failedStep(reason, err)
 		if ctr != nil && ctr.State == criapi.ContainerState_CONTAINER_RUNNING {
 			err = errors.Join(err, e.syncLimits(ctx, spec, ctr.Id))
 		}
@@ -751,27 +758,27 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	envRefs, _ := ParseEnvFiles(spec.EnvFiles) // validated above
 	fileEnv, err := e.readEnvFiles(envRefs)
 	if err != nil {
-		return keepRunning(err)
+		return keepRunning(ReasonEnvFileFailed, err)
 	}
 	secretEnv, err := resolveSecretEnv(spec)
 	if err != nil {
-		return keepRunning(err)
+		return keepRunning(ReasonSecretMissing, err)
 	}
 	injected := append(fileEnv, secretEnv...)
 	handler, err := e.checkUserns(ctx, spec)
 	if err != nil {
-		return keepRunning(err)
+		return keepRunning(ReasonUserNamespaceFailed, err)
 	}
 	userns, err := e.allocUserns(ctx, spec)
 	if err != nil {
-		return keepRunning(err)
+		return keepRunning(ReasonUserNamespaceFailed, err)
 	}
 	if err := e.ensureLogDir(spec.Name); err != nil {
-		return keepRunning(err)
+		return keepRunning(ReasonLogDirFailed, err)
 	}
 	secretMounts, err := e.writeSecretFiles(spec, hash)
 	if err != nil {
-		return keepRunning(err)
+		return keepRunning(ReasonSecretFileFailed, err)
 	}
 	mounts = append(mounts, secretMounts...)
 	idMapped(mounts, userns)
@@ -785,7 +792,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	}
 	if ctr != nil {
 		if err := e.teardownContainer(ctx, ctr.Id, stopTimeout(spec)); err != nil {
-			return err
+			return failedStep(ReasonRemoveFailed, fmt.Errorf("remove the old container: %w", err))
 		}
 		if old := ctr.Labels[labelSpecHash]; old != hash {
 			e.removeSecretFiles(spec.Name, old)
@@ -793,7 +800,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	}
 	if pod != nil {
 		if err := e.teardownSandbox(ctx, pod.Id); err != nil {
-			return err
+			return failedStep(ReasonRemoveFailed, fmt.Errorf("remove the old sandbox: %w", err))
 		}
 	}
 
@@ -803,7 +810,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	run, err := e.rt.RunPodSandbox(ctx, &criapi.RunPodSandboxRequest{Config: sandboxConfig, RuntimeHandler: handler})
 	if err != nil {
 		e.removeSecretFiles(spec.Name, hash)
-		return fmt.Errorf("run sandbox: %w", err)
+		return failedStep(ReasonSandboxFailed, fmt.Errorf("run sandbox: %w", err))
 	}
 
 	created, err := e.rt.CreateContainer(ctx, &criapi.CreateContainerRequest{
@@ -817,27 +824,29 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		if e.teardownSandbox(ctx, run.PodSandboxId) == nil {
 			e.removeSecretFiles(spec.Name, hash)
 		}
-		return fmt.Errorf("create container: %w", err)
+		return failedStep(ReasonCreateFailed, fmt.Errorf("create container: %w", hideValues(err, e.secretValues(spec))))
 	}
 	delete(e.pending, spec.Name)   // the new container carries lin now
 	delete(e.limitErrs, spec.Name) // created with the spec's limits
 	delete(e.startFailed, spec.Name)
-	delete(e.netWait, spec.Name)
+	e.clearProblem(spec.Name, AreaPodNetwork)
 
 	if e.gated(spec) {
-		e.netWait[spec.Name] = "waiting for the pod network datapath"
+		e.noteProblem(spec.Name, AreaPodNetwork, ReasonNotInDatapath, "waiting for the pod network datapath", "")
 		e.logger.Info("workload: container created; starts once its pod network is ready", "name", spec.Name, "container_id", created.ContainerId)
 		return nil
 	}
 	if _, err := e.rt.StartContainer(ctx, &criapi.StartContainerRequest{ContainerId: created.ContainerId}); err != nil {
-		return fmt.Errorf("start container: %w", err)
+		return failedStep(ReasonStartFailed, fmt.Errorf("start container: %w", hideValues(err, e.secretValues(spec))))
 	}
-	e.rolloutStarted(spec, created.ContainerId)
-	e.logStarted(spec, created.ContainerId, lin)
+	e.noteStarted(spec, created.ContainerId, lin)
 	return nil
 }
 
-func (e *Engine) logStarted(spec Spec, id string, lin lineage) {
+// noteStarted notes that container id of spec has just been started.
+func (e *Engine) noteStarted(spec Spec, id string, lin lineage) {
+	e.clearProblem(spec.Name, AreaContainer)
+	e.rolloutStarted(spec, id)
 	if lin.restarts > 0 {
 		e.logger.Info("workload: container restarted", "name", spec.Name, "container_id", id,
 			"restarts", lin.restarts, "exit_code", lin.last.Code, "reason", lin.last.Reason)
@@ -864,7 +873,8 @@ func (e *Engine) waitsForNetwork(spec Spec, hash string, pod *criapi.PodSandbox,
 
 // StartReady starts each held pod-network container (WithNetworkGate) whose
 // pod network the readiness check passes, and records why the others wait
-// (Status.NetworkWait). The owner calls it after pushing the endpoints into
+// (AreaPodNetwork). It checks the running ones too, and records those that the
+// datapath has no place for: they run, but without their network. The owner calls it after pushing the endpoints into
 // its datapath; it does nothing before the first Apply or Restore (as Converge). A start
 // that fails marks the container, and the next converge recreates it.
 func (e *Engine) StartReady(ctx context.Context) error {
@@ -887,7 +897,14 @@ func (e *Engine) StartReady(ctx context.Context) error {
 			continue
 		}
 		spec = e.effective(spec)
-		if !e.waitsForNetwork(spec, specHash(spec), pods[name], c) {
+		held := e.waitsForNetwork(spec, specHash(spec), pods[name], c)
+		// By its sandbox, not only its spec: a container kept until its
+		// replacement can be created may have the other network mode.
+		p := pods[name]
+		runs := e.gated(spec) && c.State == criapi.ContainerState_CONTAINER_RUNNING &&
+			p != nil && p.Id == c.PodSandboxId && p.Labels[labelNetwork] == NetworkPod
+		if !held && !runs {
+			e.clearProblem(name, AreaPodNetwork)
 			continue
 		}
 		ip, err := e.podIP(ctx, c.PodSandboxId)
@@ -895,20 +912,24 @@ func (e *Engine) StartReady(ctx context.Context) error {
 			err = e.netReady(c.PodSandboxId, ip)
 		}
 		if err != nil {
-			if msg := err.Error(); e.netWait[name] != msg {
-				e.logger.Info("workload: container waits for its pod network", "name", name, "container_id", c.Id, "reason", msg)
-				e.netWait[name] = msg
+			if p := e.problems[name][AreaPodNetwork]; p == nil || p.Message != oneLine(err.Error()) {
+				e.logger.Info("workload: container without its pod network", "name", name, "container_id", c.Id, "started", runs, "reason", err)
 			}
+			e.noteProblem(name, AreaPodNetwork, ReasonNotInDatapath, err.Error(), "")
+			continue
+		}
+		e.clearProblem(name, AreaPodNetwork)
+		if runs {
 			continue
 		}
 		if _, err := e.rt.StartContainer(ctx, &criapi.StartContainerRequest{ContainerId: c.Id}); err != nil {
 			e.startFailed[name] = c.Id
+			err = hideValues(err, e.secretValues(spec))
+			e.noteProblem(name, AreaContainer, ReasonStartFailed, "start container: "+err.Error(), specHash(spec))
 			errs = append(errs, fmt.Errorf("start %q: %w", name, err))
 			continue
 		}
-		delete(e.netWait, name)
-		e.rolloutStarted(spec, c.Id)
-		e.logStarted(spec, c.Id, lineageOf(c.Annotations))
+		e.noteStarted(spec, c.Id, lineageOf(c.Annotations))
 	}
 	return errors.Join(errs...)
 }
@@ -1001,7 +1022,7 @@ func (e *Engine) teardownSandbox(ctx context.Context, id string) error {
 
 // List reports the observed state of every managed container, plus an entry for
 // each desired container that has none yet but whose image is pulling or whose
-// update is pending or failed. Pull
+// update is pending or failed, or that has a problem. Pull
 // carries a pending pull either way (see Status).
 func (e *Engine) List(ctx context.Context) ([]Status, error) {
 	e.mu.Lock()
@@ -1058,9 +1079,7 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		if msg := e.limitErrs[name]; msg != "" {
 			st.LimitsError = msg
 		}
-		if c.State == criapi.ContainerState_CONTAINER_CREATED {
-			st.NetworkWait = e.netWait[name]
-		}
+		st.Problems = e.problemsOf(name, c.State == criapi.ContainerState_CONTAINER_CREATED, c.State == criapi.ContainerState_CONTAINER_RUNNING)
 		out = append(out, st)
 	}
 	for name, spec := range e.desired {
@@ -1071,8 +1090,9 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		if !e.rollouts[name].waitsOn(spec) {
 			spec = e.effective(spec)
 		}
-		if pi := e.pullInfo(spec.Image); pi.State != "" || up.State != "" {
-			out = append(out, Status{Name: name, Image: spec.Image, Pull: pi, Update: up})
+		problems := e.problemsOf(name, false, false)
+		if pi := e.pullInfo(spec.Image); pi.State != "" || up.State != "" || len(problems) > 0 {
+			out = append(out, Status{Name: name, Image: spec.Image, Pull: pi, Update: up, Problems: problems})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -1092,6 +1112,7 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 	}
 	var out []Endpoint
 	var errs []error
+	noIP := map[string]bool{} // the skipped ones with local_ports
 	for name, p := range pods {
 		if p.Labels[labelNetwork] != NetworkPod || p.State != criapi.PodSandboxState_SANDBOX_READY {
 			continue
@@ -1122,9 +1143,18 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 		ip, err := e.podIP(ctx, p.Id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sandbox %q: %w", name, err))
+			if len(local) > 0 {
+				noIP[name] = true
+				e.noteProblem(name, AreaLocalPorts, ReasonNoPodIP, "local_ports not published: "+err.Error(), "")
+			}
 			continue
 		}
 		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local, Egress: egress, PeerPorts: peers})
+	}
+	for name := range e.problems {
+		if p := e.problems[name][AreaLocalPorts]; p != nil && p.Reason == ReasonNoPodIP && !noIP[name] {
+			e.clearProblem(name, AreaLocalPorts)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, errors.Join(errs...)

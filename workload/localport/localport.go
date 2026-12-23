@@ -9,7 +9,6 @@
 package localport
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -62,6 +61,17 @@ func New(logger *slog.Logger) *Manager {
 	return &Manager{logger: logger, listeners: map[uint16]*listener{}}
 }
 
+// PortError is one declared port that Set could not publish.
+type PortError struct {
+	Name     string // the Target's
+	HostPort uint16
+	Reason   string // workload.ReasonHostPortTaken or ReasonListenFailed
+	Err      error
+}
+
+func (p PortError) Error() string { return fmt.Sprintf("localport: %s: %v", p.Name, p.Err) }
+func (p PortError) Unwrap() error { return p.Err }
+
 type want struct {
 	owner string
 	dest  netip.AddrPort
@@ -72,15 +82,16 @@ type want struct {
 // port whose target changed keeps its listener and sends new connections to the
 // new destination (connections already relaying stay where they are). A port
 // that cannot be listened on is reported; the others are still published.
-func (m *Manager) Set(targets []Target) error {
+func (m *Manager) Set(targets []Target) []PortError {
 	sorted := append([]Target(nil), targets...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	var errs []error
+	var errs []PortError
 	desired := map[uint16]want{}
 	for _, t := range sorted {
 		for _, p := range t.Ports {
 			if prev, taken := desired[p.HostPort]; taken {
-				errs = append(errs, fmt.Errorf("localport: %s: host port %d already published by %s", t.Name, p.HostPort, prev.owner))
+				errs = append(errs, PortError{Name: t.Name, HostPort: p.HostPort, Reason: workload.ReasonHostPortTaken,
+					Err: fmt.Errorf("host port %d already published by %s", p.HostPort, prev.owner)})
 				continue
 			}
 			desired[p.HostPort] = want{owner: t.Name, dest: netip.AddrPortFrom(t.PodIP, p.ContainerPort)}
@@ -90,7 +101,7 @@ func (m *Manager) Set(targets []Target) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return errors.New("localport: manager closed")
+		return nil // the agent is stopping
 	}
 	for port, l := range m.listeners {
 		if _, ok := desired[port]; !ok {
@@ -107,7 +118,7 @@ func (m *Manager) Set(targets []Target) error {
 		addr := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port).String()
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("localport: %s: listen %s: %w", w.owner, addr, err))
+			errs = append(errs, PortError{Name: w.owner, HostPort: port, Reason: workload.ReasonListenFailed, Err: err})
 			continue
 		}
 		l := &listener{ln: ln, logger: m.logger, dest: w.dest, owner: w.owner, conns: map[net.Conn]struct{}{}}
@@ -116,7 +127,10 @@ func (m *Manager) Set(targets []Target) error {
 		go l.serve()
 		m.logger.Info("localport: published", "listen", addr, "to", w.dest.String(), "container", w.owner)
 	}
-	return errors.Join(errs...)
+	sort.Slice(errs, func(i, j int) bool {
+		return errs[i].Name < errs[j].Name || errs[i].Name == errs[j].Name && errs[i].HostPort < errs[j].HostPort
+	})
+	return errs
 }
 
 // Listening reports the published ports as "127.0.0.1:H->podIP:C", sorted.

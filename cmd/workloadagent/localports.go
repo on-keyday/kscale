@@ -13,20 +13,21 @@ import (
 
 // localTargets picks the endpoints whose local_ports may be published: only a
 // pod the datapath already fences (ready returns nil) gets a host route and a
-// relay. The rest are reported, not published (fail closed). Endpoints without
-// local_ports are neither.
-func localTargets(eps []workload.Endpoint, ready func(sandboxID string) error) (targets []localport.Target, skipped []error) {
+// relay. The rest are reported by name, not published (fail closed). Endpoints
+// without local_ports are neither.
+func localTargets(eps []workload.Endpoint, ready func(sandboxID string) error) (targets []localport.Target, failing map[string]workload.Problem) {
+	failing = map[string]workload.Problem{}
 	for _, ep := range eps {
 		if len(ep.LocalPorts) == 0 {
 			continue
 		}
 		if err := ready(ep.SandboxID); err != nil {
-			skipped = append(skipped, fmt.Errorf("%s: local_ports not published: %w", ep.Name, err))
+			failing[ep.Name] = workload.Problem{Reason: workload.ReasonPodNotFenced, Message: "local_ports not published: " + err.Error()}
 			continue
 		}
 		targets = append(targets, localport.Target{Name: ep.Name, PodIP: ep.PodIP, Ports: ep.LocalPorts})
 	}
-	return targets, skipped
+	return targets, failing
 }
 
 // skipEndpointSync is true when the engine could not read the runtime at all:
@@ -44,16 +45,22 @@ type localSync struct {
 	relay  *localport.Manager
 	logger *slog.Logger
 	last   string
+	// The host's routes; a test replaces them.
+	ensureRoute func(podIP netip.Addr, sandboxID string) error
+	pruneRoutes func(keep map[netip.Addr]bool) error
 }
 
 func newLocalSync(logger *slog.Logger) *localSync {
-	return &localSync{relay: localport.New(logger), logger: logger}
+	return &localSync{relay: localport.New(logger), logger: logger,
+		ensureRoute: localport.EnsureHostRoute, pruneRoutes: localport.PruneHostRoutes}
 }
 
-func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) error) {
-	targets, skipped := localTargets(eps, ready)
-	for _, err := range skipped {
-		l.logger.Warn("localport: not published", "error", err)
+// run returns, by container name, why local_ports are not published
+// (workload.Engine.ReportLocalPorts).
+func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) error) map[string]workload.Problem {
+	targets, failing := localTargets(eps, ready)
+	for name, p := range failing {
+		l.logger.Warn("localport: not published", "container", name, "error", p.Message)
 	}
 	sandboxOf := map[string]string{} // endpoint name -> sandbox ID
 	for _, ep := range eps {
@@ -62,23 +69,32 @@ func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) er
 	keep := map[netip.Addr]bool{}
 	routed := make([]localport.Target, 0, len(targets))
 	for _, t := range targets {
-		if err := localport.EnsureHostRoute(t.PodIP, sandboxOf[t.Name]); err != nil {
+		if err := l.ensureRoute(t.PodIP, sandboxOf[t.Name]); err != nil {
 			l.logger.Warn("localport: host route", "container", t.Name, "error", err)
+			failing[t.Name] = workload.Problem{Reason: workload.ReasonHostRouteFailed, Message: "local_ports not published: host route: " + err.Error()}
 			continue
 		}
 		keep[t.PodIP] = true
 		routed = append(routed, t)
 	}
-	if err := localport.PruneHostRoutes(keep); err != nil {
+	if err := l.pruneRoutes(keep); err != nil {
 		l.logger.Warn("localport: prune host routes", "error", err)
 	}
-	if err := l.relay.Set(routed); err != nil {
-		l.logger.Warn("localport: relay", "error", err)
+	for _, e := range l.relay.Set(routed) {
+		l.logger.Warn("localport: relay", "error", e)
+		p, more := failing[e.Name]
+		if more {
+			p.Message += "; " + e.Err.Error()
+		} else {
+			p = workload.Problem{Reason: e.Reason, Message: "local port not published: " + e.Err.Error()}
+		}
+		failing[e.Name] = p
 	}
 	if cur := fmt.Sprint(l.relay.Listening()); cur != l.last {
 		l.logger.Info("localport: published ports", "ports", l.relay.Listening())
 		l.last = cur
 	}
+	return failing
 }
 
 // close stops the relay and removes the host routes: the egress fence (tcx
@@ -86,7 +102,7 @@ func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) er
 // would let the pod reach the node.
 func (l *localSync) close() {
 	_ = l.relay.Close()
-	if err := localport.PruneHostRoutes(nil); err != nil {
+	if err := l.pruneRoutes(nil); err != nil {
 		l.logger.Warn("localport: remove host routes", "error", err)
 	}
 }

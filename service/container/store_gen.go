@@ -47,6 +47,9 @@ func New() *Handlers {
 // otherwise nothing changes and a *desiredstate.ConflictError is returned.
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
 	h.mu.Lock()
+	// readonly fields are not client-settable: carry them over from any
+	// existing entry so a re-apply (e.g. deploy tooling rewriting the
+	// inventory) doesn't wipe internally-managed state.
 	prev := h.store[req.Name]
 	var prevRev uint64
 	if prev != nil {
@@ -83,6 +86,9 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		SecretFiles:        req.SecretFiles,
 		UserNamespace:      req.UserNamespace,
 	}
+	if prev != nil {
+		obj.Drift = prev.Drift
+	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
 	h.store[req.Name] = obj
@@ -115,6 +121,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		Seccomp:            req.Seccomp,
 		SecretFiles:        req.SecretFiles,
 		UserNamespace:      req.UserNamespace,
+		Drift:              obj.Drift,
 	}
 	h.mu.Unlock()
 	h.notify()

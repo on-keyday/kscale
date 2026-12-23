@@ -4,11 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/internal/safe"
+	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
@@ -52,6 +56,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: state=EXITED [(exit 3 Error, restarts=N, restart in Ns)] [image desired=X actual=Y] [(pulling X)]   (present but not RUNNING / image drift / its replacement image still pulling)
 //	<node> <name>: limits desired=cpu=500m memory=N actual=none [(limits: E)]   (running without the declared CPU / memory limits)
 //	<node> <name>: [image desired=X actual=Y] (update rolled back to the last healthy declaration: R)   (update_deadline passed; also "update not healthy yet, fails in Ns" and "update failed: R")
+//	<node> <name>: ... (Container/CreateFailed: M; failed 3 times in 1m0s)   (on any of the above, or alone: a part of the declaration that is not in force, as the agent reports it)
 //	<node> <name>: withheld (the node's workload agent does not support F, ...; update the agent)   (not sent: the agent would drop fields the spec uses)
 //
 // The limits line catches every way a declared limit is not in force: an agent
@@ -61,35 +66,80 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 // An empty result means every workload node is in sync with the desired state. Read-only:
 // it only queries (ListContainers, Features), never applies — the converge loop is what reconciles.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionDiffArgsDTO) (*pbaccess.ResourceContainerActionDiffResponseDTO, error) {
-	var entries []string
-	for _, p := range s.Broker.List("workload") {
-		node := p.CommonName()
+	return &pbaccess.ResourceContainerActionDiffResponseDTO{Entries: s.diff(ctx, "")}, nil
+}
 
-		// Desired set for this node — same specificity match reconcile uses to push.
-		desired := map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}
-		for _, item := range s.Handlers.Desired() {
-			if s.Broker.MatchSpecificity(item.Node, "workload", p) > 0 {
-				desired[item.Name] = item
-			}
-		}
+// getDriftTimeout bounds the time get waits for the nodes.
+const getDriftTimeout = 5 * time.Second
 
-		// Actual CRI state reported by the node.
-		c := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), s.Logger))
-		resp, err := c.ListContainers(ctx, &wkt.Empty{})
-		if err != nil {
-			entries = append(entries, fmt.Sprintf("%s: ERROR %v", node, err))
-			continue
-		}
-		// The same check the push makes: a container that uses a spec field this
-		// node's agent does not know is not sent to it.
-		known, err := reconcile.NodeContainerSpecFields(ctx, c)
-		if err != nil {
-			entries = append(entries, fmt.Sprintf("%s: ERROR %v", node, err))
-			continue
-		}
-		entries = append(entries, nodeDiff(node, desired, resp.Containers, known)...)
+// Get is the declared container and, as drift, Diff's lines about it. A node
+// that does not answer in time has a line that says so: the declaration is
+// returned either way.
+func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerActionGetArgsDTO) (*pbaccess.ResourceContainerActionGetResponseDTO, error) {
+	stored, err := s.Handlers.Get(ctx, req)
+	if err != nil {
+		return nil, err
 	}
-	return &pbaccess.ResourceContainerActionDiffResponseDTO{Entries: entries}, nil
+	got := *stored // the store's own entry is what is pushed and persisted
+	ctx, cancel := context.WithTimeout(ctx, getDriftTimeout)
+	defer cancel()
+	got.Drift = s.diff(ctx, req.Name)
+	return &got, nil
+}
+
+// diff is Diff's lines, for the container only (and the nodes it is declared on)
+// unless that is "".
+func (s *Service) diff(ctx context.Context, only string) []string {
+	if s.Broker == nil {
+		return nil
+	}
+	nodes := s.Broker.List("workload")
+	lines := make([][]string, len(nodes))
+	var wg sync.WaitGroup
+	for i, p := range nodes { // at once: a slow node must not use up the others' time
+		wg.Add(1)
+		safe.Go(s.Logger, "container-diff", func() {
+			defer wg.Done()
+			lines[i] = []string{p.CommonName() + ": ERROR not compared"} // if diffNode panics
+			lines[i] = s.diffNode(ctx, p, only)
+		})
+	}
+	wg.Wait()
+	return slices.Concat(lines...)
+}
+
+// diffNode asks one node, for diff.
+func (s *Service) diffNode(ctx context.Context, p *peer.Peer, only string) []string {
+	node := p.CommonName()
+
+	// Desired set for this node — same specificity match reconcile uses to push.
+	desired := map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}
+	for _, item := range s.Handlers.Desired() {
+		if (only == "" || item.Name == only) && s.Broker.MatchSpecificity(item.Node, "workload", p) > 0 {
+			desired[item.Name] = item
+		}
+	}
+	if only != "" && len(desired) == 0 {
+		return nil
+	}
+
+	// Actual CRI state reported by the node.
+	c := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), s.Logger))
+	resp, err := c.ListContainers(ctx, &wkt.Empty{})
+	if err != nil {
+		return []string{fmt.Sprintf("%s: ERROR %v", node, err)}
+	}
+	// The same check the push makes: a container that uses a spec field this
+	// node's agent does not know is not sent to it.
+	known, err := reconcile.NodeContainerSpecFields(ctx, c)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: ERROR %v", node, err)}
+	}
+	reported := resp.Containers
+	if only != "" {
+		reported = slices.DeleteFunc(reported, func(a *pb.WorkloadServiceContainerStatus) bool { return a.Name != only })
+	}
+	return nodeDiff(node, desired, reported, known)
 }
 
 // nodeDiff is Diff for one node: its desired set, the containers its agent
@@ -120,10 +170,17 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 				if n := updateNote(a); n != "" {
 					reason += "; " + n
 				}
+				for _, n := range problemNotes(a) {
+					reason += "; " + n
+				}
 			}
 			entries = append(entries, fmt.Sprintf("%s %s: +missing (%s)", node, name, reason))
 		case !wantIt && haveIt:
-			entries = append(entries, fmt.Sprintf("%s %s: -extra (present, not desired)", node, name))
+			reason := "present, not desired"
+			for _, n := range problemNotes(a) {
+				reason += "; " + n
+			}
+			entries = append(entries, fmt.Sprintf("%s %s: -extra (%s)", node, name, reason))
 		default: // present in both — check running + image drift
 			var notes []string
 			if a.State != "RUNNING" {
@@ -143,6 +200,9 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 			}
 			if a.State == "RUNNING" {
 				notes = append(notes, limitsNotes(d, a)...)
+			}
+			for _, n := range problemNotes(a) {
+				notes = append(notes, "("+n+")")
 			}
 			if len(notes) > 0 {
 				entries = append(entries, fmt.Sprintf("%s %s: %s", node, name, strings.Join(notes, " ")))
@@ -182,6 +242,26 @@ func pullNote(a *pb.WorkloadServiceContainerStatus) string {
 		note += fmt.Sprintf(", retry in %s", in)
 	}
 	return note
+}
+
+// problemNotes renders the parts of the declaration the node reports as not in
+// force: "Container/CreateFailed: <message>; failed 3 times in 1m0s". One whose
+// message the update's note already has is left out.
+func problemNotes(a *pb.WorkloadServiceContainerStatus) []string {
+	update := updateNote(a)
+	var notes []string
+	for _, p := range a.Problems {
+		if p.Message != "" && strings.Contains(update, p.Message) {
+			continue
+		}
+		n := fmt.Sprintf("%s/%s: %s", p.Area, p.Reason, p.Message)
+		if p.Failures > 1 {
+			over := max(time.Since(time.UnixMilli(p.SinceUnixMs)), 0).Round(time.Second)
+			n += fmt.Sprintf("; failed %d times in %s", p.Failures, over)
+		}
+		notes = append(notes, n)
+	}
+	return notes
 }
 
 // updateNote renders the state of an update under update_deadline; empty when

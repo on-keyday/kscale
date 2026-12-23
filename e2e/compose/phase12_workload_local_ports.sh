@@ -5,7 +5,7 @@
 #
 # Checks:
 #   - fail closed: with no datapath object on the node, the port is NOT published
-#     (no listener, the agent logs why);
+#     (no listener; the agent's log, container diff and container get say why);
 #   - once the object is delivered, 127.0.0.1:18090 on the node reaches the pod's
 #     httpd :8080 through the relay;
 #   - it still does after the host veth gets udev's MACAddressPolicy=persistent
@@ -82,9 +82,18 @@ echo "=== container apply: busybox httpd :8080 (local_ports tcp:$HOSTPORT:8080) 
 must --resource container --op apply --name lp --node workload/node1 \
 	--image docker.io/library/busybox:1.37 --restart always --network pod --local-ports tcp:$HOSTPORT:8080 --ports tcp:$VIPPORT \
 	--command '["sh","-c","mkdir -p /www && echo local-ok > /www/index.html && httpd -p '$VIPPORT' -h /www && exec httpd -f -p 8080 -h /www"]'
-waitlog 'localport: not published.*lp: local_ports not published' "the fail-closed report"
+waitlog 'localport: not published.*container=lp .*local_ports not published' "the fail-closed report"
 closed_ok=1
 if listening; then echo "FAIL: :$HOSTPORT listens before the datapath fences the pod" >&2; closed_ok=0; fi
+# The container waits for the datapath too: diff has both reasons, and so has get.
+diff_out=$(cli --resource container --op diff | grep ' lp: ' || true)
+echo "$diff_out"
+get_out=$(cli --resource container --op get --name lp)
+reason_ok=1
+for want in 'LocalPorts/PodNotFenced: local_ports not published' 'PodNetwork/NotInDatapath: '; do
+	echo "$diff_out" | grep -q "$want" || { echo "FAIL: container diff lacks: $want" >&2; reason_ok=0; }
+	echo "$get_out" | grep -q "$want" || { echo "FAIL: container get lacks: $want" >&2; echo "$get_out" >&2; reason_ok=0; }
+done
 echo "fail closed: listening=$([ $closed_ok -eq 1 ] && echo no || echo yes)"
 
 echo "=== deliver the datapath object ==="
@@ -105,6 +114,8 @@ vipget() { ex client "curl -s -m 3 http://$VIP:$VIPPORT/" || true; }
 body=$(vipget)
 echo "client -> VIP:$VIPPORT: ${body:-<no response>}"
 vip_ok=0; [ "$body" = "local-ok" ] && vip_ok=1
+diff_out=$(cli --resource container --op diff)
+if echo "$diff_out" | grep -q ' lp: ' || ! echo "$diff_out" | grep -q '^ALLOWED'; then echo "FAIL: container diff not clean once published: $diff_out" >&2; reason_ok=0; fi
 
 echo "=== udev MACAddressPolicy=persistent: rewrite the host veth MAC if the kernel picked it ==="
 # systemd-udev (99-default.link) replaces a kernel-random MAC (addr_assign_type 1)
@@ -323,6 +334,7 @@ if ex workloadnode "ip -4 route show $POD_IP/32" | grep -q .; then echo "FAIL: h
 echo "=== result ==="
 fail=0
 [ "$closed_ok" -eq 1 ] && echo "PASS: not published while the pod is unfenced" || { echo "FAIL: published before the fence"; fail=1; }
+[ "$reason_ok" -eq 1 ] && echo "PASS: container diff and get say why until it is published" || { echo "FAIL: container diff / get and the unpublished port"; fail=1; }
 [ "$reach_ok" -eq 1 ] && echo "PASS: node 127.0.0.1:$HOSTPORT reaches the pod" || { echo "FAIL: relay did not reach the pod"; fail=1; }
 [ "$vip_ok" -eq 1 ] && echo "PASS: VIP:$VIPPORT reaches the same pod" || { echo "FAIL: VIP:$VIPPORT did not reach the pod"; fail=1; }
 [ "$udev_ok" -eq 1 ] && echo "PASS: still reached after udev's MAC policy" || { echo "FAIL: udev's MAC rewrite broke the relay"; fail=1; }

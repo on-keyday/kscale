@@ -572,7 +572,7 @@ func (s *endpointSync) run(ctx context.Context) {
 	// After the datapath sync, so the egress fence is attached before any host
 	// route or relay exists (LocalReady checks it per pod).
 	if s.local != nil {
-		s.local.run(eps, s.dp.LocalReady)
+		s.engine.ReportLocalPorts(s.local.run(eps, s.dp.LocalReady))
 	}
 	if ports, err := s.dp.Ports(); err == nil {
 		if cur := fmt.Sprint(ports); cur != s.last {
@@ -719,6 +719,12 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 		cs.UpdateState, cs.UpdateReason = st.Update.State, st.Update.Reason
 		if !st.Update.Deadline.IsZero() {
 			cs.UpdateDeadlineUnixMs = st.Update.Deadline.UnixMilli()
+		}
+		for _, p := range st.Problems {
+			cs.Problems = append(cs.Problems, &pb.WorkloadServiceContainerProblem{
+				Area: p.Area, Reason: p.Reason, Message: p.Message,
+				SinceUnixMs: p.Since.UnixMilli(), Failures: uint32(p.Failures),
+			})
 		}
 		resp.Containers = append(resp.Containers, cs)
 	}

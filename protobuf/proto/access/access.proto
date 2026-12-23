@@ -1074,6 +1074,7 @@ message ResourceContainerActionApplyResponseDTO {
     string seccomp = 26;
     repeated string secret_files = 27;
     string user_namespace = 28;
+    repeated string drift = 29;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1111,6 +1112,7 @@ message ResourceContainerActionGetResponseDTO {
     string seccomp = 24;
     repeated string secret_files = 25;
     string user_namespace = 26;
+    repeated string drift = 27;
 }
 
 message ResourceContainerActionListResponseDTO {

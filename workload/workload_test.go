@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -32,17 +33,19 @@ type fakeRuntime struct {
 	pullErr  error         // if set, PullImage fails with it
 	creates  int
 	removes  int
-	starts   []string                                // StartContainer calls that started a container, by id
-	startErr error                                   // if set, StartContainer fails once
-	runErr   error                                   // if set, RunPodSandbox fails once
-	modes    map[string]criapi.NamespaceMode         // sandbox id -> requested network mode
-	mounts   map[string][]*criapi.Mount              // container id -> requested mounts
-	cdi      map[string][]*criapi.CDIDevice          // container id -> requested CDI devices
-	podIPs   map[string]string                       // sandbox id -> IP PodSandboxStatus reports
-	cgroups  map[string]string                       // sandbox or container id -> CgroupParent its request carried
-	linux    map[string]*criapi.LinuxContainerConfig // container id -> requested Linux config
-	envs     map[string][]*criapi.KeyValue           // container id -> requested env
-	stops    []int64                                 // StopContainer timeouts, in call order
+	starts   []string // StartContainer calls that started a container, by id
+	startErr error    // if set, StartContainer fails once
+	runErr   error    // if set, RunPodSandbox fails once
+	// createErr, by container name, fails every CreateContainer of it.
+	createErr map[string]error
+	modes     map[string]criapi.NamespaceMode         // sandbox id -> requested network mode
+	mounts    map[string][]*criapi.Mount              // container id -> requested mounts
+	cdi       map[string][]*criapi.CDIDevice          // container id -> requested CDI devices
+	podIPs    map[string]string                       // sandbox id -> IP PodSandboxStatus reports
+	cgroups   map[string]string                       // sandbox or container id -> CgroupParent its request carried
+	linux     map[string]*criapi.LinuxContainerConfig // container id -> requested Linux config
+	envs      map[string][]*criapi.KeyValue           // container id -> requested env
+	stops     []int64                                 // StopContainer timeouts, in call order
 	// res is each container's resources as the runtime records them (what
 	// ContainerStatus reports); updates are the UpdateContainerResources calls.
 	res       map[string]*criapi.LinuxContainerResources
@@ -282,6 +285,9 @@ func (f *fakeRuntime) ListPodSandbox(_ context.Context, r *criapi.ListPodSandbox
 }
 
 func (f *fakeRuntime) CreateContainer(_ context.Context, r *criapi.CreateContainerRequest) (*criapi.CreateContainerResponse, error) {
+	if err := f.createErr[r.Config.Metadata.Name]; err != nil {
+		return nil, err
+	}
 	f.creates++
 	id := f.id("ctr")
 	f.mounts[id] = r.Config.Mounts
@@ -793,7 +799,7 @@ func TestApplyDoesNotWaitForPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Status{Name: "web", Image: "nginx:1", Pull: PullInfo{State: PullStatePulling, Image: "nginx:1"}}
-	if len(list) != 1 || list[0] != want {
+	if len(list) != 1 || !reflect.DeepEqual(list[0], want) {
 		t.Fatalf("list while pulling = %+v, want %+v", list, want)
 	}
 	// A converge during the pull must neither start a second pull nor create anything.

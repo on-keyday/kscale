@@ -34633,6 +34633,7 @@ type ResourceContainerActionApplyResponseDTO struct {
 	Seccomp            string   `json:"seccomp,omitempty"`
 	SecretFiles        []string `json:"secret_files,omitempty"`
 	UserNamespace      string   `json:"user_namespace,omitempty"`
+	Drift              []string `json:"drift,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -34878,6 +34879,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 29:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drift unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Drift = append(p.Drift, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -35127,6 +35138,16 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 29:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drift unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Drift = append(p.Drift, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -35373,6 +35394,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 29:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drift unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Drift = append(p.Drift, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -35630,6 +35661,15 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(29)
+	for _, v := range p.Drift {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -35877,6 +35917,15 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
 		field.SetValueData([]byte(p.UserNamespace))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(29)
+	for _, v := range p.Drift {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -36188,6 +36237,17 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(29)
+	for _, v := range p.Drift {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
@@ -36458,6 +36518,7 @@ type ResourceContainerActionGetResponseDTO struct {
 	Seccomp            string   `json:"seccomp,omitempty"`
 	SecretFiles        []string `json:"secret_files,omitempty"`
 	UserNamespace      string   `json:"user_namespace,omitempty"`
+	Drift              []string `json:"drift,omitempty"`
 }
 
 func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
@@ -36683,6 +36744,16 @@ func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 27:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drift unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Drift = append(p.Drift, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -36912,6 +36983,16 @@ func (p *ResourceContainerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 27:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drift unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Drift = append(p.Drift, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -37138,6 +37219,16 @@ func (p *ResourceContainerActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 27:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drift unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Drift = append(p.Drift, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -37377,6 +37468,15 @@ func (p *ResourceContainerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(27)
+	for _, v := range p.Drift {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -37606,6 +37706,15 @@ func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
 		field.SetValueData([]byte(p.UserNamespace))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(27)
+	for _, v := range p.Drift {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -37889,6 +37998,17 @@ func (p *ResourceContainerActionGetResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
 		field.SetValueData([]byte(p.UserNamespace))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(27)
+	for _, v := range p.Drift {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

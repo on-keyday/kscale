@@ -146,9 +146,9 @@ func TestRelayPortTaken(t *testing.T) {
 	m := New(nil)
 	t.Cleanup(func() { m.Close() })
 	other, ctr := freePort(t), backend(t, echo)
-	err = m.Set([]Target{target("a", taken, ctr), target("b", other, ctr)})
-	if err == nil {
-		t.Fatal("want an error for the taken host port")
+	errs := m.Set([]Target{target("a", taken, ctr), target("b", other, ctr)})
+	if len(errs) != 1 || errs[0].Name != "a" || errs[0].HostPort != taken || errs[0].Reason != workload.ReasonListenFailed {
+		t.Fatalf("errors %v, want one for a's taken host port", errs)
 	}
 	l := m.Listening()
 	if len(l) != 1 || !strings.Contains(l[0], netip.AddrPortFrom(loopback, other).String()+"->") {
@@ -164,9 +164,9 @@ func TestRelayDuplicateHostPort(t *testing.T) {
 	t.Cleanup(func() { m.Close() })
 	host := freePort(t)
 	a, b := backend(t, tagged("a")), backend(t, tagged("b"))
-	err := m.Set([]Target{target("zeta", host, b), target("alpha", host, a)})
-	if err == nil || !strings.Contains(err.Error(), "zeta") {
-		t.Fatalf("err = %v, want the later claimant (zeta) reported", err)
+	errs := m.Set([]Target{target("zeta", host, b), target("alpha", host, a)})
+	if len(errs) != 1 || errs[0].Name != "zeta" || errs[0].Reason != workload.ReasonHostPortTaken {
+		t.Fatalf("errors %v, want the later claimant (zeta) reported", errs)
 	}
 	if got := ask(t, host, "x"); got != "a" {
 		t.Fatalf("host port went to %q, want alpha (first by name)", got)

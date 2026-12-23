@@ -58,7 +58,7 @@ func TestNetworkGateHoldsStartUntilReady(t *testing.T) {
 	if c == nil || c.State != criapi.ContainerState_CONTAINER_CREATED || len(f.starts) != 0 {
 		t.Fatalf("after converge: %+v, starts %v; want created, not started", c, f.starts)
 	}
-	if st := statusOf(t, e, "web"); st.State != "CREATED" || st.NetworkWait == "" {
+	if st := statusOf(t, e, "web"); st.State != "CREATED" || problemOf(st, AreaPodNetwork) == nil {
 		t.Fatalf("status %+v: want CREATED with a network wait reason", st)
 	}
 	pod, ctrID, creates := c.PodSandboxId, c.Id, f.creates
@@ -77,8 +77,8 @@ func TestNetworkGateHoldsStartUntilReady(t *testing.T) {
 	if c := f.byName("web"); c.Id != ctrID || c.PodSandboxId != pod || f.creates != creates || len(f.pods) != 1 {
 		t.Fatalf("held container recreated: %+v (was %s in %s), %d creates (was %d), %d sandboxes", c, ctrID, pod, f.creates, creates, len(f.pods))
 	}
-	if st := statusOf(t, e, "web"); !strings.Contains(st.NetworkWait, "egress not attached") {
-		t.Fatalf("NetworkWait %q: want the readiness check's reason", st.NetworkWait)
+	if st := statusOf(t, e, "web"); !strings.Contains(problemOf(st, AreaPodNetwork).Message, "egress not attached") {
+		t.Fatalf("problems %+v: want the readiness check's reason", st.Problems)
 	}
 	if want := pod + " " + f.podIPs[pod]; len(g.calls) == 0 || g.calls[0] != want {
 		t.Fatalf("readiness asked %v, want %q", g.calls, want)
@@ -96,7 +96,7 @@ func TestNetworkGateHoldsStartUntilReady(t *testing.T) {
 	if len(f.starts) != 1 || f.starts[0] != ctrID {
 		t.Fatalf("starts %v, want exactly one of %s", f.starts, ctrID)
 	}
-	if st := statusOf(t, e, "web"); st.State != "RUNNING" || st.NetworkWait != "" || f.creates != creates {
+	if st := statusOf(t, e, "web"); st.State != "RUNNING" || problemOf(st, AreaPodNetwork) != nil || f.creates != creates {
 		t.Fatalf("status %+v, %d creates: want RUNNING, no wait, not recreated", st, f.creates)
 	}
 }
@@ -231,7 +231,7 @@ func TestNetworkWaitClearedOnRecreate(t *testing.T) {
 	if err := applySettled(ctx, e, []Spec{host}); err == nil {
 		t.Fatal("want the failed start reported")
 	}
-	if st := statusOf(t, e, "web"); st.NetworkWait != "" {
-		t.Fatalf("host container shows network wait %q", st.NetworkWait)
+	if st := statusOf(t, e, "web"); problemOf(st, AreaPodNetwork) != nil {
+		t.Fatalf("host container shows network wait: %+v", st.Problems)
 	}
 }

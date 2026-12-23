@@ -179,3 +179,38 @@ func TestEndpointSyncWaitsForFirstApply(t *testing.T) {
 		t.Fatal("no SetEndpoints after the first Apply")
 	}
 }
+
+// local_ports that are not published show in ListContainers with the reason,
+// on that container alone, although it runs.
+func TestUnpublishedLocalPortIsListed(t *testing.T) {
+	rt := &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}
+	dp := &gateDatapath{attached: true} // its LocalReady always fails
+	logger := slog.New(slog.DiscardHandler)
+	engine := newEngine(rt, dp, nil)
+	defer engine.Close()
+	local := newLocalSync(logger)
+	local.ensureRoute = func(netip.Addr, string) error { return nil }
+	local.pruneRoutes = func(map[netip.Addr]bool) error { return nil }
+	defer local.close()
+	sync := &endpointSync{engine: engine, dp: dp, local: local, logger: logger}
+	ctx := context.Background()
+	if err := engine.Apply(ctx, []workload.Spec{
+		{Name: "lp", Image: "a:1", Network: workload.NetworkPod, LocalPorts: []string{"tcp:18099:8080"}},
+		{Name: "plain", Image: "a:1", Network: workload.NetworkPod},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sync.run(ctx)
+	resp, err := (&workloadService{engine: engine, logger: logger}).ListContainers(ctx, nil)
+	if err != nil || len(resp.Containers) != 2 {
+		t.Fatalf("%+v, %v: want two containers", resp, err)
+	}
+	lp, plain := resp.Containers[0], resp.Containers[1]
+	if lp.State != "RUNNING" || len(lp.Problems) != 1 || len(plain.Problems) != 0 {
+		t.Fatalf("lp %+v, plain %+v: want lp running with one problem, plain with none", lp, plain)
+	}
+	if p := lp.Problems[0]; p.Area != workload.AreaLocalPorts || p.Reason != workload.ReasonPodNotFenced ||
+		p.Message != "local_ports not published: not used" || p.Failures != 1 || p.SinceUnixMs == 0 {
+		t.Fatalf("problem %+v", p)
+	}
+}
