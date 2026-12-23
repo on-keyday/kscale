@@ -3,6 +3,7 @@ package l4lbdrv
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -87,21 +88,39 @@ func (f *flowLB) fragNeeded(p fragNeeded) []byte {
 // to; the inner packet must be the error as it came.
 func (f *flowLB) errorTo(p fragNeeded) netip.Addr {
 	f.t.Helper()
-	in := f.fragNeeded(p)
+	return f.passedOn(fmt.Sprintf("%+v", p), f.fragNeeded(p), p.pad)
+}
+
+// passedOn runs the program on in, whose last pad bytes are Ethernet padding, and
+// returns the destination it is encapsulated to; the inner packet must be in as it
+// came.
+func (f *flowLB) passedOn(what string, in []byte, pad int) netip.Addr {
+	f.t.Helper()
 	ret, out, err := f.lb.bindings.LBMain.Test(in)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if ret != XDP_TX || len(out) < 34 || out[23] != syscall.IPPROTO_IPIP {
-		f.t.Fatalf("%+v: verdict %s, want an IPIP packet", p, XdpRetValToString(ret))
+	if ret != XDP_TX || !encapsulated(in, out) {
+		f.t.Fatalf("%s: verdict %s, want an encapsulated packet", what, XdpRetValToString(ret))
 	}
-	if want := in[14 : len(in)-p.pad]; !bytes.Equal(out[34:], want) {
-		f.t.Fatalf("%+v: inner packet\n%x, want\n%x", p, out[34:], want)
+	if want := in[14 : len(in)-pad]; !bytes.Equal(out[34:], want) {
+		f.t.Fatalf("%s: inner packet\n%x, want\n%x", what, out[34:], want)
 	}
 	if n := int(binary.BigEndian.Uint16(out[16:18])); n != len(out)-14 {
-		f.t.Fatalf("%+v: outer length %d, packet %d", p, n, len(out)-14)
+		f.t.Fatalf("%s: outer length %d, packet %d", what, n, len(out)-14)
 	}
 	return netip.AddrFrom4([4]byte(out[30:34]))
+}
+
+// pathMTUErrorTo is where the path MTU error about the reply to client from the
+// VIP's port 8443 goes: a Fragmentation Needed, or a Packet Too Big for an IPv6
+// client.
+func (f *flowLB) pathMTUErrorTo(client netip.AddrPort) netip.Addr {
+	f.t.Helper()
+	if client.Addr().Is4() {
+		return f.errorTo(fragNeeded{client: client, port: 8443})
+	}
+	return f.tooBigTo(tooBig{client: client, port: 8443})
 }
 
 type fnCounts struct{ forwarded, dropped, icmpDropped, srcBlocked uint64 }
@@ -120,27 +139,18 @@ func (f *flowLB) fnCounts() (n fnCounts) {
 	return n
 }
 
-func v4Flows(n int, base uint16) (out []netip.AddrPort) {
-	for _, s := range testFlows(2*n, base) {
-		if s.Addr().Is4() {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// TestL4LBFragNeededFollowsRoutedFlow: a Fragmentation Needed goes to the pool
-// member that has the connection it quotes, also when the pool has changed since
+// TestL4LBFragNeededFollowsRoutedFlow: a Fragmentation Needed or an ICMPv6
+// Packet Too Big goes to the pool member that has the connection it quotes, also when the pool has changed since
 // the connection opened, and changes nothing in the flow table.
 func TestL4LBFragNeededFollowsRoutedFlow(t *testing.T) {
 	f := newFlowLB(t)
 	f.pool(1, 2, 3)
-	flows := v4Flows(60, 20000)
+	flows := testFlows(120, 20000)
 	on := map[netip.AddrPort]netip.Addr{}
 	for _, s := range flows {
 		f.want("SYN", s, tfSYN, f.hashed(s, 1, 2, 3))
 		on[s] = f.hashed(s, 1, 2, 3)
-		if got := f.errorTo(fragNeeded{client: s, port: 8443}); got != on[s] {
+		if got := f.pathMTUErrorTo(s); got != on[s] {
 			t.Fatalf("%v: error before the first ACK sent to %v, the SYN to %v", s, got, on[s])
 		}
 	}
@@ -157,7 +167,7 @@ func TestL4LBFragNeededFollowsRoutedFlow(t *testing.T) {
 		if f.hashed(s, 1, 2, 3, 4) != on[s] {
 			moved++
 		}
-		if got := f.errorTo(fragNeeded{client: s, port: 8443}); got != on[s] {
+		if got := f.pathMTUErrorTo(s); got != on[s] {
 			t.Fatalf("%v: 4 joined: error sent to %v, the flow is on %v", s, got, on[s])
 		}
 		f.want("after the error", s, tfACK, on[s])
@@ -177,7 +187,7 @@ func TestL4LBFragNeededFollowsRoutedFlow(t *testing.T) {
 			want = f.hashed(s, 1, 3, 4)
 			left++
 		}
-		if got := f.errorTo(fragNeeded{client: s, port: 8443}); got != want {
+		if got := f.pathMTUErrorTo(s); got != want {
 			t.Fatalf("%v: 2 left: error sent to %v, want %v", s, got, want)
 		}
 	}
@@ -211,10 +221,10 @@ func TestL4LBFragNeededFollowsHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	hit := map[netip.Addr]bool{}
-	for _, s := range v4Flows(60, 20000) {
+	for _, s := range testFlows(120, 20000) {
 		// No route yet: send's port 8443 is balanced by the consistent hash.
 		want := f.send(s, false, tfSYN)
-		if got := f.errorTo(fragNeeded{client: s, port: 8443}); got != want {
+		if got := f.pathMTUErrorTo(s); got != want {
 			t.Fatalf("%v: error sent to %v, the SYN to %v", s, got, want)
 		}
 		hit[want] = true

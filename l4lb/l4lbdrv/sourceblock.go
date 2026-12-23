@@ -11,10 +11,9 @@ import (
 )
 
 // SourceBlock drops VIP-destined packets whose source address is in Prefix
-// until Expires (lb.c source_block_map; the source_block resource): IPv4
-// without IP options, any protocol, and IPv6 TCP/UDP (the rest is passed
-// before the check, as before). Packets to the node's own address are never
-// affected.
+// until Expires (lb.c source_block_map; the source_block resource): IPv6, and
+// IPv4 without IP options, any protocol. Packets to the node's own address are
+// never affected.
 type SourceBlock struct {
 	Prefix  netip.Prefix
 	Expires time.Time // wall clock

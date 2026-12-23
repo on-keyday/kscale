@@ -108,7 +108,8 @@ type detachReporter interface {
 
 var _ detachReporter = (*l4lbdrv.L4LB)(nil)
 
-// fragNeededStatSource is the counts of ICMP Fragmentation Needed to the VIP,
+// fragNeededStatSource is the counts of path MTU errors (ICMPv4 Fragmentation
+// Needed, ICMPv6 Packet Too Big) to the VIPs,
 // read apart from statSource like the port filter's.
 type fragNeededStatSource interface {
 	FragNeededCounts() (forwarded, dropped uint64, err error)
@@ -926,12 +927,16 @@ func (c *Controller) Stop() error {
 }
 
 // UpdateVip stages (before start) or applies (after) a VIP, choosing v4/v6.
-// icmpEcho toggles in-XDP ICMPv4 echo reply for VIP-destined pings (a node-wide
-// data-plane flag; the last applied VIP's value wins on the single-VIP config).
+// icmpEcho toggles the in-XDP echo reply for pings to this VIP. As with the VIP
+// itself, there is one per family: the last applied VIP's.
 func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.dyn.IcmpEcho = icmpEcho
+	if vip.Is4() {
+		c.dyn.IcmpEcho = icmpEcho
+	} else {
+		c.dyn.IcmpEchoV6 = icmpEcho
+	}
 	defer c.kickBGP()
 	if c.drv == nil {
 		if vip.Is4() {

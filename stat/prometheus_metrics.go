@@ -534,10 +534,10 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_buggy_dest_ip_zero_total", "Number of times a destination entry with IP address 0 is encountered (indicating a bug).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfBuggyDestIpZeroTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_echo_reply_total", "Number of ICMPv4 echo replies sent for VIP-destined echo requests.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpEchoReplyTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_echo_reply_total", "Number of ICMP (v4 and v6) echo replies sent for VIP-destined echo requests.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpEchoReplyTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_dropped_total", "Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed passed on to a destination).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpDroppedTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_dropped_total", "Number of VIP-destined ICMP (v4 and v6) packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed / Packet Too Big passed on to a destination and IPv6 neighbor discovery).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpDroppedTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_port_route_forward_total", "Number of VIP-destined packets forwarded by a port route (port_route_map) instead of the consistent hash / QUIC-LB.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfPortRouteForwardTotal), s.CommonName)
@@ -584,10 +584,10 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_frag_needed_forward_total", "Number of ICMPv4 Fragmentation Needed to the VIP encapsulated to the destination the TCP connection they quote is balanced to (frag_needed_map).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.FragNeededForwardTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_frag_needed_forward_total", "Number of ICMPv4 Fragmentation Needed and ICMPv6 Packet Too Big to the VIP encapsulated to the destination the TCP connection they quote is balanced to (frag_needed_map).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.FragNeededForwardTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_frag_needed_drop_total", "Number of ICMPv4 Fragmentation Needed to the VIP dropped (malformed, fragmented or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.FragNeededDropTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_frag_needed_drop_total", "Number of ICMPv4 Fragmentation Needed and ICMPv6 Packet Too Big to the VIP dropped (malformed, fragmented (ICMPv4 only) or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.FragNeededDropTotal), s.CommonName)
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_requests_total", "Popcache metric requests_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheRequestsTotal), s.CommonName)

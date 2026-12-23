@@ -19,7 +19,7 @@ import (
 )
 
 // Store is the control-plane desired state: the desired VIP set, each carrying
-// its icmp_echo flag (answer VIP-destined ICMPv4 echo requests in the l4lb data
+// its icmp_echo flag (answer VIP-destined ICMP echo requests in the l4lb data
 // plane) and its port_filter flag (the l4lb drops VIP-destined TCP/UDP to ports
 // no declaration opens; reconcile.PortFilter). It notifies the reconcile loops
 // on every change.

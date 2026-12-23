@@ -90,7 +90,7 @@ message DataplaneServiceGetTransferStateResponse {
 // 成否は RPCStatus / RPCError で返るため response は Empty。
 message DataplaneServiceUpdateVipRequest {
     string vip = 1;
-    // icmp_echo: answer VIP-destined ICMPv4 echo requests in the l4lb XDP data
+    // icmp_echo: answer VIP-destined ICMP echo requests in the l4lb XDP data
     // plane (l4lb only; other dp_types ignore it). Default off.
     bool icmp_echo = 2;
 }

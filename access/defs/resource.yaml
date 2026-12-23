@@ -1294,8 +1294,8 @@ resources:
                     - name: entries
                       type: "[]string"
     # source_block: drop VIP-destined packets from one source prefix in the
-    # l4lb's XDP until an expiry (IPv4 without IP options, any protocol; IPv6
-    # TCP/UDP: the l4lb passes other IPv6 to the kernel before the check) — the place a scanner or an attacker found by
+    # l4lb's XDP until an expiry (IPv6, and IPv4 without IP options; any
+    # protocol) — the place a scanner or an attacker found by
     # observation (and later a popcache wasm verdict) is cut off at the entrance.
     # Keyed by prefix ("203.0.113.0/24", "2001:db8::/48"; a bare address is /32 or
     # /128; stored in canonical masked form, so re-applying a prefix updates its
@@ -2007,7 +2007,7 @@ resources:
           fields:
               - name: vip
                 type: string
-              # icmp_echo: answer VIP-destined ICMPv4 echo requests in the l4lb XDP
+              # icmp_echo: answer VIP-destined ICMP (v4 or v6) echo requests in the l4lb XDP
               # data plane (ping the VIP -> reply). l4lb-only; other dp_types ignore
               # it. Off by default; the VIP is otherwise silent to ICMP.
               - name: icmp_echo

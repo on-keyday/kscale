@@ -13,84 +13,84 @@ import (
 // Source: ../c/lb.c
 
 const (
-	DESTINATIONS_SIZE            = 255    // ../c/lb.c:189
-	PORT_ROUTE_ACTION_FORWARD    = 1      // ../c/lb.c:217
-	PORT_ROUTE_ACTION_ALLOW      = 2      // ../c/lb.c:218
-	PORT_ROUTE_MAP_SIZE          = 256    // ../c/lb.c:219
-	PORT_ROUTE_POOL_MAX          = 16     // ../c/lb.c:223
-	PORT_ROUTE_VALUE_SIZE        = 232    // ../c/lb.c:240
-	PORT_FILTER_DROP_TCP         = 0      // ../c/lb.c:264
-	PORT_FILTER_DROP_UDP         = 1      // ../c/lb.c:265
-	FRAG_NEEDED_FORWARDED        = 0      // ../c/lb.c:286
-	FRAG_NEEDED_DROPPED          = 1      // ../c/lb.c:287
-	SOURCE_BLOCK_MAP_SIZE        = 1024   // ../c/lb.c:319
-	SOURCE_POLICY_MAP_SIZE       = 8192   // ../c/lb.c:402
-	SOURCE_POLICY_ALLOW          = 1      // ../c/lb.c:403
-	SOURCE_POLICY_DENY           = 2      // ../c/lb.c:404
-	SOURCE_POLICY_FAMILY_V4      = 4      // ../c/lb.c:405
-	SOURCE_POLICY_FAMILY_V6      = 6      // ../c/lb.c:406
-	SOURCE_POLICY_PORTS_MAP_SIZE = 131072 // ../c/lb.c:426
-	SOURCE_POLICY_DROP_TCP       = 0      // ../c/lb.c:437
-	SOURCE_POLICY_DROP_UDP       = 1      // ../c/lb.c:438
-	POOL_FLOW_MAP_SIZE           = 65536  // ../c/lb.c:572
-	IP_KEY_FAMILY_IPV4           = 0      // ../c/lb.c:1449
-	IP_KEY_FAMILY_IPV6           = 1      // ../c/lb.c:1450
+	DESTINATIONS_SIZE            = 255    // ../c/lb.c:197
+	PORT_ROUTE_ACTION_FORWARD    = 1      // ../c/lb.c:225
+	PORT_ROUTE_ACTION_ALLOW      = 2      // ../c/lb.c:226
+	PORT_ROUTE_MAP_SIZE          = 256    // ../c/lb.c:227
+	PORT_ROUTE_POOL_MAX          = 16     // ../c/lb.c:231
+	PORT_ROUTE_VALUE_SIZE        = 232    // ../c/lb.c:248
+	PORT_FILTER_DROP_TCP         = 0      // ../c/lb.c:272
+	PORT_FILTER_DROP_UDP         = 1      // ../c/lb.c:273
+	FRAG_NEEDED_FORWARDED        = 0      // ../c/lb.c:295
+	FRAG_NEEDED_DROPPED          = 1      // ../c/lb.c:296
+	SOURCE_BLOCK_MAP_SIZE        = 1024   // ../c/lb.c:328
+	SOURCE_POLICY_MAP_SIZE       = 8192   // ../c/lb.c:411
+	SOURCE_POLICY_ALLOW          = 1      // ../c/lb.c:412
+	SOURCE_POLICY_DENY           = 2      // ../c/lb.c:413
+	SOURCE_POLICY_FAMILY_V4      = 4      // ../c/lb.c:414
+	SOURCE_POLICY_FAMILY_V6      = 6      // ../c/lb.c:415
+	SOURCE_POLICY_PORTS_MAP_SIZE = 131072 // ../c/lb.c:435
+	SOURCE_POLICY_DROP_TCP       = 0      // ../c/lb.c:446
+	SOURCE_POLICY_DROP_UDP       = 1      // ../c/lb.c:447
+	POOL_FLOW_MAP_SIZE           = 65536  // ../c/lb.c:581
+	IP_KEY_FAMILY_IPV4           = 0      // ../c/lb.c:1477
+	IP_KEY_FAMILY_IPV6           = 1      // ../c/lb.c:1478
 )
 
-type StatCounters struct { // ../c/lb.c:81
+type StatCounters struct { // ../c/lb.c:86
 	_                               structs.HostLayout
-	RxHookCallCount                 uint64 // ../c/lb.c:82
-	RxByteTotal                     uint64 // ../c/lb.c:83
-	RxPacketTotal                   uint64 // ../c/lb.c:84
-	RxTotalSize                     uint64 // ../c/lb.c:85
-	TooShortPacketTotal             uint64 // ../c/lb.c:87
-	NonIpv4PacketTotal              uint64 // ../c/lb.c:88
-	NonIpv6PacketTotal              uint64 // ../c/lb.c:89
-	IpOptionPacketTotal             uint64 // ../c/lb.c:90
-	NonSupportedProtoPacketTotal    uint64 // ../c/lb.c:91
-	ArpPacketTotal                  uint64 // ../c/lb.c:92
-	NoVipMatchTotal                 uint64 // ../c/lb.c:93
-	FailedAdjustHeadTotal           uint64 // ../c/lb.c:94
-	FailedAdjustTailTotal           uint64 // ../c/lb.c:95
-	TcpPacketTotal                  uint64 // ../c/lb.c:96
-	MtuExceededTotal                uint64 // ../c/lb.c:97
-	TcpNoDestEntryTotal             uint64 // ../c/lb.c:98
-	TcpSynPacketTotal               uint64 // ../c/lb.c:99
-	TcpSynackPacketTotal            uint64 // ../c/lb.c:100
-	TcpRstPacketTotal               uint64 // ../c/lb.c:101
-	TcpAckPacketTotal               uint64 // ../c/lb.c:102
-	TcpFinPacketTotal               uint64 // ../c/lb.c:103
-	TcpUrgPacketTotal               uint64 // ../c/lb.c:104
-	TcpPshPacketTotal               uint64 // ../c/lb.c:105
-	TcpEcePacketTotal               uint64 // ../c/lb.c:106
-	TcpCwrPacketTotal               uint64 // ../c/lb.c:107
-	TcpOtherFlagPacketTotal         uint64 // ../c/lb.c:108
-	TcpNoFlagPacketTotal            uint64 // ../c/lb.c:109
-	UdpPacketTotal                  uint64 // ../c/lb.c:110
-	QuiclbNoDestPortMatchTotal      uint64 // ../c/lb.c:112
-	QuiclbShortPacketTotal          uint64 // ../c/lb.c:113
-	QuiclbLongPacketTotal           uint64 // ../c/lb.c:114
-	QuiclbInitialRoutingPacketTotal uint64 // ../c/lb.c:115
-	QuiclbTooShortLongPacketTotal   uint64 // ../c/lb.c:116
-	QuiclbNoConnectionIdTotal       uint64 // ../c/lb.c:117
-	QuiclbNoDestEntryTotal          uint64 // ../c/lb.c:118
-	QuiclbInvalidCryptoContextTotal uint64 // ../c/lb.c:119
-	QuiclbEncryptSuccessCallTotal   uint64 // ../c/lb.c:120
-	QuiclbDecryptSuccessCallTotal   uint64 // ../c/lb.c:121
-	QuiclbConnidCacheHitTotal       uint64 // ../c/lb.c:122
-	QuiclbVersionNegotiationTotal   uint64 // ../c/lb.c:123
-	QuiclbVersion1Total             uint64 // ../c/lb.c:124
-	QuiclbVersion2Total             uint64 // ../c/lb.c:125
-	QuiclbOtherVersionTotal         uint64 // ../c/lb.c:126
-	QuiclbInitialPacketTotal        uint64 // ../c/lb.c:127
-	QuiclbZeroRttPacketTotal        uint64 // ../c/lb.c:128
-	QuiclbHandshakePacketTotal      uint64 // ../c/lb.c:129
-	QuiclbRetryPacketTotal          uint64 // ../c/lb.c:130
-	BuggyDestIpZeroTotal            uint64 // ../c/lb.c:132
-	IcmpEchoReplyTotal              uint64 // ../c/lb.c:133
-	IcmpDroppedTotal                uint64 // ../c/lb.c:134
-	PortRouteForwardTotal           uint64 // ../c/lb.c:135
-	SrcBlockDropTotal               uint64 // ../c/lb.c:136
+	RxHookCallCount                 uint64 // ../c/lb.c:87
+	RxByteTotal                     uint64 // ../c/lb.c:88
+	RxPacketTotal                   uint64 // ../c/lb.c:89
+	RxTotalSize                     uint64 // ../c/lb.c:90
+	TooShortPacketTotal             uint64 // ../c/lb.c:92
+	NonIpv4PacketTotal              uint64 // ../c/lb.c:93
+	NonIpv6PacketTotal              uint64 // ../c/lb.c:94
+	IpOptionPacketTotal             uint64 // ../c/lb.c:95
+	NonSupportedProtoPacketTotal    uint64 // ../c/lb.c:96
+	ArpPacketTotal                  uint64 // ../c/lb.c:97
+	NoVipMatchTotal                 uint64 // ../c/lb.c:98
+	FailedAdjustHeadTotal           uint64 // ../c/lb.c:99
+	FailedAdjustTailTotal           uint64 // ../c/lb.c:100
+	TcpPacketTotal                  uint64 // ../c/lb.c:101
+	MtuExceededTotal                uint64 // ../c/lb.c:102
+	TcpNoDestEntryTotal             uint64 // ../c/lb.c:103
+	TcpSynPacketTotal               uint64 // ../c/lb.c:104
+	TcpSynackPacketTotal            uint64 // ../c/lb.c:105
+	TcpRstPacketTotal               uint64 // ../c/lb.c:106
+	TcpAckPacketTotal               uint64 // ../c/lb.c:107
+	TcpFinPacketTotal               uint64 // ../c/lb.c:108
+	TcpUrgPacketTotal               uint64 // ../c/lb.c:109
+	TcpPshPacketTotal               uint64 // ../c/lb.c:110
+	TcpEcePacketTotal               uint64 // ../c/lb.c:111
+	TcpCwrPacketTotal               uint64 // ../c/lb.c:112
+	TcpOtherFlagPacketTotal         uint64 // ../c/lb.c:113
+	TcpNoFlagPacketTotal            uint64 // ../c/lb.c:114
+	UdpPacketTotal                  uint64 // ../c/lb.c:115
+	QuiclbNoDestPortMatchTotal      uint64 // ../c/lb.c:117
+	QuiclbShortPacketTotal          uint64 // ../c/lb.c:118
+	QuiclbLongPacketTotal           uint64 // ../c/lb.c:119
+	QuiclbInitialRoutingPacketTotal uint64 // ../c/lb.c:120
+	QuiclbTooShortLongPacketTotal   uint64 // ../c/lb.c:121
+	QuiclbNoConnectionIdTotal       uint64 // ../c/lb.c:122
+	QuiclbNoDestEntryTotal          uint64 // ../c/lb.c:123
+	QuiclbInvalidCryptoContextTotal uint64 // ../c/lb.c:124
+	QuiclbEncryptSuccessCallTotal   uint64 // ../c/lb.c:125
+	QuiclbDecryptSuccessCallTotal   uint64 // ../c/lb.c:126
+	QuiclbConnidCacheHitTotal       uint64 // ../c/lb.c:127
+	QuiclbVersionNegotiationTotal   uint64 // ../c/lb.c:128
+	QuiclbVersion1Total             uint64 // ../c/lb.c:129
+	QuiclbVersion2Total             uint64 // ../c/lb.c:130
+	QuiclbOtherVersionTotal         uint64 // ../c/lb.c:131
+	QuiclbInitialPacketTotal        uint64 // ../c/lb.c:132
+	QuiclbZeroRttPacketTotal        uint64 // ../c/lb.c:133
+	QuiclbHandshakePacketTotal      uint64 // ../c/lb.c:134
+	QuiclbRetryPacketTotal          uint64 // ../c/lb.c:135
+	BuggyDestIpZeroTotal            uint64 // ../c/lb.c:137
+	IcmpEchoReplyTotal              uint64 // ../c/lb.c:138
+	IcmpDroppedTotal                uint64 // ../c/lb.c:139
+	PortRouteForwardTotal           uint64 // ../c/lb.c:140
+	SrcBlockDropTotal               uint64 // ../c/lb.c:141
 }
 
 func StatCountersAssertLayout(s *DWARFStruct) error {
@@ -592,15 +592,15 @@ func (c *StatCounters) String() string {
 	return buf.String()
 }
 
-type LbConfig struct { // ../c/lb.c:149
+type LbConfig struct { // ../c/lb.c:154
 	_               structs.HostLayout
-	VipAddress      uint32    // ../c/lb.c:150
-	NumDests        uint32    // ../c/lb.c:151
-	Mtu             uint16    // ../c/lb.c:152
-	QuicDestPort    uint16    // ../c/lb.c:153
-	Flags           uint32    // ../c/lb.c:154
-	ServerIdHashKey uint32    // ../c/lb.c:155
-	Vipv6Address    [16]uint8 // ../c/lb.c:156
+	VipAddress      uint32    // ../c/lb.c:155
+	NumDests        uint32    // ../c/lb.c:156
+	Mtu             uint16    // ../c/lb.c:157
+	QuicDestPort    uint16    // ../c/lb.c:158
+	Flags           uint32    // ../c/lb.c:159
+	ServerIdHashKey uint32    // ../c/lb.c:160
+	Vipv6Address    [16]uint8 // ../c/lb.c:161
 }
 
 func LbConfigAssertLayout(s *DWARFStruct) error {
@@ -656,12 +656,12 @@ func LbConfigAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type PortRouteKey struct { // ../c/lb.c:225
+type PortRouteKey struct { // ../c/lb.c:233
 	_     structs.HostLayout
-	Vip   [16]uint8 // ../c/lb.c:226
-	Port  uint16    // ../c/lb.c:227
-	Proto uint8     // ../c/lb.c:228
-	Pad   uint8     // ../c/lb.c:229
+	Vip   [16]uint8 // ../c/lb.c:234
+	Port  uint16    // ../c/lb.c:235
+	Proto uint8     // ../c/lb.c:236
+	Pad   uint8     // ../c/lb.c:237
 }
 
 func PortRouteKeyAssertLayout(s *DWARFStruct) error {
@@ -702,10 +702,10 @@ func PortRouteKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type SourceBlockKey struct { // ../c/lb.c:321
+type SourceBlockKey struct { // ../c/lb.c:330
 	_         structs.HostLayout
-	Prefixlen uint32    // ../c/lb.c:322
-	Addr      [16]uint8 // ../c/lb.c:323
+	Prefixlen uint32    // ../c/lb.c:331
+	Addr      [16]uint8 // ../c/lb.c:332
 }
 
 func SourceBlockKeyAssertLayout(s *DWARFStruct) error {
@@ -736,11 +736,11 @@ func SourceBlockKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type SourceBlockValue struct { // ../c/lb.c:326
+type SourceBlockValue struct { // ../c/lb.c:335
 	_             structs.HostLayout
-	ExpiresMonoNs uint64 // ../c/lb.c:327
-	Index         uint32 // ../c/lb.c:328
-	Pad           uint32 // ../c/lb.c:329
+	ExpiresMonoNs uint64 // ../c/lb.c:336
+	Index         uint32 // ../c/lb.c:337
+	Pad           uint32 // ../c/lb.c:338
 }
 
 func SourceBlockValueAssertLayout(s *DWARFStruct) error {
@@ -776,11 +776,11 @@ func SourceBlockValueAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type TestDecrypt struct { // ../c/lb.c:1171
+type TestDecrypt struct { // ../c/lb.c:1180
 	_               structs.HostLayout
-	ConnectionId    [20]uint8 // ../c/lb.c:1172
-	Len             uint8     // ../c/lb.c:1173
-	IsShortServerId uint8     // ../c/lb.c:1174
+	ConnectionId    [20]uint8 // ../c/lb.c:1181
+	Len             uint8     // ../c/lb.c:1182
+	IsShortServerId uint8     // ../c/lb.c:1183
 }
 
 func TestDecryptAssertLayout(s *DWARFStruct) error {
@@ -816,13 +816,13 @@ func TestDecryptAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type IpKeyT struct { // ../c/lb.c:1452
+type IpKeyT struct { // ../c/lb.c:1480
 	_          structs.HostLayout
-	Family     uint8    // ../c/lb.c:1453
-	Protocol   uint8    // ../c/lb.c:1454
-	DestPort   uint16   // ../c/lb.c:1455
-	Pad        uint32   // ../c/lb.c:1456
-	AddrPrefix [8]uint8 // ../c/lb.c:1457
+	Family     uint8    // ../c/lb.c:1481
+	Protocol   uint8    // ../c/lb.c:1482
+	DestPort   uint16   // ../c/lb.c:1483
+	Pad        uint32   // ../c/lb.c:1484
+	AddrPrefix [8]uint8 // ../c/lb.c:1485
 }
 
 func IpKeyTAssertLayout(s *DWARFStruct) error {

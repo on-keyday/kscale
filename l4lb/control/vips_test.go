@@ -61,3 +61,28 @@ func TestStatsReportTheProgrammedVips(t *testing.T) {
 	}
 	want("a refused one", "2001:db8::1")
 }
+
+// Each family's VIP keeps its own icmp_echo, whichever VIP is applied last.
+func TestIcmpEchoIsPerFamily(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) {
+		return &StubDriver{logger: logger}, nil
+	}, logger)
+	v4, v6 := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")
+	apply := func(vip netip.Addr, echo, wantV4, wantV6 bool) {
+		t.Helper()
+		if err := c.UpdateVip(vip, echo); err != nil {
+			t.Fatal(err)
+		}
+		if c.dyn.IcmpEcho != wantV4 || c.dyn.IcmpEchoV6 != wantV6 {
+			t.Fatalf("%v icmp_echo=%v: IPv4 %v, IPv6 %v; want %v, %v", vip, echo, c.dyn.IcmpEcho, c.dyn.IcmpEchoV6, wantV4, wantV6)
+		}
+	}
+	apply(v4, true, true, false)
+	apply(v6, false, true, false)
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	apply(v6, true, true, true)
+	apply(v4, false, false, true)
+}

@@ -281,7 +281,7 @@ prometheus:
             }
     -
         metric_name: ksdk_l4lb_ebpf_frag_needed_forward_total
-        help: Number of ICMPv4 Fragmentation Needed to the VIP encapsulated to the destination the TCP connection they quote is balanced to (frag_needed_map).
+        help: Number of ICMPv4 Fragmentation Needed and ICMPv6 Packet Too Big to the VIP encapsulated to the destination the TCP connection they quote is balanced to (frag_needed_map).
         value_type: counter
         source_metric: frag_needed_forward_total
         labels:
@@ -291,7 +291,7 @@ prometheus:
         optional_condtition: $self.L4lbEbpfEnabled
     -
         metric_name: ksdk_l4lb_ebpf_frag_needed_drop_total
-        help: Number of ICMPv4 Fragmentation Needed to the VIP dropped (malformed, fragmented or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).
+        help: Number of ICMPv4 Fragmentation Needed and ICMPv6 Packet Too Big to the VIP dropped (malformed, fragmented (ICMPv4 only) or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).
         value_type: counter
         source_metric: frag_needed_drop_total
         labels:

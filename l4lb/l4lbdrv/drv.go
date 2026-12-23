@@ -48,12 +48,19 @@ func (f *FixedConfig) ToAbsolutePaths() error {
 // C #define (the generated bindings assert struct layout, not flag values).
 const LbConfigFlagIcmpEchoReply uint32 = 1 << 2
 
+// LbConfigFlagIcmpEchoReplyV6 mirrors LB_CONFIG_FLAG_ICMP_ECHO_REPLY_V6 in lb.c: the
+// same for ICMPv6 echo requests to the IPv6 VIP.
+const LbConfigFlagIcmpEchoReplyV6 uint32 = 1 << 5
+
 // configFlags derives the LbConfig.Flags bitfield from the dynamic config, so
 // the mapping is unit-testable without a BPF host (Sync writes to a kernel map).
 func configFlags(cfg *DynamicConfig) uint32 {
 	var flags uint32
 	if cfg.IcmpEcho {
 		flags |= LbConfigFlagIcmpEchoReply
+	}
+	if cfg.IcmpEchoV6 {
+		flags |= LbConfigFlagIcmpEchoReplyV6
 	}
 	return flags | portFilterFlags(cfg)
 }
@@ -66,7 +73,8 @@ type DynamicConfig struct {
 	SharedKey     []byte      // Shared key for QUIC connection ID generation
 	MTU           uint16      // Maximum Transmission Unit
 	RoutingRandom [4]byte     // Random bytes for load balancing
-	IcmpEcho      bool        // answer VIP-destined ICMPv4 echo requests in XDP
+	IcmpEcho      bool        // answer ICMPv4 echo requests to VIP in XDP
+	IcmpEchoV6    bool        // answer ICMPv6 echo requests to VIPv6 in XDP
 	PortRoutes    []PortRoute // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
 	// SourcePolicies are which sources may send to a (proto, port), on every VIP,
 	// whether or not it is routed (sourcepolicy.go).
@@ -256,13 +264,12 @@ func IPToUint32(ip netip.Addr) (uint32, error) {
 
 func (lb *L4LB) UpdateVIP(newVIP netip.Addr, icmpEcho bool) error {
 	if newVIP.Is4() {
-		lb.cfg.VIP = newVIP
+		lb.cfg.VIP, lb.cfg.IcmpEcho = newVIP, icmpEcho
 	} else if newVIP.Is6() {
-		lb.cfg.VIPv6 = newVIP
+		lb.cfg.VIPv6, lb.cfg.IcmpEchoV6 = newVIP, icmpEcho
 	} else {
 		return fmt.Errorf("invalid VIP address: %s", newVIP)
 	}
-	lb.cfg.IcmpEcho = icmpEcho
 
 	if err := lb.Sync(); err != nil {
 		slog.Error("Failed to sync load balancer configuration", slog.Any("error", err))
@@ -394,8 +401,8 @@ func (lb *L4LB) GetCounters() (*StatCounters, error) {
 	return lb.bindings.ReadStatCountersAggregate()
 }
 
-// FragNeededCounts returns how many ICMPv4 Fragmentation Needed to the VIP were
-// sent on to a destination and how many were dropped, since this driver's maps
+// FragNeededCounts returns how many path MTU errors to the VIPs (ICMPv4
+// Fragmentation Needed, ICMPv6 Packet Too Big) were sent on to a destination and how many were dropped, since this driver's maps
 // were created (summed over CPUs). Zero with an lb.o that predates the counts.
 func (lb *L4LB) FragNeededCounts() (forwarded, dropped uint64, err error) {
 	if forwarded, err = sumPerCPUSlot(lb.bindings.FragNeeded, FRAG_NEEDED_FORWARDED); err != nil {

@@ -65,6 +65,11 @@ struct icmphdr {
 #define ICMP_ECHO         8
 #define ICMP_FRAG_NEEDED  4
 
+// The Neighbor Discovery types (RFC 4861); linux/icmpv6.h has them only for the
+// kernel itself.
+#define NDISC_NEIGHBOUR_SOLICITATION  135
+#define NDISC_NEIGHBOUR_ADVERTISEMENT 136
+
 #define PACKED __attribute__((__packed__))
 #define ALIGN8 __attribute__((aligned(8)))
 
@@ -130,8 +135,8 @@ struct stat_counters { /* go:Add,String */
   uint64_t quiclb_retry_packet_total; // HELP Number of QUIC-LB retry packets received. (this may bug or attack)
 
   uint64_t buggy_dest_ip_zero_total; // HELP Number of times a destination entry with IP address 0 is encountered (indicating a bug).
-  uint64_t icmp_echo_reply_total; // HELP Number of ICMPv4 echo replies sent for VIP-destined echo requests.
-  uint64_t icmp_dropped_total; // HELP Number of VIP-destined ICMPv4 packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed passed on to a destination).
+  uint64_t icmp_echo_reply_total; // HELP Number of ICMP (v4 and v6) echo replies sent for VIP-destined echo requests.
+  uint64_t icmp_dropped_total; // HELP Number of VIP-destined ICMP (v4 and v6) packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed / Packet Too Big passed on to a destination and IPv6 neighbor discovery).
   uint64_t port_route_forward_total; // HELP Number of VIP-destined packets forwarded by a port route (port_route_map) instead of the consistent hash / QUIC-LB.
   uint64_t src_block_drop_total; // HELP Number of VIP-destined packets dropped because their source is in a declared source block (source_block_map).
 } ALIGN8;
@@ -170,6 +175,9 @@ struct lb_config { /* go: */
 // forwarded.
 #define LB_CONFIG_FLAG_PORT_FILTER_V4 (1 << 3)
 #define LB_CONFIG_FLAG_PORT_FILTER_V6 (1 << 4)
+// LB_CONFIG_FLAG_ICMP_ECHO_REPLY for ICMPv6 echo requests to the IPv6 VIP. An
+// object built before this bit ignores it and passes all ICMPv6 to the kernel.
+#define LB_CONFIG_FLAG_ICMP_ECHO_REPLY_V6 (1 << 5)
 
 struct {
   __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -278,9 +286,10 @@ __always_inline void count_port_filter_drop(uint8_t proto) {
   }
 }
 
-// frag_needed_map counts the ICMPv4 Fragmentation Needed to the VIP (per CPU):
-// slot FRAG_NEEDED_FORWARDED, sent on to the destination its connection is
-// balanced to (frag_needed_dest); slot FRAG_NEEDED_DROPPED, dropped (also counted in
+// frag_needed_map counts the path MTU errors to the VIP, ICMPv4 Fragmentation
+// Needed and ICMPv6 Packet Too Big together (per CPU): slot FRAG_NEEDED_FORWARDED,
+// sent on to the destination its connection is balanced to (frag_needed_dest,
+// packet_too_big_dest); slot FRAG_NEEDED_DROPPED, dropped (also counted in
 // icmp_dropped_total). A map of its own for the same reason as
 // port_filter_drop_map.
 #define FRAG_NEEDED_FORWARDED 0 /* go: */
@@ -1446,6 +1455,25 @@ __always_inline void send_icmp_echo_reply(struct xdp_md* md, const struct lb_con
     icmp->checksum = (uint16_t)~sum;
 }
 
+// send_icmp6_echo_reply is send_icmp_echo_reply for an ICMPv6 echo request to the
+// IPv6 VIP. The caller has verified that the ICMPv6 header is within bounds.
+__always_inline void send_icmp6_echo_reply(struct ethhdr* eth, struct ipv6hdr* ip, struct icmp6hdr* icmp, const struct lb_config* config) {
+    uint8_t mac[ETH_ALEN];
+    __builtin_memcpy(mac, eth->h_source, ETH_ALEN);
+    __builtin_memcpy(eth->h_source, eth->h_dest, ETH_ALEN);
+    __builtin_memcpy(eth->h_dest, mac, ETH_ALEN);
+    __builtin_memcpy(&ip->daddr, &ip->saddr, sizeof(ip->daddr));
+    __builtin_memcpy(&ip->saddr, config->vipv6_address, sizeof(ip->saddr));
+    ip->hop_limit = 64;
+    // The checksum also covers the addresses, but swapping them does not change the
+    // sum. The type goes from 128 to 129: the type/code word grows by 0x0100, and so
+    // does the sum the checksum is the complement of (RFC 1624).
+    icmp->icmp6_type = ICMPV6_ECHO_REPLY;
+    uint32_t sum = (uint16_t)~icmp->icmp6_cksum + (uint32_t)htons(0x0100);
+    sum = (sum & 0xffff) + (sum >> 16);
+    icmp->icmp6_cksum = (uint16_t)~sum;
+}
+
 #define IP_KEY_FAMILY_IPV4 0 /* go: */
 #define IP_KEY_FAMILY_IPV6 1 /* go: */
 
@@ -1959,6 +1987,33 @@ __always_inline bool is_pure_syn(void* data, void* data_end, uint8_t protocol) {
    return (TCP_FLAGS(tcp) & TH_SYN) != 0 && (TCP_FLAGS(tcp) & TH_ACK) == 0;
 }
 
+// quoted_tcp_dest returns the destination of the TCP connection from
+// client:client_port_be to route (a VIP and a TCP port of it), which an ICMP error
+// quotes, or NULL when the port filter does not let the port in or its source policy
+// the client. frag_needed_dest says how it is found.
+__always_inline struct destination_entry* quoted_tcp_dest(struct lb_config* config, const struct port_route_key* route, uint8_t* client, bool is_v6, uint16_t client_port_be) {
+  struct port_route_value* v = bpf_map_lookup_elem(&port_route_map, route);
+  if (!v && port_filter_enforced(config, is_v6)) {
+    return NULL;
+  }
+  if (!source_admitted(source_policy_of(IPPROTO_TCP, route->port), client, is_v6)) {
+    return NULL;
+  }
+  if (v && v->action == PORT_ROUTE_ACTION_FORWARD) {
+    struct pool_flow_key flow = {};
+    init_pool_flow_key(&flow, route, client, is_v6, client_port_be);
+    uint32_t* pinned = bpf_map_lookup_elem(&pool_flow_map, &flow);
+    struct destination_entry* dest = pinned ? pool_member_at(v, *pinned) : NULL;
+    if (!dest) {
+      dest = pick_pool_member(v, config, client, is_v6, client_port_be);
+    }
+    if (dest) {
+      return dest;
+    }
+  }
+  return search_consistent_hash_based_destination(config, hash_server_id(config, client, ntohs(client_port_be), TCP_HASH_CONNID));
+}
+
 // The smallest MTU an IPv4 link may have (RFC 791).
 #define IPV4_MIN_MTU 68
 
@@ -2016,35 +2071,46 @@ __always_inline struct destination_entry* frag_needed_dest(const struct iphdr* i
       (quote->frag_off & htons(IP_OFFMASK)) != 0 || quote->saddr != config->vip_address) {
     return NULL;
   }
-  uint8_t* client = (uint8_t*)&quote->daddr;
-  uint16_t client_port_be = ports->dest_port;
-
   struct port_route_key route = {};
   route.vip[10] = 0xff;
   route.vip[11] = 0xff;
   __builtin_memcpy(&route.vip[12], &quote->saddr, 4);
   route.port = ports->src_port;
   route.proto = IPPROTO_TCP;
-  struct port_route_value* v = bpf_map_lookup_elem(&port_route_map, &route);
-  if (!v && port_filter_enforced(config, false)) {
+  return quoted_tcp_dest(config, &route, (uint8_t*)&quote->daddr, false, ports->dest_port);
+}
+
+// packet_too_big_dest is frag_needed_dest for an ICMPv6 Packet Too Big (RFC 4443
+// 3.2) to the IPv6 VIP; ip is the error's own header, right before the ICMPv6 header,
+// and in bounds together with it. It matters more than its IPv4 counterpart: no IPv6
+// router fragments, so without the error the connection stalls. What differs:
+//   - the least next-hop MTU is 1280, below which a node ignores the error (RFC 8201
+//     4), and 0 has no meaning of its own;
+//   - "a TCP segment from the VIP" is one right behind the fixed IPv6 header. The
+//     destinations send no extension headers;
+//   - a fragmented error does not get here: its next header is the fragment header.
+// The code is not looked at: receivers ignore it (RFC 4443 3.2).
+__always_inline struct destination_entry* packet_too_big_dest(const struct ipv6hdr* ip, const void* data_end, struct lb_config* config) {
+  const struct icmp6hdr* icmp = (const struct icmp6hdr*)(ip + 1);
+  const struct ipv6hdr* quote = (const struct ipv6hdr*)(icmp + 1);
+  const struct transport_header* ports = (const struct transport_header*)(quote + 1);
+  const uint16_t least = 2 * sizeof(struct ipv6hdr) + sizeof(struct icmp6hdr) + 8;
+  if ((const void*)ip + least > data_end || ntohs(ip->payload_len) < least - sizeof(struct ipv6hdr)) {
     return NULL;
   }
-  if (!source_admitted(source_policy_of(IPPROTO_TCP, route.port), client, false)) {
+  if ((data_end - (const void*)ip) + sizeof(struct iphdr) > config->mtu ||
+      ntohl(icmp->icmp6_mtu) < IPV6_LEAST_MTU) {
     return NULL;
   }
-  if (v && v->action == PORT_ROUTE_ACTION_FORWARD) {
-    struct pool_flow_key flow = {};
-    init_pool_flow_key(&flow, &route, client, false, client_port_be);
-    uint32_t* pinned = bpf_map_lookup_elem(&pool_flow_map, &flow);
-    struct destination_entry* dest = pinned ? pool_member_at(v, *pinned) : NULL;
-    if (!dest) {
-      dest = pick_pool_member(v, config, client, false, client_port_be);
-    }
-    if (dest) {
-      return dest;
-    }
+  if ((IPV6_VFC(quote) & IPV6_VERSION_MASK) != IPV6_VERSION || quote->nexthdr != IPPROTO_TCP ||
+      !ipv6_addr_equal(quote->saddr.s6_addr, config->vipv6_address)) {
+    return NULL;
   }
-  return search_consistent_hash_based_destination(config, hash_server_id(config, client, ntohs(client_port_be), TCP_HASH_CONNID));
+  struct port_route_key route = {};
+  __builtin_memcpy(route.vip, config->vipv6_address, sizeof(route.vip));
+  route.port = ports->src_port;
+  route.proto = IPPROTO_TCP;
+  return quoted_tcp_dest(config, &route, (uint8_t*)&quote->daddr, true, ports->dest_port);
 }
 
 // BFD (RFC 5880, asynchronous mode; RFC 5881, single hop, IPv4) with the router the
@@ -2496,14 +2562,8 @@ int lb_main(struct xdp_md* ctx) {
       uint16_t dest_port = get_dest_port(ipv6 + 1, data_end, ipv6->nexthdr);
       count_src_ip((uint8_t*)&ipv6->saddr, 6, ipv6->nexthdr, dest_port, is_pure_syn(ipv6 + 1, data_end, ipv6->nexthdr));
 
-      // Check if the packet is IPv6, has no extension headers, is destined to the VIP,
-      // and is a UDP packet.
       if ((IPV6_VFC(ipv6) & IPV6_VERSION_MASK) != IPV6_VERSION) {
         ++c->non_ipv6_packet_total;
-        EXIT(XDP_PASS);
-      }
-      if (ipv6->nexthdr != IPPROTO_TCP && ipv6->nexthdr != IPPROTO_UDP) {
-        ++c->non_supported_proto_packet_total;
         EXIT(XDP_PASS);
       }
       if (!ipv6_addr_equal(ipv6->daddr.s6_addr, config->vipv6_address)) {
@@ -2516,10 +2576,50 @@ int lb_main(struct xdp_md* ctx) {
         count_quic_long(ipv6->saddr.s6_addr, true, (const struct udphdr*)(ipv6 + 1), data_end);
       }
 
-      // Source blocks, as for IPv4 (VIP-destined only; what is not TCP/UDP has
-      // passed above).
+      // Source blocks, as for IPv4 (VIP-destined only, whatever the protocol).
       if (source_blocked(ipv6->saddr.s6_addr, true, c)) {
         EXIT(XDP_DROP);
+      }
+
+      // VIP-destined ICMPv6, as for IPv4: an echo request is answered or dropped, a
+      // Packet Too Big is encapsulated to the destination whose connection it is
+      // about, and the rest is dropped.
+      if (ipv6->nexthdr == IPPROTO_ICMPV6) {
+        struct icmp6hdr* icmp = (struct icmp6hdr*)(ipv6 + 1);
+        if ((void*)(icmp + 1) > data_end) {
+          ++c->too_short_packet_total;
+          EXIT(XDP_DROP);
+        }
+        // Neighbor discovery about the VIP is left to the kernel, as ARP is. A hop
+        // limit of 255 says that it comes from this link (RFC 4861 7.1).
+        if (ipv6->hop_limit == 255 &&
+            (icmp->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION || icmp->icmp6_type == NDISC_NEIGHBOUR_ADVERTISEMENT)) {
+          EXIT(XDP_PASS);
+        }
+        if (icmp->icmp6_type == ICMPV6_ECHO_REQUEST && (config->flags & LB_CONFIG_FLAG_ICMP_ECHO_REPLY_V6)) {
+          send_icmp6_echo_reply(eth, ipv6, icmp, config);
+          ++c->icmp_echo_reply_total;
+          EXIT(XDP_TX);
+        }
+        bool too_big = icmp->icmp6_type == ICMPV6_PKT_TOOBIG;
+        dest = too_big ? packet_too_big_dest(ipv6, data_end, config) : NULL;
+        if (!dest) {
+          if (too_big) {
+            count_frag_needed(FRAG_NEEDED_DROPPED);
+          }
+          ++c->icmp_dropped_total;
+          EXIT(XDP_DROP);
+        }
+        count_frag_needed(FRAG_NEEDED_FORWARDED);
+        total_len = ntohs(ipv6->payload_len) + sizeof(struct ipv6hdr);
+        inner_v6 = true;
+        goto encap;
+      }
+
+      // Another protocol, or an extension header (a fragment has one).
+      if (ipv6->nexthdr != IPPROTO_TCP && ipv6->nexthdr != IPPROTO_UDP) {
+        ++c->non_supported_proto_packet_total;
+        EXIT(XDP_PASS);
       }
 
       int err = handle_transport(ctx, htons(ETH_P_IPV6), &dest, ipv6 + 1, (uint8_t*)&ipv6->saddr, config->vipv6_address, sizeof(struct ethhdr) + sizeof(struct ipv6hdr), ipv6->nexthdr, config, c);

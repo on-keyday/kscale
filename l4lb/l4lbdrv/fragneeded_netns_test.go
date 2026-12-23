@@ -15,20 +15,28 @@ import (
 )
 
 // TestL4LBPathMTUDiscovery: a client behind a link with an MTU of 1300 downloads
-// over TCP from a node behind the l4lb, with real XDP on veths and the decap that
-// netagent sets up on the node. The replies go straight to the client's router
-// (DSR), which answers the full-size ones with Fragmentation Needed to the VIP;
-// the download completes only if that reaches the node's kernel through the l4lb.
+// over TCP from a node behind the l4lb, on the IPv4 and on the IPv6 VIP, with real
+// XDP on veths and the decap that netagent sets up on the node. The replies go
+// straight to the client's router (DSR), which answers the full-size ones with
+// Fragmentation Needed or Packet Too Big to the VIP; the download completes only if
+// that reaches the node's kernel through the l4lb.
 //
 // Gated as newDSRNet says.
 func TestL4LBPathMTUDiscovery(t *testing.T) {
+	for _, vip := range []netip.Addr{dsrVIP, dsrVIPv6} {
+		t.Run(vip.String(), func(t *testing.T) { testPathMTUDiscovery(t, vip) })
+	}
+}
+
+func testPathMTUDiscovery(t *testing.T, vip netip.Addr) {
 	const linkMTU, port, size = 1300, 8443, 1 << 20
-	d := newDSRNet(t, linkMTU, dsrVIP)
+	d := newDSRNet(t, linkMTU, vip)
 	must, in := d.must, d.in
+	at := net.TCPAddrFromAddrPort(netip.AddrPortFrom(vip, port))
 	var ln net.Listener
 	var err error
 	in(d.node, func() {
-		ln, err = net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.AddrPortFrom(dsrVIP, port)))
+		ln, err = net.ListenTCP("tcp", at)
 		must(err)
 	})
 	defer ln.Close()
@@ -76,7 +84,7 @@ func TestL4LBPathMTUDiscovery(t *testing.T) {
 	in(d.client, func() {
 		// Dialled on this thread (one address, no Happy Eyeballs): it is the one in
 		// the client's netns.
-		conn, err = net.DialTCP("tcp4", nil, net.TCPAddrFromAddrPort(netip.AddrPortFrom(dsrVIP, port)))
+		conn, err = net.DialTCP("tcp", nil, at)
 		must(err)
 	})
 	defer conn.Close()
@@ -85,7 +93,7 @@ func TestL4LBPathMTUDiscovery(t *testing.T) {
 	forwarded, dropped, cerr := lb.FragNeededCounts()
 	must(cerr)
 	if err != nil {
-		t.Fatalf("the download stopped after %d of %d bytes: %v (frag needed: %d forwarded, %d dropped)", n, size, err, forwarded, dropped)
+		t.Fatalf("the download stopped after %d of %d bytes: %v (path MTU errors: %d forwarded, %d dropped)", n, size, err, forwarded, dropped)
 	}
 	conn.Close()
 	s := <-done
@@ -94,9 +102,9 @@ func TestL4LBPathMTUDiscovery(t *testing.T) {
 		t.Fatalf("the node's connection has path MTU %d, want %d", s.pmtu, linkMTU)
 	}
 	if forwarded == 0 || dropped != 0 {
-		t.Fatalf("frag needed: %d forwarded, %d dropped", forwarded, dropped)
+		t.Fatalf("path MTU errors: %d forwarded, %d dropped", forwarded, dropped)
 	}
-	t.Logf("path MTU %d after %d Fragmentation Needed", s.pmtu, forwarded)
+	t.Logf("path MTU %d after %d path MTU errors", s.pmtu, forwarded)
 }
 
 // disableTxChecksum turns the checksum offload of a veth off: without it a TCP
