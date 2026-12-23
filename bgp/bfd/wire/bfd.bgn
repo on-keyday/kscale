@@ -1,0 +1,40 @@
+config.go.package = "wire"
+
+# BFD Control packet (RFC 5880 4.1), without the optional authentication
+# section: the UDP payload to port 3784 on a single hop (RFC 5881 4). The l4lb's
+# XDP program answers these packets (struct bfd_control in l4lb/c/lb.c has the
+# same layout); this is the Go side of the format.
+
+enum State:
+    :u2
+    admin_down = 0
+    down = 1
+    init = 2
+    up = 3
+
+# Why the session last left Up (the values kscale sends; a peer may send others).
+enum Diag:
+    :u5
+    none = 0
+    detection_time_expired = 1
+    neighbor_signaled_down = 3
+    administratively_down = 7
+
+format Control:
+    version                   :u3
+    diag                      :Diag
+    sta                       :State
+    poll                      :u1
+    final                     :u1
+    control_plane_independent :u1
+    authentication_present    :u1
+    demand                    :u1
+    multipoint                :u1
+    detect_mult               :u8
+    length                    :u8
+    my_discriminator          :u32
+    your_discriminator        :u32
+    # Intervals are in microseconds.
+    desired_min_tx_interval       :u32
+    required_min_rx_interval      :u32
+    required_min_echo_rx_interval :u32

@@ -51,13 +51,15 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerAc
 		return nil, err
 	}
 	obj := &pbaccess.ResourceBgpSpeakerActionGetResponseDTO{
-		Node:     req.Node,
-		Peer:     req.Peer,
-		LocalAs:  req.LocalAs,
-		PeerAs:   req.PeerAs,
-		HoldTime: req.HoldTime,
-		Med:      req.Med,
-		Drain:    req.Drain,
+		Node:          req.Node,
+		Peer:          req.Peer,
+		LocalAs:       req.LocalAs,
+		PeerAs:        req.PeerAs,
+		HoldTime:      req.HoldTime,
+		Med:           req.Med,
+		Drain:         req.Drain,
+		BfdInterval:   req.BfdInterval,
+		BfdDetectMult: req.BfdDetectMult,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -65,14 +67,16 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerAc
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceBgpSpeakerActionApplyResponseDTO{
-		Node:     req.Node,
-		Peer:     req.Peer,
-		LocalAs:  req.LocalAs,
-		PeerAs:   req.PeerAs,
-		HoldTime: req.HoldTime,
-		Med:      req.Med,
-		Drain:    req.Drain,
-		Revision: obj.Revision,
+		Node:          req.Node,
+		Peer:          req.Peer,
+		LocalAs:       req.LocalAs,
+		PeerAs:        req.PeerAs,
+		HoldTime:      req.HoldTime,
+		Med:           req.Med,
+		Drain:         req.Drain,
+		Revision:      obj.Revision,
+		BfdInterval:   req.BfdInterval,
+		BfdDetectMult: req.BfdDetectMult,
 	}
 	h.mu.Unlock()
 	h.notify()

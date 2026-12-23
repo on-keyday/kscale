@@ -8318,12 +8318,14 @@ func (p *DataplaneServiceSetPortFilterRequest) Append(w []byte) ([]byte, error) 
 }
 
 type BgpSpeaker struct {
-	Peer     string `json:"peer,omitempty"`
-	LocalAs  uint32 `json:"local_as,omitempty"`
-	PeerAs   uint32 `json:"peer_as,omitempty"`
-	HoldTime uint32 `json:"hold_time,omitempty"`
-	Med      uint32 `json:"med,omitempty"`
-	Drain    bool   `json:"drain,omitempty"`
+	Peer          string `json:"peer,omitempty"`
+	LocalAs       uint32 `json:"local_as,omitempty"`
+	PeerAs        uint32 `json:"peer_as,omitempty"`
+	HoldTime      uint32 `json:"hold_time,omitempty"`
+	Med           uint32 `json:"med,omitempty"`
+	Drain         bool   `json:"drain,omitempty"`
+	BfdInterval   uint32 `json:"bfd_interval,omitempty"`
+	BfdDetectMult uint32 `json:"bfd_detect_mult,omitempty"`
 }
 
 func (p *BgpSpeaker) Read(data io.Reader) error {
@@ -8373,6 +8375,18 @@ func (p *BgpSpeaker) Read(data io.Reader) error {
 				return fmt.Errorf("field Drain unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Drain = (*val).Value != 0
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8426,6 +8440,18 @@ func (p *BgpSpeaker) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Drain unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Drain = (*val).Value != 0
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8476,6 +8502,18 @@ func (p *BgpSpeaker) Decode(data []byte) error {
 				return fmt.Errorf("field Drain unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Drain = (*val).Value != 0
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8541,6 +8579,22 @@ func (p *BgpSpeaker) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(7)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *BgpSpeaker) EncodeBuffer(w *bytes.Buffer) error {
@@ -8596,6 +8650,22 @@ func (p *BgpSpeaker) EncodeBuffer(w *bytes.Buffer) error {
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -8665,6 +8735,26 @@ func (p *BgpSpeaker) Append(w []byte) ([]byte, error) {
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

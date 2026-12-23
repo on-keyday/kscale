@@ -816,6 +816,8 @@ func TestBgpSpeakerCheckpoint(t *testing.T) {
 		{Speaker: &pb.BgpSpeaker{Peer: "2001:db8::1", LocalAs: 64497, PeerAs: 64496}},
 		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 70000, PeerAs: 64496}},
 		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, HoldTime: 2}},
+		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, BfdInterval: 20}},
+		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, BfdInterval: 300, BfdDetectMult: 256}},
 		{Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496}, Vips: []string{"not-an-ip"}},
 	} {
 		n := len(h.calls)
@@ -825,6 +827,13 @@ func TestBgpSpeakerCheckpoint(t *testing.T) {
 		if len(h.calls) != n {
 			t.Errorf("refused push reached the hook: %q", h.calls[n:])
 		}
+	}
+	if _, err := s.SetBgpSpeaker(bg, &pb.DataplaneServiceSetBgpSpeakerRequest{
+		Speaker: &pb.BgpSpeaker{Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, BfdInterval: 300, BfdDetectMult: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t).BgpSpeaker; got == nil || got.Speaker == nil || got.Speaker.BFDInterval != 300 || got.Speaker.BFDDetectMult != 5 {
+		t.Fatalf("checkpoint with BFD = %+v", got)
 	}
 	if _, err := s.SetBgpSpeaker(bg, &pb.DataplaneServiceSetBgpSpeakerRequest{Vips: []string{"203.0.113.10"}}); err != nil {
 		t.Fatal(err)

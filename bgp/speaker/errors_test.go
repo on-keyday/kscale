@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,7 +159,12 @@ func speakerDialing(t *testing.T) *testRouter {
 // announcement of p1: the session is in Established.
 func establishWithSpeaker(t *testing.T) *testRouter {
 	t.Helper()
-	r := speakerDialing(t)
+	return establish(speakerDialing(t))
+}
+
+func establish(r *testRouter) *testRouter {
+	t := r.t
+	t.Helper()
 	r.send(encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1"), []Family{IPv4Unicast}, nil))
 	r.send(encodeKeepalive())
 	if p := r.next(); p.Header.Type != wire.BGPType_Keepalive {
@@ -350,5 +356,55 @@ func TestSpeakerNotifiesHeaderErrors(t *testing.T) {
 			r.send(tc.in, nil)
 			r.expectNotification(1, tc.subcode, tc.data)
 		})
+	}
+}
+
+// TestPathDownEndsSession: a failed path (BFD) ends the session with Cease / BFD Down
+// (RFC 9384) at once, and one reported before the session is not about it.
+func TestPathDownEndsSession(t *testing.T) {
+	r := speakerDialing(t)
+	r.sp.PathDown("an earlier path")
+	r = establish(r)
+	r.drain()
+	r.sp.PathDown("bfd: down")
+	r.expectNotification(6, 10, nil)
+	waitFor(t, "the reason in the status", func() bool { return strings.Contains(r.sp.Status().LastError, "bfd: down") })
+}
+
+// TestPathUpRedials: a speaker that waits out its backoff (a minute here) dials when the
+// path is reported up.
+func TestPathUpRedials(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	sp := New(Config{Peer: ln.Addr().String(), LocalAS: 64497, PeerAS: 64496, RouterID: nh1, RetryMin: time.Minute, Logger: quiet()})
+	ctx, cancel := context.WithCancel(context.Background())
+	ran := make(chan struct{})
+	go func() { defer close(ran); sp.Run(ctx) }()
+	defer func() { cancel(); <-ran }()
+	for range 3 {
+		_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
+		c, err := ln.Accept()
+		if err != nil {
+			t.Fatalf("not dialed: %v", err)
+		}
+		c.Close()
+		sp.PathUp()
+	}
+}
+
+func TestCheckBFD(t *testing.T) {
+	for _, tc := range []struct {
+		interval, mult uint32
+		ok             bool
+	}{
+		{0, 0, true}, {100, 0, true}, {10000, 255, true}, {300, 2, true},
+		{0, 3, false}, {99, 3, false}, {10001, 3, false}, {300, 1, false}, {300, 256, false},
+	} {
+		if err := CheckBFD(tc.interval, tc.mult); (err == nil) != tc.ok {
+			t.Errorf("CheckBFD(%d, %d) = %v, want ok %v", tc.interval, tc.mult, err, tc.ok)
+		}
 	}
 }

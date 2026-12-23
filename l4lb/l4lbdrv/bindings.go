@@ -50,6 +50,9 @@ type Bindings struct {
 	// quicLongUnreadable: QUICLongCounters is a stand-in (the object predates
 	// quic_long_counters_map) or has another key layout; it is not read.
 	quicLongUnreadable bool
+	// bfdMissing: BFDConfig and BFDState are stand-ins or have another layout; the
+	// object answers no BFD session this binary declares (ErrNoBFD).
+	bfdMissing bool
 }
 
 const portFilterDropMapName = "port_filter_drop_map"
@@ -94,26 +97,26 @@ func standInFragNeededMap(spec *ebpf.CollectionSpec) bool {
 // routes. Only the program uses it, so it has no field in Bindings.
 const poolFlowMapName = "pool_flow_map"
 
-// pinPoolFlowMap has the flow table loaded from its pin in pinDir, or created and
-// pinned there, so that neither a restart of the agent nor a new object forgets
-// which member a flow is on. The entries are a cache, not worth refusing the object
-// for: a pinned table of another key, value or map size is replaced by an empty
-// one, and when the pin cannot be opened the object gets a table of its own and the
-// pin stays. An object that predates the table is left as it is.
-func pinPoolFlowMap(logger *slog.Logger, spec *ebpf.CollectionSpec, pinDir string) error {
-	ms, ok := spec.Maps[poolFlowMapName]
+// pinMap has the object's map called name loaded from its pin in pinDir, or created and
+// pinned there, so that neither a restart of the agent nor a new object starts it empty.
+// Its content is not worth refusing the object for: a pinned map of another key, value or
+// map size is replaced by an empty one, and when the pin cannot be opened the object gets
+// a map of its own and the pin stays. lost says, for the log, what an empty one means. An
+// object without the map is left as it is.
+func pinMap(logger *slog.Logger, spec *ebpf.CollectionSpec, pinDir, name, lost string) error {
+	ms, ok := spec.Maps[name]
 	if !ok {
 		return nil
 	}
 	ms.Pinning = ebpf.PinByName
-	path := filepath.Join(pinDir, poolFlowMapName)
+	path := filepath.Join(pinDir, name)
 	m, err := ebpf.LoadPinnedMap(path, nil)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		ms.Pinning = ebpf.PinNone
-		logger.Warn("cannot open the pinned pool flow table; this object keeps its own, which ends with it",
+		logger.Warn("cannot open a pinned map; this object keeps its own, which ends with it",
 			slog.String("path", path), slog.Any("error", err))
 		return nil
 	}
@@ -122,10 +125,10 @@ func pinPoolFlowMap(logger *slog.Logger, spec *ebpf.CollectionSpec, pinDir strin
 	if err == nil {
 		return nil
 	}
-	logger.Warn("the pinned pool flow table is not usable by this object; starting an empty one: flows a pool change had left on their member may move",
+	logger.Warn("a pinned map is not usable by this object; starting an empty one: "+lost,
 		slog.String("path", path), slog.Any("error", err))
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove the unusable pool flow table: %w", err)
+		return fmt.Errorf("remove the unusable map %s: %w", path, err)
 	}
 	return nil
 }
@@ -169,6 +172,10 @@ type coreBindings struct {
 	// FragNeeded is lb.c's frag_needed_map; an object that predates it gets an
 	// unused stand-in, like PortFilterDrop.
 	FragNeeded *ebpf.Map `ebpf:"frag_needed_map"`
+	// BFDConfig and BFDState are lb.c's bfd_config_map and bfd_state_map (bfd.go); an
+	// object that predates them gets unused stand-ins, like PortFilterDrop.
+	BFDConfig *ebpf.Map `ebpf:"bfd_config_map"`
+	BFDState  *ebpf.Map `ebpf:"bfd_state_map"`
 }
 
 // Close releases the programs and maps. A program still attached to a link
@@ -191,12 +198,15 @@ func (b *Bindings) Close() error {
 		b.PortFilterDrop.Close(),
 		b.QUICLongCounters.Close(),
 		b.FragNeeded.Close(),
+		b.BFDConfig.Close(),
+		b.BFDState.Close(),
 		b.SrcIPSynCounters.Close(),
 	)
 }
 
 // BindBalancer loads obj (lb.o) into the kernel against the crypto context map
-// and the pool flow table pinned in cryptoPinDirPath.
+// and the maps pinned in cryptoPinDirPath that outlive an object (the pool flow table, the
+// BFD session).
 func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirPath string) (*Bindings, error) {
 	spec, err := obj.balancerSpec()
 	if err != nil {
@@ -204,8 +214,14 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 	}
 
 	spec.Maps["__crypto_ctx_map"].Pinning = ebpf.PinByName
-	if err := pinPoolFlowMap(logger, spec, cryptoPinDirPath); err != nil {
-		return nil, err
+	for name, lost := range map[string]string{
+		poolFlowMapName:  "flows a pool change had left on their member may move",
+		bfdConfigMapName: "the router may see the BFD session go down",
+		bfdStateMapName:  "the router may see the BFD session go down",
+	} {
+		if err := pinMap(logger, spec, cryptoPinDirPath, name, lost); err != nil {
+			return nil, err
+		}
 	}
 
 	var bindings Bindings
@@ -222,6 +238,11 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 	if standInFragNeededMap(spec) {
 		logger.Warn("balancer object does not pass ICMP Fragmentation Needed on to the destinations; path MTU discovery of the connections behind the VIP depends on TCP MTU probing there",
 			slog.String("map", fragNeededMapName))
+	}
+	if standInBFDMaps(spec) {
+		bindings.bfdMissing = true
+		logger.Warn("balancer object does not answer BFD; a router finds out by the BGP hold time that this node is gone",
+			slog.String("map", bfdConfigMapName))
 	}
 	assignTo := bindings.assignTarget(spec)
 	if assignTo != any(&bindings) {

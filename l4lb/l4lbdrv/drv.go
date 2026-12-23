@@ -71,6 +71,7 @@ type DynamicConfig struct {
 	PortRoutes    []PortRoute   // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
 	SourceBlocks  []SourceBlock // source prefixes whose VIP-destined packets are dropped (sourceblock.go)
 	PortFilter    *PortFilter   // per VIP, the only (proto, port)s forwarded besides routed ones; nil = not filtered (portfilter.go)
+	BFD           *BFDSession   // the BFD session with the router; nil = not known yet, a pinned one goes on (bfd.go)
 }
 
 type L4LB struct {
@@ -193,6 +194,11 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	// does not fail a VIP or destination update whose maps were written.
 	if err := lb.syncSourceBlocks(); err != nil {
 		return fail(fmt.Errorf("Initial source block sync failed: %w", err))
+	}
+	// Before the attach too, or the router's session could run out meanwhile. Not worth
+	// refusing the balancer for: BFDStatus and the caller report it.
+	if err := lb.syncBFD(); err != nil {
+		logger.Warn("l4lb: bfd", slog.String("object", objects.LB.Name), slog.Any("error", err))
 	}
 	if !lb.PortFilterSupported() && cfg.PortFilter.enforces(cfg) {
 		logger.Warn("l4lb: a port filter is set but the balancer object predates it: every port is forwarded",

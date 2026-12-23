@@ -57,3 +57,23 @@ func CheckSession(localAS, peerAS uint32, holdTime uint32) error {
 	}
 	return nil
 }
+
+// DefaultBFDDetectMult is the BFD detect multiplier when none is declared.
+const DefaultBFDDetectMult = 3
+
+// CheckBFD refuses BFD timers a declared session cannot have: an interval (in
+// milliseconds, 0 = no BFD) outside 100..10000, a detect multiplier of 1 (one lost
+// packet would take the routes out) or over 255, or a multiplier without an interval.
+// Under 100 ms a pause of the router's or the node's CPU is easily taken for a failure,
+// and each one moves established connections to other nodes.
+func CheckBFD(intervalMs, detectMult uint32) error {
+	switch {
+	case intervalMs == 0 && detectMult != 0:
+		return fmt.Errorf("bfd detect multiplier %d without an interval: BFD is off", detectMult)
+	case intervalMs != 0 && (intervalMs < 100 || intervalMs > 10000):
+		return fmt.Errorf("bfd interval %d: must be 0 (no BFD) or 100..10000 milliseconds", intervalMs)
+	case detectMult == 1 || detectMult > 255:
+		return fmt.Errorf("bfd detect multiplier %d: must be 0 (default %d) or 2..255", detectMult, DefaultBFDDetectMult)
+	}
+	return nil
+}

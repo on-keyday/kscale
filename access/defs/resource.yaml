@@ -1330,9 +1330,20 @@ resources:
     # authenticated: the router must accept only the VIP /32s and /128s from each node,
     # with a maximum-prefix. The port filter admits routed (l4_route) ports and
     # source-limited open_port ports from any source, so the router keeps its
-    # inbound ACL on the VIP traffic as a filter. Session state, the routes announced and why a
-    # VIP is not are in the node's stats (bgp). Custom reconcile
-    # (reconcile/bgpspeaker.go): every l4lb gets its entry and the desired VIP
+    # inbound ACL on the VIP traffic as a filter. bfd_interval (milliseconds,
+    # 100..10000; 0 = no BFD) and bfd_detect_mult (0 = 3): the router notices within
+    # bfd_interval x bfd_detect_mult, instead of the hold time, that the node is gone,
+    # by BFD (RFC 5881, single hop) to the node's address. The router has to have BFD
+    # on for this neighbor with timers of its own; the longer interval of the two
+    # wins. The node's XDP program answers, so an agent restart does not take the
+    # session down and the routes stay (graceful restart). If the node dies during an
+    # agent restart, the router may keep the stale routes for the restart time all the
+    # same (FRR does). Turn BFD on here before at the router, and off at the router
+    # before here: a router that has it on for a neighbor without it may keep BGP down
+    # (FRR does). Turning it off resets BGP once; drain the node first. BFD is not
+    # authenticated: a host on the router's segment can forge a Down. Session state,
+    # the routes announced and why a VIP is not are in the node's stats (bgp). Custom
+    # reconcile (reconcile/bgpspeaker.go): every l4lb gets its entry and the desired VIP
     # set via DataplaneService.SetBgpSpeaker.
     - name: bgp_speaker
       description: The BGP session an l4lb node announces its VIP routes over (declarative; reconciled to each l4lb)
@@ -1346,6 +1357,9 @@ resources:
           key: node
           declarative: true
           generated_store: true
+          # drain was the last field before the bfd ones: a field added since comes
+          # after the revision fields, so no proto field number moves.
+          revision_after: drain
           verbs: [apply, get, list, delete]
           reconcile:
               custom: true
@@ -1365,6 +1379,10 @@ resources:
                 type: uint32
               - name: drain
                 type: bool
+              - name: bfd_interval
+                type: uint32
+              - name: bfd_detect_mult
+                type: uint32
     # l4lb_object: which eBPF objects an l4lb node loads (by file name in the node's file
     # store, put there via node_file). Generated per-node reconcile pushes object/crypto/
     # pin to the node via DataplaneService.SetBalancerObject, which (re)loads the driver.

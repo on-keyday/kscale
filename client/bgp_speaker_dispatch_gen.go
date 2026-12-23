@@ -66,6 +66,20 @@ func DispatchBgpSpeaker(ctx context.Context, c pb.BgpSpeakerServiceClient, actio
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		if v, ok := args["bfd_interval"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg bfd_interval: %w", err)
+			}
+			dto.BfdInterval = uint32(n)
+		}
+		if v, ok := args["bfd_detect_mult"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg bfd_detect_mult: %w", err)
+			}
+			dto.BfdDetectMult = uint32(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

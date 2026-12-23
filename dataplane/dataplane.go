@@ -902,6 +902,10 @@ type BgpSpeakerConfig struct {
 	HoldTime uint16         `json:"hold_time"` // 0: the speaker's default
 	MED      uint32         `json:"med"`
 	Drain    bool           `json:"drain"`
+	// BFDInterval is the BFD interval in milliseconds (0: no BFD) and BFDDetectMult
+	// the detect multiplier (0: speaker.DefaultBFDDetectMult).
+	BFDInterval   uint32 `json:"bfd_interval,omitempty"`
+	BFDDetectMult uint8  `json:"bfd_detect_mult,omitempty"`
 }
 
 // BgpSpeakerSetting is one SetBgpSpeaker push: the session (nil: run no
@@ -937,8 +941,12 @@ func ParseBgpSpeaker(req *pb.DataplaneServiceSetBgpSpeakerRequest) (BgpSpeakerSe
 	if err := speaker.CheckSession(sp.LocalAs, sp.PeerAs, sp.HoldTime); err != nil {
 		return out, fmt.Errorf("dataplane: %w", err)
 	}
+	if err := speaker.CheckBFD(sp.BfdInterval, sp.BfdDetectMult); err != nil {
+		return out, fmt.Errorf("dataplane: %w", err)
+	}
 	out.Speaker = &BgpSpeakerConfig{Peer: peerAddr, LocalAS: uint16(sp.LocalAs), PeerAS: uint16(sp.PeerAs),
-		HoldTime: uint16(sp.HoldTime), MED: sp.Med, Drain: sp.Drain}
+		HoldTime: uint16(sp.HoldTime), MED: sp.Med, Drain: sp.Drain,
+		BFDInterval: sp.BfdInterval, BFDDetectMult: uint8(sp.BfdDetectMult)}
 	return out, nil
 }
 

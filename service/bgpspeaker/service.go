@@ -26,8 +26,8 @@ var _ pb.BgpSpeakerServiceServer = (*Service)(nil)
 // Check refuses a declaration the l4lb could not run: no node selector (or one
 // that can only match another dataplane type, or has spaces), a peer
 // that is not an IPv4 address (with an optional port), an AS outside the
-// 2-octet range, a hold time of 1 or 2. It returns the peer in canonical form
-// (address:port).
+// 2-octet range, a hold time of 1 or 2, BFD timers out of range. It returns the
+// peer in canonical form (address:port).
 func Check(req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO) (string, error) {
 	switch n := req.Node; {
 	case n == "":
@@ -42,6 +42,9 @@ func Check(req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO) (string, error) {
 		return "", fmt.Errorf("bgp_speaker %s: %w", req.Node, err)
 	}
 	if err := speaker.CheckSession(req.LocalAs, req.PeerAs, req.HoldTime); err != nil {
+		return "", fmt.Errorf("bgp_speaker %s: %w", req.Node, err)
+	}
+	if err := speaker.CheckBFD(req.BfdInterval, req.BfdDetectMult); err != nil {
 		return "", fmt.Errorf("bgp_speaker %s: %w", req.Node, err)
 	}
 	return peer.String(), nil

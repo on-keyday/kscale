@@ -751,7 +751,7 @@ const ResourceConnectorActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceBgpSpeaker = "bgp_speaker"
 
-var ResourceBgpSpeakerActionApply = access.NewAction("apply", []string{"node", "peer", "local_as", "peer_as", "hold_time", "med", "drain", "expect_revision", "expect_absent"})
+var ResourceBgpSpeakerActionApply = access.NewAction("apply", []string{"node", "peer", "local_as", "peer_as", "hold_time", "med", "drain", "expect_revision", "expect_absent", "bfd_interval", "bfd_detect_mult"})
 
 const ResourceBgpSpeakerActionApplyArgNode = "node"
 const ResourceBgpSpeakerActionApplyArgPeer = "peer"
@@ -762,6 +762,8 @@ const ResourceBgpSpeakerActionApplyArgMed = "med"
 const ResourceBgpSpeakerActionApplyArgDrain = "drain"
 const ResourceBgpSpeakerActionApplyArgExpectRevision = "expect_revision"
 const ResourceBgpSpeakerActionApplyArgExpectAbsent = "expect_absent"
+const ResourceBgpSpeakerActionApplyArgBfdInterval = "bfd_interval"
+const ResourceBgpSpeakerActionApplyArgBfdDetectMult = "bfd_detect_mult"
 
 var ResourceBgpSpeakerActionGet = access.NewAction("get", []string{"node"})
 

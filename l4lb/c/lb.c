@@ -1926,6 +1926,282 @@ __always_inline struct destination_entry* frag_needed_dest(const struct iphdr* i
   return search_consistent_hash_based_destination(config, hash_server_id(config, client, ntohs(client_port_be), TCP_HASH_CONNID));
 }
 
+// BFD (RFC 5880, asynchronous mode; RFC 5881, single hop, IPv4) with the router the
+// node's BGP session goes to. The router finds out that this node is gone within the
+// detection time instead of BGP's hold time, and takes the node's VIP routes out.
+//
+// The program that forwards the VIPs is the one that answers, so the session is up
+// exactly while the node can forward, whether or not the agent runs: the answers carry
+// the C bit (control plane independent), and an agent restart, over which BGP graceful
+// restart keeps the routes, does not touch the session. l4lbdrv pins both maps
+// (BindBalancer), so the next program goes on with the session of the one it replaces.
+//
+// XDP cannot send on its own, only answer. So one packet goes out per packet that comes
+// in, and the router's rate is the rate of both directions:
+//   - the Desired Min TX Interval sent is never below the router's own, or the router
+//     would expect packets more often than its own packets fetch them;
+//   - the detection timer is checked when the next packet arrives (nothing would be
+//     sent in between either way) and by the agent, which reads bfd_state_map.
+// The node takes the passive role: the router has to start.
+//
+// Not go: structs, for the reason given at quic_long_key; l4lbdrv mirrors them by hand
+// (bfdConfig, bfdState).
+#define BFD_PORT 3784
+#define BFD_CONTROL_LEN 24
+#define BFD_VERSION 1
+#define BFD_SLOWEST_START_US 1000000 // RFC 5880 6.8.3: at least this while not Up
+
+#define BFD_ADMIN_DOWN 0
+#define BFD_DOWN 1
+#define BFD_INIT 2
+#define BFD_UP 3
+
+#define BFD_DIAG_NONE 0
+#define BFD_DIAG_EXPIRED 1
+#define BFD_DIAG_NEIGHBOR_DOWN 3
+#define BFD_DIAG_ADMIN_DOWN 7
+
+// The second byte of the packet: the state (2 bits), then these.
+#define BFD_FLAG_POLL 0x20
+#define BFD_FLAG_FINAL 0x10
+#define BFD_FLAG_CPI 0x08
+#define BFD_FLAG_AUTH 0x04
+#define BFD_FLAG_DEMAND 0x02
+#define BFD_FLAG_MULTIPOINT 0x01
+
+// The BFD Control packet (RFC 5880 4.1); bgp/bfd/wire/bfd.bgn is the same for Go.
+struct bfd_control {
+  uint8_t vers_diag;
+  uint8_t state_flags;
+  uint8_t detect_mult;
+  uint8_t length;
+  uint32_t my_discr;
+  uint32_t your_discr;
+  uint32_t desired_min_tx_us;
+  uint32_t required_min_rx_us;
+  uint32_t required_min_echo_rx_us;
+} PACKED;
+_Static_assert(sizeof(struct bfd_control) == BFD_CONTROL_LEN, "RFC 5880 4.1");
+
+#define BFD_MODE_OFF 0        // BFD packets go to the kernel, as without BFD
+#define BFD_MODE_ON 1
+#define BFD_MODE_ADMIN_DOWN 2 // answer AdminDown: BFD was turned off here, the path has not failed
+
+struct bfd_config {
+  uint32_t peer_ip;     // network order
+  uint32_t local_ip;    // network order
+  uint32_t my_discr;    // network order, not 0; another one is another session
+  uint32_t interval_us; // least TX and RX interval
+  uint16_t src_port;    // network order
+  uint8_t detect_mult;
+  uint8_t mode;         // BFD_MODE_*
+};
+
+// Written by the program only. The packets of a session have one 5-tuple, so one CPU
+// handles them and no lock is taken.
+struct bfd_state {
+  uint64_t last_rx_ns;    // bpf_ktime_get_ns() of the last packet that was not discarded
+  uint64_t last_tx_ns;
+  uint64_t detect_ns;     // the detection time that runs from last_rx_ns
+  uint32_t state;         // BFD_*
+  uint32_t diag;          // why it last left Up
+  uint32_t remote_state;
+  uint32_t my_discr;      // the session this is the state of (bfd_config.my_discr)
+  uint32_t sent_tx_us;    // the intervals last sent
+  uint32_t sent_rx_us;
+  uint32_t detect_rx_us;  // the RX interval the router is known to go by
+  uint32_t poll;          // 1: a Poll Sequence is under way
+  uint32_t downs;         // times it went from Up to Down, the router's AdminDown not counted
+  uint32_t discarded;     // packets of the router that RFC 5880 6.8.6 / RFC 5881 5 discard
+};
+_Static_assert(sizeof(struct bfd_config) == 20, "mirrored in l4lbdrv (bfdConfig)");
+_Static_assert(sizeof(struct bfd_state) == 64, "mirrored in l4lbdrv (bfdState)");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, uint32_t);
+  __type(value, struct bfd_config);
+} bfd_config_map SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, uint32_t);
+  __type(value, struct bfd_state);
+} bfd_state_map SEC(".maps");
+
+__always_inline uint32_t bfd_max(uint32_t a, uint32_t b) { return a > b ? a : b; }
+
+// bfd_next_state is the state after a packet with the state remote (RFC 5880 6.8.6).
+__always_inline void bfd_next_state(struct bfd_state* st, uint32_t remote) {
+  if (st->state == BFD_DOWN) {
+    if (remote == BFD_DOWN) {
+      st->state = BFD_INIT;
+    } else if (remote == BFD_INIT) {
+      st->state = BFD_UP;
+    }
+  } else if (remote == BFD_ADMIN_DOWN) {
+    st->state = BFD_DOWN;
+    st->diag = BFD_DIAG_NEIGHBOR_DOWN;
+  } else if (st->state == BFD_INIT) {
+    if (remote == BFD_INIT || remote == BFD_UP) {
+      st->state = BFD_UP;
+    }
+  } else if (remote == BFD_DOWN) {
+    st->state = BFD_DOWN;
+    st->diag = BFD_DIAG_NEIGHBOR_DOWN;
+    ++st->downs;
+  }
+}
+
+// bfd_answer handles an IPv4 packet (no options, not to the VIP) if it is BFD from the
+// router to this node: it turns the packet into the answer and returns XDP_TX, or
+// returns XDP_DROP when there is none to send. -1: not such a packet.
+__always_inline int bfd_answer(struct ethhdr* eth, struct iphdr* ip, const void* data_end) {
+  const uint32_t zero = 0;
+  struct udphdr* udp = (struct udphdr*)(ip + 1);
+  struct bfd_control* pkt = (struct bfd_control*)(udp + 1);
+  if (ip->protocol != IPPROTO_UDP || (ip->frag_off & htons(IP_MF | IP_OFFMASK)) != 0 ||
+      (const void*)(udp + 1) > data_end || udp->dest != htons(BFD_PORT)) {
+    return -1;
+  }
+  const struct bfd_config* cfg = bpf_map_lookup_elem(&bfd_config_map, &zero);
+  struct bfd_state* st = bpf_map_lookup_elem(&bfd_state_map, &zero);
+  if (!cfg || !st || cfg->mode == BFD_MODE_OFF || ip->saddr != cfg->peer_ip || ip->daddr != cfg->local_ip) {
+    return -1;
+  }
+
+  // RFC 5881 5 (the sender is on this link: a router on the way would have lowered the
+  // TTL), then RFC 5880 6.8.6 in its order. There is no authentication. The UDP
+  // checksum is not checked: from a veth or a virtio NIC it is not filled in yet.
+  if ((const void*)(pkt + 1) > data_end || ip->ttl != 255) {
+    ++st->discarded;
+    return XDP_DROP;
+  }
+  uint32_t udp_len = ntohs(udp->len);
+  uint8_t flags = pkt->state_flags;
+  uint32_t remote = flags >> 6;
+  if (udp_len < sizeof(struct udphdr) + BFD_CONTROL_LEN || ntohs(ip->tot_len) < sizeof(struct iphdr) + udp_len ||
+      (pkt->vers_diag >> 5) != BFD_VERSION || pkt->length < BFD_CONTROL_LEN ||
+      pkt->length > udp_len - sizeof(struct udphdr) || pkt->detect_mult == 0 ||
+      (flags & (BFD_FLAG_MULTIPOINT | BFD_FLAG_AUTH)) != 0 || pkt->my_discr == 0 ||
+      (pkt->your_discr != 0 && pkt->your_discr != cfg->my_discr) ||
+      (pkt->your_discr == 0 && remote != BFD_DOWN && remote != BFD_ADMIN_DOWN)) {
+    ++st->discarded;
+    return XDP_DROP;
+  }
+
+  uint64_t now = bpf_ktime_get_ns();
+  if (st->my_discr != cfg->my_discr) { // a new session
+    __builtin_memset(st, 0, sizeof(*st));
+    st->state = BFD_DOWN;
+    st->my_discr = cfg->my_discr;
+  }
+  uint32_t before = st->state;
+  bool expired = (before == BFD_INIT || before == BFD_UP) && now - st->last_rx_ns > st->detect_ns;
+  if (flags & BFD_FLAG_FINAL) {
+    st->poll = 0;
+    st->detect_rx_us = st->sent_rx_us;
+  }
+  // The agent takes "Up, and last_rx_ns long ago" for a failure, so last_rx_ns goes
+  // first, before the state can become Up.
+  uint32_t remote_tx_us = ntohl(pkt->desired_min_tx_us);
+  uint32_t remote_rx_us = ntohl(pkt->required_min_rx_us);
+  *(volatile uint64_t*)&st->last_rx_ns = now;
+  st->remote_state = remote;
+
+  if (cfg->mode == BFD_MODE_ADMIN_DOWN) {
+    st->state = BFD_ADMIN_DOWN;
+    st->diag = BFD_DIAG_ADMIN_DOWN;
+  } else {
+    if (before == BFD_ADMIN_DOWN) { // turned on again
+      st->state = BFD_DOWN;
+      st->diag = BFD_DIAG_NONE;
+    } else if (expired) {
+      st->state = BFD_DOWN;
+      st->diag = BFD_DIAG_EXPIRED;
+      if (before == BFD_UP) {
+        ++st->downs;
+      }
+    }
+    bfd_next_state(st, remote);
+    if (st->state == BFD_UP && before != BFD_UP) {
+      st->diag = BFD_DIAG_NONE;
+    }
+  }
+  bool up = st->state == BFD_UP;
+
+  // The intervals to send. A change while Up is announced by a Poll Sequence, and until
+  // the router confirms it a lower RX interval does not shorten the detection time
+  // (RFC 5880 6.8.3).
+  uint32_t rx_us = cfg->interval_us;
+  uint32_t tx_us = bfd_max(bfd_max(rx_us, remote_tx_us), up ? 0 : BFD_SLOWEST_START_US);
+  if (!up) {
+    st->poll = 0;
+    st->detect_rx_us = rx_us;
+  } else {
+    if (tx_us != st->sent_tx_us || rx_us != st->sent_rx_us) {
+      st->poll = 1;
+    }
+    st->detect_rx_us = bfd_max(st->detect_rx_us, rx_us);
+  }
+  st->detect_ns = (uint64_t)pkt->detect_mult * bfd_max(st->detect_rx_us, remote_tx_us) * 1000;
+
+  // Answer a Poll and tell a change at once (RFC 5880 6.8.7). Otherwise not a Final,
+  // which is itself an answer; not when the router wants no periodic packets (RX
+  // interval 0, Demand mode); and not sooner than the router accepts them. When its RX
+  // interval is not the longer one, its own pace already is the agreed one, and the
+  // bound only leaves out a burst.
+  bool quiet = (flags & BFD_FLAG_FINAL) != 0 || remote_rx_us == 0 ||
+               ((flags & BFD_FLAG_DEMAND) != 0 && up && remote == BFD_UP && !st->poll);
+  uint64_t gap_us = remote_rx_us > tx_us ? (uint64_t)remote_rx_us * 3 / 4 : tx_us / 2;
+  bool polled = (flags & BFD_FLAG_POLL) != 0;
+  if (!polled && st->state == before && (quiet || now - st->last_tx_ns < gap_us * 1000)) {
+    return XDP_DROP;
+  }
+  st->last_tx_ns = now;
+  st->sent_tx_us = tx_us;
+  st->sent_rx_us = rx_us;
+
+  uint8_t mac[ETH_ALEN];
+  __builtin_memcpy(mac, eth->h_source, ETH_ALEN);
+  __builtin_memcpy(eth->h_source, eth->h_dest, ETH_ALEN);
+  __builtin_memcpy(eth->h_dest, mac, ETH_ALEN);
+  ip->saddr = cfg->local_ip;
+  ip->daddr = cfg->peer_ip;
+  ip->ttl = 255;
+  ip->id = 0;
+  ip->frag_off = htons(IP_DF);
+  // Bytes the packet had behind these are left as Ethernet padding.
+  ip->tot_len = htons(sizeof(struct iphdr) + sizeof(struct udphdr) + BFD_CONTROL_LEN);
+  compute_ip_checksum(ip);
+  udp->source = cfg->src_port;
+  udp->dest = htons(BFD_PORT);
+  udp->len = htons(sizeof(struct udphdr) + BFD_CONTROL_LEN);
+  udp->check = 0;
+  pkt->vers_diag = BFD_VERSION << 5 | (st->diag & 0x1f);
+  pkt->state_flags = (st->state & 3) << 6 | BFD_FLAG_CPI | (polled ? BFD_FLAG_FINAL : st->poll ? BFD_FLAG_POLL : 0);
+  pkt->detect_mult = cfg->detect_mult;
+  pkt->length = BFD_CONTROL_LEN;
+  pkt->your_discr = pkt->my_discr;
+  pkt->my_discr = cfg->my_discr;
+  pkt->desired_min_tx_us = htonl(tx_us);
+  pkt->required_min_rx_us = htonl(rx_us);
+  pkt->required_min_echo_rx_us = 0; // no echo
+
+  uint32_t pseudo = htonl(IPPROTO_UDP << 16 | (sizeof(struct udphdr) + BFD_CONTROL_LEN));
+  int64_t sum = bpf_csum_diff(NULL, 0, (__be32*)&ip->saddr, 8, 0);
+  sum = bpf_csum_diff(NULL, 0, &pseudo, sizeof(pseudo), sum);
+  sum = bpf_csum_diff(NULL, 0, (__be32*)udp, sizeof(struct udphdr) + BFD_CONTROL_LEN, sum);
+  uint32_t folded = (uint32_t)sum;
+  folded = (folded >> 16) + (folded & 0xffff);
+  folded = (folded >> 16) + (folded & 0xffff);
+  uint16_t check = (uint16_t)~folded;
+  udp->check = check ? check : 0xffff; // 0 means "none" (RFC 768)
+  return XDP_TX;
+}
+
 SEC("xdp")
 int lb_main(struct xdp_md* ctx) {
   
@@ -2009,6 +2285,10 @@ int lb_main(struct xdp_md* ctx) {
         EXIT(XDP_PASS);
       }
       if (ip->daddr != config->vip_address) {
+        int bfd = bfd_answer(eth, ip, data_end);
+        if (bfd >= 0) {
+          EXIT(bfd);
+        }
         ++c->no_vip_match_total;
         EXIT(XDP_PASS);
       }

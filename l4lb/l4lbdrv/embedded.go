@@ -204,7 +204,7 @@ var writtenMaps = map[string]mapShape{
 // balancerSpec parses lb.o. The maps the bindings stand in for when an older
 // object lacks them (BindBalancer) are not required.
 func (o Object) balancerSpec() (*ebpf.CollectionSpec, error) {
-	spec, err := o.spec(reflect.TypeFor[coreBindings](), portFilterDropMapName, quicLongCountersMapName, fragNeededMapName)
+	spec, err := o.spec(reflect.TypeFor[coreBindings](), portFilterDropMapName, quicLongCountersMapName, fragNeededMapName, bfdConfigMapName, bfdStateMapName)
 	if err != nil {
 		return nil, err
 	}

@@ -53,7 +53,7 @@ func (s *BgpSpeakerGated) authorize(ctx context.Context, action string, args []a
 func (s *BgpSpeakerGated) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO) (resp *pbaccess.ResourceBgpSpeakerActionApplyResponseDTO, err error) {
 	change := audit.ChangeRecord{Resource: "bgp_speaker", Action: "apply", Key: req.Node, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("peer", req.Peer), access.NewAttribute("local_as", int64(req.LocalAs)), access.NewAttribute("peer_as", int64(req.PeerAs)), access.NewAttribute("hold_time", int64(req.HoldTime)), access.NewAttribute("med", int64(req.Med)), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("peer", req.Peer), access.NewAttribute("local_as", int64(req.LocalAs)), access.NewAttribute("peer_as", int64(req.PeerAs)), access.NewAttribute("hold_time", int64(req.HoldTime)), access.NewAttribute("med", int64(req.Med)), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("bfd_interval", int64(req.BfdInterval)), access.NewAttribute("bfd_detect_mult", int64(req.BfdDetectMult))}); err != nil {
 		return nil, err
 	}
 	change.Outcome = audit.ChangeFailed // unless Inner returns

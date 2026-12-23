@@ -163,7 +163,8 @@ func bgpSpeakerRequest(items []*pbaccess.ResourceBgpSpeakerActionGetResponseDTO,
 	req := &pb.DataplaneServiceSetBgpSpeakerRequest{Vips: vips}
 	if best != nil {
 		req.Speaker = &pb.BgpSpeaker{Peer: best.Peer, LocalAs: best.LocalAs, PeerAs: best.PeerAs,
-			HoldTime: best.HoldTime, Med: best.Med, Drain: best.Drain}
+			HoldTime: best.HoldTime, Med: best.Med, Drain: best.Drain,
+			BfdInterval: best.BfdInterval, BfdDetectMult: best.BfdDetectMult}
 	}
 	return req
 }
@@ -171,7 +172,7 @@ func bgpSpeakerRequest(items []*pbaccess.ResourceBgpSpeakerActionGetResponseDTO,
 func bgpSpeakerFingerprint(req *pb.DataplaneServiceSetBgpSpeakerRequest) string {
 	var b strings.Builder
 	if s := req.Speaker; s != nil {
-		fmt.Fprintf(&b, "%s/%d/%d/%d/%d/%v", s.Peer, s.LocalAs, s.PeerAs, s.HoldTime, s.Med, s.Drain)
+		fmt.Fprintf(&b, "%s/%d/%d/%d/%d/%v/%d/%d", s.Peer, s.LocalAs, s.PeerAs, s.HoldTime, s.Med, s.Drain, s.BfdInterval, s.BfdDetectMult)
 	}
 	b.WriteString("|")
 	b.WriteString(strings.Join(req.Vips, ","))

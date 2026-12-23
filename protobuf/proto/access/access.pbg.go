@@ -2487,6 +2487,8 @@ type ResourceBgpSpeakerActionApplyArgsDTO struct {
 	Drain          bool   `json:"drain,omitempty"`
 	ExpectRevision uint64 `json:"expect_revision,omitempty"`
 	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
+	BfdInterval    uint32 `json:"bfd_interval,omitempty"`
+	BfdDetectMult  uint32 `json:"bfd_detect_mult,omitempty"`
 }
 
 func (p *ResourceBgpSpeakerActionApplyArgsDTO) Read(data io.Reader) error {
@@ -2554,6 +2556,18 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -2625,6 +2639,18 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -2693,6 +2719,18 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -2789,6 +2827,22 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(10)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBgpSpeakerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -2875,6 +2929,22 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) err
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -2981,6 +3051,26 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Append(w []byte) ([]byte, error) 
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -31719,14 +31809,16 @@ func (p *ResourceApplySetActionListResponseDTO) Append(w []byte) ([]byte, error)
 }
 
 type ResourceBgpSpeakerActionApplyResponseDTO struct {
-	Node     string `json:"node,omitempty"`
-	Peer     string `json:"peer,omitempty"`
-	LocalAs  uint32 `json:"local_as,omitempty"`
-	PeerAs   uint32 `json:"peer_as,omitempty"`
-	HoldTime uint32 `json:"hold_time,omitempty"`
-	Med      uint32 `json:"med,omitempty"`
-	Drain    bool   `json:"drain,omitempty"`
-	Revision uint64 `json:"revision,omitempty"`
+	Node          string `json:"node,omitempty"`
+	Peer          string `json:"peer,omitempty"`
+	LocalAs       uint32 `json:"local_as,omitempty"`
+	PeerAs        uint32 `json:"peer_as,omitempty"`
+	HoldTime      uint32 `json:"hold_time,omitempty"`
+	Med           uint32 `json:"med,omitempty"`
+	Drain         bool   `json:"drain,omitempty"`
+	Revision      uint64 `json:"revision,omitempty"`
+	BfdInterval   uint32 `json:"bfd_interval,omitempty"`
+	BfdDetectMult uint32 `json:"bfd_detect_mult,omitempty"`
 }
 
 func (p *ResourceBgpSpeakerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -31788,6 +31880,18 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31853,6 +31957,18 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31915,6 +32031,18 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -31997,6 +32125,22 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBgpSpeakerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -32069,6 +32213,22 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer)
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -32159,6 +32319,26 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Append(w []byte) ([]byte, err
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -32283,14 +32463,16 @@ func (p *ResourceBgpSpeakerActionDeleteResponseDTO) Append(w []byte) ([]byte, er
 }
 
 type ResourceBgpSpeakerActionGetResponseDTO struct {
-	Node     string `json:"node,omitempty"`
-	Peer     string `json:"peer,omitempty"`
-	LocalAs  uint32 `json:"local_as,omitempty"`
-	PeerAs   uint32 `json:"peer_as,omitempty"`
-	HoldTime uint32 `json:"hold_time,omitempty"`
-	Med      uint32 `json:"med,omitempty"`
-	Drain    bool   `json:"drain,omitempty"`
-	Revision uint64 `json:"revision,omitempty"`
+	Node          string `json:"node,omitempty"`
+	Peer          string `json:"peer,omitempty"`
+	LocalAs       uint32 `json:"local_as,omitempty"`
+	PeerAs        uint32 `json:"peer_as,omitempty"`
+	HoldTime      uint32 `json:"hold_time,omitempty"`
+	Med           uint32 `json:"med,omitempty"`
+	Drain         bool   `json:"drain,omitempty"`
+	Revision      uint64 `json:"revision,omitempty"`
+	BfdInterval   uint32 `json:"bfd_interval,omitempty"`
+	BfdDetectMult uint32 `json:"bfd_detect_mult,omitempty"`
 }
 
 func (p *ResourceBgpSpeakerActionGetResponseDTO) Read(data io.Reader) error {
@@ -32352,6 +32534,18 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -32417,6 +32611,18 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -32479,6 +32685,18 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdInterval unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdInterval = uint32((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.BfdDetectMult = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -32561,6 +32779,22 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBgpSpeakerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -32633,6 +32867,22 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -32723,6 +32973,26 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Append(w []byte) ([]byte, error
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.BfdInterval != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdInterval)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.BfdDetectMult != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

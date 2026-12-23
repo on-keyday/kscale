@@ -144,6 +144,7 @@ func TestBgpSpeakerApplyRefuses(t *testing.T) {
 		"4-octet AS":     {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 4200000000, PeerAs: 64496},
 		"no peer AS":     {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497},
 		"hold 1":         {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, HoldTime: 1},
+		"bfd 20 ms":      {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, BfdInterval: 20},
 		"other dp type":  {Node: "popcache/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496},
 		"spaces":         {Node: " s2", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496},
 	} {
@@ -153,6 +154,23 @@ func TestBgpSpeakerApplyRefuses(t *testing.T) {
 	}
 	if items := svc.Desired(); len(items) != 0 {
 		t.Fatalf("refused applies stored %v", items)
+	}
+}
+
+// TestBgpSpeakerRequestBFD: the BFD timers reach the node, and a change of one alone is
+// pushed.
+func TestBgpSpeakerRequestBFD(t *testing.T) {
+	seen := map[string]bool{}
+	for _, tc := range [][2]uint32{{0, 0}, {300, 0}, {300, 5}, {500, 5}} {
+		it := &pbaccess.ResourceBgpSpeakerActionGetResponseDTO{Node: "s2", Peer: "198.51.100.1:179", BfdInterval: tc[0], BfdDetectMult: tc[1]}
+		req := bgpSpeakerRequest([]*pbaccess.ResourceBgpSpeakerActionGetResponseDTO{it}, nil, func(string) int { return 3 })
+		if req.Speaker.BfdInterval != tc[0] || req.Speaker.BfdDetectMult != tc[1] {
+			t.Errorf("%v: request %+v", tc, req.Speaker)
+		}
+		seen[bgpSpeakerFingerprint(req)] = true
+	}
+	if len(seen) != 4 {
+		t.Errorf("4 declarations have %d fingerprints: %v", len(seen), seen)
 	}
 }
 

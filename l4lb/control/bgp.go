@@ -36,6 +36,8 @@ import (
 //     only the IPv6 VIPs are left out.
 // With no session declared no goroutine runs and nothing is dialed.
 //
+// With bfd_interval declared the router also runs BFD with this node (bfd.go).
+//
 // Restarts and stops. The balancer's XDP program stays attached, with its
 // maps, when the agent process exits (l4lbdrv.XDPAttached): only Stop
 // (StopDataplane) detaches it. So an agent restart (a deploy, a rollback, a
@@ -216,6 +218,7 @@ func (c *Controller) SetBgpSpeaker(set dataplane.BgpSpeakerSetting) error {
 	c.mu.Unlock()
 	if set.Speaker == nil {
 		c.stopBGPLocked(nil)
+		c.setBFD(l4lbdrv.BFDSession{}) // also one that an earlier agent left in the program
 		return nil
 	}
 	if c.bgpCancel == nil {
@@ -275,6 +278,9 @@ func checkSpeaker(d *dataplane.BgpSpeakerConfig) error {
 		return fmt.Errorf("l4lb: bgp peer %v: must be a non-zero IPv4 address and a port", d.Peer)
 	}
 	if err := speaker.CheckSession(uint32(d.LocalAS), uint32(d.PeerAS), uint32(d.HoldTime)); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
+	if err := speaker.CheckBFD(d.BFDInterval, uint32(d.BFDDetectMult)); err != nil {
 		return fmt.Errorf("l4lb: %w", err)
 	}
 	return nil
@@ -364,6 +370,8 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 	}()
 	t := time.NewTicker(c.bgpPollEvery)
 	defer t.Stop()
+	bfd := time.NewTicker(bfdPoll)
+	defer bfd.Stop()
 	// started bounds how long End-of-RIB is held for a balancer that is not
 	// back (complete below).
 	started := time.Now()
@@ -389,6 +397,10 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 			notReady = "no router ID / next hop: " + err.Error()
 		} else if want, err = c.speakerConfig(set.Speaker, nextHop); err != nil {
 			notReady = err.Error()
+		}
+		if nextHop.IsValid() {
+			// Without an address (the interface is changing) the session stays as it is.
+			c.setBFD(bfdSession(set.Speaker, nextHop))
 		}
 		if notReady != "" || want != spCfg {
 			stop(nil)
@@ -443,11 +455,17 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 		c.bgpLeftOut, c.bgpNotRunning = d.LeftOut, notReady
 		c.mu.Unlock()
 
-		select {
-		case <-ctx.Done():
-			return
-		case <-c.bgpKick:
-		case <-t.C:
+		for wait := true; wait; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.bgpKick:
+				wait = false
+			case <-t.C:
+				wait = false
+			case <-bfd.C:
+				c.watchBFD(sp)
+			}
 		}
 	}
 }
@@ -520,6 +538,7 @@ func (c *Controller) bgpStatLocked() *pbstat.Stats {
 		if st.UpdatesDiscarded > 0 {
 			b.BgpSession += fmt.Sprintf("; %d unreadable UPDATEs from the peer discarded (last: %s)", st.UpdatesDiscarded, st.LastDiscard)
 		}
+		b.BgpSession += c.bfdStatLocked()
 		b.BgpLastError = st.LastError
 		for _, p := range st.Advertised {
 			b.BgpAnnounced.Items = append(b.BgpAnnounced.Items, p.String())

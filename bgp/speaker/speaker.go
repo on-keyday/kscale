@@ -86,7 +86,10 @@ type Speaker struct {
 	want    map[netip.Prefix]Route
 	pending familySet // families whose part of want is not the whole set yet: End-of-RIB is held (under mu)
 	changed chan struct{}
-	status  Status // under mu
+	// pathDown carries PathDown's reason to the session's goroutine.
+	pathDown chan string
+	pathUp   chan struct{} // PathUp, for the wait before a redial
+	status   Status        // under mu
 	// restarted: no session of this Speaker has reached Established yet (the
 	// R bit). Only the Run goroutine touches it.
 	restarted bool
@@ -150,7 +153,28 @@ func New(cfg Config) *Speaker {
 		log = slog.Default()
 	}
 	return &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, pending: setOf(Families...),
-		changed: make(chan struct{}, 1), restarted: true}
+		changed: make(chan struct{}, 1), pathDown: make(chan string, 1), pathUp: make(chan struct{}, 1), restarted: true}
+}
+
+// PathDown tells the speaker that the path to the peer has failed (BFD, RFC 5882 10.2).
+// An Established session ends at once, with a Cease / BFD Down NOTIFICATION (RFC 9384)
+// that a peer it still reaches gets, and the speaker redials; without it the session
+// would hang until the hold timer, and the routes would not come back before that. With
+// no session Established it does nothing. reason goes into Status.LastError. See PathUp.
+func (s *Speaker) PathDown(reason string) {
+	select {
+	case s.pathDown <- reason:
+	default: // one is on its way already
+	}
+}
+
+// PathUp tells the speaker that the path to the peer works (again): if it is waiting to
+// redial it does so at once, and not only when the backoff of a long outage is over.
+func (s *Speaker) PathUp() {
+	select {
+	case s.pathUp <- struct{}{}:
+	default:
+	}
 }
 
 // SetRoutes replaces the set of routes to announce. A prefix given twice keeps
@@ -258,6 +282,9 @@ func (s *Speaker) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-s.pathUp:
+			backoff = s.cfg.RetryMin
+			continue
 		case <-time.After(backoff):
 		}
 		backoff = min(backoff*2, 60*time.Second)
@@ -596,6 +623,10 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 		}
 		return nil
 	}
+	select {
+	case <-s.pathDown: // about the time before this session
+	default:
+	}
 	s.setStatus(func(st *Status) { st.Established, st.Since, st.GracefulRestart = true, time.Now(), grNegotiated })
 	if err := sync(); err != nil {
 		return err
@@ -620,6 +651,9 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 			}
 		case <-expired:
 			return c.notify(&NotificationError{Code: 4})
+		case <-s.pathUp: // nothing to redial
+		case reason := <-s.pathDown:
+			return fmt.Errorf("%s: %w", reason, c.notify(&NotificationError{Code: 6, Subcode: 10}))
 		case <-s.changed:
 			if err := sync(); err != nil {
 				return err

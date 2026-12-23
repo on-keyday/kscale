@@ -184,6 +184,8 @@ type Controller struct {
 	// bgpStopping: Stop is withdrawing the routes before it detaches (the
 	// balancer counts as not running for the decision).
 	bgpStopping bool
+	// bfdSeen is the last look at the BFD session (bfd.go); nil: none yet.
+	bfdSeen *bfdSeen
 	// ifaceAddr and ifaceAddr6 find the bound interface's IPv4 and IPv6 address
 	// (interfaceIPv4, interfaceIPv6; tests replace them), bgpPollEvery and bgpRetryMin pace the loop and the
 	// speaker's redial (0: the speaker's default).
