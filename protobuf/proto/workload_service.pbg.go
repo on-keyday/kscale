@@ -6028,6 +6028,783 @@ func (p *WorkloadServiceInstallIdentityRequest) Append(w []byte) ([]byte, error)
 	return w, nil
 }
 
+type WorkloadServiceDrop struct {
+	Container   string `json:"container,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Src         string `json:"src,omitempty"`
+	Dst         string `json:"dst,omitempty"`
+	Proto       uint32 `json:"proto,omitempty"`
+	SrcPort     uint32 `json:"src_port,omitempty"`
+	DstPort     uint32 `json:"dst_port,omitempty"`
+	TcpFlags    uint32 `json:"tcp_flags,omitempty"`
+	Packets     uint64 `json:"packets,omitempty"`
+	FirstUnixMs int64  `json:"first_unix_ms,omitempty"`
+	LastUnixMs  int64  `json:"last_unix_ms,omitempty"`
+}
+
+func (p *WorkloadServiceDrop) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Container unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Container = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Src unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Src = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Dst unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Dst = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Proto = uint32((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SrcPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SrcPort = uint32((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DstPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DstPort = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field TcpFlags unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.TcpFlags = uint32((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Packets unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Packets = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FirstUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FirstUnixMs = int64((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastUnixMs = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceDrop) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Container unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Container = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Src unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Src = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Dst unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Dst = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Proto = uint32((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SrcPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SrcPort = uint32((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DstPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DstPort = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field TcpFlags unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.TcpFlags = uint32((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Packets unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Packets = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FirstUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FirstUnixMs = int64((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastUnixMs = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceDrop) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Container unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Container = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Src unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Src = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Dst unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Dst = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Proto = uint32((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SrcPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SrcPort = uint32((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DstPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DstPort = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field TcpFlags unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.TcpFlags = uint32((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Packets unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Packets = uint64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FirstUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FirstUnixMs = int64((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastUnixMs = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceDrop) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Container) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Container))})
+		field.SetValueData([]byte(p.Container))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Reason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Reason))})
+		field.SetValueData([]byte(p.Reason))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Src) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Src))})
+		field.SetValueData([]byte(p.Src))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Dst) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Dst))})
+		field.SetValueData([]byte(p.Dst))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Proto != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Proto)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.SrcPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SrcPort)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.DstPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DstPort)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.TcpFlags != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.TcpFlags)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.Packets != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Packets)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.FirstUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FirstUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.LastUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceDrop) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Container) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Container))})
+		field.SetValueData([]byte(p.Container))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Reason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Reason))})
+		field.SetValueData([]byte(p.Reason))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Src) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Src))})
+		field.SetValueData([]byte(p.Src))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Dst) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Dst))})
+		field.SetValueData([]byte(p.Dst))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Proto != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Proto)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.SrcPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SrcPort)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.DstPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DstPort)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.TcpFlags != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.TcpFlags)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.Packets != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Packets)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.FirstUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FirstUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.LastUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceDrop) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Container) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Container))})
+		field.SetValueData([]byte(p.Container))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Reason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Reason))})
+		field.SetValueData([]byte(p.Reason))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Src) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Src))})
+		field.SetValueData([]byte(p.Src))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Dst) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Dst))})
+		field.SetValueData([]byte(p.Dst))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Proto != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Proto)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.SrcPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SrcPort)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.DstPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DstPort)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.TcpFlags != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.TcpFlags)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.Packets != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Packets)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.FirstUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FirstUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.LastUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceListDropsResponse struct {
+	Drops      []*WorkloadServiceDrop `json:"drops,omitempty"`
+	Unrecorded uint64                 `json:"unrecorded,omitempty"`
+}
+
+func (p *WorkloadServiceListDropsResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drops unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceDrop
+				tmp = new(WorkloadServiceDrop)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Drops = append(p.Drops, tmp)
+			}
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Unrecorded unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Unrecorded = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListDropsResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drops unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceDrop
+				tmp = new(WorkloadServiceDrop)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Drops = append(p.Drops, tmp)
+			}
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Unrecorded unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Unrecorded = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListDropsResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Drops unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceDrop
+				tmp = new(WorkloadServiceDrop)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Drops = append(p.Drops, tmp)
+			}
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Unrecorded unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Unrecorded = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceListDropsResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Drops {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Unrecorded != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Unrecorded)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListDropsResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Drops {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Unrecorded != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Unrecorded)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceListDropsResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Drops {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Unrecorded != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Unrecorded)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type WorkloadServiceServer interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
@@ -6039,6 +6816,7 @@ type WorkloadServiceServer interface {
 	ReadContainerLog(context.Context, *WorkloadServiceReadContainerLogRequest) (*WorkloadServiceReadContainerLogResponse, error)
 	NewIdentityKey(context.Context, *WorkloadServiceNewIdentityKeyRequest) (*WorkloadServiceNewIdentityKeyResponse, error)
 	InstallIdentity(context.Context, *WorkloadServiceInstallIdentityRequest) (*wkt.Empty, error)
+	ListDrops(context.Context, *wkt.Empty) (*WorkloadServiceListDropsResponse, error)
 }
 
 type UnimplementedWorkloadServiceServer struct {
@@ -6084,6 +6862,10 @@ func (s *UnimplementedWorkloadServiceServer) InstallIdentity(context.Context, *W
 	return nil, errors.New("method ksdk.rpc.WorkloadService.InstallIdentity not implemented")
 }
 
+func (s *UnimplementedWorkloadServiceServer) ListDrops(context.Context, *wkt.Empty) (*WorkloadServiceListDropsResponse, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.ListDrops not implemented")
+}
+
 type WorkloadServiceClient interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
@@ -6095,6 +6877,7 @@ type WorkloadServiceClient interface {
 	ReadContainerLog(context.Context, *WorkloadServiceReadContainerLogRequest) (*WorkloadServiceReadContainerLogResponse, error)
 	NewIdentityKey(context.Context, *WorkloadServiceNewIdentityKeyRequest) (*WorkloadServiceNewIdentityKeyResponse, error)
 	InstallIdentity(context.Context, *WorkloadServiceInstallIdentityRequest) (*wkt.Empty, error)
+	ListDrops(context.Context, *wkt.Empty) (*WorkloadServiceListDropsResponse, error)
 }
 
 type DefaultWorkloadServiceClient struct {
@@ -6139,6 +6922,10 @@ func (c *DefaultWorkloadServiceClient) NewIdentityKey(arg0 context.Context, arg1
 
 func (c *DefaultWorkloadServiceClient) InstallIdentity(arg0 context.Context, arg1 *WorkloadServiceInstallIdentityRequest) (*wkt.Empty, error) {
 	return wire.NewCall[WorkloadServiceInstallIdentityRequest, wkt.Empty](arg0, "ksdk.rpc.WorkloadService", "InstallIdentity", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) ListDrops(arg0 context.Context, arg1 *wkt.Empty) (*WorkloadServiceListDropsResponse, error) {
+	return wire.NewCall[wkt.Empty, WorkloadServiceListDropsResponse](arg0, "ksdk.rpc.WorkloadService", "ListDrops", c.stream, arg1)
 }
 
 func NewWorkloadServiceClient(stream *wire.StreamSource) WorkloadServiceClient {
@@ -6261,6 +7048,18 @@ func RegisterWorkloadServiceServer(reg rpc.Registry, impl WorkloadServiceServer)
 				return nil, err
 			}
 			resp, err := impl.InstallIdentity(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "ListDrops",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &wkt.Empty{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.ListDrops(ctx, req)
 			if err != nil {
 				return nil, err
 			}

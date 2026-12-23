@@ -155,6 +155,7 @@ type PromMetrics struct {
 	WorkloadNetdpDnsFullTotal               uint64
 	WorkloadNetdpOutEgressExpiredTotal      uint64
 	WorkloadNetdpInNoPodIp6Total            uint64
+	WorkloadNetdpDropUnrecordedTotal        uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -338,6 +339,7 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpDnsFullTotal = uint64(stat.NetdpStats.DnsFullTotal)
 	s.WorkloadNetdpOutEgressExpiredTotal = uint64(stat.NetdpStats.OutEgressExpiredTotal)
 	s.WorkloadNetdpInNoPodIp6Total = uint64(stat.NetdpStats.InNoPodIp6Total)
+	s.WorkloadNetdpDropUnrecordedTotal = uint64(stat.NetdpStats.DropUnrecordedTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -846,6 +848,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_no_pod_ip6_total", "TCP/UDP from an l4lb front to the IPv6 VIP and a pod's port, but the pod has no IPv6 address: it was made before pods had one, or its node has IPv6 off (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInNoPodIp6Total), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_drop_unrecorded_total", "Dropped packets that the datapath did not record for container drops: their interface, or the node, had too many different ones at once. They are also in the counter of their reason.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpDropUnrecordedTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

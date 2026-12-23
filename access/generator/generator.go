@@ -128,6 +128,7 @@ var readOnlyActions = map[string]bool{
 	"logs.get_level":        true,
 	"acme.get-cert":         true,
 	"container.logs":        true,
+	"container.drops":       true,
 	"control_plane.version": true,
 	"stats.transfer_state":  true,
 	"stats.scrape_metrics":  true,

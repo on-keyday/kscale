@@ -112,6 +112,7 @@ func Resources() []access.ResourceTemplate {
 			ResourceContainerActionDelete,
 			ResourceContainerActionDiff,
 			ResourceContainerActionLogs,
+			ResourceContainerActionDrops,
 		}),
 		access.NewResourceTemplate("l4_route", nil, []access.Attribute{}, []access.Action{
 			ResourceL4RouteActionApply,
@@ -659,6 +660,11 @@ var ResourceContainerActionLogs = access.NewAction("logs", []string{"name", "nod
 const ResourceContainerActionLogsArgName = "name"
 const ResourceContainerActionLogsArgNode = "node"
 const ResourceContainerActionLogsArgBytes = "bytes"
+
+var ResourceContainerActionDrops = access.NewAction("drops", []string{"name", "node"})
+
+const ResourceContainerActionDropsArgName = "name"
+const ResourceContainerActionDropsArgNode = "node"
 
 const ResourceL4Route = "l4_route"
 
@@ -1406,6 +1412,7 @@ var PolicyContainerManager = policy.NewAndPolicy("ContainerManager",
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
 		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
 		policy.MustParsePolicy("ActionIsLogs", "$action.name == `logs`"),
+		policy.MustParsePolicy("ActionIsDrops", "$action.name == `drops`"),
 	),
 	policy.NewOrPolicy("ContainerManager",
 		policy.NewAndPolicy("CanManageContainers",
@@ -2802,6 +2809,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"logs": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyContainerManager,
+			},
+		},
+		"drops": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyContainerManager,

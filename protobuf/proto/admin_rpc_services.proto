@@ -107,6 +107,7 @@ service ContainerService {
     rpc Delete(ksdk.access.ResourceContainerActionDeleteArgsDTO) returns (ksdk.access.ResourceContainerActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceContainerActionDiffArgsDTO) returns (ksdk.access.ResourceContainerActionDiffResponseDTO);
     rpc Logs(ksdk.access.ResourceContainerActionLogsArgsDTO) returns (ksdk.access.ResourceContainerActionLogsResponseDTO);
+    rpc Drops(ksdk.access.ResourceContainerActionDropsArgsDTO) returns (ksdk.access.ResourceContainerActionDropsResponseDTO);
 }
 
 service L4RouteService {

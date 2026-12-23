@@ -1419,6 +1419,7 @@ type ContainerServiceServer interface {
 	Delete(context.Context, *access.ResourceContainerActionDeleteArgsDTO) (*access.ResourceContainerActionDeleteResponseDTO, error)
 	Diff(context.Context, *access.ResourceContainerActionDiffArgsDTO) (*access.ResourceContainerActionDiffResponseDTO, error)
 	Logs(context.Context, *access.ResourceContainerActionLogsArgsDTO) (*access.ResourceContainerActionLogsResponseDTO, error)
+	Drops(context.Context, *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error)
 }
 
 type UnimplementedContainerServiceServer struct {
@@ -1448,6 +1449,10 @@ func (s *UnimplementedContainerServiceServer) Logs(context.Context, *access.Reso
 	return nil, errors.New("method ksdk.rpc.ContainerService.Logs not implemented")
 }
 
+func (s *UnimplementedContainerServiceServer) Drops(context.Context, *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ContainerService.Drops not implemented")
+}
+
 type ContainerServiceClient interface {
 	Apply(context.Context, *access.ResourceContainerActionApplyArgsDTO) (*access.ResourceContainerActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceContainerActionGetArgsDTO) (*access.ResourceContainerActionGetResponseDTO, error)
@@ -1455,6 +1460,7 @@ type ContainerServiceClient interface {
 	Delete(context.Context, *access.ResourceContainerActionDeleteArgsDTO) (*access.ResourceContainerActionDeleteResponseDTO, error)
 	Diff(context.Context, *access.ResourceContainerActionDiffArgsDTO) (*access.ResourceContainerActionDiffResponseDTO, error)
 	Logs(context.Context, *access.ResourceContainerActionLogsArgsDTO) (*access.ResourceContainerActionLogsResponseDTO, error)
+	Drops(context.Context, *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error)
 }
 
 type DefaultContainerServiceClient struct {
@@ -1483,6 +1489,10 @@ func (c *DefaultContainerServiceClient) Diff(arg0 context.Context, arg1 *access.
 
 func (c *DefaultContainerServiceClient) Logs(arg0 context.Context, arg1 *access.ResourceContainerActionLogsArgsDTO) (*access.ResourceContainerActionLogsResponseDTO, error) {
 	return wire.NewCall[access.ResourceContainerActionLogsArgsDTO, access.ResourceContainerActionLogsResponseDTO](arg0, "ksdk.rpc.ContainerService", "Logs", c.stream, arg1)
+}
+
+func (c *DefaultContainerServiceClient) Drops(arg0 context.Context, arg1 *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error) {
+	return wire.NewCall[access.ResourceContainerActionDropsArgsDTO, access.ResourceContainerActionDropsResponseDTO](arg0, "ksdk.rpc.ContainerService", "Drops", c.stream, arg1)
 }
 
 func NewContainerServiceClient(stream *wire.StreamSource) ContainerServiceClient {
@@ -1557,6 +1567,18 @@ func RegisterContainerServiceServer(reg rpc.Registry, impl ContainerServiceServe
 				return nil, err
 			}
 			resp, err := impl.Logs(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ContainerService", "Drops",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceContainerActionDropsArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Drops(ctx, req)
 			if err != nil {
 				return nil, err
 			}

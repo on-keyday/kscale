@@ -261,7 +261,7 @@ func protoNumber(p string) (uint8, error) {
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
 	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
 	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big",
-	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired", "in_no_pod_ip6"}
+	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired", "in_no_pod_ip6", "drop_unrecorded"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -284,6 +284,12 @@ type Datapath struct {
 	// accepts that IP as a source only on that veth.
 	podVeth map[[4]byte]uint32
 	veths   map[string]int // host veth name -> ifindex
+	// vethPod is the endpoint of each host veth, by ifindex, also of one that is
+	// gone while a recorded drop came in on it (sweepDropsLocked).
+	vethPod map[uint32]vethPod
+	// dropsForgotten counts the packets of the entries that the sweep removed to
+	// make room.
+	dropsForgotten uint64
 	// podIP6 is the IPv6 address of each pod that has one, by its pod IP
 	// (netdp_pod_ip6).
 	podIP6 map[[4]byte][16]byte
@@ -391,6 +397,7 @@ func blank(logger *slog.Logger) *Datapath {
 		podVeth:    map[[4]byte]uint32{},
 		podIP6:     map[[4]byte][16]byte{},
 		veths:      map[string]int{},
+		vethPod:    map[uint32]vethPod{},
 		egress:     map[egressAllowKey]uint8{},
 		names:      map[egressNameKey]egressName{},
 		dns:        map[egressDNSKey]bool{},
@@ -524,9 +531,11 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 // flowTables are the maps the programs fill as traffic arrives: the VIP flows
 // (ingress), the egress SNAT sessions, the addresses learned from DNS answers
 // (ingress) and the peer connections (both).
-// Carrying them keeps the pods' connections alive across a swap.
+// Carrying them keeps the pods' connections alive across a swap. The last two are
+// what was dropped lately (drops.go), carried so that it can still be seen.
 var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn",
-	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", "netdp_flows6", "netdp_flows6_syn", mapLearned, mapLearnedN}
+	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", "netdp_flows6", "netdp_flows6_syn", mapLearned, mapLearnedN,
+	mapDrops, mapDropsN}
 
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
@@ -1231,6 +1240,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		copy(dest.PodMAC[:], podMAC)
 		copy(dest.HostMAC[:], l.Attrs().HardwareAddr)
 		veths[name] = l.Attrs().Index
+		d.nameVethLocked(dest.Ifindex, ep.Name)
 		if err := claimPodIP(podVeth, ipOwner, ep.Name, dest); err != nil {
 			// Two endpoints report one IP: only the first may send from it.
 			// The second gets no ports: its replies would be dropped, so
@@ -1921,6 +1931,7 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		DnsFullTotal:           c["dns_full"],
 		OutEgressExpiredTotal:  c["out_egress_expired"],
 		InNoPodIp6Total:        c["in_no_pod_ip6"],
+		DropUnrecordedTotal:    c["drop_unrecorded"],
 		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }

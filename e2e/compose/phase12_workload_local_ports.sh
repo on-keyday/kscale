@@ -12,7 +12,8 @@
 #     treatment (a kernel-random MAC is replaced);
 #   - the node's LAN address :18090 does not answer (loopback only);
 #   - the pod cannot open a connection to the node's own address (a listener on
-#     0.0.0.0:2222), and the datapath counts it in out_denied;
+#     0.0.0.0:2222), the datapath counts it in out_denied, and container drops shows
+#     which connection it was;
 #   - the host route the agent installs is tagged (proto 107); a stale tagged route
 #     (as left by an earlier run) is pruned on the next sync;
 #   - with IP forwarding switched on in the node, a LAN client routing the pod
@@ -148,6 +149,10 @@ if [ -n "$NS" ]; then
 	[ -z "$got" ] && [ "$after" -gt "$before" ] && egress_ok=1
 fi
 ex workloadnode "kill \$(cat /tmp/p12-nc.pid) 2>/dev/null; rm -f /tmp/p12-nc.pid; true"
+drops_out=$(cli --resource container --op drops --name lp)
+echo "$drops_out"
+drops_ok=0
+echo "$drops_out" | grep -qE " lp: out_denied tcp $POD_IP:[0-9]+ to $POP_IP:2222 packets=[1-9]" && drops_ok=1
 
 echo "=== host route is tagged; a stale tagged route is pruned ==="
 VETH=$(ex workloadnode "ip -4 route show $POD_IP/32" | grep -oE 'dev ksc[0-9a-f]+' | cut -d' ' -f2)
@@ -340,6 +345,7 @@ fail=0
 [ "$udev_ok" -eq 1 ] && echo "PASS: still reached after udev's MAC policy" || { echo "FAIL: udev's MAC rewrite broke the relay"; fail=1; }
 [ "$lan_ok" -eq 1 ] && echo "PASS: not reachable from the LAN" || { echo "FAIL: LAN reaches the relay"; fail=1; }
 [ "$egress_ok" -eq 1 ] && echo "PASS: pod -> node denied (out_denied counted)" || { echo "FAIL: pod reached the node or nothing was counted"; fail=1; }
+[ "$drops_ok" -eq 1 ] && echo "PASS: container drops names the pod, the reason and the destination" || { echo "FAIL: container drops lacks the denied connection"; fail=1; }
 [ "$tag_ok" -eq 1 ] && echo "PASS: host route tagged proto 107" || { echo "FAIL: host route not tagged"; fail=1; }
 [ "$prune_ok" -eq 1 ] && echo "PASS: stale tagged route pruned" || { echo "FAIL: stale tagged route kept"; fail=1; }
 [ "$fwd_ok" -eq 1 ] && echo "PASS: forwarded path to the pod blocked" || { echo "FAIL: pod reachable via forwarding"; fail=1; }

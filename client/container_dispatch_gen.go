@@ -265,6 +265,27 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			return "", err
 		}
 		return string(b), nil
+	case "drops":
+		dto := &pbaccess.ResourceContainerActionDropsArgsDTO{}
+		if v, ok := args["name"]; ok {
+			dto.Name = v
+		} else {
+			dto.Name = ""
+		}
+		if v, ok := args["node"]; ok {
+			dto.Node = v
+		} else {
+			dto.Node = ""
+		}
+		resp, err := c.Drops(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

@@ -293,6 +293,31 @@ message WorkloadServiceInstallIdentityRequest {
     bytes ca_certificate = 3;
 }
 
+// Drop is the packets of one kind that the node's pod-network datapath dropped:
+// one reason, source, destination, protocol and destination port.
+message WorkloadServiceDrop {
+    string container = 1; // whose pod sent them, or was to get them; "" = not known
+    string reason = 2; // the datapath's counter they are in: "out_denied", "out_no_flow", ... (docs/pod-drops.md); a reader shows ones it does not know as they are
+    string src = 3; // IP address; "" = the packet had no readable IP header (dst too)
+    string dst = 4;
+    uint32 proto = 5; // IP protocol number
+    uint32 src_port = 6; // of the last packet; the ports are 0 if there are none
+    uint32 dst_port = 7;
+    uint32 tcp_flags = 8; // of the last packet
+    uint64 packets = 9;
+    int64 first_unix_ms = 10;
+    int64 last_unix_ms = 11;
+}
+
+// ListDrops reports what the datapath dropped lately, the latest first. It holds
+// a limited number of kinds for each interface (a pod's veth, or the node's NIC for
+// what comes in): unrecorded counts the packets dropped beyond that, in none of
+// drops. An error if no object is loaded, or one built before drops were recorded.
+message WorkloadServiceListDropsResponse {
+    repeated WorkloadServiceDrop drops = 1;
+    uint64 unrecorded = 2;
+}
+
 service WorkloadService {
     rpc ApplyContainers(WorkloadServiceApplyContainersRequest) returns (google.protobuf.Empty);
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
@@ -304,4 +329,6 @@ service WorkloadService {
     rpc ReadContainerLog(WorkloadServiceReadContainerLogRequest) returns (WorkloadServiceReadContainerLogResponse);
     rpc NewIdentityKey(WorkloadServiceNewIdentityKeyRequest) returns (WorkloadServiceNewIdentityKeyResponse);
     rpc InstallIdentity(WorkloadServiceInstallIdentityRequest) returns (google.protobuf.Empty);
+    // An older agent answers Unimplemented: container drops then has an ERROR line for the node.
+    rpc ListDrops(google.protobuf.Empty) returns (WorkloadServiceListDropsResponse);
 }

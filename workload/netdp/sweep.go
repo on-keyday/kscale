@@ -27,7 +27,8 @@ type SweepStats struct {
 // port it happens to draw. It runs after every endpoint sync.
 //
 // It also removes the addresses learned from DNS answers that have expired and
-// that no session uses (sweepLearned).
+// that no session uses (sweepLearned), and what is old of the recorded drops
+// (sweepDropsLocked).
 //
 // An entry is checked again right before it is deleted: the datapath may have
 // refreshed a session, or recorded the session of a reservation it had just
@@ -37,17 +38,22 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	defer d.mu.Unlock()
 	var st SweepStats
 	if d.coll == nil {
+		d.forgetVethsLocked(nil)
 		return st, nil
 	}
-	fwd, rev, over := d.coll.Maps["netdp_snat"], d.coll.Maps["netdp_snat_rev"], d.coll.Maps["netdp_snat_over"]
-	if fwd == nil || rev == nil || over == nil {
-		return st, nil // an object built before egress SNAT
-	}
-	st.SNATLoaded = true
 	now, err := ktimeCoarse()
 	if err != nil {
 		return st, err
 	}
+	var errs []error
+	if err := d.sweepDropsLocked(now); err != nil {
+		errs = append(errs, fmt.Errorf("sweep netdp_drops: %w", err))
+	}
+	fwd, rev, over := d.coll.Maps["netdp_snat"], d.coll.Maps["netdp_snat_rev"], d.coll.Maps["netdp_snat_over"]
+	if fwd == nil || rev == nil || over == nil {
+		return st, errors.Join(errs...) // an object built before egress SNAT
+	}
+	st.SNATLoaded = true
 	expired := func(k snatKey, v snatVal) bool {
 		return int64(now-v.Seen) >= int64(d.sessionTimeout(k.Proto, v.State))
 	}
@@ -75,7 +81,6 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		live[sessionEnd{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}] = true
 		live[sessionEnd{k.PodIP, k.RemoteIP, [2]byte{}, k.Proto}] = true
 	}
-	var errs []error
 	if err := it.Err(); err != nil {
 		errs = append(errs, fmt.Errorf("scan netdp_snat: %w", err))
 	} else if st.Learned, st.Forgotten, st.LearnFull, err = sweepLearned(d.coll, now, d.dnsCfg.PodMax, live); err != nil {

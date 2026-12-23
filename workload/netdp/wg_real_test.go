@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -838,6 +839,16 @@ func testWGKeys(t *testing.T, l *wgLab, keyA, keyB workload.NodeKey) {
 	}
 	if hostGets() {
 		t.Error("a packet for node B itself passed the datapath")
+	}
+	// The device has no Ethernet header; the drop is recorded all the same.
+	drops, _, err := l.dB.Drops()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(drops, func(d Drop) bool {
+		return d.Reason == "xpeer_in_denied" && d.Src == labPodX && d.Dst == own && d.Proto == ipprotoUDP && d.DstPort == 9999
+	}) {
+		t.Errorf("no record of the packet for node B itself: %+v", drops)
 	}
 	l.enter(l.nodeB, func() {
 		l.dB.mu.Lock()

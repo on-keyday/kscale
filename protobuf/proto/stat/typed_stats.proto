@@ -193,6 +193,7 @@ message WorkloadStat {
     uint64 dns_full_total = 29;
     uint64 out_egress_expired_total = 30;
     uint64 in_no_pod_ip6_total = 31;
+    uint64 drop_unrecorded_total = 32;
 }
 
 message DpObjectStat {

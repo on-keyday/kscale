@@ -126,6 +126,9 @@
 // (IP_PMTUDISC_WANT) fragments them itself, and fragments are not passed
 // (above). GSO segments that fit are sized on the way out instead.
 //
+// Whatever is dropped, by any of the programs, is counted by its reason and recorded
+// in netdp_drops with its addresses and ports (see "what was dropped" below).
+//
 // The VIP NAT is stateless: (proto, port) maps 1:1 to one pod, so no conntrack.
 // The egress SNAT keeps per-session state (netdp_snat, netdp_snat_rev).
 // The flow table only gates replies; it never changes how a packet is rewritten.
@@ -203,6 +206,8 @@ struct out_key {
   __u16 port;  // network order (the pod's source port)
 };
 
+// Append only: the agent reads the counters by index, and netdp_drops, which goes
+// from one object to the next, holds these as the reason of a drop.
 enum counter {
   C_IN_STEERED,     // decapped + redirected into a pod
   C_IN_NOT_LB_SRC,  // IPIP whose outer source is not a known l4lb (left alone)
@@ -234,6 +239,7 @@ enum counter {
   C_DNS_FULL,       // an allow not added: the pod's quota or the table is full
   C_OUT_EGRESS_EXPIRED,  // a new session to a learned address whose TTL has passed (dropped)
   C_IN_NO_POD_IP6,  // to the IPv6 VIP and a pod's port, but the pod has no IPv6 address (left alone)
+  C_DROP_UNRECORDED,  // a dropped packet that is in no entry of netdp_drops (its interface's quota or the table is full)
   C_MAX,
 };
 
@@ -819,6 +825,157 @@ static __always_inline void count(__u32 c) {
   if (v) *v += 1;
 }
 
+// TCP and UDP both start with the source and destination ports.
+struct l4_ports {
+  __u16 source;
+  __u16 dest;
+};
+
+// ---- what was dropped ----
+
+// Every dropped packet is counted in netdp_counters by its reason alone.
+// netdp_drops says which ones they were: one entry for each interface, reason,
+// source, destination, protocol and destination port, counted here and read by
+// the agent (Datapath.Drops). Addresses are IPv6, an IPv4 one as ::ffff:a.b.c.d;
+// what could not be read is 0.
+struct drop_key {
+  struct in6_addr src;
+  struct in6_addr dst;
+  __u32 ifindex;  // where the packet came in: the pod's host veth for what a pod sent
+  __u16 dport;    // network order; 0 = none (not TCP or UDP, or a later fragment)
+  __u8 proto;
+  __u8 reason;  // enum counter
+};
+
+struct drop_val {
+  __u64 first;  // bpf_ktime_get_coarse_ns
+  __u64 last;
+  __u64 packets;
+  __u16 sport;      // of the last packet, network order
+  __u8 tcp_flags;  // of the last packet
+  __u8 pad[5];
+};
+
+// A plain hash with a quota per interface, like netdp_egress_learned: a pod that
+// scans fills its own share and hides no other pod's drops. The agent's sweep
+// removes what is old and makes room for an interface at its quota. The agent
+// hands both maps to the next object like the flow tables: change a layout ->
+// rename the map.
+#define DROPS_PER_IF 128  // netdp.dropsPerIf
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 8192);
+  __type(key, struct drop_key);
+  __type(value, struct drop_val);
+} netdp_drops SEC(".maps");
+
+// How many entries of netdp_drops each interface holds: counted up here,
+// recounted by the agent's sweep.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // ifindex
+  __type(value, __u32);
+} netdp_drops_n SEC(".maps");
+
+#define V4_MAPPED bpf_htonl(0xffff)
+
+// What the paths below return for a packet they drop: the reason, which verdict
+// turns into TC_ACT_SHOT where the program ends.
+#define DROP_BASE 0x100
+#define DROP(reason) (DROP_BASE + (reason))
+
+// drop_addrs reads the IP header at off (from the network header: the packet may
+// have no Ethernet header) into k. Returns where the header after it starts, or 0
+// with k unchanged when there is no readable IP header. *later: a fragment other
+// than the first, which has no ports.
+static __always_inline __u32 drop_addrs(struct __sk_buff *skb, __u32 off, struct drop_key *k, int *later) {
+  union {
+    struct iphdr v4;
+    struct ipv6hdr v6;
+  } h = {};
+  if (bpf_skb_load_bytes_relative(skb, off, &h.v4, sizeof(h.v4), BPF_HDR_START_NET)) return 0;
+  if (h.v4.version == 4 && h.v4.ihl >= 5) {
+    __builtin_memset(&k->src, 0, sizeof(k->src));
+    __builtin_memset(&k->dst, 0, sizeof(k->dst));
+    k->src.in6_u.u6_addr32[2] = V4_MAPPED;
+    k->dst.in6_u.u6_addr32[2] = V4_MAPPED;
+    k->src.in6_u.u6_addr32[3] = h.v4.saddr;
+    k->dst.in6_u.u6_addr32[3] = h.v4.daddr;
+    k->proto = h.v4.protocol;
+    *later = (h.v4.frag_off & bpf_htons(IP_OFFSET)) != 0;
+    return off + h.v4.ihl * 4;
+  }
+  if (h.v4.version != 6 || bpf_skb_load_bytes_relative(skb, off, &h.v6, sizeof(h.v6), BPF_HDR_START_NET)) return 0;
+  k->src = h.v6.saddr;
+  k->dst = h.v6.daddr;
+  k->proto = h.v6.nexthdr;
+  *later = 0;
+  return off + sizeof(h.v6);
+}
+
+// record_drop puts a dropped packet into netdp_drops: as the pod sent it, or, on
+// the ingress, the packet inside the tunnel. After a failed rewrite (C_IN_ERR,
+// C_OUT_ERR) it is what the rewrite had left. The verdict does not depend on
+// what happens here (verdict).
+// A global function: the verifier checks it on its own, once.
+__noinline int record_drop(struct __sk_buff *skb, __u32 reason) {
+  struct drop_key k = {.ifindex = skb->ifindex, .reason = reason};
+  struct tcphdr t = {};
+  int later = 0;
+  __u32 l4 = 0;
+  if (skb->protocol == bpf_htons(ETH_P_IP) || skb->protocol == bpf_htons(ETH_P_IPV6))
+    l4 = drop_addrs(skb, 0, &k, &later);
+  if (l4 && !later && (reason == C_IN_ERR || reason == C_XPEER_IN_DENIED) &&
+      (k.proto == IPPROTO_IPIP || k.proto == IPPROTO_IPV6)) {
+    __u32 inner = drop_addrs(skb, l4, &k, &later);
+    if (inner) l4 = inner;
+  }
+  if (l4 && !later) {
+    // Zeros where the packet ends too early.
+    if (k.proto == IPPROTO_TCP)
+      bpf_skb_load_bytes_relative(skb, l4, &t, sizeof(t), BPF_HDR_START_NET);
+    else if (k.proto == IPPROTO_UDP)
+      bpf_skb_load_bytes_relative(skb, l4, &t, sizeof(struct l4_ports), BPF_HDR_START_NET);
+  }
+  k.dport = t.dest;
+  __u64 now = bpf_ktime_get_coarse_ns();
+  __u8 flags = ((__u8 *)&t)[13];
+
+  struct drop_val *v = bpf_map_lookup_elem(&netdp_drops, &k);
+  if (v) {
+    __sync_fetch_and_add(&v->packets, 1);
+    v->last = now;
+    v->sport = t.source;
+    v->tcp_flags = flags;
+    return 0;
+  }
+  __u32 none = 0;
+  __u32 *n = bpf_map_lookup_elem(&netdp_drops_n, &k.ifindex);
+  if (!n) {
+    bpf_map_update_elem(&netdp_drops_n, &k.ifindex, &none, BPF_NOEXIST);
+    n = bpf_map_lookup_elem(&netdp_drops_n, &k.ifindex);
+  }
+  struct drop_val nv = {.first = now, .last = now, .packets = 1, .sport = t.source, .tcp_flags = flags};
+  if (!n || *n >= DROPS_PER_IF || bpf_map_update_elem(&netdp_drops, &k, &nv, BPF_NOEXIST)) {
+    count(C_DROP_UNRECORDED);
+    return 0;
+  }
+  __sync_fetch_and_add(n, 1);
+  return 0;
+}
+
+// verdict is where every program ends: ret is its verdict, or DROP(reason), which
+// is counted, recorded and dropped. Only here, and not where the packet is
+// dropped, because those paths leave record_drop no stack (a program and what it
+// calls share 512 bytes).
+static __always_inline int verdict(struct __sk_buff *skb, int ret) {
+  if (ret < DROP_BASE) return ret;
+  count(ret - DROP_BASE);
+  record_drop(skb, ret - DROP_BASE);
+  return TC_ACT_SHOT;
+}
+
 static __always_inline struct config *get_config(void) {
   __u32 zero = 0;
   return bpf_map_lookup_elem(&netdp_config, &zero);
@@ -834,12 +991,6 @@ static __always_inline struct config *get_config(void) {
 #define L4_OFF (IP_OFF + sizeof(struct iphdr))
 #define TCP_OFF_CSUM (L4_OFF + __builtin_offsetof(struct tcphdr, check))
 #define UDP_OFF_CSUM (L4_OFF + __builtin_offsetof(struct udphdr, check))
-
-// TCP and UDP both start with the source and destination ports.
-struct l4_ports {
-  __u16 source;
-  __u16 dest;
-};
 
 // How to fix the L4 checksum after rewriting one IPv4 address of the
 // pseudo-header, for the frame once it is Ethernet + IPv4 + L4.
@@ -1111,27 +1262,23 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
     // segment (after its session expired) reserves no port.
     if (proto == IPPROTO_TCP && !pure_syn) goto deny;
     if (allowed == EGRESS_EXPIRED) {
-      count(C_OUT_EGRESS_EXPIRED);
-      return TC_ACT_SHOT;
+      return DROP(C_OUT_EGRESS_EXPIRED);
     }
     if (bpf_map_lookup_elem(&netdp_snat_over, &pod_ip)) {
-      count(C_OUT_EGRESS_FULL);
-      return TC_ACT_SHOT;
+      return DROP(C_OUT_EGRESS_FULL);
     }
     struct snat_rev rv = {.pod_ip = pod_ip, .ifindex = skb->ifindex, .pod_port = pod_port};
     __builtin_memcpy(rv.pod_mac, eth->h_source, ETH_ALEN);
     __builtin_memcpy(rv.host_mac, eth->h_dest, ETH_ALEN);
     if (snat_alloc(&rk, &rv, sc, lo, hi, now)) {
-      count(C_OUT_EGRESS_FULL);
-      return TC_ACT_SHOT;
+      return DROP(C_OUT_EGRESS_FULL);
     }
     snat_port = rk.snat_port;
     struct snat_val nv = {.seen = now, .snat_port = snat_port, .state = SNAT_NEW};
     if (bpf_map_update_elem(&netdp_snat, &fk, &nv, BPF_ANY)) {
       // netdp_snat is full: give the port back.
       bpf_map_delete_elem(&netdp_snat_rev, &rk);
-      count(C_OUT_EGRESS_FULL);
-      return TC_ACT_SHOT;
+      return DROP(C_OUT_EGRESS_FULL);
     }
   }
 
@@ -1143,11 +1290,9 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
   count(C_OUT_EGRESS);
   return bpf_redirect_neigh(nic, NULL, 0, 0);
 err:
-  count(C_OUT_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_ERR);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
 }
 
 // The DNS message layout (RFC 1035 section 4.1).
@@ -1427,8 +1572,7 @@ static __noinline int ingress_snat_reply(struct __sk_buff *skb, struct iphdr *ip
   count(C_IN_EGRESS);
   return bpf_redirect_peer(ifindex, 0);
 err:
-  count(C_IN_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_IN_ERR);
 }
 
 // Offsets within an Ethernet + option-less IPv4 + ICMP error frame. The quoted
@@ -1545,8 +1689,7 @@ stale:
   count(C_IN_EGRESS_ICMP_STALE);
   return TC_ACT_OK;
 err:
-  count(C_IN_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_IN_ERR);
 }
 
 // record_peer_flow records (or refreshes) the connection a pod of this node
@@ -1743,8 +1886,7 @@ static __always_inline int too_big_answer(struct __sk_buff *skb, __u32 pmtu) {
   // The frame came in on the pod's host veth (skb->ifindex): its peer is the pod.
   return bpf_redirect_peer(skb->ifindex, 0);
 err:
-  count(C_OUT_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_ERR);
 }
 
 // ipip_decap strips the outer IPv4 header in front of the frame's inner one.
@@ -1811,8 +1953,7 @@ static __noinline int ingress_vip_icmp(struct __sk_buff *skb, __u32 vip, __u64 i
   count(C_IN_VIP_ICMP);
   return bpf_redirect_peer(ifindex, 0);
 err:
-  count(C_IN_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_IN_ERR);
 }
 
 // xpeer_out returns where this node's packets to other nodes leave: in IPIP
@@ -1847,8 +1988,7 @@ static __always_inline int xpeer_send(struct __sk_buff *skb, __u64 out_ip, __u64
     return bpf_redirect(wg, 0);
   }
   if (ipip_encap(skb, out_ip, node_ip, gso_flags)) {
-    count(C_OUT_ERR);
-    return TC_ACT_SHOT;
+    return DROP(C_OUT_ERR);
   }
   count(counter);
   return bpf_redirect_neigh(nic, NULL, 0, 0);
@@ -1902,11 +2042,9 @@ static __always_inline int xpeer_request(struct __sk_buff *skb, struct ethhdr *e
   if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &daddr, sizeof(daddr), 0)) goto err;
   return xpeer_send(skb, out_ip, node_ip, nic, wg, gso_flags, C_XPEER_OUT);
 err:
-  count(C_OUT_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_ERR);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
 }
 
 // peer_request passes a pod's TCP/UDP packet to gateway:port on to the pod that
@@ -1950,11 +2088,9 @@ static __always_inline int peer_request(struct __sk_buff *skb, struct ethhdr *et
   count(C_PEER_OUT);
   return bpf_redirect_peer(ifindex, 0);
 err:
-  count(C_OUT_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_ERR);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
 }
 
 // peer_reply passes a pod's TCP/UDP packet to another pod of the node only as
@@ -1983,8 +2119,7 @@ static __always_inline int peer_reply(struct __sk_buff *skb, struct iphdr *ip, s
       .client_ip = peer_ip, .pod_ip = own_ip, .client_port = l4->dest, .port = l4->source, .proto = proto};
   struct peer_flow *pf = live_flow(&netdp_peer_flows, &netdp_peer_flows_syn, &fk);
   if (!pf) {
-    count(C_OUT_NO_FLOW);
-    return TC_ACT_SHOT;
+    return DROP(C_OUT_NO_FLOW);
   }
   // The dialler is still the pod bound to the veth it dialled from.
   __u32 dialler = peer_ip;
@@ -2004,11 +2139,9 @@ static __always_inline int peer_reply(struct __sk_buff *skb, struct iphdr *ip, s
   count(C_PEER_REPLY);
   return bpf_redirect_peer(ifindex, 0);
 err:
-  count(C_OUT_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_ERR);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
 }
 
 // xpeer_reply passes a pod's TCP/UDP packet to a pod of another node
@@ -2039,8 +2172,7 @@ static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, 
       .client_ip = peer_ip, .pod_ip = own_ip, .client_port = l4->dest, .port = l4->source, .proto = proto};
   struct xpeer_flow *xf = live_flow(&netdp_xpeer_flows, &netdp_xpeer_flows_syn, &fk);
   if (!xf) {
-    count(C_OUT_NO_FLOW);
-    return TC_ACT_SHOT;
+    return DROP(C_OUT_NO_FLOW);
   }
   __u32 dialler = peer_ip;
   __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &dialler);
@@ -2058,8 +2190,7 @@ static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, 
   opaque64(gso_flags);
   return xpeer_send(skb, out_ip, node_ip, nic, wg, gso_flags, C_XPEER_REPLY);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
 }
 
 // xpeer_unwrap makes a packet from another node the frame a pod's veth takes,
@@ -2194,11 +2325,9 @@ static __noinline int xpeer_ingress(struct __sk_buff *skb, int wg, __u32 outer_s
   count(C_XPEER_IN);
   return bpf_redirect_peer(ifindex, 0);
 err:
-  count(C_IN_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_IN_ERR);
 deny:
-  count(C_XPEER_IN_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_XPEER_IN_DENIED);
 }
 
 // ipip_to_pod_drop drops an IPIP packet netdp_ingress cannot read in place
@@ -2210,8 +2339,7 @@ static __always_inline int ipip_to_pod_drop(struct __sk_buff *skb, __u64 inner_o
   if (bpf_skb_load_bytes(skb, inner_off + __builtin_offsetof(struct iphdr, daddr), &dst, sizeof(dst)))
     return TC_ACT_OK;
   if (!bpf_map_lookup_elem(&netdp_pod_veth, &dst)) return TC_ACT_OK;
-  count(C_XPEER_IN_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_XPEER_IN_DENIED);
 }
 
 // Offsets within an Ethernet + IPv6 + TCP/UDP frame.
@@ -2341,8 +2469,7 @@ static __noinline int ingress_vip6(struct __sk_buff *skb, __u32 outer_src) {
   count(C_IN_STEERED);
   return bpf_redirect_peer(ifindex, 0);
 err:
-  count(C_IN_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_IN_ERR);
 }
 
 // egress_vip6 lets a pod's IPv6 packet out only as the reply from a port of the
@@ -2368,8 +2495,7 @@ static __noinline int egress_vip6(struct __sk_buff *skb) {
                          .port = p.ports.source,
                          .proto = proto};
   if (!live_entry(&netdp_flows6, &netdp_flows6_syn, &fk, proto)) {
-    count(C_OUT_NO_FLOW);
-    return TC_ACT_SHOT;
+    return DROP(C_OUT_NO_FLOW);
   }
   struct in6_addr vip;
   struct config *cfg = get_config();
@@ -2378,18 +2504,15 @@ static __noinline int egress_vip6(struct __sk_buff *skb) {
   opaque64(nic);
   if (!get_vip6(&vip)) goto deny;
   if (nat6(skb, IP6_OFF_SADDR, proto, &p.ip.saddr, &vip)) {
-    count(C_OUT_ERR);
-    return TC_ACT_SHOT;
+    return DROP(C_OUT_ERR);
   }
   count(C_OUT_SNAT);
   return bpf_redirect_neigh(nic, NULL, 0, 0);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
 }
 
-SEC("tc")
-int netdp_ingress(struct __sk_buff *skb) {
+static __always_inline int ingress(struct __sk_buff *skb) {
   void *data = (void *)(long)skb->data;
   void *data_end = (void *)(long)skb->data_end;
 
@@ -2468,16 +2591,19 @@ int netdp_ingress(struct __sk_buff *skb) {
   count(C_IN_STEERED);
   return bpf_redirect_peer(ifindex, 0);
 err:
-  count(C_IN_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_IN_ERR);
+}
+
+SEC("tc")
+int netdp_ingress(struct __sk_buff *skb) {
+  return verdict(skb, ingress(skb));
 }
 
 // netdp_wg_ingress takes what the WireGuard device decrypted: bare IPv4
 // packets, no Ethernet header. Only peer connections come this way, so
 // everything xpeer_ingress does not deliver is dropped here: nothing from
 // another node's key reaches the node's own stack.
-SEC("tc")
-int netdp_wg_ingress(struct __sk_buff *skb) {
+static __always_inline int wg_ingress(struct __sk_buff *skb) {
   if (skb->protocol != bpf_htons(ETH_P_IP)) goto deny;
   // The headers are read in place, the longest being IPv4 + TCP. A packet
   // shorter than that is pulled whole: l4_header then decides.
@@ -2492,8 +2618,12 @@ int netdp_wg_ingress(struct __sk_buff *skb) {
   if (!bpf_map_lookup_elem(&netdp_pod_veth, &dst)) goto deny;
   return xpeer_ingress(skb, 1, 0, ip, data_end);
 deny:
-  count(C_XPEER_IN_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_XPEER_IN_DENIED);
+}
+
+SEC("tc")
+int netdp_wg_ingress(struct __sk_buff *skb) {
+  return verdict(skb, wg_ingress(skb));
 }
 
 // egress_ipv4 is netdp_egress for an IPv4 packet. It and egress_vip6 have stack
@@ -2558,8 +2688,7 @@ static __noinline int egress_ipv4(struct __sk_buff *skb) {
   struct flow_key fk = {
       .client_ip = ip->daddr, .pod_ip = ip->saddr, .client_port = l4->dest, .port = l4->source, .proto = proto};
   if (!live_flow(&netdp_flows, &netdp_flows_syn, &fk)) {
-    count(C_OUT_NO_FLOW);
-    return TC_ACT_SHOT;
+    return DROP(C_OUT_NO_FLOW);
   }
 
   struct config *cfg = get_config();
@@ -2578,23 +2707,24 @@ static __noinline int egress_ipv4(struct __sk_buff *skb) {
   // FIB lookup + neighbor resolution fill in the L2 header for the NIC.
   return bpf_redirect_neigh(nic, NULL, 0, 0);
 err:
-  count(C_OUT_ERR);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_ERR);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
 }
 
-SEC("tc")
-int netdp_egress(struct __sk_buff *skb) {
+static __always_inline int egress(struct __sk_buff *skb) {
   struct ethhdr *eth = (void *)(long)skb->data;
   if ((void *)(eth + 1) > (void *)(long)skb->data_end) goto deny;
   if (eth->h_proto == bpf_htons(ETH_P_ARP)) return TC_ACT_OK;
   if (eth->h_proto == bpf_htons(ETH_P_IP)) return egress_ipv4(skb);
   if (eth->h_proto == bpf_htons(ETH_P_IPV6)) return egress_vip6(skb);
 deny:
-  count(C_OUT_DENIED);
-  return TC_ACT_SHOT;
+  return DROP(C_OUT_DENIED);
+}
+
+SEC("tc")
+int netdp_egress(struct __sk_buff *skb) {
+  return verdict(skb, egress(skb));
 }
 
 char _license[] SEC("license") = "GPL";

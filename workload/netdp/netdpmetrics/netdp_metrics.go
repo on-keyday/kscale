@@ -41,6 +41,7 @@ type NetdpMetrics struct {
     DnsFullTotal uint64
     OutEgressExpiredTotal uint64
     InNoPodIp6Total uint64
+    DropUnrecordedTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -658,6 +659,26 @@ func (p *NetdpMetricsWithLock) IncrementInNoPodIp6Total() {
     p.metrics.IncrementInNoPodIp6Total()
 }
 
+func (p *NetdpMetrics) AddDropUnrecordedTotal(v uint64) {
+    atomic.AddUint64(&p.DropUnrecordedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementDropUnrecordedTotal() {
+    p.AddDropUnrecordedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddDropUnrecordedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddDropUnrecordedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementDropUnrecordedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementDropUnrecordedTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -720,6 +741,8 @@ type NetdpMetricsMetricsInterface interface {
     IncrementOutEgressExpiredTotal()
     AddInNoPodIp6Total(v uint64)
     IncrementInNoPodIp6Total()
+    AddDropUnrecordedTotal(v uint64)
+    IncrementDropUnrecordedTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -848,6 +871,10 @@ func (p *NetdpMetrics) String() string {
  if p.InNoPodIp6Total != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("InNoPodIp6Total: %v", p.InNoPodIp6Total))
+ }
+ if p.DropUnrecordedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("DropUnrecordedTotal: %v", p.DropUnrecordedTotal))
  }
     buf.WriteString("}")
     return buf.String()

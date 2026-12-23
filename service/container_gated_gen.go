@@ -104,3 +104,10 @@ func (s *ContainerGated) Logs(ctx context.Context, req *pbaccess.ResourceContain
 	}
 	return s.Inner.Logs(ctx, req)
 }
+
+func (s *ContainerGated) Drops(ctx context.Context, req *pbaccess.ResourceContainerActionDropsArgsDTO) (*pbaccess.ResourceContainerActionDropsResponseDTO, error) {
+	if err := s.authorize(ctx, "drops", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node)}); err != nil {
+		return nil, err
+	}
+	return s.Inner.Drops(ctx, req)
+}

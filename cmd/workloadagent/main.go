@@ -226,7 +226,7 @@ func main() {
 		FileDir:      *fileDir,
 		Hooks:        hooks,
 		RegisterExtra: func(mgr *rpc.RPCManager) {
-			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, remote: remote, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), logger: logger})
+			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, remote: remote, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), drops: dp.Drops, logger: logger})
 		},
 		Restore: dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge,
 			// The restored containers may be waiting for the datapath.
@@ -316,7 +316,9 @@ type workloadService struct {
 	podSubnetFile string
 	// conn numbers the connection this service answers on (1, 2, ... in the
 	// order the agent opened them): the Conn of its pushes' workload.PushOrder.
-	conn   uint64
+	conn uint64
+	// drops is netdp.Datapath.Drops.
+	drops  func() ([]netdp.Drop, uint64, error)
 	logger *slog.Logger
 }
 
@@ -799,6 +801,30 @@ func (s *workloadService) ReadContainerLog(ctx context.Context, req *pb.Workload
 	}
 	s.logger.Info("workloadagent: container log read", "name", req.Name, "bytes", len(data))
 	return &pb.WorkloadServiceReadContainerLogResponse{Data: data, More: more}, nil
+}
+
+// ListDrops reports what the pod-network datapath dropped lately.
+func (s *workloadService) ListDrops(context.Context, *wkt.Empty) (*pb.WorkloadServiceListDropsResponse, error) {
+	drops, unrecorded, err := s.drops()
+	if err != nil {
+		return nil, err
+	}
+	resp := &pb.WorkloadServiceListDropsResponse{Unrecorded: unrecorded}
+	addr := func(a netip.Addr) string {
+		if !a.IsValid() {
+			return ""
+		}
+		return a.String()
+	}
+	for _, d := range drops {
+		resp.Drops = append(resp.Drops, &pb.WorkloadServiceDrop{
+			Container: d.Endpoint, Reason: d.Reason,
+			Src: addr(d.Src), Dst: addr(d.Dst), Proto: uint32(d.Proto),
+			SrcPort: uint32(d.SrcPort), DstPort: uint32(d.DstPort), TcpFlags: uint32(d.TCPFlags),
+			Packets: d.Packets, FirstUnixMs: d.First.UnixMilli(), LastUnixMs: d.Last.UnixMilli(),
+		})
+	}
+	return resp, nil
 }
 
 // workloadHooks satisfies dataplane.Hooks (and dataplane.FileReceiver,

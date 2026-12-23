@@ -1091,6 +1091,27 @@ resources:
                       type: string
                     - name: entries
                       type: "[]string"
+          # drops: what the pod-network datapath of each connected workload node
+          # dropped in about the last hour (WorkloadService.ListDrops): for which
+          # container, why, from and to which address and port, how often. It shows
+          # an egress, peer_ports or ports entry that is missing, and a pod that
+          # dials what it should not. name and node narrow it down ("" = all).
+          # Admin only (ContainerManager), not the monitor role: it tells whom a
+          # container tries to talk to. Hand-written handler
+          # (service/container/drops.go), docs/pod-drops.md.
+          - name: drops
+            command_name: drops
+            args:
+                - name: name
+                  type: string
+                  default: ""
+                - name: node
+                  type: string
+                  default: ""
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
     # l4_route: send VIP-destined traffic for one (proto, port) to ONE node, or
     # spread it per flow over a pool of nodes, instead of spreading it over every
     # popcache backend (B6, notes/ai/2026_11_06_l4_route.md).

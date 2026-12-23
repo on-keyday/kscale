@@ -220,6 +220,11 @@ message ResourceContainerActionDeleteArgsDTO {
 message ResourceContainerActionDiffArgsDTO {
 }
 
+message ResourceContainerActionDropsArgsDTO {
+    string name = 1;
+    string node = 2;
+}
+
 message ResourceContainerActionGetArgsDTO {
     string name = 1;
 }
@@ -1141,6 +1146,10 @@ message ResourceContainerActionDeleteResponseDTO {
 }
 
 message ResourceContainerActionDiffResponseDTO {
+    repeated string entries = 1;
+}
+
+message ResourceContainerActionDropsResponseDTO {
     repeated string entries = 1;
 }
 
