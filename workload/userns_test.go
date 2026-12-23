@@ -232,13 +232,35 @@ func TestUsernsRefusalKeepsTheRunningContainer(t *testing.T) {
 }
 
 func TestOpenToOthers(t *testing.T) {
-	top := t.TempDir()
+	// Not t.TempDir: its parent is 0700, under which everything is closed.
+	top := ""
+	for _, in := range []string{os.TempDir(), "/tmp", "/var/tmp", "/dev/shm"} {
+		if open, err := openToOthers(in); err != nil || !open {
+			continue
+		}
+		if d, err := os.MkdirTemp(in, "open-to-others"); err == nil {
+			t.Cleanup(func() { os.RemoveAll(d) })
+			top = d
+			break
+		}
+	}
+	if top == "" {
+		t.Skip("no writable directory here that is open to others")
+	}
 	parent := filepath.Join(top, "p")
 	dir := filepath.Join(parent, "volumes")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	for _, d := range []string{top, parent, dir} {
+		if err := os.Chmod(d, 0o755); err != nil { // whatever the umask
+			t.Fatal(err)
+		}
+	}
 	for _, d := range []string{parent, dir} {
+		if open, err := openToOthers(dir); err != nil || !open {
+			t.Fatalf("all 0755: open %v, %v", open, err)
+		}
 		if err := os.Chmod(d, 0o750); err != nil {
 			t.Fatal(err)
 		}
