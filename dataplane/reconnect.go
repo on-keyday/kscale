@@ -12,7 +12,8 @@ const (
 	reconnectDelay = 5 * time.Second
 	// refusedDelayMax caps the wait after refusals that trying again does not change. It is
 	// also how long the agent may take to notice that the operator fixed the cause (a new
-	// token in DataDir, the name revoked): no restart is needed.
+	// token in DataDir, with the refused certificate there set aside; the name revoked):
+	// no restart is needed.
 	refusedDelayMax = 2 * time.Minute
 )
 

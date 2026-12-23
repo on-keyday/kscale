@@ -261,7 +261,11 @@ func TestRejectForged(t *testing.T) {
 // The refusal is one datagram, and the transport may not fragment it.
 func TestRejectFitsDatagram(t *testing.T) {
 	e := newGraceEnv(t)
-	n := len(rejectInResponse(e.ca.newReject(slog.Default(), []byte("t"), true, ErrOnMigration)))
+	rej := e.ca.newReject(slog.Default(), []byte("t"), true, ErrOnMigration)
+	if len(rej.Sig) == 0 || len(rej.X509) == 0 || len(rej.CaX509) == 0 {
+		t.Fatal("the refusal lacks its signature or a certificate: not the largest one")
+	}
+	n := len(rejectInResponse(rej))
 	t.Logf("%d bytes", n)
 	if n > 1100 {
 		t.Fatalf("a bootstrap refusal takes %d bytes", n)

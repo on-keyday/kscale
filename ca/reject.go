@@ -91,10 +91,10 @@ var rejectInfo = map[pbca.HandshakeRejectCode]struct {
 	pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED:    {RejectConfig, "the common name is not allowed for this bootstrap token or by the CA"},
 	pbca.HandshakeRejectCode_REJECT_NAME_IN_USE:         {RejectConfig, "the common name already holds an unexpired certificate; revoke it to enroll the name again"},
 	pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH:      {RejectConfig, "the bootstrap token or certificate was issued for another app"},
-	pbca.HandshakeRejectCode_REJECT_CERT_UNTRUSTED:      {RejectCredential, "the certificate was not issued by the control plane's CA; enroll again with a new bootstrap token"},
-	pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT:    {RejectCredential, "the certificate was revoked or replaced; enroll again with a new bootstrap token"},
+	pbca.HandshakeRejectCode_REJECT_CERT_UNTRUSTED:      {RejectCredential, "the certificate was not issued by the control plane's CA; set the cached certificate aside (it is used before any token) and enroll again with a new bootstrap token"},
+	pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT:    {RejectCredential, "the certificate was revoked or replaced; set the cached certificate aside (it is used before any token) and enroll again with a new bootstrap token"},
 	pbca.HandshakeRejectCode_REJECT_CERT_EXPIRED:        {RejectTemporary, "the certificate has expired but can still be renewed"},
-	pbca.HandshakeRejectCode_REJECT_RENEW_WINDOW_PASSED: {RejectCredential, "the certificate has been expired for longer than the control plane renews; enroll again with a new bootstrap token"},
+	pbca.HandshakeRejectCode_REJECT_RENEW_WINDOW_PASSED: {RejectCredential, "the certificate has been expired for longer than the control plane renews; set the cached certificate aside (it is used before any token) and enroll again with a new bootstrap token"},
 	pbca.HandshakeRejectCode_REJECT_CA_EXPIRED:          {RejectConfig, "the root CA certificate has expired"},
 }
 
