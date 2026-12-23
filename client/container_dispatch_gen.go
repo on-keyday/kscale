@@ -179,6 +179,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.Dns = l
 		}
+		dto.ImagePullSecret = args["image_pull_secret"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

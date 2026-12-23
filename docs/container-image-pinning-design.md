@@ -13,7 +13,8 @@ too large is refused before a node pulls it.
   is to the ACME server, when certificates are obtained. An installation may well have
   a control plane without a way out.
 - The nodes must reach the registry in any case: containerd pulls there, with its own
-  mirror configuration, which kscale does not know. They pull without credentials.
+  mirror configuration, which kscale does not know. A container can name the
+  credentials for the pull ([container-registry-auth.md](container-registry-auth.md)).
 - An agent takes a digest as `image` already. No new spec field is needed, so nothing
   is withheld from older agents (`protobuf/proto/workload_service.md`).
 - An agent does not pull an image it has. For a digest that is always right.
@@ -34,8 +35,7 @@ and it is the one that already decides everything else about a container. 2 and 
 a node choose what the other nodes run, which no node can do today. 4 works now, by
 hand, and stays possible beside 1: an `image` with a digest has no tag to look up.
 
-A new resource, say `image_registry`, declares a host the control plane may contact, with an
-optional user and a `workload_secret` for the password. An image from any
+A new resource, say `image_registry`, declares a host the control plane may contact. An image from any
 other host is sent as declared, as today. This keeps a control plane without a way out
 working, and bounds the SSRF: requests go over HTTPS to declared hosts only, redirects
 and the token server of the registry included (that one is often another host and must
@@ -115,13 +115,10 @@ declared digest is fetched too, for the size alone, and an image of an undeclare
 
 - The control plane uses them for the look-up. It sends the password to the declared registry
   and token server only.
-- The nodes need them for the pull: CRI's `PullImageRequest` has an `auth`. They go the
-  way of the other secrets: in `ApplyContainers`, only to a node with a container from that registry.
-  A new field in the container spec would name the registry, and then agents that lack
-  it do not get the container.
-- The agent's restore record would hold them, as it does the other secrets
-  (`workload/record.go`): otherwise an agent that starts without the control plane could
-  start only what it has already pulled.
+- The nodes have them for the pull already: the container's `image_pull_secret`, a
+  `workload_secret` with a docker `config.json`
+  ([container-registry-auth.md](container-registry-auth.md)). The look-up can use the same secret, for
+  the declared registries only. `image_registry` then needs no user and password of its own.
 
 Without credentials (public images) none of this is needed, so it can come last.
 
@@ -129,7 +126,7 @@ Without credentials (public images) none of this is needed, so it can come last.
 
 1. `image_registry` without credentials, look-up at apply, `resolve`.
 2. `image_max_bytes` and the warning about the disk.
-3. Credentials, in the control plane and in the agent.
+3. Credentials, in the control plane (the agent has them).
 4. Removal of unused images on the node; independent of 1 to 3, and more urgent once 1 is in use.
 
 Not covered: signatures (who built the image). A digest says that the nodes run the

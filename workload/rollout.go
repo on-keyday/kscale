@@ -209,6 +209,10 @@ func (e *Engine) rolloutStep(ctx context.Context, seen time.Time, desired Spec, 
 			e.rolloutsDirty = true
 		}
 	}
+	if good && r.good.ImagePullSecret != desired.ImagePullSecret {
+		r.good.ImagePullSecret = desired.ImagePullSecret // outside the hash
+		e.rolloutsDirty = true
+	}
 	if r.good != nil {
 		// Also when nothing is rolled back now: a value withdrawn meanwhile must
 		// not come back after a later declaration drops the reference.
@@ -335,7 +339,7 @@ func (e *Engine) rolloutWait(ctx context.Context, desired Spec, r *rollout, isDe
 // creatable reports whether ensure would get as far as replacing the container
 // by spec's. It requests the image if it is missing.
 func (e *Engine) creatable(ctx context.Context, spec Spec) (bool, error) {
-	if ok, err := e.imageReady(ctx, spec.Image); err != nil || !ok {
+	if ok, err := e.imageReady(ctx, spec); err != nil || !ok {
 		return false, err
 	}
 	refs, _ := ParseEnvFiles(spec.EnvFiles) // validated
@@ -412,15 +416,15 @@ func ranUnfiltered(spec Spec, ctr *criapi.Container) bool {
 // declaration. The control plane sends what desired references, so of those a
 // missing one no longer exists; about the rest it says nothing.
 func secretsFor(good, desired Spec) map[string]Secret {
-	out := maps.Clone(good.Secrets)
-	current := SecretNames(desired.SecretEnv, desired.SecretFiles)
-	for _, name := range SecretNames(good.SecretEnv, good.SecretFiles) {
-		if !slices.Contains(current, name) {
-			continue
+	var out map[string]Secret
+	current := desired.secretNames()
+	for _, name := range good.secretNames() {
+		from := good.Secrets
+		if slices.Contains(current, name) {
+			from = desired.Secrets
 		}
-		sec, ok := desired.Secrets[name]
+		sec, ok := from[name]
 		if !ok {
-			delete(out, name)
 			continue
 		}
 		if out == nil {
@@ -477,7 +481,13 @@ func rollbackSpec(good *Spec, desired Spec) (Spec, error) {
 	s.LocalPorts, s.Egress, s.PeerPorts = desired.LocalPorts, desired.Egress, desired.PeerPorts
 	s.CPULimitMillicores, s.MemoryLimitBytes = desired.CPULimitMillicores, desired.MemoryLimitBytes
 	s.UpdateDeadline, s.Revision = desired.UpdateDeadline, desired.Revision
-	s.Secrets = secretsFor(*good, desired)
+	// The login for a repository is the current one too. About another repository, which
+	// may take another login at the same registry, the current declaration says
+	// nothing, nor does one without a login: good's own stays.
+	if desired.ImagePullSecret != "" && imageRepository(good.Image) == imageRepository(desired.Image) {
+		s.ImagePullSecret = desired.ImagePullSecret
+	}
+	s.Secrets = secretsFor(s, desired)
 	if specHash(s) == specHash(desired) {
 		return Spec{}, errors.New("only secret values changed, and those are not rolled back")
 	}
@@ -543,7 +553,7 @@ func (e *Engine) updateOf(desired Spec, ctr *criapi.Container) Update {
 			return Update{State: UpdateFailed, Reason: r.reason + "; not rolled back yet: " + why}
 		}
 		if !r.back {
-			return notYet(cmp.Or(r.backErr, e.pullNote(back.Image)))
+			return notYet(cmp.Or(r.backErr, e.pullNote(back)))
 		}
 		if ctr == nil || ctr.Id != r.backID && ctr.Labels[labelSpecHash] != specHash(back) && ctr.Labels[labelSpecHash] != r.goodHash {
 			return notYet(cmp.Or(r.lastErr, "its container is not there yet"))
@@ -558,20 +568,20 @@ func (e *Engine) updateOf(desired Spec, ctr *criapi.Container) Update {
 		}
 		return up
 	case r != nil && r.notBegun && r.attempt == attemptOf(desired):
-		return Update{State: UpdatePending, Reason: "not begun: " + cmp.Or(r.waitErr, e.pullNote(desired.Image))}
+		return Update{State: UpdatePending, Reason: "not begun: " + cmp.Or(r.waitErr, e.pullNote(desired))}
 	case r != nil && !r.failed && !r.deadline.IsZero():
 		return Update{State: UpdatePending, Deadline: r.deadline}
 	}
 	return Update{}
 }
 
-// pullNote says where the pull of an image that is not there stands.
-func (e *Engine) pullNote(image string) string {
-	switch pi := e.pullInfo(image); pi.State {
+// pullNote says where the pull of spec's image, which is not there, stands.
+func (e *Engine) pullNote(spec Spec) string {
+	switch pi := e.pullInfo(spec); pi.State {
 	case PullStateFailed:
-		return fmt.Sprintf("pull of %s failed: %s", image, pi.Error)
+		return fmt.Sprintf("pull of %s failed: %s", spec.Image, pi.Error)
 	case PullStatePulling:
-		return "pulling " + image
+		return "pulling " + spec.Image
 	}
 	return "the next converge goes on"
 }

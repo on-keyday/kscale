@@ -46,6 +46,7 @@ const (
 	ReasonVolumeFailed        = "VolumeFailed"
 	ReasonEnvFileFailed       = "EnvFileFailed"
 	ReasonSecretMissing       = "SecretMissing"
+	ReasonPullSecretInvalid   = "PullSecretInvalid" // no login for the image's registry in it
 	ReasonUserNamespaceFailed = "UserNamespaceFailed"
 	ReasonLogDirFailed        = "LogDirFailed"
 	ReasonSecretFileFailed    = "SecretFileFailed"

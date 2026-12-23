@@ -284,7 +284,8 @@ func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
 	for i := range typ.NumField() {
 		name := typ.Field(i).Name
 		// Secrets: hashed by tag, see the test above. Unfiltered: the healthy one's.
-		if name == "Name" || name == "Secrets" || name == "Unfiltered" {
+		// ImagePullSecret: depends on the images, see TestRollbackPullSecret.
+		if name == "Name" || name == "Secrets" || name == "Unfiltered" || name == "ImagePullSecret" {
 			continue
 		}
 		v, ok := values[name]

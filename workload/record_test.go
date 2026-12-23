@@ -423,11 +423,12 @@ func fullSpec(t *testing.T) Spec {
 		Capabilities: []string{"IPC_LOCK"}, EnvFiles: []string{"TOKEN=data/token"}, StopTimeout: 7,
 		LocalPorts: []string{"tcp:9000:9001"}, Egress: []string{"tcp:203.0.113.0/24:443"}, PeerPorts: []string{"tcp:8081:web"},
 		CPULimitMillicores: 500, MemoryLimitBytes: 64 << 20,
-		SecretEnv: []string{"API_KEY=api"}, Secrets: map[string]Secret{"api": {Value: "v", Tag: "t"}},
+		SecretEnv: []string{"API_KEY=api"}, Secrets: map[string]Secret{"api": {Value: "v", Tag: "t"},
+			"regcred": {Value: `{"auths":{"docker.io":{"username":"u","password":"p"}}}`, Tag: "r"}},
 		UpdateDeadline: 60, Revision: 3, Seccomp: SeccompUnconfined, Unfiltered: true,
 		SecretFiles: []string{"/run/secrets/api=api"}, UserNamespace: UserNamespaceHost,
 		RunAs: "1000:1000", NoNewPrivs: NoNewPrivsOff, ReadonlyRootfs: true, IdentityDir: "/run/kscale",
-		DNS: []string{"198.51.100.53"},
+		DNS: []string{"198.51.100.53"}, ImagePullSecret: "regcred",
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {

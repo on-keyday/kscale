@@ -35,9 +35,8 @@ type containerNodes interface {
 	MatchSpecificity(selector, dpType string, p *peer.Peer) int
 }
 
-// ContainerSecrets is where the container reconcile resolves secret_env and
-// secret_files names
-// (satisfied by the workload_secret store). tag is the keyed digest of the value
+// ContainerSecrets is where the container reconcile resolves the names in
+// secret_env, secret_files and image_pull_secret (satisfied by the workload_secret store). tag is the keyed digest of the value
 // that enters the spec hash on the node.
 type ContainerSecrets interface {
 	Lookup(name string) (value, tag string, ok bool)
@@ -208,6 +207,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		ReadonlyRootfs:     item.ReadonlyRootfs,
 		IdentityDir:        item.IdentityDir,
 		Dns:                item.Dns,
+		ImagePullSecret:    item.ImagePullSecret,
 	}
 	// Only with update_deadline: on every container, the field would withhold
 	// all of them from an agent that does not know it.
@@ -222,7 +222,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 // containers reference and no others — the scope of the Kubernetes node
 // authorizer (a kubelet reads only the secrets of pods bound to its node). A
 // referenced secret that does not exist is left out; the agent then refuses to
-// create that container and keeps a running one.
+// create that container (for image_pull_secret: to pull its image) and keeps a running one.
 //
 // A container that sets a field the node's agent does not know (known) is left
 // out too, with its secrets, and named in withheld (name -> reason): the agent
@@ -244,7 +244,7 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 		if secrets == nil {
 			continue
 		}
-		for _, name := range workload.SecretNames(item.SecretEnv, item.SecretFiles) {
+		for _, name := range workload.SecretNames(item.SecretEnv, item.SecretFiles, item.ImagePullSecret) {
 			if sent[name] {
 				continue
 			}
@@ -257,12 +257,12 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 	return req, withheld
 }
 
-// ContainersUsingSecret names the desired containers whose secret_env or
-// secret_files reference the workload_secret name, sorted.
+// ContainersUsingSecret names the desired containers whose secret_env,
+// secret_files or image_pull_secret reference the workload_secret name, sorted.
 func ContainersUsingSecret(desired []*pbaccess.ResourceContainerActionGetResponseDTO, name string) []string {
 	var out []string
 	for _, item := range desired {
-		if slices.Contains(workload.SecretNames(item.SecretEnv, item.SecretFiles), name) {
+		if slices.Contains(workload.SecretNames(item.SecretEnv, item.SecretFiles, item.ImagePullSecret), name) {
 			out = append(out, item.Name)
 		}
 	}

@@ -765,12 +765,14 @@ resources:
               - name: cplane_file
                 type: string
     # workload_secret: a value a container receives as an environment variable or
-    # a file (container secret_env "KEY=<name>", secret_files "/path=<name>"). The value is write-only: apply sets it,
+    # a file (container secret_env "KEY=<name>", secret_files "/path=<name>"), or that
+    # its node pulls the image with (image_pull_secret). The value is write-only: apply sets it,
     # get/list return only the name, the version and when the value last changed.
     # It is kept in the encrypted desired-state file. The container reconcile
     # (reconcile/container.go) sends a node only the secrets its own containers
     # reference, with a keyed digest of the value that enters the container's spec
-    # hash, so a changed value recreates those containers. An apply without a
+    # hash, so a changed value recreates those containers (not for
+    # image_pull_secret). An apply without a
     # value keeps the stored one (so a `--dump` re-applies); delete is refused
     # while a container still references the secret. Declared before container
     # so a yaml apply / dump creates secrets first. Hand-written store
@@ -779,7 +781,7 @@ resources:
       description: A secret value a container receives by name (write-only; sent only to nodes whose containers reference it)
       command_name: workload-secret
       monitor:
-          list: "List the declared workload secrets: name, version and when the value last changed (never the value). A container's secret_env and secret_files refer to them by name."
+          list: "List the declared workload secrets: name, version and when the value last changed (never the value). A container's secret_env, secret_files and image_pull_secret refer to them by name."
           get: "Get one workload secret's name, version and update time (never the value)."
       kind: resource
       rpc_service: true
@@ -1048,6 +1050,14 @@ resources:
               # container. docs/container-dns.md.
               - name: dns
                 type: "[]string"
+              # image_pull_secret: name of the workload_secret the node logs in to the
+              # image's registry with, when it has to pull. The secret's value is a
+              # docker config.json; the entry of the image's registry is used, and
+              # sent to no other registry. Only for the pull: neither naming another
+              # secret nor updating its value recreates the container.
+              # docs/container-registry-auth.md.
+              - name: image_pull_secret
+                type: string
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

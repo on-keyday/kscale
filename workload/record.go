@@ -25,7 +25,7 @@ import (
 // It holds the whole set, the workload_secret values included, those of
 // secret_files too: the files are gone after a reboot (secretfile.go), and a
 // container whose secrets could not be resolved would not start until the control
-// plane is back. So for a secret_files value this record and the rollout record
+// plane is back. So for a secret_files or image_pull_secret value this record and the rollout record
 // (rollout.go) are the copies on the node's disk; an agent that runs with
 // restoring turned off keeps neither. The file is private to the agent's user
 // (0600) and refused on read when it is not.

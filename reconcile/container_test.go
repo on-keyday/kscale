@@ -55,10 +55,10 @@ func TestContainerRequestSendsOnlyThisNodesSecrets(t *testing.T) {
 	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{
 		{Name: "a1", Node: "workload/a", SecretEnv: []string{"K=shared", "L=only-a"}},
 		{Name: "a2", Node: "workload/a", SecretEnv: []string{"K=shared", "M=missing"}, SecretFiles: []string{"/run/k=file-a", "/run/s=shared"}},
-		{Name: "a3", Node: "workload/a"},
-		{Name: "b1", Node: "workload/b", SecretEnv: []string{"K=only-b"}},
+		{Name: "a3", Node: "workload/a", ImagePullSecret: "pull-a"},
+		{Name: "b1", Node: "workload/b", SecretEnv: []string{"K=only-b"}, ImagePullSecret: "pull-b"},
 	}
-	secrets := fakeSecrets{"shared": "v-shared", "only-a": "v-a", "only-b": "v-b", "file-a": "v-file", "unused": "v-unused"}
+	secrets := fakeSecrets{"shared": "v-shared", "only-a": "v-a", "only-b": "v-b", "file-a": "v-file", "pull-a": "v-pull-a", "pull-b": "v-pull-b", "unused": "v-unused"}
 	onA := func(i *pbaccess.ResourceContainerActionGetResponseDTO) bool { return i.Node == "workload/a" }
 
 	req, withheld := containerRequest(desired, onA, secrets, AllContainerSpecFields())
@@ -78,8 +78,11 @@ func TestContainerRequestSendsOnlyThisNodesSecrets(t *testing.T) {
 			t.Fatalf("secret %q tag = %q", s.Name, s.Tag)
 		}
 	}
-	if len(got) != 3 || got["shared"] != "v-shared" || got["only-a"] != "v-a" || got["file-a"] != "v-file" {
-		t.Fatalf("node a got secrets %v, want shared, only-a and file-a", got)
+	if req.Containers[2].ImagePullSecret != "pull-a" {
+		t.Fatalf("image_pull_secret not passed through: %q", req.Containers[2].ImagePullSecret)
+	}
+	if len(got) != 4 || got["pull-a"] != "v-pull-a" || got["shared"] != "v-shared" || got["only-a"] != "v-a" || got["file-a"] != "v-file" {
+		t.Fatalf("node a got secrets %v, want shared, only-a, file-a and pull-a", got)
 	}
 
 	none, _ := containerRequest(desired, func(*pbaccess.ResourceContainerActionGetResponseDTO) bool { return false }, secrets, AllContainerSpecFields())
@@ -93,7 +96,10 @@ func TestContainersUsingSecret(t *testing.T) {
 		{Name: "b", SecretEnv: []string{"K=api"}},
 		{Name: "a", SecretEnv: []string{"X=db", "Y=api"}},
 		{Name: "c", SecretEnv: []string{"K=apix"}, SecretFiles: []string{"/run/k=file"}},
-		{Name: "d"},
+		{Name: "d", ImagePullSecret: "login"},
+	}
+	if got := ContainersUsingSecret(desired, "login"); len(got) != 1 || got[0] != "d" {
+		t.Fatalf("users of login = %v", got)
 	}
 	if got := ContainersUsingSecret(desired, "api"); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("users of api = %v", got)
@@ -317,7 +323,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 30 {
+	if len(all) != 31 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {

@@ -54,7 +54,20 @@ const (
 	pullBackoffMax  = 5 * time.Minute
 )
 
-// pullState tracks one image's background pull. Absent from Engine.pulls = no
+// pullKey is what makes two pulls the same one: the image, and the secret it is pulled
+// with (its tag changes with the value). A login that fails so holds back no container
+// that has another one, or none, and a corrected value is tried at once instead of after
+// the backoff of the wrong one. The runtime sees to it that two pulls of one image share
+// what they download.
+type pullKey struct {
+	image, secret, tag string
+}
+
+func (s Spec) pullKey() pullKey {
+	return pullKey{image: s.Image, secret: s.ImagePullSecret, tag: s.Secrets[s.ImagePullSecret].Tag}
+}
+
+// pullState tracks one background pull. Absent from Engine.pulls = no
 // pull wanted or the last one succeeded.
 type pullState struct {
 	inFlight bool
@@ -63,62 +76,81 @@ type pullState struct {
 	retryAt  time.Time
 }
 
-// imageReady reports whether image is present in the runtime. If it is not, a
-// background pull is requested (deduplicated per image, delayed by backoff after
-// a failure) and false is returned — the caller leaves the container as it is.
-func (e *Engine) imageReady(ctx context.Context, image string) (bool, error) {
-	st, err := e.rt.ImageStatus(ctx, &criapi.ImageStatusRequest{Image: &criapi.ImageSpec{Image: image}})
+// imageReady reports whether spec's image is present in the runtime. If it is not, a
+// background pull is requested (deduplicated per pullKey, delayed by backoff after
+// a failure) and false is returned — the caller leaves the container as it is. The
+// error (a stepError) is why nothing can be pulled: also an ImagePullSecret without a
+// login for the image's registry. An image that is here needs no login.
+func (e *Engine) imageReady(ctx context.Context, spec Spec) (bool, error) {
+	st, err := e.rt.ImageStatus(ctx, &criapi.ImageStatusRequest{Image: &criapi.ImageSpec{Image: spec.Image}})
 	if err != nil {
-		return false, fmt.Errorf("image status %q: %w", image, err)
+		return false, failedStep(ReasonImageStatusFailed, fmt.Errorf("image status %q: %w", spec.Image, err))
 	}
+	key := spec.pullKey()
 	if st.Image != nil {
+		e.forgetPull(key)
 		return true, nil
 	}
-	e.requestPull(image)
+	auth, err := pullAuth(spec)
+	if err != nil {
+		return false, err
+	}
+	e.requestPull(key, auth)
 	return false, nil
 }
 
-func (e *Engine) requestPull(image string) {
+// forgetPull drops key's settled record: its image came another way.
+func (e *Engine) forgetPull(key pullKey) {
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
-	ps := e.pulls[image]
+	if ps := e.pulls[key]; ps != nil && !ps.inFlight {
+		delete(e.pulls, key)
+	}
+}
+
+func (e *Engine) requestPull(key pullKey, auth *criapi.AuthConfig) {
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	ps := e.pulls[key]
 	if ps == nil {
 		ps = &pullState{}
-		e.pulls[image] = ps
+		e.pulls[key] = ps
 	}
 	if ps.inFlight || e.now().Before(ps.retryAt) {
 		return
 	}
 	ps.inFlight = true
 	e.pullWG.Add(1)
-	go e.pull(image)
+	go e.pull(key, auth)
 }
 
-func (e *Engine) pull(image string) {
+func (e *Engine) pull(key pullKey, auth *criapi.AuthConfig) {
 	defer e.pullWG.Done()
 	select {
 	case e.pullSem <- struct{}{}:
 		defer func() { <-e.pullSem }()
 	case <-e.pullCtx.Done():
-		e.finishPull(image, e.pullCtx.Err())
+		e.finishPull(key, e.pullCtx.Err())
 		return
 	}
-	e.logger.Info("workload: pulling image", "image", image)
+	image := key.image
+	e.logger.Info("workload: pulling image", "image", image, "secret", key.secret)
 	start := e.now()
-	_, err := e.puller.PullImage(e.pullCtx, &criapi.PullImageRequest{Image: &criapi.ImageSpec{Image: image}})
+	_, err := e.puller.PullImage(e.pullCtx, &criapi.PullImageRequest{Image: &criapi.ImageSpec{Image: image}, Auth: auth})
 	if err != nil {
-		e.logger.Warn("workload: image pull failed", "image", image, "error", err)
+		err = hideValues(err, authValues(auth)) // logged here, and reported by List
+		e.logger.Warn("workload: image pull failed", "image", image, "secret", key.secret, "error", err)
 	} else {
 		e.logger.Info("workload: image pulled", "image", image, "took", e.now().Sub(start).Round(time.Second))
 	}
-	e.finishPull(image, err)
+	e.finishPull(key, err)
 }
 
-func (e *Engine) finishPull(image string, err error) {
+func (e *Engine) finishPull(key pullKey, err error) {
 	e.pmu.Lock()
-	ps := e.pulls[image]
+	ps := e.pulls[key]
 	if err == nil {
-		delete(e.pulls, image)
+		delete(e.pulls, key)
 	} else if ps != nil {
 		ps.inFlight = false
 		ps.err = err
@@ -134,24 +166,26 @@ func (e *Engine) finishPull(image string, err error) {
 	}
 }
 
-// prunePulls forgets settled (not in-flight) pull records of images no spec to
-// run (effective), or waited for, uses any more, so a failure for a since-replaced image neither lingers
+// prunePulls forgets settled (not in-flight) pull records of images (and secrets) no spec to
+// run (effective), or waited for, uses any more, so a failure for a since-replaced one neither lingers
 // nor delays a later re-request through its backoff. Called with e.mu held.
 func (e *Engine) prunePulls() {
-	want := map[string]bool{}
+	want := map[pullKey]bool{}
 	for _, s := range e.desired {
-		want[e.effective(s).Image] = true
+		want[e.effective(s).pullKey()] = true
 		if r := e.rollouts[s.Name]; r.waitsOn(s) {
-			want[s.Image] = true
-		} else if r.failedOn(s) && !r.back && r.good != nil {
-			want[r.good.Image] = true
+			want[s.pullKey()] = true
+		} else if r.failedOn(s) && !r.back {
+			if back, err := rollbackSpec(r.good, s); err == nil {
+				want[back.pullKey()] = true
+			}
 		}
 	}
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
-	for image, ps := range e.pulls {
-		if !ps.inFlight && !want[image] {
-			delete(e.pulls, image)
+	for key, ps := range e.pulls {
+		if !ps.inFlight && !want[key] {
+			delete(e.pulls, key)
 		}
 	}
 }
@@ -170,11 +204,12 @@ const (
 	PullStateFailed  = "FAILED"
 )
 
-// pullInfo reports image's background pull; zero if none is pending.
-func (e *Engine) pullInfo(image string) PullInfo {
+// pullInfo reports the background pull of spec's image; zero if none is pending.
+func (e *Engine) pullInfo(spec Spec) PullInfo {
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
-	ps := e.pulls[image]
+	image := spec.Image
+	ps := e.pulls[spec.pullKey()]
 	switch {
 	case ps == nil:
 		return PullInfo{}

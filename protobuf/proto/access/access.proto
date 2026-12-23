@@ -210,6 +210,7 @@ message ResourceContainerActionApplyArgsDTO {
     bool readonly_rootfs = 30;
     string identity_dir = 31;
     repeated string dns = 32;
+    string image_pull_secret = 33;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1139,6 +1140,7 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string capacity_notes = 34;
     repeated string images = 35;
     repeated string dns = 36;
+    string image_pull_secret = 37;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1188,6 +1190,7 @@ message ResourceContainerActionGetResponseDTO {
     repeated string capacity_notes = 32;
     repeated string images = 33;
     repeated string dns = 34;
+    string image_pull_secret = 35;
 }
 
 message ResourceContainerActionListResponseDTO {

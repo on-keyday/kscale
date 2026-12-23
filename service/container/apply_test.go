@@ -72,6 +72,7 @@ func TestApplySecurityFields(t *testing.T) {
 		{Name: "runasname", Node: "*", Image: "x", RunAs: "app"},
 		{Name: "nnp", Node: "*", Image: "x", NoNewPrivs: "yes"},
 		{Name: "secretfile", Node: "*", Image: "x", SecretFiles: []string{"key=api"}},
+		{Name: "pullsecret", Node: "*", Image: "x", ImagePullSecret: "user:password"},
 		{Name: "envf", Node: "*", Image: "x", EnvFiles: []string{"API_KEY=../etc/shadow"}},
 		{Name: "dnsname", Node: "*", Image: "x", Network: "pod", Dns: []string{"resolver.example"}},
 		{Name: "dnsclosed", Node: "*", Image: "x", Network: "pod", Dns: []string{"198.51.100.53"}, Egress: []string{"tcp:203.0.113.0/24:443"}},
@@ -123,12 +124,12 @@ func TestApplySecretEnv(t *testing.T) {
 		t.Fatalf("malformed secret_env accepted (err=%v)", err)
 	}
 	if _, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
-		Name: "app", Node: "*", Image: "busybox:1.37", SecretEnv: []string{"API_KEY=api"}, SecretFiles: []string{"/run/k=api"},
+		Name: "app", Node: "*", Image: "busybox:1.37", SecretEnv: []string{"API_KEY=api"}, SecretFiles: []string{"/run/k=api"}, ImagePullSecret: "regcred",
 	}); err != nil {
 		t.Fatalf("secret_env rejected: %v", err)
 	}
 	got, err := s.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "app"})
-	if err != nil || len(got.SecretEnv) != 1 || got.SecretEnv[0] != "API_KEY=api" || len(got.SecretFiles) != 1 || got.SecretFiles[0] != "/run/k=api" {
+	if err != nil || len(got.SecretEnv) != 1 || got.SecretEnv[0] != "API_KEY=api" || len(got.SecretFiles) != 1 || got.SecretFiles[0] != "/run/k=api" || got.ImagePullSecret != "regcred" {
 		t.Fatalf("secret_env not stored intact: %+v, %v", got, err)
 	}
 }

@@ -119,6 +119,22 @@ services:
     depends_on: [popcache]
     profiles: ["workload-cri"]
 
+  # A registry that wants a login (phase 21): user "puller", password
+  # "e2e-registry-password" (bcrypt below). In the workload node's netns, because
+  # containerd speaks plain HTTP only to a registry on localhost.
+  registry:
+    image: registry:2
+    network_mode: "service:popcache"
+    environment:
+      REGISTRY_HTTP_ADDR: "127.0.0.1:5000"
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: e2e
+      REGISTRY_AUTH_HTPASSWD_PATH: /htpasswd
+      HTPASSWD: "puller:$$2a$$05$$rheXqV89qeQAeJhCLvudo.GIvVrW3ZxwQu1Lw2VuBcIV3IPtR49h."
+    entrypoint: ["sh", "-c", 'printf "%s\n" "$$HTPASSWD" > /htpasswd && exec registry serve /etc/docker/registry/config.yml']
+    depends_on: [popcache]
+    profiles: ["registry"]
+
   # A node WITHOUT popcache, in its own netns (phase 9): the stand-in for the GPU
   # node. Its net agent decaps the l4lb's IPIP for the ports an l4_route pins to it
   # and delivers them to host processes (VIP on lo). Only the L4 path is exercised,

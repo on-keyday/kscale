@@ -115,9 +115,10 @@ type Spec struct {
 	// SecretFiles are "/container/path=<workload_secret name>": that file holds the
 	// secret's value, in memory on the node and read-only (secretfile.go).
 	SecretFiles []string `json:"secret_files,omitempty"`
-	// Secrets are the workload_secrets SecretEnv and SecretFiles reference, by name, as the
-	// control plane sent them (only the ones this node's containers reference).
-	// A referenced name missing here fails the create.
+	// Secrets are the workload_secrets SecretEnv, SecretFiles and ImagePullSecret
+	// reference, by name, as the control plane sent them (only the ones this node's
+	// containers reference). A referenced name missing here fails the create, or, for
+	// ImagePullSecret, the pull.
 	Secrets map[string]Secret `json:"secrets,omitempty"`
 	// UpdateDeadline is how many seconds an update has to become healthy before
 	// the node goes back to the last declaration that was (0 = never;
@@ -152,6 +153,10 @@ type Spec struct {
 	// /etc/resolv.conf (podfiles.go). Only for Network "pod". Egress still has to
 	// let the container ask them.
 	DNS []string `json:"dns,omitempty"`
+	// ImagePullSecret names the workload_secret with the login for Image's registry
+	// ("" = pull without; pullauth.go). Not part of the spec hash: it decides how
+	// the image gets here, not what runs.
+	ImagePullSecret string `json:"image_pull_secret,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -277,6 +282,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := validateIdentity(s, vols); err != nil {
+		return err
+	}
+	if err := validateImagePullSecret(s.ImagePullSecret); err != nil {
 		return err
 	}
 	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes); err != nil {
@@ -457,7 +465,7 @@ type Engine struct {
 	wakeTimer  *time.Timer
 	wakeAtT    time.Time
 	pmu        sync.Mutex // guards pulls; never held across a CRI call
-	pulls      map[string]*pullState
+	pulls      map[pullKey]*pullState
 	now        func() time.Time
 	volumeRoot string
 	secretRoot string // "" = no secret files (secretfile.go) and no identities (identity.go)
@@ -520,7 +528,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		rt: rt, logger: logger, desired: map[string]Spec{}, limitErrs: map[string]string{}, pending: map[string]pendingLineage{},
 		rollouts: map[string]*rollout{},
 		puller:   rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
-		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
+		pulls: map[pullKey]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 		identityKeys: map[string]ed25519.PrivateKey{},
 		startFailed:  map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
 	}
@@ -777,14 +785,11 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		lin = p.lin // the last recreate tore the exited container down, then failed
 	}
 
-	if ok, err := e.imageReady(ctx, spec.Image); err != nil || !ok {
-		if err != nil {
-			err = failedStep(ReasonImageStatusFailed, err)
-		}
+	if ok, err := e.imageReady(ctx, spec); err != nil || !ok {
 		// !ok: pulling in the background; a later converge recreates. Until
 		// then the old container keeps running, so it gets the spec's limits:
 		// a limit lowered together with an image change must not wait on the
-		// pull (which may keep failing).
+		// pull (which may keep failing, or lack its secret).
 		if ctr != nil && ctr.State == criapi.ContainerState_CONTAINER_RUNNING {
 			err = errors.Join(err, e.syncLimits(ctx, spec, ctr.Id))
 		}
@@ -1117,12 +1122,12 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		if desired {
 			st.Update = e.updateOf(spec, c)
 			if e.rollouts[name].waitsOn(spec) {
-				st.Pull = e.pullInfo(spec.Image)
+				st.Pull = e.pullInfo(spec)
 			}
 			spec = e.effective(spec)
 		}
 		if desired && spec.Image != image {
-			st.Pull = e.pullInfo(spec.Image)
+			st.Pull = e.pullInfo(spec)
 		}
 		lin := lineageOf(c.Annotations)
 		st.Restarts, st.LastExit = lin.restarts, lin.last
@@ -1162,7 +1167,7 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 			spec = e.effective(spec)
 		}
 		problems := e.problemsOf(name, false, false)
-		if pi := e.pullInfo(spec.Image); pi.State != "" || up.State != "" || len(problems) > 0 {
+		if pi := e.pullInfo(spec); pi.State != "" || up.State != "" || len(problems) > 0 {
 			out = append(out, Status{Name: name, Image: spec.Image, Pull: pi, Update: up, Problems: problems})
 		}
 	}
@@ -1400,6 +1405,8 @@ func specHash(s Spec) string {
 	// Egress and PeerPorts: the datapath outside it enforces them). The
 	// CPU and memory limits too: they are changed in place (limits.go), and
 	// leaving them out keeps every container's hash from before they existed.
+	// ImagePullSecret and its tag say how the image gets to the node: a rotated
+	// registry password restarts nothing.
 	// UpdateDeadline and Revision say how the update is judged, not what runs.
 	// Unfiltered is absent as well: it is not the declaration's.
 	// The log file (logs.go) is the agent's setting, not the spec's.

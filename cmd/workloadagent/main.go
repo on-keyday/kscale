@@ -625,7 +625,7 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 		// Each spec carries only the secrets it references (a missing one stays
 		// missing: the engine refuses that container's create).
 		var own map[string]workload.Secret
-		for _, name := range workload.SecretNames(c.SecretEnv, c.SecretFiles) {
+		for _, name := range workload.SecretNames(c.SecretEnv, c.SecretFiles, c.ImagePullSecret) {
 			if sec, ok := secrets[name]; ok {
 				if own == nil {
 					own = map[string]workload.Secret{}
@@ -687,6 +687,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		ReadonlyRootfs:     c.ReadonlyRootfs,
 		IdentityDir:        c.IdentityDir,
 		DNS:                c.Dns,
+		ImagePullSecret:    c.ImagePullSecret,
 	}
 }
 

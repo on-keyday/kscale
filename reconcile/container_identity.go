@@ -238,10 +238,10 @@ func (n identityNode) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadS
 }
 
 // identityKeyRequest names what the node would make the container from: its spec and the
-// tags of the secrets it references, not their values.
+// tags of the secrets that are part of that (not image_pull_secret), not their values.
 func identityKeyRequest(spec *pb.WorkloadServiceContainerSpec, secrets []*pb.WorkloadServiceSecret) *pb.WorkloadServiceNewIdentityKeyRequest {
 	req := &pb.WorkloadServiceNewIdentityKeyRequest{Spec: spec}
-	used := workload.SecretNames(spec.SecretEnv, spec.SecretFiles)
+	used := workload.SecretNames(spec.SecretEnv, spec.SecretFiles, "")
 	for _, s := range secrets {
 		if slices.Contains(used, s.Name) {
 			req.Secrets = append(req.Secrets, &pb.WorkloadServiceSecret{Name: s.Name, Tag: s.Tag})

@@ -30,7 +30,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		SecretEnv: req.SecretEnv, SecretFiles: req.SecretFiles, Egress: req.Egress, PeerPorts: req.PeerPorts, UpdateDeadline: req.UpdateDeadline,
 		Seccomp: req.Seccomp, UserNamespace: req.UserNamespace,
 		RunAs: req.RunAs, NoNewPrivs: req.NoNewPrivs, ReadonlyRootfs: req.ReadonlyRootfs, IdentityDir: req.IdentityDir,
-		DNS: req.Dns,
+		DNS: req.Dns, ImagePullSecret: req.ImagePullSecret,
 	}
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)

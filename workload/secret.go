@@ -11,7 +11,8 @@ import (
 
 // Secret is a workload_secret as the control plane hands it to the node: the
 // value, and Tag, a digest of the value keyed by a key only the control plane
-// holds. Tag enters the spec hash (a changed value recreates the container); the
+// holds. Tag enters the spec hash (a changed value recreates the container), except
+// that of an ImagePullSecret (pullauth.go); the
 // agent never derives anything from the value itself.
 type Secret struct {
 	Value string `json:"value"`
@@ -68,10 +69,10 @@ func ParseSecretEnv(refs []string) ([]SecretEnv, error) {
 	return out, nil
 }
 
-// SecretNames returns the distinct workload_secret names a container's secretEnv
-// and secretFiles reference, in first-reference order. Malformed entries are
-// skipped (Validate refuses them).
-func SecretNames(secretEnv, secretFiles []string) []string {
+// SecretNames returns the distinct workload_secret names a container's secretEnv,
+// secretFiles and imagePullSecret ("" = none) reference, in first-reference order.
+// Malformed entries are skipped (Validate refuses them).
+func SecretNames(secretEnv, secretFiles []string, imagePullSecret string) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(name string) {
@@ -90,7 +91,15 @@ func SecretNames(secretEnv, secretFiles []string) []string {
 			add(ref[0].Name)
 		}
 	}
+	if secretName.MatchString(imagePullSecret) {
+		add(imagePullSecret)
+	}
 	return out
+}
+
+// secretNames is SecretNames of s.
+func (s Spec) secretNames() []string {
+	return SecretNames(s.SecretEnv, s.SecretFiles, s.ImagePullSecret)
 }
 
 // resolveSecretEnv turns spec's secret references into env entries. A reference
