@@ -655,13 +655,20 @@ var pathRouter = netip.MustParseAddr("198.51.100.1") // the error's own source
 // quoteL4 bytes of the quoted transport header follow it.
 func icmpError(src netip.Addr, typ, code byte, rest uint32, proto byte, remote netip.Addr, sport, dport uint16,
 	opts []byte, quoteL4 int) []byte {
+	return icmpErrorAbout(nodeIP, src, typ, code, rest, proto, remote, sport, dport, opts, quoteL4)
+}
+
+// icmpErrorAbout is icmpError about a packet sent from the address from, to
+// which the error goes.
+func icmpErrorAbout(from, src netip.Addr, typ, code byte, rest uint32, proto byte, remote netip.Addr, sport, dport uint16,
+	opts []byte, quoteL4 int) []byte {
 	var l4 []byte
 	if proto == 17 {
-		l4 = udpDatagram(nodeIP, remote, sport, dport, []byte("query"), false)
+		l4 = udpDatagram(from, remote, sport, dport, []byte("query"), false)
 	} else {
-		l4 = tcpSegmentFlags(nodeIP, remote, sport, dport, 0x18, []byte("query"))
+		l4 = tcpSegmentFlags(from, remote, sport, dport, 0x18, []byte("query"))
 	}
-	qh := ipHeader(nodeIP, remote, proto, len(opts)+len(l4))
+	qh := ipHeader(from, remote, proto, len(opts)+len(l4))
 	qh[0] = 0x40 | byte((20+len(opts))/4)
 	qh[6] = 0x40 // DF
 	qh = append(qh, opts...)
@@ -673,7 +680,7 @@ func icmpError(src netip.Addr, typ, code byte, rest uint32, proto byte, remote n
 	binary.BigEndian.PutUint32(msg[4:], rest)
 	msg = append(msg, quote...)
 	binary.BigEndian.PutUint16(msg[2:], csum(msg, 0))
-	return append(eth(nicMAC, routerMAC), append(ipHeader(src, nodeIP, 1, len(msg)), msg...)...)
+	return append(eth(nicMAC, routerMAC), append(ipHeader(src, from, 1, len(msg)), msg...)...)
 }
 
 // verifyICMPError checks an error rewritten for the pod: outer from src to the

@@ -143,6 +143,8 @@ type PromMetrics struct {
 	WorkloadNetdpXpeerInReplyTotal          uint64
 	WorkloadNetdpXpeerInDeniedTotal         uint64
 	WorkloadNetdpXpeerTooBigTotal           uint64
+	WorkloadNetdpInVipIcmpTotal             uint64
+	WorkloadNetdpInVipIcmpStaleTotal        uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -314,6 +316,8 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpXpeerInReplyTotal = uint64(stat.NetdpStats.XpeerInReplyTotal)
 	s.WorkloadNetdpXpeerInDeniedTotal = uint64(stat.NetdpStats.XpeerInDeniedTotal)
 	s.WorkloadNetdpXpeerTooBigTotal = uint64(stat.NetdpStats.XpeerTooBigTotal)
+	s.WorkloadNetdpInVipIcmpTotal = uint64(stat.NetdpStats.InVipIcmpTotal)
+	s.WorkloadNetdpInVipIcmpStaleTotal = uint64(stat.NetdpStats.InVipIcmpStaleTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -788,6 +792,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_too_big_total", "Peer packets that would not fit the bound NIC's MTU once encapsulated in IPIP (not sent: answered to the pod with ICMP Fragmentation Needed carrying the NIC's MTU minus 20).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerTooBigTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_vip_icmp_total", "ICMP Fragmentation Needed from an l4lb front about a pod's TCP reply from the VIP, decapsulated, rewritten to the pod and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInVipIcmpTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_vip_icmp_stale_total", "ICMP Fragmentation Needed from an l4lb front quoting a pod's VIP port, but a client with no live flow (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInVipIcmpStaleTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

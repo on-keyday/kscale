@@ -259,7 +259,8 @@ func protoNumber(p string) (uint8, error) {
 // Counter names, in the C enum's order.
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
 	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
-	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big"}
+	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big",
+	"in_vip_icmp", "in_vip_icmp_stale"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -1763,6 +1764,8 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		XpeerInReplyTotal:      c["xpeer_in_reply"],
 		XpeerInDeniedTotal:     c["xpeer_in_denied"],
 		XpeerTooBigTotal:       c["xpeer_too_big"],
+		InVipIcmpTotal:         c["in_vip_icmp"],
+		InVipIcmpStaleTotal:    c["in_vip_icmp_stale"],
 		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }

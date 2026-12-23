@@ -34,6 +34,8 @@ type NetdpMetrics struct {
     XpeerInReplyTotal uint64
     XpeerInDeniedTotal uint64
     XpeerTooBigTotal uint64
+    InVipIcmpTotal uint64
+    InVipIcmpStaleTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -511,6 +513,46 @@ func (p *NetdpMetricsWithLock) IncrementXpeerTooBigTotal() {
     p.metrics.IncrementXpeerTooBigTotal()
 }
 
+func (p *NetdpMetrics) AddInVipIcmpTotal(v uint64) {
+    atomic.AddUint64(&p.InVipIcmpTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementInVipIcmpTotal() {
+    p.AddInVipIcmpTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddInVipIcmpTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddInVipIcmpTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementInVipIcmpTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementInVipIcmpTotal()
+}
+
+func (p *NetdpMetrics) AddInVipIcmpStaleTotal(v uint64) {
+    atomic.AddUint64(&p.InVipIcmpStaleTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementInVipIcmpStaleTotal() {
+    p.AddInVipIcmpStaleTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddInVipIcmpStaleTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddInVipIcmpStaleTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementInVipIcmpStaleTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementInVipIcmpStaleTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -559,6 +601,10 @@ type NetdpMetricsMetricsInterface interface {
     IncrementXpeerInDeniedTotal()
     AddXpeerTooBigTotal(v uint64)
     IncrementXpeerTooBigTotal()
+    AddInVipIcmpTotal(v uint64)
+    IncrementInVipIcmpTotal()
+    AddInVipIcmpStaleTotal(v uint64)
+    IncrementInVipIcmpStaleTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -659,6 +705,14 @@ func (p *NetdpMetrics) String() string {
  if p.XpeerTooBigTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("XpeerTooBigTotal: %v", p.XpeerTooBigTotal))
+ }
+ if p.InVipIcmpTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("InVipIcmpTotal: %v", p.InVipIcmpTotal))
+ }
+ if p.InVipIcmpStaleTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("InVipIcmpStaleTotal: %v", p.InVipIcmpStaleTotal))
  }
     buf.WriteString("}")
     return buf.String()

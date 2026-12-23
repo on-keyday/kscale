@@ -180,6 +180,8 @@ message WorkloadStat {
     uint64 xpeer_in_reply_total = 22;
     uint64 xpeer_in_denied_total = 23;
     uint64 xpeer_too_big_total = 24;
+    uint64 in_vip_icmp_total = 25;
+    uint64 in_vip_icmp_stale_total = 26;
 }
 
 message DpObjectStat {

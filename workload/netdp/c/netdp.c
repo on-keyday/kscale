@@ -8,6 +8,12 @@
 //          bpf_redirect_peer into the pod, and records (or refreshes) the flow
 //          (client IP, client port, pod IP, proto, VIP port) in netdp_flows
 //          (netdp_flows_syn while the client has sent only a pure SYN).
+//     IPIP from a known l4lb front, inner ICMP Fragmentation Needed to the VIP,
+//     quoting a TCP segment from VIP:<port in ports_in> to a client whose flow
+//     netdp_flows (or netdp_flows_syn) holds and has not expired
+//       -> strip the outer IPv4, inner destination and quoted source VIP -> pod
+//          IP, bpf_redirect_peer into the pod, so path MTU discovery works for
+//          the replies below. The flow is not refreshed (RFC 7857 §7.1).
 //     IPIP whose inner destination is a pod of this node (netdp_pod_veth): a peer
 //     connection across nodes (see "peer ports across nodes" below); delivered
 //     or dropped, never left to the kernel.
@@ -188,6 +194,8 @@ enum counter {
   C_XPEER_IN_REPLY, // IPIP answering a dialler here, decapped, SNATed to the gateway + redirected into it
   C_XPEER_IN_DENIED,  // any other IPIP to a pod of this node (dropped)
   C_XPEER_TOO_BIG,  // a peer packet that would not fit the link once encapsulated (answered to the pod with Fragmentation Needed)
+  C_IN_VIP_ICMP,    // a Fragmentation Needed about a reply from the VIP, decapped, rewritten + redirected into the pod
+  C_IN_VIP_ICMP_STALE,  // a Fragmentation Needed quoting a pod's VIP port, but no live flow (left alone)
   C_MAX,
 };
 
@@ -918,6 +926,57 @@ err:
 #define QUOTE_OFF_CSUM (QUOTE_OFF + __builtin_offsetof(struct iphdr, check))
 #define QUOTE_OFF_SADDR (QUOTE_OFF + __builtin_offsetof(struct iphdr, saddr))
 
+// quoted_packet reads the packet that the ICMP error at icmp_off quotes: its IPv4
+// header (q) and its ports (p). Returns the offset of the ports from icmp_off, or
+// 0 when the quote is not of a TCP/UDP packet from saddr, is of a fragment
+// without the ports, or ends before them. ip_end is where the IPv4 packet that
+// carries the error ends (a NIC may deliver trailing bytes after it).
+// Loaded, not read in place: the quote's length depends on its IHL, and the
+// packet need not be linear that far.
+static __always_inline __u64 quoted_packet(struct __sk_buff *skb, __u32 icmp_off, __u64 ip_end, __u32 saddr,
+                                           struct iphdr *q, struct l4_ports *p) {
+  opaque64(ip_end);  // spilled across the helpers: keep it 64-bit (see egress_snat)
+  if (bpf_skb_load_bytes(skb, icmp_off + sizeof(struct icmp_head), q, sizeof(*q))) return 0;
+  if (q->version != 4 || q->ihl < 5 || (q->frag_off & bpf_htons(IP_OFFSET)) != 0 || q->saddr != saddr) return 0;
+  if (q->protocol != IPPROTO_TCP && q->protocol != IPPROTO_UDP) return 0;
+  __u64 ports = sizeof(struct icmp_head) + q->ihl * 4;
+  opaque64(ports);
+  if (icmp_off + ports + sizeof(*p) > ip_end || bpf_skb_load_bytes(skb, icmp_off + ports, p, sizeof(*p))) return 0;
+  return ports;
+}
+
+// icmp_error_to_pod rewrites an ICMP error (behind Ethernet + option-less IPv4)
+// about a packet that left the pod under another source, from_ip:from_port
+// (network order), into the error about the packet as the pod sent it.
+// Rewritten: the destination, the quoted source address and port (back to the
+// pod's), the quoted IPv4 header checksum (q_csum as it arrived), the ICMP
+// checksum and the MACs. ports is what quoted_packet returned. The quoted
+// TCP/UDP checksum is left as it is: it may lie past the quoted bytes (only 8
+// are guaranteed), no receiver checks it (RFC 5508 REQ-3: a NAT does not
+// either), and the pod's stack matches the error by addresses and ports.
+// The ICMP checksum is updated, not verified: an error that arrived with a bad
+// one still has a bad one, and the pod drops it.
+// Returns 0, or -1 with the frame possibly changed (the caller drops it).
+static __always_inline int icmp_error_to_pod(struct __sk_buff *skb, __u32 from_ip, __u16 from_port, __u32 pod_ip,
+                                             __u16 pod_port, __u64 ports, __u16 q_csum, __u8 macs[2 * ETH_ALEN]) {
+  __u16 new_csum;
+  // The outer destination.
+  if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, from_ip, pod_ip, sizeof(pod_ip))) return -1;
+  if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &pod_ip, sizeof(pod_ip), 0)) return -1;
+  // The quoted source address and its header checksum, then the quoted source port.
+  if (bpf_l3_csum_replace(skb, QUOTE_OFF_CSUM, from_ip, pod_ip, sizeof(pod_ip))) return -1;
+  if (bpf_skb_store_bytes(skb, QUOTE_OFF_SADDR, &pod_ip, sizeof(pod_ip), 0)) return -1;
+  if (bpf_skb_load_bytes(skb, QUOTE_OFF_CSUM, &new_csum, sizeof(new_csum))) return -1;
+  if (bpf_skb_store_bytes(skb, ICMP_OFF + ports, &pod_port, sizeof(pod_port), 0)) return -1;
+  // The ICMP checksum covers the whole quote (and no pseudo-header): every
+  // quoted field changed above.
+  if (bpf_l4_csum_replace(skb, ICMP_OFF_CSUM, from_ip, pod_ip, sizeof(pod_ip))) return -1;
+  if (bpf_l4_csum_replace(skb, ICMP_OFF_CSUM, q_csum, new_csum, sizeof(new_csum))) return -1;
+  if (bpf_l4_csum_replace(skb, ICMP_OFF_CSUM, from_port, pod_port, sizeof(pod_port))) return -1;
+  if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, 2 * ETH_ALEN, 0)) return -1;
+  return 0;
+}
+
 // ingress_snat_icmp returns an ICMP error about an egress session to its pod
 // (RFC 5508 REQ-4): an error to the SNAT address (daddr, network order) whose
 // quoted packet left from a SNAT port that netdp_snat_rev reserves for the
@@ -925,14 +984,7 @@ err:
 // still allows that destination — the conditions a reply passes. The error's
 // own source (saddr) may be any router on the path, but not one of the node's
 // addresses or pods: those never arrive from the NIC. ip_end is where the outer
-// IPv4 packet ends (a NIC may deliver trailing bytes after it).
-// Rewritten: the outer destination, the quoted source address and port (back
-// to the pod's), the quoted IPv4 header checksum and the ICMP checksum. The
-// quoted TCP/UDP checksum is left as it is: it may lie past the quoted bytes
-// (only 8 are guaranteed), no receiver checks it (RFC 5508 REQ-3: a NAT does
-// not either), and the pod's stack matches the error by addresses and ports.
-// The ICMP checksum is updated, not verified: an error that arrived with a bad
-// one still has a bad one, and the pod drops it.
+// IPv4 packet ends. icmp_error_to_pod says what is rewritten.
 // Neither the session's time nor its state changes (RFC 7857 §7.1: an ICMP
 // error does not keep a mapping alive). Anything else is the node's own
 // (TC_ACT_OK).
@@ -941,25 +993,16 @@ static __always_inline int ingress_snat_icmp(struct __sk_buff *skb, __u32 daddr,
   struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
   if (!sc || sc->snat_ip == 0 || daddr != sc->snat_ip) return TC_ACT_OK;
   if (bpf_map_lookup_elem(&netdp_local_addrs, &saddr) || bpf_map_lookup_elem(&netdp_pod_veth, &saddr)) return TC_ACT_OK;
-  opaque64(ip_end);  // spilled across the helpers: keep it 64-bit (see egress_snat)
-  // Loaded, not read in place: the quote's length depends on its IHL, and the
-  // packet need not be linear that far.
   struct icmp_head icmp;
   if (bpf_skb_load_bytes(skb, ICMP_OFF, &icmp, sizeof(icmp))) return TC_ACT_OK;
   if (icmp.type != ICMP_DEST_UNREACH && icmp.type != ICMP_TIME_EXCEEDED && icmp.type != ICMP_PARAMETERPROB)
     return TC_ACT_OK;
+  // The quote is what the SNAT sent: from the SNAT address.
   struct iphdr q;
-  if (bpf_skb_load_bytes(skb, QUOTE_OFF, &q, sizeof(q))) return TC_ACT_OK;
-  // The quote is what the SNAT sent: from the SNAT address, TCP/UDP, and the
-  // first (or only) fragment, the one that carries the ports.
-  if (q.version != 4 || q.ihl < 5 || (q.frag_off & bpf_htons(IP_OFFSET)) != 0 || q.saddr != daddr) return TC_ACT_OK;
-  __u8 proto = q.protocol;
-  if (proto != IPPROTO_TCP && proto != IPPROTO_UDP) return TC_ACT_OK;
-  // 64-bit, so its spill across the helpers stays 64-bit (see egress_snat).
-  __u64 ports_off = QUOTE_OFF + q.ihl * 4;
-  opaque64(ports_off);
   struct l4_ports p;
-  if (ports_off + sizeof(p) > ip_end || bpf_skb_load_bytes(skb, ports_off, &p, sizeof(p))) return TC_ACT_OK;
+  __u64 ports = quoted_packet(skb, ICMP_OFF, ip_end, daddr, &q, &p);
+  if (!ports) return TC_ACT_OK;
+  __u8 proto = q.protocol;
   __u16 port = bpf_ntohs(p.source);
   if (port < sc->port_lo || port > sc->port_hi) return TC_ACT_OK;
 
@@ -977,26 +1020,12 @@ static __always_inline int ingress_snat_icmp(struct __sk_buff *skb, __u32 daddr,
   __u32 snat_ip = daddr, pod_ip = rv->pod_ip;
   __u64 ifindex = rv->ifindex;
   opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
-  __u16 snat_port = p.source, pod_port = rv->pod_port;
-  __u16 old_qcsum = q.check, new_qcsum;
+  __u16 pod_port = rv->pod_port;
   __u8 macs[2 * ETH_ALEN];
   __builtin_memcpy(macs, rv->pod_mac, ETH_ALEN);
   __builtin_memcpy(macs + ETH_ALEN, rv->host_mac, ETH_ALEN);
 
-  // The outer destination.
-  if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, snat_ip, pod_ip, sizeof(pod_ip))) goto err;
-  if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &pod_ip, sizeof(pod_ip), 0)) goto err;
-  // The quoted source address and its header checksum, then the quoted source port.
-  if (bpf_l3_csum_replace(skb, QUOTE_OFF_CSUM, snat_ip, pod_ip, sizeof(pod_ip))) goto err;
-  if (bpf_skb_store_bytes(skb, QUOTE_OFF_SADDR, &pod_ip, sizeof(pod_ip), 0)) goto err;
-  if (bpf_skb_load_bytes(skb, QUOTE_OFF_CSUM, &new_qcsum, sizeof(new_qcsum))) goto err;
-  if (bpf_skb_store_bytes(skb, ports_off, &pod_port, sizeof(pod_port), 0)) goto err;
-  // The ICMP checksum covers the whole quote (and no pseudo-header): every
-  // quoted field changed above.
-  if (bpf_l4_csum_replace(skb, ICMP_OFF_CSUM, snat_ip, pod_ip, sizeof(pod_ip))) goto err;
-  if (bpf_l4_csum_replace(skb, ICMP_OFF_CSUM, old_qcsum, new_qcsum, sizeof(new_qcsum))) goto err;
-  if (bpf_l4_csum_replace(skb, ICMP_OFF_CSUM, snat_port, pod_port, sizeof(pod_port))) goto err;
-  if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
+  if (icmp_error_to_pod(skb, snat_ip, p.source, pod_ip, pod_port, ports, q.check, macs)) goto err;
   count(C_IN_EGRESS_ICMP);
   return bpf_redirect_peer(ifindex, 0);
 stale:
@@ -1204,6 +1233,59 @@ static __always_inline int ipip_decap(struct __sk_buff *skb) {
                              BPF_F_ADJ_ROOM_DECAP_L3_IPV4 | BPF_F_ADJ_ROOM_FIXED_GSO);
 }
 
+// ingress_vip_icmp passes an ICMP Fragmentation Needed that an l4lb front sent on
+// in IPIP to the pod whose reply it is about. The pod's replies leave with the
+// VIP as their source, so a router that cannot pass one tells the VIP, and the
+// l4lb encapsulates the error to the node that holds the quoted TCP connection.
+// The caller has checked the outer source (an l4lb front), and that the inner
+// packet is option-less, whole and to the VIP; ip_end is where it ends.
+// Delivered when the quote is of a TCP segment from the VIP and a port of a pod
+// (netdp_ports_in) to a client whose flow is live: only then can the pod have
+// sent it (netdp_egress asks the same of a reply), so nobody can make the pod
+// lower its path MTU to an address it does not talk to. That the quoted
+// sequence number is in flight is for the pod's kernel to check (RFC 5927).
+// The flow is not refreshed (RFC 7857 §7.1: an ICMP error does not keep a
+// mapping alive). Only this error, only about TCP: the l4lb sends no other.
+// Anything else is left to the kernel's decap (TC_ACT_OK): the port may be of a
+// listener on the node, and without one the kernel ignores the error.
+static __always_inline int ingress_vip_icmp(struct __sk_buff *skb, __u32 vip, __u64 ip_end) {
+  __u32 icmp_off = ICMP_OFF + sizeof(struct iphdr);  // behind the outer header too
+  struct icmp_head icmp;
+  if (bpf_skb_load_bytes(skb, icmp_off, &icmp, sizeof(icmp))) return TC_ACT_OK;
+  if (icmp.type != ICMP_DEST_UNREACH || icmp.code != ICMP_FRAG_NEEDED) return TC_ACT_OK;
+  struct iphdr q;
+  struct l4_ports p;
+  __u64 ports = quoted_packet(skb, icmp_off, ip_end, vip, &q, &p);
+  if (!ports || q.protocol != IPPROTO_TCP) return TC_ACT_OK;
+
+  struct port_key key = {.proto = IPPROTO_TCP, .port = p.source};
+  struct pod_dest *dst = bpf_map_lookup_elem(&netdp_ports_in, &key);
+  if (!dst) {
+    count(C_IN_NO_PORT);
+    return TC_ACT_OK;
+  }
+  __u32 pod_ip = dst->pod_ip;
+  __u64 ifindex = dst->ifindex;
+  opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
+  __u8 macs[2 * ETH_ALEN];
+  __builtin_memcpy(macs, dst->pod_mac, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, dst->host_mac, ETH_ALEN);
+  struct flow_key fk = {
+      .client_ip = q.daddr, .pod_ip = pod_ip, .client_port = p.dest, .port = p.source, .proto = IPPROTO_TCP};
+  if (!live_flow(&netdp_flows, &netdp_flows_syn, &fk)) {
+    count(C_IN_VIP_ICMP_STALE);
+    return TC_ACT_OK;
+  }
+
+  if (ipip_decap(skb)) goto err;
+  // The pod listens on the VIP's port: only the address was translated.
+  if (icmp_error_to_pod(skb, vip, p.source, pod_ip, p.source, ports, q.check, macs)) goto err;
+  count(C_IN_VIP_ICMP);
+  return bpf_redirect_peer(ifindex, 0);
+err:
+  count(C_IN_ERR);
+  return TC_ACT_SHOT;
+}
 
 // xpeer_out returns where this node's encapsulated packets leave from: the
 // outer source (the egress SNAT address, the bound NIC's primary IPv4) and the
@@ -1597,6 +1679,7 @@ int netdp_ingress(struct __sk_buff *skb) {
   }
   if (!plain_ipv4(inner)) return TC_ACT_OK;
   __u8 proto = inner->protocol;
+  if (proto == IPPROTO_ICMP) return ingress_vip_icmp(skb, cfg->vip, L4_OFF + bpf_ntohs(inner->tot_len));
   struct l4_csum l4c;
   struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
   if (!l4) return TC_ACT_OK;
