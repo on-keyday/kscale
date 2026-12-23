@@ -17,6 +17,29 @@ import (
 // no-response actions). action is the action's command_name.
 func DispatchBootstrapToken(ctx context.Context, c pb.BootstrapTokenServiceClient, action string, args map[string]string) (string, error) {
 	switch action {
+	case "list":
+		dto := &pbaccess.ResourceBootstrapTokenActionListArgsDTO{}
+		resp, err := c.List(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "get":
+		dto := &pbaccess.ResourceBootstrapTokenActionGetArgsDTO{}
+		dto.Id = args["id"]
+		resp, err := c.Get(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	case "issue":
 		dto := &pbaccess.ResourceBootstrapTokenActionIssueArgsDTO{}
 		if v, ok := args["duration"]; ok {
@@ -47,6 +70,7 @@ func DispatchBootstrapToken(ctx context.Context, c pb.BootstrapTokenServiceClien
 	case "revoke":
 		dto := &pbaccess.ResourceBootstrapTokenActionRevokeArgsDTO{}
 		dto.Token = args["token"]
+		dto.Id = args["id"]
 		resp, err := c.Revoke(ctx, dto)
 		if err != nil {
 			return "", err

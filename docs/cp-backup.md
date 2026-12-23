@@ -110,7 +110,8 @@ What happened after the backup is lost:
   nodes as they connect. Apply what changed since then again.
 - **Deleted role bindings are back**, unless they have expired. Look at `cli --resource
   role-binding --op list` ([role-binding.md](role-binding.md)).
-- **Bootstrap tokens** are not in a backup. No token survives a CP restart either.
+- **Bootstrap tokens** that were still usable are revoked by the restore: the backup does
+  not know which of them were used since. Issue new ones ([bootstrap-token.md](bootstrap-token.md)).
 
 Certificate serials and object revisions do not go back. A restore moves the next
 serial to at least the current time in microseconds, and the stores issue revisions

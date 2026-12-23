@@ -194,7 +194,7 @@ func loadBootInfo(data []byte) (*BootstrapInfo, error) {
 // BootstrapProtocol enrolls commonName with bootToken and returns the issued
 // certificate and the CA to trust from then on. pin decides whether that CA is the
 // one the caller expects: a CA no pin names fails the bootstrap before anything is
-// returned (the token is spent on the peer either way). With no pins the presented
+// returned (the peer has seen the token either way). With no pins the presented
 // CA is trusted on first use and a warning is logged, unless pin.Require is set,
 // in which case the bootstrap fails before connecting.
 func BootstrapProtocol(ctx context.Context, peer objproto.ConnectionID, sess objproto.Endpoint, pubKeyKind string, commonName string, bootToken []byte, usage string, pin CAPinPolicy) (*BootstrapInfo, error) {
@@ -248,10 +248,10 @@ func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName 
 		return nil, fmt.Errorf("failed to send bootstrap message: %w", err)
 	}
 	// Generous timeout: the CP answers a bootstrap by minting+signing a cert, which under
-	// load can take several seconds. A too-tight deadline here is especially costly because
-	// a timed-out attempt still CONSUMES the single-use token on the CP, so every retry then
-	// fails "invalid bootstrap token" — an unrecoverable wedge. Bootstrap happens once per
-	// identity, so waiting is cheap; 30s tolerates a slow/busy CP.
+	// load can take several seconds. A client that gives up earlier can try again with the
+	// same token and name until the token expires, but only a few times (see
+	// maxTokenCertificates), and against a control plane from before that not at all: there
+	// the attempt has spent the token. Bootstrap happens once per identity, so waiting is cheap.
 	msg, err := conn.ReceiveMessageTimeout(ctx, 30*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to receive bootstrap response: %w", err)

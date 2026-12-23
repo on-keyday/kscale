@@ -264,7 +264,7 @@ func otherFileSystem(a, b string) (bool, error) {
 
 // openRestored opens the unpacked backup in dir the way the control plane does at its
 // start, compares it with the manifest, moves the CA's serials on
-// (ca.SkipSerialsAfterRestore), and prints what it found. The error is something a control
+// (ca.SkipSerialsAfterRestore), revokes the bootstrap tokens that were still usable, and prints what it found. The error is something a control
 // plane would not start with; the problems are parts that are damaged or missing.
 func openRestored(logger *slog.Logger, dir string, secret []byte, m *cpbackup.Manifest, stdout io.Writer) (problems []error, _ error) {
 	// The storage's clock is set to the backup's time: records that have expired since
@@ -296,6 +296,9 @@ func openRestored(logger *slog.Logger, dir string, secret []byte, m *cpbackup.Ma
 		problems = append(problems, fmt.Errorf("CA storage: %d records, the control plane had %d", records, m.CARecords))
 	}
 	if err := caObj.SkipSerialsAfterRestore(time.Now()); err != nil {
+		return nil, err
+	}
+	if err := caObj.RevokeBootstrapTokensAfterRestore(); err != nil {
 		return nil, err
 	}
 

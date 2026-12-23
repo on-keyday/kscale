@@ -1,0 +1,122 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/on-keyday/kscale/ca"
+)
+
+func (e *expiredCA) wantToken(t *testing.T, token []byte, state ca.BootstrapTokenState, certificates int) {
+	t.Helper()
+	i, ok := e.ca.BootstrapToken(ca.BootstrapTokenID(token))
+	if !ok || i.State != state || i.Certificates != certificates {
+		t.Fatalf("token = %+v (known %v), want state %q with %d certificates", i, ok, state, certificates)
+	}
+}
+
+// A certificate that could not be saved is not handed to the caller, whose handshake would
+// spend the token. The same token then enrolls again.
+func TestEnrollFailsWhenCertificateIsNotSaved(t *testing.T) {
+	e := newExpiredCA(t, 0)
+	path := filepath.Join(t.TempDir(), "client.app.boot")
+	const cn = "save1.expired.test"
+	token := e.token(t, time.Hour)
+	enroll := func() (*ca.BootstrapInfo, error) {
+		return Enroll(context.Background(), e.sess, testCID(t), cn, token, "app", path, ca.CAPinPolicy{})
+	}
+	// A directory in the way of the probe: nothing is asked of the control plane.
+	if err := os.Mkdir(path+".probe", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if boot, err := enroll(); err == nil || boot != nil {
+		t.Fatalf("enrolled without being able to save: %v", err)
+	}
+	e.wantToken(t, token, ca.BootstrapTokenUnused, 0)
+
+	// The probe passes and only the certificate's own file cannot be written.
+	if err := os.RemoveAll(path + ".probe"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if boot, err := enroll(); err == nil || boot != nil {
+		t.Fatalf("returned a certificate that was not saved: %v", err)
+	}
+	e.wantToken(t, token, ca.BootstrapTokenUnconfirmed, 1)
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	boot, err := enroll()
+	if err != nil {
+		t.Fatalf("enroll again with the same token: %v", err)
+	}
+	if !bytes.Equal(savedCert(t, path), boot.SelfCert) {
+		t.Fatal("the certificate returned is not the saved one")
+	}
+	if err := e.handshake(t, boot); err != nil {
+		t.Fatal(err)
+	}
+	e.wantToken(t, token, ca.BootstrapTokenUsed, 2)
+}
+
+// Two processes enroll from one data dir at once. The second waits, and returns what the
+// first saved instead of replacing it.
+func TestEnrollWaitsForAnotherProcess(t *testing.T) {
+	e := newExpiredCA(t, 0)
+	path := filepath.Join(t.TempDir(), "client.app.boot")
+	const cn = "save2.expired.test"
+	token := e.token(t, time.Hour)
+	ctx := context.Background()
+
+	unlock, err := lockRenewalFile(ctx, path+".lock") // the first process
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		boot *ca.BootstrapInfo
+		err  error
+	}
+	done := make(chan result, 1)
+	cid := testCID(t)
+	go func() {
+		boot, err := Enroll(ctx, e.sess, cid, cn, token, "app", path, ca.CAPinPolicy{})
+		done <- result{boot, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("enrolled while another process was enrolling: %v", r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	e.wantToken(t, token, ca.BootstrapTokenUnused, 0)
+	first, err := ca.BootstrapProtocol(ctx, testCID(t), e.sess, "ed25519", cn, token, "app", ca.CAPinPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dumped, err := first.DumpResult()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(path, dumped, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if !bytes.Equal(r.boot.SelfCert, first.SelfCert) || !bytes.Equal(savedCert(t, path), first.SelfCert) {
+		t.Fatal("the second process replaced the first one's certificate")
+	}
+	if err := e.handshake(t, first); err != nil {
+		t.Fatal(err)
+	}
+	e.wantToken(t, token, ca.BootstrapTokenUsed, 1)
+}

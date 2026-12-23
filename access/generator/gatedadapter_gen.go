@@ -25,9 +25,10 @@ var gatedAdapterUseImports = map[string]string{
 	"pbstat": "github.com/on-keyday/kscale/protobuf/proto/stat",
 }
 
-// gatePolicyValueImports maps the package of an ActionArg.PolicyValue func to its
-// import path.
+// gatePolicyValueImports maps the package of an ActionArg.PolicyValue or
+// Action.AuditKeyFunc func to its import path.
 var gatePolicyValueImports = map[string]string{
+	"bootstraptoken":         "github.com/on-keyday/kscale/service/bootstraptoken",
 	"openport":               "github.com/on-keyday/kscale/service/openport",
 	"userhierarchyauthority": "github.com/on-keyday/kscale/service/userhierarchyauthority",
 }
@@ -101,6 +102,14 @@ func emitGatedAdapter(w *Writer, r *ResourceTemplate) {
 			imp, known := gatePolicyValueImports[prefix]
 			if !ok || !known {
 				panic(fmt.Errorf("emitGatedAdapter: resource %q action %q arg %q policy_value %q has no import mapping (add it to gatePolicyValueImports)", r.Name, a.Name, arg.Name, arg.PolicyValue))
+			}
+			extraUseImports[prefix] = imp
+		}
+		if a.AuditKeyFunc != "" && r.recordsChange(&a) {
+			prefix, _, ok := strings.Cut(a.AuditKeyFunc, ".")
+			imp, known := gatePolicyValueImports[prefix]
+			if !ok || !known {
+				panic(fmt.Errorf("emitGatedAdapter: resource %q action %q audit_key_func %q has no import mapping (add it to gatePolicyValueImports)", r.Name, a.Name, a.AuditKeyFunc))
 			}
 			extraUseImports[prefix] = imp
 		}
@@ -267,7 +276,11 @@ func attrValueExpr(arg *ActionArg) string {
 // auditKeyExpr is the Go expression for a change record's Key, "" when a has none.
 func auditKeyExpr(r *ResourceTemplate, a *Action) string {
 	var parts []string
-	for _, arg := range r.auditKeyArgs(a) {
+	args := r.auditKeyArgs(a)
+	if a.AuditKeyFunc != "" {
+		return a.AuditKeyFunc + "(req)"
+	}
+	for _, arg := range args {
 		field := "req." + toCamelCase(arg.Name)
 		if arg.Type != "string" {
 			field = "fmt.Sprint(" + field + ")"

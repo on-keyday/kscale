@@ -185,6 +185,8 @@ service AgentMemoryService {
 }
 
 service BootstrapTokenService {
+    rpc List(ksdk.access.ResourceBootstrapTokenActionListArgsDTO) returns (ksdk.access.ResourceBootstrapTokenActionListResponseDTO);
+    rpc Get(ksdk.access.ResourceBootstrapTokenActionGetArgsDTO) returns (ksdk.access.ResourceBootstrapTokenActionGetResponseDTO);
     rpc Issue(ksdk.access.ResourceBootstrapTokenActionIssueArgsDTO) returns (ksdk.access.ResourceBootstrapTokenActionIssueResponseDTO);
     rpc Revoke(ksdk.access.ResourceBootstrapTokenActionRevokeArgsDTO) returns (ksdk.access.ResourceBootstrapTokenActionRevokeResponseDTO);
 }

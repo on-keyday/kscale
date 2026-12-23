@@ -62,7 +62,8 @@ func (ca *CA) PresentedCertificate(commonName string) (_ PresentedCertificate, o
 
 // certPresented records that the holder of cert presented it, and drops the name's previous
 // certificate when cert is the current one: the new certificate has reached its holder, so
-// the one it replaced is no longer needed. Called by CAHandshake after the peer's signature
+// the one it replaced is no longer needed, and the bootstrap token it was enrolled with, if
+// it is the first one, is spent (bootstrap_token.go). Called by CAHandshake after the peer's signature
 // is verified.
 func (ca *CA) certPresented(cert *x509.Certificate) error {
 	ca.caLock.Lock()
@@ -103,14 +104,12 @@ func (ca *CA) certPresented(cert *x509.Certificate) error {
 	if !current {
 		return nil
 	}
+	tokenErr := ca.confirmToken(cert)
 	mgr := ca.prevCertManagerID()
 	if _, err := ca.storage.GetBlobRawIndex(mgr, name); err != nil {
-		return nil // no previous certificate: the common case
+		return tokenErr // no previous certificate: the common case
 	}
-	if err := ca.storage.DeleteBlob(mgr, name); err != nil {
-		return errors.Join(err, ca.saveCAState())
-	}
-	return ca.saveCAState()
+	return errors.Join(tokenErr, ca.storage.DeleteBlob(mgr, name), ca.saveCAState())
 }
 
 // prunePresented forgets the names that are no longer in the index. caLock held.

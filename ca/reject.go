@@ -37,7 +37,7 @@ import (
 // out, as it does with a control plane from before this message.
 //
 // What a refusal gives away: an unusable token gets one code, whether it never existed, was
-// used, or expired. Whether a certificate is still its name's current one is told only to a
+// used, revoked, or expired. Whether a certificate is still its name's current one is told only to a
 // peer that has proven it holds the certificate's key; that it expired, for which app it is,
 // and whether the renewal window has passed is told to whoever presents it. A refused
 // bootstrap shows the root CA certificate, which is public, to anyone. No code comes with a detail (an expected name
@@ -52,9 +52,9 @@ type RejectClass int
 const (
 	// RejectUnknown: no refusal, one that did not verify, or a code this build does not know.
 	RejectUnknown RejectClass = iota
-	// RejectTemporary: the same request may succeed later. One exception: a bootstrap that
-	// failed inside the control plane (REJECT_INTERNAL) has already spent its token, and the
-	// next attempt is told so.
+	// RejectTemporary: the same request may succeed later. A refused bootstrap does not
+	// spend its token, but one that failed inside the control plane (REJECT_INTERNAL) can count
+	// toward maxTokenCertificates (bootstrap_token.go).
 	RejectTemporary
 	// RejectCredential: it will not succeed with this token or certificate; a new one is needed.
 	RejectCredential
@@ -87,7 +87,7 @@ var rejectInfo = map[pbca.HandshakeRejectCode]struct {
 	pbca.HandshakeRejectCode_REJECT_ON_MIGRATION:        {RejectTemporary, "the CA storage is being migrated"},
 	pbca.HandshakeRejectCode_REJECT_INTERNAL:            {RejectTemporary, "the control plane could not process the request (see its log)"},
 	pbca.HandshakeRejectCode_REJECT_BAD_REQUEST:         {RejectConfig, "the request is malformed or its signature does not verify"},
-	pbca.HandshakeRejectCode_REJECT_TOKEN_INVALID:       {RejectCredential, "the bootstrap token is unknown, already used, or expired; a new token is needed"},
+	pbca.HandshakeRejectCode_REJECT_TOKEN_INVALID:       {RejectCredential, "the bootstrap token is unknown, already used, revoked, or expired; a new token is needed"},
 	pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED:    {RejectConfig, "the common name is not allowed for this bootstrap token or by the CA"},
 	pbca.HandshakeRejectCode_REJECT_NAME_IN_USE:         {RejectConfig, "the common name already holds an unexpired certificate; revoke it to enroll the name again"},
 	pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH:      {RejectConfig, "the bootstrap token or certificate was issued for another app"},

@@ -179,6 +179,8 @@ func Resources() []access.ResourceTemplate {
 			ResourceAgentMemoryActionDelete,
 		}),
 		access.NewResourceTemplate("bootstrap_token", nil, []access.Attribute{}, []access.Action{
+			ResourceBootstrapTokenActionList,
+			ResourceBootstrapTokenActionGet,
 			ResourceBootstrapTokenActionIssue,
 			ResourceBootstrapTokenActionRevoke,
 		}),
@@ -891,6 +893,11 @@ const ResourceAgentMemoryActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceBootstrapToken = "bootstrap_token"
 
+var ResourceBootstrapTokenActionList = access.NewAction("list", []string{})
+var ResourceBootstrapTokenActionGet = access.NewAction("get", []string{"id"})
+
+const ResourceBootstrapTokenActionGetArgId = "id"
+
 var ResourceBootstrapTokenActionIssue = access.NewAction("issue", []string{"duration", "appName", "domain", "expires_period"})
 
 const ResourceBootstrapTokenActionIssueArgDuration = "duration"
@@ -898,9 +905,10 @@ const ResourceBootstrapTokenActionIssueArgAppName = "appName"
 const ResourceBootstrapTokenActionIssueArgDomain = "domain"
 const ResourceBootstrapTokenActionIssueArgExpiresPeriod = "expires_period"
 
-var ResourceBootstrapTokenActionRevoke = access.NewAction("revoke", []string{"token"})
+var ResourceBootstrapTokenActionRevoke = access.NewAction("revoke", []string{"token", "id"})
 
 const ResourceBootstrapTokenActionRevokeArgToken = "token"
+const ResourceBootstrapTokenActionRevokeArgId = "id"
 
 const ResourceExpectedNode = "expected_node"
 
@@ -1332,6 +1340,23 @@ var PolicyAllowIssueBootstrapToken = policy.NewAndPolicy("AllowIssueBootstrapTok
 					policy.MustParsePolicy("IsSystemBot", "$user.roles list_contains `root_issuer_bot`"),
 					policy.MustParsePolicy("InitialSystemSetup", "$env.ca.bootstrap_tokens.count == 0 and $env.ca.admins.count == 0"),
 				),
+			),
+		),
+	),
+)
+
+var PolicyBootstrapTokenManager = policy.NewAndPolicy("BootstrapTokenManager",
+	policy.MustParsePolicy("ResourceIsBootstrapToken", "$resource.name == `bootstrap_token`"),
+	policy.NewOrPolicy("BootstrapTokenManagerActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsRevoke", "$action.name == `revoke`"),
+	),
+	policy.NewOrPolicy("BootstrapTokenManager",
+		policy.NewAndPolicy("CanManageBootstrapTokens",
+			policy.MustParsePolicy("UserAuthorityIsCAManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.NewOrPolicy("UserHasRequiredRole",
+				policy.MustParsePolicy("HumanUserHasManagementRole", "$user.roles list_contains `admin`"),
 			),
 		),
 	),
@@ -2170,19 +2195,6 @@ var PolicyAllowRemoteShellCommandExecution = policy.NewAndPolicy("AllowRemoteShe
 	),
 )
 
-var PolicyAllowRevokeBootstrapToken = policy.NewAndPolicy("AllowRevokeBootstrapToken",
-	policy.MustParsePolicy("ResourceIsBootstrapToken", "$resource.name == `bootstrap_token`"),
-	policy.MustParsePolicy("ActionIsRevoke", "$action.name == `revoke`"),
-	policy.NewOrPolicy("AllowRevokeBootstrapToken",
-		policy.NewAndPolicy("CanRevokeBootstrapToken",
-			policy.MustParsePolicy("UserAuthorityIsCAManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
-			policy.NewOrPolicy("UserHasRequiredRole",
-				policy.MustParsePolicy("HumanUserHasManagementRole", "$user.roles list_contains `admin`"),
-			),
-		),
-	),
-)
-
 var PolicyRoleBindingManager = policy.NewAndPolicy("RoleBindingManager",
 	policy.MustParsePolicy("ResourceIsRoleBinding", "$resource.name == `role_binding`"),
 	policy.NewOrPolicy("RoleBindingManagerActions",
@@ -2478,6 +2490,7 @@ func AllowPolicies() []access.Policy {
 		PolicyBgpSpeakerManager,
 		PolicyBgpSpeakerMonitor,
 		PolicyAllowIssueBootstrapToken,
+		PolicyBootstrapTokenManager,
 		PolicyCertificateManager,
 		PolicyConnectionViewer,
 		PolicyConnectorManager,
@@ -2529,7 +2542,6 @@ func AllowPolicies() []access.Policy {
 		PolicyPopcacheConfigMonitor,
 		PolicyAllowPoPCacheFileDownload,
 		PolicyAllowRemoteShellCommandExecution,
-		PolicyAllowRevokeBootstrapToken,
 		PolicyRoleBindingManager,
 		PolicyRoleBindingMonitor,
 		PolicyRouterConfigManager,
@@ -2693,10 +2705,22 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 				PolicyAllowIssueBootstrapToken,
 			},
 		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyBootstrapTokenManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyBootstrapTokenManager,
+			},
+		},
 		"revoke": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
-				PolicyAllowRevokeBootstrapToken,
+				PolicyBootstrapTokenManager,
 			},
 		},
 	},

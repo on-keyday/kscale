@@ -120,6 +120,10 @@ message ResourceBgpSpeakerActionGetArgsDTO {
 message ResourceBgpSpeakerActionListArgsDTO {
 }
 
+message ResourceBootstrapTokenActionGetArgsDTO {
+    string id = 1;
+}
+
 message ResourceBootstrapTokenActionIssueArgsDTO {
     google.protobuf.Duration duration = 1 [(ksdk.hold) = "time.Duration"];
     string appName = 2;
@@ -127,8 +131,12 @@ message ResourceBootstrapTokenActionIssueArgsDTO {
     google.protobuf.Duration expires_period = 4 [(ksdk.hold) = "time.Duration"];
 }
 
+message ResourceBootstrapTokenActionListArgsDTO {
+}
+
 message ResourceBootstrapTokenActionRevokeArgsDTO {
     string token = 1;
+    string id = 2;
 }
 
 message ResourceCertificateActionCaInfoArgsDTO {
@@ -1026,13 +1034,38 @@ message ResourceBgpSpeakerActionListResponseDTO {
     repeated ResourceBgpSpeakerActionGetResponseDTO items = 1;
 }
 
+message ResourceBootstrapTokenActionGetResponseDTO {
+    string id = 1;
+    string state = 2;
+    string app_name = 3;
+    string common_name_suffix = 4;
+    google.protobuf.Timestamp issued_at = 5 [(ksdk.hold) = "time.Time"];
+    google.protobuf.Timestamp expires_at = 6 [(ksdk.hold) = "time.Time"];
+    string used_by = 7;
+    string used_at = 8;
+    string used_from = 9;
+    uint32 certificates = 10;
+    string confirmed_at = 11;
+    string revoked_at = 12;
+    uint32 failed_attempts = 13;
+    string last_failure = 14;
+    string last_failure_at = 15;
+}
+
 message ResourceBootstrapTokenActionIssueResponseDTO {
     string token = 1;
     string ca_pin = 2;
+    string id = 3;
+}
+
+message ResourceBootstrapTokenActionListResponseDTO {
+    repeated ResourceBootstrapTokenActionGetResponseDTO items = 1;
 }
 
 message ResourceBootstrapTokenActionRevokeResponseDTO {
     string token = 1;
+    string id = 2;
+    string used_by = 3;
 }
 
 message ResourceCertificateActionCaInfoResponseDTO {

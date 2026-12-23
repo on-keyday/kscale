@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage/index"
@@ -705,7 +706,7 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetent
 		}
 		// Every record's file number counts toward the next one, the skipped ones too: an
 		// expired record that was never pruned still has its file, and handing its number
-		// out again made the next save fail with "file exists" (the file is created O_EXCL).
+		// out again would overwrite it.
 		var ptr uint64
 		if rec := loaded.Cert(); rec != nil {
 			ptr = rec.Pointer.Pointer
@@ -932,57 +933,79 @@ func fileEncryptionForManagerContext(mgrID index.ManagerID, kind index.IndexKind
 	return string(mgrID.Id[:]) + fileEncryptionContext + kind.String()
 }
 
-func (c *dirStorage) saveContent(fileNumber uint64, index encoder, kind index.IndexKind, mgrID index.ManagerID, data []byte) (int64, error) {
-	context := fileEncryptionForManagerContext(mgrID, kind)
-	fileEncKey := DeriveKey(fileNumber, context, c.storageMasterKey)
-	data, err := EncryptAESGCM(data, fileEncKey[:32])
+// The index names a record's file by number and holds the hash of its content. A save and an
+// update both write a file of a new number, and the index only after it is on disk. So a
+// record never names a file that is cut or half replaced: a stop before the index write leaves
+// the previous content. An update used to rewrite the file in place (O_TRUNC), and a stop in
+// the middle left a record that could neither be read nor restored from a backup.
+//
+// A stop at the wrong moment, or an index write that fails, leaves a file no record names;
+// nothing removes it. The index write itself (the record, then the header) is still two
+// writes: a stop between them leaves an index that does not open.
+
+// writeContent writes data, encrypted, as the file fileNumber, which no record may name yet.
+func (c *dirStorage) writeContent(fileNumber uint64, kind index.IndexKind, mgrID index.ManagerID, data []byte) (err error) {
+	fileEncKey := DeriveKey(fileNumber, fileEncryptionForManagerContext(mgrID, kind), c.storageMasterKey)
+	data, err = EncryptAESGCM(data, fileEncKey[:32])
 	if err != nil {
-		return 0, err
+		return err
 	}
-	certFileName := fileName(fileNumber)
-	file, err := c.dir.OpenFile(certFileName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	// Truncated, not O_EXCL: the number is above every one in the index, but a file that an
+	// interrupted save left may have it.
+	name := fileName(fileNumber)
+	file, err := c.dir.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	defer file.Close()
-	entryOffset, err := c.commitIndex(index, kind, mgrID)
+	defer func() {
+		if err != nil {
+			c.dir.Remove(name)
+		}
+	}()
+	if err := writeTemp(file, data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	dir, err := c.dir.Open(".")
 	if err != nil {
-		return 0, err
+		return err
 	}
-	_, err = file.Write(data)
-	if err != nil {
-		return 0, err
+	defer dir.Close()
+	if err := dir.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return fmt.Errorf("sync storage directory: %w", err)
 	}
-	syncErr := file.Sync()
-	if syncErr != nil {
-		return 0, syncErr
-	}
-	return entryOffset, nil
+	return nil
 }
 
-func (c *dirStorage) updateContent(fileNumber uint64, offset int64, index encoder, kind index.IndexKind, mgrID index.ManagerID, data []byte, update func()) error {
-	context := fileEncryptionForManagerContext(mgrID, kind)
-	fileEncKey := DeriveKey(fileNumber, context, c.storageMasterKey)
-	data, err := EncryptAESGCM(data, fileEncKey[:32])
-	if err != nil {
+// saveContent writes the file of a new record, then the record. When the record's write
+// fails the file stays: the record may be on disk all the same.
+func (c *dirStorage) saveContent(fileNumber uint64, index encoder, kind index.IndexKind, mgrID index.ManagerID, data []byte) (int64, error) {
+	if err := c.writeContent(fileNumber, kind, mgrID, data); err != nil {
+		return 0, err
+	}
+	return c.commitIndex(index, kind, mgrID)
+}
+
+// updateContent writes data as the file fileNumber, points the record at offset to it, and
+// removes the record's previous file. When the record's write fails both files stay, since
+// either may be the one the record on disk names.
+func (c *dirStorage) updateContent(previous, fileNumber uint64, offset int64, index encoder, kind index.IndexKind, mgrID index.ManagerID, data []byte, update func()) error {
+	if err := c.writeContent(fileNumber, kind, mgrID, data); err != nil {
 		return err
 	}
-	certFileName := fileName(fileNumber)
-	file, err := c.dir.OpenFile(certFileName, os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	err = c.rewriteIndex(offset, index, kind, mgrID)
-	if err != nil {
+	if err := c.rewriteIndex(offset, index, kind, mgrID); err != nil {
 		return err
 	}
 	update()
-	_, err = file.Write(data)
-	if err != nil {
-		return err
-	}
-	return file.Sync()
+	c.dir.Remove(fileName(previous))
+	return nil
 }
 
 func (c *dirStorage) loadContent(fileNumber uint64, mgrID index.ManagerID, kind index.IndexKind) ([]byte, error) {
@@ -1044,15 +1067,16 @@ func update[T any](c *dirStorage, locker sync.Locker, mgrMaps MapPerManager[T], 
 	if !exists {
 		return fmt.Errorf("%w: certificate with name %s does not exist", ErrNotExist, name)
 	}
-	ptr := getPointer(entry)
-	now := c.now()
-	hashkey := DeriveKey(ptr, certHashContext, c.storageMasterKey)
-	certIndex, err := generate(now, ptr, hashkey)
+	previous := getPointer(entry)
+	fileNumber := c.fileCounter
+	c.fileCounter++
+	hashkey := DeriveKey(fileNumber, certHashContext, c.storageMasterKey)
+	certIndex, err := generate(c.now(), fileNumber, hashkey)
 	if err != nil {
 		return err
 	}
 	var x any = certIndex
-	return c.updateContent(ptr, entry.FileOffset, x.(encoder), kind, id, data, func() {
+	return c.updateContent(previous, fileNumber, entry.FileOffset, x.(encoder), kind, id, data, func() {
 		entry.Value = *certIndex
 	})
 }
@@ -1160,27 +1184,6 @@ func (c *dirStorage) SaveKeyPair(id ManagerID, name string, serial SerialNumber,
 }
 
 func (c *dirStorage) UpdateKeyPair(id ManagerID, name string, serial SerialNumber, validity ValidityInfo, privData, certData []byte) error {
-	/*
-		if !validity.Consistent() {
-			return fmt.Errorf("invalid validity period")
-		}
-		c.certMapLock.Lock()
-		defer c.certMapLock.Unlock()
-		entry, exists := c.keypairs.Get(id, name)
-		if !exists {
-			return fmt.Errorf("%w: key pair with name %s does not exist", ErrNotExist, name)
-		}
-		ptr := entry.Value.Cert.Pointer.Pointer
-		now := c.now()
-		hashkey := DeriveKey(ptr, certHashContext, c.storageMasterKey)
-		keyPairIndex, err := KeyPairInformation(name, now, validity, serial, privData, certData, ptr, ptr, hashkey)
-		if err != nil {
-			return err
-		}
-		return c.updateContent(ptr, entry.FileOffset, keyPairIndex, index.IndexKind_Keypair, id, append(privData, certData...), func() {
-			entry.Value = *keyPairIndex
-		})
-	*/
 	return update(c, &c.certMapLock, c.keypairs, index.IndexKind_Keypair, id, name, validity, append(privData, certData...), func(entry *indexEntry[index.KeyPairIndex]) uint64 {
 		return entry.Value.Cert.Pointer.Pointer
 	}, func(now time.Time, fileNumber uint64, hashKey []byte) (*index.KeyPairIndex, error) {

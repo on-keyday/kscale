@@ -10,6 +10,7 @@ import (
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service/bootstraptoken"
 )
 
 // BootstrapTokenGated is the generated ABAC gate for BootstrapTokenService. It implements the full
@@ -50,6 +51,20 @@ func (s *BootstrapTokenGated) authorize(ctx context.Context, action string, args
 	return nil
 }
 
+func (s *BootstrapTokenGated) List(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionListArgsDTO) (*pbaccess.ResourceBootstrapTokenActionListResponseDTO, error) {
+	if err := s.authorize(ctx, "list", nil); err != nil {
+		return nil, err
+	}
+	return s.Inner.List(ctx, req)
+}
+
+func (s *BootstrapTokenGated) Get(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionGetArgsDTO) (*pbaccess.ResourceBootstrapTokenActionGetResponseDTO, error) {
+	if err := s.authorize(ctx, "get", []access.Attribute{access.NewAttribute("id", req.Id)}); err != nil {
+		return nil, err
+	}
+	return s.Inner.Get(ctx, req)
+}
+
 func (s *BootstrapTokenGated) Issue(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionIssueArgsDTO) (resp *pbaccess.ResourceBootstrapTokenActionIssueResponseDTO, err error) {
 	change := audit.ChangeRecord{Resource: "bootstrap_token", Action: "issue", Key: req.Domain + "/" + req.AppName, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
@@ -63,9 +78,9 @@ func (s *BootstrapTokenGated) Issue(ctx context.Context, req *pbaccess.ResourceB
 }
 
 func (s *BootstrapTokenGated) Revoke(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionRevokeArgsDTO) (resp *pbaccess.ResourceBootstrapTokenActionRevokeResponseDTO, err error) {
-	change := audit.ChangeRecord{Resource: "bootstrap_token", Action: "revoke", Outcome: audit.ChangeDenied}
+	change := audit.ChangeRecord{Resource: "bootstrap_token", Action: "revoke", Key: bootstraptoken.RevokeAuditKey(req), Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
-	if err := s.authorize(ctx, "revoke", []access.Attribute{access.NewAttribute("token", req.Token)}); err != nil {
+	if err := s.authorize(ctx, "revoke", []access.Attribute{access.NewAttribute("id", req.Id)}); err != nil {
 		return nil, err
 	}
 	change.Outcome = audit.ChangeFailed // unless Inner returns

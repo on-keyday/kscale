@@ -8,7 +8,6 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,14 +24,6 @@ import (
 	"github.com/on-keyday/objtrsf/objproto"
 )
 
-type bootstrapInfo struct {
-	token            []byte
-	exp              time.Time
-	certExp          time.Duration
-	usage            string
-	commonNameSuffix string
-}
-
 type CA struct {
 	privateKey crypto.Signer
 	caCert     *x509.Certificate
@@ -48,8 +39,8 @@ type CA struct {
 	// presented is the certificate each name presented last (presented.go). caLock held.
 	presented map[string]PresentedCertificate
 
-	bootstrapLock sync.Mutex
-	bootstrapInfo map[string]bootstrapInfo
+	// tokens are the bootstrap tokens by id, as in the storage (bootstrap_token.go). caLock held.
+	tokens map[string]*bootstrapToken
 
 	// RenewCertExp resolves the validity period a RENEWED certificate gets, from the app
 	// (usage) and CommonName of the one being renewed. Returning 0 — or leaving this nil —
@@ -137,12 +128,6 @@ func (ca *CA) GetCertificateCount() int {
 	return ca.storage.GetCertificateCount(ca.mgrID)
 }
 
-func (ca *CA) GetBootstrapTokenCount() int {
-	ca.bootstrapLock.Lock()
-	defer ca.bootstrapLock.Unlock()
-	return len(ca.bootstrapInfo)
-}
-
 type CertificateInfo struct {
 	CommonName   string
 	SerialNumber string
@@ -222,7 +207,7 @@ func NewFromCAState(data []byte, c storage.CertificateStorage, caStatePath strin
 
 func newFromCAStateAt(data []byte, c storage.CertificateStorage, caStatePath string, caStateSecret []byte, now time.Time) (*CA, error) {
 	ca := &CA{
-		bootstrapInfo: make(map[string]bootstrapInfo),
+		tokens:        make(map[string]*bootstrapToken),
 		storage:       c,
 		caStatePath:   caStatePath,
 		caStateSecret: caStateSecret,
@@ -288,6 +273,7 @@ func newFromCAStateAt(data []byte, c storage.CertificateStorage, caStatePath str
 	ca.caCert = parsedCert
 	ca.serialNum = serial
 	ca.mgrID = s.ManagerID
+	ca.loadBootstrapTokens()
 	if storageAhead || serialRaised {
 		slog.Warn("CA state was behind its storage; catching the state up (expected after a crash, a failed CA state save, or a storage write whose index header reached the disk before the write failed)",
 			"storage_record_counter", ca.storage.GetRecordCounter(), "state_record_counter", s.RecordCounter,
@@ -389,7 +375,7 @@ func newSelfSignedCAAt(privateKey crypto.Signer, commonName string, certStorage 
 		privateKey:    privateKey,
 		caCert:        parsed,
 		serialNum:     big.NewInt(2),
-		bootstrapInfo: make(map[string]bootstrapInfo),
+		tokens:        make(map[string]*bootstrapToken),
 		storage:       certStorage,
 		caStatePath:   caStatePath,
 		caStateSecret: caStateSecret,
@@ -452,13 +438,6 @@ func (ca *CA) CAInfo() CAInfo {
 }
 
 var ErrOnMigration = fmt.Errorf("certificate storage is on migration")
-
-func (ca *CA) RevokeBootstrapToken(token []byte) error {
-	ca.bootstrapLock.Lock()
-	delete(ca.bootstrapInfo, string(token))
-	ca.bootstrapLock.Unlock()
-	return nil
-}
 
 func (ca *CA) RevokeCertificate(commonName string) error {
 	deleted, err := ca.revokeCertificate(commonName)
@@ -806,6 +785,20 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 	if ca.storage == nil { // on migration, storage can be nil
 		return nil, ErrOnMigration
 	}
+	return ca.issueCertificate(commonName, pubKey, appName, expires, issueOptions{})
+}
+
+type issueOptions struct {
+	// replace the unexpired certificate the name holds, instead of refusing.
+	replace bool
+	// beforeSave, when not nil, runs once nothing but a failed write can stop the
+	// certificate from being issued, and before anything is written. An error stops it.
+	beforeSave func(serial storage.SerialNumber, certDER []byte) error
+}
+
+// issueCertificate is IssueCertificate with caLock held and storage not nil. Every return
+// after beforeSave has saved the CA state.
+func (ca *CA) issueCertificate(commonName string, pubKey any, appName string, expires time.Duration, opts issueOptions) ([]byte, error) {
 	template, err := ca.makeCertificateTemplate(commonName, pubKey, appName, expires)
 	if err != nil {
 		return nil, fmt.Errorf("failed to make certificate template: %w", err)
@@ -821,8 +814,8 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 	// A fresh enrollment starts without a previous certificate. One can be left behind when the
 	// name's certificate was removed without it (expiry, a failed cleanup on revoke); it
 	// names a certificate of an earlier holder and must not authenticate against this one. When
-	// the name still holds an unexpired certificate, SaveCertificate below refuses, so leave
-	// its record alone.
+	// the name still holds an unexpired certificate, it is refused here, and its record left
+	// alone.
 	//
 	// A name whose certificate has expired takes the new certificate in place of the old
 	// one. The storage keeps an expired record for a while (so an expired certificate can
@@ -830,7 +823,15 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 	// would be refused until the record is pruned.
 	validity := storage.ValidityInfo{NotBefore: template.NotBefore, NotAfter: template.NotAfter}
 	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, commonName)
-	replace := err == nil && ca.clock().After(time.Unix(int64(idx.Common.NotAfter.Seconds), 0))
+	replace := err == nil && (opts.replace || ca.clock().After(time.Unix(int64(idx.Common.NotAfter.Seconds), 0)))
+	if err == nil && !replace {
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_NAME_IN_USE, fmt.Errorf("%w: %q holds an unexpired certificate", storage.ErrExist, commonName))
+	}
+	if opts.beforeSave != nil {
+		if err := opts.beforeSave(serial, certDER); err != nil {
+			return nil, errors.Join(err, ca.saveCAState())
+		}
+	}
 	if errors.Is(err, storage.ErrNotExist) || replace {
 		if err := ca.dropPrevCert(commonName); err != nil {
 			return nil, errors.Join(fmt.Errorf("failed to drop stale previous certificate: %w", err), ca.saveCAState())
@@ -842,13 +843,8 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 		err = ca.storage.SaveCertificate(ca.mgrID, commonName, serial, validity, certDER)
 	}
 	if err != nil {
-		nameInUse := errors.Is(err, storage.ErrExist)
-		// dropPrevCert above may have written; the saved state must match storage's counter.
-		err = errors.Join(fmt.Errorf("failed to save issued certificate: %w", err), ca.saveCAState())
-		if nameInUse {
-			return nil, refuse(pbca.HandshakeRejectCode_REJECT_NAME_IN_USE, err)
-		}
-		return nil, err
+		// The writes above may have changed the storage; the saved state must match its counter.
+		return nil, errors.Join(fmt.Errorf("failed to save issued certificate: %w", err), ca.saveCAState())
 	}
 	if err := ca.saveCAState(); err != nil {
 		return nil, fmt.Errorf("failed to save CA state: %w", err)
@@ -884,36 +880,6 @@ func (ca *CA) VerifyCertificate(certDER []byte, app string, validateApp func(cer
 		return nil, err
 	}
 	return cert, nil
-}
-
-func (ca *CA) GenerateBootstrapToken(duration time.Duration, app string, commonNameSuffix string, certExp time.Duration) ([]byte, error) {
-	token := make([]byte, 16)
-	_, err := rand.Read(token)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate bootstrap token: %w", err)
-	}
-	ca.bootstrapLock.Lock()
-	ca.bootstrapInfo[string(token)] = bootstrapInfo{
-		token:            token,
-		exp:              time.Now().Add(duration),
-		usage:            app,
-		commonNameSuffix: commonNameSuffix,
-		certExp:          certExp,
-	}
-	ca.bootstrapLock.Unlock()
-	return token, nil
-}
-
-func (ca *CA) DeleteExpiredBootstrapTokens(logger *slog.Logger) {
-	ca.bootstrapLock.Lock()
-	now := time.Now()
-	for token, info := range ca.bootstrapInfo {
-		if now.After(info.exp) {
-			logger.Info("deleting expired bootstrap token", "token", base64.StdEncoding.EncodeToString(info.token), "usage", info.usage)
-			delete(ca.bootstrapInfo, token)
-		}
-	}
-	ca.bootstrapLock.Unlock()
 }
 
 func (ca *CA) DeleteExpiredCertificates(logger *slog.Logger) error {
@@ -993,24 +959,22 @@ func (ca *CA) bootStrapHandshake(
 	req *pbca.HandshakeRequest, validateCommonName func(cn string) error) (commonName string, err error) {
 	token := req.Token
 	app := req.App
-	// Before the token is spent: nothing can be issued during a migration, and the client is
-	// told to try again.
-	ca.caLock.Lock()
-	migrating := ca.storage == nil
-	ca.caLock.Unlock()
-	if migrating {
-		logger.Error("bootstrap during a storage migration")
-		return "", ErrOnMigration
+	commonName = req.CommonName
+	logger = logger.With("token_id", BootstrapTokenID(token))
+	from := active.ConnectionID().Addr.String()
+	defer func() {
+		if err != nil {
+			ca.noteTokenFailure(token, req.CommonName, from, err)
+		}
+	}()
+	// A failed check leaves the token as it is; enrollWithToken uses it (bootstrap_token.go).
+	info, err := ca.checkToken(token, commonName)
+	if err != nil {
+		logger.Error("bootstrap token refused", "remote", active.ConnectionID(), "error", err)
+		return "", err
 	}
-	ca.bootstrapLock.Lock()
-	info, exists := ca.bootstrapInfo[string(token)]
-	delete(ca.bootstrapInfo, string(token))
-	ca.bootstrapLock.Unlock()
-	if !exists || time.Now().After(info.exp) {
-		logger.Error("invalid or expired bootstrap token")
-		return "", refuse(pbca.HandshakeRejectCode_REJECT_TOKEN_INVALID, fmt.Errorf("invalid or expired bootstrap token"))
-	}
-	logger.Info("valid bootstrap token received", "remote", active.ConnectionID(), "token", base64.StdEncoding.EncodeToString(token))
+	logger.Info("valid bootstrap token received", "remote", active.ConnectionID())
+	usage, suffix := string(info.App), string(info.CnSuffix)
 	pkeyKind := req.PubkeyKind
 	if pkeyKind == "" {
 		logger.Error("invalid pubkey_kind in bootstrap object")
@@ -1021,26 +985,25 @@ func (ca *CA) bootStrapHandshake(
 		logger.Error("invalid pubkey in bootstrap object")
 		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid pubkey in bootstrap object"))
 	}
-	commonName = req.CommonName
 	if commonName == "" {
 		logger.Error("invalid common_name in bootstrap object")
 		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid common_name in bootstrap object"))
 	}
-	if !strings.HasSuffix(commonName, info.commonNameSuffix) || commonName == info.commonNameSuffix {
-		logger.Error("common name suffix mismatch", "expected_suffix", info.commonNameSuffix, "got", commonName)
-		return "", refuse(pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED, fmt.Errorf("common name suffix mismatch: expected %s, got %s", info.commonNameSuffix, commonName))
+	if !strings.HasSuffix(commonName, suffix) || commonName == suffix {
+		logger.Error("common name suffix mismatch", "expected_suffix", suffix, "got", commonName)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED, fmt.Errorf("common name suffix mismatch: expected %s, got %s", suffix, commonName))
 	}
 	sign := req.Sig
 	if len(sign) == 0 {
 		logger.Error("invalid signature in bootstrap object")
 		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid signature in bootstrap object"))
 	}
-	if info.usage != app {
-		logger.Error("bootstrap token usage mismatch", "expected", info.usage, "got", app)
-		return "", refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("bootstrap token usage mismatch: expected %s, got %s", info.usage, app))
+	if usage != app {
+		logger.Error("bootstrap token usage mismatch", "expected", usage, "got", app)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("bootstrap token usage mismatch: expected %s, got %s", usage, app))
 	}
 	transcript := active.GetTranscript()
-	signed := concatBootStrap(pubKeyBytes, commonName, info.token, info.usage, transcript)
+	signed := concatBootStrap(pubKeyBytes, commonName, token, usage, transcript)
 	var pubKey any
 	switch pkeyKind {
 	case "ed25519":
@@ -1057,12 +1020,12 @@ func (ca *CA) bootStrapHandshake(
 		logger.Error("common name validation failed", "error", err)
 		return "", refuse(pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED, fmt.Errorf("common name validation failed: %w", err))
 	}
-	certDER, err := ca.IssueCertificate(commonName, pubKey, info.usage, info.certExp)
+	certDER, err := ca.enrollWithToken(token, commonName, pubKey, from)
 	if err != nil {
 		logger.Error("failed to issue certificate", "error", err)
 		return "", err
 	}
-	bootSignature := concatBootStrap(certDER, commonName, info.token, app, transcript)
+	bootSignature := concatBootStrap(certDER, commonName, token, app, transcript)
 	err = ca.sendCASignedResponse(logger, "bootstrap", bootSignature, active)
 	if err != nil {
 		return "", err

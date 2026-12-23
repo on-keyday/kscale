@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/client"
 )
 
@@ -37,5 +39,39 @@ func TestRootIssuer_WritesCAPinBesideToken(t *testing.T) {
 	}
 	if string(got) != want+"\n" || len(pin.Pins) != 1 {
 		t.Fatalf("pin file = %q, want %q", got, want+"\n")
+	}
+}
+
+// One tick of the root issuer, as at a control plane start.
+func startRootIssuer(caObj *ca.CA, dir string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	runRootIssuer(ctx, caObj, dir, time.Minute, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// Tokens survive a restart: the one in the file is kept, and one whose file was never
+// written does not hold up the next.
+func TestRootIssuer_Restart(t *testing.T) {
+	dir := t.TempDir()
+	caObj, err := setupCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := client.BootstrapTokenPath(dir, "admin")
+	startRootIssuer(caObj, dir)
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startRootIssuer(caObj, dir)
+	if again, err := os.ReadFile(path); err != nil || !bytes.Equal(again, first) {
+		t.Fatalf("a restart replaced a usable token (err=%v)", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	startRootIssuer(caObj, dir)
+	if next, err := os.ReadFile(path); err != nil || bytes.Equal(next, first) {
+		t.Fatalf("no new token after the file was lost: %v", err)
 	}
 }

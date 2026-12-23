@@ -9,8 +9,9 @@ import (
 )
 
 // Snapshot is the CA's persistent state at one point in time, in the form it has on
-// disk: encrypted with the CA secret, which is not part of it. Bootstrap tokens are not
-// either: they live in memory only and do not survive a restart.
+// disk: encrypted with the CA secret, which is not part of it. The storage holds the
+// records of the bootstrap tokens (their hashes, not the tokens); a restore revokes the
+// ones that were still usable (RevokeBootstrapTokensAfterRestore).
 type Snapshot struct {
 	At      time.Time
 	State   []byte            // the CA state file

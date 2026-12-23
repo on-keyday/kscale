@@ -276,13 +276,20 @@ func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, 
 	mgmtSuffix := "manager.ca.admin." + demo.Domain
 	tokenPath := client.BootstrapTokenPath(dataDir, "admin")
 	pinPath := client.CAPinPath(dataDir, "admin")
+	// fileToken is the state of the token in the file, "" when the file or the CA's record of
+	// the token is gone, or the token has expired.
+	fileToken := func() ca.BootstrapTokenState {
+		b, err := os.ReadFile(tokenPath)
+		if err != nil {
+			return ""
+		}
+		if t, ok := caObj.BootstrapToken(ca.BootstrapTokenID(b)); ok && time.Now().Before(t.ExpiresAt) {
+			return t.State
+		}
+		return ""
+	}
+	startup := true
 	tick := func() {
-		// Drop expired tokens first: GetBootstrapTokenCount counts expired entries, so
-		// a first-admin token that is issued but never used would otherwise wedge the
-		// gate below forever (no admin + an expired-but-counted token => never re-issue,
-		// and no admin means no way to run a manual gc). Cleaning here keeps the
-		// root-issuer self-healing — including when the admin later disappears.
-		caObj.DeleteExpiredBootstrapTokens(logger)
 		mgmt, err := caObj.GetSuffixCommonNames(mgmtSuffix)
 		if err != nil {
 			logger.Error("root issuer: failed to count admins", "error", err)
@@ -296,11 +303,19 @@ func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, 
 			}
 		}
 		if adminExists {
-			_ = os.Remove(tokenPath) // an admin exists; drop the now-stale token file
+			// An admin exists; drop the now-stale token file, unless its certificate may not
+			// have reached it: then it enrolls again with the same token.
+			if fileToken() != ca.BootstrapTokenUnconfirmed {
+				_ = os.Remove(tokenPath)
+			}
 			return
 		}
-		if caObj.GetBootstrapTokenCount() > 0 {
-			return // a token is already outstanding — wait for it to be used or expire
+		// A token is already outstanding: wait for it to be used or expire. (The count leaves
+		// expired tokens out, so one that is never used does not stop the next.) At startup
+		// only the token in the file counts: tokens survive a restart, and the last run may
+		// have ended between issuing one and writing it.
+		if caObj.GetBootstrapTokenCount() > 0 && (!startup || fileToken() == ca.BootstrapTokenUnused) {
+			return
 		}
 		// The pin before the token: a client that finds the token finds its pin
 		// beside it. The pin is public, so a copy of the token's directory carries
@@ -316,13 +331,17 @@ func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, 
 		}
 		if err := os.WriteFile(tokenPath, token, 0o600); err != nil {
 			logger.Error("root issuer: failed to write token", "error", err)
+			if _, err := caObj.RevokeBootstrapToken(ca.BootstrapTokenID(token)); err != nil {
+				logger.Error("root issuer: failed to revoke the token it could not write", "error", err)
+			}
 			return
 		}
-		logger.Info("root issuer: issued first-admin bootstrap token", "path", tokenPath, "ttl", tokenTTL.String())
+		logger.Info("root issuer: issued first-admin bootstrap token", "path", tokenPath, "token_id", ca.BootstrapTokenID(token), "ttl", tokenTTL.String())
 	}
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
 	tick() // immediately on startup
+	startup = false
 	for {
 		select {
 		case <-ctx.Done():
@@ -543,8 +562,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 
 	// Evict stale endpoint state (handshakes / inactive connections / proxies) and expired
 	// CA material periodically — ksdk's agent/system/cleaner ran these every 10s; without
-	// them the endpoint + CA storage grow unboundedly. (DeleteExpiredBootstrapTokens is
-	// also run by the root-issuer, but a viewer/monitor-only CP never starts that loop.)
+	// them the endpoint + CA storage grow unboundedly. (DeleteExpiredBootstrapTokens
+	// also drops the records of tokens that expired a while ago.)
 	safe.Go(logger, "endpoint-cleaner", func() { epclean.Run(ctx, ep, logger) })
 	safe.Go(logger, "ca-gc", func() {
 		t := time.NewTicker(time.Minute)
@@ -803,7 +822,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// below takes every connection's roles from it.
 	roleBindings := &rolebinding.Service{Handlers: stores.roleBinding, Domain: demo.Domain, Logger: logger}
 	service.RegisterRoleBinding(mgr, gd, roleBindings)
-	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
+	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, Tokens: caObj.ListBootstrapTokens, Token: caObj.BootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
 	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx, SiteUses: edgeSiteStore.UsesFiles, ManagedBy: edgeCertStore.ManagedBy})

@@ -1652,17 +1652,59 @@ resources:
               # it showed>"), so a check can be audited against the tool calls.
               - name: verified_by
                 type: string
-    # bootstrap_token: carved from the ca_management facade. An operation-only
-    # resource (no schema/CRUD): issue mints a token (returns the secret) and
-    # revoke presents a token to revoke it — the CA has no token list/get, so this
-    # exercises hand-declared operation actions alongside the synthesized-CRUD
-    # resources, plus time.Duration args (Duration hold) that the bootstrap policy
-    # gates with duration_lte.
+    # bootstrap_token: carved from the ca_management facade. issue mints a token and
+    # returns the secret, once; list/get show every token by its public id, never the
+    # secret, and what became of it, until a week after it expired; revoke makes one
+    # unusable (ca/bootstrap_token.go).
     - name: bootstrap_token
       description: A CA bootstrap (enrollment) token
       command_name: bootstrap-token
       kind: resource
       rpc_service: true
+      schema:
+          key: id
+          verbs: [list, get]
+          fields:
+              # the start of the token's SHA-256, in hex: "sha256sum" of a token file
+              # begins with it
+              - name: id
+                type: string
+              # unused; unconfirmed (a certificate was issued with it, and not presented
+              # yet); used; revoked; expired (without being used)
+              - name: state
+                type: string
+              - name: app_name
+                type: string
+              # what the enrolling common name has to end with
+              - name: common_name_suffix
+                type: string
+              - name: issued_at
+                type: time.Time
+              - name: expires_at
+                type: time.Time
+              # the times below are RFC 3339 in UTC, "" = it did not happen
+              - name: used_by
+                type: string
+              - name: used_at
+                type: string
+              - name: used_from
+                type: string
+              # issued with it; more than 1 = it enrolled used_by again, each time
+              # replacing a certificate that had not been presented
+              - name: certificates
+                type: uint32
+              # when the certificate was first presented, which spends the token
+              - name: confirmed_at
+                type: string
+              - name: revoked_at
+                type: string
+              # refused attempts to enroll with it, since the control plane started
+              - name: failed_attempts
+                type: uint32
+              - name: last_failure
+                type: string
+              - name: last_failure_at
+                type: string
       actions:
           - name: issue
             command_name: issue
@@ -1690,15 +1732,28 @@ resources:
                     # hand out with the token as <data>/bootstrap.<role>.ca-pin
                     - name: ca_pin
                       type: string
+                    # its public id, for list, get and revoke
+                    - name: id
+                      type: string
+          # revoke takes the id, or the token itself. The change record has the id either way.
           - name: revoke
             command_name: revoke
-            # no audit_key: the only arg is the token itself, a secret
+            audit_key_func: bootstraptoken.RevokeAuditKey
             args:
                 - name: token
+                  type: string
+                  sensitive: true
+                - name: id
                   type: string
             response:
                 fields:
                     - name: token
+                      type: string
+                    - name: id
+                      type: string
+                    # the name that enrolled with it before the revoke, "" = none. Its
+                    # certificate stays valid: delete it to take the name out.
+                    - name: used_by
                       type: string
     # connection: carved from dp_management's list_connections. A read-only
     # (query/stream) resource — a verb subset of [list, get, watch] with no write

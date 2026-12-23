@@ -45,6 +45,9 @@ import (
 // failed renewal here is only logged, with the cert's NotAfter; the cached cert is still
 // good and is returned, read again from savePath in case another process renewed it
 // meanwhile (newerSaved).
+//
+// An enrollment is returned only once it is saved at savePath ("" = do not save), and
+// processes that share savePath enroll one at a time: the others return what the first saved.
 func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy) (*ca.BootstrapInfo, error) {
 	var renewErr error
 	if savePath != "" {
@@ -92,6 +95,23 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 			renewErr = fmt.Errorf("renew expired cached certificate: %w", err)
 		}
 	}
+	if savePath != "" {
+		// One process at a time, renewals included. A second enrollment with the same token
+		// replaces the first one's certificate at the control plane, and whichever process
+		// saved last would decide which of the two stays in the file.
+		unlock, err := lockRenewal(ctx, savePath)
+		if err != nil {
+			return nil, fmt.Errorf("enroll: lock: %w", err)
+		}
+		defer unlock()
+		if saved := loadSaved(savePath); saved != nil && !certExpired(saved, time.Now()) {
+			slog.Info("using the certificate another process enrolled or renewed meanwhile", "common_name", commonName, "path", savePath)
+			return saved, nil
+		}
+		if err := checkSavable(savePath); err != nil {
+			return nil, fmt.Errorf("enroll: the certificate could not be saved, so none is requested: %w", err)
+		}
+	}
 	boot, err := ca.BootstrapProtocol(ctx, cid, ep, "ed25519", commonName, token, app, pin)
 	if err != nil {
 		err = fmt.Errorf("bootstrap enroll: %w", err)
@@ -102,8 +122,15 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 		return nil, err
 	}
 	if savePath != "" {
-		if dumped, err := boot.DumpResult(); err == nil {
-			_ = writeFileAtomic(savePath, dumped, 0o600)
+		// Without the saved certificate the caller must not connect: the first handshake with
+		// it spends the token, and this identity would then be lost with the process. Until
+		// then the same token enrolls the same name again.
+		dumped, err := boot.DumpResult()
+		if err != nil {
+			return nil, fmt.Errorf("enroll: dump: %w", err)
+		}
+		if err := writeFileAtomic(savePath, dumped, 0o600); err != nil {
+			return nil, fmt.Errorf("enroll: save: %w", err)
 		}
 	}
 	return boot, nil

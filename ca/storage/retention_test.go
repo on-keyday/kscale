@@ -153,7 +153,7 @@ func TestMigrationKeepsRetention(t *testing.T) {
 }
 
 // An expired record that was never pruned still has its file. Its number must not be handed
-// out again after a reload, or the next save fails with "file exists".
+// out again after a reload, or the next save overwrites it.
 func TestSkippedRecordFileNumberNotReused(t *testing.T) {
 	e := newRetentionEnv(t)
 	st := e.open(t, 0)
@@ -165,6 +165,11 @@ func TestSkippedRecordFileNumberNotReused(t *testing.T) {
 	now := time.Now()
 	if err := st.SaveCertificate(e.mgr, "new", storage.MustNewSerialNumber(2), storage.ValidityInfo{NotBefore: now, NotAfter: now.Add(time.Hour)}, []byte("y")); err != nil {
 		t.Fatalf("save after reloading past an unpruned expired record: %v", err)
+	}
+	st.Close()
+	st = e.open(t, 2*time.Hour)
+	if got, err := st.LoadCertificate(e.mgr, "old"); err != nil || string(got) != "x" {
+		t.Fatalf("the expired record's content after the save: %q, %v", got, err)
 	}
 }
 

@@ -36,7 +36,8 @@ control plane restart drops that of a name without a certificate), issue a boots
 and enroll it as a new node.
 
 An unused bootstrap token is not revoked: it belongs to a dataplane type, not to a node,
-and can enroll any name of that type until it expires.
+and can enroll any name of that type until it expires. `bootstrap-token --op list` shows
+the unused ones; `--op revoke --id <id>` revokes one ([bootstrap-token.md](bootstrap-token.md)).
 
 ## A node that is not declared
 

@@ -2755,11 +2755,21 @@ func RegisterAgentMemoryServiceServer(reg rpc.Registry, impl AgentMemoryServiceS
 }
 
 type BootstrapTokenServiceServer interface {
+	List(context.Context, *access.ResourceBootstrapTokenActionListArgsDTO) (*access.ResourceBootstrapTokenActionListResponseDTO, error)
+	Get(context.Context, *access.ResourceBootstrapTokenActionGetArgsDTO) (*access.ResourceBootstrapTokenActionGetResponseDTO, error)
 	Issue(context.Context, *access.ResourceBootstrapTokenActionIssueArgsDTO) (*access.ResourceBootstrapTokenActionIssueResponseDTO, error)
 	Revoke(context.Context, *access.ResourceBootstrapTokenActionRevokeArgsDTO) (*access.ResourceBootstrapTokenActionRevokeResponseDTO, error)
 }
 
 type UnimplementedBootstrapTokenServiceServer struct {
+}
+
+func (s *UnimplementedBootstrapTokenServiceServer) List(context.Context, *access.ResourceBootstrapTokenActionListArgsDTO) (*access.ResourceBootstrapTokenActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.BootstrapTokenService.List not implemented")
+}
+
+func (s *UnimplementedBootstrapTokenServiceServer) Get(context.Context, *access.ResourceBootstrapTokenActionGetArgsDTO) (*access.ResourceBootstrapTokenActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.BootstrapTokenService.Get not implemented")
 }
 
 func (s *UnimplementedBootstrapTokenServiceServer) Issue(context.Context, *access.ResourceBootstrapTokenActionIssueArgsDTO) (*access.ResourceBootstrapTokenActionIssueResponseDTO, error) {
@@ -2771,12 +2781,22 @@ func (s *UnimplementedBootstrapTokenServiceServer) Revoke(context.Context, *acce
 }
 
 type BootstrapTokenServiceClient interface {
+	List(context.Context, *access.ResourceBootstrapTokenActionListArgsDTO) (*access.ResourceBootstrapTokenActionListResponseDTO, error)
+	Get(context.Context, *access.ResourceBootstrapTokenActionGetArgsDTO) (*access.ResourceBootstrapTokenActionGetResponseDTO, error)
 	Issue(context.Context, *access.ResourceBootstrapTokenActionIssueArgsDTO) (*access.ResourceBootstrapTokenActionIssueResponseDTO, error)
 	Revoke(context.Context, *access.ResourceBootstrapTokenActionRevokeArgsDTO) (*access.ResourceBootstrapTokenActionRevokeResponseDTO, error)
 }
 
 type DefaultBootstrapTokenServiceClient struct {
 	stream *wire.StreamSource
+}
+
+func (c *DefaultBootstrapTokenServiceClient) List(arg0 context.Context, arg1 *access.ResourceBootstrapTokenActionListArgsDTO) (*access.ResourceBootstrapTokenActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceBootstrapTokenActionListArgsDTO, access.ResourceBootstrapTokenActionListResponseDTO](arg0, "ksdk.rpc.BootstrapTokenService", "List", c.stream, arg1)
+}
+
+func (c *DefaultBootstrapTokenServiceClient) Get(arg0 context.Context, arg1 *access.ResourceBootstrapTokenActionGetArgsDTO) (*access.ResourceBootstrapTokenActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceBootstrapTokenActionGetArgsDTO, access.ResourceBootstrapTokenActionGetResponseDTO](arg0, "ksdk.rpc.BootstrapTokenService", "Get", c.stream, arg1)
 }
 
 func (c *DefaultBootstrapTokenServiceClient) Issue(arg0 context.Context, arg1 *access.ResourceBootstrapTokenActionIssueArgsDTO) (*access.ResourceBootstrapTokenActionIssueResponseDTO, error) {
@@ -2792,6 +2812,30 @@ func NewBootstrapTokenServiceClient(stream *wire.StreamSource) BootstrapTokenSer
 }
 
 func RegisterBootstrapTokenServiceServer(reg rpc.Registry, impl BootstrapTokenServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.BootstrapTokenService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceBootstrapTokenActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.BootstrapTokenService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceBootstrapTokenActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
 	reg.RegisterMethod("ksdk.rpc.BootstrapTokenService", "Issue",
 		func(ctx context.Context, body []byte) ([]byte, error) {
 			req := &access.ResourceBootstrapTokenActionIssueArgsDTO{}

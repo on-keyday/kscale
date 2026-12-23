@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -293,10 +294,20 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("sync directory of %s: %w", path, err)
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	// A file system that cannot sync a directory at all lost nothing here (as in ca/storage).
+	if err := dir.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
 		return fmt.Errorf("sync directory of %s: %w", path, err)
 	}
 	return nil
+}
+
+// checkSavable writes a file next to savePath the way the certificate will be written, and
+// removes it. An enrollment that cannot be saved uses up one of the few certificates its
+// token may get, so a full or read-only disk has to show before it.
+func checkSavable(savePath string) error {
+	probe := savePath + ".probe"
+	defer os.Remove(probe)
+	return writeFileAtomic(probe, make([]byte, 16<<10), 0o600) // more than a certificate with its CAs takes
 }
 
 // newerSaved returns the certificate saved at savePath when it expires later than boot's,

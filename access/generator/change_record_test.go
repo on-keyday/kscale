@@ -105,7 +105,6 @@ func TestAuditKeyMustBeAKnownNonSensitiveArg(t *testing.T) {
 func TestShippedChangesHaveAnAuditKey(t *testing.T) {
 	keyless := []string{
 		"certificate.garbage_collect", // acts on whatever has expired
-		"bootstrap_token.revoke",      // its only arg is the token itself, a secret
 	}
 	d := loadRealDefinition(t)
 	var got []string
@@ -118,7 +117,7 @@ func TestShippedChangesHaveAnAuditKey(t *testing.T) {
 			if !r.recordsChange(&a) {
 				continue
 			}
-			if len(r.auditKeyArgs(&a)) == 0 {
+			if auditKeyExpr(r, &a) == "" {
 				got = append(got, r.Name+"."+a.Name)
 			}
 		}

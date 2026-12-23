@@ -114,6 +114,11 @@ type Action struct {
 	// schema's key. Needed only on hand-declared actions of a resource whose key is
 	// not among their args. A secret-bearing arg must not be named here.
 	AuditKey StringOrArray `json:"audit_key,omitempty"`
+	// AuditKeyFunc, instead of AuditKey, names a package-qualified Go func (the package
+	// listed in gatePolicyValueImports) that gives the key from the request:
+	// func(*ArgsDTO) string. For an action that takes its object in more than one form, or
+	// by a secret. The result is logged: it must not contain a secret.
+	AuditKeyFunc string `json:"audit_key_func,omitempty"`
 }
 
 // readOnlyActions are the actions that change nothing, so the gate writes no change
@@ -144,6 +149,12 @@ func (r *ResourceTemplate) recordsChange(a *Action) bool {
 // auditKeyArgs returns the args that identify the object a changes: AuditKey, or
 // the schema's key when a takes it; none otherwise.
 func (r *ResourceTemplate) auditKeyArgs(a *Action) []*ActionArg {
+	if a.AuditKeyFunc != "" {
+		if len(a.AuditKey) > 0 {
+			panic(fmt.Errorf("resource %q action %q: set audit_key or audit_key_func, not both", r.Name, a.Name))
+		}
+		return nil
+	}
 	names := []string(a.AuditKey)
 	explicit := len(names) > 0
 	if !explicit && r.Schema != nil {

@@ -1,13 +1,15 @@
 {
-    "name": "AllowRevokeBootstrapToken",
+    "name": "BootstrapTokenManager",
     "policy": "Allow",
     "resource": "bootstrap_token",
     "action": [
+        "list",
+        "get",
         "revoke"
     ],
     "or": [
         {
-            "name": "CanRevokeBootstrapToken",
+            "name": "CanManageBootstrapTokens",
             "and": [
                 {
                     "name": "UserAuthorityIsCAManager",

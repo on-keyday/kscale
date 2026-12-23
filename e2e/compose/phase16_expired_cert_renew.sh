@@ -12,7 +12,8 @@
 # (the certificate expires meanwhile); start the CP.
 # Checks:
 #   - exp1 joins the restarted CP (CP log, common_name=exp1...) within 120s;
-#   - its log shows that the expired cached certificate was renewed.
+#   - its log shows that the expired cached certificate was renewed;
+#   - its bootstrap token shows as used by it, and another can be revoked by its id.
 # SYSTEM docker only.
 set -e
 cd "$(dirname "$0")"
@@ -68,3 +69,17 @@ echo "PASS: exp1 rejoined the restarted CP"
 $DC --profile expired logs --no-log-prefix expnode 2>&1 | grep -q "using a renewed certificate in place of the expired cache" ||
 	fail "exp1 rejoined, but its log shows no renewal of the expired certificate"
 echo "PASS: exp1 renewed its expired certificate (no bootstrap token)"
+
+echo "=== the token's record: by id, without the secret, over the CP restart ==="
+id=$(echo "$tok" | base64 -d | sha256sum | cut -c1-16)
+rec=$(cli --resource bootstrap-token --op get --id "$id")
+echo "$rec" | grep -q '"used"' && echo "$rec" | grep -q "$NODE" || fail "the record of token $id does not show who used it: $rec"
+list=$(cli --resource bootstrap-token --op list)
+echo "$list" | grep -q "$id" || fail "token $id is not in the list: $list"
+unused=$(cli --resource bootstrap-token --op issue --duration 5m --appName net \
+	--domain net.dp.system.kscale.local --expires_period 1h |
+	python3 -c 'import sys,json; t=sys.stdin.read(); print(json.loads(t[t.index("{"):])["id"])') || fail "issue returned no id"
+cli --resource bootstrap-token --op revoke --id "$unused" >/dev/null
+cli --resource bootstrap-token --op get --id "$unused" | grep -q '"revoked"' || fail "token $unused was not revoked by its id"
+if { echo "$list"; $DC logs --no-log-prefix cp 2>&1; } | grep -qF "$tok"; then fail "the token's secret is in the list or the CP's log"; fi
+echo "PASS: tokens are listed and revoked by id, and the secret is in neither the list nor the CP's log"

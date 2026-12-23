@@ -1,0 +1,35 @@
+config.go.package = "tokenwire"
+
+# What the CA keeps about one bootstrap token (ca/bootstrap_token.go), as a blob in its
+# storage under the token's id. The token itself, the secret, is not in it: only its
+# SHA-256. Times are Unix milliseconds, 0 = it did not happen.
+
+enum TokenState:
+    :u8
+    unused = 0
+    unconfirmed = 1 # a certificate was issued with it and has not been presented yet
+    used = 2        # that certificate was presented: the token is spent
+    revoked = 3
+
+format TokenRecord:
+    version :u8
+    version == 1
+    status :TokenState
+    token_sha256 :[32]u8
+    issued_at :u64
+    expires_at :u64
+    cert_validity_ns :u64 # of the certificates issued with it
+    app_len :u8
+    app :[app_len]u8
+    cn_suffix_len :u8
+    cn_suffix :[cn_suffix_len]u8
+    # The enrollment it was used for; empty while it is unused.
+    used_at :u64
+    used_by_len :u8
+    used_by :[used_by_len]u8 # the common name
+    used_from_len :u8
+    used_from :[used_from_len]u8 # the peer's address
+    cert_sha256 :[32]u8 # the last certificate issued with it
+    cert_serial :[20]u8 # its serial, as in the storage's index
+    cert_count :u8 # certificates issued with it
+    closed_at :u64 # when it became used or revoked

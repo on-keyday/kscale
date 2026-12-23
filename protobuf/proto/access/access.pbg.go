@@ -3557,6 +3557,120 @@ func (p *ResourceBgpSpeakerActionListArgsDTO) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type ResourceBootstrapTokenActionGetArgsDTO struct {
+	Id string `json:"id,omitempty"`
+}
+
+func (p *ResourceBootstrapTokenActionGetArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceBootstrapTokenActionGetArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceBootstrapTokenActionIssueArgsDTO struct {
 	Duration      time.Duration `json:"duration,omitempty"`
 	AppName       string        `json:"appName,omitempty"`
@@ -3893,8 +4007,72 @@ func (p *ResourceBootstrapTokenActionIssueArgsDTO) Append(w []byte) ([]byte, err
 	return w, nil
 }
 
+type ResourceBootstrapTokenActionListArgsDTO struct {
+}
+
+func (p *ResourceBootstrapTokenActionListArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceBootstrapTokenActionListArgsDTO) Encode(w io.Writer) error {
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListArgsDTO) Append(w []byte) ([]byte, error) {
+	return w, nil
+}
+
 type ResourceBootstrapTokenActionRevokeArgsDTO struct {
 	Token string `json:"token,omitempty"`
+	Id    string `json:"id,omitempty"`
 }
 
 func (p *ResourceBootstrapTokenActionRevokeArgsDTO) Read(data io.Reader) error {
@@ -3914,6 +4092,12 @@ func (p *ResourceBootstrapTokenActionRevokeArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Token unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Token = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -3937,6 +4121,12 @@ func (p *ResourceBootstrapTokenActionRevokeArgsDTO) ReadBuffer(data *bytes.Reade
 				return fmt.Errorf("field Token unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Token = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -3957,6 +4147,12 @@ func (p *ResourceBootstrapTokenActionRevokeArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Token unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Token = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -3976,6 +4172,15 @@ func (p *ResourceBootstrapTokenActionRevokeArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBootstrapTokenActionRevokeArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -3989,6 +4194,15 @@ func (p *ResourceBootstrapTokenActionRevokeArgsDTO) EncodeBuffer(w *bytes.Buffer
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBootstrapTokenActionRevokeArgsDTO) Append(w []byte) ([]byte, error) {
@@ -3998,6 +4212,17 @@ func (p *ResourceBootstrapTokenActionRevokeArgsDTO) Append(w []byte) ([]byte, er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Token))})
 		field.SetValueData([]byte(p.Token))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -33944,9 +34169,868 @@ func (p *ResourceBgpSpeakerActionListResponseDTO) Append(w []byte) ([]byte, erro
 	return w, nil
 }
 
+type ResourceBootstrapTokenActionGetResponseDTO struct {
+	Id               string    `json:"id,omitempty"`
+	State            string    `json:"state,omitempty"`
+	AppName          string    `json:"app_name,omitempty"`
+	CommonNameSuffix string    `json:"common_name_suffix,omitempty"`
+	IssuedAt         time.Time `json:"issued_at,omitempty"`
+	ExpiresAt        time.Time `json:"expires_at,omitempty"`
+	UsedBy           string    `json:"used_by,omitempty"`
+	UsedAt           string    `json:"used_at,omitempty"`
+	UsedFrom         string    `json:"used_from,omitempty"`
+	Certificates     uint32    `json:"certificates,omitempty"`
+	ConfirmedAt      string    `json:"confirmed_at,omitempty"`
+	RevokedAt        string    `json:"revoked_at,omitempty"`
+	FailedAttempts   uint32    `json:"failed_attempts,omitempty"`
+	LastFailure      string    `json:"last_failure,omitempty"`
+	LastFailureAt    string    `json:"last_failure_at,omitempty"`
+}
+
+func (p *ResourceBootstrapTokenActionGetResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field State unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.State = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AppName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.AppName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CommonNameSuffix unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CommonNameSuffix = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field IssuedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.IssuedAt = __m.AsTime()
+			}
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpiresAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.ExpiresAt = __m.AsTime()
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedFrom = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Certificates unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Certificates = uint32((*val).Value)
+		case 11:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ConfirmedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ConfirmedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RevokedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RevokedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FailedAttempts unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FailedAttempts = uint32((*val).Value)
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastFailure unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastFailure = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 15:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastFailureAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastFailureAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field State unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.State = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AppName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.AppName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CommonNameSuffix unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CommonNameSuffix = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field IssuedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.IssuedAt = __m.AsTime()
+			}
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpiresAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.ExpiresAt = __m.AsTime()
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedFrom = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Certificates unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Certificates = uint32((*val).Value)
+		case 11:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ConfirmedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ConfirmedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RevokedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RevokedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FailedAttempts unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FailedAttempts = uint32((*val).Value)
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastFailure unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastFailure = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 15:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastFailureAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastFailureAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field State unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.State = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AppName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.AppName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CommonNameSuffix unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CommonNameSuffix = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field IssuedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.IssuedAt = __m.AsTime()
+			}
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ExpiresAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var __m wkt.Timestamp
+				if err := __m.Decode((*val)); err != nil {
+					return err
+				}
+				p.ExpiresAt = __m.AsTime()
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 8:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedFrom = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Certificates unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Certificates = uint32((*val).Value)
+		case 11:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ConfirmedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ConfirmedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RevokedAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RevokedAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FailedAttempts unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FailedAttempts = uint32((*val).Value)
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastFailure unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastFailure = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 15:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LastFailureAt unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LastFailureAt = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceBootstrapTokenActionGetResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.State) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.State))})
+		field.SetValueData([]byte(p.State))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.AppName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.AppName))})
+		field.SetValueData([]byte(p.AppName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.CommonNameSuffix) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CommonNameSuffix))})
+		field.SetValueData([]byte(p.CommonNameSuffix))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.IssuedAt)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.Write(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(6)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.ExpiresAt)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.Write(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(7)
+	if len(p.UsedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedBy))})
+		field.SetValueData([]byte(p.UsedBy))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if len(p.UsedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedAt))})
+		field.SetValueData([]byte(p.UsedAt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.UsedFrom) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedFrom))})
+		field.SetValueData([]byte(p.UsedFrom))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.Certificates != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Certificates)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if len(p.ConfirmedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ConfirmedAt))})
+		field.SetValueData([]byte(p.ConfirmedAt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.RevokedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RevokedAt))})
+		field.SetValueData([]byte(p.RevokedAt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.FailedAttempts != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FailedAttempts)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.LastFailure) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastFailure))})
+		field.SetValueData([]byte(p.LastFailure))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if len(p.LastFailureAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastFailureAt))})
+		field.SetValueData([]byte(p.LastFailureAt))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.State) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.State))})
+		field.SetValueData([]byte(p.State))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.AppName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.AppName))})
+		field.SetValueData([]byte(p.AppName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.CommonNameSuffix) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CommonNameSuffix))})
+		field.SetValueData([]byte(p.CommonNameSuffix))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.IssuedAt)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.WriteBuffer(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(6)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.ExpiresAt)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if err := field.WriteBuffer(w); err != nil {
+		return err
+	}
+	field.Tag.SetNumber(7)
+	if len(p.UsedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedBy))})
+		field.SetValueData([]byte(p.UsedBy))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if len(p.UsedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedAt))})
+		field.SetValueData([]byte(p.UsedAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.UsedFrom) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedFrom))})
+		field.SetValueData([]byte(p.UsedFrom))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.Certificates != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Certificates)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if len(p.ConfirmedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ConfirmedAt))})
+		field.SetValueData([]byte(p.ConfirmedAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.RevokedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RevokedAt))})
+		field.SetValueData([]byte(p.RevokedAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.FailedAttempts != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FailedAttempts)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.LastFailure) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastFailure))})
+		field.SetValueData([]byte(p.LastFailure))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(15)
+	if len(p.LastFailureAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastFailureAt))})
+		field.SetValueData([]byte(p.LastFailureAt))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionGetResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.State) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.State))})
+		field.SetValueData([]byte(p.State))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.AppName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.AppName))})
+		field.SetValueData([]byte(p.AppName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.CommonNameSuffix) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CommonNameSuffix))})
+		field.SetValueData([]byte(p.CommonNameSuffix))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.IssuedAt)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return w, err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if appendTmp, err := field.Append(w); err != nil {
+		return nil, err
+	} else {
+		w = appendTmp
+	}
+	field.Tag.SetNumber(6)
+	field.Tag.SetType(wire.WireType_LengthDelimited)
+	{
+		__m := wkt.TimestampFromTime(p.ExpiresAt)
+		mBuf := make([]byte, 0)
+		if appendTmp, err := __m.Append(mBuf); err != nil {
+			return w, err
+		} else {
+			mBuf = appendTmp
+		}
+		field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+		field.SetValueData(mBuf)
+	}
+	if appendTmp, err := field.Append(w); err != nil {
+		return nil, err
+	} else {
+		w = appendTmp
+	}
+	field.Tag.SetNumber(7)
+	if len(p.UsedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedBy))})
+		field.SetValueData([]byte(p.UsedBy))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if len(p.UsedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedAt))})
+		field.SetValueData([]byte(p.UsedAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.UsedFrom) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedFrom))})
+		field.SetValueData([]byte(p.UsedFrom))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.Certificates != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Certificates)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if len(p.ConfirmedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ConfirmedAt))})
+		field.SetValueData([]byte(p.ConfirmedAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.RevokedAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RevokedAt))})
+		field.SetValueData([]byte(p.RevokedAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.FailedAttempts != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FailedAttempts)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.LastFailure) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastFailure))})
+		field.SetValueData([]byte(p.LastFailure))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(15)
+	if len(p.LastFailureAt) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LastFailureAt))})
+		field.SetValueData([]byte(p.LastFailureAt))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceBootstrapTokenActionIssueResponseDTO struct {
 	Token string `json:"token,omitempty"`
 	CaPin string `json:"ca_pin,omitempty"`
+	Id    string `json:"id,omitempty"`
 }
 
 func (p *ResourceBootstrapTokenActionIssueResponseDTO) Read(data io.Reader) error {
@@ -33972,6 +35056,12 @@ func (p *ResourceBootstrapTokenActionIssueResponseDTO) Read(data io.Reader) erro
 				return fmt.Errorf("field CaPin unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CaPin = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34001,6 +35091,12 @@ func (p *ResourceBootstrapTokenActionIssueResponseDTO) ReadBuffer(data *bytes.Re
 				return fmt.Errorf("field CaPin unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CaPin = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34027,6 +35123,12 @@ func (p *ResourceBootstrapTokenActionIssueResponseDTO) Decode(data []byte) error
 				return fmt.Errorf("field CaPin unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.CaPin = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34055,6 +35157,15 @@ func (p *ResourceBootstrapTokenActionIssueResponseDTO) Encode(w io.Writer) error
 			return err
 		}
 	}
+	field.Tag.SetNumber(3)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBootstrapTokenActionIssueResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -34073,6 +35184,15 @@ func (p *ResourceBootstrapTokenActionIssueResponseDTO) EncodeBuffer(w *bytes.Buf
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.CaPin))})
 		field.SetValueData([]byte(p.CaPin))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -34103,11 +35223,183 @@ func (p *ResourceBootstrapTokenActionIssueResponseDTO) Append(w []byte) ([]byte,
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(3)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceBootstrapTokenActionListResponseDTO struct {
+	Items []*ResourceBootstrapTokenActionGetResponseDTO `json:"items,omitempty"`
+}
+
+func (p *ResourceBootstrapTokenActionListResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Items unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *ResourceBootstrapTokenActionGetResponseDTO
+				tmp = new(ResourceBootstrapTokenActionGetResponseDTO)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Items = append(p.Items, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Items unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *ResourceBootstrapTokenActionGetResponseDTO
+				tmp = new(ResourceBootstrapTokenActionGetResponseDTO)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Items = append(p.Items, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Items unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *ResourceBootstrapTokenActionGetResponseDTO
+				tmp = new(ResourceBootstrapTokenActionGetResponseDTO)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Items = append(p.Items, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceBootstrapTokenActionListResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Items {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Items {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceBootstrapTokenActionListResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Items {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type ResourceBootstrapTokenActionRevokeResponseDTO struct {
-	Token string `json:"token,omitempty"`
+	Token  string `json:"token,omitempty"`
+	Id     string `json:"id,omitempty"`
+	UsedBy string `json:"used_by,omitempty"`
 }
 
 func (p *ResourceBootstrapTokenActionRevokeResponseDTO) Read(data io.Reader) error {
@@ -34127,6 +35419,18 @@ func (p *ResourceBootstrapTokenActionRevokeResponseDTO) Read(data io.Reader) err
 				return fmt.Errorf("field Token unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Token = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34150,6 +35454,18 @@ func (p *ResourceBootstrapTokenActionRevokeResponseDTO) ReadBuffer(data *bytes.R
 				return fmt.Errorf("field Token unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Token = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34170,6 +35486,18 @@ func (p *ResourceBootstrapTokenActionRevokeResponseDTO) Decode(data []byte) erro
 				return fmt.Errorf("field Token unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Token = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Id unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Id = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UsedBy unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UsedBy = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34189,6 +35517,24 @@ func (p *ResourceBootstrapTokenActionRevokeResponseDTO) Encode(w io.Writer) erro
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.UsedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedBy))})
+		field.SetValueData([]byte(p.UsedBy))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBootstrapTokenActionRevokeResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -34202,6 +35548,24 @@ func (p *ResourceBootstrapTokenActionRevokeResponseDTO) EncodeBuffer(w *bytes.Bu
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.UsedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedBy))})
+		field.SetValueData([]byte(p.UsedBy))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBootstrapTokenActionRevokeResponseDTO) Append(w []byte) ([]byte, error) {
@@ -34211,6 +35575,28 @@ func (p *ResourceBootstrapTokenActionRevokeResponseDTO) Append(w []byte) ([]byte
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Token))})
 		field.SetValueData([]byte(p.Token))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Id) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Id))})
+		field.SetValueData([]byte(p.Id))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.UsedBy) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UsedBy))})
+		field.SetValueData([]byte(p.UsedBy))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
