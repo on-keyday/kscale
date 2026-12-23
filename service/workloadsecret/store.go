@@ -1,5 +1,6 @@
 // Package workloadsecret holds the workload_secret resource: secret values a
-// container receives by name (container secret_env "KEY=<name>"). The value is
+// container receives by name (container secret_env "KEY=<name>" or secret_files
+// "/path=<name>"). The value is
 // write-only northbound — apply sets it; get and list return the name, the
 // version and when the value last changed. The container reconcile reads the
 // values through Lookup and sends a node only the ones its own containers
@@ -196,7 +197,7 @@ func (s *Store) List(ctx context.Context, _ *pbaccess.ResourceWorkloadSecretActi
 func (s *Store) Delete(ctx context.Context, req *pbaccess.ResourceWorkloadSecretActionDeleteArgsDTO) (*pbaccess.ResourceWorkloadSecretActionDeleteResponseDTO, error) {
 	if s.InUse != nil {
 		if users := s.InUse(req.Name); len(users) > 0 {
-			return nil, fmt.Errorf("workload_secret %q is referenced by container %s: remove it from their secret_env first", req.Name, strings.Join(users, ", "))
+			return nil, fmt.Errorf("workload_secret %q is referenced by container %s: remove it from their secret_env and secret_files first", req.Name, strings.Join(users, ", "))
 		}
 	}
 	s.mu.Lock()

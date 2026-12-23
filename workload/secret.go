@@ -34,7 +34,8 @@ var secretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 const MaxSecretBytes = maxEnvFileBytes
 
 // ValidateSecret checks a workload_secret before the control plane stores it.
-// The value becomes an environment variable, so it cannot hold a NUL byte, and it
+// The value may become an environment variable (it is not known here whether a
+// container takes it as a file), so it cannot hold a NUL byte, and it
 // travels as a protobuf string, so it must be UTF-8. Empty is refused: it is
 // almost always an apply that forgot the value.
 func ValidateSecret(name, value string) error {
@@ -67,18 +68,27 @@ func ParseSecretEnv(refs []string) ([]SecretEnv, error) {
 	return out, nil
 }
 
-// SecretNames returns the distinct workload_secret names secretEnv references, in
-// first-reference order. Malformed entries are skipped (Validate refuses them).
-func SecretNames(secretEnv []string) []string {
+// SecretNames returns the distinct workload_secret names a container's secretEnv
+// and secretFiles reference, in first-reference order. Malformed entries are
+// skipped (Validate refuses them).
+func SecretNames(secretEnv, secretFiles []string) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, r := range secretEnv {
-		ref, err := ParseSecretEnv([]string{r})
-		if err != nil || seen[ref[0].Name] {
-			continue
+	add := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
 		}
-		seen[ref[0].Name] = true
-		out = append(out, ref[0].Name)
+	}
+	for _, r := range secretEnv {
+		if ref, err := ParseSecretEnv([]string{r}); err == nil {
+			add(ref[0].Name)
+		}
+	}
+	for _, r := range secretFiles {
+		if ref, err := ParseSecretFiles([]string{r}); err == nil {
+			add(ref[0].Name)
+		}
 	}
 	return out
 }

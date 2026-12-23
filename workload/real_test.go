@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/cri"
+	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
 	"github.com/on-keyday/kscale/workload"
 )
 
@@ -131,5 +132,63 @@ func TestRealSeccomp(t *testing.T) {
 			t.Fatalf("seccomp %q: the container sees %q, want mode %s", c.mode, got, c.want)
 		}
 		t.Logf("seccomp %q: %s", c.mode, strings.TrimSpace(string(got)))
+	}
+}
+
+// TestRealSecretFiles gives one container a secret both ways and looks for the
+// values where the runtime shows them (ContainerStatus verbose, what crictl
+// inspect prints): the environment variable's is there, the file's is not. Same
+// requirements as TestRealSeccomp, and /run/kscale-workload-test on a tmpfs.
+func TestRealSecretFiles(t *testing.T) {
+	socket := os.Getenv("CRI_SOCKET")
+	if socket == "" {
+		t.Skip("set CRI_SOCKET to run against a real containerd")
+	}
+	root, secrets := t.TempDir(), "/run/kscale-workload-test"
+	client := cri.NewClient(socket, nil)
+	e := workload.NewEngine(client, nil, workload.WithVolumeRoot(root), workload.WithSecretRoot(secrets))
+	defer e.Close()
+	ctx := context.Background()
+	const envValue, fileValue = "value-given-as-env", "value-given-as-file"
+	spec := workload.Spec{
+		Name: "kscale-secretfile-selftest", Image: "docker.io/library/busybox:latest", Restart: "always",
+		Volumes: []string{"out:/out"}, SecretEnv: []string{"BY_ENV=e"}, SecretFiles: []string{"/etc/app/key=f"},
+		Secrets: map[string]workload.Secret{"e": {Value: envValue, Tag: "1"}, "f": {Value: fileValue, Tag: "2"}},
+		Command: []string{"sh", "-c", `w=ro; { echo x > /etc/app/key; } 2>/dev/null && w=rw; echo "$(cat /etc/app/key) $(stat -c %a /etc/app/key) $w" > /out/tmp; mv /out/tmp /out/seen; exec sleep 3600`},
+	}
+	if err := e.Apply(ctx, []workload.Spec{spec}); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for deadline := time.Now().Add(60 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+		if err := e.Converge(ctx); err != nil {
+			t.Fatal(err)
+		}
+		got, _ = os.ReadFile(filepath.Join(root, "out", "seen"))
+	}
+	if want := fileValue + " 444 ro\n"; string(got) != want {
+		t.Fatalf("the container sees %q, want %q", got, want)
+	}
+	list, err := e.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	st, err := client.ContainerStatus(ctx, &criapi.ContainerStatusRequest{ContainerId: list[0].ContainerID, Verbose: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := st.Info["info"]
+	if !strings.Contains(info, envValue) || strings.Contains(info, fileValue) {
+		t.Fatalf("the runtime's record: env value %v (want true), file value %v (want false)", strings.Contains(info, envValue), strings.Contains(info, fileValue))
+	}
+	if hold := os.Getenv("HOLD"); hold != "" { // to look at the runtime's files meanwhile
+		d, _ := time.ParseDuration(hold)
+		time.Sleep(d)
+	}
+	if err := e.Apply(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(secrets); len(left) != 0 {
+		t.Fatalf("left after the container was removed: %v", left)
 	}
 }

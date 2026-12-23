@@ -107,7 +107,10 @@ type Spec struct {
 	// SecretEnv are "KEY=<workload_secret name>": KEY gets that secret's value
 	// from Secrets (secret.go). The declaration holds only the name.
 	SecretEnv []string `json:"secret_env,omitempty"`
-	// Secrets are the workload_secrets SecretEnv references, by name, as the
+	// SecretFiles are "/container/path=<workload_secret name>": that file holds the
+	// secret's value, in memory on the node and read-only (secretfile.go).
+	SecretFiles []string `json:"secret_files,omitempty"`
+	// Secrets are the workload_secrets SecretEnv and SecretFiles reference, by name, as the
 	// control plane sent them (only the ones this node's containers reference).
 	// A referenced name missing here fails the create.
 	Secrets map[string]Secret `json:"secrets,omitempty"`
@@ -221,7 +224,8 @@ func (s Spec) Validate() error {
 	if len(s.Mounts) > 0 {
 		return errHostMounts
 	}
-	if _, err := ParseVolumes(s.Volumes); err != nil {
+	vols, err := ParseVolumes(s.Volumes)
+	if err != nil {
 		return err
 	}
 	if err := ValidateDevices(s.Devices); err != nil {
@@ -237,6 +241,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if _, err := ParseSecretEnv(s.SecretEnv); err != nil {
+		return err
+	}
+	if err := validateSecretFiles(s.SecretFiles, vols); err != nil {
 		return err
 	}
 	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes); err != nil {
@@ -401,6 +408,7 @@ type Engine struct {
 	pulls      map[string]*pullState
 	now        func() time.Time
 	volumeRoot string
+	secretRoot string // "" = no secret files (secretfile.go)
 	// cgroupParent is the pod sandbox's CRI CgroupParent ("" = the runtime's
 	// default). With a systemd cgroup driver it must be a slice ("kscale.slice"):
 	// containerd then asks for "<slice>:cri-containerd:<id>". Left empty, containerd
@@ -581,6 +589,8 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 		return err
 	}
 
+	e.sweepSecretFiles(ctrs)
+
 	var errs []error
 
 	// 1. Remove anything managed but no longer desired. left are the names of
@@ -591,6 +601,8 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 			if err := e.teardownContainer(ctx, c.Id, DefaultStopTimeout); err != nil {
 				errs = append(errs, fmt.Errorf("remove container %q: %w", name, err))
 				left[name] = true
+			} else {
+				e.removeSecretFiles(name, c.Labels[labelSpecHash])
 			}
 		}
 	}
@@ -736,6 +748,11 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if err := e.ensureLogDir(spec.Name); err != nil {
 		return keepRunning(err)
 	}
+	secretMounts, err := e.writeSecretFiles(spec, hash)
+	if err != nil {
+		return keepRunning(err)
+	}
+	mounts = append(mounts, secretMounts...)
 
 	// Recreate: tear down the stale container and sandbox for this name.
 	e.rolloutReplacing(spec)
@@ -747,6 +764,9 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if ctr != nil {
 		if err := e.teardownContainer(ctx, ctr.Id, stopTimeout(spec)); err != nil {
 			return err
+		}
+		if old := ctr.Labels[labelSpecHash]; old != hash {
+			e.removeSecretFiles(spec.Name, old)
 		}
 	}
 	if pod != nil {
@@ -760,6 +780,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	sandboxConfig := e.sandboxConfig(spec)
 	run, err := e.rt.RunPodSandbox(ctx, &criapi.RunPodSandboxRequest{Config: sandboxConfig})
 	if err != nil {
+		e.removeSecretFiles(spec.Name, hash)
 		return fmt.Errorf("run sandbox: %w", err)
 	}
 
@@ -769,8 +790,11 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		SandboxConfig: sandboxConfig,
 	})
 	if err != nil {
-		// Roll back the orphaned sandbox so a retry starts clean.
-		_ = e.teardownSandbox(ctx, run.PodSandboxId)
+		// Roll back the orphaned sandbox so a retry starts clean. If that fails
+		// too, the container may exist after all: its files are left to the sweep.
+		if e.teardownSandbox(ctx, run.PodSandboxId) == nil {
+			e.removeSecretFiles(spec.Name, hash)
+		}
 		return fmt.Errorf("create container: %w", err)
 	}
 	delete(e.pending, spec.Name)   // the new container carries lin now
@@ -1159,6 +1183,17 @@ func specHash(s Spec) string {
 		for _, ref := range s.SecretEnv {
 			tag := ""
 			if r, err := ParseSecretEnv([]string{ref}); err == nil {
+				tag = s.Secrets[r[0].Name].Tag
+			}
+			write(ref, tag)
+		}
+	}
+	if len(s.SecretFiles) > 0 {
+		// As secret_env: the runtime's container keeps the file it was given.
+		write("secret_files")
+		for _, ref := range s.SecretFiles {
+			tag := ""
+			if r, err := ParseSecretFiles([]string{ref}); err == nil {
 				tag = s.Secrets[r[0].Name].Tag
 			}
 			write(ref, tag)

@@ -22,10 +22,13 @@ import (
 // authoritative. It is written on every Apply, read only by an engine that has
 // not had an Apply yet, and the first Apply replaces what was restored from it.
 //
-// It holds the whole set, the workload_secret values included: a container
-// whose secret_env could not be resolved would not start, and the runtime keeps
-// each created container's environment on the node's disk as well. The file is
-// private to the agent's user (0600) and refused on read when it is not.
+// It holds the whole set, the workload_secret values included, those of
+// secret_files too: the files are gone after a reboot (secretfile.go), and a
+// container whose secrets could not be resolved would not start until the control
+// plane is back. So for a secret_files value this record and the rollout record
+// (rollout.go) are the copies on the node's disk; an agent that runs with
+// restoring turned off keeps neither. The file is private to the agent's user
+// (0600) and refused on read when it is not.
 
 // recordVersion is bumped on an incompatible change of the record (of Spec's
 // JSON form); a record of another version is not restored.

@@ -25,6 +25,10 @@
 #   - a container runs under the runtime's seccomp profile by default (Seccomp: 2
 #     in /proc/self/status), and one declared unconfined does not; changing the
 #     mode recreates the container; an unknown mode is refused at apply.
+#   - a workload_secret reaches a secret_files container as a read-only file; its
+#     value is not in containerd's database on the node, where a secret_env value
+#     is; updating it recreates the container; deleting the container removes
+#     the file.
 #
 #   ./phase11_workload_security.sh [runc|youki]     (default runc)
 #
@@ -170,6 +174,12 @@ cli --resource container --op get --name ws-sim | grep -q 'API_KEY=api' || fail 
 cli --resource workload-secret --op get --name api | grep -qE '"version": *1,' || fail "workload-secret get does not show version 1"
 echo "value in the container only; listings show name and version"
 
+# The runtime's database holds the environment of every container it knows.
+in_meta() { # busybox grep stops at a line's first NUL
+	ex workloadnode "tr '\\000' '\\n' < /var/lib/containerd/io.containerd.metadata.v1.bolt/meta.db | grep -qF '$1'"
+}
+in_meta "$SV1" || fail "the secret_env value is not in containerd's database: the check of secret_files below would prove nothing"
+
 echo "=== same value again: no recreate; new value: recreated with it ==="
 must --resource workload-secret --op apply --name api --value "$SV1"
 sleep 6
@@ -195,6 +205,30 @@ b2=$(ex workloadnode "cat /volumes/wsout/beat")
 [ "$b1" != "$b2" ] || fail "ws-sim stopped after the refused delete"
 must --resource container --op delete --name ws-sim
 must --resource workload-secret --op delete --name api
+
+echo "=== secret_files: a read-only file, not in containerd's database ==="
+FV1=wsf1-$$
+FV2=wsf2-$$
+must --resource workload-secret --op apply --name keyfile --value "$FV1"
+must --resource container --op apply --name sf-sim --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --restart always \
+	--secret_files '["/etc/app/key=keyfile"]' --volumes '["sfout:/out"]' \
+	--command '["sh","-c","w=ro; { echo x > /etc/app/key; } 2>/dev/null && w=rw; echo \"$(cat /etc/app/key) $w\" > /out/seen; exec sleep 3600"]'
+wait_sf() {
+	i=0
+	until [ "$(ex workloadnode 'cat /volumes/sfout/seen 2>/dev/null')" = "$1 ro" ]; do
+		i=$((i+1)); [ $i -gt 40 ] && fail "sf-sim never saw $1 in a read-only file (last: $(ex workloadnode 'cat /volumes/sfout/seen' 2>&1))"
+		sleep 3
+	done
+	echo "in-container: $1, read-only"
+	if in_meta "$1"; then fail "containerd's database holds the secret_files value"; fi
+}
+wait_sf "$FV1"
+must --resource workload-secret --op apply --name keyfile --value "$FV2"
+wait_sf "$FV2"
+must --resource container --op delete --name sf-sim
+[ "$(ex workloadnode 'ls /run/kscale-workload-secrets | wc -l; cat /proc/mounts | grep -c " /run/kscale-workload-secrets tmpfs "' | tr '\n' ' ')" = "0 1 " ] || fail "secret files left after the container was deleted"
+must --resource workload-secret --op delete --name keyfile
 
 echo "=== seccomp: unknown mode refused at apply ==="
 out=$(cli --resource container --op apply --name bad --node workload/node1 \
@@ -230,4 +264,4 @@ wait_seccomp runtime-default 2
 must --resource container --op delete --name scmp-sim
 
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused), seccomp (filtered by default, unconfined by declaration) under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration) under $E2E_OCI_RUNTIME"

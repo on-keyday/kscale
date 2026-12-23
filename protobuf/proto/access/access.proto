@@ -197,6 +197,7 @@ message ResourceContainerActionApplyArgsDTO {
     repeated string peer_ports = 23;
     uint32 update_deadline = 24;
     string seccomp = 25;
+    repeated string secret_files = 26;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1065,6 +1066,7 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string pending_on = 24;
     uint32 update_deadline = 25;
     string seccomp = 26;
+    repeated string secret_files = 27;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1100,6 +1102,7 @@ message ResourceContainerActionGetResponseDTO {
     repeated string peer_ports = 22;
     uint32 update_deadline = 23;
     string seccomp = 24;
+    repeated string secret_files = 25;
 }
 
 message ResourceContainerActionListResponseDTO {

@@ -156,6 +156,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			dto.UpdateDeadline = uint32(n)
 		}
 		dto.Seccomp = args["seccomp"]
+		if v, ok := args["secret_files"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg secret_files: %w", err)
+			}
+			dto.SecretFiles = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

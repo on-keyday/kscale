@@ -55,6 +55,9 @@ message WorkloadServiceContainerSpec {
     // agent without this field runs every container unconfined, so the control
     // plane sends "unconfined" to it all the same (reconcile.ContainerWithheld).
     string seccomp = 23;
+    // "/container/path=<secret name>": a read-only file that holds the secret's
+    // value, resolved as secret_env.
+    repeated string secret_files = 24;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is
@@ -73,7 +76,7 @@ message WorkloadServiceSecret {
 message WorkloadServiceApplyContainersRequest {
     repeated WorkloadServiceContainerSpec containers = 1;
     // The secrets the containers above reference, and no other: a node receives
-    // the values of its own containers' secret_env only. A reference with no entry
+    // the values of its own containers' secret_env and secret_files only. A reference with no entry
     // here (the secret does not exist) fails that container's create.
     repeated WorkloadServiceSecret secrets = 2;
     // The control plane's desired-state generation this set was read at

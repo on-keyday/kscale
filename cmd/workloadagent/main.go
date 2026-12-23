@@ -58,6 +58,7 @@ func main() {
 	criSocket := fs.String("cri-socket", "/run/containerd/containerd.sock", "CRI (containerd) unix socket")
 	convergeEvery := fs.Duration("converge-interval", 30*time.Second, "periodic reconcile interval (restart policy + crash healing)")
 	volumeRoot := fs.String("volume-root", "", "directory container volumes are created under (default: volumes/ beside --data). Never mount it into a container")
+	secretRoot := fs.String("secret-root", workload.DefaultSecretRoot, "directory the containers' secret_files are written under, 0700 and the agent's own; created if missing and the agent may (under /run only root may: RuntimeDirectory= in its unit). On a tmpfs (else a container with secret_files is not created), at the same path for the runtime, and this agent's alone: it deletes the files there that belong to no container of its runtime. After a change of this flag what is under the old directory stays until a reboot. Never mount it into a container")
 	logRoot := fs.String("log-root", "", "directory the containers' stdout / stderr are kept under, one directory per container (default: logs/ beside --data; \"none\" keeps no logs). A directory of the agent's own (owned by its user, writable by no one else), on a filesystem the runtime sees at the same path: the agent deletes the log files of every directory there that belongs to no declared container. Never mount it into a container. A running container keeps the file it was created with: after a change of this flag its log is neither rotated nor read until it is recreated")
 	logMaxSize := fs.Int64("log-max-size", workload.DefaultLogMaxSize, "rotate a container's log file once it reaches this many bytes (0 or less: not for its size; a file the agent cannot read is rotated at any size; checked on every converge, so a file can exceed it by what the container writes in one --converge-interval)")
 	logMaxFiles := fs.Int("log-max-files", workload.DefaultLogMaxFiles, "log files kept per container, the one being written included (minimum 2); the disk a container's logs can take is about this times --log-max-size")
@@ -88,6 +89,13 @@ func main() {
 	}
 	if *podSubnetFile == "" {
 		*podSubnetFile = filepath.Join(*dataDir, "pod_subnet")
+	}
+	// The runtime resolves the path too, from its own working directory.
+	if abs, err := filepath.Abs(*secretRoot); err != nil || *secretRoot == "" {
+		logger.Error("workloadagent: --secret-root", "path", *secretRoot, "error", err)
+		os.Exit(1)
+	} else {
+		*secretRoot = abs
 	}
 	switch *logRoot {
 	case "":
@@ -125,7 +133,7 @@ func main() {
 	defer dp.Close() // a pinned datapath keeps running
 	recordPath := filepath.Join(*dataDir, recordFile)
 	rolloutPath := filepath.Join(*dataDir, rolloutFile)
-	engineOpts := []workload.Option{workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithCgroupParent(*cgroupParent),
+	engineOpts := []workload.Option{workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
 		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles)}
 	if *restoreAfter > 0 {
 		engineOpts = append(engineOpts, workload.WithRecord(recordPath), workload.WithRolloutRecord(rolloutPath))
@@ -589,7 +597,7 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 		// Each spec carries only the secrets it references (a missing one stays
 		// missing: the engine refuses that container's create).
 		var own map[string]workload.Secret
-		for _, name := range workload.SecretNames(c.SecretEnv) {
+		for _, name := range workload.SecretNames(c.SecretEnv, c.SecretFiles) {
 			if sec, ok := secrets[name]; ok {
 				if own == nil {
 					own = map[string]workload.Secret{}
@@ -640,6 +648,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		CPULimitMillicores: c.CpuLimitMillicores,
 		MemoryLimitBytes:   c.MemoryLimitBytes,
 		SecretEnv:          c.SecretEnv,
+		SecretFiles:        c.SecretFiles,
 		Secrets:            secrets,
 		UpdateDeadline:     c.UpdateDeadline,
 		Revision:           c.Revision,

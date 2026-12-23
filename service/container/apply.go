@@ -22,7 +22,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		Mounts: req.Mounts, Restart: req.Restart, Network: req.Network, Ports: req.Ports, Volumes: req.Volumes,
 		Devices: req.Devices, Capabilities: req.Capabilities, EnvFiles: req.EnvFiles, StopTimeout: req.StopTimeout,
 		LocalPorts: req.LocalPorts, CPULimitMillicores: req.CpuLimitMillicores, MemoryLimitBytes: req.MemoryLimitBytes,
-		SecretEnv: req.SecretEnv, Egress: req.Egress, PeerPorts: req.PeerPorts, UpdateDeadline: req.UpdateDeadline,
+		SecretEnv: req.SecretEnv, SecretFiles: req.SecretFiles, Egress: req.Egress, PeerPorts: req.PeerPorts, UpdateDeadline: req.UpdateDeadline,
 		Seccomp: req.Seccomp,
 	}
 	if err := spec.Validate(); err != nil {

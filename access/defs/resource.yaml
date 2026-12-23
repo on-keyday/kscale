@@ -752,8 +752,8 @@ resources:
                 type: string
               - name: cplane_file
                 type: string
-    # workload_secret: a value a container receives as an environment variable
-    # (container secret_env "KEY=<name>"). The value is write-only: apply sets it,
+    # workload_secret: a value a container receives as an environment variable or
+    # a file (container secret_env "KEY=<name>", secret_files "/path=<name>"). The value is write-only: apply sets it,
     # get/list return only the name, the version and when the value last changed.
     # It is kept in the encrypted desired-state file. The container reconcile
     # (reconcile/container.go) sends a node only the secrets its own containers
@@ -767,7 +767,7 @@ resources:
       description: A secret value a container receives by name (write-only; sent only to nodes whose containers reference it)
       command_name: workload-secret
       monitor:
-          list: "List the declared workload secrets: name, version and when the value last changed (never the value). A container's secret_env refers to them by name."
+          list: "List the declared workload secrets: name, version and when the value last changed (never the value). A container's secret_env and secret_files refer to them by name."
           get: "Get one workload secret's name, version and update time (never the value)."
       kind: resource
       rpc_service: true
@@ -946,6 +946,16 @@ resources:
               # declaring "runtime-default". docs/container-seccomp.md.
               - name: seccomp
                 type: string
+              # secret_files: "/container/path=<workload_secret name>" — a read-only
+              # file at that path holds exactly the secret's value. As secret_env,
+              # but the value is not in the container's environment nor in the
+              # container runtime's records: the node keeps the file in memory
+              # (tmpfs). Every process in the container can read it (mode 0444). The
+              # agent's restore record on the node's disk does hold the value
+              # (docs/restart-without-control-plane.md). Updating the secret's value
+              # recreates the container. No path inside a volume.
+              - name: secret_files
+                type: "[]string"
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

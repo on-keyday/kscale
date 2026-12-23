@@ -152,7 +152,7 @@ func TestParseSecretEnv(t *testing.T) {
 	if s := nginx(); func() error { s.SecretEnv = []string{"bad"}; return s.Validate() }() == nil {
 		t.Fatal("Validate accepted a malformed secret_env")
 	}
-	if names := SecretNames([]string{"A=x", "B=y", "C=x", "bad"}); len(names) != 2 || names[0] != "x" || names[1] != "y" {
+	if names := SecretNames([]string{"A=x", "B=y", "C=x", "bad"}, []string{"/k=z", "/l=y", "bad"}); strings.Join(names, ",") != "x,y,z" {
 		t.Fatalf("SecretNames = %v", names)
 	}
 }

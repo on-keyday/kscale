@@ -30,5 +30,7 @@ is"), so its restored value stays until the agent restarts.
 - What the control plane changed or stopped while the node could not hear of it is
   in force again after a restart, until the node connects.
 - The records are private to the agent's user (0600). l4lb's and popcache's hold the
-  QUIC-LB secret, and workloadagent's the workload secrets.
+  QUIC-LB secret, and workloadagent's the workload secrets, those of `secret_files`
+  too: the files are in memory and gone after a reboot, and the containers get them
+  again from the record.
 - `--restore-after 0` turns this off and deletes the record. `--auto-start` turns it off too.

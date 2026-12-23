@@ -349,6 +349,9 @@ func (e *Engine) creatable(ctx context.Context, spec Spec) (bool, error) {
 	if err := e.ensureLogDir(spec.Name); err != nil {
 		return false, err
 	}
+	if _, err := e.writeSecretFiles(spec, specHash(spec)); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -400,8 +403,8 @@ func ranUnfiltered(spec Spec, ctr *criapi.Container) bool {
 // missing one no longer exists; about the rest it says nothing.
 func secretsFor(good, desired Spec) map[string]Secret {
 	out := maps.Clone(good.Secrets)
-	current := SecretNames(desired.SecretEnv)
-	for _, name := range SecretNames(good.SecretEnv) {
+	current := SecretNames(desired.SecretEnv, desired.SecretFiles)
+	for _, name := range SecretNames(good.SecretEnv, good.SecretFiles) {
 		if !slices.Contains(current, name) {
 			continue
 		}

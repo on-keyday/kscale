@@ -74,6 +74,10 @@ CDI
 mkdir -p /sys/fs/bpf
 mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf
 
+# secret_files are only written to a tmpfs, which a node's /run is; here it is not.
+mkdir -p /run/kscale-workload-secrets
+mountpoint -q /run/kscale-workload-secrets || mount -t tmpfs -o mode=0700 tmpfs /run/kscale-workload-secrets
+
 # kscale CNI plugin + its network config (root-owned, as on a real node).
 mkdir -p /etc/cni/net.d /opt/cni/bin
 install -m 0755 /usr/local/bin/kscale-cni /opt/cni/bin/kscale-cni

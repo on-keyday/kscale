@@ -31,8 +31,10 @@ func (f *fakeRuntime) reboot() {
 // the returned buffer.
 func recordedEngine(t *testing.T, f *fakeRuntime, path string) (*Engine, *bytes.Buffer) {
 	t.Helper()
+	anyFilesystem(t)
 	var log bytes.Buffer
-	e := NewEngine(f, slog.New(slog.NewTextHandler(&log, nil)), WithRecord(path), WithVolumeRoot(t.TempDir()))
+	e := NewEngine(f, slog.New(slog.NewTextHandler(&log, nil)), WithRecord(path), WithVolumeRoot(t.TempDir()),
+		WithSecretRoot(filepath.Join(t.TempDir(), "secrets")))
 	t.Cleanup(e.Close)
 	return e, &log
 }
@@ -422,6 +424,7 @@ func fullSpec(t *testing.T) Spec {
 		CPULimitMillicores: 500, MemoryLimitBytes: 64 << 20,
 		SecretEnv: []string{"API_KEY=api"}, Secrets: map[string]Secret{"api": {Value: "v", Tag: "t"}},
 		UpdateDeadline: 60, Revision: 3, Seccomp: SeccompUnconfined, Unfiltered: true,
+		SecretFiles: []string{"/run/secrets/api=api"},
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {

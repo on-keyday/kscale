@@ -659,8 +659,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	containerSvc := &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
 		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) }}
 	service.RegisterContainer(mgr, gd, containerSvc)
-	// workload_secret: values containers receive by name (secret_env). Write-only
-	// northbound; the container reconcile sends each node only the ones its own
+	// workload_secret: values containers receive by name (secret_env,
+	// secret_files). Write-only northbound; the container reconcile sends each node only the ones its own
 	// containers reference.
 	workloadSecretStore := stores.workloadSecret
 	service.RegisterWorkloadSecret(mgr, gd, workloadSecretStore)

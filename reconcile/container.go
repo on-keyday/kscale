@@ -34,7 +34,8 @@ type containerNodes interface {
 	MatchSpecificity(selector, dpType string, p *peer.Peer) int
 }
 
-// ContainerSecrets is where the container reconcile resolves secret_env names
+// ContainerSecrets is where the container reconcile resolves secret_env and
+// secret_files names
 // (satisfied by the workload_secret store). tag is the keyed digest of the value
 // that enters the spec hash on the node.
 type ContainerSecrets interface {
@@ -197,6 +198,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		CpuLimitMillicores: item.CpuLimitMillicores,
 		MemoryLimitBytes:   item.MemoryLimitBytes,
 		SecretEnv:          item.SecretEnv,
+		SecretFiles:        item.SecretFiles,
 		UpdateDeadline:     item.UpdateDeadline,
 		Seccomp:            item.Seccomp,
 	}
@@ -235,7 +237,7 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 		if secrets == nil {
 			continue
 		}
-		for _, name := range workload.SecretNames(item.SecretEnv) {
+		for _, name := range workload.SecretNames(item.SecretEnv, item.SecretFiles) {
 			if sent[name] {
 				continue
 			}
@@ -248,12 +250,12 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 	return req, withheld
 }
 
-// ContainersUsingSecret names the desired containers whose secret_env references
-// the workload_secret name, sorted.
+// ContainersUsingSecret names the desired containers whose secret_env or
+// secret_files reference the workload_secret name, sorted.
 func ContainersUsingSecret(desired []*pbaccess.ResourceContainerActionGetResponseDTO, name string) []string {
 	var out []string
 	for _, item := range desired {
-		if slices.Contains(workload.SecretNames(item.SecretEnv), name) {
+		if slices.Contains(workload.SecretNames(item.SecretEnv, item.SecretFiles), name) {
 			out = append(out, item.Name)
 		}
 	}

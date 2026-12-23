@@ -69,7 +69,7 @@ effect on that node.
 
 - **Every new field is must-understand.** If an agent lacks any field that a
   spec sets, the container is withheld. No field is safe to drop at every value.
-  The limits and `secret_env` change what runs. `egress`, `peer_ports` and
+  The limits, `secret_env` and `secret_files` change what runs. `egress`, `peer_ports` and
   `local_ports` leave a container that cannot do what it declares, and nothing
   shows why. Without `update_deadline` (and `revision`, sent only with it) a
   broken update stays, although its declaration says that it is rolled back. One
