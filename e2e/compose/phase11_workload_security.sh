@@ -18,6 +18,10 @@
 #   - changing a limit is applied in place: the same process keeps running and
 #     sees the new memory.max; lifting the limits sets memory.max back to "max";
 #   - container diff is clean while the declared limits are in force;
+#   - what a container uses is in the node's /metrics, read through the control
+#     plane: a working set above 0 and within the declared limit, CPU time, the
+#     throttling of a busy loop, and the OOM kill of a child process that leaves
+#     the container running; no series is left once the container is deleted;
 #   - a workload_secret reaches a secret_env container as its env var, while
 #     workload-secret get/list and container get never show the value; updating
 #     the value recreates the container with the new one; an apply without a
@@ -148,6 +152,45 @@ lim_apply
 wait_lim '^max max '
 [ "$(ex workloadnode 'cat /volumes/limout/boot')" = "$boot" ] || fail "lifting the limits recreated the container"
 must --resource container --op delete --name lim-sim
+
+echo "=== usage: a busy loop at 100m, and a child that outgrows 64 MiB ==="
+must --resource container --op apply --name use-sim --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --restart always \
+	--cpu_limit_millicores 100 --memory_limit_bytes 67108864 --volumes '["useout:/out"]' \
+	--command '["sh","-c","cat /proc/sys/kernel/random/uuid >> /out/boot; tail /dev/zero; echo $? > /out/child; while true; do :; done"]'
+use_scrape() {
+	scrape=$(cli --resource stats --op scrape-metrics --common_name "$WL")
+	echo "$scrape" | grep -q ksdk_memory_total_bytes || { echo "$scrape" | head -5 >&2; fail "scrape-metrics returned no metrics"; }
+	use=$(echo "$scrape" | grep -oE 'ksdk_workload_container_[a-z_]+\{[^}]*container=.{1,2}use-sim[^}]*\} [0-9.e+-]+' || true)
+}
+# use_value <metric> [part]: its value, in full digits; nothing if there is none.
+use_value() { echo "$use" | grep "^ksdk_workload_container_$1{.*${2:+part=.*$2}" | awk '{printf "%.6f", $NF}'; }
+above0() { [ -n "$1" ] && awk "BEGIN{exit !($1 > 0)}"; }
+i=0
+while :; do
+	use_scrape
+	above0 "$(use_value oom_kills_total)" && above0 "$(use_value cpu_throttled_seconds_total)" && break
+	i=$((i+1)); [ $i -gt 40 ] && { echo "$use" >&2; fail "no OOM kill or throttling of use-sim in /metrics"; }
+	sleep 3
+done
+echo "$use"
+ws=$(use_value memory_working_set_bytes)
+above0 "$ws" && awk "BEGIN{exit !($ws <= 67108864)}" || fail "working set not within (0, 64 MiB]: $ws"
+above0 "$(use_value cpu_usage_seconds_total)" || fail "no CPU time"
+[ "$(use_value memory_limit_bytes) $(use_value cpu_limit_cores)" = "67108864.000000 0.100000" ] || fail "limits not reported"
+for part in usage limits events; do
+	[ "$(use_value usage_measured $part)" = 1.000000 ] || fail "$part not measured"
+done
+[ "$(ex workloadnode 'cat /volumes/useout/child; wc -l < /volumes/useout/boot' | tr '\n' ' ')" = "137 1 " ] || fail "the OOM kill was not of a child in a container that kept running"
+must --resource container --op delete --name use-sim
+i=0
+while use_scrape; [ -n "$use" ]; do
+	i=$((i+1)); [ $i -gt 15 ] && fail "use-sim is deleted but still in /metrics"
+	sleep 3
+done
+# Not because nothing could be measured.
+echo "$scrape" | grep -qE 'ksdk_workload_container_usage_sampled\{[^}]*\} 1' || fail "the runtime's containers were not listed for /metrics"
+echo "gone from /metrics after the delete"
 
 echo "=== workload_secret: value by name, not in any listing, rotation recreates ==="
 SV1=wsv1-$$
@@ -336,4 +379,4 @@ wait_runas rorout "0:0 ro 0"
 must --resource container --op delete --name ra-sim
 
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), usage (working set, CPU, throttling, a child's OOM kill in /metrics), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"

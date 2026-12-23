@@ -44,6 +44,7 @@ import (
 	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/kscale/workload/netdp"
 	"github.com/on-keyday/kscale/workload/podnet"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 var domain = "kscale.local"
@@ -71,6 +72,7 @@ func main() {
 	netdpObj := fs.String("netdp-obj", "", "load this eBPF datapath object at boot (dev/test). Normally the object comes from the control plane (dp_object slot netdp), which replaces this one once it arrives, or once the last one it sent is restored (--restore-after). Loading needs CAP_BPF + CAP_NET_ADMIN")
 	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use), and load the pod network's datapath as the control plane last declared it (its dp_object, interface, VIP and l4lb sources, kept in <data>/applied.workload.json) if no connection to the control plane has stayed up by then. The pods' egress is what those containers declare. Peer ports across nodes stay closed until the control plane connects. 0 disables and deletes both files, and with them <data>/"+rolloutFile+" (the last healthy declaration of each container, secret values included): an update_deadline then has nothing to roll back to after an agent restart")
 	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a container set or datapath the control plane last confirmed longer ago than this (0 = no limit)")
+	usageInterval := fs.Duration("usage-interval", 15*time.Second, "how often the containers' CPU and memory use, throttling and OOM kills are measured for /metrics (docs/container-usage.md); 0 = never")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 
@@ -192,9 +194,19 @@ func main() {
 		})
 	}
 
+	// On a connection of its own, with a receive timeout to match: a runtime that is
+	// slow to answer must not cut the calls of a converge.
+	var usage *workload.UsageCollector
+	if *usageInterval > 0 {
+		usageClient := cri.NewClient(*criSocket, logger)
+		usageClient.SetReceiveTimeout(10 * time.Second)
+		usage = workload.NewUsageCollector(usageClient, *usageInterval, logger)
+		safe.Go(logger, "workload-usage", func() { usage.Run(ctx) })
+	}
+
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -766,6 +778,8 @@ type workloadHooks struct {
 	// boot (the converge loop runs immediately). We therefore set it Running at
 	// construction; without this Stats() reports nothing and the CP shows "Unknown".
 	lc *stat.AppLifecycle
+	// usage measures the containers (nil = --usage-interval 0).
+	usage *workload.UsageCollector
 }
 
 func (h *workloadHooks) DpType() string                            { return "workload" }
@@ -821,6 +835,16 @@ func (h *workloadHooks) UpdateRemote(remotes []stat.DestEntry) error {
 	return h.dp.SetLBSources(srcs)
 }
 func (h *workloadHooks) PromMetrics() *stat.PromMetrics { return h.promMetrics }
+
+// MetricsCollectors implements dataplane.MetricsCollector.
+func (h *workloadHooks) MetricsCollectors() []prometheus.Collector {
+	if h.usage == nil {
+		return nil
+	}
+	return []prometheus.Collector{h.usage}
+}
+
+var _ dataplane.MetricsCollector = (*workloadHooks)(nil)
 
 // Stats reports the app lifecycle plus, when the datapath is loaded, its counters,
 // folding them into the prometheus surface. Deliberately NOT delta-reported: the

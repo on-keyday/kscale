@@ -114,6 +114,14 @@ type FileReceiver interface {
 	OnFileReceived(name string)
 }
 
+// MetricsCollector is an optional Hooks capability: collectors served in /metrics
+// beside PromMetrics (which must not be nil), for metrics whose label values are
+// not known in advance. The substrate adds the instance label. They are registered
+// anew for every connection to the control plane.
+type MetricsCollector interface {
+	MetricsCollectors() []prometheus.Collector
+}
+
 // Config parameterizes Run. Addr is the control-plane UDP address; DataDir holds
 // the bootstrap token + saved cert; Node/App/Domain form the node's CommonName;
 // FileDir is the node-local file store for the file plane; Hooks supplies the
@@ -455,6 +463,13 @@ func serveMetricsOverTransport(ctx context.Context, m *stat.PromMetrics, cn stri
 	nodeReg := prometheus.WrapRegistererWith(prometheus.Labels{"instance": cn}, reg)
 	nodeReg.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	nodeReg.MustRegister(collectors.NewGoCollector())
+	if h, ok := hooks.(MetricsCollector); ok {
+		for _, c := range h.MetricsCollectors() {
+			if err := nodeReg.Register(c); err != nil {
+				logger.Error("dataplane: metrics collector", "error", err)
+			}
+		}
+	}
 	safe.Go(logger, "dp-host-metrics", func() {
 		updateHostMetrics(m, &mu, p, hooks, logger)
 		ticker := time.NewTicker(2 * time.Second)

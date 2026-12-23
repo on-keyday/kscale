@@ -1,0 +1,309 @@
+package workload
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/on-keyday/kscale/cri"
+	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// usageFake is fakeRuntime with stats: a container has them if it is in stats.
+type usageFake struct {
+	*fakeRuntime
+	stats    map[string]*criapi.ContainerStats // by container id
+	statsErr error
+	listErr  error
+	pids     map[string]int // by container id
+	verbose  error          // if set, ContainerStatus fails with it
+}
+
+func (f *usageFake) ListContainers(ctx context.Context, r *criapi.ListContainersRequest) (*criapi.ListContainersResponse, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.fakeRuntime.ListContainers(ctx, r)
+}
+
+func (f *usageFake) ListContainerStats(_ context.Context, r *criapi.ListContainerStatsRequest) (*criapi.ListContainerStatsResponse, error) {
+	if f.statsErr != nil {
+		return nil, f.statsErr
+	}
+	resp := &criapi.ListContainerStatsResponse{}
+	for id, st := range f.stats {
+		if c := f.ctrs[id]; c != nil && labelMatch(c.Labels, r.Filter.LabelSelector) {
+			resp.Stats = append(resp.Stats, st)
+		}
+	}
+	return resp, nil
+}
+
+func (f *usageFake) ContainerStatus(ctx context.Context, r *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error) {
+	if f.verbose != nil {
+		return nil, f.verbose
+	}
+	resp, err := f.fakeRuntime.ContainerStatus(ctx, r)
+	if err == nil {
+		resp.Status.State = f.ctrs[r.ContainerId].State
+	}
+	if err == nil && r.Verbose {
+		resp.Info = map[string]string{"info": fmt.Sprintf(`{"pid":%d,"config":{"envs":[{"key":"K","value":"v"}]}}`, f.pids[r.ContainerId])}
+	}
+	return resp, err
+}
+
+// usageBed is a collector over a fake runtime and a proc and cgroup tree in files.
+type usageBed struct {
+	t   *testing.T
+	f   *usageFake
+	c   *UsageCollector
+	now time.Time
+}
+
+func newUsageBed(t *testing.T, names ...string) *usageBed {
+	b := &usageBed{t: t, now: time.Unix(1_700_000_000, 0)}
+	b.f = &usageFake{fakeRuntime: newFake(), stats: map[string]*criapi.ContainerStats{}, pids: map[string]int{}}
+	b.c = NewUsageCollector(b.f, time.Minute, nil)
+	b.c.now = func() time.Time { return b.now }
+	b.c.procRoot, b.c.cgroupRoot = t.TempDir(), t.TempDir()
+	for i, name := range names {
+		id := fmt.Sprintf("%s-%064d", name, i)
+		b.f.ctrs[id] = &criapi.Container{
+			Id: id, Metadata: &criapi.ContainerMetadata{Name: name},
+			Labels: map[string]string{labelManaged: "true"}, State: criapi.ContainerState_CONTAINER_RUNNING,
+		}
+		b.f.res[id] = &criapi.LinuxContainerResources{CpuQuota: 50_000, CpuPeriod: 100_000, MemoryLimitInBytes: 64 << 20}
+		b.f.stats[id] = &criapi.ContainerStats{
+			Attributes: &criapi.ContainerAttributes{Id: id},
+			Cpu:        &criapi.CpuUsage{Timestamp: 1, UsageCoreNanoSeconds: &criapi.UInt64Value{Value: 2_500_000_000}},
+			Memory:     &criapi.MemoryUsage{Timestamp: 1, WorkingSetBytes: &criapi.UInt64Value{Value: 10 << 20}},
+		}
+		b.f.pids[id] = 100 + i
+		b.cgroup(id, "/kscale.slice/cri-containerd-"+id+".scope", "")
+	}
+	return b
+}
+
+func (b *usageBed) write(path, content string) {
+	b.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// cgroup makes dir container id's cgroup, with its first process in dir+sub.
+func (b *usageBed) cgroup(id, dir, sub string) {
+	b.write(filepath.Join(b.c.procRoot, fmt.Sprint(b.f.pids[id]), "cgroup"), "0::"+dir+sub+"\n")
+	b.write(filepath.Join(b.c.cgroupRoot, dir, "cpu.stat"), "usage_usec 2500000\nnr_periods 40\nnr_throttled 7\nthrottled_usec 1500000\n")
+	b.write(filepath.Join(b.c.cgroupRoot, dir, "memory.events"), "low 0\nhigh 0\nmax 12\noom 3\noom_kill 2\n")
+}
+
+func (b *usageBed) id(name string) string { return b.f.byName(name).Id }
+
+// want collects and compares the samples of one container with want, both as
+// "<metric without its prefix>[/part]=<value>".
+func (b *usageBed) want(name string, want ...string) {
+	b.t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(b.c)
+	fams, err := reg.Gather()
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fams {
+		for _, m := range f.Metric {
+			labels := map[string]string{}
+			for _, l := range m.Label {
+				labels[l.GetName()] = l.GetValue()
+			}
+			if labels["container"] != name {
+				continue
+			}
+			key := strings.TrimPrefix(f.GetName(), "ksdk_workload_container_")
+			if p := labels["part"]; p != "" {
+				key += "/" + p
+			}
+			got[fmt.Sprintf("%s=%v", key, m.GetGauge().GetValue()+m.GetCounter().GetValue())] = true
+		}
+	}
+	for _, w := range want {
+		if !got[w] {
+			b.t.Errorf("%s: no %s", name, w)
+		}
+		delete(got, w)
+	}
+	for g := range got {
+		b.t.Errorf("%s: unexpected %s", name, g)
+	}
+}
+
+func (b *usageBed) wantSampled(want float64) {
+	b.t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(b.c)
+	fams, err := reg.Gather()
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	for _, f := range fams {
+		if f.GetName() == usagePrefix+"usage_sampled" {
+			if got := f.Metric[0].GetGauge().GetValue(); got != want {
+				b.t.Errorf("usage_sampled = %v, want %v", got, want)
+			}
+			return
+		}
+	}
+	b.t.Error("no usage_sampled")
+}
+
+var (
+	usageSamples  = []string{"cpu_usage_seconds_total=2.5", "memory_working_set_bytes=1.048576e+07", "usage_measured/usage=1"}
+	limitSamples  = []string{"cpu_limit_cores=0.5", "memory_limit_bytes=6.7108864e+07", "usage_measured/limits=1"}
+	cgroupSamples = []string{"cpu_periods_total=40", "cpu_throttled_periods_total=7", "cpu_throttled_seconds_total=1.5",
+		"memory_limit_hits_total=12", "oom_kills_total=2", "usage_measured/events=1"}
+)
+
+func samples(sets ...[]string) []string {
+	var out []string
+	for _, s := range sets {
+		out = append(out, s...)
+	}
+	return out
+}
+
+func TestUsageMeasured(t *testing.T) {
+	b := newUsageBed(t, "web")
+	b.want("web") // nothing before the first sample
+	b.wantSampled(0)
+	b.c.Sample(context.Background())
+	b.want("web", samples(usageSamples, limitSamples, cgroupSamples)...)
+	b.wantSampled(1)
+}
+
+// A container that stops between the list and its status is not one that runs
+// and cannot be measured.
+func TestUsageOfContainerStoppingMeanwhile(t *testing.T) {
+	b := newUsageBed(t, "web", "db")
+	web := b.id("web")
+	b.f.statusHook = func(id string) {
+		if id == web {
+			// A copy: the list has the old state.
+			c := *b.f.ctrs[id]
+			c.State = criapi.ContainerState_CONTAINER_EXITED
+			b.f.ctrs[id] = &c
+		}
+	}
+	b.c.Sample(context.Background())
+	b.want("web")
+	b.want("db", samples(usageSamples, limitSamples, cgroupSamples)...)
+
+	b.f.verbose = &cri.StatusError{Code: 5, Message: "not found"}
+	b.c.Sample(context.Background())
+	b.want("db")
+	b.wantSampled(1)
+}
+
+// What could not be read is absent and said to be, never 0; the other
+// containers and the other parts are not affected.
+func TestUsageNotMeasuredIsNotZero(t *testing.T) {
+	ctx := context.Background()
+	b := newUsageBed(t, "web", "db")
+	b.c.Sample(ctx)
+
+	delete(b.f.stats, b.id("web"))
+	b.c.Sample(ctx)
+	b.want("web", samples([]string{"usage_measured/usage=0"}, limitSamples, cgroupSamples)...)
+	b.want("db", samples(usageSamples, limitSamples, cgroupSamples)...)
+
+	b.f.stats[b.id("web")] = &criapi.ContainerStats{Attributes: &criapi.ContainerAttributes{Id: b.id("web")},
+		Memory: &criapi.MemoryUsage{Timestamp: 1, WorkingSetBytes: &criapi.UInt64Value{Value: 5}}}
+	b.c.Sample(ctx)
+	b.want("web", samples([]string{"memory_working_set_bytes=5", "usage_measured/usage=0"}, limitSamples, cgroupSamples)...)
+
+	b.f.statsErr = errors.New("stats down")
+	b.c.Sample(ctx)
+	for _, name := range []string{"web", "db"} {
+		b.want(name, samples([]string{"usage_measured/usage=0"}, limitSamples, cgroupSamples)...)
+	}
+
+	b.f.statsErr, b.f.verbose = nil, errors.New("status down")
+	b.c.Sample(ctx)
+	b.want("db", samples(usageSamples, []string{"usage_measured/limits=0", "usage_measured/events=0"})...)
+}
+
+func TestUsageOfStoppedContainerIsDropped(t *testing.T) {
+	ctx := context.Background()
+	b := newUsageBed(t, "web", "db")
+	b.c.Sample(ctx)
+	// The runtime may still have its last stats.
+	b.f.byName("web").State = criapi.ContainerState_CONTAINER_EXITED
+	b.c.Sample(ctx)
+	b.want("web")
+	b.want("db", samples(usageSamples, limitSamples, cgroupSamples)...)
+
+	b.f.listErr = errors.New("runtime down")
+	b.c.Sample(ctx)
+	b.want("db")
+	b.wantSampled(0)
+}
+
+// A sample is not reported for longer than the runtime can be expected to give
+// the next one: a sampler that hangs must not keep its last values alive.
+func TestUsageSampleExpires(t *testing.T) {
+	b := newUsageBed(t, "web")
+	b.c.Sample(context.Background())
+	b.now = b.now.Add(b.c.maxAge() + time.Second)
+	b.want("web")
+	b.wantSampled(0)
+}
+
+func TestUsageNoLimitIsNoSeries(t *testing.T) {
+	b := newUsageBed(t, "web")
+	b.f.res[b.id("web")] = &criapi.LinuxContainerResources{CpuQuota: -1, MemoryLimitInBytes: -1}
+	b.c.Sample(context.Background())
+	b.want("web", samples(usageSamples, []string{"usage_measured/limits=1"}, cgroupSamples)...)
+	b.f.noRes = true // the runtime does not say: not the same as no limit
+	b.c.Sample(context.Background())
+	b.want("web", samples(usageSamples, []string{"usage_measured/limits=0"}, cgroupSamples)...)
+}
+
+func TestUsageCgroup(t *testing.T) {
+	ctx := context.Background()
+	b := newUsageBed(t, "web")
+	id := b.id("web")
+	// Its first process may have moved itself below the container's cgroup, into
+	// one of any name.
+	b.cgroup(id, "/kscale/"+id, "/init/"+id)
+	b.c.Sample(ctx)
+	b.want("web", samples(usageSamples, limitSamples, cgroupSamples)...)
+
+	noEvents := samples(usageSamples, limitSamples, []string{"usage_measured/events=0"})
+	for what, line := range map[string]string{
+		"the pid is another process's by now": "0::/system.slice/sshd.service\n",
+		"outside the agent's cgroup tree":     "0::/../" + id + "\n",
+		"cgroup v1":                           "4:memory:/kscale/" + id + "\n",
+	} {
+		b.write(filepath.Join(b.c.procRoot, "100", "cgroup"), line)
+		b.c.Sample(ctx)
+		t.Log(what)
+		b.want("web", noEvents...)
+	}
+
+	// A counter the kernel does not have is absent; the rest is reported.
+	dir := "/kscale/" + id
+	b.cgroup(id, dir, "")
+	b.write(filepath.Join(b.c.cgroupRoot, dir, "cpu.stat"), "usage_usec 2500000\n")
+	b.c.Sample(ctx)
+	b.want("web", samples(noEvents, []string{"memory_limit_hits_total=12", "oom_kills_total=2"})...)
+}
