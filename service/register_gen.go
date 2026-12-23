@@ -446,3 +446,14 @@ func RegisterApplySet(mgr *rpc.RPCManager, gd GateDeps, inner pb.ApplySetService
 		Audit:      gd.Audit,
 	})
 }
+
+// RegisterRoleBinding wraps inner in RoleBindingGated (authz + audit) and registers it.
+func RegisterRoleBinding(mgr *rpc.RPCManager, gd GateDeps, inner pb.RoleBindingServiceServer) {
+	pb.RegisterRoleBindingServiceServer(mgr, &RoleBindingGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceRoleBinding],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}

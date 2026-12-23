@@ -2295,6 +2295,49 @@ resources:
               - name: members
                 type: "[]string"
 
+    # role_binding: one more role for one identity, on top of the role its
+    # certificate carries (the enrolled app). common_name is one certificate's
+    # CommonName under manager.ca.admin.<domain>; there are no patterns. grant_role is one
+    # of the roles a binding may grant (service/rolebinding, Grantable): never admin,
+    # which only a certificate gives, so whoever can write this store cannot make an
+    # administrator. expires_at is required: an RFC 3339 time, a duration from now
+    # ("8h"), or "never" for a standing grant. reason (required) says why.
+    # A binding takes effect at the next request of the connections that are already
+    # up, and stops at the first request after its delete or its expiry; a connection
+    # that has made a request while it held the role is then closed as well, which
+    # ends its streams. The control plane deletes expired bindings. In a yaml-apply
+    # document write a time or "never": a duration starts anew with every apply.
+    # CP-only: nothing is reconciled to a dataplane. docs/role-binding.md.
+    - name: role_binding
+      description: One more role for one identity (certificate CommonName), until an expiry or a delete
+      command_name: role-binding
+      monitor:
+          list: "List role bindings: which identity holds which role besides the one in its certificate, until when and why."
+          get: "Get one role binding by name."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          # The change record of an apply says who got what until when, not only the name.
+          apply_audit_key: [name, common_name, grant_role, expires_at]
+          fields:
+              - name: name
+                type: string
+              - name: common_name
+                type: string
+              # (not "role": the cli's --role is the role it connects with)
+              - name: grant_role
+                type: string
+              # expires_at: stored as RFC 3339 (UTC) or "never"; apply also takes a
+              # duration.
+              - name: expires_at
+                type: string
+              - name: reason
+                type: string
+
 # peering: membership-driven l4lb<->popcache reconciles (NOT declarative-store
 # fanouts) — the control plane derives the source dataplane's ready nodes from the
 # live stat cache and pushes them to the target dataplane. Generates

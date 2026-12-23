@@ -1,0 +1,25 @@
+{
+    "name": "RoleBindingMonitor",
+    "policy": "Allow",
+    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: who holds a role besides the one in the certificate. apply/delete stay admin-only in RoleBindingManager.",
+    "resource": "role_binding",
+    "action": [
+        "get",
+        "list"
+    ],
+    "or": [
+        {
+            "name": "CanRoleBindingMonitor",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                }
+            ]
+        }
+    ]
+}

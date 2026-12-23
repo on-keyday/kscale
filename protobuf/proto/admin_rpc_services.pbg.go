@@ -4302,3 +4302,111 @@ func RegisterApplySetServiceServer(reg rpc.Registry, impl ApplySetServiceServer)
 			return resp.Append(nil)
 		})
 }
+
+type RoleBindingServiceServer interface {
+	Apply(context.Context, *access.ResourceRoleBindingActionApplyArgsDTO) (*access.ResourceRoleBindingActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceRoleBindingActionGetArgsDTO) (*access.ResourceRoleBindingActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceRoleBindingActionListArgsDTO) (*access.ResourceRoleBindingActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceRoleBindingActionDeleteArgsDTO) (*access.ResourceRoleBindingActionDeleteResponseDTO, error)
+}
+
+type UnimplementedRoleBindingServiceServer struct {
+}
+
+func (s *UnimplementedRoleBindingServiceServer) Apply(context.Context, *access.ResourceRoleBindingActionApplyArgsDTO) (*access.ResourceRoleBindingActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.RoleBindingService.Apply not implemented")
+}
+
+func (s *UnimplementedRoleBindingServiceServer) Get(context.Context, *access.ResourceRoleBindingActionGetArgsDTO) (*access.ResourceRoleBindingActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.RoleBindingService.Get not implemented")
+}
+
+func (s *UnimplementedRoleBindingServiceServer) List(context.Context, *access.ResourceRoleBindingActionListArgsDTO) (*access.ResourceRoleBindingActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.RoleBindingService.List not implemented")
+}
+
+func (s *UnimplementedRoleBindingServiceServer) Delete(context.Context, *access.ResourceRoleBindingActionDeleteArgsDTO) (*access.ResourceRoleBindingActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.RoleBindingService.Delete not implemented")
+}
+
+type RoleBindingServiceClient interface {
+	Apply(context.Context, *access.ResourceRoleBindingActionApplyArgsDTO) (*access.ResourceRoleBindingActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceRoleBindingActionGetArgsDTO) (*access.ResourceRoleBindingActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceRoleBindingActionListArgsDTO) (*access.ResourceRoleBindingActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceRoleBindingActionDeleteArgsDTO) (*access.ResourceRoleBindingActionDeleteResponseDTO, error)
+}
+
+type DefaultRoleBindingServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultRoleBindingServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceRoleBindingActionApplyArgsDTO) (*access.ResourceRoleBindingActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceRoleBindingActionApplyArgsDTO, access.ResourceRoleBindingActionApplyResponseDTO](arg0, "ksdk.rpc.RoleBindingService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultRoleBindingServiceClient) Get(arg0 context.Context, arg1 *access.ResourceRoleBindingActionGetArgsDTO) (*access.ResourceRoleBindingActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceRoleBindingActionGetArgsDTO, access.ResourceRoleBindingActionGetResponseDTO](arg0, "ksdk.rpc.RoleBindingService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultRoleBindingServiceClient) List(arg0 context.Context, arg1 *access.ResourceRoleBindingActionListArgsDTO) (*access.ResourceRoleBindingActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceRoleBindingActionListArgsDTO, access.ResourceRoleBindingActionListResponseDTO](arg0, "ksdk.rpc.RoleBindingService", "List", c.stream, arg1)
+}
+
+func (c *DefaultRoleBindingServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceRoleBindingActionDeleteArgsDTO) (*access.ResourceRoleBindingActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceRoleBindingActionDeleteArgsDTO, access.ResourceRoleBindingActionDeleteResponseDTO](arg0, "ksdk.rpc.RoleBindingService", "Delete", c.stream, arg1)
+}
+
+func NewRoleBindingServiceClient(stream *wire.StreamSource) RoleBindingServiceClient {
+	return &DefaultRoleBindingServiceClient{stream: stream}
+}
+
+func RegisterRoleBindingServiceServer(reg rpc.Registry, impl RoleBindingServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.RoleBindingService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceRoleBindingActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.RoleBindingService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceRoleBindingActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.RoleBindingService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceRoleBindingActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.RoleBindingService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceRoleBindingActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/on-keyday/kscale/service/openport"
 	"github.com/on-keyday/kscale/service/podsubnet"
 	"github.com/on-keyday/kscale/service/popcacheconfig"
+	"github.com/on-keyday/kscale/service/rolebinding"
 	"github.com/on-keyday/kscale/service/routerconfig"
 	"github.com/on-keyday/kscale/service/secret"
 	"github.com/on-keyday/kscale/service/sourceblock"
@@ -63,6 +64,7 @@ type desiredStores struct {
 	dpObject        *dpobject.Handlers
 	agentMemory     *agentmemory.Handlers
 	applySet        *applyset.Handlers
+	roleBinding     *rolebinding.Handlers
 }
 
 func newDesiredStores() *desiredStores {
@@ -96,6 +98,7 @@ func newDesiredStores() *desiredStores {
 		dpObject:        dpobject.New(),
 		agentMemory:     agentmemory.New(),
 		applySet:        applyset.New(),
+		roleBinding:     rolebinding.New(),
 	}
 }
 
@@ -129,4 +132,5 @@ func (s *desiredStores) register(m *desiredstate.Manager) {
 	m.Register("dp_object", s.dpObject)
 	m.Register("agent_memory", s.agentMemory)
 	m.Register("apply_set", s.applySet)
+	m.Register("role_binding", s.roleBinding)
 }

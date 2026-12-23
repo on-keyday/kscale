@@ -670,6 +670,28 @@ message ResourceRemoteShellActionDpExecuteCommandArgsDTO {
     string pty = 5;
 }
 
+message ResourceRoleBindingActionApplyArgsDTO {
+    string name = 1;
+    string common_name = 2;
+    string grant_role = 3;
+    string expires_at = 4;
+    string reason = 5;
+    uint64 expect_revision = 6;
+    bool expect_absent = 7;
+}
+
+message ResourceRoleBindingActionDeleteArgsDTO {
+    string name = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceRoleBindingActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceRoleBindingActionListArgsDTO {
+}
+
 message ResourceRouterConfigActionApplyArgsDTO {
     string node = 1;
     string hostname = 2;
@@ -1599,6 +1621,32 @@ message ResourcePopcacheConfigActionGetResponseDTO {
 
 message ResourcePopcacheConfigActionListResponseDTO {
     repeated ResourcePopcacheConfigActionGetResponseDTO items = 1;
+}
+
+message ResourceRoleBindingActionApplyResponseDTO {
+    string name = 1;
+    string common_name = 2;
+    string grant_role = 3;
+    string expires_at = 4;
+    string reason = 5;
+    uint64 revision = 6;
+}
+
+message ResourceRoleBindingActionDeleteResponseDTO {
+    string name = 1;
+}
+
+message ResourceRoleBindingActionGetResponseDTO {
+    string name = 1;
+    string common_name = 2;
+    string grant_role = 3;
+    string expires_at = 4;
+    string reason = 5;
+    uint64 revision = 6;
+}
+
+message ResourceRoleBindingActionListResponseDTO {
+    repeated ResourceRoleBindingActionGetResponseDTO items = 1;
 }
 
 message ResourceRouterConfigActionApplyResponseDTO {

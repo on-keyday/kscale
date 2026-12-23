@@ -1,0 +1,27 @@
+{
+    "name": "DataplaneNodeDrainer",
+    "policy": "Allow",
+    "description": "The `node_drainer` role, which only a role_binding grants (no certificate is issued for it): put nodes in maintenance and take them out again, for a rolling update that needs nothing else of admin. start/stop are not included.",
+    "resource": "dataplane_node",
+    "action": [
+        "list",
+        "get",
+        "drain",
+        "undrain"
+    ],
+    "or": [
+        {
+            "name": "CanDrainDataplaneNodes",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasNodeDrainerRole",
+                    "condition": "$user.roles list_contains `node_drainer`"
+                }
+            ]
+        }
+    ]
+}

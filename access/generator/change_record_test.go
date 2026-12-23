@@ -63,6 +63,27 @@ func TestGateRecordsChanges(t *testing.T) {
 	}
 }
 
+// apply_audit_key changes what an apply is recorded with, and nothing else.
+func TestApplyAuditKey(t *testing.T) {
+	src := gateSource(t, ResourceTemplate{
+		Name: "thing",
+		Schema: &ResourceSchema{
+			Key: "name", Declarative: true, GeneratedStore: true,
+			Verbs:         []string{"apply", "get", "list", "delete"},
+			Fields:        []ActionArg{{Name: "name", Type: "string"}, {Name: "role", Type: "string"}},
+			ApplyAuditKey: StringOrArray{"name", "role"},
+		},
+	})
+	for method, want := range map[string]string{
+		"Apply":  `Action: "apply", Key: req.Name + "/" + req.Role, `,
+		"Delete": `Action: "delete", Key: req.Name, `,
+	} {
+		if body := methodBody(t, src, method); !strings.Contains(body, want) {
+			t.Errorf("%s lacks %q:\n%s", method, want, body)
+		}
+	}
+}
+
 func TestAuditKeyMustBeAKnownNonSensitiveArg(t *testing.T) {
 	for _, key := range []string{"token", "nope"} {
 		func() {

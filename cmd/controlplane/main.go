@@ -79,6 +79,7 @@ import (
 	"github.com/on-keyday/kscale/service/netservice"
 	"github.com/on-keyday/kscale/service/openport"
 	"github.com/on-keyday/kscale/service/podsubnet"
+	"github.com/on-keyday/kscale/service/rolebinding"
 	"github.com/on-keyday/kscale/service/secret"
 	"github.com/on-keyday/kscale/service/sourceblock"
 	"github.com/on-keyday/kscale/service/stats"
@@ -730,6 +731,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// --set`), which the next apply of the set prunes against (CP-only).
 	applySetStore := stores.applySet
 	service.RegisterApplySet(mgr, gd, applySetStore)
+	// role_binding: roles besides the one in the certificate (CP-only). SetAuthenticate
+	// below takes every connection's roles from it.
+	roleBindings := &rolebinding.Service{Handlers: stores.roleBinding, Domain: demo.Domain, Logger: logger}
+	service.RegisterRoleBinding(mgr, gd, roleBindings)
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
@@ -936,6 +941,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 	}
 	safe.Go(logger, "desired-state-persist", func() { desiredMgr.Run(ctx, 5*time.Second) })
+	roleBindings.Flush = desiredMgr.Flush
+	safe.Go(logger, "role-binding-expiry", func() { roleBindings.Run(ctx, 5*time.Second) })
 
 	// M3 reconcile: push desired state to nodes on change and on connect.
 	reconcile.Vip(ctx, vipStore, broker, reconcileStatus, logger)
@@ -1117,7 +1124,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	})
 	// Every accepted connection runs the CA handshake first. A bootstrap request
 	// gets a cert issued (don't serve RPC over it); an authenticated request is
-	// resolved to a leaf authority + roles=[app] UserContext for the ABAC gate.
+	// resolved to a leaf authority + roles=[app, bound roles] UserContext for the ABAC gate.
 	srv.SetAuthenticate(func(ctx context.Context, conn objproto.Connection) (access.UserContext, bool, error) {
 		res, err := caObj.CAHandshake(ctx, logger, conn, "server", ca.EqualAppName, func(cn string) error { return nil })
 		if err != nil {
@@ -1135,31 +1142,21 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// connection ends the peer built on it (its AutoReceive fails and cancels the peer's
 		// context); the trsf close before it tells the client why, so it reconnects at once
 		// instead of after its liveness timeout.
-		release := sessionGuard.Track(res.Certificate, func(reason string) {
+		closeConn := func(reason string) {
 			_ = trsf.SendCloseBody(conn, wire.CloseStatus_Failed, []byte(reason))
 			conn.Close()
-		})
-		safe.Go(logger, "session-guard-release", func() { <-conn.Done(); release() })
+		}
+		release := sessionGuard.Track(res.Certificate, closeConn)
+		// The roles the certificate's app and the role_bindings give; the connection is
+		// closed when it made requests with one that ended.
+		session := roleBindings.Track(res.CommonName, res.App, closeConn)
+		safe.Go(logger, "session-guard-release", func() { <-conn.Done(); release(); session.Release() })
 		select {
 		case <-conn.Done():
 			return nil, false, fmt.Errorf("connection of %s closed: certificate no longer valid", res.CommonName)
 		default:
 		}
-		// login_time as a structured time attribute so policies can gate on
-		// recency via $user.login_time.since (mirrors ksdk config.TimeAttributeToMap;
-		// the remote_shell policy requires login_time.since < 10s). A plain
-		// time.Time attribute has no `.since` sub-field, so the policy would never
-		// match. Captured per connection auth, so a long-lived admin must reconnect
-		// to open a shell.
-		loginAt := time.Now()
-		user := access.NewUserContext(authority, []access.Attribute{
-			access.NewAttribute("application", res.App),
-			access.NewAttribute("roles", []string{res.App}),
-			access.NewAttributeManager("login_time", []access.Attribute{
-				access.NewTypedDynamicAttribute("since", func() time.Duration { return time.Since(loginAt) }),
-			}),
-		})
-		return user, true, nil
+		return newUserContext(authority, res.App, session.Roles, time.Now()), true, nil
 	})
 	srv.SetOnStream(func(ctx context.Context, logger *slog.Logger, stream trsf.BidirectionalStream) {
 		if p := peer.GetPeer(ctx); p != nil {

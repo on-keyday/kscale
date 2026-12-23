@@ -92,6 +92,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchStats(ctx, pb.NewStatsServiceClient(src), action, args)
 	case "apply-set":
 		return DispatchApplySet(ctx, pb.NewApplySetServiceClient(src), action, args)
+	case "role-binding":
+		return DispatchRoleBinding(ctx, pb.NewRoleBindingServiceClient(src), action, args)
 	default:
 		return "", fmt.Errorf("unknown resource %q", resource)
 	}

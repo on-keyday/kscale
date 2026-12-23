@@ -1,0 +1,27 @@
+{
+    "name": "RoleBindingManager",
+    "policy": "Allow",
+    "description": "Grant a role to an identity and take it back. Admin only, and a binding cannot grant admin (service/rolebinding, Grantable), so no binding lets its holder write bindings.",
+    "resource": "role_binding",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete"
+    ],
+    "or": [
+        {
+            "name": "CanManageRoleBindings",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

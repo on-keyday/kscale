@@ -248,6 +248,9 @@ type ResourceSchema struct {
 	// later fields below it, so they are numbered after the delivery fields.
 	// Required with Delivery.
 	DeliveryAfter string `json:"delivery_after,omitempty"`
+	// ApplyAuditKey is the AuditKey of the synthesized apply, for a resource whose
+	// key alone does not say what an apply changed. Default: the key.
+	ApplyAuditKey StringOrArray `json:"apply_audit_key,omitempty"`
 }
 
 // deliveryFields are the apply response fields schema.delivery adds.
@@ -442,7 +445,11 @@ func buildVerb(resourceName string, s *ResourceSchema, verb string) Action {
 			}
 			resp = insertAfter(obj, s.DeliveryAfter, "delivery_after", deliveryFields)
 		}
-		return Action{Name: verb, CommandName: StringOrArray{verb}, Args: args, Response: &ActionResponse{Fields: resp}}
+		act := Action{Name: verb, CommandName: StringOrArray{verb}, Args: args, Response: &ActionResponse{Fields: resp}}
+		if verb == "apply" {
+			act.AuditKey = s.ApplyAuditKey
+		}
+		return act
 	case "get":
 		return Action{Name: "get", CommandName: StringOrArray{"get"}, Args: []ActionArg{key}, Response: &ActionResponse{Fields: obj}}
 	case "delete":

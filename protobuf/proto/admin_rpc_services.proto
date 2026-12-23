@@ -288,3 +288,10 @@ service ApplySetService {
     rpc Delete(ksdk.access.ResourceApplySetActionDeleteArgsDTO) returns (ksdk.access.ResourceApplySetActionDeleteResponseDTO);
 }
 
+service RoleBindingService {
+    rpc Apply(ksdk.access.ResourceRoleBindingActionApplyArgsDTO) returns (ksdk.access.ResourceRoleBindingActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceRoleBindingActionGetArgsDTO) returns (ksdk.access.ResourceRoleBindingActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceRoleBindingActionListArgsDTO) returns (ksdk.access.ResourceRoleBindingActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceRoleBindingActionDeleteArgsDTO) returns (ksdk.access.ResourceRoleBindingActionDeleteResponseDTO);
+}
+

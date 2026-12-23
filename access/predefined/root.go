@@ -266,6 +266,12 @@ func Resources() []access.ResourceTemplate {
 			ResourceApplySetActionList,
 			ResourceApplySetActionDelete,
 		}),
+		access.NewResourceTemplate("role_binding", nil, []access.Attribute{}, []access.Action{
+			ResourceRoleBindingActionApply,
+			ResourceRoleBindingActionGet,
+			ResourceRoleBindingActionList,
+			ResourceRoleBindingActionDelete,
+		}),
 	}
 }
 
@@ -1125,6 +1131,28 @@ var ResourceApplySetActionDelete = access.NewAction("delete", []string{"name", "
 const ResourceApplySetActionDeleteArgName = "name"
 const ResourceApplySetActionDeleteArgExpectRevision = "expect_revision"
 
+const ResourceRoleBinding = "role_binding"
+
+var ResourceRoleBindingActionApply = access.NewAction("apply", []string{"name", "common_name", "grant_role", "expires_at", "reason", "expect_revision", "expect_absent"})
+
+const ResourceRoleBindingActionApplyArgName = "name"
+const ResourceRoleBindingActionApplyArgCommonName = "common_name"
+const ResourceRoleBindingActionApplyArgGrantRole = "grant_role"
+const ResourceRoleBindingActionApplyArgExpiresAt = "expires_at"
+const ResourceRoleBindingActionApplyArgReason = "reason"
+const ResourceRoleBindingActionApplyArgExpectRevision = "expect_revision"
+const ResourceRoleBindingActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceRoleBindingActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceRoleBindingActionGetArgName = "name"
+
+var ResourceRoleBindingActionList = access.NewAction("list", []string{})
+var ResourceRoleBindingActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
+
+const ResourceRoleBindingActionDeleteArgName = "name"
+const ResourceRoleBindingActionDeleteArgExpectRevision = "expect_revision"
+
 var PolicyAcmeManager = policy.NewAndPolicy("AcmeManager",
 	policy.MustParsePolicy("ResourceIsAcme", "$resource.name == `acme`"),
 	policy.NewOrPolicy("AcmeManagerActions",
@@ -1443,6 +1471,22 @@ var PolicyAllowCreateAuthority = policy.NewAndPolicy("AllowCreateAuthority",
 			policy.NewOrPolicy("UserHasRequiredRole",
 				policy.MustParsePolicy("HumanUserHasManagementRole", "$user.roles list_contains `admin`"),
 			),
+		),
+	),
+)
+
+var PolicyDataplaneNodeDrainer = policy.NewAndPolicy("DataplaneNodeDrainer",
+	policy.MustParsePolicy("ResourceIsDataplaneNode", "$resource.name == `dataplane_node`"),
+	policy.NewOrPolicy("DataplaneNodeDrainerActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDrain", "$action.name == `drain`"),
+		policy.MustParsePolicy("ActionIsUndrain", "$action.name == `undrain`"),
+	),
+	policy.NewOrPolicy("DataplaneNodeDrainer",
+		policy.NewAndPolicy("CanDrainDataplaneNodes",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasNodeDrainerRole", "$user.roles list_contains `node_drainer`"),
 		),
 	),
 )
@@ -2099,6 +2143,36 @@ var PolicyAllowRevokeBootstrapToken = policy.NewAndPolicy("AllowRevokeBootstrapT
 	),
 )
 
+var PolicyRoleBindingManager = policy.NewAndPolicy("RoleBindingManager",
+	policy.MustParsePolicy("ResourceIsRoleBinding", "$resource.name == `role_binding`"),
+	policy.NewOrPolicy("RoleBindingManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("RoleBindingManager",
+		policy.NewAndPolicy("CanManageRoleBindings",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyRoleBindingMonitor = policy.NewAndPolicy("RoleBindingMonitor",
+	policy.MustParsePolicy("ResourceIsRoleBinding", "$resource.name == `role_binding`"),
+	policy.NewOrPolicy("RoleBindingMonitorActions",
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+	),
+	policy.NewOrPolicy("RoleBindingMonitor",
+		policy.NewAndPolicy("CanRoleBindingMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 var PolicyRouterConfigManager = policy.NewAndPolicy("RouterConfigManager",
 	policy.MustParsePolicy("ResourceIsRouterConfig", "$resource.name == `router_config`"),
 	policy.NewOrPolicy("RouterConfigManagerActions",
@@ -2374,6 +2448,7 @@ func AllowPolicies() []access.Policy {
 		PolicyControlPlaneViewer,
 		PolicyCplaneFileManager,
 		PolicyAllowCreateAuthority,
+		PolicyDataplaneNodeDrainer,
 		PolicyDataplaneNodeManager,
 		PolicyDataplaneNodeMonitor,
 		PolicyAllowDeleteAuthority,
@@ -2414,6 +2489,8 @@ func AllowPolicies() []access.Policy {
 		PolicyAllowPoPCacheFileDownload,
 		PolicyAllowRemoteShellCommandExecution,
 		PolicyAllowRevokeBootstrapToken,
+		PolicyRoleBindingManager,
+		PolicyRoleBindingMonitor,
 		PolicyRouterConfigManager,
 		PolicyRouterConfigMonitor,
 		PolicyRouterManager,
@@ -2785,6 +2862,7 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 		"list": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
+				PolicyDataplaneNodeDrainer,
 				PolicyDataplaneNodeManager,
 				PolicyDataplaneNodeMonitor,
 			},
@@ -2792,8 +2870,23 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 		"get": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
+				PolicyDataplaneNodeDrainer,
 				PolicyDataplaneNodeManager,
 				PolicyDataplaneNodeMonitor,
+			},
+		},
+		"drain": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyDataplaneNodeDrainer,
+				PolicyDataplaneNodeManager,
+			},
+		},
+		"undrain": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyDataplaneNodeDrainer,
+				PolicyDataplaneNodeManager,
 			},
 		},
 		"watch": &access.PolicyList{
@@ -2809,18 +2902,6 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"stop": &access.PolicyList{
-			Deny: []access.Policy{},
-			Allow: []access.Policy{
-				PolicyDataplaneNodeManager,
-			},
-		},
-		"drain": &access.PolicyList{
-			Deny: []access.Policy{},
-			Allow: []access.Policy{
-				PolicyDataplaneNodeManager,
-			},
-		},
-		"undrain": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyDataplaneNodeManager,
@@ -3336,6 +3417,34 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyAllowRemoteShellCommandExecution,
+			},
+		},
+	},
+	"role_binding": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyRoleBindingManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyRoleBindingManager,
+				PolicyRoleBindingMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyRoleBindingManager,
+				PolicyRoleBindingMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyRoleBindingManager,
 			},
 		},
 	},
