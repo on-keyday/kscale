@@ -31,7 +31,8 @@ import (
 //
 // What this costs: a key stolen from a node stays good for one renewal for W after its
 // certificate expired, as it already was until NotAfter. A node that is taken out of
-// service must therefore be revoked, not just left to expire.
+// service must therefore be revoked, not just left to expire: deleting its expected_node
+// does that (service/expectednode).
 
 // expiredRenewWindow is how long after NotAfter a certificate of app and commonName may be
 // renewed: the ExpiredRenewWindow hook capped by the storage's retention of expired records

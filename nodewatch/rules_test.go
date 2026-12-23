@@ -178,3 +178,36 @@ func TestCheckRulesDrainForgotten(t *testing.T) {
 		t.Errorf("after:\n%s", got)
 	}
 }
+
+// A connected node the inventory does not have is a finding of its own. The entry that
+// node drain makes for an undeclared node does not declare it.
+func TestRulesUndeclaredNode(t *testing.T) {
+	const nodes = `{"items":[
+		{"common_name":"known","app_status":"Running"},
+		{"common_name":"retired","app_status":"Running"},
+		{"common_name":"broken","app_status":"Error"},
+		{"common_name":"drained","app_status":"Running"},
+		{"common_name":"adopted","app_status":"Running"},
+		{"common_name":"away","app_status":"NotConnected"}]}`
+	const drainOnly = `{"common_name":"drained","revision":7,"drain_entry_revision":7}`
+	for _, c := range []struct {
+		name, expected string
+		err            error
+		want           string
+	}{
+		{"inventory", `{"items":[{"common_name":"known","revision":3},{"common_name":"adopted","revision":9,"drain_entry_revision":7},` + drainOnly + `]}`, nil,
+			"node:away,node:broken,undeclared:broken,undeclared:drained,undeclared:retired"},
+		{"no inventory", `{}`, nil, "node:away,node:broken"},
+		{"no inventory, one drained", `{"items":[` + drainOnly + `]}`, nil, "node:away,node:broken"},
+		{"inventory unreadable", ``, errors.New("timeout"), "check:expected_node_list,node:away,node:broken"},
+	} {
+		errs := map[string]error{}
+		if c.err != nil {
+			errs["expected_node_list"] = c.err
+		}
+		got := CheckRules(context.Background(), fakeCaller(map[string]string{"node_list": nodes, "expected_node_list": c.expected}, errs))
+		if keys := strings.Join(findingKeys(got), ","); keys != c.want {
+			t.Errorf("%s: keys = %s, want %s", c.name, keys, c.want)
+		}
+	}
+}

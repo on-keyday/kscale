@@ -62,17 +62,30 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 	// node: declared-but-absent (NotConnected), Error, or not Running although its
 	// declared run-state is "running". A Stopped node with no declared run-state (or
 	// "stopped") is stopped on purpose. drain: a node that is otherwise fine but has
-	// been in maintenance for longer than drainForgotten.
+	// been in maintenance for longer than drainForgotten. undeclared: a node that is
+	// connected although the inventory does not have it, such as one that was retired
+	// with its certificate left valid. node_list holds dataplane nodes only, so an
+	// admin or a monitor never shows up here.
 	var expected struct {
 		Items []struct {
 			CommonName string `json:"common_name"`
 			DesiredRun string `json:"desired_run"`
+			Revision   uint64 `json:"revision"`
+			// The revision of an entry that node drain made for an undeclared node:
+			// while it is still the entry's, nobody has declared the node.
+			DrainEntryRevision uint64 `json:"drain_entry_revision"`
 		} `json:"items"`
 	}
 	desiredRun := map[string]string{}
+	// Empty when the list could not be read, or when nobody keeps an inventory:
+	// then nothing is reported as undeclared.
+	declared := map[string]bool{}
 	if get("expected_node_list", &expected) {
 		for _, e := range expected.Items {
 			desiredRun[e.CommonName] = e.DesiredRun
+			if e.DrainEntryRevision == 0 || e.DrainEntryRevision != e.Revision {
+				declared[e.CommonName] = true
+			}
 		}
 	}
 	var nodes struct {
@@ -84,6 +97,10 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 	}
 	if get("node_list", &nodes) {
 		for _, n := range nodes.Items {
+			if len(declared) > 0 && !declared[n.CommonName] && n.AppStatus != "NotConnected" {
+				out = append(out, Finding{Key: "undeclared:" + n.CommonName,
+					Text: fmt.Sprintf("node %s is connected but not declared (expected-node delete revokes the certificate of a retired node; expected-node apply declares one that should be there)", n.CommonName)})
+			}
 			bad := n.AppStatus == "NotConnected" || n.AppStatus == "Error" ||
 				(n.AppStatus != "Running" && desiredRun[n.CommonName] == "running")
 			if bad {

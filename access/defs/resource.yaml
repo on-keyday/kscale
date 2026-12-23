@@ -1545,9 +1545,11 @@ resources:
     # l4lb-scoped (no per-node address) — reconcile fans out to all l4lb nodes.
     # expected_node: the declared node inventory — which dataplane nodes SHOULD exist,
     # written independently of any live connection (derived from the Ansible
-    # placement groups at deploy time). Purely advisory: it never gates admission
-    # (enrollment/certs stay the security boundary) — its job is making ABSENCE
-    # visible. dataplane_node list folds it in: a declared CN with no live broker
+    # placement groups at deploy time). apply is advisory: it never gates admission
+    # (enrollment/certs stay the security boundary), so a node may enroll before it
+    # is declared. delete takes the node out of service: it also revokes the node's
+    # certificate (service/expectednode/service.go, docs/node-retire.md).
+    # The inventory's job is making ABSENCE visible. dataplane_node list folds it in: a declared CN with no live broker
     # connection appears with app_status "NotConnected", so the monitor can finally
     # say "s2 should be here and isn't" (previously a disconnected node vanished
     # with all its traces; and a node that NEVER connected — the historically common
@@ -1570,10 +1572,10 @@ resources:
     # the node and the control plane, until undrain (or until the entry is deleted).
     # What it takes out is in reconcile/node_drain.go.
     - name: expected_node
-      description: Declared node inventory (which dataplane nodes should exist), their desired run-state and whether they are in maintenance
+      description: Declared node inventory (which dataplane nodes should exist), their desired run-state and whether they are in maintenance; delete also revokes the node's certificate
       command_name: expected-node
       monitor:
-          list: "List the DECLARED node inventory (which nodes should exist, from the deploy config) and each node's desired run-state. Cross-check against node_list: declared but NotConnected = a node that is down or never enrolled; desired_run running but app_status not Running = a node the reconcile is still converging (or holding after repeated start failures — see reconcile_errors). drained_at set = the node is in maintenance on purpose."
+          list: "List the DECLARED node inventory (which nodes should exist, from the deploy config) and each node's desired run-state. Cross-check against node_list: declared but NotConnected = a node that is down or never enrolled; desired_run running but app_status not Running = a node the reconcile is still converging (or holding after repeated start failures — see reconcile_errors). drained_at set = the node is in maintenance on purpose. A node connected in node_list but not declared here = one that was retired without revoking its certificate, or that nobody declared."
       kind: resource
       rpc_service: true
       schema:

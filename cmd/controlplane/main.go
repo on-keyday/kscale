@@ -72,6 +72,7 @@ import (
 	"github.com/on-keyday/kscale/service/dpfile"
 	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/edgesite"
+	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/iface"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/logs"
@@ -762,7 +763,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// dataplane_node's NotConnected fold-in below; the run-state is converged by
 	// reconcile.NodeRun (wired after the desired-state load, into nodeRunCtrl).
 	expectedNodeStore := stores.expectedNode
-	service.RegisterExpectedNode(mgr, gd, expectedNodeStore)
+	// The Service wrapper's delete also revokes the node's certificate.
+	service.RegisterExpectedNode(mgr, gd, &expectednode.Service{
+		Handlers: expectedNodeStore, Domain: demo.Domain, RevokeCertificate: caObj.RevokeCertificate, Logger: logger,
+		Connected: func(cn string) bool { _, ok := broker.Find(cn); return ok },
+	})
 	// declaredNodes is the declared inventory, common_name -> dp_type.
 	declaredNodes := func() map[string]string {
 		resp, err := expectedNodeStore.List(ctx, &pbaccess.ResourceExpectedNodeActionListArgsDTO{})
