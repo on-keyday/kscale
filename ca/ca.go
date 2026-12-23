@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -678,7 +679,7 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 		return nil, fmt.Errorf("app name must not be empty")
 	}
 	if commonName == ControlPlaneCommonName {
-		return nil, fmt.Errorf("%w: %q", ErrControlPlaneCommonNameReserved, commonName)
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED, fmt.Errorf("%w: %q", ErrControlPlaneCommonNameReserved, commonName))
 	}
 	// Storage used to refuse a zero period as NotBefore == NotAfter; with NotBefore
 	// backdated it would accept one and the certificate would be born expired.
@@ -738,7 +739,10 @@ func (ca *CA) UpdateCertificate(commonName string, pubKey any, appName string, e
 // never stores the new certificate can still authenticate with the one it has.
 func (ca *CA) renewCertificate(commonName string, pubKey any, appName string, expires time.Duration, presented *x509.Certificate) ([]byte, *big.Int, error) {
 	// Resolved before taking caLock: it calls the control plane's hook.
-	window := ca.expiredRenewWindow(appName, commonName)
+	window, err := ca.expiredRenewWindow(appName, commonName)
+	if err != nil {
+		return nil, nil, err
+	}
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
 	if ca.storage == nil { // on migration, storage can be nil
@@ -829,8 +833,13 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 		err = ca.storage.SaveCertificate(ca.mgrID, commonName, serial, validity, certDER)
 	}
 	if err != nil {
+		nameInUse := errors.Is(err, storage.ErrExist)
 		// dropPrevCert above may have written; the saved state must match storage's counter.
-		return nil, errors.Join(fmt.Errorf("failed to save issued certificate: %w", err), ca.saveCAState())
+		err = errors.Join(fmt.Errorf("failed to save issued certificate: %w", err), ca.saveCAState())
+		if nameInUse {
+			return nil, refuse(pbca.HandshakeRejectCode_REJECT_NAME_IN_USE, err)
+		}
+		return nil, err
 	}
 	if err := ca.saveCAState(); err != nil {
 		return nil, fmt.Errorf("failed to save CA state: %w", err)
@@ -841,25 +850,26 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 func (ca *CA) VerifyCertificate(certDER []byte, app string, validateApp func(certApp, candidateApp string) error) (*x509.Certificate, error) {
 	cert, err := x509.ParseCertificate(certDER)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse certificate: %w", err)
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to parse certificate: %w", err))
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(ca.caCert)
+	now := ca.clock()
 	opts := x509.VerifyOptions{
 		Roots:       roots,
-		CurrentTime: ca.clock(),
+		CurrentTime: now,
 		KeyUsages: []x509.ExtKeyUsage{
 			x509.ExtKeyUsageClientAuth,
 		},
 	}
 	if _, err := cert.Verify(opts); err != nil {
-		return nil, fmt.Errorf("failed to verify certificate: %w", err)
+		return nil, ca.chainRefusal(cert, now, fmt.Errorf("failed to verify certificate: %w", err))
 	}
 	if len(cert.Subject.OrganizationalUnit) != 1 {
-		return nil, fmt.Errorf("certificate organization is invalid")
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("certificate organization is invalid"))
 	}
 	if err := validateApp(cert.Subject.OrganizationalUnit[0], app); err != nil {
-		return nil, fmt.Errorf("failed to validate certificate organization: %w", err)
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("failed to validate certificate organization: %w", err))
 	}
 	if err := ca.checkCertificate(cert); err != nil {
 		return nil, err
@@ -971,48 +981,53 @@ func (ca *CA) sendControlPlaneResponse(logger *slog.Logger, role string, signed 
 func (ca *CA) bootStrapHandshake(
 	logger *slog.Logger, active objproto.Connection,
 	req *pbca.HandshakeRequest, validateCommonName func(cn string) error) (commonName string, err error) {
-	defer func() {
-		active.Close()
-		logger.Info("closed bootstrap connection", "remote", active.ConnectionID())
-	}()
 	token := req.Token
 	app := req.App
+	// Before the token is spent: nothing can be issued during a migration, and the client is
+	// told to try again.
+	ca.caLock.Lock()
+	migrating := ca.storage == nil
+	ca.caLock.Unlock()
+	if migrating {
+		logger.Error("bootstrap during a storage migration")
+		return "", ErrOnMigration
+	}
 	ca.bootstrapLock.Lock()
 	info, exists := ca.bootstrapInfo[string(token)]
 	delete(ca.bootstrapInfo, string(token))
 	ca.bootstrapLock.Unlock()
 	if !exists || time.Now().After(info.exp) {
 		logger.Error("invalid or expired bootstrap token")
-		return "", fmt.Errorf("invalid or expired bootstrap token")
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_TOKEN_INVALID, fmt.Errorf("invalid or expired bootstrap token"))
 	}
 	logger.Info("valid bootstrap token received", "remote", active.ConnectionID(), "token", base64.StdEncoding.EncodeToString(token))
 	pkeyKind := req.PubkeyKind
 	if pkeyKind == "" {
 		logger.Error("invalid pubkey_kind in bootstrap object")
-		return "", fmt.Errorf("invalid pubkey_kind in bootstrap object")
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid pubkey_kind in bootstrap object"))
 	}
 	pubKeyBytes := req.Pubkey
 	if len(pubKeyBytes) == 0 {
 		logger.Error("invalid pubkey in bootstrap object")
-		return "", fmt.Errorf("invalid pubkey in bootstrap object")
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid pubkey in bootstrap object"))
 	}
 	commonName = req.CommonName
 	if commonName == "" {
 		logger.Error("invalid common_name in bootstrap object")
-		return "", fmt.Errorf("invalid common_name in bootstrap object")
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid common_name in bootstrap object"))
 	}
 	if !strings.HasSuffix(commonName, info.commonNameSuffix) || commonName == info.commonNameSuffix {
 		logger.Error("common name suffix mismatch", "expected_suffix", info.commonNameSuffix, "got", commonName)
-		return "", fmt.Errorf("common name suffix mismatch: expected %s, got %s", info.commonNameSuffix, commonName)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED, fmt.Errorf("common name suffix mismatch: expected %s, got %s", info.commonNameSuffix, commonName))
 	}
 	sign := req.Sig
 	if len(sign) == 0 {
 		logger.Error("invalid signature in bootstrap object")
-		return "", fmt.Errorf("invalid signature in bootstrap object")
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid signature in bootstrap object"))
 	}
 	if info.usage != app {
 		logger.Error("bootstrap token usage mismatch", "expected", info.usage, "got", app)
-		return "", fmt.Errorf("bootstrap token usage mismatch: expected %s, got %s", info.usage, app)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("bootstrap token usage mismatch: expected %s, got %s", info.usage, app))
 	}
 	transcript := active.GetTranscript()
 	signed := concatBootStrap(pubKeyBytes, commonName, info.token, info.usage, transcript)
@@ -1022,15 +1037,15 @@ func (ca *CA) bootStrapHandshake(
 		pubKey = ed25519.PublicKey(pubKeyBytes)
 		if !ed25519.Verify(pubKey.(ed25519.PublicKey), signed, sign) {
 			slog.Error("failed to verify bootstrap signature")
-			return "", fmt.Errorf("failed to verify bootstrap signature")
+			return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify bootstrap signature"))
 		}
 	default:
 		logger.Error("unsupported pubkey_kind in bootstrap object", "kind", pkeyKind)
-		return "", fmt.Errorf("unsupported pubkey_kind in bootstrap object: %s", pkeyKind)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("unsupported pubkey_kind in bootstrap object: %s", pkeyKind))
 	}
 	if err := validateCommonName(commonName); err != nil {
 		logger.Error("common name validation failed", "error", err)
-		return "", fmt.Errorf("common name validation failed: %w", err)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED, fmt.Errorf("common name validation failed: %w", err))
 	}
 	certDER, err := ca.IssueCertificate(commonName, pubKey, info.usage, info.certExp)
 	if err != nil {
@@ -1060,22 +1075,22 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 	req := &pbca.UpdateCertRequest{}
 	if err := req.Decode(newCertMsg.Data); err != nil {
 		logger.Error("failed to decode updated certificate message", "error", err)
-		return err
+		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, err)
 	}
 	pubKeyKind := req.PubkeyKind
 	if pubKeyKind == "" {
 		logger.Error("invalid pubkey_kind in updated certificate message")
-		return fmt.Errorf("invalid pubkey_kind in updated certificate message")
+		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid pubkey_kind in updated certificate message"))
 	}
 	pubKeyBytes := req.Pubkey
 	if len(pubKeyBytes) == 0 {
 		logger.Error("invalid pubkey in updated certificate message")
-		return fmt.Errorf("invalid pubkey in updated certificate message")
+		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid pubkey in updated certificate message"))
 	}
 	sig := req.Sig
 	if len(sig) == 0 {
 		logger.Error("invalid signature in updated certificate message")
-		return fmt.Errorf("invalid signature in updated certificate message")
+		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid signature in updated certificate message"))
 	}
 	transcript := active.GetTranscript()
 	signed := concatUpdateCert(oldCertBytes, pubKeyBytes, commonName, app, transcript)
@@ -1085,12 +1100,12 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 		pky := ed25519.PublicKey(pubKeyBytes)
 		if !ed25519.Verify(pky, signed, sig) {
 			logger.Error("failed to verify updated certificate signature")
-			return fmt.Errorf("failed to verify updated certificate signature")
+			return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify updated certificate signature"))
 		}
 		pubKey = pky
 	default:
 		logger.Error("unsupported pubkey_kind in updated certificate message", "kind", pubKeyKind)
-		return fmt.Errorf("unsupported pubkey_kind in updated certificate message: %s", pubKeyKind)
+		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("unsupported pubkey_kind in updated certificate message: %s", pubKeyKind))
 	}
 	// Renewal used to ALWAYS carry the old certificate's period forward, which froze the
 	// issued lifetime at enrollment time: raising it meant re-enrolling every node (discard
@@ -1162,24 +1177,37 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		return nil, err
 	}
 	req := &pbca.HandshakeRequest{}
+	// From here on an error is answered with a refusal (reject.go), in the message the
+	// client waits for next: the handshake response, or once that was sent the certificate.
+	answer := rejectInResponse
+	defer func() {
+		bootstrap := req.Role == "bootstrap"
+		if err != nil {
+			ca.sendReject(logger, active, answer, bootstrap, err)
+		}
+		if bootstrap {
+			active.Close()
+			logger.Info("closed bootstrap connection", "remote", active.ConnectionID())
+		}
+	}()
 	if err := req.Decode(firstMsg.Data); err != nil {
 		logger.Error("failed to decode peer message", "error", err)
-		return nil, err
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, err)
 	}
 	peerRole := req.Role
 	if peerRole == "" {
 		logger.Error("invalid role in peer message")
-		return nil, fmt.Errorf("invalid role in peer message")
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid role in peer message"))
 	}
 	app := req.App
 	if app == "" {
 		logger.Error("invalid app in peer message")
-		return nil, fmt.Errorf("invalid app in peer message")
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid app in peer message"))
 	}
 	if peerRole == "bootstrap" {
 		if len(req.Token) == 0 {
 			logger.Error("invalid bootstrap token in peer message")
-			return nil, fmt.Errorf("invalid bootstrap token in peer message")
+			return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid bootstrap token in peer message"))
 		}
 		commonName, err := ca.bootStrapHandshake(logger, active, req, validateCommonName)
 		return &HandshakeResult{CommonName: commonName, App: "bootstrap", AdditionalData: req}, err
@@ -1187,7 +1215,7 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 	peerCert := req.X509
 	if len(peerCert) == 0 {
 		logger.Error("failed to get peer certificate from object")
-		return nil, fmt.Errorf("invalid peer certificate object")
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid peer certificate object"))
 	}
 	var cert *x509.Certificate
 	if peerRole == "update_cert" {
@@ -1200,22 +1228,35 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		}
 	} else {
 		cert, err = ca.VerifyCertificate(peerCert, app, validateApp)
+		if err != nil && rejectCodeOf(err) == pbca.HandshakeRejectCode_REJECT_CERT_EXPIRED {
+			// Refused either way. If a renewal would be refused too, that is the reason to
+			// give: the client then needs a new certificate, not a renewal.
+			if _, _, renewErr := ca.verifyCertificateForRenewal(peerCert, app, validateApp); renewErr != nil {
+				err = renewErr
+			}
+		}
 	}
 	if err != nil {
 		logger.Error("failed to verify peer certificate", "error", err)
+		if rejectCodeOf(err) == pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT {
+			// What the index says about a certificate is told only to the holder of its key.
+			if c, perr := x509.ParseCertificate(peerCert); perr != nil || c.CheckSignature(c.SignatureAlgorithm, slices.Concat(active.GetTranscript(), []byte(app)), req.Sig) != nil {
+				err = refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, err)
+			}
+		}
 		return nil, err
 	}
 	sig := req.Sig
 	if len(sig) == 0 {
 		logger.Error("invalid signature in peer message")
-		return nil, fmt.Errorf("invalid signature in peer message")
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid signature in peer message"))
 	}
 	transcript := active.GetTranscript()
 	slog.Debug("handshake transcript", "data", fmt.Sprintf("%x", transcript))
 	err = cert.CheckSignature(cert.SignatureAlgorithm, append(transcript, app...), sig)
 	if err != nil {
 		logger.Error("failed to verify peer signature", "error", err)
-		return nil, fmt.Errorf("failed to verify peer signature: %w", err)
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify peer signature: %w", err))
 	}
 	logger.Info("peer certificate verified", "remote", active.ConnectionID(), "common_name", cert.Subject.CommonName, "app", app)
 	// Only after the signature: presenting the current certificate proves its holder has
@@ -1230,6 +1271,7 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		return nil, err
 	}
 	if peerRole == "update_cert" {
+		answer = rejectInCertificate
 		return &HandshakeResult{CommonName: cert.Subject.CommonName, App: "update_cert", Certificate: cert}, ca.updateHandshake(ctx, logger, active, cert.Subject.CommonName, app, peerCert, cert)
 	}
 	return &HandshakeResult{CommonName: cert.Subject.CommonName, App: app, Certificate: cert}, nil

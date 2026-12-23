@@ -10,7 +10,6 @@ package client
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -95,7 +94,12 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 	}
 	boot, err := ca.BootstrapProtocol(ctx, cid, ep, "ed25519", commonName, token, app, pin)
 	if err != nil {
-		return nil, errors.Join(renewErr, fmt.Errorf("bootstrap enroll: %w", err))
+		err = fmt.Errorf("bootstrap enroll: %w", err)
+		if renewErr != nil {
+			// As text: a refusal in the chain is the last attempt's (ca.RejectClassOf).
+			err = fmt.Errorf("%w (before it: %v)", err, renewErr)
+		}
+		return nil, err
 	}
 	if savePath != "" {
 		if dumped, err := boot.DumpResult(); err == nil {
@@ -116,8 +120,9 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 func Connect(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, app string, boot *ca.BootstrapInfo, pingInterval time.Duration, logger *slog.Logger) (*peer.Peer, *wire.StreamSource, error) {
 	conn, err := ca.HandshakeProtocol(ctx, ep, cid, "client", app, boot)
 	if err != nil {
-		// The control plane gives a certificate it refuses no answer, so what arrives here
-		// is a timeout. The one refusal the client can see for itself is its own expiry.
+		// The control plane says why it refuses (ca.HandshakeRejectedError), but one from
+		// before that message, or a lost datagram, leaves a timeout here. The one refusal
+		// the client can see for itself is its own expiry.
 		if now := time.Now(); certExpired(boot, now) {
 			return nil, nil, fmt.Errorf("mTLS handshake: %w", &CertExpiredError{NotAfter: certNotAfter(boot), Now: now, Err: err})
 		}
@@ -130,8 +135,8 @@ func Connect(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionI
 // CertExpiredError is a failed handshake whose client certificate had expired on this
 // host's clock: most likely why it failed, though the handshake was still tried, since the
 // control plane's clock decides and this host's may be ahead of it. Err is what the
-// handshake returned, usually a timeout (the control plane does not answer a certificate it
-// refuses).
+// handshake returned: the control plane's refusal (ca.HandshakeRejectedError), or a timeout
+// when none arrived.
 type CertExpiredError struct {
 	NotAfter time.Time
 	Now      time.Time
@@ -139,7 +144,7 @@ type CertExpiredError struct {
 }
 
 func (e *CertExpiredError) Error() string {
-	return fmt.Sprintf("the client certificate expired at %s (%s ago by this host's clock), and the control plane gives an expired certificate no answer; unless the control plane renews expired certificates of this kind, set the cached certificate aside and enroll again with a new bootstrap token: %v",
+	return fmt.Sprintf("the client certificate expired at %s (%s ago by this host's clock), and the handshake failed; unless the control plane renews expired certificates of this kind, set the cached certificate aside and enroll again with a new bootstrap token: %v",
 		e.NotAfter.UTC().Format(time.RFC3339), e.Now.Sub(e.NotAfter).Round(time.Second), e.Err)
 }
 

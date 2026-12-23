@@ -4,6 +4,8 @@ import (
 	"crypto/x509"
 	"fmt"
 	"time"
+
+	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 )
 
 // Renewal of an expired certificate.
@@ -34,25 +36,26 @@ import (
 // expiredRenewWindow is how long after NotAfter a certificate of app and commonName may be
 // renewed: the ExpiredRenewWindow hook capped by the storage's retention of expired records
 // (past that the record is gone and the renewal would be refused anyway; capping makes the
-// rule not depend on when the prune last ran). 0 when either is unset.
-func (ca *CA) expiredRenewWindow(app, commonName string) time.Duration {
+// rule not depend on when the prune last ran). 0 when either is unset. ErrOnMigration when the
+// storage, and so the retention, cannot be read.
+func (ca *CA) expiredRenewWindow(app, commonName string) (time.Duration, error) {
 	if ca.ExpiredRenewWindow == nil {
-		return 0
+		return 0, nil
 	}
 	w := ca.ExpiredRenewWindow(app, commonName)
 	if w <= 0 {
-		return 0
+		return 0, nil
 	}
 	ca.caLock.Lock()
 	st := ca.storage
 	ca.caLock.Unlock()
 	if st == nil { // on migration
-		return 0
+		return 0, ErrOnMigration
 	}
 	if r := st.ExpiredCertRetention(); w > r {
 		w = r
 	}
-	return w
+	return w, nil
 }
 
 // verifyCertificateForRenewal is VerifyCertificate for the update_cert role: it also accepts
@@ -80,17 +83,21 @@ func (ca *CA) verifyCertificateForRenewal(certDER []byte, app string, validateAp
 		CurrentTime: cert.NotAfter,
 		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}); err != nil {
-		return nil, false, fmt.Errorf("failed to verify expired certificate: %w", err)
+		return nil, false, refuse(pbca.HandshakeRejectCode_REJECT_CERT_UNTRUSTED, fmt.Errorf("failed to verify expired certificate: %w", err))
 	}
 	if len(cert.Subject.OrganizationalUnit) != 1 {
-		return nil, false, fmt.Errorf("certificate organization is invalid")
+		return nil, false, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("certificate organization is invalid"))
 	}
 	if err := validateApp(cert.Subject.OrganizationalUnit[0], app); err != nil {
-		return nil, false, fmt.Errorf("failed to validate certificate organization: %w", err)
+		return nil, false, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("failed to validate certificate organization: %w", err))
 	}
-	window := ca.expiredRenewWindow(app, cert.Subject.CommonName)
+	window, err := ca.expiredRenewWindow(app, cert.Subject.CommonName)
+	if err != nil {
+		return nil, false, err
+	}
 	if window <= 0 || now.After(cert.NotAfter.Add(window)) {
-		return nil, false, fmt.Errorf("%w (expired %s ago, renewal window %s)", verifyErr, now.Sub(cert.NotAfter).Round(time.Second), window)
+		return nil, false, refuse(pbca.HandshakeRejectCode_REJECT_RENEW_WINDOW_PASSED,
+			fmt.Errorf("%w (expired %s ago, renewal window %s)", verifyErr, now.Sub(cert.NotAfter).Round(time.Second), window))
 	}
 	if err := ca.checkCertificate(cert); err != nil {
 		return nil, false, err

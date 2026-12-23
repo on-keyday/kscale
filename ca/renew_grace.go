@@ -11,6 +11,7 @@ import (
 
 	"github.com/on-keyday/kscale/ca/storage"
 	"github.com/on-keyday/kscale/ca/storage/index"
+	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 )
 
 // Which certificate a name may authenticate with.
@@ -142,7 +143,10 @@ func (ca *CA) checkCertificate(cert *x509.Certificate) error {
 func (ca *CA) checkCertificateLocked(cert *x509.Certificate) error {
 	name := cert.Subject.CommonName
 	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, name)
-	if err != nil { // if fail, maybe revoked
+	if errors.Is(err, storage.ErrNotExist) { // revoked, or never issued
+		return refuse(pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT, fmt.Errorf("failed to get certificate index: %w", err))
+	}
+	if err != nil {
 		return fmt.Errorf("failed to get certificate index: %w", err)
 	}
 	current, err := ca.isCurrentCert(idx, cert)
@@ -161,9 +165,11 @@ func (ca *CA) checkCertificateLocked(cert *x509.Certificate) error {
 	}
 	idxSerial := new(big.Int).SetBytes(idx.SerialNumber.Serial[:])
 	if idxSerial.Cmp(cert.SerialNumber) == 0 {
-		return fmt.Errorf("certificate mismatch: serial number %d was issued again, and %q now holds another certificate with it", idxSerial, name)
+		return refuse(pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT,
+			fmt.Errorf("certificate mismatch: serial number %d was issued again, and %q now holds another certificate with it", idxSerial, name))
 	}
-	return fmt.Errorf("certificate serial number mismatch: expected %d, got %d", idxSerial, cert.SerialNumber)
+	return refuse(pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT,
+		fmt.Errorf("certificate serial number mismatch: expected %d, got %d", idxSerial, cert.SerialNumber))
 }
 
 // isCurrentCert reports whether cert is the certificate idx, its name's index record, was

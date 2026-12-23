@@ -146,7 +146,7 @@ type Config struct {
 
 // Run is the substrate entry point. It enrolls (or reuses a saved cert), connects
 // to the control plane, serves the common DataplaneService (plus any RegisterExtra
-// services) over the peer, and reconnects on disconnect. A background goroutine
+// services) over the peer, and reconnects on disconnect (reconnectBackoff). A background goroutine
 // renews the certificate every 30 minutes. Returns when ctx is cancelled.
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if cfg.Hooks == nil {
@@ -193,6 +193,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	// Cert auto-renewal: refresh the cert used on the next reconnect. Non-fatal.
 	safe.Go(logger, "cert-renew", func() { renewCert(ctx, ep, ap, cn, cfg.App, savePath, bh, logger) })
 
+	var backoff reconnectBackoff
 	for {
 		select {
 		case <-ctx.Done():
@@ -206,7 +207,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		cid, err := objproto.NewRandomConnectionID("udp", ap)
 		if err != nil {
 			logger.Error("dataplane: new connection id", "error", err)
-			if !sleepOrDone(ctx, 5*time.Second) {
+			if !sleepOrDone(ctx, backoff.next(err)) {
 				return ctx.Err()
 			}
 			continue
@@ -214,8 +215,9 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 
 		boot, err := client.EnrollFromDataDir(ctx, ep, cid, cfg.DataDir, cfg.App, cn, cfg.RequireCAPin)
 		if err != nil {
-			logger.Error("dataplane: enroll", "error", err)
-			if !sleepOrDone(ctx, 5*time.Second) {
+			wait := backoff.next(err)
+			logger.Error("dataplane: enroll", "error", err, "refusal", ca.RejectClassOf(err).String(), "retry_in", wait.String())
+			if !sleepOrDone(ctx, wait) {
 				return ctx.Err()
 			}
 			continue
@@ -224,8 +226,9 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 
 		p, _, err := client.Connect(ctx, ep, cid, cfg.App, boot, cfg.PingInterval, logger)
 		if err != nil {
-			logger.Error("dataplane: connect", "error", err)
-			if !sleepOrDone(ctx, 5*time.Second) {
+			wait := backoff.next(err)
+			logger.Error("dataplane: connect", "error", err, "refusal", ca.RejectClassOf(err).String(), "retry_in", wait.String())
+			if !sleepOrDone(ctx, wait) {
 				return ctx.Err()
 			}
 			continue
@@ -249,8 +252,9 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		logger.Error("dataplane: connection lost; reconnecting in 5s", "error", err)
-		if !sleepOrDone(ctx, 5*time.Second) {
+		wait := backoff.next(err)
+		logger.Error("dataplane: connection lost; reconnecting", "error", err, "retry_in", wait.String())
+		if !sleepOrDone(ctx, wait) {
 			return ctx.Err()
 		}
 	}

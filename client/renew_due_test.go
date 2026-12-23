@@ -182,7 +182,7 @@ func TestRenewalLockFailureRenewsNothing(t *testing.T) {
 	}
 }
 
-// A handshake refused for an expired certificate says so, around the timeout it ends in.
+// A handshake refused for an expired certificate says so, around the refusal it ends in.
 func TestConnectNamesExpiredCertificate(t *testing.T) {
 	e := newExpiredCA(t, 0)
 	path := filepath.Join(t.TempDir(), "client.app.boot")

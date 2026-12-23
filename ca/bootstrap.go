@@ -260,6 +260,9 @@ func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName 
 	if err != nil {
 		return nil, err
 	}
+	if resp.Reject != nil {
+		return nil, fmt.Errorf("bootstrap: %w", bootstrapRejectedError(resp.Reject, conn.GetTranscript(), pin))
+	}
 	if !resp.SelfSigned {
 		return nil, fmt.Errorf("invalid bootstrap response: self_signed not set")
 	}
@@ -343,6 +346,9 @@ func HandshakeProtocolEx(ctx context.Context, sess objproto.Connection, role str
 	if err != nil {
 		return err
 	}
+	if resp.Reject != nil {
+		return rejectedError(resp.Reject, transcript, roots)
+	}
 	if len(resp.X509) == 0 {
 		return fmt.Errorf("invalid x509 in peer message")
 	}
@@ -408,6 +414,13 @@ func UpdateCertProtocolEx(ctx context.Context, conn objproto.Connection, commonN
 	if err != nil {
 		return nil, err
 	}
+	roots, err := bootStrap.TrustAnchors()
+	if err != nil {
+		return nil, err
+	}
+	if cert.Reject != nil {
+		return nil, fmt.Errorf("update certificate: %w", rejectedError(cert.Reject, conn.GetTranscript(), roots))
+	}
 	newSelfCertRaw := cert.X509
 	if len(newSelfCertRaw) == 0 {
 		return nil, fmt.Errorf("failed to parse new certificate: empty x509")
@@ -416,10 +429,6 @@ func UpdateCertProtocolEx(ctx context.Context, conn objproto.Connection, commonN
 	newSelfCert, err := x509.ParseCertificate(newSelfCertRaw)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse new certificate: %w", err)
-	}
-	roots, err := bootStrap.TrustAnchors()
-	if err != nil {
-		return nil, err
 	}
 	if _, err := newSelfCert.Verify(x509.VerifyOptions{
 		Roots: roots,

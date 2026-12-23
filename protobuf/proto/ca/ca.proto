@@ -32,6 +32,39 @@ message HandshakeResponse {
     bytes x509 = 2;         // sender (CA / peer) の証明書 DER
     bytes sig = 3;          // transcript への署名
     bool self_signed = 4;   // bootstrap response の場合 true
+    HandshakeReject reject = 5; // set (alone) when the control plane refuses the request
+}
+
+// Why the control plane refused. The client's reaction to each code is in ca/reject.go.
+// A client treats a code it does not know as "no reason given".
+enum HandshakeRejectCode {
+    REJECT_UNSPECIFIED = 0;
+    REJECT_ON_MIGRATION = 1;           // the CA storage is being replaced; try again
+    REJECT_INTERNAL = 2;               // the control plane could not decide; try again
+    REJECT_BAD_REQUEST = 3;            // malformed request, or a signature that does not verify
+    REJECT_TOKEN_INVALID = 4;          // bootstrap token unknown, already used, or expired
+    REJECT_NAME_NOT_ALLOWED = 5;       // the token or the CA does not allow the common name
+    REJECT_NAME_IN_USE = 6;            // the name already holds an unexpired certificate
+    REJECT_USAGE_MISMATCH = 7;         // the token or certificate is for another app
+    REJECT_CERT_UNTRUSTED = 8;         // the certificate was not issued by this CA
+    REJECT_CERT_NOT_CURRENT = 9;       // revoked, or replaced by another certificate of the name
+    REJECT_CERT_EXPIRED = 10;          // expired, but the control plane would still renew it
+    REJECT_RENEW_WINDOW_PASSED = 11;   // expired for longer than the control plane renews
+    REJECT_CA_EXPIRED = 12;            // the root CA certificate has expired
+}
+
+// What the control plane signs. The transcript hash ties it to one connection.
+message HandshakeRejectBody {
+    HandshakeRejectCode code = 1;
+    bytes transcript_sha256 = 2;
+}
+
+// A refusal, sent just before the control plane closes the connection.
+message HandshakeReject {
+    bytes body = 1;     // encoded HandshakeRejectBody
+    bytes sig = 2;      // Ed25519ctx over body by the key of x509; empty when there was no certificate to sign with
+    bytes x509 = 3;     // the control plane's own certificate (DER)
+    bytes ca_x509 = 4;  // bootstrap only: the root CA certificate (DER), for a client that holds only a pin
 }
 
 // update_cert flow で client が新公開鍵を CA に登録する際のリクエスト。
@@ -44,6 +77,7 @@ message UpdateCertRequest {
 // CA → client への発行/更新後の証明書配送。
 message Certificate {
     bytes x509 = 1;
+    HandshakeReject reject = 2; // set (alone) when the renewal is refused after the handshake
 }
 
 service CAService {

@@ -130,10 +130,12 @@ func TestReenrollReplacesExpiredRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second) // a refusal is a closed connection
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := BootstrapProtocol(ctx, e.cid(t), e.sess, "ed25519", cn, token, "app", CAPinPolicy{}); err == nil {
 		t.Fatal("enrollment replaced an unexpired certificate")
+	} else {
+		wantReject(t, err, pbca.HandshakeRejectCode_REJECT_NAME_IN_USE, RejectConfig)
 	}
 }
 
@@ -260,9 +262,19 @@ func TestRenewalRacingReenrollDoesNotReplaceIt(t *testing.T) {
 	if _, _, err := conn.SendMessage(mustEncodeProto(&pbca.UpdateCertRequest{PubkeyKind: "ed25519", Pubkey: newPub, Sig: sig})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.ReceiveMessageTimeout(ctx, 3*time.Second); err == nil {
+	msg, err := conn.ReceiveMessageTimeout(ctx, 3*time.Second)
+	if err != nil {
+		t.Fatalf("no refusal after the name was enrolled again: %v", err)
+	}
+	answer, err := decodeCertificate(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(answer.X509) != 0 || answer.Reject == nil {
 		t.Fatal("renewal completed after the name was enrolled again")
 	}
+	roots := must(old.TrustAnchors())
+	wantReject(t, rejectedError(answer.Reject, conn.GetTranscript(), roots), pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT, RejectCredential)
 	if err := e.handshake(fresh); err != nil {
 		t.Fatalf("re-enrolled certificate rejected after the racing renewal: %v", err)
 	}

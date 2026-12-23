@@ -82,9 +82,16 @@ with a key of its own.
 - **Signature.** Pure Ed25519 over `transcript || app`, as before, so a client built
   before this change still accepts the answer. That client checks the chain with Go's
   default usage, serverAuth, and the signature with the presented certificate. The
-  CP leaf's key signs nothing else. A later message the CP leaf signs must use
-  Ed25519ctx (RFC 8032 §5.1) with its own context string. Ed25519ctx signatures
-  cannot be taken for pure Ed25519 ones (RFC 8032 §8.3).
+  CP leaf's key also signs refusals (next item). Any other message the CP leaf signs
+  must use Ed25519ctx (RFC 8032 §5.1) with its own context string, as refusals do.
+  Ed25519ctx signatures cannot be taken for pure Ed25519 ones (RFC 8032 §8.3).
+- **Refusals.** Before the CP closes a bootstrap, renewal or handshake it refuses, it
+  sends a `HandshakeReject`: a reason code and the hash of the connection's transcript,
+  signed by the CP leaf. The CA key does not sign it, because a refusal needs no
+  credential to provoke. A bootstrap refusal also carries the CA certificate, which the
+  client checks against its pins. A client acts on a refusal only when it verifies, so a
+  CP that has no CP leaf (its CA has expired) can only send a hint for the log. See
+  `ca/reject.go`.
 - **Bootstrap is unchanged.** The CP still answers it with the CA certificate,
   `self_signed`, and a CA-key signature over
   `certDER || CN || token || app || transcript`. A bootstrapping client has no

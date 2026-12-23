@@ -36,9 +36,10 @@ import (
 // Its signature over the transcript is pure Ed25519, as the CA's was, so a client built
 // before this change still accepts it (it checks the chain to its anchors with Go's
 // default serverAuth usage and the signature with the presented certificate). The key
-// signs nothing else. A later message the CP leaf signs must use Ed25519ctx (RFC 8032
-// §5.1) with its own context string: an Ed25519ctx signature cannot be taken for a pure
-// Ed25519 one (RFC 8032 §8.3), so the two stay apart without changing this one.
+// also signs the refusals the control plane sends (reject.go). Those, and any later message
+// the CP leaf signs, must use Ed25519ctx (RFC 8032 §5.1) with their own context string: an
+// Ed25519ctx signature cannot be taken for a pure Ed25519 one (RFC 8032 §8.3), so the two
+// stay apart without changing this one.
 
 // ControlPlaneCommonName is the CommonName of the control plane's own certificate, the
 // one it answers handshakes with. The CA refuses it for any other certificate.
@@ -78,7 +79,8 @@ type cpIdentity struct {
 type cpIdentityHolder struct {
 	mu  sync.Mutex
 	cur *cpIdentity
-	// retryAt is when a renewal of cur that failed may be tried again.
+	// retryAt is when a renewal of cur that failed may be tried again; without a valid cur,
+	// when a refusal may try to issue one.
 	retryAt time.Time
 }
 
@@ -102,6 +104,7 @@ func (ca *CA) controlPlaneIdentity(logger *slog.Logger) (*cpIdentity, error) {
 				"error", err, "serial_number", cur.cert.SerialNumber.String(), "not_after", cur.cert.NotAfter, "retry_at", ca.cpIdent.retryAt)
 			return cur, nil
 		}
+		ca.cpIdent.retryAt = now.Add(cpCertRetry) // for refusalIdentity only
 		return nil, fmt.Errorf("no control plane certificate to answer the handshake with: %w", err)
 	}
 	ca.cpIdent.cur = next
@@ -109,6 +112,20 @@ func (ca *CA) controlPlaneIdentity(logger *slog.Logger) (*cpIdentity, error) {
 	logger.Info("issued the control plane certificate", "common_name", ControlPlaneCommonName,
 		"serial_number", next.cert.SerialNumber.String(), "not_after", next.cert.NotAfter, "renew_at", next.renewAt)
 	return next, nil
+}
+
+// refusalIdentity is controlPlaneIdentity for signing a refusal, which any peer can provoke:
+// while there is no valid CP leaf and issuing one has just failed, it does not try again
+// (each try costs a key, a serial and a state save) until cpCertRetry has passed.
+func (ca *CA) refusalIdentity(logger *slog.Logger) (*cpIdentity, error) {
+	ca.cpIdent.mu.Lock()
+	now, cur := ca.clock(), ca.cpIdent.cur
+	wait := (cur == nil || !now.Before(cur.cert.NotAfter)) && now.Before(ca.cpIdent.retryAt)
+	ca.cpIdent.mu.Unlock()
+	if wait {
+		return nil, errors.New("no control plane certificate, and issuing one failed recently")
+	}
+	return ca.controlPlaneIdentity(logger)
 }
 
 func (ca *CA) issueControlPlaneIdentity(now time.Time) (*cpIdentity, error) {
@@ -182,25 +199,35 @@ func verifyControlPlanePeer(peer *x509.Certificate, roots *x509.CertPool, anchor
 			return nil
 		}
 	}
-	if _, err := peer.Verify(x509.VerifyOptions{
-		Roots:       roots,
-		CurrentTime: now,
-		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}); err != nil {
-		return fmt.Errorf("failed to verify peer certificate as the control plane: %w", err)
-	}
-	if peer.IsCA {
-		return fmt.Errorf("peer certificate %q is a CA certificate that is not one of the trust anchors", peer.Subject.CommonName)
-	}
-	if peer.Subject.CommonName != ControlPlaneCommonName {
-		return fmt.Errorf("peer certificate is for %q, not the control plane (%q)", peer.Subject.CommonName, ControlPlaneCommonName)
-	}
-	pub, ok := peer.PublicKey.(ed25519.PublicKey)
-	if !ok {
-		return fmt.Errorf("control plane certificate has a %T key, want ed25519", peer.PublicKey)
+	pub, err := verifyControlPlaneLeaf(peer, roots, now)
+	if err != nil {
+		return err
 	}
 	if !ed25519.Verify(pub, signed, sig) {
 		return fmt.Errorf("failed to verify peer signature: ed25519 verification failure")
 	}
 	return nil
+}
+
+// verifyControlPlaneLeaf checks that peer is a CP leaf (the first case of
+// verifyControlPlanePeer) and returns its key.
+func verifyControlPlaneLeaf(peer *x509.Certificate, roots *x509.CertPool, now time.Time) (ed25519.PublicKey, error) {
+	if _, err := peer.Verify(x509.VerifyOptions{
+		Roots:       roots,
+		CurrentTime: now,
+		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}); err != nil {
+		return nil, fmt.Errorf("failed to verify peer certificate as the control plane: %w", err)
+	}
+	if peer.IsCA {
+		return nil, fmt.Errorf("peer certificate %q is a CA certificate that is not one of the trust anchors", peer.Subject.CommonName)
+	}
+	if peer.Subject.CommonName != ControlPlaneCommonName {
+		return nil, fmt.Errorf("peer certificate is for %q, not the control plane (%q)", peer.Subject.CommonName, ControlPlaneCommonName)
+	}
+	pub, ok := peer.PublicKey.(ed25519.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("control plane certificate has a %T key, want ed25519", peer.PublicKey)
+	}
+	return pub, nil
 }

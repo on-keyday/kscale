@@ -12,6 +12,24 @@ import (
 	unsafe "unsafe"
 )
 
+type HandshakeRejectCode int32
+
+const (
+	HandshakeRejectCode_REJECT_UNSPECIFIED         HandshakeRejectCode = 0
+	HandshakeRejectCode_REJECT_ON_MIGRATION        HandshakeRejectCode = 1
+	HandshakeRejectCode_REJECT_INTERNAL            HandshakeRejectCode = 2
+	HandshakeRejectCode_REJECT_BAD_REQUEST         HandshakeRejectCode = 3
+	HandshakeRejectCode_REJECT_TOKEN_INVALID       HandshakeRejectCode = 4
+	HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED    HandshakeRejectCode = 5
+	HandshakeRejectCode_REJECT_NAME_IN_USE         HandshakeRejectCode = 6
+	HandshakeRejectCode_REJECT_USAGE_MISMATCH      HandshakeRejectCode = 7
+	HandshakeRejectCode_REJECT_CERT_UNTRUSTED      HandshakeRejectCode = 8
+	HandshakeRejectCode_REJECT_CERT_NOT_CURRENT    HandshakeRejectCode = 9
+	HandshakeRejectCode_REJECT_CERT_EXPIRED        HandshakeRejectCode = 10
+	HandshakeRejectCode_REJECT_RENEW_WINDOW_PASSED HandshakeRejectCode = 11
+	HandshakeRejectCode_REJECT_CA_EXPIRED          HandshakeRejectCode = 12
+)
+
 type HandshakeRequest struct {
 	Role       string `json:"role,omitempty"`
 	App        string `json:"app,omitempty"`
@@ -463,10 +481,11 @@ func (p *HandshakeRequest) Append(w []byte) ([]byte, error) {
 }
 
 type HandshakeResponse struct {
-	Role       string `json:"role,omitempty"`
-	X509       []byte `json:"x509,omitempty"`
-	Sig        []byte `json:"sig,omitempty"`
-	SelfSigned bool   `json:"self_signed,omitempty"`
+	Role       string           `json:"role,omitempty"`
+	X509       []byte           `json:"x509,omitempty"`
+	Sig        []byte           `json:"sig,omitempty"`
+	SelfSigned bool             `json:"self_signed,omitempty"`
+	Reject     *HandshakeReject `json:"reject,omitempty"`
 }
 
 func (p *HandshakeResponse) Read(data io.Reader) error {
@@ -504,6 +523,15 @@ func (p *HandshakeResponse) Read(data io.Reader) error {
 				return fmt.Errorf("field SelfSigned unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.SelfSigned = (*val).Value != 0
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reject unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reject = new(HandshakeReject)
+			if err := p.Reject.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -545,6 +573,15 @@ func (p *HandshakeResponse) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field SelfSigned unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.SelfSigned = (*val).Value != 0
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reject unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reject = new(HandshakeReject)
+			if err := p.Reject.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -583,6 +620,15 @@ func (p *HandshakeResponse) Decode(data []byte) error {
 				return fmt.Errorf("field SelfSigned unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.SelfSigned = (*val).Value != 0
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reject unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reject = new(HandshakeReject)
+			if err := p.Reject.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -634,6 +680,23 @@ func (p *HandshakeResponse) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Reject != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Reject.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *HandshakeResponse) EncodeBuffer(w *bytes.Buffer) error {
@@ -674,6 +737,23 @@ func (p *HandshakeResponse) EncodeBuffer(w *bytes.Buffer) error {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Reject != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Reject.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
 		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
@@ -726,6 +806,442 @@ func (p *HandshakeResponse) Append(w []byte) ([]byte, error) {
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Reject != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Reject.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type HandshakeRejectBody struct {
+	Code             HandshakeRejectCode `json:"code,omitempty"`
+	TranscriptSha256 []byte              `json:"transcript_sha256,omitempty"`
+}
+
+func (p *HandshakeRejectBody) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Code unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Code = HandshakeRejectCode((*val).Value)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TranscriptSha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TranscriptSha256 = (*val)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *HandshakeRejectBody) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Code unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Code = HandshakeRejectCode((*val).Value)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TranscriptSha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TranscriptSha256 = (*val)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *HandshakeRejectBody) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Code unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Code = HandshakeRejectCode((*val).Value)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TranscriptSha256 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TranscriptSha256 = (*val)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *HandshakeRejectBody) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Code != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Code)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.TranscriptSha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TranscriptSha256))})
+		field.SetValueData(p.TranscriptSha256)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *HandshakeRejectBody) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Code != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Code)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.TranscriptSha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TranscriptSha256))})
+		field.SetValueData(p.TranscriptSha256)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *HandshakeRejectBody) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Code != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Code)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.TranscriptSha256) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TranscriptSha256))})
+		field.SetValueData(p.TranscriptSha256)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type HandshakeReject struct {
+	Body   []byte `json:"body,omitempty"`
+	Sig    []byte `json:"sig,omitempty"`
+	X509   []byte `json:"x509,omitempty"`
+	CaX509 []byte `json:"ca_x509,omitempty"`
+}
+
+func (p *HandshakeReject) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Body unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Body = (*val)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sig unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sig = (*val)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field X509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.X509 = (*val)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaX509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaX509 = (*val)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *HandshakeReject) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Body unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Body = (*val)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sig unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sig = (*val)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field X509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.X509 = (*val)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaX509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaX509 = (*val)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *HandshakeReject) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Body unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Body = (*val)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sig unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Sig = (*val)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field X509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.X509 = (*val)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CaX509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CaX509 = (*val)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *HandshakeReject) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Body) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Body))})
+		field.SetValueData(p.Body)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sig) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sig))})
+		field.SetValueData(p.Sig)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.X509) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.X509))})
+		field.SetValueData(p.X509)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.CaX509) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaX509))})
+		field.SetValueData(p.CaX509)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *HandshakeReject) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Body) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Body))})
+		field.SetValueData(p.Body)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sig) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sig))})
+		field.SetValueData(p.Sig)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.X509) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.X509))})
+		field.SetValueData(p.X509)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.CaX509) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaX509))})
+		field.SetValueData(p.CaX509)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *HandshakeReject) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Body) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Body))})
+		field.SetValueData(p.Body)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Sig) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Sig))})
+		field.SetValueData(p.Sig)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.X509) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.X509))})
+		field.SetValueData(p.X509)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.CaX509) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CaX509))})
+		field.SetValueData(p.CaX509)
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -946,7 +1462,8 @@ func (p *UpdateCertRequest) Append(w []byte) ([]byte, error) {
 }
 
 type Certificate struct {
-	X509 []byte `json:"x509,omitempty"`
+	X509   []byte           `json:"x509,omitempty"`
+	Reject *HandshakeReject `json:"reject,omitempty"`
 }
 
 func (p *Certificate) Read(data io.Reader) error {
@@ -966,6 +1483,15 @@ func (p *Certificate) Read(data io.Reader) error {
 				return fmt.Errorf("field X509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.X509 = (*val)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reject unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reject = new(HandshakeReject)
+			if err := p.Reject.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -989,6 +1515,15 @@ func (p *Certificate) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field X509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.X509 = (*val)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reject unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reject = new(HandshakeReject)
+			if err := p.Reject.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -1009,6 +1544,15 @@ func (p *Certificate) Decode(data []byte) error {
 				return fmt.Errorf("field X509 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.X509 = (*val)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reject unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reject = new(HandshakeReject)
+			if err := p.Reject.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -1028,6 +1572,23 @@ func (p *Certificate) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.Reject != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Reject.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *Certificate) EncodeBuffer(w *bytes.Buffer) error {
@@ -1041,6 +1602,23 @@ func (p *Certificate) EncodeBuffer(w *bytes.Buffer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.Reject != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Reject.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *Certificate) Append(w []byte) ([]byte, error) {
@@ -1050,6 +1628,25 @@ func (p *Certificate) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.X509))})
 		field.SetValueData(p.X509)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Reject != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Reject.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
