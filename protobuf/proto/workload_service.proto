@@ -73,6 +73,9 @@ message WorkloadServiceContainerSpec {
     // certificate and key (InstallIdentity), read-only. "" = the container has no
     // identity.
     string identity_dir = 29;
+    // IPv4 addresses of the DNS servers in the container's /etc/resolv.conf;
+    // network "pod" only.
+    repeated string dns = 30;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

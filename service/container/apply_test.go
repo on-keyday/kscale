@@ -73,6 +73,8 @@ func TestApplySecurityFields(t *testing.T) {
 		{Name: "nnp", Node: "*", Image: "x", NoNewPrivs: "yes"},
 		{Name: "secretfile", Node: "*", Image: "x", SecretFiles: []string{"key=api"}},
 		{Name: "envf", Node: "*", Image: "x", EnvFiles: []string{"API_KEY=../etc/shadow"}},
+		{Name: "dnsname", Node: "*", Image: "x", Network: "pod", Dns: []string{"resolver.example"}},
+		{Name: "dnsclosed", Node: "*", Image: "x", Network: "pod", Dns: []string{"198.51.100.53"}, Egress: []string{"tcp:203.0.113.0/24:443"}},
 	} {
 		if _, err := s.Apply(ctx, bad); err == nil {
 			t.Errorf("%s: accepted", bad.Name)
@@ -92,6 +94,20 @@ func TestApplySecurityFields(t *testing.T) {
 	if err != nil || len(got.Capabilities) != 1 || len(got.EnvFiles) != 1 || got.StopTimeout != 30 || got.Seccomp != "unconfined" ||
 		got.RunAs != "1000:0" || got.NoNewPrivs != "false" || !got.ReadonlyRootfs {
 		t.Fatalf("not stored intact: %+v, %v", got, err)
+	}
+}
+
+// TestApplyDNS: a server that the container's egress opens is stored intact.
+func TestApplyDNS(t *testing.T) {
+	ctx := context.Background()
+	s := &container.Service{Handlers: container.New()}
+	if _, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
+		Name: "web", Node: "*", Image: "x", Network: "pod", Dns: []string{"198.51.100.53"}, Egress: []string{"udp:198.51.100.53:53"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if d := s.Desired(); len(d) != 1 || len(d[0].Dns) != 1 || d[0].Dns[0] != "198.51.100.53" {
+		t.Fatalf("not stored intact: %+v", d)
 	}
 }
 

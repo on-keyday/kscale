@@ -71,8 +71,8 @@ effect on that node.
   spec sets, the container is withheld. No field is safe to drop at every value.
   The limits, `secret_env` and `secret_files` change what runs. Without
   `user_namespace` the container's root is the node's root, and without `run_as`,
-  `no_new_privs` or `readonly_rootfs` it runs with more rights than declared. `egress`, `peer_ports` and
-  `local_ports` leave a container that cannot do what it declares, and nothing
+  `no_new_privs` or `readonly_rootfs` it runs with more rights than declared. `egress`, `peer_ports`,
+  `local_ports` and `dns` leave a container that cannot do what it declares, and nothing
   shows why. Without `update_deadline` (and `revision`, sent only with it) a
   broken update stays, although its declaration says that it is rolled back. One
   value is exempt: `seccomp: unconfined` is sent to an agent without `seccomp`

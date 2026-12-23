@@ -317,7 +317,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 29 {
+	if len(all) != 30 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {

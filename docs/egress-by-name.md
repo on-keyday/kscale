@@ -6,6 +6,7 @@ whose addresses change:
 
 ```
 container apply --name runner --node workload/n1 --image registry.example/runner:1 --network pod \
+  --dns '["198.51.100.53"]' \
   --egress '["dns:198.51.100.53", "tcp:api.example.com:443", "tcp:*.cdn.example.com:443"]'
 ```
 
@@ -16,7 +17,7 @@ container apply --name runner --node workload/n1 --image registry.example/runner
 | `dns:198.51.100.53` | UDP and TCP port 53 of that server, and belief in its answers about the names above |
 
 A name needs at least one `dns:` entry. Declare the server the container really
-asks: the one in its `/etc/resolv.conf`. A server that is the node itself
+asks: the one in its `dns` ([container-dns.md](container-dns.md)). A server that is the node itself
 (`127.0.0.53`, the node's own address) is not reachable from a pod.
 
 ## How it works

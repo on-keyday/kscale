@@ -33,8 +33,9 @@ Changing between the two recreates the container.
   has mode 0755: if no directory above it is closed either, a container with
   volumes is refused until you `chmod o-rwx` it.
 - A kernel and filesystems with ID-mapped mounts: Linux 5.19 for the image
-  (overlayfs), 6.3 for `secret_files` (tmpfs), and a volume filesystem that has
-  them (ext4, xfs and btrfs do, NFS does not). The agent does not check this. The
+  (overlayfs), 6.3 for `secret_files` (tmpfs), and a filesystem that has them for
+  the volumes and, with `network: pod`, for the agent's data directory (ext4, xfs
+  and btrfs do, NFS does not). The agent does not check this. The
   runtime refuses the container then, after the old one is gone: set
   `update_deadline` to have the node go back.
 

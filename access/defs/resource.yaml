@@ -1039,6 +1039,15 @@ resources:
               - name: images
                 type: "[]string"
                 readonly: true
+              # dns: IPv4 addresses, at most 3 — the DNS servers in the
+              # container's /etc/resolv.conf. network "pod" only. Opens nothing:
+              # apply refuses a server that egress does not let the container ask on
+              # UDP port 53, except 169.254.1.1 (another container's peer_ports).
+              # Without it /etc/resolv.conf is empty, or a copy of the node's if
+              # egress opens port 53 to anything. Changing it recreates the
+              # container. docs/container-dns.md.
+              - name: dns
+                type: "[]string"
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

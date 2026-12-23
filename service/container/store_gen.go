@@ -89,6 +89,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		NoNewPrivs:         req.NoNewPrivs,
 		ReadonlyRootfs:     req.ReadonlyRootfs,
 		IdentityDir:        req.IdentityDir,
+		Dns:                req.Dns,
 	}
 	if prev != nil {
 		obj.Drift = prev.Drift
@@ -134,6 +135,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		IdentityDir:        req.IdentityDir,
 		CapacityNotes:      obj.CapacityNotes,
 		Images:             obj.Images,
+		Dns:                req.Dns,
 	}
 	h.mu.Unlock()
 	h.notify()

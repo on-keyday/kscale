@@ -148,6 +148,10 @@ type Spec struct {
 	// IdentityDir is a directory in the container that holds a client certificate of
 	// its own for the control plane, with its key ("" = none; identity.go).
 	IdentityDir string `json:"identity_dir,omitempty"`
+	// DNS are the IPv4 addresses of the DNS servers in the container's
+	// /etc/resolv.conf (podfiles.go). Only for Network "pod". Egress still has to
+	// let the container ask them.
+	DNS []string `json:"dns,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -295,6 +299,9 @@ func (s Spec) Validate() error {
 		if len(s.PeerPorts) > 0 {
 			return fmt.Errorf("peer_ports need network %q (host network is not filtered)", NetworkPod)
 		}
+		if len(s.DNS) > 0 {
+			return fmt.Errorf("dns needs network %q (host network uses the node's resolv.conf)", NetworkPod)
+		}
 	case NetworkPod:
 		vip, err := ParsePorts(s.Ports)
 		if err != nil {
@@ -307,6 +314,9 @@ func (s Spec) Validate() error {
 			return err
 		}
 		if _, err := ParsePeerPorts(s.Name, s.PeerPorts); err != nil {
+			return err
+		}
+		if _, err := ParseDNS(s.DNS); err != nil {
 			return err
 		}
 	default:
@@ -456,6 +466,7 @@ type Engine struct {
 	// after mu, never before it.
 	identityMu   sync.Mutex
 	identityKeys map[string]ed25519.PrivateKey
+	hostsRoot    string // "" = pods get the node's /etc/hosts (podfiles.go)
 	// cgroupParent is the pod sandbox's CRI CgroupParent ("" = the runtime's
 	// default). With a systemd cgroup driver it must be a slice ("kscale.slice"):
 	// containerd then asks for "<slice>:cri-containerd:<id>". Left empty, containerd
@@ -695,6 +706,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 	}
 	e.pruneProblems(left)
 	e.sweepLogs(left)
+	e.sweepHostsFiles(left)
 	if err := e.rotateLogs(ctx); err != nil {
 		e.logger.Warn("workload: container log rotation", "error", err)
 	}
@@ -824,7 +836,14 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if err != nil {
 		return keepRunning(ReasonSecretFileFailed, err)
 	}
-	mounts = slices.Concat(mounts, secretMounts, identityMount)
+	// Last of what can fail: a container that was created but not started yet
+	// (StartReady) still gets whatever is at the path of its hosts file.
+	hostsMount, err := e.writeHostsFile(spec, noPodIP)
+	if err != nil {
+		e.removeSecretFiles(spec.Name, hash)
+		return keepRunning(ReasonHostsFileFailed, err)
+	}
+	mounts = slices.Concat(mounts, hostsMount, secretMounts, identityMount)
 	idMapped(mounts, userns)
 
 	// Recreate: tear down the stale container and sandbox for this name.
@@ -851,11 +870,15 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	e.replaceUnreadableLog(ctx, spec.Name)
 
 	sandboxConfig := e.sandboxConfig(spec, userns)
+	if spec.Network == NetworkPod && sandboxConfig.DnsConfig == nil {
+		e.logger.Info("workload: container gets a copy of the node's resolv.conf: its egress opens port 53 and it declares no dns", "name", spec.Name)
+	}
 	run, err := e.rt.RunPodSandbox(ctx, &criapi.RunPodSandboxRequest{Config: sandboxConfig, RuntimeHandler: handler})
 	if err != nil {
 		e.removeSecretFiles(spec.Name, hash)
 		return failedStep(ReasonSandboxFailed, fmt.Errorf("run sandbox: %w", err))
 	}
+	e.nameOwnPodIP(ctx, spec, run.PodSandboxId)
 
 	created, err := e.rt.CreateContainer(ctx, &criapi.CreateContainerRequest{
 		PodSandboxId:  run.PodSandboxId,
@@ -1000,6 +1023,8 @@ func (e *Engine) sandboxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.
 		Metadata:     &criapi.PodSandboxMetadata{Name: spec.Name, Uid: spec.Name, Namespace: sandboxNS},
 		Labels:       labels,
 		LogDirectory: logDir,
+		Hostname:     spec.hostname(),
+		DnsConfig:    spec.dnsConfig(),
 		Linux: &criapi.LinuxPodSandboxConfig{
 			CgroupParent: e.cgroupParent,
 			SecurityContext: &criapi.LinuxSandboxSecurityContext{
@@ -1363,6 +1388,10 @@ func specHash(s Spec) string {
 	if s.IdentityDir != "" {
 		// Where it is, not the certificate: a new one is put in the same directory.
 		write("identity_dir", s.IdentityDir)
+	}
+	if len(s.DNS) > 0 {
+		write("dns")
+		write(s.DNS...)
 	}
 	// A field left out here must be taken from the current declaration by
 	// rollbackSpec (rollout.go).

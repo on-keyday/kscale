@@ -172,6 +172,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 		}
 		dto.IdentityDir = args["identity_dir"]
+		if v, ok := args["dns"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg dns: %w", err)
+			}
+			dto.Dns = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

@@ -12,8 +12,8 @@ func TestKnownFieldsReadsTheGeneratedType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 29 {
-		t.Fatalf("ContainerSpec fields = %d, want 29", len(fields))
+	if len(fields) != 30 {
+		t.Fatalf("ContainerSpec fields = %d, want 30", len(fields))
 	}
 	for i, f := range fields {
 		if f.Number != uint64(i+1) {

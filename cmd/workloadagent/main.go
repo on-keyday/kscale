@@ -53,7 +53,7 @@ func main() {
 	logger := logbuf.NewStderrLogger(os.Stderr, slog.LevelInfo)
 	fs := flag.NewFlagSet("workloadagent", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
-	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the workload bootstrap token / saved cert")
+	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the workload bootstrap token / saved cert, and the pods' /etc/hosts files (pod_hosts/), so the runtime must see it at the same path")
 	requireCAPin := client.RequireCAPinFlag(fs)
 	node := fs.String("node", "node1", "this workload node's name")
 	criSocket := fs.String("cri-socket", "/run/containerd/containerd.sock", "CRI (containerd) unix socket")
@@ -135,7 +135,13 @@ func main() {
 	defer dp.Close() // a pinned datapath keeps running
 	recordPath := filepath.Join(*dataDir, recordFile)
 	rolloutPath := filepath.Join(*dataDir, rolloutFile)
-	engineOpts := []workload.Option{workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
+	// The runtime resolves the path too, from its own working directory.
+	hostsRoot, err := filepath.Abs(filepath.Join(*dataDir, hostsDir))
+	if err != nil {
+		logger.Error("workloadagent: data dir", "error", err)
+		os.Exit(1)
+	}
+	engineOpts := []workload.Option{workload.WithHostsRoot(hostsRoot), workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
 		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles)}
 	if *restoreAfter > 0 {
 		engineOpts = append(engineOpts, workload.WithRecord(recordPath), workload.WithRolloutRecord(rolloutPath))
@@ -244,6 +250,9 @@ func main() {
 // Not dataplane.CheckpointPath's name: that file is the substrate's record of
 // the Hooks pushes.
 const recordFile = "applied.workload.containers.json"
+
+// hostsDir is where the pods' /etc/hosts files are in the data dir (workload/podfiles.go).
+const hostsDir = "pod_hosts"
 
 // rolloutFile is the rollout record's name in the data dir (workload/rollout.go).
 const rolloutFile = "rollout.workload.containers.json"
@@ -672,6 +681,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		NoNewPrivs:         c.NoNewPrivs,
 		ReadonlyRootfs:     c.ReadonlyRootfs,
 		IdentityDir:        c.IdentityDir,
+		DNS:                c.Dns,
 	}
 }
 

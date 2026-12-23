@@ -19,6 +19,9 @@
 #   - deleting the dp_object fences the pods (fail closed): VIP:8080 stops, the
 #     pod's veth runs the built-in fence instead of the object's programs, and
 #     the node's object store empties; declaring it again restores VIP:8080.
+#   - a pod's /etc/resolv.conf is what dns declares (empty without dns and
+#     egress), its hostname is the container's name, and its /etc/hosts has no
+#     line of the node's.
 # Also runs the netdp BPF_PROG_TEST_RUN unit tests inside the privileged node.
 # SYSTEM docker only; needs registry access (busybox, pause).
 set -e
@@ -138,6 +141,39 @@ pop='node1.popcache.dp.system.kscale.local'; wl='$WL'
 print(1 if items.get(wl)==[wl] and wl not in items.get(pop,[]) and pop in items.get(pop,[]) else 0)
 ")
 
+echo "=== resolv.conf, hostname and hosts are the pod's own, not the node's ==="
+ident_ok=1
+ident_fail() { echo "FAIL: $*" >&2; ident_ok=0; }
+ex workloadnode "echo '203.0.113.77 only-on-the-node.example' >> /etc/hosts"
+out=$(cli --resource container --op apply --name ident-dns --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --network pod --dns '["198.51.100.53"]')
+echo "$out" | grep -q 'egress does not let' || ident_fail "a dns server that egress does not open was accepted: $out"
+ident_apply() { # $1 container name, $2... more args
+	name=$1; shift
+	must --resource container --op apply --name "$name" --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --network pod --volumes "[\"$name:/out\"]" "$@" \
+		--command '["sh","-c","cp /etc/resolv.conf /etc/hosts /out/; echo $(cat /etc/hostname) $(hostname) $HOSTNAME > /out/names; ping -c1 -W2 $(hostname) > /out/ping 2>&1; echo $? > /out/done; exec sleep 3600"]'
+}
+ident_apply ident-dns --dns '["198.51.100.53","198.51.100.54"]' --egress '["dns:198.51.100.53","udp:198.51.100.54:53"]'
+ident_apply ident-none
+node_host=$(ex workloadnode hostname)
+for name in ident-dns ident-none; do
+	i=0
+	until ex workloadnode "test -s /volumes/$name/done"; do
+		i=$((i+1)); [ $i -gt 40 ] && break
+		sleep 3
+	done
+	ex workloadnode "cd /volumes/$name && for f in resolv.conf names hosts ping; do echo \"--- $name \$f\"; cat \$f; done" || true
+	[ "$(ex workloadnode "cat /volumes/$name/names")" = "$name $name $name" ] || ident_fail "$name: hostname"
+	[ "$(ex workloadnode "cat /volumes/$name/done")" = 0 ] || ident_fail "$name: its own hostname does not resolve and answer"
+	ex workloadnode "grep -qE '^10\.200\.0\.[0-9]+[[:space:]]+$name\$' /volumes/$name/hosts" || ident_fail "$name: /etc/hosts does not have the pod IP for its hostname"
+	ex workloadnode "grep -q localhost /volumes/$name/hosts" || ident_fail "$name: no localhost in /etc/hosts"
+	if ex workloadnode "grep -qF -e only-on-the-node -e '$node_host' /volumes/$name/hosts"; then ident_fail "$name: a line of the node's /etc/hosts"; fi
+	must --resource container --op delete --name "$name"
+done
+[ "$(ex workloadnode 'cat /volumes/ident-dns/resolv.conf')" = "$(printf 'nameserver 198.51.100.53\nnameserver 198.51.100.54')" ] || ident_fail "resolv.conf is not what dns declares"
+ex workloadnode "test -f /volumes/ident-none/resolv.conf && ! test -s /volumes/ident-none/resolv.conf" || ident_fail "resolv.conf is not empty without dns and egress"
+
 echo "=== replace the datapath object (netdp-v2.o) while serving ==="
 must --resource cplane-file --op upload --file-name netdp-v2.o --content /objs/netdp.o
 must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp-v2.o
@@ -238,6 +274,7 @@ fail=0
 [ "$refuse_ok" -eq 1 ] && echo "PASS: cplane-file delete refused while referenced" || { echo "FAIL: cplane-file delete guard"; fail=1; }
 [ "$fence_ok" -eq 1 ] && echo "PASS: dp_object delete fenced the pod (VIP 0/3, netdp_fence on its veth, object gone, store empty)" || { echo "FAIL: unload did not fence the pod"; fail=1; }
 [ "$back_ok" -eq 3 ] && echo "PASS: 3/3 VIP:8080 after declaring the dp_object again" || { echo "FAIL: $back_ok/3 after re-declaring"; fail=1; }
+[ "$ident_ok" = "1" ] && echo "PASS: resolv.conf as declared, hostname and hosts not the node's" || { echo "FAIL: resolv.conf / hostname / hosts of a pod"; fail=1; }
 [ "$iface_ok" = "1" ] && echo "PASS: interface applied_on attributed per declaration" || { echo "FAIL: interface applied_on mixes nodes"; fail=1; }
 [ "$spoof_ok" -eq 1 ] && echo "PASS: spoofed IPIP left alone" || { echo "FAIL: spoofed IPIP not counted"; fail=1; }
 [ "$prom_ok" -eq 1 ] && echo "PASS: netdp counters on /metrics" || { echo "FAIL: netdp counters not exported"; fail=1; }

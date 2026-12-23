@@ -13,7 +13,8 @@ import (
 // malformed volumes / ports / network / devices, capabilities outside the
 // allowlist, malformed env file or secret references, CPU / memory limits below
 // their floors, an update deadline out of range, an unknown seccomp or
-// user namespace mode, a user that is not a uid), and a node selector that picks no declared or connected
+// user namespace mode, a user that is not a uid), a DNS server that the container's
+// egress does not let it ask, and a node selector that picks no declared or connected
 // workload node (checkNode), before it is stored, so the caller gets
 // the error instead of a desired entry that silently never converges. The agent
 // validates again on its side: this is feedback, not the enforcement point.
@@ -29,8 +30,12 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		SecretEnv: req.SecretEnv, SecretFiles: req.SecretFiles, Egress: req.Egress, PeerPorts: req.PeerPorts, UpdateDeadline: req.UpdateDeadline,
 		Seccomp: req.Seccomp, UserNamespace: req.UserNamespace,
 		RunAs: req.RunAs, NoNewPrivs: req.NoNewPrivs, ReadonlyRootfs: req.ReadonlyRootfs, IdentityDir: req.IdentityDir,
+		DNS: req.Dns,
 	}
 	if err := spec.Validate(); err != nil {
+		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
+	if err := spec.CheckDNSReachable(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
 	if err := s.peerPortConflict(req); err != nil {
