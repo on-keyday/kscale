@@ -26,9 +26,10 @@ const (
 // that a lost connection to the agent says nothing about it: workload's programs and
 // flow tables are pinned (--netdp-pin-dir; without it the pods are fenced while the
 // agent is down, which the control plane does not know) and its containers are the
-// runtime's, net's tunnels and VIP are the kernel's. A popcache or dns agent is the
+// runtime's, net's tunnels and VIP are the kernel's, l4lb's program hangs on a pinned
+// link. A popcache or dns agent is the
 // service itself: gone with it.
-var agentlessDatapath = map[string]bool{"workload": true, "net": true}
+var agentlessDatapath = map[string]bool{"workload": true, "net": true, "l4lb": true}
 
 // memberSeen is what the l4_route loop knows of one node selector of a route.
 type memberSeen struct {

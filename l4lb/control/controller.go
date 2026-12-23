@@ -83,6 +83,14 @@ type portFilterStatSource interface {
 
 var _ portFilterStatSource = (*l4lbdrv.L4LB)(nil)
 
+// attachReporter says what is wrong with the program's attachment to the interface
+// ("": nothing); the stub driver attaches nothing and does not have it.
+type attachReporter interface {
+	AttachProblem() string
+}
+
+var _ attachReporter = (*l4lbdrv.L4LB)(nil)
+
 // fragNeededStatSource is the counts of ICMP Fragmentation Needed to the VIP,
 // read apart from statSource like the port filter's.
 type fragNeededStatSource interface {
@@ -196,7 +204,7 @@ type Controller struct {
 	// xdpAttached reports whether the balancer's XDP program is attached to
 	// the interface (l4lbdrv.XDPAttached; tests replace it): whether the data
 	// plane forwards whatever this process does (bgp.go, graceful restart).
-	xdpAttached func(string) (bool, error)
+	xdpAttached func(iface, pinDir string) (bool, error)
 	// bgpRestartTime is the graceful restart time the speaker advertises and
 	// the longest End-of-RIB is held for a balancer that is not back yet;
 	// bgpDrainWait bounds how long Stop waits for the withdrawal to be sent
@@ -506,6 +514,15 @@ func (c *Controller) objectStatLocked() *pbstat.Stats {
 	return &pbstat.Stats{DpObject: st}
 }
 
+// attachProblemLocked says what is wrong with the running driver's attachment to the
+// interface. Caller holds c.mu.
+func (c *Controller) attachProblemLocked() string {
+	if r, ok := c.drv.(attachReporter); ok {
+		return r.AttachProblem()
+	}
+	return ""
+}
+
 // LocalStatus is what the node's status file says (dataplane.LocalStatusReporter).
 func (c *Controller) LocalStatus() dataplane.LocalStatus {
 	c.mu.Lock()
@@ -513,6 +530,7 @@ func (c *Controller) LocalStatus() dataplane.LocalStatus {
 	return dataplane.LocalStatus{
 		AppStatus:      c.lc.Status().String(),
 		Error:          c.startErr,
+		Degraded:       c.attachProblemLocked(),
 		LoadedObjects:  c.loadedObjectsLocked(),
 		RefusedObjects: c.refusedObjectsLocked(),
 	}
@@ -637,6 +655,7 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		PortFilterDropTotal:                 pfDrops,
 		FragNeededForwardTotal:              fnForwarded,
 		FragNeededDropTotal:                 fnDropped,
+		XdpAttachError:                      c.attachProblemLocked(),
 	}
 	c.promMetrics.L4lbEbpfEnabled = true
 	c.promMetrics.UpdateL4lbStat(&newStat)

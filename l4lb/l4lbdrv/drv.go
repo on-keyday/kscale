@@ -11,7 +11,6 @@ import (
 	"syscall"
 
 	"github.com/cilium/ebpf"
-	"github.com/vishvananda/netlink"
 	"go.uber.org/multierr"
 )
 
@@ -22,7 +21,7 @@ type FixedConfig struct {
 	BinPath        string
 	XdpCapHookPath string
 	CryptoBin      string
-	EBPFPinDir     string // Path to pinning directory for crypto context map
+	EBPFPinDir     string // bpffs directory for the pins: the crypto context map, the maps that outlive an object, the XDP link
 }
 
 func (f *FixedConfig) ToAbsolutePaths() error {
@@ -99,18 +98,19 @@ func (l4lb *L4LB) SyncSecret(newSecret []byte, logger *slog.Logger) error {
 }
 
 // New loads the balancer object, programs its maps from cfg and only then attaches
-// it to cfg.InterfaceName (if set), so the program never runs on empty maps. On
-// error nothing it loaded or attached is left behind, except pins in the pin dir
-// (the crypto map, the xdpcap hook).
+// it to cfg.InterfaceName (if set), so the program never runs on empty maps. If an
+// earlier process left its program there (AttachToLink), that one forwards until then.
+// On error nothing it loaded or attached is left behind, except pins in the pin dir
+// (the crypto map, the xdpcap hook), and the link the earlier process left stays.
 func New(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig) (*L4LB, error) {
 	return build(logger, fixCfg, cfg, nil)
 }
 
 // Replace builds a driver from fixCfg that takes over prev's XDP attachment
 // without a gap: it loads the new objects and programs the new maps while prev
-// keeps running, then swaps the program on the link in one netlink request.
+// keeps running, then swaps the program in the BPF link in one update.
 //
-// On error prev keeps running (its re-attach monitor resumes) and its maps are
+// On error prev keeps running (its monitor resumes) and its maps are
 // untouched. On success the new driver owns the link; the caller must then
 // Release prev — not Close it, which would detach — to free its maps and program.
 //
@@ -205,11 +205,10 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 			slog.String("object", objects.LB.Name), slog.String("port_filter", cfg.PortFilter.String()))
 	}
 
-	fd := bindings.LBMain.FD()
 	if prev != nil && prev.linkAttacher != nil {
 		// The interface cannot change while running (BindInterface), so the link
 		// prev is attached to is the one cfg names.
-		a, err := prev.linkAttacher.Replace(logger, fd)
+		a, err := prev.linkAttacher.Replace(bindings.LBMain, fixCfg.EBPFPinDir)
 		if err != nil {
 			return fail(err)
 		}
@@ -220,12 +219,8 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 		logger.Info("No interface name provided, skipping link attachment.")
 		return lb, nil
 	}
-	link, err := netlink.LinkByName(cfg.InterfaceName)
-	if err != nil {
-		return fail(fmt.Errorf("Failed to find interface %q: %w", cfg.InterfaceName, err))
-	}
 	logger.Info("Attaching to link", slog.String("interface", cfg.InterfaceName))
-	a, err := AttachToLink(logger, link, fd)
+	a, err := AttachToLink(logger, cfg.InterfaceName, bindings.LBMain, fixCfg.EBPFPinDir)
 	if err != nil {
 		return fail(err)
 	}
@@ -330,8 +325,17 @@ func (lb *L4LB) Sync() error {
 	return nil
 }
 
+// AttachProblem says what is wrong with the program's attachment to the interface, ""
+// if nothing is: it came off and could not be put back, or another program runs there.
+func (lb *L4LB) AttachProblem() string {
+	if lb.linkAttacher == nil {
+		return ""
+	}
+	return lb.linkAttacher.Problem()
+}
+
 // Close detaches the program from the link and frees the maps and program. The
-// re-attach monitor stops before the program fd is closed.
+// monitor stops before the program is closed.
 func (lb *L4LB) Close() error {
 	var err error
 	if lb.linkAttacher != nil {
@@ -341,8 +345,8 @@ func (lb *L4LB) Close() error {
 }
 
 // Release frees the maps and program without detaching: the driver that replaced
-// this one (Replace) owns the link. The kernel keeps the old program alive while
-// it is still attached; it goes away once the link runs the new one.
+// this one (Replace) owns the link. Without one, it leaves what the process's exit
+// leaves: the pinned link, and with it the program and the maps it uses.
 func (lb *L4LB) Release() error {
 	if lb.linkAttacher != nil {
 		lb.linkAttacher.Release()

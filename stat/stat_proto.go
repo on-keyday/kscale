@@ -45,6 +45,7 @@ func (s *L4lbStat) ToProto() *pbstat.L4LbStat {
 	out.QuicLongHeaders = l4lbdrv.QUICLongCountToBytes(s.QUICLongHeaderCount.Map)
 	out.FragNeededForwardTotal = s.FragNeededForwardTotal
 	out.FragNeededDropTotal = s.FragNeededDropTotal
+	out.XdpAttachError = s.XdpAttachError
 	return out
 }
 
@@ -75,6 +76,7 @@ func (s *L4lbStat) FromProto(in *pbstat.L4LbStat) {
 	}
 	s.FragNeededForwardTotal = in.FragNeededForwardTotal
 	s.FragNeededDropTotal = in.FragNeededDropTotal
+	s.XdpAttachError = in.XdpAttachError
 }
 
 func (s *ConnectionStat) ToProto() *pbstat.ConnectionStat {

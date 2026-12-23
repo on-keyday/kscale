@@ -191,11 +191,15 @@ func (f *xdpForwarding) ForwardingPreserved() bool {
 
 // forwardingOn reports whether the balancer's XDP program is attached to
 // iface; an interface or program that cannot be read counts as not forwarding.
+// It takes mu.
 func (c *Controller) forwardingOn(iface string) bool {
 	if iface == "" {
 		return false
 	}
-	on, err := c.xdpAttached(iface)
+	c.mu.Lock()
+	pinDir := c.fix.EBPFPinDir
+	c.mu.Unlock()
+	on, err := c.xdpAttached(iface, pinDir)
 	if err != nil {
 		if c.logger != nil {
 			c.logger.Warn("l4lb: bgp: cannot tell whether XDP is attached", "interface", iface, "error", err)

@@ -30,6 +30,7 @@ type LocalStatusReporter interface {
 type LocalStatus struct {
 	AppStatus      string   `json:"app_status"`                // consts.AppStatus: "Running" = the dataplane is built
 	Error          string   `json:"error,omitempty"`           // why the last start failed
+	Degraded       string   `json:"degraded,omitempty"`        // the dataplane is built, but does not do its work: why
 	LoadedObjects  []string `json:"loaded_objects,omitempty"`  // the eBPF objects it runs
 	RefusedObjects []string `json:"refused_objects,omitempty"` // selected objects it could not run, and why
 }

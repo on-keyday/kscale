@@ -2,6 +2,8 @@
 
 ```
 cli --resource node --op drain --common_name <cn>            # optional: move its traffic first
+cli --resource node --op stop --common_name <cn>             # l4lb: its program outlives the agent
+# l4lb: wait until `node list` says Stopped, and a few seconds more
 # stop the agent on the node
 cli --resource expected-node --op delete --common_name <cn>  # out of the declared inventory
 cli --resource expected-node --op retire --common_name <cn>  # revoke its certificate
@@ -24,7 +26,8 @@ that would delete all its node declarations at once.
 - the node is connected (a control plane that has just started may not know it yet). Stop
   its agent first: afterwards the control plane cannot, and it keeps running what it has.
   If the agent cannot be stopped (the node is not yours any more), `--force true` revokes
-  and closes its connections;
+  and closes its connections. For an l4lb, the other nodes still take tunnelled packets
+  from its address for up to 10 minutes after that;
 - the name is not one under `dp.system.<domain>`, or has no certificate. Names are compared
   exactly, upper and lower case included.
 

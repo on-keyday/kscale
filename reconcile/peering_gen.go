@@ -4,7 +4,6 @@ package reconcile
 import (
 	"context"
 	"log/slog"
-	"sort"
 	"sync"
 	"time"
 
@@ -17,10 +16,11 @@ import (
 )
 
 // PeeringPopcacheL4Lb reconciles the "popcache"->"l4lb" peering: derive the popcache nodes that pass the
-// membership gate (running + bound + ServerID) from the stat cache and push
+// membership gate (running + bound + ServerID, or held: see peeringMembers) and push
 // them to every l4lb node via DataplaneService.UpdateDestinations on a tick and on node connect.
 func PeeringPopcacheL4Lb(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {
 	var mu sync.Mutex
+	members := newPeeringMembers(cache, logger)
 	mgrs := map[string]*stat.DestManager{}
 	// seen: when each target (re)appeared, the start of its startup grace.
 	seen := map[string]time.Time{}
@@ -28,18 +28,7 @@ func PeeringPopcacheL4Lb(ctx context.Context, cache DestStatSource, broker *dpbr
 	reconcile := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		var sources []stat.DestEntry
-		for _, p := range broker.List("popcache") {
-			entry, err := destFromBatch(cache.Get(p.CommonName()))
-			if err != nil {
-				if err != stat.ErrNoBoundInterface {
-					logger.Debug("peering: skip source node", "node", p.CommonName(), "error", err)
-				}
-				continue
-			}
-			sources = append(sources, entry)
-		}
-		sort.Slice(sources, func(i, j int) bool { return sources[i].ServerID < sources[j].ServerID })
+		sources := members.entries("popcache", broker.List("popcache"))
 
 		live := map[string]struct{}{}
 		for _, p := range broker.List("l4lb") {
@@ -50,14 +39,14 @@ func PeeringPopcacheL4Lb(ctx context.Context, cache DestStatSource, broker *dpbr
 			}
 			// Right after a CP start (or this target's reconnect) the stat cache fills node
 			// by node, so no sources yet usually means "not reported yet", not "all gone":
-			// hold off rather than shrink the target to nothing (see peeringStartupGrace).
-			if len(sources) == 0 && time.Since(seen[cn]) < peeringStartupGrace {
+			// hold off rather than shrink the target to nothing (see peeringEmptyGrace).
+			if len(sources) == 0 && time.Since(seen[cn]) < peeringEmptyGrace("popcache", mgrs[cn]) {
 				logger.Debug("peering: no sources yet during startup grace; not pushing", "node", cn)
 				continue
 			}
 			dests := sources
 			// dest[0] = this target's own front (the eBPF source-fill slot).
-			self, err := destFromBatch(cache.Get(cn))
+			self, err := members.entry("l4lb", cn)
 			if err != nil {
 				logger.Debug("peering: target not ready for self entry", "node", cn, "error", err)
 				continue
@@ -109,10 +98,11 @@ func PeeringPopcacheL4Lb(ctx context.Context, cache DestStatSource, broker *dpbr
 }
 
 // PeeringL4LbNet reconciles the "l4lb"->"net" peering: derive the l4lb nodes that pass the
-// membership gate (running + bound + ServerID) from the stat cache and push
+// membership gate (running + bound + ServerID, or held: see peeringMembers) and push
 // them to every net node via DataplaneService.UpdateRemote on a tick and on node connect.
 func PeeringL4LbNet(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {
 	var mu sync.Mutex
+	members := newPeeringMembers(cache, logger)
 	mgrs := map[string]*stat.DestManager{}
 	// seen: when each target (re)appeared, the start of its startup grace.
 	seen := map[string]time.Time{}
@@ -120,18 +110,7 @@ func PeeringL4LbNet(ctx context.Context, cache DestStatSource, broker *dpbroker.
 	reconcile := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		var sources []stat.DestEntry
-		for _, p := range broker.List("l4lb") {
-			entry, err := destFromBatch(cache.Get(p.CommonName()))
-			if err != nil {
-				if err != stat.ErrNoBoundInterface {
-					logger.Debug("peering: skip source node", "node", p.CommonName(), "error", err)
-				}
-				continue
-			}
-			sources = append(sources, entry)
-		}
-		sort.Slice(sources, func(i, j int) bool { return sources[i].ServerID < sources[j].ServerID })
+		sources := members.entries("l4lb", broker.List("l4lb"))
 
 		live := map[string]struct{}{}
 		for _, p := range broker.List("net") {
@@ -142,8 +121,8 @@ func PeeringL4LbNet(ctx context.Context, cache DestStatSource, broker *dpbroker.
 			}
 			// Right after a CP start (or this target's reconnect) the stat cache fills node
 			// by node, so no sources yet usually means "not reported yet", not "all gone":
-			// hold off rather than shrink the target to nothing (see peeringStartupGrace).
-			if len(sources) == 0 && time.Since(seen[cn]) < peeringStartupGrace {
+			// hold off rather than shrink the target to nothing (see peeringEmptyGrace).
+			if len(sources) == 0 && time.Since(seen[cn]) < peeringEmptyGrace("l4lb", mgrs[cn]) {
 				logger.Debug("peering: no sources yet during startup grace; not pushing", "node", cn)
 				continue
 			}
@@ -194,10 +173,11 @@ func PeeringL4LbNet(ctx context.Context, cache DestStatSource, broker *dpbroker.
 }
 
 // PeeringL4LbWorkload reconciles the "l4lb"->"workload" peering: derive the l4lb nodes that pass the
-// membership gate (running + bound + ServerID) from the stat cache and push
+// membership gate (running + bound + ServerID, or held: see peeringMembers) and push
 // them to every workload node via DataplaneService.UpdateRemote on a tick and on node connect.
 func PeeringL4LbWorkload(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {
 	var mu sync.Mutex
+	members := newPeeringMembers(cache, logger)
 	mgrs := map[string]*stat.DestManager{}
 	// seen: when each target (re)appeared, the start of its startup grace.
 	seen := map[string]time.Time{}
@@ -205,18 +185,7 @@ func PeeringL4LbWorkload(ctx context.Context, cache DestStatSource, broker *dpbr
 	reconcile := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		var sources []stat.DestEntry
-		for _, p := range broker.List("l4lb") {
-			entry, err := destFromBatch(cache.Get(p.CommonName()))
-			if err != nil {
-				if err != stat.ErrNoBoundInterface {
-					logger.Debug("peering: skip source node", "node", p.CommonName(), "error", err)
-				}
-				continue
-			}
-			sources = append(sources, entry)
-		}
-		sort.Slice(sources, func(i, j int) bool { return sources[i].ServerID < sources[j].ServerID })
+		sources := members.entries("l4lb", broker.List("l4lb"))
 
 		live := map[string]struct{}{}
 		for _, p := range broker.List("workload") {
@@ -227,8 +196,8 @@ func PeeringL4LbWorkload(ctx context.Context, cache DestStatSource, broker *dpbr
 			}
 			// Right after a CP start (or this target's reconnect) the stat cache fills node
 			// by node, so no sources yet usually means "not reported yet", not "all gone":
-			// hold off rather than shrink the target to nothing (see peeringStartupGrace).
-			if len(sources) == 0 && time.Since(seen[cn]) < peeringStartupGrace {
+			// hold off rather than shrink the target to nothing (see peeringEmptyGrace).
+			if len(sources) == 0 && time.Since(seen[cn]) < peeringEmptyGrace("l4lb", mgrs[cn]) {
 				logger.Debug("peering: no sources yet during startup grace; not pushing", "node", cn)
 				continue
 			}

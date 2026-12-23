@@ -155,6 +155,8 @@ const StatFragNeededForwardTotal = "frag_needed_forward_total"
 
 const StatFragNeededDropTotal = "frag_needed_drop_total"
 
+const StatXdpAttachError = "xdp_attach_error"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
@@ -165,6 +167,7 @@ var StatMetricsL4lb = []string{
 	StatQUICLongHeaderCount,
 	StatFragNeededForwardTotal,
 	StatFragNeededDropTotal,
+	StatXdpAttachError,
 }
 
 var StatMetricsConnection = []string{
@@ -762,6 +765,13 @@ func AppendFragNeededDropTotalString(buf *strings.Builder, indent string, value 
 	buf.WriteString("\n")
 }
 
+func AppendXdpAttachErrorString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("XDP Attach Error: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
@@ -772,6 +782,7 @@ type L4lbStat struct {
 	QUICLongHeaderCount                 l4lbdrv.QUICLongCounts             `json:"quic_long_headers"`
 	FragNeededForwardTotal              uint64                             `json:"frag_needed_forward_total"`
 	FragNeededDropTotal                 uint64                             `json:"frag_needed_drop_total"`
+	XdpAttachError                      string                             `json:"xdp_attach_error"`
 }
 
 type ConnectionStat struct {
@@ -970,6 +981,9 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if s.FragNeededDropTotal != other.FragNeededDropTotal {
 		return false
 	}
+	if s.XdpAttachError != other.XdpAttachError {
+		return false
+	}
 	return true
 }
 
@@ -983,6 +997,7 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendQUICLongHeaderCountString(buf, indent, s.QUICLongHeaderCount)
 	AppendFragNeededForwardTotalString(buf, indent, s.FragNeededForwardTotal)
 	AppendFragNeededDropTotalString(buf, indent, s.FragNeededDropTotal)
+	AppendXdpAttachErrorString(buf, indent, s.XdpAttachError)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {

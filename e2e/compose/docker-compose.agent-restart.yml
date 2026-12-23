@@ -1,0 +1,14 @@
+# Added to docker-compose.yml by phase 20: the l4lb agent under a shell that starts it
+# again, so that killing it does not end the container, and with it the network
+# namespace the balancer's XDP program is in.
+services:
+  l4lb:
+    command:
+      - sh
+      - -c
+      - |
+        while :; do
+          dpagent --driver l4lb --auto-start=false --addr 10.5.0.2:9443 --data /data --node node1 \
+            --file-dir /data/l4lb_files --ebpf-pin-dir /sys/fs/bpf --bin-path /objs/lb.o --crypto-bin /objs/init_crypto.o
+          sleep 3
+        done

@@ -9,7 +9,7 @@ import (
 // GeneratePeering emits reconcile/peering_gen.go: one membership-driven peering
 // controller per PeeringSpec, plus a deduplicated push helper per southbound
 // method. Unlike GenerateReconcile (declarative-store fanout), the desired set is
-// derived from the live stat cache — the shared helpers destFromBatch /
+// derived from the live stat cache — the shared helpers peeringMembers /
 // DestStatSource live in the hand-written reconcile/peering_support.go.
 func GeneratePeering(input *Input) []ReconcileFile {
 	specs := input.Definition.Peering
@@ -24,7 +24,6 @@ func GeneratePeering(input *Input) []ReconcileFile {
 	w.Indented(func(w *Writer) {
 		w.Printf("%q\n", "context")
 		w.Printf("%q\n", "log/slog")
-		w.Printf("%q\n", "sort")
 		w.Printf("%q\n", "sync")
 		w.Printf("%q\n", "time")
 		w.Printf("\n")
@@ -61,11 +60,12 @@ func GeneratePeering(input *Input) []ReconcileFile {
 func emitPeering(w *Writer, s *PeeringSpec) {
 	fn := "Peering" + toCamelCase(s.Source) + toCamelCase(s.Target)
 	w.Printf("// %s reconciles the %q->%q peering: derive the %s nodes that pass the\n", fn, s.Source, s.Target, s.Source)
-	w.Printf("// membership gate (running + bound + ServerID) from the stat cache and push\n")
+	w.Printf("// membership gate (running + bound + ServerID, or held: see peeringMembers) and push\n")
 	w.Printf("// them to every %s node via %s.%s on a tick and on node connect.\n", s.Target, s.Service, s.Method)
 	w.Printf("func %s(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {\n", fn)
 	w.Indented(func(w *Writer) {
 		w.Printf("var mu sync.Mutex\n")
+		w.Printf("members := newPeeringMembers(cache, logger)\n")
 		w.Printf("mgrs := map[string]*stat.DestManager{}\n")
 		w.Printf("// seen: when each target (re)appeared, the start of its startup grace.\n")
 		w.Printf("seen := map[string]time.Time{}\n\n")
@@ -73,24 +73,7 @@ func emitPeering(w *Writer, s *PeeringSpec) {
 		w.Indented(func(w *Writer) {
 			w.Printf("mu.Lock()\n")
 			w.Printf("defer mu.Unlock()\n")
-			w.Printf("var sources []stat.DestEntry\n")
-			w.Printf("for _, p := range broker.List(%q) {\n", s.Source)
-			w.Indented(func(w *Writer) {
-				w.Printf("entry, err := destFromBatch(cache.Get(p.CommonName()))\n")
-				w.Printf("if err != nil {\n")
-				w.Indented(func(w *Writer) {
-					w.Printf("if err != stat.ErrNoBoundInterface {\n")
-					w.Indented(func(w *Writer) {
-						w.Printf("logger.Debug(%q, \"node\", p.CommonName(), \"error\", err)\n", "peering: skip source node")
-					})
-					w.Printf("}\n")
-					w.Printf("continue\n")
-				})
-				w.Printf("}\n")
-				w.Printf("sources = append(sources, entry)\n")
-			})
-			w.Printf("}\n")
-			w.Printf("sort.Slice(sources, func(i, j int) bool { return sources[i].ServerID < sources[j].ServerID })\n\n")
+			w.Printf("sources := members.entries(%q, broker.List(%q))\n\n", s.Source, s.Source)
 			w.Printf("live := map[string]struct{}{}\n")
 			w.Printf("for _, p := range broker.List(%q) {\n", s.Target)
 			w.Indented(func(w *Writer) {
@@ -101,8 +84,8 @@ func emitPeering(w *Writer, s *PeeringSpec) {
 				w.Printf("}\n")
 				w.Printf("// Right after a CP start (or this target's reconnect) the stat cache fills node\n")
 				w.Printf("// by node, so no sources yet usually means \"not reported yet\", not \"all gone\":\n")
-				w.Printf("// hold off rather than shrink the target to nothing (see peeringStartupGrace).\n")
-				w.Printf("if len(sources) == 0 && time.Since(seen[cn]) < peeringStartupGrace {\n")
+				w.Printf("// hold off rather than shrink the target to nothing (see peeringEmptyGrace).\n")
+				w.Printf("if len(sources) == 0 && time.Since(seen[cn]) < peeringEmptyGrace(%q, mgrs[cn]) {\n", s.Source)
 				w.Indented(func(w *Writer) {
 					w.Printf("logger.Debug(%q, \"node\", cn)\n", "peering: no sources yet during startup grace; not pushing")
 					w.Printf("continue\n")
@@ -111,7 +94,7 @@ func emitPeering(w *Writer, s *PeeringSpec) {
 				w.Printf("dests := sources\n")
 				if s.PrependSelf {
 					w.Printf("// dest[0] = this target's own front (the eBPF source-fill slot).\n")
-					w.Printf("self, err := destFromBatch(cache.Get(cn))\n")
+					w.Printf("self, err := members.entry(%q, cn)\n", s.Target)
 					w.Printf("if err != nil {\n")
 					w.Indented(func(w *Writer) {
 						w.Printf("logger.Debug(%q, \"node\", cn, \"error\", err)\n", "peering: target not ready for self entry")

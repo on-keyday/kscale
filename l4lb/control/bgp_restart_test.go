@@ -34,10 +34,10 @@ func startGRRouter(t *testing.T) (*speaker.Receiver, netip.AddrPort) {
 
 // xdpLink stands in for the bound interface's XDP attachment: a driver built
 // on it attaches, Close detaches, and the process exiting leaves it as it is
-// (as l4lbdrv's netlink attachment does).
+// (as l4lbdrv's pinned link does).
 type xdpLink struct{ attached atomic.Bool }
 
-func (l *xdpLink) query(string) (bool, error) { return l.attached.Load(), nil }
+func (l *xdpLink) query(string, string) (bool, error) { return l.attached.Load(), nil }
 
 // linkDriver is a port-filtering stub driver on an xdpLink; onClose runs
 // before it detaches.

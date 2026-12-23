@@ -88,6 +88,8 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 
 	s.FragNeededDropTotal = uint64(10000000)
 
+	s.XdpAttachError = "sample0"
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -477,6 +479,8 @@ func TestL4lbStatAppendString(t *testing.T) {
 
 	s.FragNeededDropTotal = uint64(10000000)
 
+	s.XdpAttachError = "sample0"
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -506,6 +510,9 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Frag Needed Drop Total: ") {
 		t.Errorf("AppendString output missing metric Frag Needed Drop Total")
+	}
+	if !strings.Contains(output, "XDP Attach Error: ") {
+		t.Errorf("AppendString output missing metric XDP Attach Error")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

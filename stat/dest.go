@@ -98,6 +98,7 @@ type DestManager struct {
 	CurrentInterface string
 	PrevInterface    string
 	DestList         []DestEntry
+	pushed           bool // DestList is what the target has; before, that is unknown
 }
 
 func (m *DestManager) UpdateFromStats(self DestEntry, metrics []*pbstat.Stats, onUpdate func(newEntries []DestEntry) error) error {
@@ -109,9 +110,10 @@ func (m *DestManager) UpdateFromStats(self DestEntry, metrics []*pbstat.Stats, o
 }
 
 // UpdateIfDiffer fires onUpdate (and records the new set) only if dests differs
-// from the last pushed set on MAC, IP, or ServerID.
+// from the last pushed set on MAC, IP, or ServerID, or nothing was pushed yet: an empty
+// first set is news to a target that kept entries from before.
 func (m *DestManager) UpdateIfDiffer(dests []DestEntry, onUpdate func(newEntries []DestEntry) error) error {
-	differ := len(dests) != len(m.DestList)
+	differ := !m.pushed || len(dests) != len(m.DestList)
 	if !differ {
 		for i, entry := range dests {
 			if entry.HardwareAddr.String() != m.DestList[i].HardwareAddr.String() ||
@@ -129,5 +131,6 @@ func (m *DestManager) UpdateIfDiffer(dests []DestEntry, onUpdate func(newEntries
 		return err
 	}
 	m.DestList = dests
+	m.pushed = true
 	return nil
 }

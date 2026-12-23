@@ -178,7 +178,7 @@ type coreBindings struct {
 	BFDState  *ebpf.Map `ebpf:"bfd_state_map"`
 }
 
-// Close releases the programs and maps. A program still attached to a link
+// Close releases the programs and maps. A program that a pinned link still runs
 // stays loaded in the kernel until it is detached or replaced there.
 func (b *Bindings) Close() error {
 	return multierr.Combine(

@@ -54,7 +54,7 @@ func TestEmbeddedFallbackReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Stop()
-	if on, err := l4lbdrv.XDPAttached(ifname); err != nil || !on {
+	if on, err := l4lbdrv.XDPAttached(ifname, pinDir); err != nil || !on {
 		t.Fatalf("XDP attached = %v, %v", on, err)
 	}
 	if st := c.LocalStatus(); len(st.RefusedObjects) != 1 {

@@ -2581,7 +2581,7 @@ resources:
 # fanouts) — the control plane derives the source dataplane's ready nodes from the
 # live stat cache and pushes them to the target dataplane. Generates
 # reconcile/peering_gen.go (one controller per binding). Shared runtime
-# (destFromBatch / DestStatSource) is hand-written in reconcile/peering_support.go.
+# (peeringMembers / DestStatSource) is hand-written in reconcile/peering_support.go.
 peering:
     # forward (encap): push the popcache backends to each l4lb's eBPF dest table.
     # prepend_self puts the l4lb's own front at index 0 (the source-fill slot).

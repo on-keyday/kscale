@@ -1,0 +1,64 @@
+# The l4lb's XDP program and its pin
+
+dpagent attaches the balancer's XDP program to the interface through a BPF link, which
+it pins as `link_xdp_<interface>` in its pin dir (`l4lb_object`'s `pin_dir`, or
+`--ebpf-pin-dir`). It needs kernel 5.9 or later. In the file name a `.` of the interface
+name is written `%2E`.
+
+| what happens | the program |
+|---|---|
+| dpagent stops, crashes or is replaced | stays, and forwards with the config it had; the next dpagent swaps its own in |
+| `node stop` while the balancer runs | comes off, and the pin goes |
+| another tool attaches XDP to the interface | stays; the tool gets `EBUSY` |
+| the interface is deleted and made again, or the link is detached by force | dpagent attaches it again within a second and logs the cause |
+| reboot | gone, with the pin; attached again when the node starts |
+
+If it cannot be put back, `stats` shows why in `xdp_attach_error`, and
+`<data>/status.l4lb.json` in `degraded`.
+
+At the start, dpagent takes off a program that somebody attached without a link. The
+balancer does not start if another link holds the interface. That can be the balancer's
+own, pinned in another dir: if `pin_dir` was changed while dpagent was down, remove the
+pin in the old dir. A change while the balancer runs moves the pin.
+
+## While dpagent is away
+
+The VIP needs more than the program: each node behind the l4lb takes its packets only
+while the control plane lists the l4lb as a front (netagent's tunnel, workloadagent's
+allowlist). It lists an l4lb for 10 minutes after it last reported a running balancer,
+whether dpagent restarts, stays down or fails to start the balancer. An l4lb that reports
+`Stopped` is taken out within seconds.
+
+The VIP is then not served by this l4lb, although its program is still there:
+
+- from 10 minutes after dpagent went away, until the balancer runs again;
+- if the control plane restarted while dpagent was away (it keeps the list in memory):
+  from when the nodes have reconnected if another l4lb is up, otherwise from 10 minutes
+  after that. When the balancer starts, it also has no popcache backends for about 5
+  seconds; ports with a route are not affected by that part.
+
+To take an l4lb out of service, give `node stop` and wait until `node list` says
+`Stopped`, and a few seconds more, before you stop dpagent. Otherwise it stays listed for
+the 10 minutes, and without the `node stop` its program stays until the pin is removed or
+the host reboots.
+
+## Taking the program off by hand
+
+`ip link set dev <interface> xdp off` gets `EBUSY`.
+
+- The balancer runs (`node list` says `Running`): `node stop`. Removing the pin does
+  nothing then, dpagent pins the link again.
+- It does not: dpagent is down, or was restarted and has not started the balancer (after a
+  `node stop` given while it was down, for example, which leaves the program of the
+  earlier dpagent on). Remove the pin: `rm <pin_dir>/link_xdp_<interface>`.
+
+## Going back to a dpagent from before the link
+
+Such a dpagent attaches without a link, so it cannot start the balancer while the pin is
+there (`device or resource busy`). The old program goes on forwarding with the config it
+had, and no longer follows changes. Between stopping the new dpagent and starting the old
+one, remove the pin. The VIP is not served by this node from then until the old one has
+started its balancer.
+
+Going forward needs nothing. The first start replaces the program that the old dpagent
+left, and the interface has no XDP for a moment.

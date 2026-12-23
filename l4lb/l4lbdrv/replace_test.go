@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 	"github.com/vishvananda/netlink"
 )
 
@@ -92,16 +94,22 @@ func TestReplaceKeepsXDPOnFailure(t *testing.T) {
 		t.Fatalf("Replace failing in Sync changed the attached program: %d -> %d", first, got)
 	}
 
-	// The kernel refuses the swap (a map fd is not an XDP program): the old
-	// program stays and its re-attach monitor runs again.
-	if _, err := lb.linkAttacher.Replace(slog.Default(), lb.bindings.ConfigMap.FD()); err == nil {
-		t.Fatal("swap to a non-program fd succeeded")
+	// The kernel refuses the swap (not an XDP program): the old program stays
+	// and its monitor runs again.
+	notXDP, err := ebpf.NewProgram(&ebpf.ProgramSpec{Type: ebpf.SocketFilter, License: "GPL",
+		Instructions: asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer notXDP.Close()
+	if _, err := lb.linkAttacher.Replace(notXDP, pinDir); err == nil {
+		t.Fatal("swap to a program that is not XDP succeeded")
 	}
 	if got := progID(); got != first {
 		t.Fatalf("refused swap changed the attached program: %d -> %d", first, got)
 	}
 	if lb.linkAttacher.stopMonitor == nil {
-		t.Fatal("re-attach monitor not resumed after a refused swap")
+		t.Fatal("monitor not resumed after a refused swap")
 	}
 
 	// The old driver is still usable after the failed replaces.

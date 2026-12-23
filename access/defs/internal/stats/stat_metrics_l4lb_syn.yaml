@@ -1,7 +1,7 @@
 # L4lb stat fields added after the first four, in the order they were added:
 # per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map), the port
 # filter's drop count, per-source QUIC long header counts, the ICMP Fragmentation
-# Needed counts.
+# Needed counts, what is wrong with the XDP attachment.
 #
 # Kept in its own file, sorted after stat_metrics.json, because L4lbStat proto
 # field numbers follow the order metrics are loaded (files in name order):
@@ -126,6 +126,13 @@ metrics:
         name: frag_needed_drop_total
         display_name: Frag Needed Drop Total
         type: uint64
+        category: l4lb
+    # What is wrong with the XDP program's attachment to the interface (it came
+    # off and could not be put back, or another program runs there); empty: nothing.
+    -
+        name: xdp_attach_error
+        display_name: XDP Attach Error
+        type: string
         category: l4lb
 
 prometheus:

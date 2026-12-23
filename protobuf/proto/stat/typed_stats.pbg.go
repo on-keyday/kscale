@@ -146,6 +146,7 @@ type L4LbStat struct {
 	QuicLongHeaders          []byte `json:"quic_long_headers,omitempty"`
 	FragNeededForwardTotal   uint64 `json:"frag_needed_forward_total,omitempty"`
 	FragNeededDropTotal      uint64 `json:"frag_needed_drop_total,omitempty"`
+	XdpAttachError           string `json:"xdp_attach_error,omitempty"`
 }
 
 func (p *L4LbStat) Read(data io.Reader) error {
@@ -213,6 +214,12 @@ func (p *L4LbStat) Read(data io.Reader) error {
 				return fmt.Errorf("field FragNeededDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.FragNeededDropTotal = uint64((*val).Value)
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field XdpAttachError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.XdpAttachError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -284,6 +291,12 @@ func (p *L4LbStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field FragNeededDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.FragNeededDropTotal = uint64((*val).Value)
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field XdpAttachError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.XdpAttachError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -352,6 +365,12 @@ func (p *L4LbStat) Decode(data []byte) error {
 				return fmt.Errorf("field FragNeededDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.FragNeededDropTotal = uint64((*val).Value)
+		case 10:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field XdpAttachError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.XdpAttachError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -440,6 +459,15 @@ func (p *L4LbStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(10)
+	if len(p.XdpAttachError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.XdpAttachError))})
+		field.SetValueData([]byte(p.XdpAttachError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -518,6 +546,15 @@ func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.FragNeededDropTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededDropTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.XdpAttachError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.XdpAttachError))})
+		field.SetValueData([]byte(p.XdpAttachError))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -616,6 +653,17 @@ func (p *L4LbStat) Append(w []byte) ([]byte, error) {
 	if p.FragNeededDropTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.FragNeededDropTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if len(p.XdpAttachError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.XdpAttachError))})
+		field.SetValueData([]byte(p.XdpAttachError))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
