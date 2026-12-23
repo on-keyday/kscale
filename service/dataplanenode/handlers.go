@@ -46,7 +46,7 @@ type Handlers struct {
 	// Build returns the build a node's agent reported on its stat stream over the
 	// given connection (Stats.build), or nil when it reported none there: an agent
 	// from before the field, or one whose first stat on this connection has not
-	// arrived. Optional — nil leaves the revision empty (unknown).
+	// arrived. Optional — nil leaves the revision and go_version empty (unknown).
 	Build func(commonName, connID string) *pbstat.BuildStat
 	// ExpectedNodes returns the DECLARED node inventory (expected_node resource,
 	// common_name -> dp_type). Declared nodes with no live connection are folded into
@@ -122,6 +122,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 		if h.Build != nil {
 			if b := h.Build(n.CommonName, n.ConnID); b != nil {
 				row.Revision, row.RevisionTime, row.Modified = b.Revision, b.VcsTime, b.Modified
+				row.GoVersion = b.GoVersion
 			}
 		}
 		h.addDrain(row)
@@ -238,6 +239,8 @@ func watchRow(n *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) *pbaccess.R
 
 		CertNotAfter:   n.CertNotAfter,
 		CertNotAdopted: n.CertNotAdopted,
+
+		GoVersion: n.GoVersion,
 	}
 }
 

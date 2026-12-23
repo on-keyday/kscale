@@ -74,6 +74,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	fs.Float64Var(&egress.MinPps, "egress-min-pps", egress.MinPps, "--egress-ratio: packets per second at or below this never alert once the NIC has a baseline")
 	fs.Float64Var(&egress.NormalMaxBps, "egress-normal-max-bps", egress.NormalMaxBps, "--egress-ratio: the highest bits per second ever learned as a NIC's baseline, and what alerts while it has none. To accept a legitimate new level that alerts: raise this above it, and delete <data>/egress.json while nodewatch is stopped")
 	fs.Float64Var(&egress.NormalMaxPps, "egress-normal-max-pps", egress.NormalMaxPps, "--egress-ratio: likewise in packets per second")
+	goReleasesURL := fs.String("go-releases-url", nodewatch.GoReleasesURL, "the list of current Go releases, read every 6 hours (every hour while that fails): a rule finds agents built with a Go that is no longer supported or lacks the latest minor release (security fixes). Empty = no request, and the Go version is not judged")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag
@@ -252,6 +253,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}
 	monitor := &nodewatch.Monitor{Agent: agent, Rules: ruleRegistry.Caller(), Alerter: alerter, Sink: sink, Logger: logger,
 		Memory: mem, Consolidator: consolidator}
+	monitor.Builds = &nodewatch.BuildRule{}
+	if *goReleasesURL != "" {
+		monitor.Builds.GoReleases = nodewatch.HTTPGoReleases(*goReleasesURL)
+	}
 	if edge != nil {
 		edge.Sink, edge.Redact = sink, monitor.Redact
 	}

@@ -41,6 +41,8 @@ type Monitor struct {
 	// Egress, if set, judges the nodes' send rates in the same exposition; it needs
 	// MetricsScrape.
 	Egress *EgressRule
+	// Builds, if set, judges the builds the nodes' agents run.
+	Builds *BuildRule
 
 	// sources are the open_port source addresses redacted from notices, from the
 	// last pass that could read open_port_list (kept when a read fails).
@@ -59,6 +61,9 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 		now = m.Now
 	}
 	findings := CheckRules(ctx, m.Rules)
+	if m.Builds != nil {
+		findings = append(findings, m.Builds.Check(ctx, now(), m.Rules)...)
+	}
 	if m.MetricsScrape != nil {
 		text, err := m.MetricsScrape(ctx)
 		scrapedAt := now()
@@ -67,8 +72,8 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 		if m.Egress != nil {
 			findings = append(findings, m.Egress.Check(ctx, scrapedAt, m.Rules, scraped)...)
 		}
-		sort.Slice(findings, func(i, j int) bool { return findings[i].Key < findings[j].Key })
 	}
+	sort.Slice(findings, func(i, j int) bool { return findings[i].Key < findings[j].Key })
 	if src, err := OpenPortSources(ctx, m.Rules); err != nil {
 		m.Logger.Warn("nodewatch: open_port sources unreadable; redacting the last known", "error", err)
 	} else {

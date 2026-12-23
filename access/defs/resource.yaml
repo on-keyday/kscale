@@ -2215,7 +2215,7 @@ resources:
       command_name: node
       monitor:
           list: "List every dataplane node with its dp_type, connection state, and lifecycle status (RUNNING/STOPPED). Start here for 'which servers/nodes are up', 'is X connected', or fleet inventory. For a workload node also its memory and CPU capacity, the reserve and the sum of its containers' limits; over_capacity set = more is declared than fits, which can be on purpose. cert_not_adopted set = the node went on with its previous certificate after a renewal; if it stays set, the node loses access after cert_not_after."
-          get: "Get one dataplane node's inventory, connection, lifecycle status, the build revision its agent runs, and for a workload node its capacity and what is declared on it, by common_name."
+          get: "Get one dataplane node's inventory, connection, lifecycle status, the build its agent runs (revision and Go version), and for a workload node its capacity and what is declared on it, by common_name."
       kind: resource
       rpc_service: true
       schema:
@@ -2319,6 +2319,11 @@ resources:
               - name: cert_not_after
                 type: string
               - name: cert_not_adopted
+                type: string
+              # go_version: the Go toolchain that built the agent the node runs, from the
+              # same report as revision (so of the current connection only); "" =
+              # unknown. Set without a revision when the binary has no VCS stamp.
+              - name: go_version
                 type: string
       actions:
           # common_name is a node selector: a node, "<dp_type>/*", or "*"/"*/*" for all.

@@ -31,7 +31,19 @@ A feature may need another order. Its document says so:
 [dns on Cloudflare](dns-cloudflare.md) wants the control plane first.
 
 To see what runs: `cli --resource cplane --op version` and
-`cli --resource node --op list` show the commit of each process.
+`cli --resource node --op list` show the commit of each process, and the Go version it was
+built with.
+
+nodewatch tells the operator when a rollout or rollback was left halfway: the nodes of
+one dp type run different commits, and none of them changed its own for two hours. It does
+not compare one dp type with another, or with the control plane. It counts the two hours in
+memory: a restart starts them anew, and a nodewatch that runs once (`--interval 0`) never
+tells of different commits.
+
+It also tells of an agent (not of the control plane or its other clients) that was built
+from a modified working tree, or with a Go that is no longer supported or lacks the latest
+minor release. For the Go versions it reads `https://go.dev/dl/?mode=json` every 6 hours,
+or every hour while that fails; `--go-releases-url=` turns that off.
 
 ## Rules for a change
 

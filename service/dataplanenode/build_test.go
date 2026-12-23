@@ -61,7 +61,7 @@ func TestSnapshotCarriesReportedBuild(t *testing.T) {
 				t.Errorf("Build asked for connection %q, want the node's %q", connID, testConnID)
 			}
 			if cn == reported {
-				return &pbstat.BuildStat{Revision: "0123abcd", VcsTime: "2026-12-01T00:00:00Z", Modified: true}
+				return &pbstat.BuildStat{Revision: "0123abcd", VcsTime: "2026-12-01T00:00:00Z", Modified: true, GoVersion: "go1.26.4"}
 			}
 			return nil
 		},
@@ -80,21 +80,21 @@ func TestSnapshotCarriesReportedBuild(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("rows = %+v", resp.Items)
 	}
-	if r := rows[reported]; r.Revision != "0123abcd" || r.RevisionTime != "2026-12-01T00:00:00Z" || !r.Modified {
+	if r := rows[reported]; r.Revision != "0123abcd" || r.RevisionTime != "2026-12-01T00:00:00Z" || !r.Modified || r.GoVersion != "go1.26.4" {
 		t.Fatalf("reported node row = %+v", r)
 	}
 	for _, cn := range []string{silent, offline} {
-		if r := rows[cn]; r.Revision != "" || r.RevisionTime != "" || r.Modified {
+		if r := rows[cn]; r.Revision != "" || r.RevisionTime != "" || r.Modified || r.GoVersion != "" {
 			t.Fatalf("%s: want unknown build, got %+v", cn, r)
 		}
 	}
 
 	got, err := h.Get(context.Background(), &pbaccess.ResourceDataplaneNodeActionGetArgsDTO{CommonName: reported})
-	if err != nil || got.Revision != "0123abcd" {
+	if err != nil || got.Revision != "0123abcd" || got.GoVersion != "go1.26.4" {
 		t.Fatalf("Get = %+v, %v", got, err)
 	}
 	// watch sends the same row.
-	if w := watchRow(got); w.Revision != got.Revision || w.RevisionTime != got.RevisionTime || w.Modified != got.Modified || w.ConnectionId != got.ConnectionId {
+	if w := watchRow(got); w.Revision != got.Revision || w.RevisionTime != got.RevisionTime || w.Modified != got.Modified || w.GoVersion != got.GoVersion || w.ConnectionId != got.ConnectionId {
 		t.Fatalf("watch row %+v differs from get row %+v", w, got)
 	}
 

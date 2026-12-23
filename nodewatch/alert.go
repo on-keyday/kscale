@@ -180,13 +180,16 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 
 // noticeRank orders the findings of a notice: a node flooding someone is what the
 // operator must not miss (rank 0 is listed in every notice, and never folded away for
-// the model's text), then that nobody is watching for it, then the rest.
+// the model's text), then that nobody is watching for it, then the rest, and last what
+// build an agent runs: it lasts for days, and must not fold a node that is down away.
 func noticeRank(f Finding) int {
 	switch {
 	case strings.HasPrefix(f.Key, "egress:"):
 		return 0
 	case strings.HasPrefix(f.Key, "check:egress"):
 		return 1
+	case strings.HasPrefix(f.Key, "build:"), f.Key == checkGoReleases:
+		return 3
 	}
 	return 2
 }
