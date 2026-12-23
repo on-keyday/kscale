@@ -22,21 +22,21 @@ func DispatchPopcacheConfig(ctx context.Context, c pb.PopcacheConfigServiceClien
 		dto.Name = args["name"]
 		dto.Origin = args["origin"]
 		if v, ok := args["http_port"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg http_port: %w", err)
 			}
 			dto.HttpPort = uint32(n)
 		}
 		if v, ok := args["https_port"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg https_port: %w", err)
 			}
 			dto.HttpsPort = uint32(n)
 		}
 		if v, ok := args["http3_port"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg http3_port: %w", err)
 			}
@@ -48,14 +48,14 @@ func DispatchPopcacheConfig(ctx context.Context, c pb.PopcacheConfigServiceClien
 			}
 		}
 		if v, ok := args["wasm_compute_default_ms"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg wasm_compute_default_ms: %w", err)
 			}
 			dto.WasmComputeDefaultMs = uint32(n)
 		}
 		if v, ok := args["wasm_compute_max_ms"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg wasm_compute_max_ms: %w", err)
 			}

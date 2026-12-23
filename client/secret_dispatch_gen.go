@@ -21,7 +21,7 @@ func DispatchSecret(ctx context.Context, c pb.SecretServiceClient, action string
 		dto := &pbaccess.ResourceSecretActionApplyArgsDTO{}
 		dto.Name = args["name"]
 		if v, ok := args["length"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg length: %w", err)
 			}

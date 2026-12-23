@@ -88,7 +88,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			dto.EnvFiles = l
 		}
 		if v, ok := args["stop_timeout"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg stop_timeout: %w", err)
 			}
@@ -102,7 +102,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			dto.LocalPorts = l
 		}
 		if v, ok := args["cpu_limit_millicores"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg cpu_limit_millicores: %w", err)
 			}
@@ -149,7 +149,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			dto.PeerPorts = l
 		}
 		if v, ok := args["update_deadline"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg update_deadline: %w", err)
 			}
@@ -250,7 +250,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			dto.Node = ""
 		}
 		if v, ok := args["bytes"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg bytes: %w", err)
 			}

@@ -22,28 +22,28 @@ func DispatchBgpSpeaker(ctx context.Context, c pb.BgpSpeakerServiceClient, actio
 		dto.Node = args["node"]
 		dto.Peer = args["peer"]
 		if v, ok := args["local_as"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg local_as: %w", err)
 			}
 			dto.LocalAs = uint32(n)
 		}
 		if v, ok := args["peer_as"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg peer_as: %w", err)
 			}
 			dto.PeerAs = uint32(n)
 		}
 		if v, ok := args["hold_time"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg hold_time: %w", err)
 			}
 			dto.HoldTime = uint32(n)
 		}
 		if v, ok := args["med"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg med: %w", err)
 			}
@@ -67,21 +67,21 @@ func DispatchBgpSpeaker(ctx context.Context, c pb.BgpSpeakerServiceClient, actio
 			}
 		}
 		if v, ok := args["bfd_interval"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg bfd_interval: %w", err)
 			}
 			dto.BfdInterval = uint32(n)
 		}
 		if v, ok := args["bfd_detect_mult"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg bfd_detect_mult: %w", err)
 			}
 			dto.BfdDetectMult = uint32(n)
 		}
 		if v, ok := args["gtsm_hops"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg gtsm_hops: %w", err)
 			}

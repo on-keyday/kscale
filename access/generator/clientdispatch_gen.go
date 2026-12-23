@@ -307,12 +307,25 @@ func dtoIntGoType(argType string) string {
 	}
 }
 
+// intArgParseExpr returns the strconv call the dispatch emits to parse one
+// integer arg. uint32 args parse with ParseUint(v, 10, 32): ParseInt(v, 10, 64)
+// accepts a value the DTO field cannot hold — "-1" parses fine and the
+// uint32(n) cast wraps it to 4294967295, and so does any value past 2^32 —
+// so the bad value is stored instead of refused. ParseUint refuses both.
+// Every other integer type keeps ParseInt(v, 10, 64) + the dtoIntGoType cast.
+func intArgParseExpr(argType string) string {
+	if argType == "uint32" {
+		return "strconv.ParseUint(v, 10, 32)"
+	}
+	return "strconv.ParseInt(v, 10, 64)"
+}
+
 // isStringArg reports whether the arg's yaml type maps to a proto string field.
 func isStringArg(t string) bool { return t == "string" }
 
 // isIntegerArg reports whether the arg's yaml type maps to a proto integer field
-// (parsed from the args map with strconv.ParseInt). time.Duration is wire-encoded
-// as an int64.
+// (parsed from the args map with the strconv call named by intArgParseExpr).
+// time.Duration is wire-encoded as an int64.
 func isIntegerArg(t string) bool {
 	switch t {
 	case "int", "int8", "int16", "int32", "int64",
@@ -461,13 +474,13 @@ func emitClientDispatchCase(w *Writer, svc string, a *Action) {
 			case isIntegerArg(arg.Type):
 				w.Printf("if v, ok := args[%q]; ok {\n", arg.Name)
 				w.Indented(func(w *Writer) {
-					w.Printf("n, err := strconv.ParseInt(v, 10, 64)\n")
+					w.Printf("n, err := %s\n", intArgParseExpr(arg.Type))
 					w.Printf("if err != nil {\n")
 					w.Indented(func(w *Writer) {
 						w.Printf("return \"\", fmt.Errorf(%q, err)\n", "arg "+arg.Name+": %w")
 					})
 					w.Printf("}\n")
-					// ParseInt yields int64; cast to the DTO field's Go type.
+					// ParseInt yields int64, ParseUint uint64; cast to the DTO field's Go type.
 					w.Printf("dto.%s = %s(n)\n", field, dtoIntGoType(arg.Type))
 				})
 				w.Printf("}\n")

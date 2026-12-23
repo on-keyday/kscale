@@ -63,7 +63,7 @@ func DispatchLogs(ctx context.Context, c pb.LogsServiceClient, action string, ar
 			dto.Contains = ""
 		}
 		if v, ok := args["lines"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg lines: %w", err)
 			}

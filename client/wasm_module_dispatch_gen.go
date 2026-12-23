@@ -20,7 +20,7 @@ func DispatchWasmModule(ctx context.Context, c pb.WasmModuleServiceClient, actio
 	case "apply":
 		dto := &pbaccess.ResourceWasmModuleActionApplyArgsDTO{}
 		if v, ok := args["module_id"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg module_id: %w", err)
 			}
@@ -38,7 +38,7 @@ func DispatchWasmModule(ctx context.Context, c pb.WasmModuleServiceClient, actio
 			dto.AllowedHosts = l
 		}
 		if v, ok := args["compute_budget_ms"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg compute_budget_ms: %w", err)
 			}
@@ -89,7 +89,7 @@ func DispatchWasmModule(ctx context.Context, c pb.WasmModuleServiceClient, actio
 	case "delete":
 		dto := &pbaccess.ResourceWasmModuleActionDeleteArgsDTO{}
 		if v, ok := args["module_id"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg module_id: %w", err)
 			}
@@ -114,7 +114,7 @@ func DispatchWasmModule(ctx context.Context, c pb.WasmModuleServiceClient, actio
 	case "get":
 		dto := &pbaccess.ResourceWasmModuleActionGetArgsDTO{}
 		if v, ok := args["module_id"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg module_id: %w", err)
 			}

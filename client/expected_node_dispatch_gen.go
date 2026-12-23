@@ -41,7 +41,7 @@ func DispatchExpectedNode(ctx context.Context, c pb.ExpectedNodeServiceClient, a
 			dto.MemoryReservedBytes = uint64(n)
 		}
 		if v, ok := args["cpu_reserved_millicores"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg cpu_reserved_millicores: %w", err)
 			}

@@ -21,7 +21,7 @@ func DispatchDnsConfig(ctx context.Context, c pb.DnsConfigServiceClient, action 
 		dto := &pbaccess.ResourceDnsConfigActionApplyArgsDTO{}
 		dto.Name = args["name"]
 		if v, ok := args["port"]; ok {
-			n, err := strconv.ParseInt(v, 10, 64)
+			n, err := strconv.ParseUint(v, 10, 32)
 			if err != nil {
 				return "", fmt.Errorf("arg port: %w", err)
 			}

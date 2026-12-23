@@ -162,7 +162,7 @@ func emitStreamArgBind(w *Writer, arg *ActionArg) {
 	case isIntegerArg(arg.Type):
 		w.Printf("if v, ok := args[%q]; ok {\n", arg.Name)
 		w.Indented(func(w *Writer) {
-			w.Printf("n, err := strconv.ParseInt(v, 10, 64)\n")
+			w.Printf("n, err := %s\n", intArgParseExpr(arg.Type))
 			w.Printf("if err != nil {\n")
 			w.Indented(func(w *Writer) { w.Printf("return fmt.Errorf(%q, err)\n", "arg "+arg.Name+": %w") })
 			w.Printf("}\n")
