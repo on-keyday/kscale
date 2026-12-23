@@ -63,7 +63,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 	}
 	pool := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "tcp:8443", Node: "net/g1", Nodes: []string{"net/g2", "net/g3", "net/g9"}}
 	var unresolved []string
-	routes := l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil)
+	routes := l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil, nil)
 	if len(routes) != 3 {
 		t.Fatalf("routes = %v", routes)
 	}
@@ -79,7 +79,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 
 	delete(cache, "g2.net.dp.system.kscale.local") // g2 stops reporting an address
 	unresolved = nil
-	routes = l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil)
+	routes = l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil, nil)
 	if len(routes) != 2 || routes[0].Dest.IpAddr != "198.51.100.1" || routes[1].Dest.IpAddr != "198.51.100.3" {
 		t.Fatalf("routes without g2 = %v", routes)
 	}
@@ -88,14 +88,14 @@ func TestL4RouteRequestPool(t *testing.T) {
 	}
 
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, nil, &unresolved, nil, nil); len(routes) != 0 {
+	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, nil, &unresolved, nil, nil, nil); len(routes) != 0 {
 		t.Fatalf("a route with no node resolving pushed %v", routes)
 	}
 	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "down (udp:9443): net/g9") {
 		t.Fatalf("unresolved = %q", unresolved)
 	}
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, nil, &unresolved, nil, nil); len(routes) != 0 || len(unresolved) != 1 {
+	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, nil, &unresolved, nil, nil, nil); len(routes) != 0 || len(unresolved) != 1 {
 		t.Fatalf("bad port: routes %v, unresolved %q", routes, unresolved)
 	}
 }
@@ -135,7 +135,7 @@ func TestL4RouteFromNetService(t *testing.T) {
 		out := map[string][]string{}
 		var unresolved []string
 		for _, it := range src.Desired() {
-			for _, r := range l4routeRequest(it, b, cache, nil, &unresolved, nil, nil) {
+			for _, r := range l4routeRequest(it, b, cache, nil, &unresolved, nil, nil, nil) {
 				k := fmt.Sprintf("%s:%d", r.Proto, r.Port)
 				out[k] = append(out[k], r.Dest.IpAddr)
 			}

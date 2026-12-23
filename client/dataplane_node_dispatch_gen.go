@@ -91,6 +91,30 @@ func DispatchDataplaneNode(ctx context.Context, c pb.DataplaneNodeServiceClient,
 			return "", err
 		}
 		return string(b), nil
+	case "drain":
+		dto := &pbaccess.ResourceDataplaneNodeActionDrainArgsDTO{}
+		dto.CommonName = args["common_name"]
+		resp, err := c.Drain(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "undrain":
+		dto := &pbaccess.ResourceDataplaneNodeActionUndrainArgsDTO{}
+		dto.CommonName = args["common_name"]
+		resp, err := c.Undrain(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

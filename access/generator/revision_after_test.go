@@ -23,6 +23,13 @@ func TestRevisionAfter(t *testing.T) {
 		t.Errorf("delete args %s, want %s", got, want)
 	}
 
+	// The named field may be a readonly one, which apply does not take.
+	s.Fields[1].ReadOnly = true
+	if got, want := strings.Join(argNames(buildVerb("thing", s, "apply").Args), ","), "name,expect_revision,expect_absent,new"; got != want {
+		t.Errorf("apply args after a readonly field %s, want %s", got, want)
+	}
+	s.Fields[1].ReadOnly = false
+
 	s.RevisionAfter = ""
 	if got, want := strings.Join(argNames(buildVerb("thing", s, "apply").Response.Fields), ","), "name,old,new,revision"; got != want {
 		t.Errorf("object without revision_after %s, want %s", got, want)

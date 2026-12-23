@@ -78,6 +78,8 @@ type PortReadiness struct {
 	logger     *slog.Logger
 	list       func(context.Context, *peer.Peer) ([]*pb.WorkloadServiceContainerStatus, error)
 	now        func() time.Time
+	// Drains is the nodes in maintenance; set before the loops start (nil: none).
+	Drains *NodeDrains
 
 	mu       sync.Mutex
 	nodes    map[string]nodeSeen            // node CN -> its last answer (no entry: none yet)
@@ -144,6 +146,16 @@ func (r *PortReadiness) LastPool(proto string, port uint16) []netip.Addr {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.pools[workload.Port{Proto: proto, Port: port}]
+}
+
+// Drained implements l4route.Readiness.
+func (r *PortReadiness) Drained(sel string) bool { return r.drains().Drained(sel) }
+
+func (r *PortReadiness) drains() *NodeDrains {
+	if r == nil {
+		return nil
+	}
+	return r.Drains
 }
 
 // setPools records the set the l4_route loop is about to push, for LastPool. The slices are

@@ -94,11 +94,14 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 //	<name> <proto:port>: node not ready: <selector>: <why>  (the container that declares the port there is not up: that node gets no traffic, unless a "no node is ready" line names it)
 //	<name> <proto:port>: node readiness unknown, sent to: <selector>: <why>  (its agent does not report its containers)
 //	<name> <proto:port>: no node is ready: still sent to <node>, ...  (the last pool, or every node)
+//	<name> <proto:port>: node in maintenance, left out: <node>  (node drain: another node has the port)
+//	<name> <proto:port>: node in maintenance, unresolved: <selector>: <why>
+//	<name> <proto:port>: node in maintenance, still sent to (no other node is ready): <node>
 //	<name> <proto:port>: no node resolves                 (not programmed: the port falls back to the popcache hash)
 //	<name> <proto:port>: not opened by open_port          (the router ACL drops it before the l4lb; OpenPorts may include the net_services' ports)
 //	l4lb push: <error>                                    (the last SetPortRoutes push failed)
 //
-// Empty means every route's every node resolves and is ready, its port is open, and the l4lbs
+// Empty means every route's every node resolves, is ready and not in maintenance, its port is open, and the l4lbs
 // took the set.
 // Read-only.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceL4RouteActionDiffArgsDTO) (*pbaccess.ResourceL4RouteActionDiffResponseDTO, error) {

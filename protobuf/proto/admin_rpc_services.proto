@@ -240,6 +240,8 @@ service DataplaneNodeService {
     rpc Watch(ksdk.access.ResourceDataplaneNodeActionWatchArgsDTO) returns (stream ksdk.access.ResourceDataplaneNodeActionWatchResponseDTO);
     rpc Start(ksdk.access.ResourceDataplaneNodeActionStartArgsDTO) returns (ksdk.access.ResourceDataplaneNodeActionStartResponseDTO);
     rpc Stop(ksdk.access.ResourceDataplaneNodeActionStopArgsDTO) returns (ksdk.access.ResourceDataplaneNodeActionStopResponseDTO);
+    rpc Drain(ksdk.access.ResourceDataplaneNodeActionDrainArgsDTO) returns (ksdk.access.ResourceDataplaneNodeActionDrainResponseDTO);
+    rpc Undrain(ksdk.access.ResourceDataplaneNodeActionUndrainArgsDTO) returns (ksdk.access.ResourceDataplaneNodeActionUndrainResponseDTO);
 }
 
 service ControlPlaneService {

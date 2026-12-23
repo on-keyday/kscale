@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Finding is one anomaly a rule detected. Key identifies it across passes (so the
@@ -27,11 +28,20 @@ type ToolCaller func(ctx context.Context, tool string) (string, error)
 // CheckRules calls, plus open_port_list for the sources notices redact.
 var RuleTools = []string{"node_list", "expected_node_list", "container_diff", "wasm_diff", "open_port_diff", "vip_list", "open_port_list"}
 
+// drainForgotten is how long a node may be in maintenance (`node drain`) before
+// that is a finding by itself: a reboot takes minutes, and nothing ends a drain but
+// `node undrain`.
+const drainForgotten = 2 * time.Hour
+
 // CheckRules runs the deterministic checks: they decide WHETHER to alert, so a
 // misjudging (or log-injected) model cannot raise or suppress an alert on its own.
 // A check that cannot run yields a "check:<tool>" finding rather than silence.
 // Findings are sorted by Key.
 func CheckRules(ctx context.Context, call ToolCaller) []Finding {
+	return checkRules(ctx, call, time.Now())
+}
+
+func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 	var out []Finding
 	fail := func(tool string, err error) {
 		out = append(out, Finding{Key: "check:" + tool, Text: fmt.Sprintf("check %s failed: %v", tool, err)})
@@ -51,7 +61,8 @@ func CheckRules(ctx context.Context, call ToolCaller) []Finding {
 
 	// node: declared-but-absent (NotConnected), Error, or not Running although its
 	// declared run-state is "running". A Stopped node with no declared run-state (or
-	// "stopped") is stopped on purpose.
+	// "stopped") is stopped on purpose. drain: a node that is otherwise fine but has
+	// been in maintenance for longer than drainForgotten.
 	var expected struct {
 		Items []struct {
 			CommonName string `json:"common_name"`
@@ -68,6 +79,7 @@ func CheckRules(ctx context.Context, call ToolCaller) []Finding {
 		Items []struct {
 			CommonName string `json:"common_name"`
 			AppStatus  string `json:"app_status"`
+			DrainedAt  string `json:"drained_at"`
 		} `json:"items"`
 	}
 	if get("node_list", &nodes) {
@@ -75,8 +87,16 @@ func CheckRules(ctx context.Context, call ToolCaller) []Finding {
 			bad := n.AppStatus == "NotConnected" || n.AppStatus == "Error" ||
 				(n.AppStatus != "Running" && desiredRun[n.CommonName] == "running")
 			if bad {
-				out = append(out, Finding{Key: "node:" + n.CommonName,
-					Text: fmt.Sprintf("node %s is %s", n.CommonName, n.AppStatus)})
+				text := fmt.Sprintf("node %s is %s", n.CommonName, n.AppStatus)
+				if n.DrainedAt != "" {
+					text += " (in maintenance since " + n.DrainedAt + ")"
+				}
+				out = append(out, Finding{Key: "node:" + n.CommonName, Text: text})
+			} else if n.DrainedAt != "" {
+				if at, err := time.Parse(time.RFC3339, n.DrainedAt); err != nil || now.Sub(at) >= drainForgotten {
+					out = append(out, Finding{Key: "drain:" + n.CommonName,
+						Text: fmt.Sprintf("node %s is still in maintenance, since %s (node undrain ends it)", n.CommonName, n.DrainedAt)})
+				}
 			}
 		}
 	}

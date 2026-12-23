@@ -250,6 +250,10 @@ message ResourceCplaneFileActionUploadArgsDTO {
     bool expect_absent = 4;
 }
 
+message ResourceDataplaneNodeActionDrainArgsDTO {
+    string common_name = 1;
+}
+
 message ResourceDataplaneNodeActionGetArgsDTO {
     string common_name = 1;
 }
@@ -263,6 +267,10 @@ message ResourceDataplaneNodeActionStartArgsDTO {
 }
 
 message ResourceDataplaneNodeActionStopArgsDTO {
+    string common_name = 1;
+}
+
+message ResourceDataplaneNodeActionUndrainArgsDTO {
     string common_name = 1;
 }
 
@@ -1140,6 +1148,11 @@ message ResourceCplaneFileActionUploadResponseDTO {
     string replaced = 4;
 }
 
+message ResourceDataplaneNodeActionDrainResponseDTO {
+    repeated string nodes = 1;
+    repeated string remaining = 2;
+}
+
 message ResourceDataplaneNodeActionGetResponseDTO {
     string common_name = 1;
     string dp_type = 2;
@@ -1151,6 +1164,8 @@ message ResourceDataplaneNodeActionGetResponseDTO {
     string revision_time = 8;
     bool modified = 9;
     repeated string reconcile_pending = 10;
+    string drained_at = 11;
+    repeated string drain_remaining = 12;
 }
 
 message ResourceDataplaneNodeActionListResponseDTO {
@@ -1165,6 +1180,10 @@ message ResourceDataplaneNodeActionStopResponseDTO {
     repeated string nodes = 1;
 }
 
+message ResourceDataplaneNodeActionUndrainResponseDTO {
+    repeated string nodes = 1;
+}
+
 message ResourceDataplaneNodeActionWatchResponseDTO {
     string common_name = 1;
     string dp_type = 2;
@@ -1176,6 +1195,8 @@ message ResourceDataplaneNodeActionWatchResponseDTO {
     string revision_time = 8;
     bool modified = 9;
     repeated string reconcile_pending = 10;
+    string drained_at = 11;
+    repeated string drain_remaining = 12;
 }
 
 message ResourceDnsConfigActionApplyResponseDTO {
@@ -1312,6 +1333,8 @@ message ResourceExpectedNodeActionApplyResponseDTO {
     string desired_run = 3;
     uint64 run_generation = 4;
     uint64 revision = 5;
+    string drained_at = 6;
+    uint64 drain_entry_revision = 7;
 }
 
 message ResourceExpectedNodeActionDeleteResponseDTO {
@@ -1324,6 +1347,8 @@ message ResourceExpectedNodeActionGetResponseDTO {
     string desired_run = 3;
     uint64 run_generation = 4;
     uint64 revision = 5;
+    string drained_at = 6;
+    uint64 drain_entry_revision = 7;
 }
 
 message ResourceExpectedNodeActionListResponseDTO {

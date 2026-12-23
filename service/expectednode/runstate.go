@@ -3,6 +3,8 @@
 // (excluded from apply, preserved across inventory re-applies); the ONLY writer
 // is SetDesiredRun, called by dataplane_node start/stop — which are sugar over
 // this desired state, converged by reconcile/node_run.go.
+// drained_at is the same kind of field; its only writer is SetDrained, called by
+// dataplane_node drain/undrain (reconcile/node_drain.go acts on it).
 package expectednode
 
 import (
@@ -39,6 +41,46 @@ func (h *Handlers) SetDesiredRun(nodes map[string]string, run string) {
 		h.store[cn] = obj
 	}
 	h.gen = desiredstate.NextGeneration(h.gen)
+	h.mu.Unlock()
+	h.notify()
+}
+
+// SetDrained records that each node in nodes (CommonName -> dp_type) is in
+// maintenance since at, or with at "" that it no longer is. A node already in
+// maintenance keeps its time. A node without an entry (connected, not declared)
+// gets one for the maintenance, and loses it at the end: it would otherwise be
+// reported as missing once it is gone for good. The entry stays if anything else
+// wrote it meanwhile (it has another revision then): it is declared now. One
+// notify() fires for the whole batch, also when nothing changed.
+func (h *Handlers) SetDrained(nodes map[string]string, at string) {
+	h.mu.Lock()
+	changed := false
+	for cn, dpType := range nodes {
+		prev := h.store[cn]
+		was := prev != nil && prev.DrainedAt != ""
+		if was == (at != "") {
+			continue
+		}
+		changed = true
+		if at == "" && prev.DrainEntryRevision != 0 && prev.DrainEntryRevision == prev.Revision {
+			delete(h.store, cn)
+			continue
+		}
+		obj := &pbaccess.ResourceExpectedNodeActionGetResponseDTO{CommonName: cn, DpType: dpType}
+		if prev != nil {
+			*obj = *prev // copy-on-write, as in SetDesiredRun
+		}
+		obj.DrainedAt = at
+		obj.Revision = h.nextRevisionLocked()
+		obj.DrainEntryRevision = 0
+		if prev == nil {
+			obj.DrainEntryRevision = obj.Revision
+		}
+		h.store[cn] = obj
+	}
+	if changed {
+		h.gen = desiredstate.NextGeneration(h.gen)
+	}
 	h.mu.Unlock()
 	h.notify()
 }

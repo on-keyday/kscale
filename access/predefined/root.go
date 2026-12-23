@@ -226,6 +226,8 @@ func Resources() []access.ResourceTemplate {
 			ResourceDataplaneNodeActionWatch,
 			ResourceDataplaneNodeActionStart,
 			ResourceDataplaneNodeActionStop,
+			ResourceDataplaneNodeActionDrain,
+			ResourceDataplaneNodeActionUndrain,
 		}),
 		access.NewResourceTemplate("control_plane", nil, []access.Attribute{}, []access.Action{
 			ResourceControlPlaneActionVersion,
@@ -1010,6 +1012,14 @@ var ResourceDataplaneNodeActionStop = access.NewAction("stop", []string{"common_
 
 const ResourceDataplaneNodeActionStopArgCommonName = "common_name"
 
+var ResourceDataplaneNodeActionDrain = access.NewAction("drain", []string{"common_name"})
+
+const ResourceDataplaneNodeActionDrainArgCommonName = "common_name"
+
+var ResourceDataplaneNodeActionUndrain = access.NewAction("undrain", []string{"common_name"})
+
+const ResourceDataplaneNodeActionUndrainArgCommonName = "common_name"
+
 const ResourceControlPlane = "control_plane"
 
 var ResourceControlPlaneActionVersion = access.NewAction("version", []string{})
@@ -1439,6 +1449,8 @@ var PolicyDataplaneNodeManager = policy.NewAndPolicy("DataplaneNodeManager",
 		policy.MustParsePolicy("ActionIsWatch", "$action.name == `watch`"),
 		policy.MustParsePolicy("ActionIsStart", "$action.name == `start`"),
 		policy.MustParsePolicy("ActionIsStop", "$action.name == `stop`"),
+		policy.MustParsePolicy("ActionIsDrain", "$action.name == `drain`"),
+		policy.MustParsePolicy("ActionIsUndrain", "$action.name == `undrain`"),
 	),
 	policy.NewOrPolicy("DataplaneNodeManager",
 		policy.NewAndPolicy("CanManageDataplaneNodes",
@@ -2789,6 +2801,18 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"stop": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyDataplaneNodeManager,
+			},
+		},
+		"drain": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyDataplaneNodeManager,
+			},
+		},
+		"undrain": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyDataplaneNodeManager,

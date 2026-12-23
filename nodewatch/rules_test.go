@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeCaller answers rule tool calls from a map; a missing tool returns "{}", an
@@ -147,5 +148,33 @@ func TestRulesExpectedNodeFailureKeepsNodeRule(t *testing.T) {
 	want := []string{"check:expected_node_list", "node:s2"}
 	if strings.Join(findingKeys(got), ",") != strings.Join(want, ",") {
 		t.Fatalf("keys = %v, want %v", findingKeys(got), want)
+	}
+}
+
+// TestCheckRulesDrainForgotten: a healthy node in maintenance is a finding once it has
+// been for drainForgotten, not before; one that is down has its node finding, which
+// says it is in maintenance.
+func TestCheckRulesDrainForgotten(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	call := fakeCaller(map[string]string{
+		"node_list": `{"items":[
+			{"common_name":"s1","app_status":"Running","drained_at":"2026-01-02T03:04:05Z"},
+			{"common_name":"s2","app_status":"NotConnected","drained_at":"2026-01-02T03:04:05Z"},
+			{"common_name":"s3","app_status":"Running"}]}`}, nil)
+	texts := func(now time.Time) string {
+		var out []string
+		for _, f := range checkRules(context.Background(), call, now) {
+			if strings.HasPrefix(f.Key, "node:") || strings.HasPrefix(f.Key, "drain:") {
+				out = append(out, f.Key+" "+f.Text)
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+	const down = "node:s2 node s2 is NotConnected (in maintenance since 2026-01-02T03:04:05Z)"
+	if got := texts(at.Add(drainForgotten - time.Second)); got != down {
+		t.Errorf("before:\n%s", got)
+	}
+	if got, want := texts(at.Add(drainForgotten)), "drain:s1 node s1 is still in maintenance, since 2026-01-02T03:04:05Z (node undrain ends it)\n"+down; got != want {
+		t.Errorf("after:\n%s", got)
 	}
 }

@@ -13,8 +13,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -63,6 +66,15 @@ type Handlers struct {
 	// ForceRun marks a node's next run-state push to skip the reconcile-errors gate
 	// (`node start --force`). Optional.
 	ForceRun func(commonName string)
+	// DrainedAt returns since when a node is in maintenance (RFC 3339; "" = it is
+	// not), DrainRemaining what still sends to a node that is, and SetDrained
+	// records for nodes (common_name -> dp_type) that they are since at, or with ""
+	// that they no longer are (expectednode.Handlers.SetDrained, whose OnChange
+	// takes them out of the entrances inline). Optional — without SetDrained, drain
+	// and undrain are refused.
+	DrainedAt      func(commonName string) string
+	DrainRemaining func(commonName, dpType string) []string
+	SetDrained     func(nodes map[string]string, at string)
 }
 
 var _ pb.DataplaneNodeServiceServer = (*Handlers)(nil)
@@ -105,6 +117,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 				row.Revision, row.RevisionTime, row.Modified = b.Revision, b.VcsTime, b.Modified
 			}
 		}
+		h.addDrain(row)
 		out = append(out, row)
 	}
 	if h.ExpectedNodes != nil {
@@ -117,15 +130,27 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 		}
 		sort.Strings(missing)
 		for _, cn := range missing {
-			out = append(out, &pbaccess.ResourceDataplaneNodeActionGetResponseDTO{
+			row := &pbaccess.ResourceDataplaneNodeActionGetResponseDTO{
 				CommonName:       cn,
 				DpType:           declared[cn],
 				AppStatus:        AppStatusNotConnected,
 				ReconcilePending: h.pending(cn),
-			})
+			}
+			h.addDrain(row)
+			out = append(out, row)
 		}
 	}
 	return out
+}
+
+// addDrain fills in the maintenance columns of a row.
+func (h *Handlers) addDrain(row *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) {
+	if h.DrainedAt == nil {
+		return
+	}
+	if row.DrainedAt = h.DrainedAt(row.CommonName); row.DrainedAt != "" && h.DrainRemaining != nil {
+		row.DrainRemaining = h.DrainRemaining(row.CommonName, row.DpType)
+	}
 }
 
 func (h *Handlers) pending(cn string) []string {
@@ -170,6 +195,8 @@ func watchRow(n *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) *pbaccess.R
 		RevisionTime:     n.RevisionTime,
 		Modified:         n.Modified,
 		ReconcilePending: n.ReconcilePending,
+		DrainedAt:        n.DrainedAt,
+		DrainRemaining:   n.DrainRemaining,
 	}
 }
 
@@ -315,4 +342,46 @@ func (h *Handlers) Stop(ctx context.Context, req *pbaccess.ResourceDataplaneNode
 		return nil, err
 	}
 	return &pbaccess.ResourceDataplaneNodeActionStopResponseDTO{Nodes: nodes}, nil
+}
+
+// setDrained resolves the selector as start/stop does (declared or connected
+// nodes) and records the maintenance state of each match.
+func (h *Handlers) setDrained(selector, at string) (map[string]string, error) {
+	if h.SetDrained == nil {
+		return nil, fmt.Errorf("this control plane keeps no maintenance state")
+	}
+	targets, err := h.resolveTargets(selector)
+	if err != nil {
+		return nil, err
+	}
+	h.SetDrained(targets, at)
+	return targets, nil
+}
+
+// Drain declares the matched nodes in maintenance and reports what still sends
+// to them. Something remaining is not an error: the declaration holds, and the
+// entrances follow as soon as another node can take over.
+func (h *Handlers) Drain(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionDrainArgsDTO) (*pbaccess.ResourceDataplaneNodeActionDrainResponseDTO, error) {
+	targets, err := h.setDrained(req.CommonName, time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	resp := &pbaccess.ResourceDataplaneNodeActionDrainResponseDTO{Nodes: slices.Sorted(maps.Keys(targets))}
+	if h.DrainRemaining != nil {
+		for _, cn := range resp.Nodes {
+			for _, r := range h.DrainRemaining(cn, targets[cn]) {
+				resp.Remaining = append(resp.Remaining, cn+": "+r)
+			}
+		}
+	}
+	return resp, nil
+}
+
+// Undrain ends the maintenance of the matched nodes.
+func (h *Handlers) Undrain(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionUndrainArgsDTO) (*pbaccess.ResourceDataplaneNodeActionUndrainResponseDTO, error) {
+	targets, err := h.setDrained(req.CommonName, "")
+	if err != nil {
+		return nil, err
+	}
+	return &pbaccess.ResourceDataplaneNodeActionUndrainResponseDTO{Nodes: slices.Sorted(maps.Keys(targets))}, nil
 }

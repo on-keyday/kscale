@@ -85,3 +85,92 @@ func TestSetDesiredRunMovesRevision(t *testing.T) {
 		t.Fatal("a node created by SetDesiredRun has revision 0")
 	}
 }
+
+// TestSetDrained: the maintenance state survives an inventory re-apply and a
+// restore; draining again keeps the first time and the revision; undrain creates
+// no entry; the run-state is not touched, nor drained_at by node start.
+func TestSetDrained(t *testing.T) {
+	h := New()
+	ctx := context.Background()
+	h.SetDesiredRun(map[string]string{"s1": "l4lb"}, "running")
+	h.SetDrained(map[string]string{"s1": "l4lb"}, "2026-01-02T03:04:05Z")
+	rev := h.Desired()[0].Revision
+	h.SetDrained(map[string]string{"s1": "l4lb"}, "2026-01-03T00:00:00Z")
+	h.SetDrained(map[string]string{"s9": "l4lb"}, "")
+	if all := h.Desired(); len(all) != 1 || all[0].DrainedAt != "2026-01-02T03:04:05Z" || all[0].Revision != rev {
+		t.Fatalf("drained again: %+v", all)
+	}
+	if _, err := h.Apply(ctx, &pbaccess.ResourceExpectedNodeActionApplyArgsDTO{CommonName: "s1", DpType: "l4lb"}); err != nil {
+		t.Fatal(err)
+	}
+	h.SetDesiredRun(map[string]string{"s1": "l4lb"}, "stopped")
+	raw, err := h.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = New()
+	if err := h.Restore(raw); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.Desired()[0]; n.DrainedAt != "2026-01-02T03:04:05Z" || n.DesiredRun != "stopped" {
+		t.Fatalf("restored: %+v", n)
+	}
+	h.SetDrained(map[string]string{"s1": "l4lb"}, "")
+	if n := h.Desired()[0]; n.DrainedAt != "" || n.DesiredRun != "stopped" {
+		t.Fatalf("undrained: %+v", n)
+	}
+	// A snapshot from before the field: not in maintenance.
+	if err := h.Restore([]byte(`{"s1":{"common_name":"s1","dp_type":"l4lb"}}`)); err != nil || h.Desired()[0].DrainedAt != "" {
+		t.Fatalf("old snapshot: %v %+v", err, h.Desired())
+	}
+}
+
+// TestSetDrainedUndeclared: the entry drain creates for a node nobody declared goes
+// with undrain, also after a restore; one that was declared or started meanwhile,
+// or was there before, stays.
+func TestSetDrainedUndeclared(t *testing.T) {
+	ctx := context.Background()
+	node := map[string]string{"s1": "l4lb"}
+	apply := func(h *Handlers) {
+		if _, err := h.Apply(ctx, &pbaccess.ResourceExpectedNodeActionApplyArgsDTO{CommonName: "s1", DpType: "l4lb"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name          string
+		before, while func(*Handlers)
+		stays         bool
+	}{
+		{"nobody else", nil, nil, false},
+		{"drained twice", nil, func(h *Handlers) { h.SetDrained(node, "2026-01-03T00:00:00Z") }, false},
+		{"restored", nil, func(h *Handlers) {
+			raw, err := h.Snapshot()
+			if err == nil {
+				err = h.Restore(raw)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"declared meanwhile", nil, apply, true},
+		{"started meanwhile", nil, func(h *Handlers) { h.SetDesiredRun(node, "running") }, true},
+		{"declared before", apply, nil, true},
+	} {
+		h := New()
+		if c.before != nil {
+			c.before(h)
+		}
+		h.SetDrained(node, "2026-01-02T03:04:05Z")
+		if c.while != nil {
+			c.while(h)
+		}
+		h.SetDrained(node, "")
+		all := h.Desired()
+		if (len(all) == 1) != c.stays {
+			t.Errorf("%s: left %+v", c.name, all)
+		}
+		if c.stays && (all[0].DrainedAt != "" || all[0].DrainEntryRevision != 0) {
+			t.Errorf("%s: %+v", c.name, all[0])
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"text/template"
@@ -229,8 +230,8 @@ type ResourceSchema struct {
 	// synthesized revision fields (revision; expect_revision and expect_absent on
 	// apply) follow, instead of the last one. The generators number proto fields
 	// by order, so a field declared after the revisions existed must come after
-	// them: set this to the last field declared before it, and add new fields
-	// below.
+	// them: set this to the last field declared before it (a readonly one too),
+	// and add new fields below.
 	RevisionAfter string `json:"revision_after,omitempty"`
 	// Delivery, on a reconciled generated store, adds to apply's response the
 	// nodes the change targets, split by whether it reached them: pushed_to
@@ -424,7 +425,7 @@ func buildVerb(resourceName string, s *ResourceSchema, verb string) Action {
 	case "create", "apply":
 		args := settableFields(s)
 		if verb == "apply" && s.hasRevision() {
-			args = s.withRevision(args, expectRevisionArg, expectAbsentArg)
+			args = slices.DeleteFunc(s.withRevision(s.Fields, expectRevisionArg, expectAbsentArg), func(f ActionArg) bool { return f.ReadOnly })
 		}
 		resp := obj
 		if verb == "apply" && s.Delivery {

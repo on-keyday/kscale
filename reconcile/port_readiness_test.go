@@ -17,6 +17,7 @@ import (
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/netservice"
 )
@@ -39,6 +40,7 @@ type prFixture struct {
 	ready  *PortReadiness
 	change func() // runs the l4_route loop
 	pushes [][]string
+	nodes  *expectednode.Handlers
 	leave2 func() // disconnects g2's workload agent
 
 	mu     sync.Mutex
@@ -50,6 +52,11 @@ type prFixture struct {
 }
 
 func newPRFixture(t *testing.T, selectors ...string) *prFixture {
+	return newPRFixtureDrains(t, nil, selectors...)
+}
+
+// newPRFixtureDrains starts with nodes (CommonName -> dp type) in maintenance.
+func newPRFixtureDrains(t *testing.T, drained map[string]string, selectors ...string) *prFixture {
 	f := &prFixture{t: t, now: time.Unix(1000, 0), b: dpbroker.New(), cache: l4Stats{},
 		states: map[string]string{prW1: "RUNNING", prW2: "RUNNING"}, errs: map[string]error{}, asked: map[string]int{}, hang: map[string]bool{}}
 	f.ctrs = &peContainers{items: []*pbaccess.ResourceContainerActionGetResponseDTO{
@@ -79,6 +86,9 @@ func newPRFixture(t *testing.T, selectors ...string) *prFixture {
 		}
 		return []*pb.WorkloadServiceContainerStatus{{Name: "web", ContainerId: "id", State: f.states[cn]}}, nil
 	}
+	f.nodes = expectednode.New()
+	f.nodes.SetDrained(drained, "2026-01-02T03:04:05Z")
+	f.ready.Drains = NewNodeDrains(f.nodes, f.cache)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	push := func(_ context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetPortRoutesRequest) error {

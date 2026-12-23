@@ -54,6 +54,10 @@ type Decision struct {
 	LeftOut []string
 }
 
+// ReasonDrained is the reason in LeftOut of a drained node. The control plane looks
+// for it in the node's stats (reconcile.NodeDrains): keep the text.
+const ReasonDrained = "node is drained"
+
 // Decide computes the node's routes. It announces VIP/32 for each desired IPv4
 // VIP the balancer serves, and nothing at all when the node is drained, the
 // balancer is not running or does not drop undeclared ports, or the next hop
@@ -70,7 +74,7 @@ func Decide(in Input) Decision {
 	case !in.NextHop.Is4():
 		return all(fmt.Sprintf("next hop %v is not an IPv4 address", in.NextHop))
 	case in.Drain:
-		return all("node is drained")
+		return all(ReasonDrained)
 	case !in.Health.Running:
 		return all("balancer is not running")
 	case !in.Health.DropsUndeclaredPorts:

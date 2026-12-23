@@ -305,6 +305,7 @@ func (d downAt) PortState(addr netip.Addr, _ string, _ uint16) (PortState, strin
 func (d downAt) LastPool(string, uint16) []netip.Addr { return nil }
 func (d downAt) Resolved(string, Member) string       { return "" }
 func (d downAt) Unresolved(string) (Member, bool)     { return Member{}, false }
+func (d downAt) Drained(string) bool                  { return false }
 
 // withLast is downAt after a pool was sent.
 type withLast struct {
@@ -393,5 +394,59 @@ func TestDiffNotReady(t *testing.T) {
 	}
 	if strings.Contains(got, "pool tcp:8443: no node is ready") {
 		t.Errorf("diff:%s", got)
+	}
+}
+
+// drainedNodes is withLast with nodes in maintenance, by selector or CommonName.
+type drainedNodes struct {
+	withLast
+	drained map[string]bool
+}
+
+func (d drainedNodes) Drained(sel string) bool { return d.drained[sel] }
+
+// TestResolveDrained: a member in maintenance is left out while another can take
+// over, and stays while none can; one that does not resolve is not reported as
+// unresolved.
+func TestResolveDrained(t *testing.T) {
+	b, cache := poolFixture(t)
+	const g1, g2 = "g1.net.dp.system.kscale.local", "g2.net.dp.system.kscale.local"
+	a2 := netip.MustParseAddr("198.51.100.2")
+	for _, c := range []struct {
+		name    string
+		nodes   []string
+		down    downAt
+		last    []netip.Addr
+		drained []string
+		members []string
+		out     int
+		kept    int
+	}{
+		{"another is ready", []string{"net/g1", "net/g2"}, nil, nil, []string{g1}, []string{g2}, 1, 0},
+		{"another of unknown readiness", []string{"net/g1", "net/g2"}, downAt{"198.51.100.2": "?"}, nil, []string{g1}, []string{g2}, 1, 0},
+		{"another is down", []string{"net/g1", "net/g2"}, downAt{"198.51.100.2": "EXITED"}, nil, []string{g1}, []string{g1}, 0, 1},
+		{"another just came up", []string{"net/g1", "net/g2"}, downAt{"198.51.100.2": "new"}, nil, []string{g1}, []string{g1}, 0, 1},
+		{"another settles in the last pool", []string{"net/g1", "net/g2"}, downAt{"198.51.100.2": "new"}, []netip.Addr{a2}, []string{g1}, []string{g2}, 1, 0},
+		{"none is up", []string{"net/g1", "net/g2"}, downAt{"198.51.100.1": "EXITED", "198.51.100.2": "EXITED"}, nil, []string{g1}, []string{g1, g2}, 0, 1},
+		{"the only one", []string{"net/g1"}, nil, nil, []string{g1}, []string{g1}, 0, 1},
+		{"all", []string{"net/g1", "net/g2"}, nil, nil, []string{g1, g2}, []string{g1, g2}, 0, 2},
+		{"gone", []string{"net/g1", "net/g5"}, nil, nil, []string{"net/g5"}, []string{g1}, 1, 0},
+	} {
+		r := drainedNodes{withLast{c.down, c.last}, map[string]bool{}}
+		for _, d := range c.drained {
+			r.drained[d] = true
+		}
+		tg, err := Resolve(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "tcp:8443", Nodes: c.nodes}, b, cache, r)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		var got []string
+		for _, m := range tg.Members {
+			got = append(got, m.Node)
+		}
+		if strings.Join(got, ",") != strings.Join(c.members, ",") || len(tg.Drained)+len(tg.DrainedAway) != c.out || len(tg.DrainKept) != c.kept || len(tg.Unresolved) != 0 {
+			t.Errorf("%s: %+v", c.name, tg)
+		}
 	}
 }

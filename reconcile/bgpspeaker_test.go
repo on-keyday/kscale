@@ -66,7 +66,7 @@ func TestBgpSpeakersReconcile(t *testing.T) {
 	vipH := &vip.Handlers{Store: vips}
 	vipPushes := 0
 	vips.OnChange(func() { vipPushes++ }) // another subscriber (the UpdateVip loop) keeps its notification
-	BgpSpeakers(ctx, store, vips, b, NewStatus(), slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour)
+	BgpSpeakers(ctx, store, vips, nil, b, NewStatus(), 0, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour)
 
 	apply := func(node, peerAddr string, med uint32, drain bool) {
 		t.Helper()

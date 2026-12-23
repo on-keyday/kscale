@@ -144,6 +144,9 @@ type Readiness interface {
 	// Unresolved is told that sel does not resolve now, and returns the member it
 	// named before while that one is to stay in the pool.
 	Unresolved(sel string) (m Member, stay bool)
+	// Drained reports whether sel (a selector of one node, or a CommonName) names
+	// a node in maintenance (`node drain`).
+	Drained(sel string) bool
 }
 
 // Member is one node of a route, resolved to the address the l4lb sends to.
@@ -173,6 +176,15 @@ type Target struct {
 	FailOpen bool
 	// Unknown lists the members in Members whose readiness is not known yet.
 	Unknown []string
+	// Drained lists the members left out because their node is in maintenance and
+	// another member stands in for it.
+	Drained []string
+	// DrainedAway says, per member that does not resolve and whose node is in
+	// maintenance, why it does not (it is not in Unresolved then).
+	DrainedAway []string
+	// DrainKept is the members in Members although their node is in maintenance:
+	// no other member can take over.
+	DrainKept []Member
 }
 
 // Resolve resolves one declaration: each node selector must name exactly one
@@ -206,6 +218,13 @@ type Target struct {
 // one container in a crash loop among nodes that are down does not switch the
 // pool at every exit and start. So a route to one node is never changed by
 // readiness, only reported.
+//
+// A member whose node is in maintenance (Readiness.Drained) is left out while
+// one that is not can take over: one that is up, and does not settle while a
+// drained member is ready (or of unknown readiness, or settling in the last pool).
+// Nor is a port handed over to a member that is only held, which may be dead; one
+// that took over before is trusted while held. Otherwise the drained members count as the others (DrainKept): the node is still
+// there, and leaving it out would end the service before the maintenance does.
 func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache StatSource, ready Readiness) (Target, error) {
 	proto, port, err := ParsePort(it.Port)
 	if err != nil {
@@ -220,6 +239,7 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	}
 	var states []PortState // of t.Members
 	var reasons []string
+	var holding []bool
 	count := map[PortState]int{}
 	for _, sel := range Members(it.Node, it.Nodes) {
 		m, err := resolveMember(sel, broker, cache)
@@ -230,6 +250,10 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 			} else if last, stay := ready.Unresolved(sel); stay {
 				m, held = last, true
 			}
+		}
+		if err != nil && !held && ready != nil && ready.Drained(sel) {
+			t.DrainedAway = append(t.DrainedAway, fmt.Sprintf("%s: %v", sel, err))
+			continue
 		}
 		if err != nil && !held {
 			t.Unresolved = append(t.Unresolved, fmt.Sprintf("%s: %v", sel, err))
@@ -257,11 +281,17 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 			state, reason = PortSettling, settling
 		}
 		states = append(states, state)
+		holding = append(holding, held)
 		reasons = append(reasons, fmt.Sprintf("%s: %s", sel, reason))
-		count[state]++
 	}
 	if len(t.Members) == 0 {
-		return t, fmt.Errorf("no node resolves: %s", strings.Join(t.Unresolved, "; "))
+		return t, fmt.Errorf("no node resolves: %s", strings.Join(append(slices.Clone(t.Unresolved), t.DrainedAway...), "; "))
+	}
+	if ready != nil {
+		states, reasons = t.leaveOutDrained(ready, last, holding, states, reasons)
+	}
+	for _, s := range states {
+		count[s]++
 	}
 	anyReady := count[PortReady]+count[PortUnknown] > 0
 	t.FailOpen = !anyReady && count[PortSettling] == 0
@@ -291,7 +321,55 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	case len(kept) > 0:
 		t.Members = kept
 	}
+	if ready != nil {
+		for _, m := range t.Members {
+			if ready.Drained(m.Node) {
+				t.DrainKept = append(t.DrainKept, m)
+			}
+		}
+	}
 	return t, nil
+}
+
+// leaveOutDrained moves the members in maintenance from t.Members to t.Drained if
+// the others can take over (see Resolve), and returns the states and reasons of
+// the members that stay.
+func (t *Target) leaveOutDrained(ready Readiness, last []netip.Addr, held []bool, states []PortState, reasons []string) ([]PortState, []string) {
+	const down = 2
+	best := map[bool]int{true: down, false: down} // drained -> the best rank among them
+	drained := make([]bool, len(t.Members))
+	serving := false // a drained member is in the last pool: this would hand over
+	for i, m := range t.Members {
+		drained[i] = ready.Drained(m.Node)
+		serving = serving || drained[i] && slices.Contains(last, m.Dest.IPAddr)
+	}
+	for i, m := range t.Members {
+		rank := 0
+		switch {
+		case states[i] == PortNotReady:
+			rank = down
+		case states[i] == PortSettling && !slices.Contains(last, m.Dest.IPAddr):
+			rank = 1
+		case held[i] && serving:
+			rank = 1
+		}
+		best[drained[i]] = min(best[drained[i]], rank)
+	}
+	if !slices.Contains(drained, true) || best[false] == down || best[false] > best[true] {
+		return states, reasons
+	}
+	var members []Member
+	var st []PortState
+	var why []string
+	for i, m := range t.Members {
+		if drained[i] {
+			t.Drained = append(t.Drained, m.Node)
+			continue
+		}
+		members, st, why = append(members, m), append(st, states[i]), append(why, reasons[i])
+	}
+	t.Members = members
+	return st, why
 }
 
 // resolveMember is the one connected node sel names and its reported address.
@@ -309,7 +387,8 @@ func resolveMember(sel string, broker *dpbroker.Broker, cache StatSource) (Membe
 }
 
 // NotReadyNotes is the diff lines about members that are not ready, or not known
-// to be, or do not resolve and stay for a moment, each starting with prefix.
+// to be, do not resolve and stay for a moment, or are in maintenance, each
+// starting with prefix.
 func (t Target) NotReadyNotes(prefix string) []string {
 	var out []string
 	for _, u := range t.Held {
@@ -320,6 +399,15 @@ func (t Target) NotReadyNotes(prefix string) []string {
 	}
 	for _, u := range t.Unknown {
 		out = append(out, fmt.Sprintf("%s: node readiness unknown, sent to: %s", prefix, u))
+	}
+	for _, u := range t.Drained {
+		out = append(out, fmt.Sprintf("%s: node in maintenance, left out: %s", prefix, u))
+	}
+	for _, u := range t.DrainedAway {
+		out = append(out, fmt.Sprintf("%s: node in maintenance, unresolved: %s", prefix, u))
+	}
+	for _, m := range t.DrainKept {
+		out = append(out, fmt.Sprintf("%s: node in maintenance, still sent to (no other node is ready): %s", prefix, m.Node))
 	}
 	if t.FailOpen {
 		var to []string

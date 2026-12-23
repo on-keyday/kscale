@@ -3492,6 +3492,8 @@ type DataplaneNodeServiceServer interface {
 	Watch(context.Context, *access.ResourceDataplaneNodeActionWatchArgsDTO, *DataplaneNodeServiceWatchServerStream) error
 	Start(context.Context, *access.ResourceDataplaneNodeActionStartArgsDTO) (*access.ResourceDataplaneNodeActionStartResponseDTO, error)
 	Stop(context.Context, *access.ResourceDataplaneNodeActionStopArgsDTO) (*access.ResourceDataplaneNodeActionStopResponseDTO, error)
+	Drain(context.Context, *access.ResourceDataplaneNodeActionDrainArgsDTO) (*access.ResourceDataplaneNodeActionDrainResponseDTO, error)
+	Undrain(context.Context, *access.ResourceDataplaneNodeActionUndrainArgsDTO) (*access.ResourceDataplaneNodeActionUndrainResponseDTO, error)
 }
 
 type DataplaneNodeServiceWatchClientStream = wire.ReceiveStream[access.ResourceDataplaneNodeActionWatchArgsDTO, access.ResourceDataplaneNodeActionWatchResponseDTO, *access.ResourceDataplaneNodeActionWatchArgsDTO, *access.ResourceDataplaneNodeActionWatchResponseDTO]
@@ -3519,12 +3521,22 @@ func (s *UnimplementedDataplaneNodeServiceServer) Stop(context.Context, *access.
 	return nil, errors.New("method ksdk.rpc.DataplaneNodeService.Stop not implemented")
 }
 
+func (s *UnimplementedDataplaneNodeServiceServer) Drain(context.Context, *access.ResourceDataplaneNodeActionDrainArgsDTO) (*access.ResourceDataplaneNodeActionDrainResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneNodeService.Drain not implemented")
+}
+
+func (s *UnimplementedDataplaneNodeServiceServer) Undrain(context.Context, *access.ResourceDataplaneNodeActionUndrainArgsDTO) (*access.ResourceDataplaneNodeActionUndrainResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneNodeService.Undrain not implemented")
+}
+
 type DataplaneNodeServiceClient interface {
 	List(context.Context, *access.ResourceDataplaneNodeActionListArgsDTO) (*access.ResourceDataplaneNodeActionListResponseDTO, error)
 	Get(context.Context, *access.ResourceDataplaneNodeActionGetArgsDTO) (*access.ResourceDataplaneNodeActionGetResponseDTO, error)
 	Watch(context.Context, *access.ResourceDataplaneNodeActionWatchArgsDTO) (*DataplaneNodeServiceWatchClientStream, error)
 	Start(context.Context, *access.ResourceDataplaneNodeActionStartArgsDTO) (*access.ResourceDataplaneNodeActionStartResponseDTO, error)
 	Stop(context.Context, *access.ResourceDataplaneNodeActionStopArgsDTO) (*access.ResourceDataplaneNodeActionStopResponseDTO, error)
+	Drain(context.Context, *access.ResourceDataplaneNodeActionDrainArgsDTO) (*access.ResourceDataplaneNodeActionDrainResponseDTO, error)
+	Undrain(context.Context, *access.ResourceDataplaneNodeActionUndrainArgsDTO) (*access.ResourceDataplaneNodeActionUndrainResponseDTO, error)
 }
 
 type DefaultDataplaneNodeServiceClient struct {
@@ -3549,6 +3561,14 @@ func (c *DefaultDataplaneNodeServiceClient) Start(arg0 context.Context, arg1 *ac
 
 func (c *DefaultDataplaneNodeServiceClient) Stop(arg0 context.Context, arg1 *access.ResourceDataplaneNodeActionStopArgsDTO) (*access.ResourceDataplaneNodeActionStopResponseDTO, error) {
 	return wire.NewCall[access.ResourceDataplaneNodeActionStopArgsDTO, access.ResourceDataplaneNodeActionStopResponseDTO](arg0, "ksdk.rpc.DataplaneNodeService", "Stop", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneNodeServiceClient) Drain(arg0 context.Context, arg1 *access.ResourceDataplaneNodeActionDrainArgsDTO) (*access.ResourceDataplaneNodeActionDrainResponseDTO, error) {
+	return wire.NewCall[access.ResourceDataplaneNodeActionDrainArgsDTO, access.ResourceDataplaneNodeActionDrainResponseDTO](arg0, "ksdk.rpc.DataplaneNodeService", "Drain", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneNodeServiceClient) Undrain(arg0 context.Context, arg1 *access.ResourceDataplaneNodeActionUndrainArgsDTO) (*access.ResourceDataplaneNodeActionUndrainResponseDTO, error) {
+	return wire.NewCall[access.ResourceDataplaneNodeActionUndrainArgsDTO, access.ResourceDataplaneNodeActionUndrainResponseDTO](arg0, "ksdk.rpc.DataplaneNodeService", "Undrain", c.stream, arg1)
 }
 
 func NewDataplaneNodeServiceClient(stream *wire.StreamSource) DataplaneNodeServiceClient {
@@ -3608,6 +3628,30 @@ func RegisterDataplaneNodeServiceServer(reg rpc.Registry, impl DataplaneNodeServ
 				return nil, err
 			}
 			resp, err := impl.Stop(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneNodeService", "Drain",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceDataplaneNodeActionDrainArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Drain(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneNodeService", "Undrain",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceDataplaneNodeActionUndrainArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Undrain(ctx, req)
 			if err != nil {
 				return nil, err
 			}

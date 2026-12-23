@@ -60,6 +60,8 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 	if prev != nil {
 		obj.DesiredRun = prev.DesiredRun
 		obj.RunGeneration = prev.RunGeneration
+		obj.DrainedAt = prev.DrainedAt
+		obj.DrainEntryRevision = prev.DrainEntryRevision
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -67,11 +69,13 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceExpectedNodeActionApplyResponseDTO{
-		CommonName:    req.CommonName,
-		DpType:        req.DpType,
-		DesiredRun:    obj.DesiredRun,
-		RunGeneration: obj.RunGeneration,
-		Revision:      obj.Revision,
+		CommonName:         req.CommonName,
+		DpType:             req.DpType,
+		DesiredRun:         obj.DesiredRun,
+		RunGeneration:      obj.RunGeneration,
+		Revision:           obj.Revision,
+		DrainedAt:          obj.DrainedAt,
+		DrainEntryRevision: obj.DrainEntryRevision,
 	}
 	h.mu.Unlock()
 	h.notify()

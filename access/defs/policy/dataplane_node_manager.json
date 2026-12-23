@@ -7,7 +7,9 @@
         "get",
         "watch",
         "start",
-        "stop"
+        "stop",
+        "drain",
+        "undrain"
     ],
     "or": [
         {

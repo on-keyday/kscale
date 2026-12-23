@@ -672,6 +672,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	l4RouteStore := stores.l4Route
 	// Which backend containers are up, for the routes' pools (started below).
 	portReadiness := reconcile.NewPortReadiness(containerStore, statCache, broker, logger)
+	// The nodes in maintenance (`node drain`), which the pools and the l4lbs' BGP
+	// announcements leave out.
+	nodeDrains := reconcile.NewNodeDrains(stores.expectedNode, statCache)
+	portReadiness.Drains = nodeDrains
 	service.RegisterL4Route(mgr, gd, &l4route.Service{
 		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: aclSource, Ready: portReadiness,
 		Lock: publishLock,
@@ -737,7 +741,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	ifaceObserver := reconcile.NewInterfaceObserver(statCache, broker)
 	service.RegisterInterface(mgr, gd, &iface.Handlers{Store: ifaceStore, Observer: ifaceObserver, Broker: broker, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("interface", gen) }})
 	// expected_node: the declared node inventory (written by the deploy tooling)
-	// plus each node's desired run-state (written by `node start`/`stop`). Feeds
+	// plus each node's desired run-state (written by `node start`/`stop`) and
+	// maintenance state (`node drain`/`undrain`). Feeds
 	// dataplane_node's NotConnected fold-in below; the run-state is converged by
 	// reconcile.NodeRun (wired after the desired-state load, into nodeRunCtrl).
 	expectedNodeStore := stores.expectedNode
@@ -798,6 +803,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// Declared inventory: node list shows a declared-but-unconnected CN as a
 		// NotConnected row instead of silently omitting it.
 		ExpectedNodes: declaredNodes,
+		DrainedAt: func(cn string) string {
+			if n, err := expectedNodeStore.Get(ctx, &pbaccess.ResourceExpectedNodeActionGetArgsDTO{CommonName: cn}); err == nil {
+				return n.DrainedAt
+			}
+			return ""
+		},
+		DrainRemaining: nodeDrains.Remaining,
+		SetDrained:     expectedNodeStore.SetDrained,
 	})
 	// control_plane: the CP's own build (`cplane version`), to compare with the nodes'.
 	// Its Backup is set below, once everything it backs up is there.
@@ -978,7 +991,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.PortFilter(ctx, vipStore, aclSource, broker, reconcileStatus, logger, 5*time.Second)
 	// Push every l4lb its BGP session (or none) and the desired VIP set
 	// (DataplaneService.SetBgpSpeaker).
-	reconcile.BgpSpeakers(ctx, bgpSpeakerStore, vipStore, broker, reconcileStatus, logger, 10*time.Second)
+	reconcile.BgpSpeakers(ctx, bgpSpeakerStore, vipStore, nodeDrains, broker, reconcileStatus, l4RouteStartupGrace, logger, 10*time.Second)
 	reconcile.WorkloadNetdpObject(ctx, netdpObjectStore, broker, reconcileStatus, logger)
 	// Push every workload node its pod subnet, or "" with none declared
 	// (WorkloadService.SetPodSubnet).

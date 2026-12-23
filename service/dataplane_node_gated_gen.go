@@ -94,3 +94,27 @@ func (s *DataplaneNodeGated) Stop(ctx context.Context, req *pbaccess.ResourceDat
 	change.Outcome = changeOutcome(err)
 	return resp, err
 }
+
+func (s *DataplaneNodeGated) Drain(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionDrainArgsDTO) (resp *pbaccess.ResourceDataplaneNodeActionDrainResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dataplane_node", Action: "drain", Key: req.CommonName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
+	if err := s.authorize(ctx, "drain", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
+		return nil, err
+	}
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Drain(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
+}
+
+func (s *DataplaneNodeGated) Undrain(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionUndrainArgsDTO) (resp *pbaccess.ResourceDataplaneNodeActionUndrainResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dataplane_node", Action: "undrain", Key: req.CommonName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
+	if err := s.authorize(ctx, "undrain", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
+		return nil, err
+	}
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Undrain(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
+}

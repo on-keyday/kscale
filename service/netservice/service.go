@@ -110,12 +110,15 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceAc
 //	net_service/<service> <proto:port>: node not ready: <selector>: <why>
 //	net_service/<service> <proto:port>: node readiness unknown, sent to: <selector>: <why>
 //	net_service/<service> <proto:port>: no node is ready: still sent to <node>, ...
+//	net_service/<service> <proto:port>: node in maintenance, left out: <node>
+//	net_service/<service> <proto:port>: node in maintenance, unresolved: <selector>: <why>
+//	net_service/<service> <proto:port>: node in maintenance, still sent to (no other node is ready): <node>
 //	net_service/<service> <proto:port>: no node resolves (the port falls back to the popcache hash)
 //	<service> <proto:port>: also opened by open_port <acl>: cutting the connectors does not close it
 //	push: <error>
 //
 // Empty means every service has a connected connector whose node resolves
-// and is ready, and
+// and is ready and not in maintenance, and
 // its ports are opened and routed by it alone. Read-only.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceNetServiceActionDiffArgsDTO) (*pbaccess.ResourceNetServiceActionDiffResponseDTO, error) {
 	services := s.Handlers.Desired()
