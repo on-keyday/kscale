@@ -65,6 +65,8 @@ func TestRoleBindingOverRealConnections(t *testing.T) {
 	}
 	port := probe.LocalAddr().(*net.UDPAddr).Port
 	probe.Close()
+	// Before run starts: it writes demo.Domain, which ClientCN reads.
+	cns := map[string]string{"admin": demo.ClientCN("admin"), "monitor": demo.ClientCN("monitor")}
 	stopped := make(chan error, 1)
 	go func() {
 		stopped <- run(ctx, logger, []string{"--data", dir, "--port", fmt.Sprint(port), "--ws-port", "0", "--demo"})
@@ -103,7 +105,7 @@ func TestRoleBindingOverRealConnections(t *testing.T) {
 				tcancel()
 				t.Fatal(eerr)
 			}
-			boot, eerr := client.EnrollFromDataDir(tctx, ep, cid, dir, role, demo.ClientCN(role), true)
+			boot, eerr := client.EnrollFromDataDir(tctx, ep, cid, dir, role, cns[role], true)
 			tcancel()
 			if err = eerr; err != nil {
 				continue
