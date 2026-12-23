@@ -8,8 +8,14 @@
 //
 //	ca_secret.key                    the CA secret in use, from the file or from the environment
 //	ca_state.dat, storage/*          the CA, encrypted with the CA secret
-//	desired.dat                      the desired state, encrypted with the CA secret
+//	desired.dat                      the desired state, encrypted with the CA secret (below)
 //	cplane_store/index.json, blobs/  the cplane files, previous versions included
+//
+// In the data directory desired.dat has a key of its own (desiredstate.Keys). Here it is in
+// the form it had before that, without a header and under the CA secret, which every
+// control plane reads and the next one replaces at its first save. So the archive needs no
+// other key than ca_secret.key, its format is unchanged, and a control plane from before
+// that key can be started from a new backup.
 //
 // Bootstrap tokens are left out, because no token survives a restart of the control plane.
 // So is cplane_files/, which the store builds from cplane_store.

@@ -135,6 +135,17 @@ func SaveAESEncryptedDataToFile(path string, data []byte, key []byte) error {
 	return saveToFile(path, encData, false)
 }
 
+// SaveFile replaces path with data as it is (mode 0600), as strictly as
+// SaveAESEncryptedDataToFile: for a key, and for data its caller has encrypted.
+func SaveFile(path string, data []byte) error { return saveToFile(path, data, false) }
+
+// ReadFile reads a file that one of the Save functions writes, and removes what a save
+// that was cut off has left beside it.
+func ReadFile(path string) ([]byte, error) {
+	removeTempRemnants(path)
+	return os.ReadFile(path)
+}
+
 // SaveCAStateEncryptedDataToFile writes the CA state file; ca.go's saveCAState is its only
 // caller. Unlike SaveAESEncryptedDataToFile it does not fail the save when the directory
 // fsync after the rename fails: every CA change writes the storage first and the state
@@ -174,7 +185,7 @@ func SaveCAStateEncryptedDataToFile(path string, data []byte, key []byte) error 
 // the next Load sweeps it (removeTempRemnants).
 //
 // dirSyncOptional says what a directory fsync failing after the rename means for the save:
-// the three exported Save* functions above say which of the two each caller uses and why.
+// the exported Save* functions above say which of the two each caller uses and why.
 // For the strict ones, a file system that cannot fsync a directory at all (EINVAL, ENOTSUP)
 // is not such a failure: nothing here was lost, and their promise is what that file system
 // can deliver at best.
@@ -277,8 +288,7 @@ func removeTempRemnants(path string) {
 }
 
 func LoadPasswordEncryptedDataFromFile(path string, password string) ([]byte, error) {
-	removeTempRemnants(path)
-	encData, err := os.ReadFile(path)
+	encData, err := ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -286,8 +296,7 @@ func LoadPasswordEncryptedDataFromFile(path string, password string) ([]byte, er
 }
 
 func LoadAESEncryptedDataFromFile(path string, key []byte) ([]byte, error) {
-	removeTempRemnants(path)
-	encData, err := os.ReadFile(path)
+	encData, err := ReadFile(path)
 	if err != nil {
 		return nil, err
 	}

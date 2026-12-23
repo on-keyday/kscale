@@ -58,7 +58,11 @@ func openTestCP(t *testing.T, dir string) *testCP {
 	if c.secret, err = loadOrCreateCASecret(dir); err != nil {
 		t.Fatal(err)
 	}
-	c.desired = desiredstate.NewManager(filepath.Join(dir, "desired.dat"), c.secret, slog.New(slog.DiscardHandler))
+	keys, err := loadDesiredKeys(dir, c.secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.desired = desiredstate.NewManager(filepath.Join(dir, "desired.dat"), keys, slog.New(slog.DiscardHandler))
 	c.stores.register(c.desired)
 	if err := c.desired.Load(); err != nil {
 		t.Fatal(err)
@@ -107,6 +111,7 @@ func (c *testCP) backup(t *testing.T, to age.Recipient) string {
 func populated(t *testing.T) *testCP {
 	t.Helper()
 	t.Setenv("KSCALE_CA_SECRET", "")
+	t.Setenv("KSCALE_DESIRED_SECRET", "")
 	c := openTestCP(t, t.TempDir())
 	c.issue(t, testNode)
 	ctx := t.Context()
@@ -281,6 +286,7 @@ func TestRestoreWithSecretFromEnvironment(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "ca_secret.key")); !os.IsNotExist(err) {
 		t.Errorf("ca_secret.key written: %v", err)
 	}
+	t.Setenv("KSCALE_DESIRED_SECRET", strings.Repeat("cd", 32))
 	openTestCP(t, dir)
 }
 

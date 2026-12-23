@@ -199,9 +199,10 @@ func TestPersistFiltered(t *testing.T) {
 func TestPersistDroppedRouteLeavesFile(t *testing.T) {
 	ctx := context.Background()
 	key := bytes.Repeat([]byte{7}, 32)
+	keys := desiredstate.Keys{Current: desiredstate.Key{Secret: key}, CASecret: bytes.Repeat([]byte{8}, 32)}
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	manager := func(h *Handlers) *desiredstate.Manager {
-		m := desiredstate.NewManager(path, key, slog.New(slog.DiscardHandler))
+		m := desiredstate.NewManager(path, keys, slog.New(slog.DiscardHandler))
 		m.Register("l4_route", OpenPersist{h})
 		m.Register("l4_route_filtered", FilteredPersist{h})
 		return m
@@ -235,12 +236,25 @@ func TestPersistDroppedRouteLeavesFile(t *testing.T) {
 			"name":{"name":"name","port":"tcp:8443","node":"g1","allow_sources":["203.0.113.0/24"]},
 			"port":{"name":"port","port":"tcp:8444","node":"g1","deny_sources":["203.0.113.0/24"]},
 			"stays":{"name":"stays","port":"tcp:8445","node":"g1","deny_sources":["203.0.113.0/24"],"newer":"kept"}}}`
-	if err := castorage.SaveAESEncryptedDataToFile(path, []byte(file), key); err != nil {
-		t.Fatal(err)
+	// In the form a save leaves, so that only what Load drops makes the next save write.
+	write := func() {
+		t.Helper()
+		if err := castorage.SaveAESEncryptedDataToFile(path, []byte(file), keys.CASecret); err != nil {
+			t.Fatal(err)
+		}
+		m := desiredstate.NewManager(path, keys, slog.New(slog.DiscardHandler)) // no store: all is kept
+		if err := m.Load(); err != nil {
+			t.Fatal(err)
+		}
+		stop(m)
+		if _, current, err := desiredstate.ReadFile(path, keys); err != nil || !current {
+			t.Fatalf("not rewritten: %v", err)
+		}
 	}
+	write()
 	filteredInFile := func() string {
 		t.Helper()
-		data, err := castorage.LoadAESEncryptedDataFromFile(path, key)
+		data, _, err := desiredstate.ReadFile(path, keys)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,9 +284,7 @@ func TestPersistDroppedRouteLeavesFile(t *testing.T) {
 	}
 
 	// The same with a change before the first save.
-	if err := castorage.SaveAESEncryptedDataToFile(path, []byte(file), key); err != nil {
-		t.Fatal(err)
-	}
+	write()
 	h, m = start()
 	for _, name := range []string{"name", "other"} {
 		if _, err := h.Delete(ctx, &pbaccess.ResourceL4RouteActionDeleteArgsDTO{Name: name}); err != nil {

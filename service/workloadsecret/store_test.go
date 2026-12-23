@@ -167,7 +167,7 @@ func TestDesiredStateFileRoundTrip(t *testing.T) {
 	s := New()
 	apply(t, s, "api", value)
 	_, tag, _ := s.Lookup("api")
-	m := desiredstate.NewManager(path, key, logger)
+	m := desiredstate.NewManager(path, desiredstate.Keys{Current: desiredstate.Key{Secret: key}}, logger)
 	m.Register("workload_secret", s)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -182,7 +182,7 @@ func TestDesiredStateFileRoundTrip(t *testing.T) {
 	}
 
 	r := New()
-	m2 := desiredstate.NewManager(path, key, logger)
+	m2 := desiredstate.NewManager(path, desiredstate.Keys{Current: desiredstate.Key{Secret: key}}, logger)
 	m2.Register("workload_secret", r)
 	if err := m2.Load(); err != nil {
 		t.Fatal(err)

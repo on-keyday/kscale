@@ -1,0 +1,12 @@
+config.go.package = "filewire"
+
+# The header of the desired state file (desired.dat; desiredstate/file.go). What follows
+# it is the AES-256-GCM nonce and ciphertext of the state, with this header as the
+# additional data. The layout is the same in every version, so that a binary can tell a
+# newer file from a damaged one.
+
+format Header:
+    magic :"KSDESIRE"
+    version :u8
+    key_id :[8]u8 # which key encrypts the file (desiredstate.KeyID)
+    sum :[8]u8    # the start of the SHA-256 of the fields above

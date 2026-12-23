@@ -13,8 +13,6 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -118,45 +116,6 @@ func main() {
 		logger.Error("controlplane failed", "error", err)
 		os.Exit(1)
 	}
-}
-
-// loadOrCreateCASecret resolves the 32-byte secret that encrypts the CA storage +
-// ca_state.dat. Priority:
-//  1. $KSCALE_CA_SECRET (64 hex chars) — production: injected from a vault/credential,
-//     so the secret is never co-located with the encrypted data on disk.
-//  2. <dir>/ca_secret.key — a persisted per-deployment secret.
-//  3. otherwise generate one and persist it (0600).
-//
-// This replaces a hardcoded demo key (byte(i+1)) that anyone with the source could
-// derive; option 3 alone already removes that, and option 1 keeps the secret off the
-// data disk entirely. (Changing the secret can't decrypt a CA created under a
-// different one — start fresh or migrate.)
-func loadOrCreateCASecret(dir string) ([]byte, error) {
-	if hexs := strings.TrimSpace(os.Getenv("KSCALE_CA_SECRET")); hexs != "" {
-		b, err := hex.DecodeString(hexs)
-		if err != nil {
-			return nil, fmt.Errorf("KSCALE_CA_SECRET: %w", err)
-		}
-		if len(b) != 32 {
-			return nil, fmt.Errorf("KSCALE_CA_SECRET must be 32 bytes (64 hex chars), got %d", len(b))
-		}
-		return b, nil
-	}
-	path := filepath.Join(dir, "ca_secret.key")
-	if b, err := os.ReadFile(path); err == nil {
-		if len(b) != 32 {
-			return nil, fmt.Errorf("%s: expected 32 bytes, got %d", path, len(b))
-		}
-		return b, nil
-	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		return nil, err
-	}
-	return b, nil
 }
 
 func setupCA(dir string) (*ca.CA, error) {
@@ -1016,17 +975,21 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// to ONE encrypted file — it carries write-only secrets (secret values, router
 	// passwords, dns tokens), so it must not be plaintext. Load BEFORE the reconcile
 	// loops so a restored VIP/router/etc. is pushed to nodes as they (re)connect.
-	desiredKey, err := loadOrCreateCASecret(*dataDir)
+	caSecret, err := loadOrCreateCASecret(*dataDir)
 	if err != nil {
 		return err
 	}
-	desiredMgr := desiredstate.NewManager(filepath.Join(*dataDir, "desired.dat"), desiredKey, logger)
+	desiredKeys, err := loadDesiredKeys(*dataDir, caSecret)
+	if err != nil {
+		return err
+	}
+	desiredMgr := desiredstate.NewManager(filepath.Join(*dataDir, cpbackup.DesiredPath), desiredKeys, logger)
 	stores.register(desiredMgr)
 	if err := desiredMgr.Load(); err != nil {
 		return err
 	}
 	if len(backupRecipients) > 0 {
-		src := cpbackup.Source{CA: caObj, CASecret: desiredKey, Desired: desiredMgr, Files: cplaneFiles}
+		src := cpbackup.Source{CA: caObj, CASecret: caSecret, Desired: desiredMgr, Files: cplaneFiles}
 		cplaneSvc.WriteBackup = func(w io.Writer) (int, error) {
 			m, err := cpbackup.Write(w, src, backupRecipients)
 			if err != nil {

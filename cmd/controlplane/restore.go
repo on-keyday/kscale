@@ -302,7 +302,9 @@ func openRestored(logger *slog.Logger, dir string, secret []byte, m *cpbackup.Ma
 		return nil, err
 	}
 
-	desired := desiredstate.NewManager(filepath.Join(dir, cpbackup.DesiredPath), secret, logger)
+	// In an archive the desired state is under the CA secret, whatever key the control
+	// plane had for it (package cpbackup). The one that starts from dir gives it its own.
+	desired := desiredstate.NewManager(filepath.Join(dir, cpbackup.DesiredPath), desiredstate.Keys{CASecret: secret}, logger)
 	newDesiredStores().register(desired)
 	if err := desired.Load(); err != nil {
 		return nil, err

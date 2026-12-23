@@ -38,12 +38,14 @@ func key32() []byte {
 	return k
 }
 
+func testKeys() Keys { return Keys{Current: Key{Secret: key32(), Source: "test"}} }
+
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "desired.dat")
 
 	src := &fakeStore{data: map[string]string{"acl": "tcp:80", "vip": "192.0.2.1"}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("open_port", src)
 	if err := m.save(); err != nil {
 		t.Fatalf("save: %v", err)
@@ -54,7 +56,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 
 	// A fresh manager + empty store restores the same data.
 	dst := &fakeStore{data: map[string]string{}}
-	m2 := NewManager(path, key32(), discardLogger())
+	m2 := NewManager(path, testKeys(), discardLogger())
 	m2.Register("open_port", dst)
 	if err := m2.Load(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -65,7 +67,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 }
 
 func TestLoadMissingFileIsNoError(t *testing.T) {
-	m := NewManager(filepath.Join(t.TempDir(), "absent.dat"), key32(), discardLogger())
+	m := NewManager(filepath.Join(t.TempDir(), "absent.dat"), testKeys(), discardLogger())
 	m.Register("x", &fakeStore{data: map[string]string{}})
 	if err := m.Load(); err != nil {
 		t.Fatalf("missing file should not error: %v", err)
@@ -75,7 +77,7 @@ func TestLoadMissingFileIsNoError(t *testing.T) {
 func TestSaveSkipsUnchanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &fakeStore{data: map[string]string{"a": "1"}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 	if err := m.save(); err != nil {
 		t.Fatalf("save: %v", err)
@@ -104,7 +106,7 @@ func TestSaveSkipsUnchanged(t *testing.T) {
 func TestRunFinalSaveOnCancel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &fakeStore{data: map[string]string{"k": "v"}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -120,7 +122,7 @@ func TestRunFinalSaveOnCancel(t *testing.T) {
 
 func loadDecoded(t *testing.T, path string) map[string]string {
 	t.Helper()
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	dst := &fakeStore{data: map[string]string{}}
 	m.Register("r", dst)
 	if path != "" {
@@ -142,7 +144,7 @@ func TestSaveReplacesFileAndCrashLeftoverIsSwept(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "desired.dat")
 	src := &fakeStore{data: map[string]string{"a": "1"}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 	if err := m.save(); err != nil {
 		t.Fatalf("save: %v", err)
@@ -168,7 +170,7 @@ func TestSaveReplacesFileAndCrashLeftoverIsSwept(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := &fakeStore{data: map[string]string{}}
-	m2 := NewManager(path, key32(), discardLogger())
+	m2 := NewManager(path, testKeys(), discardLogger())
 	m2.Register("r", dst)
 	if err := m2.Load(); err != nil {
 		t.Fatalf("load: %v", err)
@@ -214,7 +216,7 @@ type newVersion struct {
 
 func newerCP(path string) *newVersion {
 	v := &newVersion{
-		m:          NewManager(path, key32(), discardLogger()),
+		m:          NewManager(path, testKeys(), discardLogger()),
 		container:  &mapStore[newContainer]{data: map[string]newContainer{}},
 		openPort:   &fakeStore{data: map[string]string{}},
 		netService: &fakeStore{data: map[string]string{}},
@@ -233,7 +235,7 @@ type oldVersion struct {
 
 func olderCP(path string) *oldVersion {
 	v := &oldVersion{
-		m:         NewManager(path, key32(), discardLogger()),
+		m:         NewManager(path, testKeys(), discardLogger()),
 		container: &mapStore[oldContainer]{data: map[string]oldContainer{}},
 		openPort:  &fakeStore{data: map[string]string{}},
 	}
@@ -354,7 +356,7 @@ func TestLoadThenSaveWritesNothingWithoutUnknowns(t *testing.T) {
 		}},
 		{"written before the format marker", func(t *testing.T, path string) {
 			plain := `{"container":{"web":{"image":"web:1","egress":"deny"}},"net_service":{},"open_port":{"p1":"tcp:80"}}`
-			if err := castorage.SaveAESEncryptedDataToFile(path, []byte(plain), key32()); err != nil {
+			if err := writeFile(path, []byte(plain), key32()); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -408,7 +410,7 @@ func TestSnapshotFormWithoutUnknowns(t *testing.T) {
 func TestLoadRefusesNewerFormat(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	plain := fmt.Sprintf(`{"$format":%d,"open_port":{"p1":"tcp:80"}}`, FormatVersion+1)
-	if err := castorage.SaveAESEncryptedDataToFile(path, []byte(plain), key32()); err != nil {
+	if err := writeFile(path, []byte(plain), key32()); err != nil {
 		t.Fatal(err)
 	}
 	before := readFile(t, path)
@@ -517,7 +519,7 @@ func flushWithin(t *testing.T, m *Manager) error {
 func TestFlushPersistsChangeBeforeReturning(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &lockedStore{data: map[string]string{}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 	runManager(t, m)
 
@@ -541,7 +543,7 @@ func TestConcurrentFlushesShareWrites(t *testing.T) {
 	const n = 16
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &lockedStore{data: map[string]string{}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 
 	var mu sync.Mutex
@@ -561,7 +563,7 @@ func TestConcurrentFlushesShareWrites(t *testing.T) {
 			entered <- struct{}{}
 			<-release
 		}
-		return castorage.SaveAESEncryptedDataToFile(path, data, key)
+		return writeFile(path, data, key)
 	}
 	runManager(t, m)
 	t.Cleanup(letWriteFinish)
@@ -620,7 +622,7 @@ func TestConcurrentFlushesShareWrites(t *testing.T) {
 func TestFlushReturnsSaveError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "no-such-dir", "desired.dat")
 	src := &lockedStore{data: map[string]string{}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 	runManager(t, m)
 
@@ -641,7 +643,7 @@ func TestFlushReturnsSaveError(t *testing.T) {
 func TestFlushHonorsContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &lockedStore{data: map[string]string{}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -651,7 +653,7 @@ func TestFlushHonorsContext(t *testing.T) {
 		default:
 		}
 		<-release
-		return castorage.SaveAESEncryptedDataToFile(path, data, key)
+		return writeFile(path, data, key)
 	}
 	runManager(t, m)
 	t.Cleanup(func() { close(release) })
@@ -677,7 +679,7 @@ func TestFlushHonorsContext(t *testing.T) {
 // that could cover the change.
 func TestFlushAfterRunStopped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", &lockedStore{data: map[string]string{}})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -693,7 +695,7 @@ func TestFlushAfterRunStopped(t *testing.T) {
 func TestFlushBeforeRunWaits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &lockedStore{data: map[string]string{"k": "v"}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 	res := make(chan error, 1)
 	go func() { res <- m.Flush(context.Background()) }()
@@ -721,7 +723,7 @@ func TestFlushBeforeRunWaits(t *testing.T) {
 // after it fail at once instead of waiting for a Run that has ended.
 func TestFlushAnsweredWhenSavePanics(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", &lockedStore{data: map[string]string{"k": "v"}})
 	m.writeFile = func(string, []byte, []byte) error { panic("boom") }
 	go func() {
@@ -748,11 +750,11 @@ func TestFlushAnsweredWhenSavePanics(t *testing.T) {
 func TestFlushAfterWriteFailedPartWay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &lockedStore{data: map[string]string{"k": "a"}}
-	m := NewManager(path, key32(), discardLogger())
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("r", src)
 	var failAfterWrite atomic.Bool
 	m.writeFile = func(path string, data, key []byte) error {
-		if err := castorage.SaveAESEncryptedDataToFile(path, data, key); err != nil {
+		if err := writeFile(path, data, key); err != nil {
 			return err
 		}
 		if failAfterWrite.Load() {
@@ -788,7 +790,7 @@ func TestFlushAfterWriteFailedPartWay(t *testing.T) {
 func TestFlushReportsDirSyncFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &lockedStore{data: map[string]string{"k": "v"}}
-	m := NewManager(path, key32(), discardLogger()) // writeFile is castorage.SaveAESEncryptedDataToFile
+	m := NewManager(path, testKeys(), discardLogger()) // writeFile is the real one
 	m.Register("r", src)
 	runManager(t, m)
 

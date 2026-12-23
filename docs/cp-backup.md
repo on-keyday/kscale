@@ -91,6 +91,10 @@ of `cli --backup` does not say that the CA's records and the desired state read 
    If the CP gets its CA secret from `KSCALE_CA_SECRET`, set it for this command too:
    it is compared with the backup's, and not written to disk. Otherwise the secret is
    written to `<dir>/ca_secret.key`.
+
+   The [key of the desired state](desired-state-key.md) is not in the backup and not needed.
+   The CP that starts from `<dir>` makes a new one, or takes it from `KSCALE_DESIRED_SECRET`,
+   which must be set if `KSCALE_CA_SECRET` is.
 3. Give `<dir>` to the user the CP runs as, and start the CP with `--data <dir>` and the
    other flags the old CP had. They are not in the backup (see
    [Take a backup](#take-a-backup)). With another `--ca-domain`, the nodes' and admins'
@@ -128,7 +132,9 @@ An age file that holds a tar. `age -d -i backup-identity.txt cp.age | tar -t` li
 without kscale. `manifest.json` comes first: format version, creation time, the CP's
 build, the CA's pin, record counts, and the size and sha256 of every file. The rest are
 the files of the data directory, `ca_secret.key` included even when the CP has it from
-the environment, because the CA and the desired state cannot be read without it.
+the environment, because the CA and the desired state cannot be read without it:
+`desired.dat` is encrypted with it here, unlike in the data directory
+([desired-state-key.md](desired-state-key.md)).
 
 `controlplane restore` tells these apart: no given identity fits, the file is damaged
 or cut off, or its format version is unknown.

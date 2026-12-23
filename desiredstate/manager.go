@@ -4,8 +4,9 @@
 // breaking drift detection, and leaving the fleet un-reconciled until a human re-applies
 // (see notes/ai/2026_06_30_desired_state_persistence.md).
 //
-// The whole snapshot is written to ONE encrypted file (castorage AES, keyed by the CA
-// secret): the desired state carries write-only secrets — secret VALUES, router
+// The whole snapshot is written to ONE encrypted file (file.go), under a key of its own:
+// not the CA secret, since a CA is replaced for other reasons than the desired state is.
+// The desired state carries write-only secrets — secret VALUES, router
 // passwords, dns api_tokens — that must round-trip verbatim and must not sit on disk in
 // plaintext. Each store serializes its OWN internal state via Snapshot/Restore, so those
 // write-only fields are captured by construction.
@@ -38,6 +39,10 @@
 //     start, and the file is not touched), so a rollback past the bump must not happen:
 //     the rollout's rollback target must be a binary that reads the new format.
 //
+// The encryption has a version too, in the file's header (file.go). A control plane from
+// before it cannot decrypt the file and does not start: docs/desired-state-key.md says how
+// to go back to one.
+//
 // # When a change is on disk
 //
 // Run writes the snapshot on a ticker, so a change can be lost if the process stops
@@ -68,8 +73,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	castorage "github.com/on-keyday/kscale/ca/storage"
 )
 
 // FormatVersion is the format of the desired-state file this binary writes and the
@@ -115,7 +118,7 @@ type carried struct {
 // Manager persists a set of registered stores to one encrypted file.
 type Manager struct {
 	path     string
-	key      []byte
+	keys     Keys
 	logger   *slog.Logger
 	entries  []entry
 	lastHash [32]byte
@@ -129,7 +132,11 @@ type Manager struct {
 	carry            map[string]carried
 	lostLogged       map[string]bool
 
-	// writeFile writes the encrypted file (castorage; replaced in tests).
+	// rekey: the file Load read is not encrypted with keys.Current; the next save writes it
+	// even if the state is unchanged.
+	rekey bool
+
+	// writeFile writes the encrypted file (replaced in tests).
 	writeFile func(path string, data, key []byte) error
 
 	// Flush requests waiting for a save (see Flush and Run).
@@ -143,11 +150,11 @@ type Manager struct {
 // no save will come that could cover the change.
 var ErrStopped = errors.New("desired state persistence has stopped")
 
-// NewManager persists to path, encrypted with key (the CA secret).
-func NewManager(path string, key []byte, logger *slog.Logger) *Manager {
+// NewManager persists to path, encrypted with keys.Current.
+func NewManager(path string, keys Keys, logger *slog.Logger) *Manager {
 	return &Manager{
-		path: path, key: key, logger: logger,
-		writeFile: castorage.SaveAESEncryptedDataToFile,
+		path: path, keys: keys, logger: logger,
+		writeFile: writeFile,
 		kick:      make(chan struct{}, 1),
 	}
 }
@@ -247,7 +254,7 @@ func (m *Manager) Load() error {
 		}
 		return err
 	}
-	data, err := castorage.LoadAESEncryptedDataFromFile(m.path, m.key)
+	data, current, err := ReadFile(m.path, m.keys)
 	if err != nil {
 		return fmt.Errorf("load desired state %s: %w", m.path, err)
 	}
@@ -349,8 +356,14 @@ func (m *Manager) Load() error {
 	// Anchor lastHash to what save would write now (not the file bytes): an unchanged
 	// state writes nothing, even when the file's bytes differ from it (an older form a
 	// Restore converts, a file written before the format marker). Not after a Prune: the
-	// next save must take what it left out from the file.
-	if cur, err := m.snapshot(); err == nil && !pruned {
+	// next save must take what it left out from the file. Nor when the file has another
+	// key than the current one.
+	m.rekey = !current
+	if current && len(m.keys.Old) > 0 {
+		// The process that wrote it may have ended before it said so.
+		m.logCurrentKey()
+	}
+	if cur, err := m.snapshot(); err == nil && !pruned && current {
 		m.lastHash = sha256.Sum256(cur)
 	}
 	m.logger.Info("restored desired state", "resources", restored, "path", m.path)
@@ -368,7 +381,7 @@ func (m *Manager) save() error {
 	if h == m.lastHash {
 		return nil
 	}
-	if err := m.writeFile(m.path, data, m.key); err != nil {
+	if err := m.writeFile(m.path, data, m.keys.Current.Secret); err != nil {
 		// The write may have replaced the file before failing (the rename went through,
 		// the directory sync did not): what is on disk is no longer known, so the next
 		// save writes whatever the state is, even if it is back at lastHash.
@@ -376,7 +389,18 @@ func (m *Manager) save() error {
 		return fmt.Errorf("save desired state %s: %w", m.path, err)
 	}
 	m.lastHash = h
+	if m.rekey {
+		m.rekey = false
+		m.logCurrentKey()
+	}
 	return nil
+}
+
+// logCurrentKey tells the operator that the old keys can go (docs/desired-state-key.md
+// quotes it), so only once the file on disk is known to be under the current one.
+func (m *Manager) logCurrentKey() {
+	m.logger.Info("the desired state is encrypted with the current key; no older one is needed for it",
+		"path", m.path, "key", m.keys.Current.String())
 }
 
 // Run persists the desired state: on a ticker, and whenever a Flush waits. It writes
