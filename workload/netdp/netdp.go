@@ -6,7 +6,8 @@
 // egress allows (the workload engine). A pod's declared egress leaves SNATed to
 // the bound NIC's address; a pod reaches another pod only on a peer port that
 // pod declared for it, at the pods' gateway address, on this node or, in IPIP
-// between the two nodes, on another (SetRemoteEndpoints); everything else a pod
+// or WireGuard (RequireEncryption) between the two nodes, on another
+// (SetRemoteEndpoints); everything else a pod
 // starts is dropped. It runs in workloadagent, non-root, with CAP_BPF +
 // CAP_NET_ADMIN; it never enters a pod netns (the CNI plugin wired that), so it
 // needs no CAP_SYS_ADMIN.
@@ -311,6 +312,11 @@ type Datapath struct {
 	// snat is the egress SNAT source and port range; SNATIP follows the bound
 	// NIC's primary IPv4 address (zero: no egress SNAT).
 	snat snatCfg
+	// xcfg is how packets between nodes travel (wg.go): IPIP, or only the
+	// WireGuard device, listening on UDP port wgPort with the public key wgKey.
+	xcfg   xpeerConfig
+	wgPort uint16
+	wgKey  workload.NodeKey
 
 	// Loaded object (nil until LoadObject and after Unload) and its attachments.
 	coll      *ebpf.Collection
@@ -323,6 +329,10 @@ type Datapath struct {
 	fence *ebpf.Program
 	// nicIdx is the ifindex nicLink is attached to.
 	nicIdx uint32
+	// wgLink is netdp_wg_ingress on the WireGuard device (ifindex wgIdx). It
+	// exists only while encryption is required.
+	wgLink link.Link
+	wgIdx  uint32
 
 	// pinDir is where the links, programs and maps are pinned ("": nowhere;
 	// pin.go), pins what this process pinned or took over there, by path.
@@ -434,6 +444,7 @@ func (d *Datapath) LoadObject(objPath string) error {
 func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.checkWGLocked()
 	coll, err := ebpf.NewCollectionWithOptions(spec, d.carryFlows(spec))
 	if err != nil {
 		return fmt.Errorf("netdp: create collection from %s: %w", objPath, err)
@@ -450,7 +461,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 	}
 
 	old := d.coll
-	if err := d.swapPrograms(coll.Programs["netdp_ingress"], coll.Programs["netdp_egress"]); err != nil {
+	if err := d.swapPrograms(coll.Programs["netdp_ingress"], coll.Programs["netdp_egress"], coll.Programs[wgProg]); err != nil {
 		coll.Close()
 		return err
 	}
@@ -472,6 +483,9 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 	if err := d.pinObjectLocked(); err != nil {
 		d.logger.Warn("netdp: the datapath will not outlive this agent", "error", err)
 	}
+	// The setters leave the WireGuard device's peers alone while no object is
+	// loaded. Before the NIC: should that fail, this is still done.
+	wgErr := errors.Join(d.syncAcrossLocked(), d.attachWGLocked())
 	// A link taken over from a previous agent on a NIC that is not the bound
 	// one any more (or never bound in this run) moves to the bound NIC.
 	if d.nicLink != nil && d.nicIdx != d.cfg.NICIfindex {
@@ -480,10 +494,10 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 	// First load with an interface already bound: attach now.
 	if d.nicLink == nil && d.nic != "" {
 		if err := d.attachNICLocked(); err != nil {
-			return err
+			return errors.Join(err, wgErr)
 		}
 	}
-	if err := d.attachVethsLocked(); err != nil {
+	if err := errors.Join(d.attachVethsLocked(), wgErr); err != nil {
 		return err
 	}
 	d.logger.Info("netdp: object loaded", "object", objPath, "replaced", old != nil)
@@ -541,9 +555,10 @@ func (d *Datapath) prevProgsLocked() (ingress, egress *ebpf.Program) {
 	return nil, d.fence
 }
 
-// swapPrograms points the NIC link at ingress and every veth link at egress. If
-// one update fails, the links already moved go back to the programs they ran.
-func (d *Datapath) swapPrograms(ingress, egress *ebpf.Program) error {
+// swapPrograms points the NIC link at ingress, the WireGuard device's at wg and
+// every veth link at egress. If one update fails, the links already moved go
+// back to the programs they ran.
+func (d *Datapath) swapPrograms(ingress, egress, wg *ebpf.Program) error {
 	type moved struct {
 		l    link.Link
 		prev *ebpf.Program
@@ -568,6 +583,16 @@ func (d *Datapath) swapPrograms(ingress, egress *ebpf.Program) error {
 	if d.nicLink != nil {
 		if err := update(d.nicLink, prevIngress, ingress); err != nil {
 			return fail("ingress on "+d.nic, err)
+		}
+	}
+	if d.wgLink != nil {
+		// Encryption is required then, so fillMaps made sure wg is there.
+		var prev *ebpf.Program
+		if r := d.runningLocked(); r != nil {
+			prev = r.Programs[wgProg]
+		}
+		if err := update(d.wgLink, prev, wg); err != nil {
+			return fail("ingress on "+wgDevice, err)
 		}
 	}
 	for name, l := range d.vethLinks {
@@ -635,6 +660,7 @@ func (d *Datapath) Unload() error {
 		}
 		d.nicLink = nil
 	}
+	d.closeWGLocked()
 	if d.coll != nil {
 		d.coll.Close()
 	}
@@ -680,6 +706,7 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncEgress(coll, d.egress),
 		writeSNATCfg(coll, d.snat),
 		syncPeers(coll, d.peerIn, d.peerAllow),
+		syncXPeerCfg(coll, d.xcfg),
 		syncXPeers(coll, d.xpeerIn, d.xpeerPods),
 	)
 }
@@ -751,6 +778,12 @@ func writeSNATCfg(coll *ebpf.Collection, sc snatCfg) error {
 		return nil
 	}
 	return m.Put(uint32(0), sc)
+}
+
+// followNICLocked takes over what depends on the bound NIC: its address (the
+// egress SNAT source) and its MTU (the WireGuard device's).
+func (d *Datapath) followNICLocked() error {
+	return errors.Join(d.refreshSNATLocked(), d.refreshWGMTULocked())
 }
 
 // refreshSNATLocked points the egress SNAT at the bound NIC's primary IPv4
@@ -884,11 +917,11 @@ func (d *Datapath) SetLocalAddrs(addrs []netip.Addr) error {
 	}
 	d.localAddrs = want
 	// The NIC's address may have changed too: follow it.
-	snatErr := d.refreshSNATLocked()
+	nicErr := d.followNICLocked()
 	if d.coll == nil {
-		return snatErr
+		return nicErr
 	}
-	return errors.Join(snatErr, syncLocal(d.coll, d.local, d.localAddrs))
+	return errors.Join(nicErr, syncLocal(d.coll, d.local, d.localAddrs))
 }
 
 // LocalReady reports whether the pod of sandboxID is fenced: an object with
@@ -980,6 +1013,11 @@ func (d *Datapath) closeLocked() error {
 	if d.nicLink != nil {
 		errs = append(errs, d.nicLink.Close())
 	}
+	if d.pinDir == "" {
+		d.closeWGLocked()
+	} else if d.wgLink != nil {
+		errs = append(errs, d.wgLink.Close())
+	}
 	for _, l := range d.vethLinks {
 		errs = append(errs, l.Close())
 	}
@@ -1017,13 +1055,13 @@ func (d *Datapath) BindInterface(name string) error {
 	}
 	d.nic = name
 	d.cfg.NICIfindex = uint32(l.Attrs().Index)
-	snatErr := d.refreshSNATLocked()
+	nicErr := d.followNICLocked()
 	if d.coll == nil {
-		return snatErr
+		return nicErr
 	}
 	if d.nicLink != nil && d.nicIdx == d.cfg.NICIfindex {
 		// Attached there already: a link taken over from a previous agent.
-		return errors.Join(snatErr, d.writeConfig())
+		return errors.Join(nicErr, d.writeConfig())
 	}
 	if d.nicLink != nil {
 		d.closeNICLocked()
@@ -1031,7 +1069,7 @@ func (d *Datapath) BindInterface(name string) error {
 	if err := d.attachNICLocked(); err != nil {
 		return err
 	}
-	return errors.Join(snatErr, d.writeConfig())
+	return errors.Join(nicErr, d.writeConfig())
 }
 
 // closeNICLocked detaches the NIC's link (its pin first).
@@ -1162,7 +1200,10 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, fmt.Errorf("list links: %w", err))
 	}
 	d.peerClaims, d.peerIPOf, d.adoptedPeers = peers, ipOf, false
-	ps, peerErrs := claimAllPeers(peers, ipOf, d.remote)
+	// A node without a key is not reported here: SetRemoteEndpoints does, and it
+	// says nothing about these declarations, which are in place without it.
+	remote, _ := d.remotesLocked()
+	ps, peerErrs := claimAllPeers(peers, ipOf, remote)
 	errs = append(errs, peerErrs...)
 	if d.adoptedRemote != nil {
 		keepAdoptedRemote(&ps, d.adoptedRemote, peers, ipOf, podVeth)
@@ -1206,7 +1247,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := syncPeers(d.coll, d.peerIn, d.peerAllow); err != nil {
 		errs = append(errs, err)
 	}
-	if err := syncXPeers(d.coll, d.xpeerIn, d.xpeerPods); err != nil {
+	if err := d.syncAcrossLocked(); err != nil {
 		errs = append(errs, err)
 	}
 	d.mapsErr = errors.Join(mapErrs...)
@@ -1219,18 +1260,31 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 // declaration names the pod, in IPIP to its node, and such a container reaches
 // a peer port here when the declaration here names it. A remote endpoint that
 // cannot be told apart (its name or pod IP also a pod here, or reported twice)
-// is left out and reported, as is everything claimAllPeers reports.
+// is left out and reported, as is everything claimAllPeers reports. When
+// encryption is required (RequireEncryption), so is one whose node has no usable
+// key.
 func (d *Datapath) SetRemoteEndpoints(rs []workload.RemoteEndpoint) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.remote = append([]workload.RemoteEndpoint(nil), rs...)
 	d.adoptedRemote = nil // the control plane's set stands from here on
+	return d.applyRemoteLocked()
+}
+
+// applyRemoteLocked makes the peer maps, and the WireGuard device's peers, from
+// the last declarations and remote endpoints.
+func (d *Datapath) applyRemoteLocked() error {
 	if d.adoptedPeers {
 		// Read back from a pinned datapath: they stand until SetEndpoints
 		// brings the declarations they are made from.
 		return nil
 	}
-	ps, errs := claimAllPeers(d.peerClaims, d.peerIPOf, d.remote)
+	remote, errs := d.remotesLocked()
+	ps, peerErrs := claimAllPeers(d.peerClaims, d.peerIPOf, remote)
+	errs = append(errs, peerErrs...)
+	if d.adoptedRemote != nil {
+		keepAdoptedRemote(&ps, d.adoptedRemote, d.peerClaims, d.peerIPOf, d.podVeth)
+	}
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = ps.in, ps.allow, ps.xin, ps.xpods
 	if d.coll == nil {
 		return errors.Join(errs...)
@@ -1245,7 +1299,7 @@ func (d *Datapath) SetRemoteEndpoints(rs []workload.RemoteEndpoint) error {
 	}
 	errs = append(errs,
 		syncPeers(d.coll, d.peerIn, d.peerAllow),
-		syncXPeers(d.coll, d.xpeerIn, d.xpeerPods))
+		d.syncAcrossLocked())
 	return errors.Join(errs...)
 }
 

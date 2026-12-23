@@ -314,13 +314,19 @@ type Endpoint struct {
 // address that node's datapath sends its IPIP from and receives it on (its
 // bound interface's primary IPv4, the egress SNAT source: any other address of
 // that node is not recognised); PodIP is the container's pod IP there, and
-// PeerPorts its own declaration.
+// PeerPorts its own declaration. NodeKey is that node's key, which the datapath
+// needs when connections between nodes must be encrypted (zero: not known).
 type RemoteEndpoint struct {
 	Name      string
 	Node      netip.Addr
+	NodeKey   NodeKey
 	PodIP     netip.Addr
 	PeerPorts []PeerPort
 }
+
+// NodeKey is a node's public key for encrypted connections between nodes
+// (WireGuard, Curve25519). The zero value is no key.
+type NodeKey [32]byte
 
 // Status is the observed state of one managed container. A desired container
 // whose image is still pulling gets one too: with no container yet (ContainerID

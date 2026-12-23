@@ -78,6 +78,40 @@ both nodes, and the control plane logs the reason
 - The path between nodes is neither encrypted nor authenticated. A node tells
   another node's pods apart by the outer source address, so whoever can send
   from a node's address on the nodes' segment can act as any pod of that node.
+  The datapath can encrypt instead (next section), but nothing turns that on
+  yet.
 - A left-out connection shows in the control plane's log only, not in
   `container diff` or `node get`. A failed push shows as the node's
   `peer_endpoint` reconcile error.
+
+## Encryption between nodes (datapath only)
+
+`netdp.Datapath.RequireEncryption` sends these connections through WireGuard
+instead of IPIP. **It cannot be declared yet**: the control plane does not
+distribute the nodes' keys, and `workloadagent` does not call it. Until then
+every node uses IPIP.
+
+- **Node identity.** Each node has one WireGuard device, `kscale-wg`, whose
+  public key is the node's identity (`workload.RemoteEndpoint.NodeKey`). The
+  device accepts a pod's address as a source only from the key of the node that
+  runs the pod. The `peer_ports` checks on top are the same as in IPIP.
+- **No fallback to IPIP.** With encryption required, a container whose node has
+  no key, or a key that another node reports too, is left out and reported.
+  IPIP to a pod is dropped, and a datapath object that cannot encrypt is not
+  loaded. So a node with an older agent has no connections with a node that
+  requires encryption: upgrade every agent before turning it on. While the
+  nodes switch one after another, connections between a switched node and one
+  that has not switched are closed.
+- **Key lifetime.** The private key is made on the node and exists only in the
+  kernel's device. It survives an agent restart, not a reboot. After a reboot
+  the connections wait for the control plane anyway, since the pods have new
+  addresses.
+  While the device exists, encryption stays required, whatever the agent has
+  been told; `DisableEncryption` removes it.
+- **MTU.** The device's MTU is the NIC's minus 60 (IPIP: minus 20). The pods
+  learn it through path MTU discovery, as they do for IPIP.
+- **What a node needs.** The kernel's `wireguard` module, one UDP port (the
+  same on every node) reachable from the other nodes, and a writable
+  `/proc/sys/net` or `net.ipv4.conf.all.rp_filter` set to 1 or 2:
+  reverse path filtering keeps the node's own stack from taking decrypted
+  packets while the datapath's program is not attached.

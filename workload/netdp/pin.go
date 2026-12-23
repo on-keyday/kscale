@@ -23,10 +23,10 @@ import (
 // restarted agent takes it over. The directory holds, while an object is
 // loaded:
 //
-//   - link_nic, link_veth_<host veth>: the tcx links (the NIC's ingress, each
-//     pod veth's egress program). A pinned link stays attached when the
+//   - link_nic, link_wg, link_veth_<host veth>: the tcx links (the ingress of
+//     the NIC and of the WireGuard device, each pod veth's egress program). A pinned link stays attached when the
 //     process that made it exits.
-//   - prog_netdp_ingress, prog_netdp_egress: the programs those links run, so
+//   - prog_netdp_ingress, prog_netdp_egress, prog_netdp_wg_ingress: the programs those links run, so
 //     a restarted agent can put them back if swapping in a new object fails.
 //   - map_<name>: every map of the object. The flow tables (flowTables) are
 //     what a restart would otherwise lose: the egress SNAT sessions and the
@@ -44,6 +44,7 @@ import (
 // restarted agent learns applies to the connections already open, too.
 const (
 	pinNIC      = "link_nic"
+	pinWG       = "link_wg"
 	pinVethPfx  = "link_veth_"
 	pinProgPfx  = "prog_"
 	pinMapPfx   = "map_"
@@ -64,7 +65,7 @@ const (
 //     pinned links keep running what they ran, untouched, until LoadObject
 //     swaps the new object in under them, carrying the flow tables it declares
 //     alike; the state starts empty, as without pins, but for the NIC the
-//     ingress link is on. Unload fences them.
+//     ingress link is on and whether encryption is required. Unload fences them.
 //
 // A pin that no longer names a live attachment (its veth went away, or was
 // made again under the same name) is removed.
@@ -157,6 +158,22 @@ func (d *Datapath) adoptLocked() error {
 			d.nicLink, d.nicIdx = l, idx
 			linkProgs[name] = prog
 			d.pins[path] = l
+		case name == pinWG:
+			l, idx, prog, err := loadPinnedTCX(path)
+			if err == nil && idx == 0 {
+				err = errors.New("its device is gone")
+			}
+			if err != nil {
+				if l != nil {
+					l.Close()
+				}
+				d.logger.Warn("netdp: pinned WireGuard ingress link not taken over", "pin", path, "error", err)
+				stale = append(stale, path)
+				continue
+			}
+			d.wgLink, d.wgIdx = l, idx
+			linkProgs[name] = prog
+			d.pins[path] = l
 		case strings.HasPrefix(name, pinVethPfx):
 			veth := strings.TrimPrefix(name, pinVethPfx)
 			l, idx, prog, err := loadPinnedTCX(path)
@@ -193,6 +210,14 @@ func (d *Datapath) adoptLocked() error {
 	if err != nil {
 		// The links keep what they run; LoadObject swaps under them.
 		d.frozen = coll
+		// The next object must not send in the clear because this one's
+		// state could not be read: the link alone says encryption is required.
+		var ignored []error
+		readArray(coll, xpeerCfg, &d.xcfg, &ignored)
+		if d.wgLink != nil {
+			d.xcfg = xpeerConfig{Required: 1, WGIfindex: d.wgIdx}
+		}
+		d.adoptWGLocked()
 		d.adoptNICLocked()
 		d.logger.Warn("netdp: pinned datapath runs on as it was, untouched, until an object loads (this agent cannot drive it)",
 			"dir", d.pinDir, "links", len(d.vethLinks)+btoi(d.nicLink != nil), "error", err)
@@ -201,6 +226,7 @@ func (d *Datapath) adoptLocked() error {
 	d.coll, d.object = coll, "pinned:"+d.pinDir
 	d.adoptedPeers = true
 	d.holdAdoptedRemoteLocked()
+	d.adoptWGLocked()
 	d.adoptNICLocked()
 	d.logger.Info("netdp: pinned datapath taken over", "dir", d.pinDir, "veths", len(d.vethLinks), "nic_ifindex", d.nicIdx,
 		"ports", len(d.in), "egress_allows", len(d.egress))
@@ -221,7 +247,7 @@ func (d *Datapath) adoptNICLocked() {
 		return
 	}
 	d.nic, d.cfg.NICIfindex = l.Attrs().Name, d.nicIdx
-	if err := errors.Join(d.refreshSNATLocked(), d.writeConfig()); err != nil {
+	if err := errors.Join(d.followNICLocked(), d.writeConfig()); err != nil {
 		d.logger.Warn("netdp: NIC of the pinned ingress link", "interface", d.nic, "error", err)
 	}
 }
@@ -281,7 +307,7 @@ func checkVeth(name string, ifindex uint32) error {
 // the maps checkPinnedSet requires the running programs to use.
 var readBackMaps = []string{"netdp_config", "netdp_flow_cfg", "netdp_snat_cfg", "netdp_lb_srcs", "netdp_ports_in", "netdp_ports_out",
 	"netdp_local_out", "netdp_local_addrs", "netdp_pod_veth", "netdp_egress_allow", "netdp_peer_ports", "netdp_peer_allow",
-	"netdp_xpeer_ports", "netdp_xpeer_pods"}
+	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg}
 
 // checkPinnedSet reports whether the pins are one object: every link runs the
 // pinned program of its hook, and every pinned map the agent drives or carries
@@ -292,8 +318,11 @@ var readBackMaps = []string{"netdp_config", "netdp_flow_cfg", "netdp_snat_cfg", 
 func checkPinnedSet(coll *ebpf.Collection, linkProgs map[string]ebpf.ProgramID) error {
 	ids := map[string]ebpf.ProgramID{}
 	used := map[ebpf.MapID]bool{}
-	for _, name := range []string{"netdp_ingress", "netdp_egress"} {
+	for _, name := range []string{"netdp_ingress", "netdp_egress", wgProg} {
 		p := coll.Programs[name]
+		if p == nil && name == wgProg {
+			continue // an object built before it
+		}
 		if p == nil {
 			return fmt.Errorf("program %s is not pinned", name)
 		}
@@ -313,8 +342,11 @@ func checkPinnedSet(coll *ebpf.Collection, linkProgs map[string]ebpf.ProgramID) 
 	}
 	for pin, prog := range linkProgs {
 		want := ids["netdp_egress"]
-		if pin == pinNIC {
+		switch pin {
+		case pinNIC:
 			want = ids["netdp_ingress"]
+		case pinWG:
+			want = ids[wgProg]
 		}
 		if prog != want {
 			return fmt.Errorf("%s runs program %d, not the pinned one (%d)", pin, prog, want)
@@ -370,12 +402,14 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	readSet(coll, "netdp_peer_allow", &s.peerAllow, &errs)
 	readHash(coll, "netdp_xpeer_ports", &s.xpeerIn, &errs)
 	readHash(coll, "netdp_xpeer_pods", &s.xpeerPods, &errs)
+	readArray(coll, xpeerCfg, &s.xcfg, &errs)
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
 	d.cfg, d.flow, d.snat, d.lbSrcs = s.cfg, s.flow, s.snat, s.lbSrcs
 	d.in, d.out, d.local, d.localAddrs, d.podVeth, d.egress = s.in, s.out, s.local, s.localAddrs, s.podVeth, s.egress
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = s.peerIn, s.peerAllow, s.xpeerIn, s.xpeerPods
+	d.xcfg = s.xcfg
 	return nil
 }
 
@@ -454,6 +488,11 @@ func (d *Datapath) pinObjectLocked() error {
 	for _, p := range []string{"netdp_ingress", "netdp_egress"} {
 		errs = append(errs, d.pinReplace(d.coll.Programs[p], filepath.Join(d.pinDir, pinProgPfx+p)))
 	}
+	if p, path := d.coll.Programs[wgProg], filepath.Join(d.pinDir, pinProgPfx+wgProg); p != nil {
+		errs = append(errs, d.pinReplace(p, path))
+	} else {
+		d.removePin(path) // of an earlier object
+	}
 	for name, m := range d.coll.Maps {
 		errs = append(errs, d.pinReplace(m, filepath.Join(d.pinDir, pinMapPfx+name)))
 	}
@@ -474,7 +513,7 @@ func (d *Datapath) pinObjectLocked() error {
 	return nil
 }
 
-// pinLinksLocked pins the NIC's link and every veth link, while an object
+// pinLinksLocked pins the links of the NIC, the WireGuard device and every veth, while an object
 // runs on them (the fence is never pinned: after Unload the pod guard takes
 // over when the agent exits).
 func (d *Datapath) pinLinksLocked() error {
@@ -485,6 +524,7 @@ func (d *Datapath) pinLinksLocked() error {
 	if d.nicLink != nil {
 		errs = append(errs, d.pinReplace(d.nicLink, filepath.Join(d.pinDir, pinNIC)))
 	}
+	errs = append(errs, d.pinWGLocked())
 	for name, l := range d.vethLinks {
 		errs = append(errs, d.pinReplace(l, filepath.Join(d.pinDir, pinVethPfx+name)))
 	}
@@ -505,6 +545,14 @@ func (d *Datapath) pinNICLocked() error {
 		return nil
 	}
 	return d.pinReplace(d.nicLink, filepath.Join(d.pinDir, pinNIC))
+}
+
+// pinWGLocked pins the WireGuard device's link, while an object runs.
+func (d *Datapath) pinWGLocked() error {
+	if d.pinDir == "" || d.coll == nil || d.wgLink == nil {
+		return nil
+	}
+	return d.pinReplace(d.wgLink, filepath.Join(d.pinDir, pinWG))
 }
 
 // unpinVethLocked and unpinNICLocked remove a link's pin, before the link is
@@ -533,7 +581,7 @@ func (d *Datapath) unpinAllLocked() {
 	}
 	for _, e := range entries {
 		n := e.Name()
-		if n == pinNIC || strings.HasPrefix(n, pinVethPfx) || strings.HasPrefix(n, pinProgPfx) || strings.HasPrefix(n, pinMapPfx) {
+		if n == pinNIC || n == pinWG || strings.HasPrefix(n, pinVethPfx) || strings.HasPrefix(n, pinProgPfx) || strings.HasPrefix(n, pinMapPfx) {
 			d.removePin(filepath.Join(d.pinDir, n))
 		}
 	}

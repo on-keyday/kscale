@@ -19,6 +19,11 @@
 //     or dropped, never left to the kernel.
 //     anything else -> TC_ACT_OK (popcache's kernel IPIP decap still handles it).
 //
+//   netdp_wg_ingress  (tcx ingress on the agent's WireGuard device, when peer
+//   connections across nodes must be encrypted; see below)
+//     a peer connection's packet -> as from IPIP above. Anything else ->
+//     TC_ACT_SHOT.
+//
 //   netdp_egress   (tcx ingress on each pod's host-side veth = what the pod sends)
 //     ARP -> TC_ACT_OK (the node resolves the pod's MAC).
 //     IPv4 whose source is not the pod IP bound to this veth (netdp_pod_veth)
@@ -92,15 +97,22 @@
 // (netdp_xpeer_flows). The owner's answer goes back in IPIP the same way; the
 // dialler's node delivers it on the recorded connection with its source turned
 // back into the gateway. As between the pods of one node, nothing else passes,
-// and every packet is checked again. The LAN between the nodes is trusted:
-// nothing is encrypted, as for the l4lb's IPIP. The outer header takes 20
+// and every packet is checked again. In IPIP the LAN between the nodes is
+// trusted: nothing is encrypted, as for the l4lb's IPIP, and whoever can send
+// from a node's address speaks for its pods. When the agent requires
+// encryption (netdp_xpeer_cfg), the packets go through a WireGuard device
+// instead, as they are, with no IPIP header: the device encrypts to the key of
+// the destination pod's node and accepts a source only from the key of its
+// node, and IPIP to a pod is dropped. The checks above stay the same.
+// The outer header takes 20
 // bytes the pod's link MTU (by default the NIC's) does not leave: a packet
 // that would not fit the NIC once encapsulated is not fragmented but answered,
 // before any rewrite, with ICMP Fragmentation Needed from the gateway carrying
 // the NIC's MTU minus 20 (xpeer_fit, too_big_answer), so the pod's path MTU
 // discovery learns the tunnel's MTU (RFC 4459, RFC 1191): TCP sizes its
 // segments by it, a UDP socket that sets DF on everything (IP_PMTUDISC_DO)
-// gets EMSGSIZE for larger datagrams. A UDP socket on the default
+// gets EMSGSIZE for larger datagrams. For WireGuard the same answer carries its
+// device's MTU (the NIC's minus 60). A UDP socket on the default
 // (IP_PMTUDISC_WANT) fragments them itself, and fragments are not passed
 // (above). GSO segments that fit are sized on the way out instead.
 //
@@ -550,6 +562,23 @@ struct {
   __type(key, __u32);
   __type(value, __u32);
 } netdp_xpeer_pods SEC(".maps");
+
+// How the packets between the nodes travel, set by the agent (wg.go). All zero:
+// IPIP. required: only through the WireGuard device wg_ifindex, whose peers are
+// the nodes' keys; IPIP is then neither sent nor accepted for a pod, and with
+// wg_ifindex 0 nothing passes (fail closed). There is no "WireGuard if the
+// other node has a key": that would send in the clear without anyone noticing.
+struct xpeer_cfg {
+  __u32 required;
+  __u32 wg_ifindex;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct xpeer_cfg);
+} netdp_xpeer_cfg SEC(".maps");
 
 // A connection a pod on another node opened to a peer port here, keyed like
 // netdp_peer_flows (client = the remote dialler, pod = the owner here). Value:
@@ -1135,15 +1164,25 @@ enum fit {
 // shorter shrink (ipip_encap: the pod's link MTU is the NIC's); anything else
 // (UDP GSO, whose segment size is the datagram boundary, or a pod MTU above
 // the NIC's) is answered.
-static __always_inline enum fit xpeer_fit(struct __sk_buff *skb, __u32 nic, __u8 proto, __u32 *pmtu, __u64 *flags) {
+// With wg set, the packet goes to that WireGuard device instead: its MTU is the
+// NIC's minus what WireGuard adds, so the packet itself must fit it, and
+// segments that do not are answered (nothing here shrinks them).
+static __always_inline enum fit xpeer_fit(struct __sk_buff *skb, __u32 nic, __u32 wg, __u8 proto, __u32 *pmtu,
+                                          __u64 *flags) {
   *flags = 0;
   *pmtu = 0;
   __u32 mtu = 0;
+  __u32 add = wg ? 0 : sizeof(struct iphdr);
   // len_diff 20 on the frame as the pod sent it. A GSO packet passes here
-  // (flags 0): segmentation sizes its segments.
-  long rc = bpf_check_mtu(skb, nic, &mtu, sizeof(struct iphdr), 0);
-  if (rc < 0 || mtu <= sizeof(struct iphdr)) return FIT;
-  *pmtu = mtu - sizeof(struct iphdr);
+  // (flags 0): segmentation sizes its segments. A WireGuard device has no
+  // Ethernet header, so the frame's does not count there.
+  long rc;
+  if (wg)
+    rc = bpf_check_mtu(skb, wg, &mtu, -(int)ETH_HLEN, 0);
+  else
+    rc = bpf_check_mtu(skb, nic, &mtu, sizeof(struct iphdr), 0);
+  if (rc < 0 || mtu <= add) return FIT;
+  *pmtu = mtu - add;
   if (rc > 0) return FIT_ANSWER;
   __u32 gso = skb->gso_size;
   if (gso == 0) return FIT;
@@ -1156,10 +1195,11 @@ static __always_inline enum fit xpeer_fit(struct __sk_buff *skb, __u32 nic, __u8
   } else {
     seg += sizeof(struct udphdr);
   }
-  if (seg + sizeof(struct iphdr) <= mtu) {
+  if (seg + add <= mtu) {
     *flags = BPF_F_ADJ_ROOM_FIXED_GSO;
     return FIT;
   }
+  if (wg) return FIT_ANSWER;
   return proto == IPPROTO_TCP && seg <= mtu ? FIT : FIT_ANSWER;
 }
 
@@ -1287,11 +1327,19 @@ err:
   return TC_ACT_SHOT;
 }
 
-// xpeer_out returns where this node's encapsulated packets leave from: the
-// outer source (the egress SNAT address, the bound NIC's primary IPv4) and the
-// NIC, or 0 when either is unset.
-static __always_inline int xpeer_out(__u64 *src, __u64 *nic) {
+// xpeer_out returns where this node's packets to other nodes leave: in IPIP
+// (*wg = 0), the outer source (the egress SNAT address, the bound NIC's primary
+// IPv4) and the NIC; when encryption is required, the WireGuard device (*wg).
+// 0 when what it needs is unset: nothing leaves then.
+static __always_inline int xpeer_out(__u64 *src, __u64 *nic, __u64 *wg) {
   __u32 zero = 0;
+  *src = *nic = *wg = 0;
+  struct xpeer_cfg *xc = bpf_map_lookup_elem(&netdp_xpeer_cfg, &zero);
+  if (!xc) return 0;
+  if (xc->required) {
+    *wg = xc->wg_ifindex;
+    return *wg != 0;
+  }
   struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
   struct config *cfg = get_config();
   if (!sc || sc->snat_ip == 0 || !cfg || cfg->nic_ifindex == 0) return 0;
@@ -1300,11 +1348,29 @@ static __always_inline int xpeer_out(__u64 *src, __u64 *nic) {
   return 1;
 }
 
+// xpeer_send sends a pod's packet, addressed to a pod of another node, to that
+// node: in IPIP out of the NIC, or as it is into the WireGuard device, which
+// encrypts it to the key that holds the destination (its AllowedIPs, kept by
+// the agent) and drops it when none does. Returns the verdict.
+static __always_inline int xpeer_send(struct __sk_buff *skb, __u64 out_ip, __u64 node_ip, __u64 nic, __u64 wg,
+                                      __u64 gso_flags, __u32 counter) {
+  if (wg) {
+    count(counter);
+    return bpf_redirect(wg, 0);
+  }
+  if (ipip_encap(skb, out_ip, node_ip, gso_flags)) {
+    count(C_OUT_ERR);
+    return TC_ACT_SHOT;
+  }
+  count(counter);
+  return bpf_redirect_neigh(nic, NULL, 0, 0);
+}
+
 // xpeer_request passes a pod's TCP/UDP packet to gateway:port on to a pod of
 // another node that owns that peer port (netdp_xpeer_ports), when the owner's
 // declaration names the sender: DNAT gateway -> owner pod IP (the port and the
-// sender's address stay), then IPIP to the owner's node (netdp_xpeer_pods) out
-// of the bound NIC. Records the connection in netdp_peer_flows, as for an owner
+// sender's address stay), then on to the owner's node (netdp_xpeer_pods,
+// xpeer_send). Records the connection in netdp_peer_flows, as for an owner
 // on this node, so the answer may come back. Anything else is dropped.
 static __always_inline int xpeer_request(struct __sk_buff *skb, struct ethhdr *eth, struct iphdr *ip,
                                          struct l4_ports *l4, void *data_end, __u8 proto, struct l4_csum *l4c) {
@@ -1320,16 +1386,17 @@ static __always_inline int xpeer_request(struct __sk_buff *skb, struct ethhdr *e
   __u32 o = dst_ip;
   __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &o);
   if (!node) goto deny;
-  __u64 node_ip = *node, out_ip, nic;
+  __u64 node_ip = *node, out_ip, nic, wg;
   opaque64(node_ip);
-  if (!xpeer_out(&out_ip, &nic)) goto deny;
+  if (!xpeer_out(&out_ip, &nic, &wg)) goto deny;
   opaque64(out_ip);
   opaque64(nic);
+  opaque64(wg);
   // Sized before anything is rewritten: a packet too big is answered as the
   // pod sent it (to the gateway), which is what its socket knows.
   __u32 pmtu;
   __u64 gso_flags;
-  enum fit fit = xpeer_fit(skb, nic, proto, &pmtu, &gso_flags);
+  enum fit fit = xpeer_fit(skb, nic, wg, proto, &pmtu, &gso_flags);
   if (fit != FIT) return too_big_answer(skb, pmtu);
   opaque64(gso_flags);
   int pure_syn = 0;
@@ -1345,9 +1412,7 @@ static __always_inline int xpeer_request(struct __sk_buff *skb, struct ethhdr *e
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, gw, daddr, sizeof(daddr))) goto err;
   if (bpf_l4_csum_replace(skb, l4c->off, gw, daddr, l4c->flags)) goto err;
   if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &daddr, sizeof(daddr), 0)) goto err;
-  if (ipip_encap(skb, out_ip, node_ip, gso_flags)) goto err;
-  count(C_XPEER_OUT);
-  return bpf_redirect_neigh(nic, NULL, 0, 0);
+  return xpeer_send(skb, out_ip, node_ip, nic, wg, gso_flags, C_XPEER_OUT);
 err:
   count(C_OUT_ERR);
   return TC_ACT_SHOT;
@@ -1461,8 +1526,8 @@ deny:
 // xpeer_reply passes a pod's TCP/UDP packet to a pod of another node
 // (netdp_xpeer_pods) only as the answer on a connection that pod opened to
 // one of this pod's peer ports, still allowed, seen recently and from the
-// node that still runs the dialler: IPIP to that node out of the bound NIC,
-// the addresses unchanged (the dialler's node turns the source back into the
+// node that still runs the dialler: on to that node (xpeer_send), the
+// addresses unchanged (the dialler's node turns the source back into the
 // gateway). Anything else is dropped: a pod reaches a pod of another node only
 // through that pod's peer ports.
 static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, struct l4_ports *l4, void *data_end,
@@ -1492,25 +1557,31 @@ static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, 
   __u32 dialler = peer_ip;
   __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &dialler);
   if (!node || *node != xf->node_ip) goto deny;
-  __u64 node_ip = *node, out_ip, nic;
+  __u64 node_ip = *node, out_ip, nic, wg;
   opaque64(node_ip);
-  if (!xpeer_out(&out_ip, &nic)) goto deny;
+  if (!xpeer_out(&out_ip, &nic, &wg)) goto deny;
   opaque64(out_ip);
   opaque64(nic);
+  opaque64(wg);
   __u32 pmtu;
   __u64 gso_flags;
-  enum fit fit = xpeer_fit(skb, nic, proto, &pmtu, &gso_flags);
+  enum fit fit = xpeer_fit(skb, nic, wg, proto, &pmtu, &gso_flags);
   if (fit != FIT) return too_big_answer(skb, pmtu);
   opaque64(gso_flags);
-  if (ipip_encap(skb, out_ip, node_ip, gso_flags)) {
-    count(C_OUT_ERR);
-    return TC_ACT_SHOT;
-  }
-  count(C_XPEER_REPLY);
-  return bpf_redirect_neigh(nic, NULL, 0, 0);
+  return xpeer_send(skb, out_ip, node_ip, nic, wg, gso_flags, C_XPEER_REPLY);
 deny:
   count(C_OUT_DENIED);
   return TC_ACT_SHOT;
+}
+
+// xpeer_unwrap makes a packet from another node the frame a pod's veth takes,
+// Ethernet + IPv4 + L4 (the caller fills in the MACs): it strips the outer IPv4
+// header, or, from the WireGuard device, puts an Ethernet header in front.
+static __always_inline int xpeer_unwrap(struct __sk_buff *skb, int wg) {
+  if (!wg) return ipip_decap(skb);
+  __u16 proto = bpf_htons(ETH_P_IP);
+  if (bpf_skb_change_head(skb, ETH_HLEN, 0)) return -1;
+  return bpf_skb_store_bytes(skb, __builtin_offsetof(struct ethhdr, h_proto), &proto, sizeof(proto), 0);
 }
 
 // xpeer_ingress takes IPIP from the NIC whose inner destination is a pod of
@@ -1528,21 +1599,35 @@ deny:
 //     (netdp_xpeer_flows, netdp_xpeer_flows_syn) so the owner may answer.
 // Anything else is dropped: from an undeclared node, a source its node does
 // not run, to a port the destination did not declare for the source.
+//
+// outer is NULL for a packet from the WireGuard device (netdp_wg_ingress): the
+// bare inner packet, whose source WireGuard has checked against the key it was
+// decrypted with. That key's AllowedIPs are the pods netdp_xpeer_pods places on
+// the key's node, so the map alone then names the node. When encryption is
+// required, IPIP is refused: its outer source proves nothing.
 static __always_inline int xpeer_ingress(struct __sk_buff *skb, struct iphdr *outer, struct iphdr *inner,
                                          void *data_end) {
+  int wg = outer == NULL;
+  __u32 zero = 0;
+  struct xpeer_cfg *xc = bpf_map_lookup_elem(&netdp_xpeer_cfg, &zero);
+  if (!xc || (!wg && xc->required)) goto deny;
   if (!plain_ipv4(inner)) goto deny;
   __u8 proto = inner->protocol;
   struct l4_csum l4c;
   struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
   if (!l4) goto deny;
   // Kept across helper calls: 64-bit, so their spills stay 64-bit (see egress_snat).
-  __u64 node_ip = outer->saddr, src_ip = inner->saddr, dst_ip = inner->daddr;
-  opaque64(node_ip);
+  __u64 node_ip = wg ? 0 : outer->saddr, src_ip = inner->saddr, dst_ip = inner->daddr;
   opaque64(src_ip);
   opaque64(dst_ip);
   __u32 src = src_ip;
   __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &src);
-  if (!node || *node != (__u32)node_ip) goto deny;
+  if (!node) goto deny;
+  if (wg)
+    node_ip = *node;
+  else if (*node != (__u32)node_ip)
+    goto deny;
+  opaque64(node_ip);
   // The agent keeps the remote pods apart from the pods here; checked anyway.
   if (bpf_map_lookup_elem(&netdp_pod_veth, &src)) goto deny;
   int pure_syn = 0;
@@ -1575,7 +1660,7 @@ static __always_inline int xpeer_ingress(struct __sk_buff *skb, struct iphdr *ou
       opaque64(ifindex);
       __builtin_memcpy(macs, pf->pod_mac, ETH_ALEN);
       __builtin_memcpy(macs + ETH_ALEN, pf->host_mac, ETH_ALEN);
-      if (ipip_decap(skb)) goto err;
+      if (xpeer_unwrap(skb, wg)) goto err;
       __u32 gw = PEER_GW_ADDR, own = src_ip;
       if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, own, gw, sizeof(gw))) goto err;
       if (bpf_l4_csum_replace(skb, l4c.off, own, gw, l4c.flags)) goto err;
@@ -1616,7 +1701,7 @@ static __always_inline int xpeer_ingress(struct __sk_buff *skb, struct iphdr *ou
     else if (now - xf->seen > FLOW_REFRESH_NS)
       xf->seen = now;
   }
-  if (ipip_decap(skb)) goto err;
+  if (xpeer_unwrap(skb, wg)) goto err;
   if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
   count(C_XPEER_IN);
   return bpf_redirect_peer(ifindex, 0);
@@ -1738,6 +1823,30 @@ int netdp_ingress(struct __sk_buff *skb) {
   return bpf_redirect_peer(ifindex, 0);
 err:
   count(C_IN_ERR);
+  return TC_ACT_SHOT;
+}
+
+// netdp_wg_ingress takes what the WireGuard device decrypted: bare IPv4
+// packets, no Ethernet header. Only peer connections come this way, so
+// everything xpeer_ingress does not deliver is dropped here: nothing from
+// another node's key reaches the node's own stack.
+SEC("tc")
+int netdp_wg_ingress(struct __sk_buff *skb) {
+  if (skb->protocol != bpf_htons(ETH_P_IP)) goto deny;
+  // The headers are read in place, the longest being IPv4 + TCP. A packet
+  // shorter than that is pulled whole: l4_header then decides.
+  __u32 hdrs = sizeof(struct iphdr) + sizeof(struct tcphdr);
+  if ((void *)(long)skb->data + hdrs > (void *)(long)skb->data_end && bpf_skb_pull_data(skb, hdrs))
+    bpf_skb_pull_data(skb, 0);
+  struct iphdr *ip = (void *)(long)skb->data;
+  void *data_end = (void *)(long)skb->data_end;
+  if ((void *)(ip + 1) > data_end) goto deny;
+  // A pod of this node, as on the NIC: an answer or a peer port needs one.
+  __u32 dst = ip->daddr;
+  if (!bpf_map_lookup_elem(&netdp_pod_veth, &dst)) goto deny;
+  return xpeer_ingress(skb, NULL, ip, data_end);
+deny:
+  count(C_XPEER_IN_DENIED);
   return TC_ACT_SHOT;
 }
 
