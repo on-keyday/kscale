@@ -100,7 +100,7 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 			failed = append(failed, cn+": cert "+err.Error())
 			continue
 		}
-		if _, err := dp.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: keyName, SaveAs: keyName, Content: res.KeyPEM, Digest: cplanefile.Digest(res.KeyPEM)}); err != nil {
+		if _, err := dp.SendFile(ctx, keyFileRequest(keyName, res.KeyPEM)); err != nil {
 			h.Logger.Error("acme: distribute key failed", "node", cn, "error", err)
 			failed = append(failed, cn+": key "+err.Error())
 			continue
@@ -143,6 +143,21 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 		Status:        status,
 		DistributedTo: distributed,
 	}, nil
+}
+
+// keyFileRequest builds the SendFile that puts a certificate's private key on a node.
+// Private makes the agent write it 0600 — readable by the agent's user alone — rather
+// than the 0644 an unflagged file gets, which every other user on that node could read.
+// edge_certificate flags the same kind of file the same way. The certificate itself is
+// public and is sent without the flag.
+func keyFileRequest(name string, keyPEM []byte) *pb.DataplaneServiceSendFileRequest {
+	return &pb.DataplaneServiceSendFileRequest{
+		FileName: name,
+		SaveAs:   name,
+		Content:  keyPEM,
+		Digest:   cplanefile.Digest(keyPEM),
+		Private:  true,
+	}
 }
 
 func (h *Handlers) getCertificate(ctx context.Context, domains []string, req *pbaccess.ResourceAcmeActionObtainArgsDTO) (*encrypt.AcmeResponse, error) {
