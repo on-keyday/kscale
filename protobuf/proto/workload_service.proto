@@ -51,6 +51,10 @@ message WorkloadServiceContainerSpec {
     // the attempt. A push of the same declaration at the same revision does not
     // try a rolled back update again; one at a new revision does.
     uint64 revision = 22;
+    // "" / "runtime-default" (the runtime's seccomp profile) | "unconfined". An
+    // agent without this field runs every container unconfined, so the control
+    // plane sends "unconfined" to it all the same (reconcile.ContainerWithheld).
+    string seccomp = 23;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

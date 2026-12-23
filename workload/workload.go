@@ -117,6 +117,14 @@ type Spec struct {
 	// sent with it to name the attempt. Neither is part of the spec hash.
 	UpdateDeadline uint32 `json:"update_deadline,omitempty"`
 	Revision       uint64 `json:"revision,omitempty"`
+	// Seccomp is the system call filter: "" / "runtime-default" (the runtime's
+	// profile) or "unconfined" (security.go).
+	Seccomp string `json:"seccomp,omitempty"`
+	// Unfiltered is never declared: the engine sets it on the last healthy
+	// declaration (rollout.go) if that sets no Seccomp and was healthy in a
+	// container without the filter, so that going back to it runs what was
+	// healthy. Not part of the spec hash: the declaration is the same one.
+	Unfiltered bool `json:"unfiltered,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -220,6 +228,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := ValidateCapabilities(s.Capabilities); err != nil {
+		return err
+	}
+	if err := ValidateSeccomp(s.Seccomp); err != nil {
 		return err
 	}
 	if _, err := ParseEnvFiles(s.EnvFiles); err != nil {
@@ -902,8 +913,8 @@ func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount,
 		Envs:        envs,
 		Mounts:      mounts,
 		CDIDevices:  cdiDevices(spec.Devices),
-		Linux:       linuxConfig(spec.Capabilities, createResources(spec.Limits())),
-		Labels:      map[string]string{labelManaged: "true", labelSpecHash: hash},
+		Linux:       linuxConfig(spec),
+		Labels:      map[string]string{labelManaged: "true", labelSpecHash: hash, labelSeccomp: spec.seccompMode()},
 		Annotations: lin.annotations(),
 	}
 }
@@ -1153,6 +1164,13 @@ func specHash(s Spec) string {
 			write(ref, tag)
 		}
 	}
+	if s.Seccomp != "" {
+		// "" and "runtime-default" run alike but hash apart. "" keeps the hash from
+		// when it meant unconfined, so an agent upgrade recreates nothing and the
+		// filter comes with the next recreate; declaring "runtime-default" is how
+		// one container gets it now.
+		write("seccomp", s.Seccomp)
+	}
 	// A field left out here must be taken from the current declaration by
 	// rollbackSpec (rollout.go).
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
@@ -1161,6 +1179,7 @@ func specHash(s Spec) string {
 	// CPU and memory limits too: they are changed in place (limits.go), and
 	// leaving them out keeps every container's hash from before they existed.
 	// UpdateDeadline and Revision say how the update is judged, not what runs.
+	// Unfiltered is absent as well: it is not the declaration's.
 	// The log file (logs.go) is the agent's setting, not the spec's.
 	// 32 hex chars (128 bit) — collision-safe and within CRI's 63-char label limit.
 	return hex.EncodeToString(h.Sum(nil))[:32]

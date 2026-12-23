@@ -155,6 +155,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.UpdateDeadline = uint32(n)
 		}
+		dto.Seccomp = args["seccomp"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

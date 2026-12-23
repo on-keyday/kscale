@@ -36,6 +36,7 @@ type WorkloadServiceContainerSpec struct {
 	PeerPorts          []string `json:"peer_ports,omitempty"`
 	UpdateDeadline     uint32   `json:"update_deadline,omitempty"`
 	Revision           uint64   `json:"revision,omitempty"`
+	Seccomp            string   `json:"seccomp,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -233,6 +234,12 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Seccomp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Seccomp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -434,6 +441,12 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Seccomp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Seccomp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -632,6 +645,12 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Seccomp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Seccomp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -835,6 +854,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(23)
+	if len(p.Seccomp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Seccomp))})
+		field.SetValueData([]byte(p.Seccomp))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1028,6 +1056,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(23)
+	if len(p.Seccomp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Seccomp))})
+		field.SetValueData([]byte(p.Seccomp))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1267,6 +1304,17 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(23)
+	if len(p.Seccomp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Seccomp))})
+		field.SetValueData([]byte(p.Seccomp))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

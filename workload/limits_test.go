@@ -28,8 +28,8 @@ func TestNoLimitsNoResources(t *testing.T) {
 	if err := applySettled(ctx, e, []Spec{nginx()}); err != nil {
 		t.Fatal(err)
 	}
-	if lc := f.linux[f.byName("web").Id]; lc != nil {
-		t.Fatalf("Linux config set without limits or capabilities: %+v", lc)
+	if lc := f.linux[f.byName("web").Id]; lc.Resources != nil {
+		t.Fatalf("resources set without limits: %+v", lc)
 	}
 	if err := e.Converge(ctx); err != nil {
 		t.Fatal(err)

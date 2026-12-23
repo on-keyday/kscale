@@ -34,19 +34,52 @@ func ValidateCapabilities(caps []string) error {
 	return nil
 }
 
-// linuxConfig is the container's CRI Linux section: added capabilities and
-// resource limits. nil when there is neither, as before either existed.
-func linuxConfig(caps []string, res *criapi.LinuxContainerResources) *criapi.LinuxContainerConfig {
-	if len(caps) == 0 && res == nil {
+// Seccomp modes (Spec.Seccomp). "" runs as SeccompRuntimeDefault too, but has
+// its own spec hash: the one a container had before the field existed, when
+// every container ran unconfined.
+const (
+	SeccompRuntimeDefault = "runtime-default" // the container runtime's own profile
+	SeccompUnconfined     = "unconfined"      // no system call filter
+)
+
+// labelSeccomp is the seccomp mode a container was created with. A container
+// without it is from an agent that predates the field, so unconfined.
+const labelSeccomp = "kscale-seccomp"
+
+// ValidateSeccomp accepts "" and the two modes. A profile file on the node
+// (CRI's Localhost) is not offered: nothing delivers one there.
+func ValidateSeccomp(mode string) error {
+	switch mode {
+	case "", SeccompRuntimeDefault, SeccompUnconfined:
 		return nil
 	}
-	lc := &criapi.LinuxContainerConfig{Resources: res}
-	if len(caps) > 0 {
-		lc.SecurityContext = &criapi.LinuxContainerSecurityContext{
-			Capabilities: &criapi.Capability{AddCapabilities: append([]string(nil), caps...)},
-		}
+	return fmt.Errorf("seccomp %q: want %s (the default) or %s", mode, SeccompRuntimeDefault, SeccompUnconfined)
+}
+
+// seccompMode is the mode a container of s is created with.
+func (s Spec) seccompMode() string {
+	switch {
+	case s.Seccomp != "":
+		return s.Seccomp
+	case s.Unfiltered:
+		return SeccompUnconfined
 	}
-	return lc
+	return SeccompRuntimeDefault
+}
+
+// linuxConfig is the container's CRI Linux section: the seccomp profile, added
+// capabilities and resource limits. The profile is always stated: what the
+// runtime does without one is up to the node's configuration.
+func linuxConfig(spec Spec) *criapi.LinuxContainerConfig {
+	profile := criapi.SecurityProfile_RuntimeDefault
+	if spec.seccompMode() == SeccompUnconfined {
+		profile = criapi.SecurityProfile_Unconfined
+	}
+	sc := &criapi.LinuxContainerSecurityContext{Seccomp: &criapi.SecurityProfile{ProfileType: profile}}
+	if len(spec.Capabilities) > 0 {
+		sc.Capabilities = &criapi.Capability{AddCapabilities: append([]string(nil), spec.Capabilities...)}
+	}
+	return &criapi.LinuxContainerConfig{Resources: createResources(spec.Limits()), SecurityContext: sc}
 }
 
 // maxEnvFileBytes caps one env file: these hold a key or a token, not data.

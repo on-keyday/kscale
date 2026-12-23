@@ -13,6 +13,7 @@ import (
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	framewire "github.com/on-keyday/kscale/rpc/wire"
+	"github.com/on-keyday/kscale/workload"
 )
 
 // fakeAgent stands in for a node's workload agent. Its spec fields come from
@@ -313,7 +314,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 22 {
+	if len(all) != 23 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {
@@ -388,5 +389,29 @@ func TestRevisionIsSentOnlyWithUpdateDeadline(t *testing.T) {
 	}
 	if reason, withheld := ContainerWithheld(spec, LegacyContainerSpecFields()); !withheld || !strings.Contains(reason, "update_deadline") {
 		t.Fatalf("withheld %v: %q", withheld, reason)
+	}
+}
+
+// An agent without the seccomp field runs every container unconfined: a
+// container that declares just that is sent to it, one that declares the filter
+// is not.
+func TestSeccompUnconfinedIsSentToAnOlderAgent(t *testing.T) {
+	old := AllContainerSpecFields()
+	delete(old, seccompSpecField)
+	if name := containerSpecFieldNames()[seccompSpecField]; name != "seccomp" {
+		t.Fatalf("field %d is %q", seccompSpecField, name)
+	}
+	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Image: "img", Seccomp: workload.SeccompUnconfined}
+	spec := ContainerSpecOf(item)
+	if reason, withheld := ContainerWithheld(spec, old); withheld || spec.Seccomp != workload.SeccompUnconfined {
+		t.Fatalf("unconfined withheld: %q (spec %+v)", reason, spec)
+	}
+	item.UpdateDeadline = 60
+	if reason, withheld := ContainerWithheld(ContainerSpecOf(item), LegacyContainerSpecFields()); !withheld || strings.Contains(reason, "seccomp") {
+		t.Fatalf("another unknown field: withheld %v, %q", withheld, reason)
+	}
+	item.Seccomp, item.UpdateDeadline = workload.SeccompRuntimeDefault, 0
+	if reason, withheld := ContainerWithheld(ContainerSpecOf(item), old); !withheld || !strings.Contains(reason, "seccomp") {
+		t.Fatalf("runtime-default: withheld %v, %q", withheld, reason)
 	}
 }

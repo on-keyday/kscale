@@ -79,6 +79,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		Egress:             req.Egress,
 		PeerPorts:          req.PeerPorts,
 		UpdateDeadline:     req.UpdateDeadline,
+		Seccomp:            req.Seccomp,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -109,6 +110,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		Revision:           obj.Revision,
 		PeerPorts:          req.PeerPorts,
 		UpdateDeadline:     req.UpdateDeadline,
+		Seccomp:            req.Seccomp,
 	}
 	h.mu.Unlock()
 	h.notify()

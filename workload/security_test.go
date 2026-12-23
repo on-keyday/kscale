@@ -39,16 +39,73 @@ func TestCapabilitiesPassedToCRI(t *testing.T) {
 	}
 }
 
-// Without capabilities the request carries no Linux config, exactly as before.
-func TestNoCapabilitiesLeavesLinuxUnset(t *testing.T) {
-	f := newFake()
-	e := NewEngine(f, nil, WithVolumeRoot(t.TempDir()))
-	defer e.Close()
-	if err := applySettled(context.Background(), e, []Spec{nginx()}); err != nil {
+// Every container states its seccomp profile, and only what was declared besides.
+func TestSeccompPassedToCRI(t *testing.T) {
+	for mode, want := range map[string]criapi.SecurityProfile_ProfileType{
+		"":                    criapi.SecurityProfile_RuntimeDefault,
+		SeccompRuntimeDefault: criapi.SecurityProfile_RuntimeDefault,
+		SeccompUnconfined:     criapi.SecurityProfile_Unconfined,
+	} {
+		f := newFake()
+		e := NewEngine(f, nil, WithVolumeRoot(t.TempDir()))
+		defer e.Close()
+		s := nginx()
+		s.Seccomp = mode
+		if err := applySettled(context.Background(), e, []Spec{s}); err != nil {
+			t.Fatal(err)
+		}
+		c := f.byName("web")
+		lc := f.linux[c.Id]
+		if lc == nil || lc.SecurityContext == nil || lc.SecurityContext.Seccomp == nil {
+			t.Fatalf("%q: no seccomp profile in the CRI request: %+v", mode, lc)
+		}
+		sc := lc.SecurityContext
+		if sc.Seccomp.ProfileType != want || c.Labels[labelSeccomp] != s.seccompMode() {
+			t.Fatalf("%q: profile %v, label %q", mode, sc.Seccomp.ProfileType, c.Labels[labelSeccomp])
+		}
+		if sc.Capabilities != nil || sc.NoNewPrivs || lc.Resources != nil {
+			t.Fatalf("%q: more than the profile is set: %+v", mode, lc)
+		}
+	}
+}
+
+// RuntimeDefault is the enum's zero, so its message is empty: it must still be
+// on the wire, or the runtime would see no profile and run unconfined.
+func TestSeccompDefaultIsOnTheWire(t *testing.T) {
+	b, err := linuxConfig(nginx()).Append(nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if lc := f.linux[f.byName("web").Id]; lc != nil {
-		t.Fatalf("Linux config set without capabilities: %+v", lc)
+	var got criapi.LinuxContainerConfig
+	if err := got.Decode(b); err != nil {
+		t.Fatal(err)
+	}
+	if got.SecurityContext == nil || got.SecurityContext.Seccomp == nil {
+		t.Fatalf("decoded %+v: the profile was not encoded", got.SecurityContext)
+	}
+}
+
+func TestSeccompModesRejected(t *testing.T) {
+	for _, m := range []string{"RuntimeDefault", "runtime/default", "Unconfined", "localhost", "none", " "} {
+		s := nginx()
+		s.Seccomp = m
+		if s.Validate() == nil {
+			t.Errorf("seccomp %q accepted", m)
+		}
+	}
+}
+
+// Without the field the hash is the one from before it existed (a constant from
+// that build), so an agent upgrade recreates nothing; each declared mode differs.
+func TestSeccompHash(t *testing.T) {
+	s := nginx()
+	if got := specHash(s); got != "c4458603a076274d3595873055114d66" {
+		t.Fatalf("hash without seccomp = %s: running containers would be recreated", got)
+	}
+	rd, un := s, s
+	rd.Seccomp, un.Seccomp = SeccompRuntimeDefault, SeccompUnconfined
+	if specHash(s) == specHash(rd) || specHash(s) == specHash(un) || specHash(rd) == specHash(un) {
+		t.Fatal("the seccomp modes must hash apart: a change must recreate the container")
 	}
 }
 

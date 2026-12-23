@@ -196,6 +196,7 @@ message ResourceContainerActionApplyArgsDTO {
     bool expect_absent = 22;
     repeated string peer_ports = 23;
     uint32 update_deadline = 24;
+    string seccomp = 25;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1055,6 +1056,7 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string pushed_to = 23;
     repeated string pending_on = 24;
     uint32 update_deadline = 25;
+    string seccomp = 26;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1089,6 +1091,7 @@ message ResourceContainerActionGetResponseDTO {
     uint64 revision = 21;
     repeated string peer_ports = 22;
     uint32 update_deadline = 23;
+    string seccomp = 24;
 }
 
 message ResourceContainerActionListResponseDTO {

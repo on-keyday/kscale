@@ -3,6 +3,8 @@ package workload_test
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,5 +87,49 @@ func TestRealConverge(t *testing.T) {
 	}
 	if list, _ := e.List(ctx); len(list) != 0 {
 		t.Fatalf("container not removed: %+v", list)
+	}
+}
+
+// TestRealSeccomp reads the Seccomp mode a container sees under each declared
+// one. Same requirements as TestRealConverge; the volume root must be a path the
+// runtime sees too.
+func TestRealSeccomp(t *testing.T) {
+	socket := os.Getenv("CRI_SOCKET")
+	if socket == "" {
+		t.Skip("set CRI_SOCKET to run against a real containerd")
+	}
+	root := t.TempDir()
+	e := workload.NewEngine(cri.NewClient(socket, nil), nil, workload.WithVolumeRoot(root))
+	defer e.Close()
+	ctx := context.Background()
+	defer func() {
+		if err := e.Apply(context.Background(), nil); err != nil {
+			t.Logf("cleanup: %v", err)
+		}
+	}()
+	out := filepath.Join(root, "out", "mode")
+	for _, c := range []struct{ mode, want string }{
+		{"", "2"}, {workload.SeccompUnconfined, "0"}, {workload.SeccompRuntimeDefault, "2"},
+	} {
+		_ = os.Remove(out)
+		spec := workload.Spec{
+			Name: "kscale-seccomp-selftest", Image: "docker.io/library/busybox:latest", Restart: "always",
+			Volumes: []string{"out:/out"}, Seccomp: c.mode,
+			Command: []string{"sh", "-c", `grep ^Seccomp: /proc/self/status > /out/tmp; mv /out/tmp /out/mode; exec sleep 3600`},
+		}
+		if err := e.Apply(ctx, []workload.Spec{spec}); err != nil {
+			t.Fatalf("%q: Apply: %v", c.mode, err)
+		}
+		var got []byte
+		for deadline := time.Now().Add(60 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+			if err := e.Converge(ctx); err != nil {
+				t.Fatalf("%q: Converge: %v", c.mode, err)
+			}
+			got, _ = os.ReadFile(out)
+		}
+		if f := strings.Fields(string(got)); len(f) != 2 || f[1] != c.want {
+			t.Fatalf("seccomp %q: the container sees %q, want mode %s", c.mode, got, c.want)
+		}
+		t.Logf("seccomp %q: %s", c.mode, strings.TrimSpace(string(got)))
 	}
 }

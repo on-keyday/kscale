@@ -933,6 +933,15 @@ resources:
               # as declared whatever happens. Needs restart "always".
               - name: update_deadline
                 type: uint32
+              # seccomp: the container's system call filter. "" and
+              # "runtime-default" are the container runtime's own profile (it
+              # refuses io_uring, among others); "unconfined" is no filter, for a
+              # container that needs a refused call. Changing it recreates the
+              # container. "" also covers containers created when there was no
+              # filter: those get it at their next recreate, or at once by
+              # declaring "runtime-default". docs/container-seccomp.md.
+              - name: seccomp
+                type: string
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

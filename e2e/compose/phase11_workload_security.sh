@@ -22,6 +22,9 @@
 #     workload-secret get/list and container get never show the value; updating
 #     the value recreates the container with the new one; an apply without a
 #     value keeps it; deleting a secret a container references is refused.
+#   - a container runs under the runtime's seccomp profile by default (Seccomp: 2
+#     in /proc/self/status), and one declared unconfined does not; changing the
+#     mode recreates the container; an unknown mode is refused at apply.
 #
 #   ./phase11_workload_security.sh [runc|youki]     (default runc)
 #
@@ -193,5 +196,38 @@ b2=$(ex workloadnode "cat /volumes/wsout/beat")
 must --resource container --op delete --name ws-sim
 must --resource workload-secret --op delete --name api
 
+echo "=== seccomp: unknown mode refused at apply ==="
+out=$(cli --resource container --op apply --name bad --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --seccomp none)
+echo "$out" | grep -q 'want runtime-default' || { echo "$out" >&2; fail "seccomp none was not refused"; }
+echo "refused as expected"
+
+# seccomp_apply <mode>; wait_seccomp <mode the container must have> <Seccomp: value>
+seccomp_apply() {
+	must --resource container --op apply --name scmp-sim --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --volumes '["scmpout:/out"]' "$@" \
+		--command '["sh","-c","sed -n \"s/^Seccomp:[[:space:]]*//p\" /proc/self/status > /out/seccomp; exec sleep 3600"]'
+}
+wait_seccomp() {
+	i=0
+	until [ "$(ex workloadnode 'cat /volumes/scmpout/seccomp 2>/dev/null')" = "$2" ]; do
+		i=$((i+1)); [ $i -gt 40 ] && fail "scmp-sim ($1) never reported Seccomp: $2 (last: $(ex workloadnode 'cat /volumes/scmpout/seccomp' 2>&1))"
+		sleep 3
+	done
+	echo "in-container ($1): Seccomp: $2"
+}
+echo "=== seccomp: filtered by default ==="
+seccomp_apply
+wait_seccomp default 2
+echo "=== seccomp: unconfined, by declaration ==="
+ex workloadnode "rm -f /volumes/scmpout/seccomp"
+seccomp_apply --seccomp unconfined
+wait_seccomp unconfined 0
+echo "=== seccomp: runtime-default declared: recreated ==="
+ex workloadnode "rm -f /volumes/scmpout/seccomp"
+seccomp_apply --seccomp runtime-default
+wait_seccomp runtime-default 2
+must --resource container --op delete --name scmp-sim
+
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused) under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused), seccomp (filtered by default, unconfined by declaration) under $E2E_OCI_RUNTIME"

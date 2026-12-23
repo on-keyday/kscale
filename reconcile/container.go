@@ -52,6 +52,9 @@ type ContainerSecrets interface {
 // the fields added after Features.
 const legacyContainerSpecFields = 20
 
+// seccompSpecField is WorkloadServiceContainerSpec.seccomp's field number.
+const seccompSpecField = 23
+
 // ContainerSpecFields is the set of WorkloadServiceContainerSpec field numbers
 // one node's agent knows (decodes and applies).
 type ContainerSpecFields map[uint64]bool
@@ -150,7 +153,16 @@ func withheldReason(missing []string) string {
 // node whose agent knows the fields k, and why. The agent's decoder would drop
 // the fields it does not know and run a container other than the declared one
 // (no limits, no secret env, no egress) as if it were the declared one.
+//
+// One value is safe to drop: seccomp "unconfined". An agent without the field
+// runs every container unconfined, which is what it asks for. So a container
+// that needs it can be declared before the agents that filter are deployed.
 func ContainerWithheld(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFields) (string, bool) {
+	if !k[seccompSpecField] && spec.Seccomp == workload.SeccompUnconfined {
+		s := *spec
+		s.Seccomp = ""
+		spec = &s
+	}
 	missing, err := k.Unsupported(spec)
 	if err != nil {
 		return "cannot check the spec against the node's agent: " + err.Error(), true
@@ -186,6 +198,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		MemoryLimitBytes:   item.MemoryLimitBytes,
 		SecretEnv:          item.SecretEnv,
 		UpdateDeadline:     item.UpdateDeadline,
+		Seccomp:            item.Seccomp,
 	}
 	// Only with update_deadline: on every container, the field would withhold
 	// all of them from an agent that does not know it.

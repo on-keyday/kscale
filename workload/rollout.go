@@ -44,6 +44,9 @@ import (
 //     the current declaration's, so a restriction made since is not undone. A
 //     change of network is not rolled back, for the same reason: host is the
 //     unfiltered one.
+//   - A healthy declaration without seccomp whose container was created before
+//     seccomp was the default goes back without the filter (ranUnfiltered): that
+//     is what was healthy, and under the filter it could fail like the update.
 //   - A secret the current declaration references too is as the control plane has
 //     it now: rotated, or gone if it was deleted (the container is then not
 //     created; a running one stays). For one that only the healthy declaration
@@ -186,14 +189,22 @@ func (e *Engine) rolloutStep(ctx context.Context, seen time.Time, desired Spec, 
 		r.runID, r.runSince = ctr.Id, now
 	}
 	good := r.good != nil && r.goodHash == hash
-	if !good && running && desired.Restart == "always" && seen.Sub(r.runSince) >= healthyAfter {
-		if r.attempt != (attemptID{}) {
-			e.logger.Info("workload: update is healthy", "name", name, "container_id", ctr.Id)
+	if running && desired.Restart == "always" && seen.Sub(r.runSince) >= healthyAfter {
+		unfiltered := ranUnfiltered(desired, ctr)
+		if !good {
+			if r.attempt != (attemptID{}) {
+				e.logger.Info("workload: update is healthy", "name", name, "container_id", ctr.Id)
+			}
+			healthy := desired
+			healthy.Unfiltered = unfiltered
+			healthy.Secrets = maps.Clone(desired.Secrets)
+			r.good, r.goodHash, r.goodSeq, good = &healthy, hash, e.nextGoodSeq(), true
+			e.rolloutsDirty = true
+		} else if r.good.Unfiltered != unfiltered {
+			// Recreated since, and healthy under the filter as well.
+			r.good.Unfiltered = unfiltered
+			e.rolloutsDirty = true
 		}
-		healthy := desired
-		healthy.Secrets = maps.Clone(desired.Secrets)
-		r.good, r.goodHash, r.goodSeq, good = &healthy, hash, e.nextGoodSeq(), true
-		e.rolloutsDirty = true
 	}
 	if r.good != nil {
 		// Also when nothing is rolled back now: a value withdrawn meanwhile must
@@ -375,6 +386,13 @@ func (e *Engine) failAttempt(ctx context.Context, desired Spec, r *rollout, isDe
 	} else {
 		e.logger.Warn("workload: update failed; going back to the last healthy declaration", "name", desired.Name, "reason", r.reason)
 	}
+}
+
+// ranUnfiltered reports whether ctr, a container of spec, has no seccomp filter
+// although spec does not declare that: it is from an agent that predates the
+// default, or the node went back to such a one.
+func ranUnfiltered(spec Spec, ctr *criapi.Container) bool {
+	return spec.Seccomp == "" && ctr.Labels[labelSeccomp] != SeccompRuntimeDefault
 }
 
 // secretsFor is the secrets good is created with while desired is the current
@@ -605,7 +623,9 @@ func (e *Engine) pruneRollouts() {
 // agent's user. An attempt still pending is not in it: after a restart its deadline
 // starts over, so time without an agent does not count against it.
 
-const rolloutRecordVersion = 1
+// Version 1 was written by agents that ran every container unconfined and had no
+// Spec.Seccomp; readRollouts takes it as that.
+const rolloutRecordVersion = 2
 
 type rolloutRecord struct {
 	Version    int            `json:"version"`
@@ -662,13 +682,16 @@ func readRollouts(path string) (map[string]*rollout, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, fmt.Errorf("decode %s: data after the record", path)
 	}
-	if rec.Version != rolloutRecordVersion {
+	if rec.Version != rolloutRecordVersion && rec.Version != 1 {
 		return nil, fmt.Errorf("%s: version %d, want %d", path, rec.Version, rolloutRecordVersion)
 	}
 	out := map[string]*rollout{}
 	for _, c := range rec.Containers {
 		if c.Name == "" || out[c.Name] != nil || (c.Good != nil && (c.Good.Name != c.Name || c.GoodHash == "")) {
 			return nil, fmt.Errorf("%s: entry %q has no name of its own or no hash", path, c.Name)
+		}
+		if rec.Version == 1 && c.Good != nil {
+			c.Good.Unfiltered = true
 		}
 		r := &rollout{good: c.Good, goodHash: c.GoodHash, goodSeq: c.GoodSeq}
 		if c.Failed != nil {

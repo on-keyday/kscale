@@ -281,7 +281,8 @@ func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
 	typ := reflect.TypeFor[Spec]()
 	for i := range typ.NumField() {
 		name := typ.Field(i).Name
-		if name == "Name" || name == "Secrets" { // Secrets: hashed by tag, see the test above
+		// Secrets: hashed by tag, see the test above. Unfiltered: the healthy one's.
+		if name == "Name" || name == "Secrets" || name == "Unfiltered" {
 			continue
 		}
 		v, ok := values[name]
@@ -1004,4 +1005,134 @@ func TestUpdateWithAnUnusableVolumeHasNotBegun(t *testing.T) {
 	_ = rt.e.Converge(context.Background())
 	rt.wantRuns("web:1")
 	rt.wantUpdate(UpdatePending, "not begun: ")
+}
+
+// profileOf is the seccomp profile web's container was created with.
+func (rt *rolloutTest) profileOf() criapi.SecurityProfile_ProfileType {
+	rt.t.Helper()
+	return rt.f.linux[rt.f.byName("web").Id].SecurityContext.Seccomp.ProfileType
+}
+
+// preSeccomp makes web's container one from an agent that predates seccomp.
+func (rt *rolloutTest) preSeccomp() { delete(rt.f.byName("web").Labels, labelSeccomp) }
+
+// What was healthy unconfined, before seccomp was the default, goes back
+// unconfined: under the filter it could fail as the update did.
+func TestRollbackToAContainerFromBeforeSeccomp(t *testing.T) {
+	rt := newRolloutTest(t)
+	rt.apply(version("web:1", 1))
+	rt.preSeccomp()
+	rt.after(healthyAfter)
+	rt.apply(version("web:2", 2))
+	if p := rt.profileOf(); p != criapi.SecurityProfile_RuntimeDefault {
+		t.Fatalf("the update runs with %v", p)
+	}
+	rt.crashFor("web:2", 60*time.Second)
+	rt.wantRuns("web:1")
+	rt.wantUpdate(UpdateRolledBack, "")
+	if p := rt.profileOf(); p != criapi.SecurityProfile_Unconfined {
+		t.Fatalf("went back with %v", p)
+	}
+	// Declaring web:1 again leaves the healthy container alone.
+	id := rt.f.byName("web").Id
+	rt.apply(version("web:1", 3))
+	rt.after(healthyAfter)
+	rt.wantUpdate("", "")
+	if got := rt.wantRuns("web:1").Id; got != id {
+		t.Fatalf("the healthy container %s was replaced by %s", id, got)
+	}
+}
+
+// Only the filter is the update: it is undone like any other.
+func TestRollbackOfDeclaringSeccomp(t *testing.T) {
+	rt := newRolloutTest(t)
+	rt.apply(version("web:1", 1))
+	rt.preSeccomp()
+	rt.after(healthyAfter)
+	s := version("web:1", 2)
+	s.Seccomp = SeccompRuntimeDefault
+	rt.apply(s)
+	for range 60 {
+		if c := rt.f.byName("web"); rt.profileOf() == criapi.SecurityProfile_RuntimeDefault && c.State == criapi.ContainerState_CONTAINER_RUNNING {
+			rt.f.crash("web", 3, "Error", rt.clock, rt.clock)
+		}
+		rt.after(time.Second)
+	}
+	rt.wantRuns("web:1")
+	rt.wantUpdate(UpdateRolledBack, "")
+	if p := rt.profileOf(); p != criapi.SecurityProfile_Unconfined {
+		t.Fatalf("went back with %v", p)
+	}
+}
+
+// Once the same declaration has been healthy under the filter, going back to it
+// keeps the filter.
+func TestRollbackAfterTheFilterWasHealthy(t *testing.T) {
+	rt := newRolloutTest(t)
+	rt.apply(version("web:1", 1))
+	rt.preSeccomp()
+	rt.after(healthyAfter)
+	rt.f.crash("web", 1, "Error", rt.clock, rt.clock)
+	rt.after(time.Hour) // recreated, now under the filter
+	rt.wantRuns("web:1")
+	rt.after(healthyAfter)
+	rt.apply(version("web:2", 2))
+	rt.crashFor("web:2", 60*time.Second)
+	rt.wantRuns("web:1")
+	if p := rt.profileOf(); p != criapi.SecurityProfile_RuntimeDefault {
+		t.Fatalf("went back with %v", p)
+	}
+}
+
+// A version 1 record is from an agent that ran everything unfiltered. The
+// upgrade leaves a rolled back container alone, and creates it again as it was.
+func TestRolloutRecordFromBeforeSeccomp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.json")
+	rt := failed(t, WithRolloutRecord(path))
+	rt.preSeccomp()
+	id := rt.wantRuns("web:1").Id
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Replace(string(data), `"version": 2`, `"version": 1`, 1)
+	if old == string(data) || strings.Contains(old, "seccomp") || strings.Contains(old, "unfiltered") {
+		t.Fatalf("fixture is not a version 1 record: %s", old)
+	}
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt.restartAgent(WithRolloutRecord(path))
+	rt.apply(version("web:2", 2))
+	if got := rt.wantRuns("web:1").Id; got != id {
+		t.Fatalf("the upgrade replaced %s by %s", id, got)
+	}
+	rt.wantUpdate(UpdateRolledBack, "")
+	rt.f.crash("web", 1, "Error", rt.clock, rt.clock)
+	rt.after(time.Hour)
+	rt.wantRuns("web:1")
+	if p := rt.profileOf(); p != criapi.SecurityProfile_Unconfined {
+		t.Fatalf("recreated with %v", p)
+	}
+}
+
+// A rotated secret that breaks a container from before seccomp is no rollback
+// (the value would be the same), so the corrected value is tried.
+func TestSecretRotationOfAContainerFromBeforeSeccomp(t *testing.T) {
+	with := func(tag string) Spec {
+		s := version("web:1", 1)
+		s.SecretEnv, s.Secrets = []string{"A=a"}, map[string]Secret{"a": {Value: "v" + tag, Tag: tag}}
+		return s
+	}
+	rt := newRolloutTest(t)
+	rt.apply(with("1"))
+	rt.preSeccomp()
+	rt.after(healthyAfter)
+	rt.apply(with("2"))
+	rt.crashFor("web:1", 60*time.Second)
+	rt.wantUpdate(UpdateFailed, "only secret values changed")
+	rt.apply(with("3"))
+	rt.after(healthyAfter)
+	rt.wantRuns("web:1")
+	rt.wantUpdate("", "")
 }

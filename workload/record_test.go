@@ -230,7 +230,7 @@ func TestRestoreRefusesUnusableRecord(t *testing.T) {
 		{name: "from the future", now: saved.Add(-2 * time.Hour), want: "beyond the 1h0m0s limit"},
 		{name: "other version", damage: edit(func(m map[string]any) { m["version"] = recordVersion + 1 }), want: "version 2, want 1"},
 		{name: "no saved_at", damage: edit(func(m map[string]any) { delete(m, "saved_at") }), want: "no saved_at"},
-		{name: "unknown field", damage: edit(func(m map[string]any) { container(m, 0)["seccomp"] = "strict" }), want: "unknown field"},
+		{name: "unknown field", damage: edit(func(m map[string]any) { container(m, 0)["no_such_field"] = "strict" }), want: "unknown field"},
 		{name: "repeated name", damage: edit(func(m map[string]any) { container(m, 0)["name"] = "web" }), want: "empty or repeated"},
 		{name: "truncated", damage: func(t *testing.T, path string) {
 			data, _ := os.ReadFile(path)
@@ -421,7 +421,7 @@ func fullSpec(t *testing.T) Spec {
 		LocalPorts: []string{"tcp:9000:9001"}, Egress: []string{"tcp:203.0.113.0/24:443"}, PeerPorts: []string{"tcp:8081:web"},
 		CPULimitMillicores: 500, MemoryLimitBytes: 64 << 20,
 		SecretEnv: []string{"API_KEY=api"}, Secrets: map[string]Secret{"api": {Value: "v", Tag: "t"}},
-		UpdateDeadline: 60, Revision: 3,
+		UpdateDeadline: 60, Revision: 3, Seccomp: SeccompUnconfined, Unfiltered: true,
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {
