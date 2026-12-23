@@ -55,7 +55,10 @@ type fakeRuntime struct {
 	// statusHook, if set, runs before ContainerStatus answers: a runtime read
 	// that takes wall-clock time, or one during which a container exits.
 	statusHook func(id string)
-	noRes      bool // if set, ContainerStatus reports no resources (an older runtime)
+	// imageID and imageDigest are the image_ref of a listed container and of a
+	// container's status, as containerd fills them.
+	imageID, imageDigest string
+	noRes                bool // if set, ContainerStatus reports no resources (an older runtime)
 	// exits are the exit details ContainerStatus reports, by container id (set by
 	// crash).
 	exits map[string]*criapi.ContainerStatus
@@ -306,6 +309,7 @@ func (f *fakeRuntime) CreateContainer(_ context.Context, r *criapi.CreateContain
 		PodSandboxId: r.PodSandboxId,
 		Metadata:     &criapi.ContainerMetadata{Name: r.Config.Metadata.Name},
 		Image:        r.Config.Image,
+		ImageRef:     f.imageID,
 		Labels:       r.Config.Labels,
 		Annotations:  r.Config.Annotations,
 		State:        criapi.ContainerState_CONTAINER_CREATED,
@@ -389,10 +393,10 @@ func (f *fakeRuntime) ContainerStatus(_ context.Context, r *criapi.ContainerStat
 		return nil, fmt.Errorf("container %q not found", r.ContainerId)
 	}
 	if f.noRes {
-		return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: r.ContainerId}}, nil
+		return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: r.ContainerId, ImageRef: f.imageDigest}}, nil
 	}
 	cp := *rec
-	st := &criapi.ContainerStatus{Id: r.ContainerId, Resources: &criapi.ContainerResources{Linux: &cp}}
+	st := &criapi.ContainerStatus{Id: r.ContainerId, ImageRef: f.imageDigest, Resources: &criapi.ContainerResources{Linux: &cp}}
 	if x := f.exits[r.ContainerId]; x != nil {
 		st.StartedAt, st.FinishedAt, st.ExitCode, st.Reason = x.StartedAt, x.FinishedAt, x.ExitCode, x.Reason
 	}

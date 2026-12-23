@@ -17,8 +17,9 @@ import (
 // pull proceeds here, kicking a converge when it lands.
 //
 // Pull policy is effectively IfNotPresent: an image already in the runtime is
-// never re-pulled, so a mutable tag (":latest") does not pick up a newer push.
-// Pin tags.
+// never re-pulled, so a mutable tag (":latest") does not pick up a newer push, and
+// nodes that pulled at different times can differ. Declare a digest where that
+// matters (docs/container-image-digest.md).
 
 // Puller is the image-pull half of the CRI, separate from Runtime so pulls can run
 // on their own connection (WithPuller): a CRI connection's receive timeout bounds

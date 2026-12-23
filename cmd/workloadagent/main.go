@@ -736,6 +736,8 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 			Name:         st.Name,
 			ContainerId:  st.ContainerID,
 			Image:        st.Image,
+			ImageDigest:  st.ImageDigest,
+			ImageId:      st.ImageID,
 			State:        st.State,
 			PodSandboxId: st.PodSandboxID,
 			PullState:    st.Pull.State,

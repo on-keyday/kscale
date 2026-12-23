@@ -21,6 +21,8 @@ type gateRuntime struct {
 	ctrs   map[string]*criapi.Container
 	starts []string
 	n      int
+	// The image_ref of a listed container and of a container's status.
+	imageID, imageDigest string
 }
 
 func (r *gateRuntime) ImageStatus(context.Context, *criapi.ImageStatusRequest) (*criapi.ImageStatusResponse, error) {
@@ -60,7 +62,8 @@ func (r *gateRuntime) CreateContainer(_ context.Context, req *criapi.CreateConta
 	r.n++
 	id := fmt.Sprintf("ctr-%d", r.n)
 	r.ctrs[id] = &criapi.Container{Id: id, PodSandboxId: req.PodSandboxId, Metadata: &criapi.ContainerMetadata{Name: req.Config.Metadata.Name},
-		Labels: req.Config.Labels, Annotations: req.Config.Annotations, State: criapi.ContainerState_CONTAINER_CREATED}
+		Labels: req.Config.Labels, Annotations: req.Config.Annotations, State: criapi.ContainerState_CONTAINER_CREATED,
+		Image: req.Config.Image, ImageRef: r.imageID}
 	return &criapi.CreateContainerResponse{ContainerId: id}, nil
 }
 

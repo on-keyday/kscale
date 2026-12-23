@@ -163,6 +163,16 @@ message WorkloadServiceContainerStatus {
     // agent that predates the field. Not repeated here is what the fields above
     // report: a pull, the limits, an exit after a start that worked, an update's state.
     repeated WorkloadServiceContainerProblem problems = 22;
+    // What the container was made from: image above is a name, and what a tag names
+    // changes. image_digest is the registry's name for it, "<repository>@sha256:...":
+    // the digest of what the tag led to, which for a multi-platform image is its
+    // index, the same on every platform. image_id is the runtime's name for it, the
+    // digest of the image's configuration, which differs by platform. Each is "" if
+    // the runtime does not say (image_digest: the node no longer has the image, or the
+    // container's status could not be read), if
+    // there is no container yet, or if the agent predates the field.
+    string image_digest = 23;
+    string image_id = 24;
 }
 
 message WorkloadServiceListContainersResponse {

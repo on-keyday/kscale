@@ -1122,6 +1122,7 @@ message ResourceContainerActionApplyResponseDTO {
     bool readonly_rootfs = 32;
     string identity_dir = 33;
     repeated string capacity_notes = 34;
+    repeated string images = 35;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1165,6 +1166,7 @@ message ResourceContainerActionGetResponseDTO {
     bool readonly_rootfs = 30;
     string identity_dir = 31;
     repeated string capacity_notes = 32;
+    repeated string images = 33;
 }
 
 message ResourceContainerActionListResponseDTO {

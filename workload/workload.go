@@ -7,6 +7,7 @@
 package workload
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -353,9 +354,13 @@ type NodeKey [32]byte
 // whose image is still pulling gets one too: with no container yet (ContainerID
 // and State empty), or on the container it will replace (Pull.Image != Image).
 type Status struct {
-	Name         string
-	ContainerID  string
-	Image        string
+	Name        string
+	ContainerID string
+	Image       string
+	// ImageDigest ("<repository>@sha256:...") and ImageID are what the container was
+	// made from (imageOf); "" = the runtime does not say, or no container yet.
+	ImageDigest  string
+	ImageID      string
 	State        string // CRI state (stateString); "" = no container yet
 	PodSandboxID string
 	Pull         PullInfo // zero = no pull pending
@@ -1093,7 +1098,9 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		}
 		lin := lineageOf(c.Annotations)
 		st.Restarts, st.LastExit = lin.restarts, lin.last
-		if cs, err := e.containerStatus(ctx, c.Id); err != nil {
+		cs, err := e.containerStatus(ctx, c.Id)
+		st.ImageDigest, st.ImageID = imageOf(c, cs)
+		if err != nil {
 			st.LimitsError = err.Error()
 		} else {
 			st.Limits = limitsOf(cs)
@@ -1133,6 +1140,30 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// imageOf is the image a container was made from: its digest in the registry and
+// its ID in the runtime ("" = not known). containerd has the ID in the listed
+// container's image_ref and the digest in the status's, unless the node no longer
+// has the image: then the ID is there too. An image that has been pulled under
+// several digests has any of them there, so a declared digest comes first. cs is nil
+// if it could not be read.
+func imageOf(c *criapi.Container, cs *criapi.ContainerStatus) (digest, id string) {
+	if c.Image != nil && strings.Contains(c.Image.Image, "@") {
+		digest = c.Image.Image
+	}
+	refs := []string{c.ImageId, c.ImageRef}
+	if cs != nil {
+		refs = append(refs, cs.ImageId, cs.ImageRef)
+	}
+	for _, ref := range refs {
+		if strings.Contains(ref, "@") {
+			digest = cmp.Or(digest, ref)
+		} else {
+			id = cmp.Or(id, ref)
+		}
+	}
+	return digest, id
 }
 
 // Endpoints reports every ready pod-network sandbox with its IP (from the CNI

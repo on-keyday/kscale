@@ -73,7 +73,10 @@ func TestRealConverge(t *testing.T) {
 	if final.State != "RUNNING" {
 		t.Fatalf("container never reached RUNNING: %+v", final)
 	}
-	t.Logf("running: name=%s id=%s image=%s", final.Name, final.ContainerID, final.Image)
+	t.Logf("running: name=%s id=%s image=%s digest=%s image id=%s", final.Name, final.ContainerID, final.Image, final.ImageDigest, final.ImageID)
+	if !strings.HasPrefix(final.ImageDigest, "docker.io/library/busybox@sha256:") || !strings.HasPrefix(final.ImageID, "sha256:") {
+		t.Fatalf("made from digest %q, image ID %q", final.ImageDigest, final.ImageID)
+	}
 
 	// Idempotency against the real runtime: re-Apply the same spec keeps the same
 	// container (no recreate).
@@ -83,6 +86,24 @@ func TestRealConverge(t *testing.T) {
 	list, _ := e.List(ctx)
 	if len(list) != 1 || list[0].ContainerID != final.ContainerID {
 		t.Fatalf("re-Apply recreated the container: %+v", list)
+	}
+
+	// Declared by the digest it reported, it is made from the same image.
+	pinned := spec
+	pinned.Image = final.ImageDigest
+	if err := e.Apply(ctx, []workload.Spec{pinned}); err != nil {
+		t.Fatalf("Apply by digest: %v", err)
+	}
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		if err := e.Converge(ctx); err != nil {
+			t.Fatalf("Converge: %v", err)
+		}
+		if list, _ = e.List(ctx); len(list) == 1 && list[0].Image == pinned.Image && list[0].State == "RUNNING" {
+			break
+		}
+	}
+	if len(list) != 1 || list[0].Image != pinned.Image || list[0].State != "RUNNING" || list[0].ImageDigest != final.ImageDigest || list[0].ImageID != final.ImageID {
+		t.Fatalf("declared by digest: %+v, want it running from %s", list, final.ImageID)
 	}
 
 	// Removal: empty desired set tears it down.

@@ -831,8 +831,8 @@ resources:
       description: A container workload to run on a node (declarative; reconciled to the node's container runtime via CRI)
       command_name: container
       monitor:
-          list: "List declared container workloads per node (image, command, restart policy)."
-          get: "Get one declared container workload by name, with how its nodes differ from it (drift)."
+          list: "List declared container workloads per node (image, command, restart policy), with the image digest each node runs (images)."
+          get: "Get one declared container workload by name, with how its nodes differ from it (drift) and the image digest each runs (images)."
           diff: "Show actual (CRI) vs desired container drift per workload node — what is really running vs what is declared."
       kind: resource
       rpc_service: true
@@ -1031,10 +1031,19 @@ resources:
               - name: capacity_notes
                 type: "[]string"
                 readonly: true
+              # images: "<node>: <repository>@sha256:..." for each connected node this
+              # container targets: the image it was made from there, asked when get or
+              # list is called. A tag can lead to another image on each node; then
+              # container diff says so. Set by get and list only (never stored):
+              # service/container/images.go, docs/container-image-digest.md.
+              - name: images
+                type: "[]string"
+                readonly: true
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for
-      # missing (+), unmanaged-extra (-), non-running state, and image mismatch. Empty =
+      # missing (+), unmanaged-extra (-), non-running state, image mismatch, and a tag
+      # that is not the same image on all nodes. Empty =
       # every workload node is in sync. Read-only (query only); hand-written handler
       # (service/container/diff.go) since it queries the southbound workload service.
       # Exposed to the monitor role too (read-only actual-state visibility).

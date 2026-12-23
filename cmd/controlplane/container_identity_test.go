@@ -53,7 +53,9 @@ func (s *identityNodeStub) ApplyContainers(context.Context, *pb.WorkloadServiceA
 }
 
 func (s *identityNodeStub) ListContainers(context.Context, *wkt.Empty) (*pb.WorkloadServiceListContainersResponse, error) {
-	return &pb.WorkloadServiceListContainersResponse{}, nil
+	return &pb.WorkloadServiceListContainersResponse{Containers: []*pb.WorkloadServiceContainerStatus{
+		{Name: "plain", ContainerId: "c", Image: "img:1", State: "RUNNING", ImageDigest: "r/img@sha256:a", ImageId: "sha256:1"},
+	}}, nil
 }
 
 func (s *identityNodeStub) NewIdentityKey(_ context.Context, req *pb.WorkloadServiceNewIdentityKeyRequest) (*pb.WorkloadServiceNewIdentityKeyResponse, error) {
@@ -89,6 +91,30 @@ func (*hostSpecStub) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.D
 	}
 	<-ctx.Done()
 	return nil
+}
+
+// checkImages: list and get ask the node which image it runs, and an apply does not
+// answer with what they found, as it was not stored.
+func checkImages(ctx context.Context, t *testing.T, containers pb.ContainerServiceClient, nodeCN string) {
+	t.Helper()
+	want := []string{nodeCN + ": r/img@sha256:a"}
+	list, err := containers.List(ctx, &pbaccess.ResourceContainerActionListArgsDTO{})
+	if err != nil || len(list.Items) != 3 {
+		t.Fatalf("container list: %+v, %v", list, err)
+	}
+	for _, item := range list.Items {
+		if (item.Name == "plain") != slices.Equal(item.Images, want) || item.Name != "plain" && len(item.Images) != 0 {
+			t.Fatalf("container list: %s has images %q", item.Name, item.Images)
+		}
+	}
+	got, err := containers.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "plain"})
+	if err != nil || !slices.Equal(got.Images, want) || len(got.Drift) != 0 {
+		t.Fatalf("container get: %+v, %v", got, err)
+	}
+	applied, err := containers.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "plain", Node: nodeCN, Image: "img:1"})
+	if err != nil || len(applied.Images) != 0 {
+		t.Fatalf("container apply: %+v, %v", applied, err)
+	}
 }
 
 func (s *identityNodeStub) serve(p *peer.Peer, logger *slog.Logger) {
@@ -214,6 +240,7 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 	}
 
 	checkNodeCapacity(ctx, t, admin, nodeCN, waitUntil)
+	checkImages(ctx, t, containers, nodeCN)
 
 	web := stub.boot("web")
 	leaf, err := x509.ParseCertificate(web.SelfCert)

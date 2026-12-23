@@ -23,7 +23,7 @@ func containersReq(gen uint64, names ...string) *pb.WorkloadServiceApplyContaine
 // ContainerStatus reports no limits: a running container that a later push keeps
 // has its (unset) limits checked against it.
 func (r *gateRuntime) ContainerStatus(_ context.Context, req *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error) {
-	return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: req.ContainerId}}, nil
+	return &criapi.ContainerStatusResponse{Status: &criapi.ContainerStatus{Id: req.ContainerId, ImageRef: r.imageDigest}}, nil
 }
 
 func (r *gateRuntime) names() []string {

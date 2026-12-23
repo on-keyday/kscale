@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -65,6 +66,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: [image desired=X actual=Y] (update rolled back to the last healthy declaration: R)   (update_deadline passed; also "update not healthy yet, fails in Ns" and "update failed: R")
 //	<node> <name>: ... (Container/CreateFailed: M; failed 3 times in 1m0s)   (on any of the above, or alone: a part of the declaration that is not in force, as the agent reports it)
 //	<node> <name>: withheld (the node's workload agent does not support F, ...; update the agent)   (not sent: the agent would drop fields the spec uses)
+//	<name>: image I is not the same on all nodes: R@sha256:A on <node>, <node>; R@sha256:B on <node>   (one line for all nodes: the tag led to another image; imageDiff)
 //
 // The limits line catches every way a declared limit is not in force: an agent
 // that predates limits (it reports none), a runtime that refused the in-place
@@ -76,12 +78,12 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionD
 	return &pbaccess.ResourceContainerActionDiffResponseDTO{Entries: s.diff(ctx, "")}, nil
 }
 
-// getDriftTimeout bounds the time get waits for the nodes.
+// getDriftTimeout bounds the time get and list wait for the nodes.
 const getDriftTimeout = 5 * time.Second
 
-// Get is the declared container and, as drift, Diff's lines about it. A node
-// that does not answer in time has a line that says so: the declaration is
-// returned either way.
+// Get is the declared container and, as drift, Diff's lines about it, and as
+// images what each node made it from. A node that does not answer in time has a
+// line that says so: the declaration is returned either way.
 func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerActionGetArgsDTO) (*pbaccess.ResourceContainerActionGetResponseDTO, error) {
 	stored, err := s.Handlers.Get(ctx, req)
 	if err != nil {
@@ -90,63 +92,120 @@ func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerAction
 	got := *stored // the store's own entry is what is pushed and persisted
 	ctx, cancel := context.WithTimeout(ctx, getDriftTimeout)
 	defer cancel()
-	got.Drift = s.diff(ctx, req.Name)
+	states := s.askNodes(ctx, req.Name, false)
+	got.Drift = diffLines(states)
+	got.Images = imageLines(req.Name, states)
 	return &got, nil
+}
+
+// List is the declared containers, each with images as in Get. A node that does
+// not answer in time has a line that says so.
+func (s *Service) List(ctx context.Context, req *pbaccess.ResourceContainerActionListArgsDTO) (*pbaccess.ResourceContainerActionListResponseDTO, error) {
+	stored, err := s.Handlers.List(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, getDriftTimeout)
+	defer cancel()
+	states := s.askNodes(ctx, "", false)
+	resp := &pbaccess.ResourceContainerActionListResponseDTO{Items: make([]*pbaccess.ResourceContainerActionGetResponseDTO, len(stored.Items))}
+	for i, item := range stored.Items {
+		got := *item // as in Get
+		got.Images = imageLines(item.Name, states)
+		resp.Items[i] = &got
+	}
+	return resp, nil
 }
 
 // diff is Diff's lines, for the container only (and the nodes it is declared on)
 // unless that is "".
 func (s *Service) diff(ctx context.Context, only string) []string {
+	return diffLines(s.askNodes(ctx, only, only == ""))
+}
+
+// diffLines is each node's own lines, then those about the nodes together.
+func diffLines(states []nodeState) []string {
+	var lines []string
+	for _, st := range states {
+		if st.err != nil {
+			lines = append(lines, fmt.Sprintf("%s: ERROR %v", st.node, st.err))
+			continue
+		}
+		lines = append(lines, nodeDiff(st.node, st.desired, st.reported, st.known)...)
+	}
+	return append(lines, imageDiff(states)...)
+}
+
+// nodeState is what one node is to run and what it says it runs.
+type nodeState struct {
+	node     string
+	arch     string // of its CPU, "" = not known
+	desired  map[string]*pbaccess.ResourceContainerActionGetResponseDTO
+	reported []*pb.WorkloadServiceContainerStatus
+	known    reconcile.ContainerSpecFields // the spec fields its agent knows
+	err      error                         // it could not be asked: no reported, no known
+}
+
+// askNodes asks the connected workload nodes that containers are declared on; with
+// only set, about that container alone, and with idle also those with none.
+func (s *Service) askNodes(ctx context.Context, only string, idle bool) []nodeState {
 	if s.Broker == nil {
 		return nil
 	}
 	nodes := s.Broker.List("workload")
-	lines := make([][]string, len(nodes))
+	states := make([]nodeState, len(nodes))
 	var wg sync.WaitGroup
 	for i, p := range nodes { // at once: a slow node must not use up the others' time
+		states[i] = nodeState{node: p.CommonName(), desired: s.desiredOn(p, only)}
+		if !idle && len(states[i].desired) == 0 {
+			continue
+		}
+		if s.HostSpec != nil {
+			if spec := s.HostSpec(p.CommonName()); spec != nil {
+				states[i].arch = spec.Arch
+			}
+		}
 		wg.Add(1)
 		safe.Go(s.Logger, "container-diff", func() {
 			defer wg.Done()
-			lines[i] = []string{p.CommonName() + ": ERROR not compared"} // if diffNode panics
-			lines[i] = s.diffNode(ctx, p, only)
+			states[i].err = errors.New("not compared") // if ask panics
+			states[i].reported, states[i].known, states[i].err = s.ask(ctx, p, only)
 		})
 	}
 	wg.Wait()
-	return slices.Concat(lines...)
+	return slices.DeleteFunc(states, func(st nodeState) bool { return !idle && len(st.desired) == 0 })
 }
 
-// diffNode asks one node, for diff.
-func (s *Service) diffNode(ctx context.Context, p *peer.Peer, only string) []string {
-	node := p.CommonName()
-
-	// Desired set for this node — same specificity match reconcile uses to push.
+// desiredOn is the containers declared on a node, by the same specificity match
+// reconcile uses to push; with only set, that one alone.
+func (s *Service) desiredOn(p *peer.Peer, only string) map[string]*pbaccess.ResourceContainerActionGetResponseDTO {
 	desired := map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}
 	for _, item := range s.Handlers.Desired() {
 		if (only == "" || item.Name == only) && s.Broker.MatchSpecificity(item.Node, "workload", p) > 0 {
 			desired[item.Name] = item
 		}
 	}
-	if only != "" && len(desired) == 0 {
-		return nil
-	}
+	return desired
+}
 
-	// Actual CRI state reported by the node.
+// ask asks one node, for askNodes.
+func (s *Service) ask(ctx context.Context, p *peer.Peer, only string) ([]*pb.WorkloadServiceContainerStatus, reconcile.ContainerSpecFields, error) {
 	c := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), s.Logger))
 	resp, err := c.ListContainers(ctx, &wkt.Empty{})
 	if err != nil {
-		return []string{fmt.Sprintf("%s: ERROR %v", node, err)}
+		return nil, nil, err
 	}
 	// The same check the push makes: a container that uses a spec field this
 	// node's agent does not know is not sent to it.
 	known, err := reconcile.NodeContainerSpecFields(ctx, c)
 	if err != nil {
-		return []string{fmt.Sprintf("%s: ERROR %v", node, err)}
+		return nil, nil, err
 	}
 	reported := resp.Containers
 	if only != "" {
 		reported = slices.DeleteFunc(reported, func(a *pb.WorkloadServiceContainerStatus) bool { return a.Name != only })
 	}
-	return nodeDiff(node, desired, reported, known)
+	return reported, known, nil
 }
 
 // nodeDiff is Diff for one node: its desired set, the containers its agent
