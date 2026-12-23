@@ -23,10 +23,12 @@ With the Cloudflare backend (the default), a running `dnsagent` keeps an A recor
 Is it published? `vip list` shows a dns node in `applied_on` once the zone was seen
 to have the record. If Cloudflare refuses, `vip apply` returns the error. `vip delete`
 does not: look at the dns node's `reconcile_errors`, which says within half a minute
-that a running agent cannot bring the zone up to date, whatever the cause (a new token
-or domain as well). A stopped agent takes a change without an error and publishes it when
-it starts. A running one tries again by itself, and looks at the zone every 10 minutes
-to put back what somebody else removed.
+that a running agent cannot bring a change to the zone (of the VIPs, the token or the
+domain). What goes wrong without a change here, such as a token revoked at Cloudflare,
+shows only when the agent next looks at the zone, which it does every 10 minutes, to put
+back what somebody else removed. A stopped agent takes a change without an error and
+publishes it when it starts. A running one tries again by itself, and says Running
+meanwhile: Running does not mean that the name is published.
 
 After a change of `dns_config`'s domain or zone, the records of the old name stay, and
 kscale no longer looks after them: delete them by hand.
@@ -36,3 +38,11 @@ the domain, whoever made them: all of them at `node stop`, and at its start thos
 are not the last VIP it was sent. So do not stop, start or restart an old agent: replace
 the binary, then restart the process. An upgraded agent of the same name puts its own
 records back within 10 minutes, but not those of others.
+
+**Going back** to such an agent starts it, with the same loss, also when a release tool
+does it because the new one failed. Before the upgrade, export the zone's records if any
+that kscale did not make end with the domain.
+
+**Upgrade the control plane first.** One from before this behaviour does not tell the
+agent about deleted VIPs: after a VIP is replaced, both stay published, the dead one too,
+until the control plane is upgraded and the old VIP is applied and deleted again.
