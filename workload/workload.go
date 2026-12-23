@@ -132,6 +132,15 @@ type Spec struct {
 	// UserNamespace is "" / "host" (root in the container is the node's root) or
 	// "pod" (a user namespace of its own, where it is not; userns.go).
 	UserNamespace string `json:"user_namespace,omitempty"`
+	// RunAs is the user the container's process runs as, "uid" or "uid:gid" ("" =
+	// the image's, which is root if it names none). NoNewPrivs is "true", "false"
+	// or "" (on with a RunAs other than root): the process and its children gain no
+	// privileges by executing a file (runas.go).
+	RunAs      string `json:"run_as,omitempty"`
+	NoNewPrivs string `json:"no_new_privs,omitempty"`
+	// ReadonlyRootfs mounts the container's root filesystem read-only: it writes
+	// only to its volumes, the image's (VOLUME) and what the runtime mounts (/dev/shm).
+	ReadonlyRootfs bool `json:"readonly_rootfs,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -242,6 +251,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := validateUserNamespace(s); err != nil {
+		return err
+	}
+	if err := validateRunAs(s); err != nil {
 		return err
 	}
 	if _, err := ParseEnvFiles(s.EnvFiles); err != nil {
@@ -739,12 +751,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		}
 		return err
 	}
-	vols, _ := ParseVolumes(spec.Volumes) // validated above
-	mounts, err := e.ensureVolumes(vols)
-	if err != nil {
-		return failedStep(ReasonVolumeFailed, err)
-	}
-	// Before teardown: a missing env_files file or workload_secret must not take
+	// Before teardown: a volume that cannot be had, a missing env_files file or workload_secret must not take
 	// down the running container. That container still gets the spec's limits,
 	// as while a replacement image pulls (a missing secret changes the hash, so
 	// the in-place path above is not taken).
@@ -754,6 +761,12 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 			err = errors.Join(err, e.syncLimits(ctx, spec, ctr.Id))
 		}
 		return err
+	}
+	vols, _ := ParseVolumes(spec.Volumes) // validated above
+	user, _ := ParseRunAs(spec.RunAs)     // validated above
+	mounts, err := e.ensureVolumes(vols, user)
+	if err != nil {
+		return keepRunning(ReasonVolumeFailed, err)
 	}
 	envRefs, _ := ParseEnvFiles(spec.EnvFiles) // validated above
 	fileEnv, err := e.readEnvFiles(envRefs)
@@ -1266,6 +1279,15 @@ func specHash(s Spec) string {
 	}
 	if s.UserNamespace != "" && s.UserNamespace != UserNamespaceHost { // the two run alike
 		write("user_namespace", s.UserNamespace)
+	}
+	if r, err := ParseRunAs(s.RunAs); err == nil && r != nil {
+		write("run_as", r.String()) // "1000" and "1000:1000" run alike
+	}
+	if on := s.noNewPrivs(); on != s.nonRoot() { // not what it is by default
+		write("no_new_privs", strconv.FormatBool(on))
+	}
+	if s.ReadonlyRootfs {
+		write("readonly_rootfs")
 	}
 	// A field left out here must be taken from the current declaration by
 	// rollbackSpec (rollout.go).

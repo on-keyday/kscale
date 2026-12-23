@@ -425,6 +425,7 @@ func fullSpec(t *testing.T) Spec {
 		SecretEnv: []string{"API_KEY=api"}, Secrets: map[string]Secret{"api": {Value: "v", Tag: "t"}},
 		UpdateDeadline: 60, Revision: 3, Seccomp: SeccompUnconfined, Unfiltered: true,
 		SecretFiles: []string{"/run/secrets/api=api"}, UserNamespace: UserNamespaceHost,
+		RunAs: "1000:1000", NoNewPrivs: NoNewPrivsOff, ReadonlyRootfs: true,
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {

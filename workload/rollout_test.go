@@ -266,6 +266,8 @@ func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
 		"UpdateDeadline":     {uint32(60), uint32(90)},
 		"Revision":           {uint64(1), uint64(2)},
 	}
+	// Fields in the hash for which the "x" below is not a value.
+	hashed := map[string]any{"RunAs": "1000", "NoNewPrivs": NoNewPrivsOn, "ReadonlyRootfs": true}
 	base := Spec{Name: "web", Image: "web:1", Restart: "always", Network: NetworkPod}
 	with := func(image string, field int, v any) Spec {
 		s := base
@@ -290,6 +292,9 @@ func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
 			var other any = "x"
 			if typ.Field(i).Type.Kind() == reflect.Slice {
 				other = []string{"x"}
+			}
+			if v, ok := hashed[name]; ok {
+				other = v
 			}
 			if !reflect.TypeOf(other).AssignableTo(typ.Field(i).Type) || specHash(with("web:1", i, other)) == specHash(base) {
 				t.Errorf("%s is outside the hash and has no values in this test", name)

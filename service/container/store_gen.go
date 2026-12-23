@@ -85,6 +85,9 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		Seccomp:            req.Seccomp,
 		SecretFiles:        req.SecretFiles,
 		UserNamespace:      req.UserNamespace,
+		RunAs:              req.RunAs,
+		NoNewPrivs:         req.NoNewPrivs,
+		ReadonlyRootfs:     req.ReadonlyRootfs,
 	}
 	if prev != nil {
 		obj.Drift = prev.Drift
@@ -122,6 +125,9 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		SecretFiles:        req.SecretFiles,
 		UserNamespace:      req.UserNamespace,
 		Drift:              obj.Drift,
+		RunAs:              req.RunAs,
+		NoNewPrivs:         req.NoNewPrivs,
+		ReadonlyRootfs:     req.ReadonlyRootfs,
 	}
 	h.mu.Unlock()
 	h.notify()

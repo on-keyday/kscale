@@ -289,7 +289,7 @@ func TestVolumeRootCreatedPrivate(t *testing.T) {
 	e := NewEngine(newFake(), nil, WithVolumeRoot(root+"/"))
 	defer e.Close()
 	for range 2 {
-		if _, err := e.ensureVolumes([]Volume{{Name: "d", ContainerPath: "/d"}}); err != nil {
+		if _, err := e.ensureVolumes([]Volume{{Name: "d", ContainerPath: "/d"}}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

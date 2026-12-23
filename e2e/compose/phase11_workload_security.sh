@@ -33,6 +33,9 @@
 #     node, and still reads its secret file and writes its volume (as uid 0);
 #     without the field it is the node's uid 0. Under youki, which has no ID-mapped
 #     mounts, the agent takes the node's runc for it.
+#   - a container with run_as 1000 is uid and gid 1000, has no_new_privs, and writes to
+#     its new volume; with readonly_rootfs even root cannot write to /; a user
+#     name is refused at apply.
 #
 #   ./phase11_workload_security.sh [runc|youki]     (default runc)
 #
@@ -302,5 +305,35 @@ ex workloadnode 'for p in $(pgrep -f "^sleep 3600"); do stat -c %u /proc/$p; don
 must --resource container --op delete --name ns-sim
 must --resource workload-secret --op delete --name nskey
 
+echo "=== run_as: a name is refused at apply ==="
+out=$(cli --resource container --op apply --name bad --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --run_as app)
+echo "$out" | grep -q 'want uid or uid:gid' || { echo "$out" >&2; fail "run_as app was not refused"; }
+echo "refused as expected"
+
+# runas_apply <volume> [args]; wait_runas <volume> <"<uid>:<gid> <can write to /> <NoNewPrivs>" the container must report>
+runas_apply() {
+	vol=$1; shift
+	must --resource container --op apply --name ra-sim --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --volumes "[\"$vol:/out\"]" "$@" \
+		--command '["sh","-c","w=rw; touch /probe 2>/dev/null || w=ro; echo $(id -u):$(id -g) $w $(sed -n \"s/^NoNewPrivs:[[:space:]]*//p\" /proc/self/status) > /out/seen; exec sleep 3600"]'
+}
+wait_runas() {
+	i=0
+	until [ "$(ex workloadnode "cat /volumes/$1/seen 2>/dev/null")" = "$2" ]; do
+		i=$((i+1)); [ $i -gt 40 ] && fail "ra-sim never reported $2 (last: $(ex workloadnode "cat /volumes/$1/seen" 2>&1))"
+		sleep 3
+	done
+	echo "in-container: $2"
+}
+echo "=== run_as 1000: writes to its new volume ==="
+runas_apply raout --run_as 1000
+wait_runas raout "1000:1000 ro 1"
+[ "$(ex workloadnode 'stat -c %u:%g /volumes/raout/seen')" = 1000:1000 ] || fail "a file it wrote to the volume is not 1000:1000's"
+echo "=== readonly_rootfs, as root ==="
+runas_apply rorout --readonly_rootfs true
+wait_runas rorout "0:0 ro 0"
+must --resource container --op delete --name ra-sim
+
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration) under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"

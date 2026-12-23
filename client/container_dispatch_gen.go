@@ -164,6 +164,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			dto.SecretFiles = l
 		}
 		dto.UserNamespace = args["user_namespace"]
+		dto.RunAs = args["run_as"]
+		dto.NoNewPrivs = args["no_new_privs"]
+		if v, ok := args["readonly_rootfs"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.ReadonlyRootfs); err != nil {
+				return "", fmt.Errorf("arg readonly_rootfs: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

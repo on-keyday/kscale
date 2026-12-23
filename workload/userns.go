@@ -86,7 +86,7 @@ func (e *Engine) checkUserns(ctx context.Context, spec Spec) (string, error) {
 	return e.usernsHandler(ctx)
 }
 
-// usernsOpenPath is openToOthers (a test replaces it).
+// usernsOpenPath is openToOthers (a test replaces it; openVolume asks it too).
 var usernsOpenPath = openToOthers
 
 // openToOthers reports whether a user who owns nothing on the way gets to what is

@@ -49,6 +49,7 @@ import (
 //     is what was healthy, and under the filter it could fail like the update.
 //   - Likewise an update that declares user_namespace "pod" goes back to a container
 //     without one if that is what was healthy: root in it is the node's root again.
+//     The same goes for run_as, no_new_privs and readonly_rootfs.
 //   - A secret the current declaration references too is as the control plane has
 //     it now: rotated, or gone if it was deleted (the container is then not
 //     created; a running one stays). For one that only the healthy declaration
@@ -345,7 +346,8 @@ func (e *Engine) creatable(ctx context.Context, spec Spec) (bool, error) {
 		return false, err
 	}
 	vols, _ := ParseVolumes(spec.Volumes) // validated
-	if _, err := e.ensureVolumes(vols); err != nil {
+	user, _ := ParseRunAs(spec.RunAs)     // validated
+	if _, err := e.ensureVolumes(vols, user); err != nil {
 		return false, err
 	}
 	if err := e.ensureLogDir(spec.Name); err != nil {

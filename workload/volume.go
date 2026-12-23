@@ -13,7 +13,7 @@ import (
 	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
 )
 
-// Volumes replace raw hostPath mounts. Containers run as root, so a hostPath of
+// Volumes replace raw hostPath mounts. Containers run as root unless declared otherwise, so a hostPath of
 // the caller's choosing ("/" included) handed out the whole node; a volume is
 // only ever a directory the agent itself created under its volume root, named by
 // a flat token, so a spec cannot point anywhere else
@@ -35,6 +35,9 @@ const DefaultVolumeRoot = "/var/lib/kscale-workload/volumes"
 func WithVolumeRoot(dir string) Option {
 	return func(e *Engine) { e.volumeRoot = filepath.Clean(dir) }
 }
+
+// volumeMode is the mode a volume directory is created with.
+const volumeMode = 0o755
 
 var volumeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
 
@@ -78,8 +81,9 @@ var errHostMounts = errors.New("hostPath mounts are not allowed (a root containe
 
 // ensureVolumes makes each volume's directory exist under the volume root and
 // returns the CRI mounts for them. A volume entry that exists but is not a plain
-// directory (a symlink in particular) is refused rather than followed.
-func (e *Engine) ensureVolumes(vols []Volume) ([]*criapi.Mount, error) {
+// directory (a symlink in particular) is refused rather than followed. user is
+// the declared user (nil = none), who gets to write to them (openVolume).
+func (e *Engine) ensureVolumes(vols []Volume, user *RunAs) ([]*criapi.Mount, error) {
 	if len(vols) == 0 {
 		return nil, nil
 	}
@@ -98,11 +102,13 @@ func (e *Engine) ensureVolumes(vols []Volume) ([]*criapi.Mount, error) {
 	for _, v := range vols {
 		dir := filepath.Join(e.volumeRoot, v.Name)
 		fi, err := os.Lstat(dir)
+		created := false
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			if err := os.Mkdir(dir, volumeMode); err != nil && !errors.Is(err, fs.ErrExist) {
 				return nil, fmt.Errorf("volume %s: %w", v.Name, err)
 			}
+			created = true
 			if fi, err = os.Lstat(dir); err != nil {
 				return nil, fmt.Errorf("volume %s: %w", v.Name, err)
 			}
@@ -111,6 +117,11 @@ func (e *Engine) ensureVolumes(vols []Volume) ([]*criapi.Mount, error) {
 		}
 		if !fi.IsDir() {
 			return nil, fmt.Errorf("volume %s: %s is not a plain directory (symlink or file); refusing to mount it", v.Name, dir)
+		}
+		if user != nil && user.UID != 0 && !v.ReadOnly {
+			if err := e.openVolume(v.Name, dir, fi, created, *user); err != nil {
+				return nil, fmt.Errorf("volume %s: %w", v.Name, err)
+			}
 		}
 		mounts = append(mounts, &criapi.Mount{HostPath: dir, ContainerPath: v.ContainerPath, Readonly: v.ReadOnly})
 	}

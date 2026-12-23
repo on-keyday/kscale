@@ -199,6 +199,9 @@ message ResourceContainerActionApplyArgsDTO {
     string seccomp = 25;
     repeated string secret_files = 26;
     string user_namespace = 27;
+    string run_as = 28;
+    string no_new_privs = 29;
+    bool readonly_rootfs = 30;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1102,6 +1105,9 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string secret_files = 27;
     string user_namespace = 28;
     repeated string drift = 29;
+    string run_as = 30;
+    string no_new_privs = 31;
+    bool readonly_rootfs = 32;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1140,6 +1146,9 @@ message ResourceContainerActionGetResponseDTO {
     repeated string secret_files = 25;
     string user_namespace = 26;
     repeated string drift = 27;
+    string run_as = 28;
+    string no_new_privs = 29;
+    bool readonly_rootfs = 30;
 }
 
 message ResourceContainerActionListResponseDTO {

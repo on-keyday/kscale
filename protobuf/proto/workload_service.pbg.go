@@ -39,6 +39,9 @@ type WorkloadServiceContainerSpec struct {
 	Seccomp            string   `json:"seccomp,omitempty"`
 	SecretFiles        []string `json:"secret_files,omitempty"`
 	UserNamespace      string   `json:"user_namespace,omitempty"`
+	RunAs              string   `json:"run_as,omitempty"`
+	NoNewPrivs         string   `json:"no_new_privs,omitempty"`
+	ReadonlyRootfs     bool     `json:"readonly_rootfs,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -258,6 +261,24 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RunAs unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RunAs = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 27:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NoNewPrivs unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NoNewPrivs = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 28:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ReadonlyRootfs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ReadonlyRootfs = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -481,6 +502,24 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RunAs unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RunAs = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 27:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NoNewPrivs unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NoNewPrivs = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 28:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ReadonlyRootfs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ReadonlyRootfs = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -701,6 +740,24 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RunAs unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RunAs = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 27:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NoNewPrivs unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.NoNewPrivs = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 28:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ReadonlyRootfs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ReadonlyRootfs = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -931,6 +988,38 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(26)
+	if len(p.RunAs) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RunAs))})
+		field.SetValueData([]byte(p.RunAs))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(27)
+	if len(p.NoNewPrivs) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NoNewPrivs))})
+		field.SetValueData([]byte(p.NoNewPrivs))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(28)
+	if p.ReadonlyRootfs {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ReadonlyRootfs {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1151,6 +1240,38 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
 		field.SetValueData([]byte(p.UserNamespace))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(26)
+	if len(p.RunAs) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RunAs))})
+		field.SetValueData([]byte(p.RunAs))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(27)
+	if len(p.NoNewPrivs) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NoNewPrivs))})
+		field.SetValueData([]byte(p.NoNewPrivs))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(28)
+	if p.ReadonlyRootfs {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ReadonlyRootfs {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1423,6 +1544,44 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
 		field.SetValueData([]byte(p.UserNamespace))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(26)
+	if len(p.RunAs) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RunAs))})
+		field.SetValueData([]byte(p.RunAs))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(27)
+	if len(p.NoNewPrivs) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.NoNewPrivs))})
+		field.SetValueData([]byte(p.NoNewPrivs))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(28)
+	if p.ReadonlyRootfs {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.ReadonlyRootfs {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

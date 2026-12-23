@@ -113,7 +113,9 @@ services:
               "--converge-interval", "5s"]
     # OCI runtime for the node's containerd: runc (default) or youki (phase 8).
     environment: ["E2E_OCI_RUNTIME=${E2E_OCI_RUNTIME:-runc}"]
-    volumes: ["shared:/data", "wlroot:/var/lib/containerd"]
+    # /volumes (the agent's volume root) on a real filesystem as well: overlayfs, the
+    # container's own, has no ID-mapped mounts, which user_namespace pod needs.
+    volumes: ["shared:/data", "wlroot:/var/lib/containerd", "wlvolumes:/volumes"]
     depends_on: [popcache]
     profiles: ["workload-cri"]
 
@@ -186,6 +188,7 @@ services:
 volumes:
   shared:
   wlroot:
+  wlvolumes:
 
 networks:
   pop:

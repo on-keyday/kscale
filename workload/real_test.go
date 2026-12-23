@@ -279,3 +279,69 @@ func TestRealUserNamespace(t *testing.T) {
 		t.Logf("%s: %s", network, strings.TrimSpace(string(got)))
 	}
 }
+
+// TestRealRunAs runs containers as a declared user and has them say who they are,
+// whether they can write to a new volume, and what the runtime made of
+// no_new_privs, the read-only root filesystem and an added capability: in the node's user namespace, and
+// with CRI_USERNS set also in one of their own (TMPDIR must then be on a filesystem
+// with ID-mapped mounts: not overlayfs). Same requirements as TestRealSecretFiles.
+func TestRealRunAs(t *testing.T) {
+	socket := os.Getenv("CRI_SOCKET")
+	if socket == "" {
+		t.Skip("set CRI_SOCKET to run against a real containerd")
+	}
+	modes := []string{workload.UserNamespaceHost}
+	if os.Getenv("CRI_USERNS") != "" {
+		modes = append(modes, workload.UserNamespacePod)
+	}
+	const report = `w=rw; touch /probe 2>/dev/null || w=ro; echo "$(id -u):$(id -g) $w $(grep ^NoNewPrivs: /proc/self/status | tr -d '[:space:]') $(cat /etc/app/key) lock=$((0x$(sed -n "s/^CapEff:[[:space:]]*//p" /proc/self/status) >> 14 & 1))" > /out/tmp && mv /out/tmp /out/seen; exec sleep 3600`
+	for _, mode := range modes {
+		for i, c := range []struct {
+			runAs, nnp string
+			readonly   bool
+			caps       []string // refused with user_namespace pod
+			want       string
+		}{
+			{"1000", "", false, nil, "1000:1000 ro NoNewPrivs:1 the-secret lock=0"}, // "ro": / is root's
+			{"1000:0", workload.NoNewPrivsOff, false, nil, "1000:0 ro NoNewPrivs:0 the-secret lock=0"},
+			{"1000", workload.NoNewPrivsOff, false, []string{"IPC_LOCK"}, "1000:1000 ro NoNewPrivs:0 the-secret lock=0"}, // why Validate refuses it with no_new_privs
+			{"0", workload.NoNewPrivsOn, false, []string{"IPC_LOCK"}, "0:0 rw NoNewPrivs:1 the-secret lock=1"},
+			{"0", "", false, nil, "0:0 rw NoNewPrivs:0 the-secret lock=0"},
+			{"", workload.NoNewPrivsOn, true, nil, "0:0 ro NoNewPrivs:1 the-secret lock=0"},
+		} {
+			if mode == workload.UserNamespacePod && len(c.caps) > 0 {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/%d", mode, i), func(t *testing.T) {
+				root := t.TempDir()
+				e := workload.NewEngine(cri.NewClient(socket, nil), nil, workload.WithVolumeRoot(root), workload.WithSecretRoot("/run/kscale-workload-test"))
+				defer e.Close()
+				ctx := context.Background()
+				defer func() {
+					if err := e.Apply(ctx, nil); err != nil {
+						t.Logf("cleanup: %v", err)
+					}
+				}()
+				if err := e.Apply(ctx, []workload.Spec{{
+					Name: "kscale-runas-selftest", Image: "docker.io/library/busybox:latest", Restart: "always",
+					UserNamespace: mode, RunAs: c.runAs, NoNewPrivs: c.nnp, ReadonlyRootfs: c.readonly, Capabilities: c.caps,
+					Volumes: []string{"out:/out"}, SecretFiles: []string{"/etc/app/key=f"},
+					Secrets: map[string]workload.Secret{"f": {Value: "the-secret", Tag: "1"}},
+					Command: []string{"sh", "-c", report},
+				}}); err != nil {
+					t.Fatal(err)
+				}
+				var got []byte
+				for deadline := time.Now().Add(60 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+					if err := e.Converge(ctx); err != nil {
+						t.Fatal(err)
+					}
+					got, _ = os.ReadFile(filepath.Join(root, "out", "seen"))
+				}
+				if strings.TrimSpace(string(got)) != c.want {
+					t.Fatalf("the container says %q, want %q", got, c.want)
+				}
+			})
+		}
+	}
+}

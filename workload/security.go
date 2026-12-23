@@ -18,7 +18,7 @@ import (
 const DefaultStopTimeout = 10
 
 // allowedCapabilities are the only Linux capabilities a spec may add. Containers
-// run as root, by default without a user namespace, so a capability like SYS_ADMIN, NET_ADMIN
+// run as root unless declared otherwise, by default without a user namespace, so a capability like SYS_ADMIN, NET_ADMIN
 // or SYS_PTRACE hands out the node; these two only let a process lock memory and
 // lift its own resource limits (an inference server pinning model weights).
 var allowedCapabilities = map[string]bool{"IPC_LOCK": true, "SYS_RESOURCE": true}
@@ -67,8 +67,8 @@ func (s Spec) seccompMode() string {
 	return SeccompRuntimeDefault
 }
 
-// linuxConfig is the container's CRI Linux section: the seccomp profile, added
-// capabilities and resource limits. The profile is always stated: what the
+// linuxConfig is the container's CRI Linux section: the user, the seccomp profile,
+// added capabilities, the other restrictions and resource limits. The profile is always stated: what the
 // runtime does without one is up to the node's configuration. userns is the
 // sandbox's user namespace (nil = the node's): CRI wants the same in both.
 func linuxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.LinuxContainerConfig {
@@ -77,6 +77,13 @@ func linuxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.LinuxContainer
 		profile = criapi.SecurityProfile_Unconfined
 	}
 	sc := &criapi.LinuxContainerSecurityContext{Seccomp: &criapi.SecurityProfile{ProfileType: profile}}
+	if user, _ := ParseRunAs(spec.RunAs); user != nil { // validated
+		// The gid always goes along: without one the runtime takes the one in the
+		// image's /etc/passwd, or root's.
+		sc.RunAsUser = &criapi.Int64Value{Value: int64(user.UID)}
+		sc.RunAsGroup = &criapi.Int64Value{Value: int64(user.GID)}
+	}
+	sc.NoNewPrivs, sc.ReadonlyRootfs = spec.noNewPrivs(), spec.ReadonlyRootfs
 	if userns != nil {
 		sc.NamespaceOptions = &criapi.NamespaceOption{UsernsOptions: userns}
 	}

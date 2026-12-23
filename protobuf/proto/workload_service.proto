@@ -61,6 +61,14 @@ message WorkloadServiceContainerSpec {
     // "" / "host" (root in the container is the node's uid 0) | "pod" (a user
     // namespace of its own: root is an unprivileged uid of the node).
     string user_namespace = 25;
+    // "uid" or "uid:gid", numbers: who the container's process runs as. "" = the
+    // image's user, root if it names none.
+    string run_as = 26;
+    // "true" | "false" | "" ("true" with a run_as other than root): the process
+    // gains no privileges by executing a file (setuid, file capabilities).
+    string no_new_privs = 27;
+    // The container's root filesystem is mounted read-only.
+    bool readonly_rootfs = 28;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

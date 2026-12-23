@@ -882,7 +882,7 @@ resources:
               - name: devices
                 type: "[]string"
               # capabilities: Linux capabilities to add, allowlist only (IPC_LOCK,
-              # SYS_RESOURCE): containers run as root, by default without a user namespace.
+              # SYS_RESOURCE): containers run as root unless run_as says otherwise, by default without a user namespace.
               - name: capabilities
                 type: "[]string"
               # env_files: "KEY=volume/path" — KEY gets the content of a file inside
@@ -984,6 +984,29 @@ resources:
               - name: drift
                 type: "[]string"
                 readonly: true
+              # Fields from here on go after drift, so that its proto numbers stay.
+              #
+              # run_as: "uid" or "uid:gid" (numbers; the gid defaults to the uid's)
+              # — the user the container's process runs as, in place of the image's.
+              # "" is the image's user, which is root if it names none. An empty volume
+              # that the agent made is opened to that user. With a uid other
+              # than 0, no_new_privs is on by default, and capabilities needs it
+              # off. Changing it recreates the container. docs/container-user.md.
+              - name: run_as
+                type: string
+                policy_verbatim: apply refuses every spelling but one of a number; a policy on the uid N has to match both N and N:<gid>
+              # no_new_privs: "true" — no process of the container gains privileges
+              # by executing a file (setuid programs such as sudo, file
+              # capabilities). "false" — it may. "" — "true" with a run_as other
+              # than root, else "false". Changing it recreates the container.
+              - name: no_new_privs
+                type: string
+                policy_verbatim: apply takes the exact strings true and false only
+              # readonly_rootfs: the container's root filesystem is read-only; it
+              # writes to its volumes only (and the image's VOLUMEs, which go with
+              # the container). Changing it recreates the container.
+              - name: readonly_rootfs
+                type: bool
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

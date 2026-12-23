@@ -654,6 +654,9 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		Revision:           c.Revision,
 		Seccomp:            c.Seccomp,
 		UserNamespace:      c.UserNamespace,
+		RunAs:              c.RunAs,
+		NoNewPrivs:         c.NoNewPrivs,
+		ReadonlyRootfs:     c.ReadonlyRootfs,
 	}
 }
 
