@@ -68,7 +68,7 @@ func (s Spec) seccompMode() string {
 }
 
 // linuxConfig is the container's CRI Linux section: the user, the seccomp profile,
-// added capabilities, the other restrictions and resource limits. The profile is always stated: what the
+// added capabilities, the other restrictions, resource limits and the OOM score. The profile is always stated: what the
 // runtime does without one is up to the node's configuration. userns is the
 // sandbox's user namespace (nil = the node's): CRI wants the same in both.
 func linuxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.LinuxContainerConfig {

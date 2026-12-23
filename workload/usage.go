@@ -57,6 +57,7 @@ type containerUsage struct {
 
 	cpuSeconds, workingSet *float64
 	cpuLimit, memoryLimit  *float64
+	oomScoreAdj            *float64 // of its first process
 	cgroupUsage
 
 	measured map[string]bool // by part
@@ -72,7 +73,7 @@ type cgroupUsage struct {
 const (
 	usagePartUsage  = "usage"  // CRI ListContainerStats
 	usagePartLimits = "limits" // CRI ContainerStatus
-	usagePartEvents = "events" // the container's cgroup
+	usagePartEvents = "events" // the container's cgroup and its first process
 )
 
 const usagePrefix = "ksdk_workload_container_"
@@ -105,10 +106,12 @@ var usageMetrics = []struct {
 		prometheus.CounterValue, func(u *containerUsage) *float64 { return u.limitHits }},
 	{usageDesc("oom_kills_total", "Processes of the container the OOM killer killed, also when the container kept running."),
 		prometheus.CounterValue, func(u *containerUsage) *float64 { return u.oomKills }},
+	{usageDesc("oom_score_adj", "The oom_score_adj of the container's first process: how early the kernel kills it when the node runs out of memory."),
+		prometheus.GaugeValue, func(u *containerUsage) *float64 { return u.oomScoreAdj }},
 }
 
 var usageMeasuredDesc = usageDesc("usage_measured",
-	"Whether the last sample of a running container has this part complete: usage (CPU, memory), limits, events (throttling, OOM kills). What is missing of a part at 0 is unknown, not 0.", "part")
+	"Whether the last sample of a running container has this part complete: usage (CPU, memory), limits, events (throttling, OOM kills, OOM score). What is missing of a part at 0 is unknown, not 0.", "part")
 
 var usageSampledDesc = prometheus.NewDesc(usagePrefix+"usage_sampled",
 	"Whether the running containers could be listed for the last sample, and that sample is recent. At 0 no container has a series here.", nil, nil)
@@ -248,8 +251,8 @@ var errNotRunning = errors.New("the container does not run any more")
 // grpcNotFound is the gRPC status code of a container the runtime does not have.
 const grpcNotFound = 5
 
-// readStatus reads the limits from the container's status, and the events from
-// the cgroup that the pid in it leads to.
+// readStatus reads the limits from the container's status, and the OOM score and
+// the events from the pid in it and the cgroup that leads to.
 func (c *UsageCollector) readStatus(ctx context.Context, u *containerUsage, id string) (limits, events error) {
 	if err := ctx.Err(); err != nil { // the calls below do not end with ctx
 		return err, err
@@ -286,11 +289,29 @@ func (c *UsageCollector) readStatus(ctx context.Context, u *containerUsage, id s
 	if json.Unmarshal([]byte(resp.Info["info"]), &info) != nil || info.Pid <= 0 {
 		return limits, errors.New("no pid in the container's verbose status")
 	}
+	// The score before the cgroup: that the pid is still the container's after the
+	// read is what makes the score the container's.
+	score, scoreErr := c.oomScoreAdjOf(info.Pid)
 	dir, err := c.cgroupOf(info.Pid, id)
 	if err != nil {
 		return limits, err
 	}
-	return limits, u.cgroupUsage.read(dir)
+	u.oomScoreAdj = score
+	return limits, errors.Join(scoreErr, u.cgroupUsage.read(dir))
+}
+
+// oomScoreAdjOf is what the kernel has for pid, not what the runtime was asked for.
+func (c *UsageCollector) oomScoreAdjOf(pid int) (*float64, error) {
+	file := filepath.Join(c.procRoot, strconv.Itoa(pid), "oom_score_adj")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return number(float64(n)), nil
 }
 
 // cgroupOf is the directory of container id's cgroup, pid being its first process.

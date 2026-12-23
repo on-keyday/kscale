@@ -101,9 +101,11 @@ func (b *usageBed) write(path, content string) {
 	}
 }
 
-// cgroup makes dir container id's cgroup, with its first process in dir+sub.
+// cgroup makes dir container id's cgroup, with its first process in dir+sub, and
+// gives that process an OOM score.
 func (b *usageBed) cgroup(id, dir, sub string) {
 	b.write(filepath.Join(b.c.procRoot, fmt.Sprint(b.f.pids[id]), "cgroup"), "0::"+dir+sub+"\n")
+	b.write(filepath.Join(b.c.procRoot, fmt.Sprint(b.f.pids[id]), "oom_score_adj"), "-998\n")
 	b.write(filepath.Join(b.c.cgroupRoot, dir, "cpu.stat"), "usage_usec 2500000\nnr_periods 40\nnr_throttled 7\nthrottled_usec 1500000\n")
 	b.write(filepath.Join(b.c.cgroupRoot, dir, "memory.events"), "low 0\nhigh 0\nmax 12\noom 3\noom_kill 2\n")
 }
@@ -171,7 +173,7 @@ var (
 	usageSamples  = []string{"cpu_usage_seconds_total=2.5", "memory_working_set_bytes=1.048576e+07", "usage_measured/usage=1"}
 	limitSamples  = []string{"cpu_limit_cores=0.5", "memory_limit_bytes=6.7108864e+07", "usage_measured/limits=1"}
 	cgroupSamples = []string{"cpu_periods_total=40", "cpu_throttled_periods_total=7", "cpu_throttled_seconds_total=1.5",
-		"memory_limit_hits_total=12", "oom_kills_total=2", "usage_measured/events=1"}
+		"memory_limit_hits_total=12", "oom_kills_total=2", "oom_score_adj=-998", "usage_measured/events=1"}
 )
 
 func samples(sets ...[]string) []string {
@@ -305,5 +307,12 @@ func TestUsageCgroup(t *testing.T) {
 	b.cgroup(id, dir, "")
 	b.write(filepath.Join(b.c.cgroupRoot, dir, "cpu.stat"), "usage_usec 2500000\n")
 	b.c.Sample(ctx)
-	b.want("web", samples(noEvents, []string{"memory_limit_hits_total=12", "oom_kills_total=2"})...)
+	b.want("web", samples(noEvents, []string{"memory_limit_hits_total=12", "oom_kills_total=2", "oom_score_adj=-998"})...)
+
+	// Nor does a score that cannot be read take the counters away.
+	b.cgroup(id, dir, "")
+	b.write(filepath.Join(b.c.procRoot, "100", "oom_score_adj"), "")
+	b.c.Sample(ctx)
+	b.want("web", samples(noEvents, []string{"cpu_periods_total=40", "cpu_throttled_periods_total=7", "cpu_throttled_seconds_total=1.5",
+		"memory_limit_hits_total=12", "oom_kills_total=2"})...)
 }

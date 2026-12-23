@@ -95,23 +95,29 @@ func (l Limits) String() string {
 	return "cpu=" + cpu + " memory=" + mem
 }
 
-// createResources is what CreateContainer carries: nil for a spec without
-// limits, so such a container is created exactly as before limits existed. Swap
-// is pinned to the memory limit: CRI's swap value is memory+swap, so equal means
-// no swap on top, whether or not the node has swap.
+// oomScoreAdj is the oom_score_adj of every container: the kernel's maximum. When
+// the node runs out of memory, the kernel then kills a process of a container, the
+// largest first, before any process at 0 however large, as kscale's agents are.
+// Within a container's own memory limit its processes are equal, and the largest
+// goes first. A program that ranks its own children (a CI runner that gives its jobs
+// a higher score than itself) cannot: there is none above, and to go below what the
+// runtime set takes CAP_SYS_RESOURCE.
 //
-// containerd also takes oom_score_adj from this struct when it is present (0
-// here), while a container created without it inherits the runtime shim's
-// score; UpdateContainerResources does not change the score. So a container
-// that gains limits in place keeps the inherited score, one created with them
-// gets 0.
+// The runtime sets it when it creates the container; UpdateContainerResources does
+// not change it. It is not in the spec hash, so a container from an agent that did
+// not send it runs on with the score it has until it is recreated.
+const oomScoreAdj = 1000
+
+// createResources is what CreateContainer carries. It is never nil: containerd
+// takes the OOM score from it, and leaves a container without it at the score of its
+// runtime shim, which is as protected as the runtime is. A limit that is not declared
+// is CRI's zero, not set. Swap is pinned to the memory limit: CRI's swap value is
+// memory+swap, so equal means no swap on top, whether or not the node has swap.
 func createResources(l Limits) *criapi.LinuxContainerResources {
-	if l.IsZero() {
-		return nil
-	}
 	return &criapi.LinuxContainerResources{
 		CpuPeriod: l.CPUPeriod, CpuQuota: l.CPUQuota,
 		MemoryLimitInBytes: l.Memory, MemorySwapLimitInBytes: l.Memory,
+		OomScoreAdj: oomScoreAdj,
 	}
 }
 

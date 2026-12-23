@@ -53,4 +53,26 @@ much. Declare what the rest needs with the node:
 again (a document, a deploy playbook) has to give them each time. The reserve is only used in the comparison: nothing holds the other
 services to it.
 
+## When the node runs out of memory
+
+The kernel kills a process of a container first, the largest one. Every container is
+created with `oom_score_adj` 1000, the maximum, so its processes go before any process
+at 0, as the kscale agents are, whatever their size. This also holds when it is another
+service of the node that uses up the memory: give such a service a limit of its own
+(systemd's `MemoryMax=`). A container's memory limit does not protect it here.
+
+Two consequences for what runs in a container:
+
+- A program cannot rank its own children. The GitHub Actions runner, for one, gives its
+  jobs the score 500 so that they are killed before it; that write now fails, and the
+  larger process is killed first.
+- With `capabilities: ["SYS_RESOURCE"]` a program can lower its own score.
+
+A container that an older agent created keeps the score it has until it is recreated:
+0 if it was created with limits, else about that of the container runtime. The upgrade
+of the agent recreates none. `oom_score_adj` in [container-usage.md](container-usage.md)
+shows which ones those are. A restart after an exit gives a container the score, and so
+does a change of its `image` or `env`, or to delete it and apply it again. A change of
+its limits, `egress`, `peer_ports` or `local_ports` does not: those are applied without recreating it.
+
 What the containers really use is in [container-usage.md](container-usage.md).

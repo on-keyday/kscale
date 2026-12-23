@@ -16,6 +16,7 @@ Every series has the labels `instance` (the node) and, but for `usage_sampled`,
 | `cpu_limit_cores`, `memory_limit_bytes` | `limits` | CRI `ContainerStatus`: the limit in force |
 | `cpu_periods_total`, `cpu_throttled_periods_total`, `cpu_throttled_seconds_total` | `events` | cgroup v2 `cpu.stat` |
 | `memory_limit_hits_total` (`max`), `oom_kills_total` (`oom_kill`) | `events` | cgroup v2 `memory.events` |
+| `oom_score_adj` | `events` | `/proc/<pid>/oom_score_adj` of the container's first process |
 | `usage_measured{part}` | | 1 if the last sample has the whole part, else 0 |
 | `usage_sampled` | | 1 if the node's last sample is recent and the runtime could list its containers, else 0 |
 
@@ -61,6 +62,15 @@ Containers that run and have lost a process to the OOM killer:
 
     ksdk_workload_container_oom_kills_total > 0
 
+Containers that still have the OOM score of an older agent
+([container-capacity.md](container-capacity.md#when-the-node-runs-out-of-memory)):
+
+    ksdk_workload_container_oom_score_adj < 1000
+
+And those whose score is not known, all of a node with an older agent among them:
+
+    ksdk_workload_container_usage_measured{part="events"} unless on (instance, container) ksdk_workload_container_oom_score_adj
+
 What is not measured, by container and by node:
 
     ksdk_workload_container_usage_measured == 0
@@ -68,7 +78,7 @@ What is not measured, by container and by node:
 
 ## What the agent needs
 
-It reads `/proc/<pid>/cgroup` and `/sys/fs/cgroup` of the node, which any user may
-read. A unit that hides other users' processes (`ProtectProc=invisible`) or has a
+It reads `/proc/<pid>/cgroup`, `/proc/<pid>/oom_score_adj` and `/sys/fs/cgroup` of
+the node, which any user may read. A unit that hides other users' processes (`ProtectProc=invisible`) or has a
 cgroup namespace of its own takes the `events` part away, and only that. On
 cgroup v1 that part is not measured.

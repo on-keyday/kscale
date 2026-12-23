@@ -22,6 +22,8 @@
 #   - a pod's /etc/resolv.conf is what dns declares (empty without dns and
 #     egress), its hostname is the container's name, and its /etc/hosts has no
 #     line of the node's.
+#   - a container's processes have oom_score_adj 1000, with and without a memory
+#     limit, above the agent's; the node's /metrics says so.
 # Also runs the netdp BPF_PROG_TEST_RUN unit tests inside the privileged node.
 # SYSTEM docker only; needs registry access (busybox, pause).
 set -e
@@ -152,11 +154,13 @@ ident_apply() { # $1 container name, $2... more args
 	name=$1; shift
 	must --resource container --op apply --name "$name" --node workload/node1 \
 		--image docker.io/library/busybox:1.37 --restart always --network pod --volumes "[\"$name:/out\"]" "$@" \
-		--command '["sh","-c","cp /etc/resolv.conf /etc/hosts /out/; echo $(cat /etc/hostname) $(hostname) $HOSTNAME > /out/names; ping -c1 -W2 $(hostname) > /out/ping 2>&1; echo $? > /out/done; exec sleep 3600"]'
+		--command '["sh","-c","cp /etc/resolv.conf /etc/hosts /proc/self/oom_score_adj /out/; echo $(cat /etc/hostname) $(hostname) $HOSTNAME > /out/names; ping -c1 -W2 $(hostname) > /out/ping 2>&1; echo $? > /out/done; exec sleep 3600"]'
 }
-ident_apply ident-dns --dns '["198.51.100.53","198.51.100.54"]' --egress '["dns:198.51.100.53","udp:198.51.100.54:53"]'
+ident_apply ident-dns --dns '["198.51.100.53","198.51.100.54"]' --egress '["dns:198.51.100.53","udp:198.51.100.54:53"]' --memory_limit_bytes 67108864
 ident_apply ident-none
 node_host=$(ex workloadnode hostname)
+oom_ok=1
+agent_score=$(ex workloadnode 'cat /proc/$(pgrep -o workloadagent)/oom_score_adj' || true)
 for name in ident-dns ident-none; do
 	i=0
 	until ex workloadnode "test -s /volumes/$name/done"; do
@@ -169,6 +173,9 @@ for name in ident-dns ident-none; do
 	ex workloadnode "grep -qE '^10\.200\.0\.[0-9]+[[:space:]]+$name\$' /volumes/$name/hosts" || ident_fail "$name: /etc/hosts does not have the pod IP for its hostname"
 	ex workloadnode "grep -q localhost /volumes/$name/hosts" || ident_fail "$name: no localhost in /etc/hosts"
 	if ex workloadnode "grep -qF -e only-on-the-node -e '$node_host' /volumes/$name/hosts"; then ident_fail "$name: a line of the node's /etc/hosts"; fi
+	score=$(ex workloadnode "cat /volumes/$name/oom_score_adj" || true)
+	echo "oom_score_adj: $name $score, workloadagent $agent_score"
+	[ "$score" = 1000 ] && [ "$agent_score" -lt 1000 ] || { echo "FAIL: $name: oom_score_adj" >&2; oom_ok=0; }
 	must --resource container --op delete --name "$name"
 done
 [ "$(ex workloadnode 'cat /volumes/ident-dns/resolv.conf')" = "$(printf 'nameserver 198.51.100.53\nnameserver 198.51.100.54')" ] || ident_fail "resolv.conf is not what dns declares"
@@ -228,6 +235,13 @@ echo "$prom" | grep -qE '^ksdk_workload_netdp_in_steered_total\{[^}]*\} [1-9]' &
 	echo "$prom" | grep -qE '^ksdk_workload_netdp_out_snat_total\{[^}]*\} [1-9]' &&
 	echo "$prom" | grep -qE '^ksdk_workload_netdp_steered_ports\{[^}]*\} 1$' && prom_ok=1
 
+echo "=== the container's oom_score_adj in /metrics ==="
+i=0
+until cli --resource stats --op scrape-metrics --common_name $WL | grep -oE 'ksdk_workload_container_oom_score_adj\{[^}]*container=.{1,2}web[^}]*\} 1000'; do
+	i=$((i+1)); [ $i -gt 15 ] && { echo "FAIL: no oom_score_adj 1000 of web in /metrics" >&2; oom_ok=0; break; }
+	sleep 3
+done
+
 echo "=== delete the dp_object: the pods are fenced, not opened ==="
 must --resource dp-object --op delete --name netdp-wl
 waitlog 'netdp: object unloaded; pod egress fenced' "the slot to unload"
@@ -275,6 +289,7 @@ fail=0
 [ "$fence_ok" -eq 1 ] && echo "PASS: dp_object delete fenced the pod (VIP 0/3, netdp_fence on its veth, object gone, store empty)" || { echo "FAIL: unload did not fence the pod"; fail=1; }
 [ "$back_ok" -eq 3 ] && echo "PASS: 3/3 VIP:8080 after declaring the dp_object again" || { echo "FAIL: $back_ok/3 after re-declaring"; fail=1; }
 [ "$ident_ok" = "1" ] && echo "PASS: resolv.conf as declared, hostname and hosts not the node's" || { echo "FAIL: resolv.conf / hostname / hosts of a pod"; fail=1; }
+[ "$oom_ok" = "1" ] && echo "PASS: containers have oom_score_adj 1000, above the agent" || { echo "FAIL: oom_score_adj of containers"; fail=1; }
 [ "$iface_ok" = "1" ] && echo "PASS: interface applied_on attributed per declaration" || { echo "FAIL: interface applied_on mixes nodes"; fail=1; }
 [ "$spoof_ok" -eq 1 ] && echo "PASS: spoofed IPIP left alone" || { echo "FAIL: spoofed IPIP not counted"; fail=1; }
 [ "$prom_ok" -eq 1 ] && echo "PASS: netdp counters on /metrics" || { echo "FAIL: netdp counters not exported"; fail=1; }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,9 +19,9 @@ func limited(cpu uint32, mem uint64) Spec {
 	return s
 }
 
-// A spec without limits creates its container exactly as before limits
-// existed: no resources in the request, the same hash, no update calls.
-func TestNoLimitsNoResources(t *testing.T) {
+// A spec without limits creates its container with none in the request (only the
+// OOM score), the hash from before limits existed, and no update calls.
+func TestNoLimitsInRequest(t *testing.T) {
 	f := newFake()
 	e := NewEngine(f, nil, WithVolumeRoot(t.TempDir()))
 	defer e.Close()
@@ -28,8 +29,8 @@ func TestNoLimitsNoResources(t *testing.T) {
 	if err := applySettled(ctx, e, []Spec{nginx()}); err != nil {
 		t.Fatal(err)
 	}
-	if lc := f.linux[f.byName("web").Id]; lc.Resources != nil {
-		t.Fatalf("resources set without limits: %+v", lc)
+	if got, want := f.linux[f.byName("web").Id].Resources, (&criapi.LinuxContainerResources{OomScoreAdj: 1000}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("resources without limits = %+v, want %+v", got, want)
 	}
 	if err := e.Converge(ctx); err != nil {
 		t.Fatal(err)
@@ -62,6 +63,9 @@ func TestLimitsPassedToCRI(t *testing.T) {
 	if r.MemoryLimitInBytes != 64*mib || r.MemorySwapLimitInBytes != 64*mib {
 		t.Fatalf("memory = %d swap = %d, want both %d (no swap on top)", r.MemoryLimitInBytes, r.MemorySwapLimitInBytes, 64*mib)
 	}
+	if r.OomScoreAdj != 1000 {
+		t.Fatalf("oom_score_adj = %d alongside limits, want 1000", r.OomScoreAdj)
+	}
 	if r.CpuShares != 0 || r.Unified != nil {
 		t.Fatalf("unexpected resource fields: %+v", r)
 	}
@@ -75,6 +79,34 @@ func TestMemoryOnlyLimit(t *testing.T) {
 	r := createResources(limited(0, 32*mib).Limits())
 	if r.CpuQuota != 0 || r.CpuPeriod != 0 || r.MemoryLimitInBytes != 32*mib || r.MemorySwapLimitInBytes != 32*mib {
 		t.Fatalf("memory-only resources = %+v", r)
+	}
+}
+
+// A running container that an older agent created without the OOM score is left
+// alone; the one that replaces it has the score.
+func TestOOMScoreAdjOnlyAtCreate(t *testing.T) {
+	f := newFake()
+	e := NewEngine(f, nil, WithVolumeRoot(t.TempDir()))
+	defer e.Close()
+	ctx := context.Background()
+	if err := applySettled(ctx, e, []Spec{nginx()}); err != nil {
+		t.Fatal(err)
+	}
+	old := f.byName("web").Id
+	f.linux[old].Resources, f.res[old] = nil, &criapi.LinuxContainerResources{}
+	if err := applySettled(ctx, e, []Spec{nginx()}); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id != old || f.creates != 1 || len(f.updates) != 0 {
+		t.Fatalf("container without the score: id %s -> %s, %d creates, %d updates; want it left alone", old, c.Id, f.creates, len(f.updates))
+	}
+	changed := nginx()
+	changed.Env = []string{"A=1"}
+	if err := applySettled(ctx, e, []Spec{changed}); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.byName("web"); c.Id == old || f.linux[c.Id].Resources.OomScoreAdj != 1000 {
+		t.Fatalf("replacement: id %s (old %s), resources %+v", c.Id, old, f.linux[c.Id].Resources)
 	}
 }
 

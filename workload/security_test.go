@@ -63,7 +63,7 @@ func TestSeccompPassedToCRI(t *testing.T) {
 		if sc.Seccomp.ProfileType != want || c.Labels[labelSeccomp] != s.seccompMode() {
 			t.Fatalf("%q: profile %v, label %q", mode, sc.Seccomp.ProfileType, c.Labels[labelSeccomp])
 		}
-		if sc.Capabilities != nil || sc.NoNewPrivs || lc.Resources != nil {
+		if sc.Capabilities != nil || sc.NoNewPrivs || lc.Resources == nil || !limitsFromCRI(lc.Resources).IsZero() {
 			t.Fatalf("%q: more than the profile is set: %+v", mode, lc)
 		}
 	}

@@ -16,7 +16,8 @@
 #   - cpu_limit_millicores / memory_limit_bytes reach the container's own cgroup
 #     (cpu.max, memory.max, and memory.swap.max 0 where the node has the file);
 #   - changing a limit is applied in place: the same process keeps running and
-#     sees the new memory.max; lifting the limits sets memory.max back to "max";
+#     sees the new memory.max; lifting the limits sets memory.max back to "max"; its
+#     oom_score_adj stays 1000;
 #   - container diff is clean while the declared limits are in force;
 #   - what a container uses is in the node's /metrics, read through the control
 #     plane: a working set above 0 and within the declared limit, CPU time, the
@@ -117,7 +118,7 @@ echo "refused as expected"
 
 # lim-sim writes a token once (a recreated container writes a new one), then
 # its own cgroup's limits every second: "<memory.max> <cpu.max> <memory.swap.max|na>".
-LIM_CMD='["sh","-c","cat /proc/sys/kernel/random/uuid > /out/boot; while true; do s=$(cat /sys/fs/cgroup/memory.swap.max 2>/dev/null || echo na); echo \"$(cat /sys/fs/cgroup/memory.max) $(cat /sys/fs/cgroup/cpu.max) $s\" > /out/lim.tmp; mv /out/lim.tmp /out/lim; sleep 1; done"]'
+LIM_CMD='["sh","-c","cat /proc/sys/kernel/random/uuid > /out/boot; while true; do s=$(cat /sys/fs/cgroup/memory.swap.max 2>/dev/null || echo na); echo \"$(cat /sys/fs/cgroup/memory.max) $(cat /sys/fs/cgroup/cpu.max) $s\" > /out/lim.tmp; cat /proc/self/oom_score_adj > /out/score.tmp; mv /out/score.tmp /out/score; mv /out/lim.tmp /out/lim; sleep 1; done"]'
 lim_apply() {
 	must --resource container --op apply --name lim-sim --node workload/node1 \
 		--image docker.io/library/busybox:1.37 --restart always \
@@ -151,6 +152,7 @@ echo "=== lift both limits: memory.max back to max, same process ==="
 lim_apply
 wait_lim '^max max '
 [ "$(ex workloadnode 'cat /volumes/limout/boot')" = "$boot" ] || fail "lifting the limits recreated the container"
+[ "$(ex workloadnode 'cat /volumes/limout/score')" = 1000 ] || fail "oom_score_adj is not 1000 after the limits changed in place"
 must --resource container --op delete --name lim-sim
 
 echo "=== usage: a busy loop at 100m, and a child that outgrows 64 MiB ==="
@@ -345,6 +347,7 @@ userns_apply --user_namespace pod
 wait_userns pod "1879048192 nsv-$$"
 [ "$(ex workloadnode 'stat -c %u /volumes/nsout/seen')" = 0 ] || fail "a file it wrote to the volume is not uid 0's"
 ex workloadnode 'for p in $(pgrep -f "^sleep 3600"); do stat -c %u /proc/$p; done' | grep -qx 1879048192 || fail "no process of ns-sim runs as uid 1879048192 on the node"
+ex workloadnode 'for p in $(pgrep -f "^sleep 3600"); do echo $(stat -c %u /proc/$p) $(cat /proc/$p/oom_score_adj); done' | grep -qx '1879048192 1000' || fail "ns-sim in its own user namespace does not have oom_score_adj 1000"
 must --resource container --op delete --name ns-sim
 must --resource workload-secret --op delete --name nskey
 
@@ -379,4 +382,4 @@ wait_runas rorout "0:0 ro 0"
 must --resource container --op delete --name ra-sim
 
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), usage (working set, CPU, throttling, a child's OOM kill in /metrics), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place, oom_score_adj 1000 throughout), usage (working set, CPU, throttling, a child's OOM kill in /metrics), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"
