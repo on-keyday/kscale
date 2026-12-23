@@ -216,6 +216,7 @@ func (c *Controller) Stats() []*pbstat.Stats {
 		counters = *m
 		zones = c.zones
 	})
+	zones.NameserversWithoutAddress = c.srv.NameserversWithoutAddress()
 	ps := stat.DnsStat{DnsStats: counters}
 
 	c.promMetrics.UpdateDnsStat(&ps)
@@ -276,9 +277,10 @@ func (c *Controller) SetPort(port uint16) error {
 	return nil
 }
 
-// SetDomain sets the authoritative domain and records it as the managed zone.
-func (c *Controller) SetDomain(domain string) error {
-	if err := c.srv.SetDomain(domain); err != nil {
+// SetDomain sets the authoritative domain and records it as the managed zone. For
+// nameservers see server.Server.
+func (c *Controller) SetDomain(domain string, nameservers ...string) error {
+	if err := c.srv.SetDomain(domain, nameservers...); err != nil {
 		return err
 	}
 	c.setZones([]string{domain})
@@ -286,8 +288,11 @@ func (c *Controller) SetDomain(domain string) error {
 }
 
 func (c *Controller) SetMailAddress(mail string) error { return c.srv.SetMailAddress(mail) }
-func (c *Controller) SetAPIToken(token string) error   { return c.srv.SetAPIToken(token) }
-func (c *Controller) SetZoneID(zoneID string) error    { return c.srv.SetZoneID(zoneID) }
+func (c *Controller) SetNameservers(entries []string) error {
+	return c.srv.SetNameservers(entries)
+}
+func (c *Controller) SetAPIToken(token string) error { return c.srv.SetAPIToken(token) }
+func (c *Controller) SetZoneID(zoneID string) error  { return c.srv.SetZoneID(zoneID) }
 func (c *Controller) ResetAcmeToken(domain string) error {
 	return c.srv.ResetAcmeToken(domain)
 }

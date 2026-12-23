@@ -322,6 +322,8 @@ func TestDnsSpecStatProtoRoundTrip(t *testing.T) {
 	s := &DnsSpecStat{}
 	s.ManagedDNSZones = []string{"sample0"}
 
+	s.NameserversWithoutAddress = []string{"sample0"}
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -798,11 +800,16 @@ func TestDnsSpecStatAppendString(t *testing.T) {
 	s := &DnsSpecStat{}
 	s.ManagedDNSZones = []string{"sample0"}
 
+	s.NameserversWithoutAddress = []string{"sample0"}
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
 	if !strings.Contains(output, "Managed DNS Zones: ") {
 		t.Errorf("AppendString output missing metric Managed DNS Zones")
+	}
+	if !strings.Contains(output, "Nameservers Without Address: ") {
+		t.Errorf("AppendString output missing metric Nameservers Without Address")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

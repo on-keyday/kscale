@@ -44,12 +44,13 @@ func redacted(c *pbaccess.ResourceDnsConfigActionGetResponseDTO) *pbaccess.Resou
 		return nil
 	}
 	return &pbaccess.ResourceDnsConfigActionGetResponseDTO{
-		Name:      c.Name,
-		Port:      c.Port,
-		Domain:    c.Domain,
-		Mail:      c.Mail,
-		ApiZoneId: c.ApiZoneId,
-		Revision:  c.Revision,
+		Name:        c.Name,
+		Port:        c.Port,
+		Domain:      c.Domain,
+		Mail:        c.Mail,
+		ApiZoneId:   c.ApiZoneId,
+		Nameservers: c.Nameservers,
+		Revision:    c.Revision,
 	}
 }
 
@@ -68,12 +69,13 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigAct
 		return nil, err
 	}
 	obj := &pbaccess.ResourceDnsConfigActionGetResponseDTO{
-		Name:      req.Name,
-		Port:      req.Port,
-		Domain:    req.Domain,
-		Mail:      req.Mail,
-		ApiToken:  req.ApiToken,
-		ApiZoneId: req.ApiZoneId,
+		Name:        req.Name,
+		Port:        req.Port,
+		Domain:      req.Domain,
+		Mail:        req.Mail,
+		ApiToken:    req.ApiToken,
+		ApiZoneId:   req.ApiZoneId,
+		Nameservers: req.Nameservers,
 	}
 	// An empty sensitive field keeps the stored value: get/list never return it,
 	// so a `--dump` carries it blank, and re-applying the dump must not erase it.
@@ -88,12 +90,13 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigAct
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceDnsConfigActionApplyResponseDTO{
-		Name:      req.Name,
-		Port:      req.Port,
-		Domain:    req.Domain,
-		Mail:      req.Mail,
-		ApiZoneId: req.ApiZoneId,
-		Revision:  obj.Revision,
+		Name:        req.Name,
+		Port:        req.Port,
+		Domain:      req.Domain,
+		Mail:        req.Mail,
+		ApiZoneId:   req.ApiZoneId,
+		Nameservers: req.Nameservers,
+		Revision:    obj.Revision,
 	}
 	h.mu.Unlock()
 	h.notify()

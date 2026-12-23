@@ -948,7 +948,7 @@ var ResourceRouterConfigActionList = access.NewAction("list", []string{})
 
 const ResourceDnsConfig = "dns_config"
 
-var ResourceDnsConfigActionApply = access.NewAction("apply", []string{"name", "port", "domain", "mail", "api_token", "api_zone_id", "expect_revision", "expect_absent"})
+var ResourceDnsConfigActionApply = access.NewAction("apply", []string{"name", "port", "domain", "mail", "api_token", "api_zone_id", "expect_revision", "expect_absent", "nameservers"})
 
 const ResourceDnsConfigActionApplyArgName = "name"
 const ResourceDnsConfigActionApplyArgPort = "port"
@@ -958,6 +958,7 @@ const ResourceDnsConfigActionApplyArgApiToken = "api_token"
 const ResourceDnsConfigActionApplyArgApiZoneId = "api_zone_id"
 const ResourceDnsConfigActionApplyArgExpectRevision = "expect_revision"
 const ResourceDnsConfigActionApplyArgExpectAbsent = "expect_absent"
+const ResourceDnsConfigActionApplyArgNameservers = "nameservers"
 
 var ResourceDnsConfigActionGet = access.NewAction("get", []string{"name"})
 

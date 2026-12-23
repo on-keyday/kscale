@@ -12,7 +12,7 @@ is"), so its restored value stays until the agent restarts.
 | dpagent (l4lb) | everything the control plane pushed | `applied.l4lb.json` |
 | netagent | the VIP on `lo` and the tunnels to the l4lb fronts | `applied.net.json` |
 | popcacheagent | origin, ports, TLS paths, qlog, wasm budgets, edge sites, wasm modules, the QUIC-LB config | `applied.popcache.json` |
-| dnsagent, `--backend builtin` | port, domain, mail, VIP | `applied.dns.json` |
+| dnsagent, `--backend builtin` | port, domain, mail, nameservers, VIP | `applied.dns.json` |
 | workloadagent | containers and the pod network's datapath | `applied.workload.*` |
 
 - Only a node that was started (`node start`) starts again. A stopped one stays stopped.

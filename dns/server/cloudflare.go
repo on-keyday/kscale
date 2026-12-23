@@ -478,7 +478,7 @@ func (c *cloudflareServer) RemoveSubdomain(subdomain string, addrs []netip.Addr)
 	return fmt.Errorf("dns server: RemoveSubdomain is not supported for Cloudflare DNS")
 }
 
-func (c *cloudflareServer) SetDomain(domain string) error {
+func (c *cloudflareServer) SetDomain(domain string, _ ...string) error {
 	c.change(func(cfg *cloudflareConfig) { cfg.domain = domain })
 	return nil
 }
@@ -491,6 +491,12 @@ func (c *cloudflareServer) SetZoneID(zoneID string) error {
 func (c *cloudflareServer) SetMailAddress(mail string) error {
 	return fmt.Errorf("dns server: SetMailAddress is not supported for Cloudflare DNS")
 }
+
+// SetNameservers is a no-op for the same reason as SetPort: the zone's nameservers are
+// Cloudflare's, and dns_config goes to the nodes of either backend.
+func (c *cloudflareServer) SetNameservers(entries []string) error { return nil }
+
+func (c *cloudflareServer) NameserversWithoutAddress() []string { return nil }
 
 func (c *cloudflareServer) SetAPIToken(token string) error {
 	c.change(func(cfg *cloudflareConfig) { cfg.apiToken = token })

@@ -53,7 +53,7 @@ func (s *DnsConfigGated) authorize(ctx context.Context, action string, args []ac
 func (s *DnsConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigActionApplyArgsDTO) (resp *pbaccess.ResourceDnsConfigActionApplyResponseDTO, err error) {
 	change := audit.ChangeRecord{Resource: "dns_config", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
-	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", int64(req.Port)), access.NewAttribute("domain", req.Domain), access.NewAttribute("mail", req.Mail), access.NewAttribute("api_zone_id", req.ApiZoneId), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
+	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", int64(req.Port)), access.NewAttribute("domain", req.Domain), access.NewAttribute("mail", req.Mail), access.NewAttribute("api_zone_id", req.ApiZoneId), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("nameservers", req.Nameservers)}); err != nil {
 		return nil, err
 	}
 	change.Outcome = audit.ChangeFailed // unless Inner returns

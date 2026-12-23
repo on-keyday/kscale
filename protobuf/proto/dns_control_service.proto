@@ -30,14 +30,16 @@ message DnsControlServiceResetDnsAcmeRequest {
 
 // ApplyConfig sets the DNS agent's upstream-provider config in one call — the
 // combined-setter the dns_config resource's reconcile drives (it internally calls
-// SetDnsPort / SetDnsDomain / SetDnsMail / SetDnsApiToken / SetDnsApiZoneId). Empty /
-// zero fields leave that setting unchanged.
+// SetDnsPort / SetDnsDomain / SetDnsMail / SetDnsApiToken / SetDnsApiZoneId; nameservers
+// has no call of its own). Empty / zero fields leave that setting unchanged.
 message DnsControlServiceApplyConfigRequest {
     uint32 port = 1;
     string domain = 2;
     string mail = 3;
     string api_token = 4;
     string api_zone_id = 5;
+    // builtin backend only: "name=address" or "name", see dns_config.nameservers.
+    repeated string nameservers = 6;
 }
 
 // ACME challenge token の反映/解除 (旧 StreamMagicACME / acme.proto AcmeFrame

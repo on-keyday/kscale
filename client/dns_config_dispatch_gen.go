@@ -43,6 +43,13 @@ func DispatchDnsConfig(ctx context.Context, c pb.DnsConfigServiceClient, action 
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		if v, ok := args["nameservers"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg nameservers: %w", err)
+			}
+			dto.Nameservers = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

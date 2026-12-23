@@ -403,6 +403,13 @@
             "category": "dns_spec"
         },
         {
+            "name": "nameservers_without_address",
+            "display_name": "Nameservers Without Address",
+            "long_name": "NameserversWithoutAddress",
+            "type": "[]string",
+            "category": "dns_spec"
+        },
+        {
             "name": "netdp_stats",
             "display_name": "Workload Datapath Stats",
             "type": "[]byte",

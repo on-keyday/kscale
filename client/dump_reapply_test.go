@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	const password, token = "p:w@ss", "cf-token-0123"
 	if _, err := ApplyConfig(ctx, src, []byte(
 		ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin", "password": password})+
-			ApplyEntryYAML("dns-config", map[string]string{"name": "default", "port": "53", "domain": "example.com", "api_token": token}))); err != nil {
+			ApplyEntryYAML("dns-config", map[string]string{"name": "default", "port": "53", "domain": "example.com", "nameservers": "ns1.example.com=192.0.2.53,ns.example.net", "api_token": token}))); err != nil {
 		t.Fatalf("initial apply: %v", err)
 	}
 
@@ -71,7 +72,8 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	if got := desiredOne(t, routers.Desired()); got.Password != password || got.Hostname != "198.51.100.1" {
 		t.Fatalf("router_config after the dump round trip: %+v", got)
 	}
-	if got := desiredOne(t, dns.Desired()); got.ApiToken != token || got.Domain != "example.com" || got.Port != 53 {
+	if got := desiredOne(t, dns.Desired()); got.ApiToken != token || got.Domain != "example.com" || got.Port != 53 ||
+		!slices.Equal(got.Nameservers, []string{"ns1.example.com=192.0.2.53", "ns.example.net"}) {
 		t.Fatalf("dns_config after the dump round trip: %+v", got)
 	}
 

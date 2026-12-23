@@ -115,6 +115,8 @@ const StatOriginServerAddress = "origin_server_address"
 
 const StatManagedDNSZones = "managed_dns_zones"
 
+const StatNameserversWithoutAddress = "nameservers_without_address"
+
 const StatNetdpStats = "netdp_stats"
 
 const StatLoadedObjects = "loaded_objects"
@@ -244,6 +246,7 @@ var StatMetricsPopcacheSpec = []string{
 
 var StatMetricsDnsSpec = []string{
 	StatManagedDNSZones,
+	StatNameserversWithoutAddress,
 }
 
 var StatMetricsWorkload = []string{
@@ -616,6 +619,13 @@ func AppendManagedDNSZonesString(buf *strings.Builder, indent string, value []st
 	buf.WriteString("\n")
 }
 
+func AppendNameserversWithoutAddressString(buf *strings.Builder, indent string, value []string) {
+	buf.WriteString(indent)
+	buf.WriteString("Nameservers Without Address: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendNetdpStatsString(buf *strings.Builder, indent string, value netdpmetrics.NetdpMetrics) {
 	buf.WriteString(indent)
 	buf.WriteString("Workload Datapath Stats: ")
@@ -834,7 +844,8 @@ type PopcacheSpecStat struct {
 }
 
 type DnsSpecStat struct {
-	ManagedDNSZones []string `json:"managed_dns_zones"`
+	ManagedDNSZones           []string `json:"managed_dns_zones"`
+	NameserversWithoutAddress []string `json:"nameservers_without_address"`
 }
 
 type WorkloadStat struct {
@@ -1262,11 +1273,15 @@ func (s *DnsSpecStat) Equal(other *DnsSpecStat) bool {
 	if !slices.Equal(s.ManagedDNSZones, other.ManagedDNSZones) {
 		return false
 	}
+	if !slices.Equal(s.NameserversWithoutAddress, other.NameserversWithoutAddress) {
+		return false
+	}
 	return true
 }
 
 func (s *DnsSpecStat) AppendString(buf *strings.Builder, indent string) {
 	AppendManagedDNSZonesString(buf, indent, s.ManagedDNSZones)
+	AppendNameserversWithoutAddressString(buf, indent, s.NameserversWithoutAddress)
 }
 
 func (s *WorkloadStat) Equal(other *WorkloadStat) bool {

@@ -695,11 +695,12 @@ func (p *DnsControlServiceResetDnsAcmeRequest) Append(w []byte) ([]byte, error) 
 }
 
 type DnsControlServiceApplyConfigRequest struct {
-	Port      uint32 `json:"port,omitempty"`
-	Domain    string `json:"domain,omitempty"`
-	Mail      string `json:"mail,omitempty"`
-	ApiToken  string `json:"api_token,omitempty"`
-	ApiZoneId string `json:"api_zone_id,omitempty"`
+	Port        uint32   `json:"port,omitempty"`
+	Domain      string   `json:"domain,omitempty"`
+	Mail        string   `json:"mail,omitempty"`
+	ApiToken    string   `json:"api_token,omitempty"`
+	ApiZoneId   string   `json:"api_zone_id,omitempty"`
+	Nameservers []string `json:"nameservers,omitempty"`
 }
 
 func (p *DnsControlServiceApplyConfigRequest) Read(data io.Reader) error {
@@ -743,6 +744,16 @@ func (p *DnsControlServiceApplyConfigRequest) Read(data io.Reader) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Nameservers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Nameservers = append(p.Nameservers, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -790,6 +801,16 @@ func (p *DnsControlServiceApplyConfigRequest) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Nameservers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Nameservers = append(p.Nameservers, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -834,6 +855,16 @@ func (p *DnsControlServiceApplyConfigRequest) Decode(data []byte) error {
 				return fmt.Errorf("field ApiZoneId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApiZoneId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Nameservers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Nameservers = append(p.Nameservers, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -888,6 +919,15 @@ func (p *DnsControlServiceApplyConfigRequest) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.Nameservers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *DnsControlServiceApplyConfigRequest) EncodeBuffer(w *bytes.Buffer) error {
@@ -932,6 +972,15 @@ func (p *DnsControlServiceApplyConfigRequest) EncodeBuffer(w *bytes.Buffer) erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApiZoneId))})
 		field.SetValueData([]byte(p.ApiZoneId))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.Nameservers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -988,6 +1037,17 @@ func (p *DnsControlServiceApplyConfigRequest) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApiZoneId))})
 		field.SetValueData([]byte(p.ApiZoneId))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.Nameservers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

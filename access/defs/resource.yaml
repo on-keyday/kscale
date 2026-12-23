@@ -1750,6 +1750,9 @@ resources:
           key: name
           declarative: true
           generated_store: true
+          # api_zone_id was the last field before nameservers: a field added since comes
+          # after the revision fields, so no proto field number moves.
+          revision_after: api_zone_id
           verbs: [apply, get, list]
           reconcile:
               dp_type: dns
@@ -1761,6 +1764,7 @@ resources:
                   - {from: mail, to: mail}
                   - {from: api_token, to: api_token}
                   - {from: api_zone_id, to: api_zone_id}
+                  - {from: nameservers, to: nameservers}
           fields:
               - name: name
                 type: string
@@ -1775,6 +1779,11 @@ resources:
                 sensitive: true
               - name: api_zone_id
                 type: string
+              # nameservers: builtin backend only. The zone's NS records, one entry per
+              # address: "ns1.example.com=192.0.2.53"; a name without an address, or
+              # outside the zone, stands alone ("ns.example.net"). See docs/dns-builtin.md.
+              - name: nameservers
+                type: "[]string"
     # mtu: the MTU each l4lb node applies on its data path, carved from ksdk's
     # GenericControl update-mtu (L4LB only). Per-node (key=node) like interface,
     # reconciled to ONLY that node via DataplaneService.UpdateMtu. The value is the

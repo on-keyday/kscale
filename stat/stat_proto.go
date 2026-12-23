@@ -450,6 +450,7 @@ func (s *PopcacheSpecStat) FromProto(in *pbstat.PopcacheSpecStat) {
 func (s *DnsSpecStat) ToProto() *pbstat.DnsSpecStat {
 	out := &pbstat.DnsSpecStat{}
 	out.ManagedDnsZones = append([]string(nil), s.ManagedDNSZones...)
+	out.NameserversWithoutAddress = append([]string(nil), s.NameserversWithoutAddress...)
 	return out
 }
 
@@ -458,6 +459,7 @@ func (s *DnsSpecStat) FromProto(in *pbstat.DnsSpecStat) {
 		return
 	}
 	s.ManagedDNSZones = append([]string(nil), in.ManagedDnsZones...)
+	s.NameserversWithoutAddress = append([]string(nil), in.NameserversWithoutAddress...)
 }
 
 func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {

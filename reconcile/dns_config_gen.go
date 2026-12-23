@@ -32,7 +32,7 @@ func DnsConfig(ctx context.Context, store DnsConfigDesired, broker *dpbroker.Bro
 		c := pb.NewDnsControlServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
 		for _, item := range items {
-			if _, err := c.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: item.Port, Domain: item.Domain, Mail: item.Mail, ApiToken: item.ApiToken, ApiZoneId: item.ApiZoneId}); err != nil {
+			if _, err := c.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: item.Port, Domain: item.Domain, Mail: item.Mail, ApiToken: item.ApiToken, ApiZoneId: item.ApiZoneId, Nameservers: item.Nameservers}); err != nil {
 				logger.Error("reconcile dns_config: ApplyConfig failed", "item", item.Name, "error", err)
 				pushErr = err
 			}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/dns/control"
@@ -39,6 +40,16 @@ type appliedZone struct {
 	Port   uint16 `json:"port,omitempty"`
 	Domain string `json:"domain,omitempty"`
 	Mail   string `json:"mail,omitempty"`
+	// Nameservers as in dns_config.
+	Nameservers []string `json:"nameservers,omitempty"`
+}
+
+// setDomain drops the nameservers of another domain, as the server does.
+func (z *appliedZone) setDomain(domain string) {
+	if !strings.EqualFold(strings.TrimSuffix(domain, "."), strings.TrimSuffix(z.Domain, ".")) {
+		z.Nameservers = nil
+	}
+	z.Domain = domain
 }
 
 func newDnsControl(c *control.Controller) *dnsControl {
@@ -55,7 +66,7 @@ func (s *dnsControl) replay(ctx context.Context, ac *dataplane.AppliedConfig) er
 		return err
 	}
 	if ok { // else the zone came from flags
-		if err := s.apply(&pb.DnsControlServiceApplyConfigRequest{Port: uint32(z.Port), Domain: z.Domain, Mail: z.Mail}); err != nil {
+		if err := s.apply(&pb.DnsControlServiceApplyConfigRequest{Port: uint32(z.Port), Domain: z.Domain, Mail: z.Mail, Nameservers: z.Nameservers}); err != nil {
 			return fmt.Errorf("dns zone: %w", err)
 		}
 	}
@@ -81,7 +92,7 @@ func (s *dnsControl) SetDnsPort(ctx context.Context, req *pb.DnsControlServiceSe
 	return empty(s.zone.Record(func() error { return s.c.SetPort(req.Port) }, func(z *appliedZone) { z.Port = req.Port }))
 }
 func (s *dnsControl) SetDnsDomain(ctx context.Context, req *pb.DnsControlServiceSetDnsDomainRequest) (*wkt.Empty, error) {
-	return empty(s.zone.Record(func() error { return s.c.SetDomain(req.Domain) }, func(z *appliedZone) { z.Domain = req.Domain }))
+	return empty(s.zone.Record(func() error { return s.c.SetDomain(req.Domain) }, func(z *appliedZone) { z.setDomain(req.Domain) }))
 }
 func (s *dnsControl) SetDnsMail(ctx context.Context, req *pb.DnsControlServiceSetDnsMailRequest) (*wkt.Empty, error) {
 	return empty(s.zone.Record(func() error { return s.c.SetMailAddress(req.Mail) }, func(z *appliedZone) { z.Mail = req.Mail }))
@@ -94,7 +105,7 @@ func (s *dnsControl) SetDnsApiZoneId(ctx context.Context, req *pb.DnsControlServ
 }
 
 // ApplyConfig is the combined setter the dns_config resource's reconcile drives:
-// apply port / domain / mail / api-token / api-zone-id in one call. Empty/zero fields
+// apply port / domain / mail / api-token / api-zone-id / nameservers in one call. Empty/zero fields
 // leave that setting unchanged. The api-token is never logged.
 func (s *dnsControl) ApplyConfig(ctx context.Context, req *pb.DnsControlServiceApplyConfigRequest) (*wkt.Empty, error) {
 	return empty(s.zone.Record(func() error {
@@ -105,8 +116,13 @@ func (s *dnsControl) ApplyConfig(ctx context.Context, req *pb.DnsControlServiceA
 		return nil
 	}, func(z *appliedZone) {
 		z.Port = cmp.Or(uint16(req.Port), z.Port)
-		z.Domain = cmp.Or(req.Domain, z.Domain)
+		if req.Domain != "" {
+			z.setDomain(req.Domain)
+		}
 		z.Mail = cmp.Or(req.Mail, z.Mail)
+		if len(req.Nameservers) > 0 {
+			z.Nameservers = req.Nameservers
+		}
 	}))
 }
 
@@ -117,7 +133,11 @@ func (s *dnsControl) apply(req *pb.DnsControlServiceApplyConfigRequest) error {
 		}
 	}
 	if req.Domain != "" {
-		if err := s.c.SetDomain(req.Domain); err != nil {
+		if err := s.c.SetDomain(req.Domain, req.Nameservers...); err != nil {
+			return err
+		}
+	} else if len(req.Nameservers) > 0 {
+		if err := s.c.SetNameservers(req.Nameservers); err != nil {
 			return err
 		}
 	}

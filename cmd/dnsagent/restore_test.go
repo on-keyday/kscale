@@ -28,7 +28,7 @@ func startAgent(t *testing.T, dir string, after time.Duration) (d *dataplane.Det
 	d = dataplane.NewDetached(ctx, dataplane.Config{DataDir: dir, App: "dns", Hooks: ctrl, Services: svc.record,
 		Restore: dataplane.RestoreConfig{After: after, MaxAge: time.Hour}}, logger)
 	t.Cleanup(cancel)
-	// Closes the socket, which the end of ctx alone does not; not through
+	// Closes the sockets before it returns, which the end of ctx does not; not through
 	// StopDataplane, which would record the node as stopped.
 	return d, svc, func() { cancel(); ctrl.Stop() }
 }
@@ -101,7 +101,7 @@ func ok(t *testing.T, _ *wkt.Empty, err error) {
 func TestBuiltinAnswersAgainWithoutControlPlane(t *testing.T) {
 	dir, ctx := t.TempDir(), t.Context()
 	port := freePort(t)
-	cfg := &pb.DnsControlServiceApplyConfigRequest{Port: port, Domain: "old.example", Mail: "a@old.example"}
+	cfg := &pb.DnsControlServiceApplyConfigRequest{Port: port, Domain: "old.example", Mail: "a@old.example", Nameservers: []string{"ns1.old.example=192.0.2.53"}}
 
 	a, svc, stop := startAgent(t, dir, time.Hour)
 	a.Connect()
@@ -138,6 +138,7 @@ func TestBuiltinAnswersAgainWithoutControlPlane(t *testing.T) {
 
 	b, svc, _ := startAgent(t, dir, 50*time.Millisecond)
 	waitAnswer(t, port, "old.example", "192.0.2.2")
+	waitAnswer(t, port, "ns1.old.example", "192.0.2.53")
 
 	// The control plane is back with another port and zone.
 	b.Connect()
@@ -145,6 +146,9 @@ func TestBuiltinAnswersAgainWithoutControlPlane(t *testing.T) {
 	e, err = svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: next, Domain: "new.example"})
 	ok(t, e, err)
 	waitAnswer(t, next, "new.example", "192.0.2.2")
+	if raw, err := os.ReadFile(filepath.Join(dir, "applied.dns.json")); err != nil || strings.Contains(string(raw), "ns1.old.example") {
+		t.Errorf("the record keeps the nameservers of the old domain: %v\n%s", err, raw)
+	}
 	if got, err := lookup(port, "new.example"); err == nil {
 		t.Errorf("the restored port still answers: %s", got)
 	}

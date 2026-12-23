@@ -288,6 +288,7 @@ message ResourceDnsConfigActionApplyArgsDTO {
     string api_zone_id = 6;
     uint64 expect_revision = 7;
     bool expect_absent = 8;
+    repeated string nameservers = 9;
 }
 
 message ResourceDnsConfigActionGetArgsDTO {
@@ -1217,6 +1218,7 @@ message ResourceDnsConfigActionApplyResponseDTO {
     string api_token = 5;
     string api_zone_id = 6;
     uint64 revision = 7;
+    repeated string nameservers = 8;
 }
 
 message ResourceDnsConfigActionGetResponseDTO {
@@ -1227,6 +1229,7 @@ message ResourceDnsConfigActionGetResponseDTO {
     string api_token = 5;
     string api_zone_id = 6;
     uint64 revision = 7;
+    repeated string nameservers = 8;
 }
 
 message ResourceDnsConfigActionListResponseDTO {

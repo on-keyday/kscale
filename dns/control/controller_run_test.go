@@ -119,3 +119,29 @@ func TestStatsReportAppliedVip(t *testing.T) {
 		t.Fatalf("Stats() CdnAppRealtime.Vip = %v, want [%s]", got, vip)
 	}
 }
+
+// A nameserver of the zone that has no address shows in the stats until it is given one.
+func TestStatsReportNameserversWithoutAddress(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	c := control.New(logger, server.NewServer(logger))
+	reported := func() (out []string) {
+		for _, s := range c.Stats() {
+			if s.DnsSpec != nil {
+				out = append(out, s.DnsSpec.NameserversWithoutAddress...)
+			}
+		}
+		return out
+	}
+	if err := c.SetDomain("example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := reported(); len(got) != 1 || got[0] != "ns1.example.test" {
+		t.Fatalf("reported %q, want ns1.example.test", got)
+	}
+	if err := c.SetNameservers([]string{"ns1.example.test=192.0.2.53"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reported(); len(got) != 0 {
+		t.Fatalf("reported %q, want none", got)
+	}
+}

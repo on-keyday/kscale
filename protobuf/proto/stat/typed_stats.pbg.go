@@ -6692,7 +6692,8 @@ func (p *PopcacheSpecStat) Append(w []byte) ([]byte, error) {
 }
 
 type DnsSpecStat struct {
-	ManagedDnsZones []string `json:"managed_dns_zones,omitempty"`
+	ManagedDnsZones           []string `json:"managed_dns_zones,omitempty"`
+	NameserversWithoutAddress []string `json:"nameservers_without_address,omitempty"`
 }
 
 func (p *DnsSpecStat) Read(data io.Reader) error {
@@ -6715,6 +6716,16 @@ func (p *DnsSpecStat) Read(data io.Reader) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.ManagedDnsZones = append(p.ManagedDnsZones, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NameserversWithoutAddress unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.NameserversWithoutAddress = append(p.NameserversWithoutAddress, tmp)
 			}
 		default:
 			// skip unknown
@@ -6743,6 +6754,16 @@ func (p *DnsSpecStat) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.ManagedDnsZones = append(p.ManagedDnsZones, tmp)
 			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NameserversWithoutAddress unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.NameserversWithoutAddress = append(p.NameserversWithoutAddress, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -6767,6 +6788,16 @@ func (p *DnsSpecStat) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.ManagedDnsZones = append(p.ManagedDnsZones, tmp)
 			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field NameserversWithoutAddress unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.NameserversWithoutAddress = append(p.NameserversWithoutAddress, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -6779,6 +6810,15 @@ func (p *DnsSpecStat) Encode(w io.Writer) error {
 	var field wire.Field
 	field.Tag.SetNumber(1)
 	for _, v := range p.ManagedDnsZones {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.NameserversWithoutAddress {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -6799,12 +6839,32 @@ func (p *DnsSpecStat) EncodeBuffer(w *bytes.Buffer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.NameserversWithoutAddress {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *DnsSpecStat) Append(w []byte) ([]byte, error) {
 	var field wire.Field
 	field.Tag.SetNumber(1)
 	for _, v := range p.ManagedDnsZones {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.NameserversWithoutAddress {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))

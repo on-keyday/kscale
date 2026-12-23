@@ -153,6 +153,7 @@ message PopcacheSpecStat {
 
 message DnsSpecStat {
     repeated string managed_dns_zones = 1;
+    repeated string nameservers_without_address = 2;
 }
 
 message WorkloadStat {
