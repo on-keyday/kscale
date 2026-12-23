@@ -256,6 +256,11 @@ const l4RouteStartupGrace = 60 * time.Second
 // certificate's NotAfter. A revoke does not wait for it.
 const sessionGuardInterval = 15 * time.Second
 
+// fileCheckInterval is how often every node is asked again whether it still holds the
+// files (node_file, edge_certificate) it was sent. A node hashes them to answer: with
+// the geoip databases, tens of MB.
+const fileCheckInterval = 10 * time.Minute
+
 // runRootIssuer is the production bootstrap of the trust chain: while the CA has no
 // admin (and no outstanding bootstrap token), it auto-issues a single first-admin
 // bootstrap token to <data>/bootstrap.admin.token, then stops once an admin enrolls
@@ -1059,7 +1064,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// nodes re-read the certificate files.
 	reconcile.EdgeSites(ctx, edgeSiteStore, broker, reconcileStatus, logger, 30*time.Second)
 	// Deliver the managed public certificates to the popcache nodes, and renew them.
-	reconcile.EdgeCertificates(ctx, edgeCertRenewer, broker, reconcileStatus, logger, 30*time.Second)
+	reconcile.EdgeCertificates(ctx, edgeCertRenewer, broker, reconcileStatus, logger, 30*time.Second, fileCheckInterval)
 	edgeCertRenewer.Flush = desiredMgr.Flush
 	safe.Go(logger, "edge-certificate-renewal", func() { edgeCertRenewer.Run(ctx, time.Minute) })
 	// Reconcile each router node's desired connection config (hostname/login) onto
@@ -1078,7 +1083,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Reconcile desired node files: ship each declared cplane_file to its node as save_as,
 	// unless the node holds that content already
 	// (the declarative counterpart of the imperative dp-file send).
-	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles, reconcileStatus, logger)
+	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles, reconcileStatus, logger, fileCheckInterval)
 	// Reconcile desired containers onto workload nodes via WorkloadService.ApplyContainers
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
 	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,
@@ -1114,9 +1119,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// the nodes report. Held after a start as the port routes are: the nodes keep
 	// the sets they have until the others have reconnected.
 	reconcile.PeerEndpoints(ctx, containerStore, podSubnetStore, statCache, broker, reconcileStatus, l4RouteStartupGrace, logger)
-	// Reconcile dp_object: each node's full set of slot load units, file contents read
-	// from the CP store and pushed inline (DataplaneService.SyncObjects).
-	reconcile.DpObject(ctx, dpObjectStore, reconcile.NewDpObjectTrials(), broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
+	// Reconcile dp_object: each node's full set of slot load units, with the contents
+	// the node does not hold (DataplaneService.SyncObjectsByDigest).
+	reconcile.DpObject(ctx, dpObjectStore, reconcile.NewDpObjectTrials(), broker, cplaneFiles, reconcileStatus, logger)
 	// node_run: converge each declared node's desired run-state (`node start`/`stop`
 	// intent) — start survives agent/CP restarts, failures back off then hold.
 	// Registered LAST so its OnConnect fires after every config plane has pushed:

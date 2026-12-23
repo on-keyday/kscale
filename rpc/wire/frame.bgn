@@ -20,8 +20,9 @@ varint ::= config.import("varint.bgn")
 # service / method 名: 最長の登録名は数十 byte。
 MAX_NAME_LEN ::= u64(255)
 # body: 128 MiB。1 つの unary で送る最大のものは cplane_file の upload (1 file。
-# 既定の上限 64 MiB + protobuf の数 byte) で、その 2 倍。SyncObjects は node の
-# 全 slot の eBPF object を inline で 1 request に入れるので、合計がこれを超える
+# 既定の上限 64 MiB + protobuf の数 byte) で、その 2 倍。SyncObjectsByDigest は
+# node が持っていない eBPF object を全 slot 分 1 request に入れるので (新しい node と、
+# これを知らない agent への SyncObjects では全部)、合計がこれを超える
 # 組み合わせ (64 MiB 近い object が 2 つ以上) は送れない (client が送る前に
 # 上限の error を返す)。eBPF object は通常 KB〜数 MB。
 MAX_BODY_LEN ::= u64(134217728)

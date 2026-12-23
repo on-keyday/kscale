@@ -35,6 +35,9 @@ func (c *l4Conn) ConnectionID() objproto.ConnectionID {
 }
 func (c *l4Conn) Done() <-chan struct{} { return c.done }
 
+// Close is what the broker calls on the connection a reconnected node replaced.
+func (c *l4Conn) Close() error { return nil }
+
 type l4Client struct{ conn *l4Conn }
 
 func (c l4Client) Connection() objproto.Connection { return c.conn }

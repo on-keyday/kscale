@@ -1011,8 +1011,29 @@ func (s *dpService) SetBgpSpeaker(ctx context.Context, req *pb.DataplaneServiceS
 // SyncObjects converges this node's dp_object slots to the pushed full set, loading
 // the slots whose DesiredObject carries a trial on trial.
 func (s *dpService) SyncObjects(ctx context.Context, req *pb.DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error) {
+	if err := s.applyObjects(func() error { return s.objects.SyncTrials(req.Objects, pushedTrials(req.Objects)) }); err != nil {
+		return nil, err
+	}
+	return &wkt.Empty{}, nil
+}
+
+// SyncObjectsByDigest is SyncObjects for a set that may leave out content; if the node
+// lacks some of that, it loads and unloads nothing and says which.
+func (s *dpService) SyncObjectsByDigest(ctx context.Context, req *pb.DataplaneServiceSyncObjectsByDigestRequest) (*pb.DataplaneServiceSyncObjectsByDigestResponse, error) {
+	resp := &pb.DataplaneServiceSyncObjectsByDigestResponse{}
+	if err := s.applyObjects(func() (err error) {
+		resp.Missing, err = s.objects.SyncHeld(req.Objects, pushedTrials(req.Objects))
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// pushedTrials returns the trials the objects of a push carry, by slot.
+func pushedTrials(objects []*pb.DesiredObject) map[string]ObjectTrial {
 	var trials map[string]ObjectTrial
-	for _, d := range req.Objects {
+	for _, d := range objects {
 		if d.Trial == nil {
 			continue
 		}
@@ -1021,10 +1042,7 @@ func (s *dpService) SyncObjects(ctx context.Context, req *pb.DataplaneServiceSyn
 		}
 		trials[d.Slot] = ObjectTrial{ID: d.Trial.Id, Within: d.Trial.Within}
 	}
-	if err := s.applyObjects(func() error { return s.objects.SyncTrials(req.Objects, trials) }); err != nil {
-		return nil, err
-	}
-	return &wkt.Empty{}, nil
+	return trials
 }
 
 // ConfirmObject confirms the slot's pending trial, so the slot keeps its set.

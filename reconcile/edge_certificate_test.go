@@ -25,6 +25,7 @@ import (
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/kscale/service/cplanefile"
 	"github.com/on-keyday/kscale/service/edgecertificate"
 )
 
@@ -94,6 +95,7 @@ type edgeNode struct {
 	stop context.CancelFunc
 	fail bool // the connection breaks before a file is written (dataplane writes it whole or not at all)
 	bad  bool // the TLS reload fails
+	sent int  // files received
 }
 
 func (n *edgeNode) SendFile(_ context.Context, req *pb.DataplaneServiceSendFileRequest) (*wkt.Empty, error) {
@@ -105,8 +107,22 @@ func (n *edgeNode) SendFile(_ context.Context, req *pb.DataplaneServiceSendFileR
 	if !req.Private {
 		return nil, errors.New("a key sent as an ordinary file")
 	}
+	if req.Digest != cplanefile.Digest(req.Content) {
+		return nil, errors.New("sent without its digest")
+	}
+	n.sent++
 	return &wkt.Empty{}, os.WriteFile(filepath.Join(n.dir, req.SaveAs), req.Content, 0o600)
 }
+
+func (n *edgeNode) HasFile(_ context.Context, req *pb.DataplaneServiceHasFileRequest) (*pb.DataplaneServiceHasFileResponse, error) {
+	if !req.Private {
+		return nil, errors.New("a key asked for as an ordinary file")
+	}
+	b, err := os.ReadFile(filepath.Join(n.dir, req.SaveAs))
+	return &pb.DataplaneServiceHasFileResponse{Present: err == nil && cplanefile.Digest(b) == req.Digest && int64(len(b)) == req.Size}, nil
+}
+
+func (n *edgeNode) sends() int { n.mu.Lock(); defer n.mu.Unlock(); return n.sent }
 
 func (n *edgeNode) ReloadTlsCert(context.Context, *wkt.Empty) (*wkt.Empty, error) {
 	n.mu.Lock()
@@ -187,7 +203,7 @@ func TestEdgeCertificateRenewsAndConverges(t *testing.T) {
 	issuer := &clockIssuer{now: time.Now()}
 	renewer := edgecertificate.NewRenewer(store, issuer, logger)
 	renewer.Now = issuer.clock
-	EdgeCertificates(t.Context(), renewer, b, status, logger, 20*time.Millisecond)
+	EdgeCertificates(t.Context(), renewer, b, status, logger, 20*time.Millisecond, 50*time.Millisecond)
 
 	connect := func(n *edgeNode, cn string) {
 		servePeer(t, b, "popcache", cn, func(mgr *rpc.RPCManager) {
@@ -235,6 +251,17 @@ func TestEdgeCertificateRenewsAndConverges(t *testing.T) {
 	p1.setFail(false)
 	eventually(t, "p1 catches up", func() bool { return p1.serves(t) == 3 })
 	eventually(t, "the error is gone", func() bool { return status.NodeError(EdgeCertificateResource, cn1) == nil })
+
+	// A reconnect sends nothing the node holds; a file removed there comes back.
+	before := p2.sends()
+	connect(p2, cn2)
+	if got := p2.sends(); got != before {
+		t.Errorf("a reconnect sent %d files again", got-before)
+	}
+	if err := os.Remove(filepath.Join(p2.dir, edgecertificate.FileName("site"))); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the removed file is back", func() bool { return onDisk(p2) == 3 })
 }
 
 // Neither a failing TLS reload nor an unreadable certificate keeps the node from
@@ -245,7 +272,7 @@ func TestEdgeCertificateWithheld(t *testing.T) {
 	store := edgecertificate.New()
 	issuer := &clockIssuer{now: time.Now()}
 	renewer := edgecertificate.NewRenewer(store, issuer, logger)
-	EdgeCertificates(t.Context(), renewer, b, status, logger, 20*time.Millisecond)
+	EdgeCertificates(t.Context(), renewer, b, status, logger, 20*time.Millisecond, 50*time.Millisecond)
 	const cn = "p1.popcache.example"
 	n := &edgeNode{dir: t.TempDir(), bad: true}
 	servePeer(t, b, "popcache", cn, func(mgr *rpc.RPCManager) {

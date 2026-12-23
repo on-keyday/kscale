@@ -13,6 +13,7 @@ import (
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/kscale/service/cplanefile"
 )
 
 // splitDomains parses the comma-separated `domain` arg into the SAN list for one cert,
@@ -94,12 +95,12 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 		cn := p.CommonName()
 		src := rpc.NewTrsfStreamSource(p.Streams(), h.Logger)
 		dp := pb.NewDataplaneServiceClient(src)
-		if _, err := dp.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: certName, SaveAs: certName, Content: res.CertPEM}); err != nil {
+		if _, err := dp.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: certName, SaveAs: certName, Content: res.CertPEM, Digest: cplanefile.Digest(res.CertPEM)}); err != nil {
 			h.Logger.Error("acme: distribute cert failed", "node", cn, "error", err)
 			failed = append(failed, cn+": cert "+err.Error())
 			continue
 		}
-		if _, err := dp.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: keyName, SaveAs: keyName, Content: res.KeyPEM}); err != nil {
+		if _, err := dp.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: keyName, SaveAs: keyName, Content: res.KeyPEM, Digest: cplanefile.Digest(res.KeyPEM)}); err != nil {
 			h.Logger.Error("acme: distribute key failed", "node", cn, "error", err)
 			failed = append(failed, cn+": key "+err.Error())
 			continue

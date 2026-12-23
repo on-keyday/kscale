@@ -105,7 +105,7 @@ func TestNodeFileDeliversGeoipDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	NodeFile(ctx, store, b, cp, status, logger)
+	NodeFile(ctx, store, b, cp, status, logger, time.Hour)
 	const cn = "s1.popcache.dp.system.kscale.local"
 	node := dataplane.NewDetached(ctx, dataplane.Config{DataDir: dir, App: "popcache", Hooks: ctrl}, logger)
 	servePeer(t, b, "popcache", cn, func(mgr *rpc.RPCManager) { pb.RegisterDataplaneServiceServer(mgr, node) })

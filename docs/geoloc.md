@@ -42,9 +42,9 @@ The nodes get the new files at once and use them without a restart.
   has. A restart loses that one, and lookups go without until a good file arrives:
   `cli --resource cplane-file --op restore --file-name <file> --sha256 <digest>` (digests:
   `--op get`) brings back the previous upload.
-- A good file that a node failed to read once (its log has `too many open files`, say) is
-  not tried again by itself, nor by uploading it again. `cli --resource dp-file --op send
-  --common-name popcache/<node> --cplane-file <file> --save-as <file>` does that.
+- A file that a node could not read (its log has `geoloc: the database cannot be read`,
+  with `too many open files`, say) is tried again by itself: after 5 seconds, then after
+  twice as long each time, up to 5 minutes.
 - Removing the node-file does not remove the file from the nodes. To turn lookups off,
   also delete the file there (`cli --resource dp-file --op delete --common-name popcache/<node> --file <file>`) and restart popcacheagent.
 
@@ -55,9 +55,12 @@ GeoLite2-City is about 50 MB (62 MB before October 2026). An upload may have 64 
 one RPC request can carry. popcache holds both databases in memory, and during an
 update the new one, the old one and the received file at the same time.
 
-On every reconnect, and when a node-file or its cplane-file changes, the control plane
-asks the node about each of its files and sends only those it does not hold (by SHA-256
-of the file on the node's disk). An agent older than this gets all of them each time.
+On every reconnect, when a node-file or its cplane-file changes, and every 10 minutes, the
+control plane asks the node about each of its files and sends only those it does not hold
+(by SHA-256 of the file on the node's disk). So a file removed or edited on the node comes
+back while the node-file is declared. If that happened while the node was connected, the
+control plane's log has `a file on the node was removed or changed there`. An agent older
+than this gets all of them on each reconnect and change, and none in between.
 
 ## License
 

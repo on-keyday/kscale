@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -132,6 +133,76 @@ func TestGeoLocatorFollowsTheFiles(t *testing.T) {
 	f.want(&edge.GeoInfo{ASN: 64501, ASNOrg: "Two"})
 	f.receive(geolocCityFile, city)
 	f.want(&edge.GeoInfo{ASN: 64501, ASNOrg: "Two", Country: "US", City: "Boston"})
+}
+
+// A good file that could not be read is loaded later without anybody sending it again;
+// one whose content is bad is not tried again.
+func TestGeoLocatorRetriesAFailedRead(t *testing.T) {
+	f := newGeoFiles(t)
+	f.asn.retryFirst, f.asn.retryMax = 10*time.Millisecond, 20*time.Millisecond
+	path := filepath.Join(f.dir, geolocASNFile)
+	if err := os.Mkdir(path, 0o755); err != nil { // opens, but does not read
+		t.Fatal(err)
+	}
+	f.fileReceived(geolocASNFile)
+	f.want(nil)
+	time.Sleep(50 * time.Millisecond) // more than one retry fails
+	if err := os.WriteFile(path+".tmp", geoloctest.ASN(t, time.Unix(1, 0), 64500, "One"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.asn.mu.Lock() // no retry between the two: without a file there is nothing to retry
+	err := errors.Join(os.Remove(path), os.Rename(path+".tmp", path))
+	f.asn.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := func() bool { f.asn.mu.Lock(); defer f.asn.mu.Unlock(); return f.asn.retry != nil }
+	for end := time.Now().Add(10 * time.Second); f.asn.current.Load() == nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not loaded by a retry")
+		}
+	}
+	f.want(&edge.GeoInfo{ASN: 64500, ASNOrg: "One"})
+	if pending() {
+		t.Error("a retry is pending after the load")
+	}
+	f.receive(geolocASNFile, []byte("not a database"))
+	if pending() {
+		t.Error("a retry is pending for a damaged file")
+	}
+}
+
+// The waits start over once the unreadable file is gone.
+func TestGeoLocatorRetryWaitStartsOver(t *testing.T) {
+	f := newGeoFiles(t)
+	path := filepath.Join(f.dir, geolocASNFile)
+	wait := func() time.Duration { f.asn.mu.Lock(); defer f.asn.mu.Unlock(); return f.asn.wait }
+	fail := func(want time.Duration) {
+		t.Helper()
+		f.fileReceived(geolocASNFile)
+		if got := wait(); got != want {
+			t.Fatalf("waits %v, want %v", got, want)
+		}
+	}
+	mkdir := func() {
+		t.Helper()
+		if err := os.Mkdir(path, 0o755); err != nil { // opens, but does not read
+			t.Fatal(err)
+		}
+	}
+	mkdir()
+	fail(geolocRetryFirst)
+	fail(2 * geolocRetryFirst)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	fail(0)
+	mkdir()
+	fail(geolocRetryFirst)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	fail(0) // leaves no timer behind
 }
 
 // Requests look addresses up while databases are replaced (run with -race).

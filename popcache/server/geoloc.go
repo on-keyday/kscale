@@ -25,6 +25,11 @@ const (
 	geolocCityFile = "GeoLite2-City.mmdb"
 )
 
+const (
+	geolocRetryFirst = 5 * time.Second
+	geolocRetryMax   = 5 * time.Minute
+)
+
 // geoLocator is the edge.GeoLocator over the geoip databases in the node's file
 // store. Whoever puts them there (node_file, docs/geoloc.md) decides when they
 // change. Each database is optional, and lookups answer from those that are loaded.
@@ -35,8 +40,8 @@ type geoLocator struct {
 
 func newGeoLocator(fileDir *os.Root, logger *slog.Logger) *geoLocator {
 	g := &geoLocator{
-		asn:  geoDatabase[geoip2.ASN]{file: geolocASNFile, open: geoloc.OpenASN, dir: fileDir, logger: logger},
-		city: geoDatabase[geoip2.City]{file: geolocCityFile, open: geoloc.OpenCity, dir: fileDir, logger: logger},
+		asn:  geoDatabase[geoip2.ASN]{file: geolocASNFile, open: geoloc.OpenASN, retryFirst: geolocRetryFirst, retryMax: geolocRetryMax, dir: fileDir, logger: logger},
+		city: geoDatabase[geoip2.City]{file: geolocCityFile, open: geoloc.OpenCity, retryFirst: geolocRetryFirst, retryMax: geolocRetryMax, dir: fileDir, logger: logger},
 	}
 	g.asn.reload()
 	g.city.reload()
@@ -91,30 +96,51 @@ type geoDatabase[T any] struct {
 	dir    *os.Root
 	logger *slog.Logger
 
-	mu      sync.Mutex // one reload at a time
+	// A file that cannot be read is tried again after retryFirst, then after twice as
+	// long each time, up to retryMax: nothing sends the node a file it holds again.
+	retryFirst, retryMax time.Duration
+
+	mu      sync.Mutex    // one reload at a time; guards the two below
+	retry   *time.Timer   // the pending retry, or nil
+	wait    time.Duration // before the last retry; 0 after a read that worked
 	current atomic.Pointer[geoloc.Database[T]]
 }
 
 // reload replaces the loaded database with the file's content. Without a file, or
-// with one that does not open, the loaded one stays.
+// with one that does not open, the loaded one stays. One that could not be read (too
+// many open files, say) is tried again later; one whose content is bad is not.
 func (d *geoDatabase[T]) reload() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.dir == nil {
 		return
 	}
+	if d.retry != nil {
+		d.retry.Stop()
+		d.retry = nil
+	}
 	old := d.current.Load()
 	// An older control plane sends every file again on each reconnect.
 	if old != nil {
 		if digest, err := d.fileDigest(); err == nil && digest == old.Digest() {
+			d.wait = 0
 			return
 		}
 	}
 	data, err := d.dir.ReadFile(d.file)
 	if errors.Is(err, fs.ErrNotExist) && old == nil {
+		d.wait = 0
 		d.logger.Info("geoloc: no database, lookups go without it", "file", d.file)
 		return
 	}
+	// ErrClosed: the directory is closed, the server is gone.
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrClosed) {
+		d.wait = min(max(2*d.wait, d.retryFirst), d.retryMax)
+		d.retry = time.AfterFunc(d.wait, d.reload)
+		d.logger.Error("geoloc: the database cannot be read; keeping the loaded one, if any", "file", d.file, "loaded", old != nil, "retry_in", d.wait, "error", err)
+		return
+	}
+	d.wait = 0
 	var db *geoloc.Database[T]
 	if err == nil {
 		db, err = d.open(data)

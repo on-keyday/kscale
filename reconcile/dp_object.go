@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	framewire "github.com/on-keyday/kscale/rpc/wire"
+	"github.com/on-keyday/kscale/service/cplanefile"
 )
 
 // DpObjectDesired is the desired-state source the DpObject controller reconciles
@@ -30,8 +32,8 @@ type DpObjectDesired interface {
 }
 
 // DpObject wires the dp_object reconcile loop: each node gets its FULL desired set —
-// per slot, the most specific matching entry, file contents read from the CP store —
-// via DataplaneService.SyncObjects, on desired change, on node connect, and when a
+// per slot, the most specific matching entry, with the content only of files the node
+// does not hold — via DataplaneService.SyncObjectsByDigest, on desired change, on node connect, and when a
 // referenced cplane_file is re-uploaded. The agent unloads slots the set omits, so a
 // node whose set can't be built completely (an ambiguous slot, an unreadable file)
 // gets NO push and keeps running what it runs; the failure goes to status. An empty
@@ -40,11 +42,11 @@ type DpObjectDesired interface {
 // each push, so a stale set landing late would unload what a newer one loaded.
 // An entry with confirm_within is pushed on trial until trials knows the node
 // confirmed it (see pushDpObjects).
-func DpObject(ctx context.Context, store DpObjectDesired, trials *DpObjectTrials, broker *dpbroker.Broker, readCPFile func(string) ([]byte, error), onCPFileUpload func(func(name string)), status *Status, logger *slog.Logger) {
+func DpObject(ctx context.Context, store DpObjectDesired, trials *DpObjectTrials, broker *dpbroker.Broker, files NodeFileContent, status *Status, logger *slog.Logger) {
 	q := newPushQueue("dp_object", status, store.Generation, func(dpType string, p *peer.Peer) {
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
-		err := pushDpObjects(ctx, store.Desired(), dpType, p.CommonName(), trials, readCPFile, c)
+		err := pushDpObjects(ctx, store.Desired(), dpType, p.CommonName(), trials, files, c)
 		status.Record("dp_object", p.CommonName(), gen, time.Now(), err)
 		if err != nil {
 			logger.Error("reconcile dp_object: push failed", "node", p.CommonName(), "error", err)
@@ -52,7 +54,7 @@ func DpObject(ctx context.Context, store DpObjectDesired, trials *DpObjectTrials
 	})
 	store.OnChange(func() { broker.ForEachNode(q.Push) })
 	broker.OnConnect(q.Push)
-	onCPFileUpload(func(name string) {
+	files.OnUpload(func(name string) {
 		if len(DpObjectReferences(store.Desired(), name)) > 0 {
 			broker.ForEachNode(q.Push)
 		}
@@ -62,6 +64,7 @@ func DpObject(ctx context.Context, store DpObjectDesired, trials *DpObjectTrials
 // dpObjectNode is the part of a node's DataplaneService a dp_object push uses.
 type dpObjectNode interface {
 	SyncObjects(context.Context, *pb.DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error)
+	SyncObjectsByDigest(context.Context, *pb.DataplaneServiceSyncObjectsByDigestRequest) (*pb.DataplaneServiceSyncObjectsByDigestResponse, error)
 	ObjectTrials(context.Context, *wkt.Empty) (*pb.DataplaneServiceObjectTrialsResponse, error)
 }
 
@@ -71,7 +74,7 @@ type dpObjectNode interface {
 // a trial it reports confirmed is recorded and not sent again, and an agent that
 // does not know trials (Unimplemented) gets no push at all, since it would load the
 // set at once with nothing to revert it.
-func pushDpObjects(ctx context.Context, items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dpType, node string, trials *DpObjectTrials, readCPFile func(string) ([]byte, error), c dpObjectNode) error {
+func pushDpObjects(ctx context.Context, items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dpType, node string, trials *DpObjectTrials, files NodeFileContent, c dpObjectNode) error {
 	sel, err := dpObjectsForNode(items, dpType, node)
 	if err != nil {
 		return err
@@ -92,17 +95,68 @@ func pushDpObjects(ctx context.Context, items []*pbaccess.ResourceDpObjectAction
 			}
 		}
 	}
-	req, err := buildSyncObjects(sel, want, readCPFile)
+	objects, err := describeObjects(sel, want, files)
 	if err != nil {
 		return err
 	}
-	if _, err := c.SyncObjects(ctx, req); err != nil {
-		if len(req.Objects) == 0 && isUnimplemented(err) {
+	if len(objects) == 0 {
+		_, err := c.SyncObjects(ctx, &pb.DataplaneServiceSyncObjectsRequest{})
+		if isUnimplemented(err) {
 			return nil
 		}
 		return err
 	}
-	return nil
+	return sendObjects(ctx, objects, files, c)
+}
+
+// sendObjects sends the described set without contents, and again with those the node
+// answers it lacks, until it lacks none. A second answer can name more: files the first
+// one found there may be gone. An agent that predates SyncObjectsByDigest is sent
+// SyncObjects with all contents.
+func sendObjects(ctx context.Context, objects []*pb.DesiredObject, files NodeFileContent, c dpObjectNode) error {
+	for {
+		resp, err := c.SyncObjectsByDigest(ctx, &pb.DataplaneServiceSyncObjectsByDigestRequest{Objects: objects})
+		if isUnimplemented(err) {
+			if _, err := attachContents(objects, files, func(string) bool { return true }); err != nil {
+				return err
+			}
+			_, err := c.SyncObjects(ctx, &pb.DataplaneServiceSyncObjectsRequest{Objects: objects})
+			return err
+		}
+		if err != nil || len(resp.Missing) == 0 {
+			return err
+		}
+		n, err := attachContents(objects, files, func(digest string) bool { return slices.Contains(resp.Missing, digest) })
+		if err != nil {
+			return err
+		}
+		if n == 0 { // each round attaches a file or ends here
+			return fmt.Errorf("dp_object: the node asks for content that it was sent or that is not in its set: %q", resp.Missing)
+		}
+	}
+}
+
+// emptyContent is the digest of an empty file, which has no content to attach.
+var emptyContent = cplanefile.Digest(nil)
+
+// attachContents puts the content into every file without one whose digest is wanted,
+// and returns how many. The digest becomes that of the content read now: an upload
+// since the set was described is sent as is.
+func attachContents(objects []*pb.DesiredObject, files NodeFileContent, wanted func(digest string) bool) (n int, err error) {
+	for _, d := range objects {
+		for _, f := range d.Files {
+			if len(f.Content) > 0 || f.Digest == emptyContent || !wanted(f.Digest) {
+				continue
+			}
+			content, desc, err := files.ReadCurrent(f.Name)
+			if err != nil {
+				return n, fmt.Errorf("dp_object slot %q: read cplane file %s: %w", d.Slot, f.Name, err)
+			}
+			f.Content, f.Digest = content, desc.Digest
+			n++
+		}
+	}
+	return n, nil
 }
 
 // DpObjectTrials is what the control plane knows of dp_object trials that nodes
@@ -216,16 +270,16 @@ func dpObjectsForNode(items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dp
 	return out, errors.Join(errs...)
 }
 
-// buildSyncObjects turns the selected entries into the node's push, reading each
-// "<role>=<cplane_file>" from the CP store. Any broken slot fails the whole push.
-// trials (slot -> trial) are the slots pushed on trial.
-func buildSyncObjects(sel map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO, trials map[string]dpObjectTrial, readCPFile func(string) ([]byte, error)) (*pb.DataplaneServiceSyncObjectsRequest, error) {
+// describeObjects turns the selected entries into the node's set, each
+// "<role>=<cplane_file>" with the digest of its content but not the content. Any broken
+// slot fails the whole push. trials (slot -> trial) are the slots pushed on trial.
+func describeObjects(sel map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO, trials map[string]dpObjectTrial, files NodeFileContent) ([]*pb.DesiredObject, error) {
 	slots := make([]string, 0, len(sel))
 	for slot := range sel {
 		slots = append(slots, slot)
 	}
 	sort.Strings(slots)
-	req := &pb.DataplaneServiceSyncObjectsRequest{}
+	var objects []*pb.DesiredObject
 	var errs []error
 	for _, slot := range slots {
 		item := sel[slot]
@@ -239,19 +293,19 @@ func buildSyncObjects(sel map[string]*pbaccess.ResourceDpObjectActionGetResponse
 				errs = append(errs, fmt.Errorf("dp_object %q: file %q: want <role>=<cplane_file>", item.Name, spec))
 				continue
 			}
-			content, err := readCPFile(name)
+			desc, err := files.Current(name)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("dp_object %q: read cplane file %s: %w", item.Name, name, err))
+				errs = append(errs, fmt.Errorf("dp_object %q: cplane file %s: %w", item.Name, name, err))
 				continue
 			}
-			d.Files = append(d.Files, &pb.ObjectFile{Role: role, Name: name, Content: content})
+			d.Files = append(d.Files, &pb.ObjectFile{Role: role, Name: name, Digest: desc.Digest})
 		}
-		req.Objects = append(req.Objects, d)
+		objects = append(objects, d)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	return req, nil
+	return objects, nil
 }
 
 // DpObjectReferences returns the (sorted) names of the dp_object entries whose files

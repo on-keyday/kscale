@@ -229,6 +229,11 @@ message ObjectFile {
     string role = 1;
     string name = 2;
     bytes content = 3;
+    // digest of content, "sha256:<64 lowercase hex>". Content that does not match it is
+    // refused, except that empty content under another digest means content left out
+    // (see SyncObjectsByDigest). Empty: not checked. An agent that predates this
+    // field does not check it.
+    string digest = 4;
 }
 
 // DesiredObject is one slot's load unit: the files the agent loads together.
@@ -256,6 +261,25 @@ message ObjectTrial {
 // absent, and removes object files nothing loaded references.
 message DataplaneServiceSyncObjectsRequest {
     repeated DesiredObject objects = 1;
+}
+
+// SyncObjectsByDigest is SyncObjects whose files carry their digest, and their content
+// only where the caller knows the agent needs it. If the agent lacks content that was
+// left out, it loads and unloads nothing and names the digests in missing; the caller then sends
+// the whole request again with that content in it. Otherwise it does what SyncObjects
+// does, and missing is empty. The agent answers and applies in one step, so a file it
+// said it has cannot be gone by the time it is loaded.
+// An agent that predates this answers Unimplemented: send SyncObjects with all the
+// content. (Never leave content out of SyncObjects: such an agent would load an empty
+// file.)
+// All content the agent lacks goes in one request, so together it must fit rpc/wire's
+// MAX_BODY_LEN. A new node lacks the whole set.
+message DataplaneServiceSyncObjectsByDigestRequest {
+    repeated DesiredObject objects = 1;
+}
+
+message DataplaneServiceSyncObjectsByDigestResponse {
+    repeated string missing = 1; // sorted, each once
 }
 
 // ConfirmObject keeps the slot's pending trial named trial_id. Confirming the
@@ -392,6 +416,9 @@ service DataplaneService {
     // SyncObjects converges the node's loaded eBPF objects to the dp_object resource
     // (the full desired set for this node, file contents inline).
     rpc SyncObjects(DataplaneServiceSyncObjectsRequest) returns (google.protobuf.Empty);
+    // SyncObjectsByDigest is SyncObjects without the contents the node holds already.
+    // An older agent answers Unimplemented and is sent SyncObjects.
+    rpc SyncObjectsByDigest(DataplaneServiceSyncObjectsByDigestRequest) returns (DataplaneServiceSyncObjectsByDigestResponse);
     // StreamLogs is the southbound log path: the control plane (the RPC client)
     // opens it on a node when an admin subscribes (the stream lifecycle IS the
     // on/off toggle — no separate enable flag), and the node (the server) streams

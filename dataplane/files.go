@@ -98,16 +98,23 @@ func fileIs(path string, sum [sha256.Size]byte, size int64, mode os.FileMode) (b
 	if fi.Mode() != mode || fi.Size() != size {
 		return false, nil
 	}
+	got, err := fileSum(path)
+	return err == nil && got == sum, err
+}
+
+// fileSum hashes a file without holding it in memory.
+func fileSum(path string) (sum [sha256.Size]byte, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, err
+		return sum, err
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return false, err
+		return sum, err
 	}
-	return [sha256.Size]byte(h.Sum(nil)) == sum, nil
+	h.Sum(sum[:0])
+	return sum, nil
 }
 
 // SendFile puts the content into the file store, after checking it against the digest

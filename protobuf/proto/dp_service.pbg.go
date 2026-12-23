@@ -6002,6 +6002,7 @@ type ObjectFile struct {
 	Role    string `json:"role,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Content []byte `json:"content,omitempty"`
+	Digest  string `json:"digest,omitempty"`
 }
 
 func (p *ObjectFile) Read(data io.Reader) error {
@@ -6033,6 +6034,12 @@ func (p *ObjectFile) Read(data io.Reader) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Digest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Digest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -6068,6 +6075,12 @@ func (p *ObjectFile) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Digest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Digest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -6100,6 +6113,12 @@ func (p *ObjectFile) Decode(data []byte) error {
 				return fmt.Errorf("field Content unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Content = (*val)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Digest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Digest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -6137,6 +6156,15 @@ func (p *ObjectFile) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(4)
+	if len(p.Digest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Digest))})
+		field.SetValueData([]byte(p.Digest))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ObjectFile) EncodeBuffer(w *bytes.Buffer) error {
@@ -6164,6 +6192,15 @@ func (p *ObjectFile) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Content))})
 		field.SetValueData(p.Content)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Digest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Digest))})
+		field.SetValueData([]byte(p.Digest))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -6199,6 +6236,17 @@ func (p *ObjectFile) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Content))})
 		field.SetValueData(p.Content)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Digest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Digest))})
+		field.SetValueData([]byte(p.Digest))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -6847,6 +6895,291 @@ func (p *DataplaneServiceSyncObjectsRequest) Append(w []byte) ([]byte, error) {
 			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
 			field.SetValueData(mBuf)
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type DataplaneServiceSyncObjectsByDigestRequest struct {
+	Objects []*DesiredObject `json:"objects,omitempty"`
+}
+
+func (p *DataplaneServiceSyncObjectsByDigestRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Objects unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *DesiredObject
+				tmp = new(DesiredObject)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Objects = append(p.Objects, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Objects unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *DesiredObject
+				tmp = new(DesiredObject)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Objects = append(p.Objects, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Objects unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *DesiredObject
+				tmp = new(DesiredObject)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Objects = append(p.Objects, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceSyncObjectsByDigestRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Objects {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Objects {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Objects {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type DataplaneServiceSyncObjectsByDigestResponse struct {
+	Missing []string `json:"missing,omitempty"`
+}
+
+func (p *DataplaneServiceSyncObjectsByDigestResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Missing unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Missing = append(p.Missing, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Missing unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Missing = append(p.Missing, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Missing unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Missing = append(p.Missing, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceSyncObjectsByDigestResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Missing {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Missing {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceSyncObjectsByDigestResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Missing {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -9578,6 +9911,7 @@ type DataplaneServiceServer interface {
 	GetLogLevel(context.Context, *wkt.Empty) (*DataplaneServiceGetLogLevelResponse, error)
 	SetBalancerObject(context.Context, *DataplaneServiceSetBalancerObjectRequest) (*wkt.Empty, error)
 	SyncObjects(context.Context, *DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error)
+	SyncObjectsByDigest(context.Context, *DataplaneServiceSyncObjectsByDigestRequest) (*DataplaneServiceSyncObjectsByDigestResponse, error)
 	StreamLogs(context.Context, *wkt.Empty, *DataplaneServiceStreamLogsServerStream) error
 	TailLogs(context.Context, *DataplaneServiceTailLogsRequest) (*DataplaneServiceTailLogsResponse, error)
 	StreamStats(context.Context, *wkt.Empty, *DataplaneServiceStreamStatsServerStream) error
@@ -9668,6 +10002,10 @@ func (s *UnimplementedDataplaneServiceServer) SyncObjects(context.Context, *Data
 	return nil, errors.New("method ksdk.rpc.DataplaneService.SyncObjects not implemented")
 }
 
+func (s *UnimplementedDataplaneServiceServer) SyncObjectsByDigest(context.Context, *DataplaneServiceSyncObjectsByDigestRequest) (*DataplaneServiceSyncObjectsByDigestResponse, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneService.SyncObjectsByDigest not implemented")
+}
+
 func (s *UnimplementedDataplaneServiceServer) StreamLogs(context.Context, *wkt.Empty, *DataplaneServiceStreamLogsServerStream) error {
 	return errors.New("method ksdk.rpc.DataplaneService.StreamLogs not implemented")
 }
@@ -9723,6 +10061,7 @@ type DataplaneServiceClient interface {
 	GetLogLevel(context.Context, *wkt.Empty) (*DataplaneServiceGetLogLevelResponse, error)
 	SetBalancerObject(context.Context, *DataplaneServiceSetBalancerObjectRequest) (*wkt.Empty, error)
 	SyncObjects(context.Context, *DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error)
+	SyncObjectsByDigest(context.Context, *DataplaneServiceSyncObjectsByDigestRequest) (*DataplaneServiceSyncObjectsByDigestResponse, error)
 	StreamLogs(context.Context, *wkt.Empty) (*DataplaneServiceStreamLogsClientStream, error)
 	TailLogs(context.Context, *DataplaneServiceTailLogsRequest) (*DataplaneServiceTailLogsResponse, error)
 	StreamStats(context.Context, *wkt.Empty) (*DataplaneServiceStreamStatsClientStream, error)
@@ -9808,6 +10147,10 @@ func (c *DefaultDataplaneServiceClient) SetBalancerObject(arg0 context.Context, 
 
 func (c *DefaultDataplaneServiceClient) SyncObjects(arg0 context.Context, arg1 *DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error) {
 	return wire.NewCall[DataplaneServiceSyncObjectsRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "SyncObjects", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneServiceClient) SyncObjectsByDigest(arg0 context.Context, arg1 *DataplaneServiceSyncObjectsByDigestRequest) (*DataplaneServiceSyncObjectsByDigestResponse, error) {
+	return wire.NewCall[DataplaneServiceSyncObjectsByDigestRequest, DataplaneServiceSyncObjectsByDigestResponse](arg0, "ksdk.rpc.DataplaneService", "SyncObjectsByDigest", c.stream, arg1)
 }
 
 func (c *DefaultDataplaneServiceClient) StreamLogs(arg0 context.Context, arg1 *wkt.Empty) (*DataplaneServiceStreamLogsClientStream, error) {
@@ -10062,6 +10405,18 @@ func RegisterDataplaneServiceServer(reg rpc.Registry, impl DataplaneServiceServe
 				return nil, err
 			}
 			resp, err := impl.SyncObjects(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneService", "SyncObjectsByDigest",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &DataplaneServiceSyncObjectsByDigestRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SyncObjectsByDigest(ctx, req)
 			if err != nil {
 				return nil, err
 			}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/dpbroker"
@@ -85,6 +86,8 @@ type deliveryFixture struct {
 	sent      *sentFiles
 	arrived   *arrivals
 	reconnect func()
+	check     time.Duration // NodeFile's, and its logger; set before reconnect
+	logger    *slog.Logger
 }
 
 const deliveryNode = "s1.l4lb.dp.system.kscale.local"
@@ -96,13 +99,13 @@ func newDeliveryFixture(t *testing.T, oldAgent bool) *deliveryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &deliveryFixture{files: files, entries: nodefile.New(), status: NewStatus(), dir: t.TempDir(), arrived: &arrivals{}}
+	f := &deliveryFixture{files: files, entries: nodefile.New(), status: NewStatus(), dir: t.TempDir(), arrived: &arrivals{}, check: time.Hour, logger: logger}
 	f.sent = &sentFiles{DataplaneServiceServer: dataplane.NewDetached(t.Context(), dataplane.Config{DataDir: t.TempDir(), FileDir: f.dir, App: "l4lb", Hooks: f.arrived}, logger)}
 	f.reconnect = func() {
 		t.Helper()
 		// A broker and loop of its own: what a restarted control plane has.
 		b := dpbroker.New()
-		NodeFile(t.Context(), f.entries, b, files, f.status, logger)
+		NodeFile(t.Context(), f.entries, b, files, f.status, f.logger, f.check)
 		servePeer(t, b, "l4lb", deliveryNode, func(mgr *rpc.RPCManager) {
 			if oldAgent {
 				pb.RegisterDataplaneServiceServer(withoutHasFile{mgr}, f.sent)
@@ -220,13 +223,83 @@ func TestNodeFileOldAgentGetsEveryFile(t *testing.T) {
 	}
 }
 
+// syncBuffer collects a log.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// Files removed or edited on a connected node come back without any change or
+// reconnect, and the log says that it happened.
+func TestNodeFileCheckRepairsTheNode(t *testing.T) {
+	f := newDeliveryFixture(t, false)
+	log := &syncBuffer{}
+	f.check, f.logger = 20*time.Millisecond, slog.New(slog.NewTextHandler(log, nil))
+	f.upload(t, "a", "a1")
+	f.upload(t, "b", "b1")
+	applyNodeFile(t, f.entries, "a", deliveryNode, "a.bin", "a")
+	applyNodeFile(t, f.entries, "b", deliveryNode, "b.bin", "b")
+	f.reconnect()
+	f.expect(t, "connect", []string{"a.bin", "b.bin"}, nil)
+	time.Sleep(100 * time.Millisecond)
+	f.expect(t, "checks of an intact node", nil, nil)
+	if strings.Contains(log.String(), "level=WARN") {
+		t.Fatalf("a warning about an intact node: %s", log)
+	}
+
+	if err := os.Remove(filepath.Join(f.dir, "a.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "b.bin"), []byte("xx"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "both files are back", func() bool {
+		a, _ := os.ReadFile(filepath.Join(f.dir, "a.bin"))
+		b, _ := os.ReadFile(filepath.Join(f.dir, "b.bin"))
+		return string(a) == "a1" && string(b) == "b1"
+	})
+	for _, name := range []string{"a.bin", "b.bin"} {
+		if !strings.Contains(log.String(), "save_as="+name) {
+			t.Errorf("the log does not name %s: %s", name, log)
+		}
+	}
+}
+
+// The check leaves out a node it would send files to every time.
+func TestNodeFileCheckDoesNotResend(t *testing.T) {
+	old := newDeliveryFixture(t, true)
+	old.upload(t, "a", "a1")
+	applyNodeFile(t, old.entries, "a", deliveryNode, "a.bin", "a")
+	twice := newDeliveryFixture(t, false)
+	twice.upload(t, "a", "a1")
+	twice.upload(t, "b", "b1")
+	applyNodeFile(t, twice.entries, "a", deliveryNode, "x", "a")
+	applyNodeFile(t, twice.entries, "b", deliveryNode, "./x", "b")
+	for name, f := range map[string]*deliveryFixture{"an agent without HasFile": old, "two entries for a save_as": twice} {
+		f.check = 10 * time.Millisecond
+		f.reconnect()
+		f.sent.take()
+		time.Sleep(100 * time.Millisecond)
+		if got := f.sent.take(); len(got) != 0 {
+			t.Errorf("%s: the check sent %v", name, got)
+		}
+	}
+}
+
 // Two entries with one save_as: the later one's content stays, also when the node
 // already held it before the push.
 func TestNodeFileDeliverTwoEntriesOneName(t *testing.T) {
 	f := newDeliveryFixture(t, false)
 	f.upload(t, "a", "a1")
 	f.upload(t, "b", "b1")
-	c := &nodeFileClient{DataplaneServiceClient: localNode{f.sent}}
+	c := &nodeFileClient{DataplaneServiceClient: localNode{f.sent}, conn: &fileConn{}, logger: slog.New(slog.DiscardHandler)}
 	for range 2 {
 		for _, src := range []string{"a", "b"} {
 			if err := c.deliver(t.Context(), &pbaccess.ResourceNodeFileActionGetResponseDTO{SaveAs: "x", CplaneFile: src}, f.files); err != nil {
@@ -264,7 +337,7 @@ func (r replacedFiles) Current(name string) (cplanefile.Descriptor, error) {
 func TestNodeFileUploadBetweenAskingAndSending(t *testing.T) {
 	f := newDeliveryFixture(t, false)
 	f.upload(t, "a", "a1")
-	c := &nodeFileClient{DataplaneServiceClient: localNode{f.sent}}
+	c := &nodeFileClient{DataplaneServiceClient: localNode{f.sent}, conn: &fileConn{}, logger: slog.New(slog.DiscardHandler)}
 	if err := c.deliver(t.Context(), &pbaccess.ResourceNodeFileActionGetResponseDTO{SaveAs: "x", CplaneFile: "a"}, replacedFiles{f.files}); err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package reconcile
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -45,52 +44,22 @@ func TestDpObjectsForNodeRejectsEqualSpecificityConflict(t *testing.T) {
 	}
 }
 
-func TestBuildSyncObjectsReadsEachRoleFromTheStore(t *testing.T) {
-	store := map[string]string{"lb.o": "LB", "c.o": "C"}
-	read := func(name string) ([]byte, error) {
-		if v, ok := store[name]; ok {
-			return []byte(v), nil
-		}
-		return nil, fmt.Errorf("no %s", name)
-	}
-	sel := map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO{
-		"balancer": dpObj("lb", "*", "balancer", "main=lb.o", "crypto=c.o"),
-	}
-	req, err := buildSyncObjects(sel, nil, read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(req.Objects) != 1 || req.Objects[0].Slot != "balancer" || len(req.Objects[0].Files) != 2 {
-		t.Fatalf("request = %v", req)
-	}
-	for _, f := range req.Objects[0].Files {
-		if string(f.Content) != store[f.Name] {
-			t.Fatalf("file %s/%s content = %q", f.Role, f.Name, f.Content)
-		}
-	}
-}
-
 // A push is the node's FULL set: a slot left out is unloaded. So a slot the CP can't
 // build (unreadable file, malformed entry) must fail the whole push — never ship a
 // set that silently drops a running slot.
-func TestBuildSyncObjectsFailsWholeWhenAnySlotIsBroken(t *testing.T) {
-	read := func(name string) ([]byte, error) {
-		if name == "missing.o" {
-			return nil, errors.New("not found")
-		}
-		return []byte("X"), nil
-	}
+func TestDescribeObjectsFailsWholeWhenAnySlotIsBroken(t *testing.T) {
+	files := &fakeCPFiles{files: map[string]string{"cap.o": "X"}}
 	sel := map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO{
 		"netdp":   dpObj("n", "*", "netdp", "main=missing.o"),
 		"capture": dpObj("c", "*", "capture", "main=cap.o"),
 		"bad":     dpObj("b", "*", "bad", "noequals"),
 	}
-	req, err := buildSyncObjects(sel, nil, read)
+	set, err := describeObjects(sel, nil, files)
 	if err == nil || !strings.Contains(err.Error(), "missing.o") || !strings.Contains(err.Error(), "noequals") {
 		t.Fatalf("err = %v, want both the read and the parse failure", err)
 	}
-	if req != nil {
-		t.Fatalf("request = %v, want none (no partial set)", req)
+	if set != nil {
+		t.Fatalf("set = %v, want none (no partial set)", set)
 	}
 }
 

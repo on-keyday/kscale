@@ -26,6 +26,12 @@ func (n *fakeObjectNode) SyncObjects(_ context.Context, req *pb.DataplaneService
 	return &wkt.Empty{}, nil
 }
 
+// SyncObjectsByDigest holds every file.
+func (n *fakeObjectNode) SyncObjectsByDigest(_ context.Context, req *pb.DataplaneServiceSyncObjectsByDigestRequest) (*pb.DataplaneServiceSyncObjectsByDigestResponse, error) {
+	n.pushes = append(n.pushes, &pb.DataplaneServiceSyncObjectsRequest{Objects: req.Objects})
+	return &pb.DataplaneServiceSyncObjectsByDigestResponse{}, nil
+}
+
 func (n *fakeObjectNode) ObjectTrials(context.Context, *wkt.Empty) (*pb.DataplaneServiceObjectTrialsResponse, error) {
 	n.asked++
 	if n.trialsErr != nil {
@@ -49,7 +55,7 @@ func (n *fakeObjectNode) lastTrial(t *testing.T, slot string) *pb.ObjectTrial {
 	return nil
 }
 
-func readAny(string) ([]byte, error) { return []byte("X"), nil }
+var readAny = &fakeCPFiles{files: map[string]string{"n.o": "X", "c.o": "X", "p.o": "X"}}
 
 const s2Workload = "s2.workload.dp.system.kscale.local"
 

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -173,10 +174,75 @@ func (m *ObjectManager) Sync(objects []*pb.DesiredObject) error {
 // set without a trial does not resolve it: only Confirm confirms. A new trial
 // started while one is unresolved reverts, if unconfirmed, to the set the slot ran
 // before the first of them (the last set nobody left unconfirmed).
+//
+// A file whose content was left out (contentLeftOut) must be in dir already;
+// otherwise SyncTrials changes nothing and fails. SyncHeld reports it instead.
 func (m *ObjectManager) SyncTrials(objects []*pb.DesiredObject, trials map[string]ObjectTrial) error {
+	missing, err := m.SyncHeld(objects, trials)
+	if len(missing) > 0 {
+		return fmt.Errorf("dp_object: the content of %q was not sent, and the node does not hold it", missing)
+	}
+	return err
+}
+
+// SyncHeld is SyncTrials for a set that may leave out the content of files. If dir
+// lacks some of it, SyncHeld loads and unloads nothing and returns the digests of what is
+// missing. The look and the sync are one step under the lock, so collect cannot remove
+// a file in between.
+func (m *ObjectManager) SyncHeld(objects []*pb.DesiredObject, trials map[string]ObjectTrial) (missing []string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if missing := m.missingLocked(objects, trials); len(missing) > 0 {
+		return missing, nil
+	}
+	return nil, m.syncLocked(objects, trials)
+}
 
+// missingLocked returns the digests (sorted, each once) of the content that was left
+// out, is not in dir and is needed to sync. A slot that syncLocked refuses, or whose
+// trial is past its deadline, needs none: asking for it would have it sent on every push.
+func (m *ObjectManager) missingLocked(objects []*pb.DesiredObject, trials map[string]ObjectTrial) []string {
+	var missing []string
+	for _, d := range objects {
+		if _, ok := m.slots[d.Slot]; !ok {
+			continue
+		}
+		want, err := m.validateSet(d)
+		if err != nil {
+			continue
+		}
+		trial, onTrial := trials[d.Slot]
+		if tr := m.trials[d.Slot]; tr.sameAttempt(want, trial, onTrial) && tr.state != trialPending {
+			continue
+		}
+		for _, f := range d.Files {
+			if of := want[f.Role]; contentLeftOut(f) && !m.heldLocked(of) {
+				missing = append(missing, digestPrefix+of.sum)
+			}
+		}
+	}
+	slices.Sort(missing)
+	return slices.Compact(missing)
+}
+
+// contentLeftOut reports whether f says what its content is without carrying it.
+func contentLeftOut(f *pb.ObjectFile) bool {
+	return len(f.Content) == 0 && f.Digest != "" && f.Digest != emptyDigest
+}
+
+var emptyDigest = fmt.Sprintf("%s%x", digestPrefix, sha256.Sum256(nil))
+
+// heldLocked reports whether f is in dir with its content.
+func (m *ObjectManager) heldLocked(f objectFile) bool {
+	err := checkFile(f)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.logger.Warn("dp_object: a file on disk is not usable; it is written again", "file", f.path, "error", err)
+	}
+	return err == nil
+}
+
+// syncLocked is SyncTrials once dir is known to hold what was left out.
+func (m *ObjectManager) syncLocked(objects []*pb.DesiredObject, trials map[string]ObjectTrial) error {
 	var errs []error
 	desired := map[string]bool{}
 	for _, d := range objects {
@@ -269,8 +335,20 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 	if onTrial && (trial.ID == "" || trial.Within <= 0) {
 		return fmt.Errorf("dp_object slot %q: a trial needs an ID and a positive deadline", d.Slot)
 	}
-	if tr := m.trials[d.Slot]; tr != nil && sameSet(want, tr.set) && (!onTrial || trial.ID == tr.id) {
-		return m.holdTrialLocked(d.Slot, tr) // the same attempt pushed again
+	held := m.trials[d.Slot]
+	if !held.sameAttempt(want, trial, onTrial) {
+		held = nil
+	}
+	if held != nil && held.state != trialPending {
+		return m.holdTrialLocked(d.Slot, held)
+	}
+	// Also for a set the slot runs already: its files are what a restart or a revert
+	// loads, and one may have been lost.
+	if err := m.storeLocked(d, want); err != nil {
+		return err
+	}
+	if held != nil {
+		return m.holdTrialLocked(d.Slot, held) // the same attempt pushed again
 	}
 	if !onTrial {
 		if sameSet(m.loaded[d.Slot], want) && m.trials[d.Slot] == nil {
@@ -317,22 +395,37 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 	return nil
 }
 
-// loadLocked writes want's files and loads them into the slot, unless it runs them.
-func (m *ObjectManager) loadLocked(d *pb.DesiredObject, want map[string]objectFile) error {
-	if sameSet(m.loaded[d.Slot], want) {
-		return nil
-	}
+// sameAttempt reports whether a push of want is the attempt tr (which may be nil) again.
+func (tr *slotTrial) sameAttempt(want map[string]objectFile, trial ObjectTrial, onTrial bool) bool {
+	return tr != nil && sameSet(want, tr.set) && (!onTrial || trial.ID == tr.id)
+}
+
+// storeLocked writes the files of d (want: resolved) that dir does not hold.
+func (m *ObjectManager) storeLocked(d *pb.DesiredObject, want map[string]objectFile) error {
 	if err := os.MkdirAll(m.dir, 0o755); err != nil {
 		return fmt.Errorf("dp_object slot %q: %w", d.Slot, err)
 	}
-	paths := map[string]string{}
 	for _, f := range d.Files {
 		of := want[f.Role]
+		if contentLeftOut(f) || m.heldLocked(of) {
+			continue
+		}
 		// Durable: a node that restarts without the control plane loads it again.
 		if err := privfile.WriteDurable(of.path, f.Content, 0o644); err != nil {
 			return fmt.Errorf("dp_object slot %q: write %s: %w", d.Slot, f.Name, err)
 		}
-		paths[f.Role] = of.path
+	}
+	return nil
+}
+
+// loadLocked loads want, whose files are in dir, into the slot, unless it runs them.
+func (m *ObjectManager) loadLocked(d *pb.DesiredObject, want map[string]objectFile) error {
+	if sameSet(m.loaded[d.Slot], want) {
+		return nil
+	}
+	paths := map[string]string{}
+	for role, f := range want {
+		paths[role] = f.path
 	}
 	if err := m.slots[d.Slot].Load(paths); err != nil {
 		return fmt.Errorf("dp_object slot %q: load: %w", d.Slot, err)
@@ -515,9 +608,18 @@ func (m *ObjectManager) validateSet(d *pb.DesiredObject) (map[string]objectFile,
 		if !filepath.IsLocal(f.Name) || filepath.Base(f.Name) != f.Name {
 			return nil, fmt.Errorf("dp_object slot %q: %q is not a plain file name", d.Slot, f.Name)
 		}
-		h := sha256.Sum256(f.Content)
-		sum := hex.EncodeToString(h[:])
-		set[f.Role] = m.file(f.Name, sum)
+		sum := sha256.Sum256(f.Content)
+		if f.Digest != "" {
+			want, err := parseDigest(f.Digest)
+			if err != nil {
+				return nil, fmt.Errorf("dp_object slot %q: file %q: %w", d.Slot, f.Name, err)
+			}
+			if sum != want && !contentLeftOut(f) {
+				return nil, fmt.Errorf("dp_object slot %q: file %q: the content received (%d bytes) is %s%x, not %s", d.Slot, f.Name, len(f.Content), digestPrefix, sum, f.Digest)
+			}
+			sum = want
+		}
+		set[f.Role] = m.file(f.Name, hex.EncodeToString(sum[:]))
 	}
 	return set, nil
 }
@@ -613,13 +715,20 @@ func (m *ObjectManager) restoreSlotLocked(slot string, s ObjectSlot, set map[str
 // checkFiles reports whether set's files are there with the recorded content.
 func checkFiles(set map[string]objectFile) error {
 	for _, f := range set {
-		data, err := os.ReadFile(f.path)
-		if err != nil {
+		if err := checkFile(f); err != nil {
 			return err
 		}
-		if h := sha256.Sum256(data); hex.EncodeToString(h[:]) != f.sum {
-			return fmt.Errorf("%s: content is not the recorded sha256:%s", f.path, f.sum)
-		}
+	}
+	return nil
+}
+
+func checkFile(f objectFile) error {
+	sum, err := fileSum(f.path)
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(sum[:]) != f.sum {
+		return fmt.Errorf("%s: content is not the recorded sha256:%s", f.path, f.sum)
 	}
 	return nil
 }
