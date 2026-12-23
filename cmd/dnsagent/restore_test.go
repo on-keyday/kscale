@@ -197,6 +197,9 @@ func TestADeletedVipIsNotRestored(t *testing.T) {
 	}
 	e, err = svc.SetVips(ctx, &pb.DnsControlServiceSetVipsRequest{Vips: []string{"192.0.2.2"}, Withdrawn: []string{"192.0.2.1"}})
 	ok(t, e, err)
+	// A control plane that has just started and does not know about 192.0.2.1 yet.
+	e, err = svc.SetVips(ctx, &pb.DnsControlServiceSetVipsRequest{Vips: []string{"192.0.2.2"}})
+	ok(t, e, err)
 	e, err = a.StartDataplane(ctx, &wkt.Empty{})
 	ok(t, e, err)
 	stop()

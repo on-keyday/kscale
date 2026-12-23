@@ -21,7 +21,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"syscall"
 	"time"
@@ -138,11 +137,6 @@ type Controller struct {
 	dyn     *l4lbdrv.DynamicConfig
 	factory DriverFactory
 	logger  *slog.Logger
-	// appliedVips is the set of VIPs this node has been told to apply — the
-	// observed state reported back to the control plane (StreamStats) so the
-	// reconcile loop can reflect it as the Vip resource's status. (l4lbdrv holds a
-	// single VIP; this is the node's view of "what I was asked to serve".)
-	appliedVips map[string]struct{}
 	// promMetrics is the live prometheus surface served at /metrics-over-transport.
 	promMetrics *stat.PromMetrics
 	// serverID is this node's CP-assigned ServerID, reported back as LbId so the
@@ -442,7 +436,6 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 		dyn:          &l4lbdrv.DynamicConfig{MTU: 1500, RoutingRandom: [4]byte{0xa5, 0xa5, 0xa5, 0xa5}},
 		factory:      factory,
 		logger:       logger,
-		appliedVips:  map[string]struct{}{},
 		promMetrics:  &stat.PromMetrics{},
 		lc:           stat.NewAppLifecycle(),
 		embedded:     l4lbdrv.EmbeddedObjects,
@@ -535,11 +528,7 @@ func (c *Controller) Stats() []*pbstat.Stats {
 	var entries []*pbstat.Stats
 	// Observed VIP set -> Vip resource status; plus peering identity (bound
 	// interface / LbId / AppStatus) once the driver is running, mirroring popcache.
-	vips := make([]string, 0, len(c.appliedVips))
-	for v := range c.appliedVips {
-		vips = append(vips, v)
-	}
-	sort.Strings(vips)
+	vips := c.vipsLocked()
 	running := c.drv != nil && c.dyn.InterfaceName != "" && c.serverID != 0
 	if len(vips) > 0 || running {
 		app := &pbstat.CdnAppRealtimeStat{}
@@ -662,15 +651,21 @@ func (c *Controller) logf(msg string, err error) {
 // plane is running on an XDP host) served at /metrics-over-transport.
 func (c *Controller) PromMetrics() *stat.PromMetrics { return c.promMetrics }
 
-// Vips returns the observed VIP set (sorted) for status reporting.
-func (c *Controller) Vips() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := make([]string, 0, len(c.appliedVips))
-	for v := range c.appliedVips {
-		out = append(out, v)
+// vipsLocked is the VIPs reported to the control plane (vip.applied_on, and
+// reconcile.VipHealth, by which the dns nodes answer): the one of each address family
+// that the driver has programmed or, before the start, will. Not every VIP the node
+// was told: the one told last replaces the others of its family. Caller holds mu.
+func (c *Controller) vipsLocked() []string {
+	v4, v6 := c.dyn.VIP, c.dyn.VIPv6
+	if c.drv != nil {
+		v4, v6 = c.servingV4, c.servingV6
 	}
-	sort.Strings(out)
+	var out []string
+	for _, v := range []netip.Addr{v4, v6} {
+		if v.IsValid() {
+			out = append(out, v.String())
+		}
+	}
 	return out
 }
 
@@ -852,7 +847,6 @@ func (c *Controller) Stop() error {
 func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.appliedVips[vip.String()] = struct{}{} // observed state for status reporting
 	c.dyn.IcmpEcho = icmpEcho
 	defer c.kickBGP()
 	if c.drv == nil {

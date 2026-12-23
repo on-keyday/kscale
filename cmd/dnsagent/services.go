@@ -27,7 +27,7 @@ type dnsControl struct {
 }
 
 // appliedVips is what SetVips adds to the VIPs in the Hooks' part of the record, which
-// only grows by UpdateVip: the deleted ones.
+// only grows by UpdateVip: those withdrawn (deleted, or served by no l4lb).
 type appliedVips struct {
 	Withdrawn []string `json:"withdrawn,omitempty"`
 }
@@ -159,7 +159,7 @@ func (s *dnsControl) apply(req *pb.DnsControlServiceApplyConfigRequest) error {
 	return nil
 }
 
-// SetVips takes the desired VIPs and the deleted ones.
+// SetVips takes the VIPs to publish and those to withdraw.
 func (s *dnsControl) SetVips(ctx context.Context, req *pb.DnsControlServiceSetVipsRequest) (*wkt.Empty, error) {
 	vips, err := parseVips(req.Vips)
 	if err != nil {
@@ -169,7 +169,7 @@ func (s *dnsControl) SetVips(ctx context.Context, req *pb.DnsControlServiceSetVi
 	if err != nil {
 		return nil, err
 	}
-	return empty(s.vips.Record(func() error { return s.c.SetVips(ctx, vips, withdrawn) }, func(v *appliedVips) { v.Withdrawn = req.Withdrawn }))
+	return empty(s.vips.Record(func() error { return s.c.SetVips(ctx, vips, withdrawn) }, func(v *appliedVips) { v.Withdrawn = s.c.Withdrawn() }))
 }
 
 func parseVips(vips []string) ([]netip.Addr, error) {

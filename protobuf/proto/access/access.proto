@@ -1795,6 +1795,7 @@ message ResourceVipActionApplyResponseDTO {
     bool icmp_echo = 2;
     repeated string applied_on = 3;
     bool port_filter = 4;
+    string dns_withheld = 5;
 }
 
 message ResourceVipActionDeleteResponseDTO {
@@ -1806,6 +1807,7 @@ message ResourceVipActionGetResponseDTO {
     bool icmp_echo = 2;
     repeated string applied_on = 3;
     bool port_filter = 4;
+    string dns_withheld = 5;
 }
 
 message ResourceVipActionListResponseDTO {

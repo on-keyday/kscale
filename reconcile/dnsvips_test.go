@@ -66,7 +66,7 @@ func TestDnsVipsReconcile(t *testing.T) {
 
 	store, status := vip.NewStore(), NewStatus()
 	h := &vip.Handlers{Store: store, ConfirmPush: func(gen uint64) error { return status.ResourceErrorSince(DnsVipsResource, gen) }}
-	DnsVips(ctx, store, b, status, slog.New(slog.DiscardHandler), 20*time.Millisecond)
+	DnsVips(ctx, store, nil, b, status, slog.New(slog.DiscardHandler), 20*time.Millisecond)
 	apply := func(v string, echo bool) error {
 		_, err := h.Apply(ctx, &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v, IcmpEcho: echo})
 		return err
@@ -173,7 +173,7 @@ func TestDnsVipsWithdrawsOnlyWhatWasDeleted(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, status, node := dpbroker.New(), NewStatus(), &vipDns{}
-			DnsVips(t.Context(), tc.store, b, status, slog.New(slog.DiscardHandler), 10*time.Millisecond)
+			DnsVips(t.Context(), tc.store, nil, b, status, slog.New(slog.DiscardHandler), 10*time.Millisecond)
 			const cn = "s1.dns.dp.system.kscale.local"
 			servePeer(t, b, "dns", cn, func(mgr *rpc.RPCManager) { pb.RegisterDnsControlServiceServer(mgr, node) })
 			for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {

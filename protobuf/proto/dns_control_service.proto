@@ -55,8 +55,8 @@ message DnsControlServiceCleanupAcmeChallengeRequest {
     string token = 2;
 }
 
-// SetVips carries the desired VIPs (the vip resource, IPv4 and IPv6) and the deleted
-// ones, which are withdrawn from the zone. A VIP in neither list is left as it is:
+// SetVips carries the VIPs to publish (the vip resource, IPv4 and IPv6) and those to
+// withdraw from the zone: the deleted ones, and those that no l4lb serves for now. A VIP in neither list is left as it is:
 // a control plane may miss one because it lost its state. DataplaneService.UpdateVip
 // only adds, so this is how the dns agent learns that a VIP was deleted. A request
 // with an invalid address is refused whole; after any other error it is stored, but

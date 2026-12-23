@@ -269,9 +269,44 @@ func TestCloudflareCollectsUpdateVips(t *testing.T) {
 	// A newer control plane withdraws it; a later, older one adds again.
 	must(t, c.SetVips(t.Context(), addrs("192.0.2.1", "192.0.2.2"), addrs("192.0.2.9")))
 	equal(t, "A records", f.managed(), "192.0.2.1 192.0.2.2")
+	c.NoSetVips = 50 * time.Millisecond
+	conn, cut := context.WithCancel(t.Context())
+	c.ControlPlaneConnected(conn)
+	must(t, c.UpdateVip(addrs("192.0.2.9")[0], false))
+	cut() // before it is known to be an older one
+	time.Sleep(200 * time.Millisecond)
+	equal(t, "A records after a short connection", f.managed(), "192.0.2.1 192.0.2.2")
 	c.ControlPlaneConnected(t.Context())
 	must(t, c.UpdateVip(addrs("192.0.2.9")[0], false))
 	eventually(t, "A records", f.managed, "192.0.2.1 192.0.2.2 192.0.2.9")
+}
+
+// The control plane withdraws a VIP that no l4lb serves. A new connection starts with
+// an UpdateVip for every VIP, that one too: it is not published in between.
+func TestCloudflareWithheldVip(t *testing.T) {
+	f := &fakeCloudflare{}
+	c := newCloudflare(t, f)
+	ctx := t.Context()
+	must(t, c.SetVips(ctx, addrs("192.0.2.1", "192.0.2.2"), nil))
+	must(t, c.Start(ctx))
+	must(t, c.SetVips(ctx, addrs("192.0.2.2"), addrs("192.0.2.1")))
+	f.takeWrites()
+
+	c.NoSetVips = 500 * time.Millisecond
+	for _, withdrawn := range [][]netip.Addr{addrs("192.0.2.1"), nil} { // nil: it does not know yet
+		c.ControlPlaneConnected(ctx)
+		for _, v := range addrs("192.0.2.1", "192.0.2.2") {
+			must(t, c.UpdateVip(v, false))
+		}
+		time.Sleep(50 * time.Millisecond) // it would be written in the background
+		must(t, c.SetVips(ctx, addrs("192.0.2.2"), withdrawn))
+		must(t, c.UpdateVip(addrs("192.0.2.1")[0], false))
+		time.Sleep(700 * time.Millisecond) // past NoSetVips
+		equal(t, "writes at a reconnect", f.takeWrites(), "")
+		equal(t, "reported", reported(c), "192.0.2.2")
+	}
+	must(t, c.SetVips(ctx, addrs("192.0.2.1", "192.0.2.2"), nil))
+	equal(t, "writes when it is served again", f.takeWrites(), "create A 192.0.2.1")
 }
 
 func TestCloudflareLeavesOtherRecordsAlone(t *testing.T) {

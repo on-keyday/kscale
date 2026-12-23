@@ -1,7 +1,8 @@
 # The built-in DNS server
 
 `dnsagent --backend builtin` is itself an authoritative server for one zone,
-`dns_config`'s domain. The domain resolves to every IPv4 `vip`. An IPv6 VIP is not
+`dns_config`'s domain. The domain resolves to every IPv4 `vip`, except one that no l4lb
+serves while another is served ([dns-vip-health.md](dns-vip-health.md)). An IPv6 VIP is not
 published: a query for AAAA gets "no such data", not a timeout. Until the agent knows a
 VIP, a query for the domain's address gets SERVFAIL, so that resolvers ask another
 nameserver.

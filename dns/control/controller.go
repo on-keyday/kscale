@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dataplane"
@@ -39,8 +40,18 @@ type Controller struct {
 	// (IPv4, sorted), conn that connection's number.
 	vips, withdrawn []netip.Addr
 	conn            int
-	runCtx          context.Context // Start's: the listener's lifetime
-	restored        bool            // see MarkRestored
+	connCtx         context.Context // ends with the connection (nil: none yet)
+	// out is every VIP that SetVips withdrew, on whichever connection, and did not name
+	// as desired since; told that there was a SetVips on this connection.
+	out  []netip.Addr
+	told bool
+	// NoSetVips is how long a connection may go without a SetVips before its control
+	// plane counts as one that has none (UpdateVip). Longer than a current one takes: it
+	// may first wait for two rounds of pushes, of 30s each, that another node holds up.
+	// Set it before use.
+	NoSetVips time.Duration
+	runCtx    context.Context // Start's: the listener's lifetime
+	restored  bool            // see MarkRestored
 	// lc tracks the authoritative app lifecycle, reported as the first Stats entry.
 	lc *stat.AppLifecycle
 }
@@ -49,7 +60,7 @@ type Controller struct {
 // hooks the server's request counters into this controller's metrics so Stats()
 // can report them.
 func New(logger *slog.Logger, srv server.Server) *Controller {
-	c := &Controller{srv: srv, logger: logger, promMetrics: &stat.PromMetrics{DnsEnabled: true}, lc: stat.NewAppLifecycle()}
+	c := &Controller{srv: srv, logger: logger, promMetrics: &stat.PromMetrics{DnsEnabled: true}, lc: stat.NewAppLifecycle(), NoSetVips: 90 * time.Second}
 	srv.SetMetricsCounter(&c.dns)
 	return c
 }
@@ -120,8 +131,10 @@ func (c *Controller) Stop() error {
 // one is left out, which vip.applied_on shows). It does not wait for an external
 // DNS: SetVips, which follows it, does and reports the outcome.
 //
-// One that SetVips withdrew on this connection is a push that started before the VIP
-// was deleted: ignored. If it was applied again, the next SetVips has it.
+// One that SetVips withdrew is left to the next SetVips: this push names every VIP,
+// also one that no l4lb serves, or it started before the VIP was deleted. On a new
+// connection the control plane may be an older one, without SetVips: the VIP is added
+// if none came within NoSetVips.
 func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb-only
 	vip = vip.Unmap()
 	if !vip.Is4() {
@@ -130,13 +143,30 @@ func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if slices.Contains(c.withdrawn, vip) {
+	if slices.Contains(c.out, vip) {
+		if !c.told {
+			n := c.conn
+			time.AfterFunc(c.NoSetVips, func() { c.addAnyway(vip, n) })
+		}
 		return nil
 	}
 	return c.setVipsLocked(v4Set(append(slices.Clone(c.vips), vip)), c.withdrawn)
 }
 
-// SetVips takes the control plane's desired VIPs and the deleted ones, and waits
+// addAnyway adds a withdrawn VIP if connection n is still there and had no SetVips.
+func (c *Controller) addAnyway(vip netip.Addr, n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn != n || c.told || c.connCtx != nil && c.connCtx.Err() != nil {
+		return
+	}
+	c.out = slices.DeleteFunc(c.out, func(a netip.Addr) bool { return a == vip })
+	if err := c.setVipsLocked(v4Set(append(slices.Clone(c.vips), vip)), c.withdrawn); err != nil {
+		c.logger.Error("dns: publish a VIP", "vip", vip, "error", err)
+	}
+}
+
+// SetVips takes the VIPs to publish and those to withdraw, and waits
 // until that is published. After an error it is kept, and an external DNS retries.
 func (c *Controller) SetVips(ctx context.Context, vips, withdrawn []netip.Addr) error {
 	c.mu.Lock()
@@ -147,11 +177,27 @@ func (c *Controller) SetVips(ctx context.Context, vips, withdrawn []netip.Addr) 
 	next := v4Set(vips)
 	gone := slices.DeleteFunc(v4Set(withdrawn), func(a netip.Addr) bool { return slices.Contains(next, a) })
 	err := c.setVipsLocked(next, gone)
+	if err == nil {
+		c.told = true
+		c.out = slices.DeleteFunc(v4Set(slices.Concat(c.out, gone)), func(a netip.Addr) bool { return slices.Contains(next, a) })
+	}
 	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	return c.srv.SyncVIPs(ctx)
+}
+
+// Withdrawn returns the VIPs that SetVips withdrew, also earlier ones that the last
+// SetVips named neither to publish nor to withdraw.
+func (c *Controller) Withdrawn() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, a := range c.out {
+		out = append(out, a.String())
+	}
+	return out
 }
 
 // v4Set returns the IPv4 addresses of vips, sorted, each once.
@@ -183,6 +229,7 @@ func (c *Controller) ControlPlaneConnected(conn context.Context) {
 	c.conn++
 	n := c.conn
 	c.vips, c.withdrawn = nil, nil
+	c.connCtx, c.told = conn, false
 	c.srv.PauseWrites()
 	context.AfterFunc(conn, func() {
 		c.mu.Lock()

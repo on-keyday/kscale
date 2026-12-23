@@ -150,6 +150,9 @@ type Handlers struct {
 	pb.UnimplementedVipServiceServer
 	Store    *Store
 	Observer Observer
+	// DnsWithheld returns why the dns nodes are told not to answer with a VIP, "" if
+	// they are not (reconcile.VipHealth). Optional.
+	DnsWithheld func(vip string) string
 	// ConfirmPush, set by the control plane, returns the per-node reconcile push
 	// errors of generation gen or later (nil if all good). Called right after the
 	// change with its generation, so apply reports its failed push synchronously
@@ -166,6 +169,13 @@ func (h *Handlers) appliedOn(vip string) []string {
 	return h.Observer.AppliedNodes(vip)
 }
 
+func (h *Handlers) dnsWithheld(vip string) string {
+	if h.DnsWithheld == nil {
+		return ""
+	}
+	return h.DnsWithheld(vip)
+}
+
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApplyArgsDTO) (*pbaccess.ResourceVipActionApplyResponseDTO, error) {
 	gen := h.Store.apply(req.Vip, req.IcmpEcho, req.PortFilter)
 	resp := &pbaccess.ResourceVipActionApplyResponseDTO{Vip: req.Vip, IcmpEcho: req.IcmpEcho, PortFilter: req.PortFilter}
@@ -177,14 +187,14 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApp
 
 func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceVipActionGetArgsDTO) (*pbaccess.ResourceVipActionGetResponseDTO, error) {
 	echo, pf := h.Store.flags(req.Vip)
-	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: echo, PortFilter: pf, AppliedOn: h.appliedOn(req.Vip)}, nil
+	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: echo, PortFilter: pf, AppliedOn: h.appliedOn(req.Vip), DnsWithheld: h.dnsWithheld(req.Vip)}, nil
 }
 
 func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceVipActionListArgsDTO) (*pbaccess.ResourceVipActionListResponseDTO, error) {
 	desired := h.Store.Desired()
 	items := make([]*pbaccess.ResourceVipActionGetResponseDTO, 0, len(desired))
 	for _, d := range desired {
-		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, PortFilter: d.PortFilter, AppliedOn: h.appliedOn(d.Vip)})
+		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, PortFilter: d.PortFilter, AppliedOn: h.appliedOn(d.Vip), DnsWithheld: h.dnsWithheld(d.Vip)})
 	}
 	return &pbaccess.ResourceVipActionListResponseDTO{Items: items}, nil
 }

@@ -29,11 +29,12 @@ type DnsVipSource interface {
 	Deleted() []string
 }
 
-// DnsVips pushes every dns node the desired VIPs and the deleted ones
+// DnsVips pushes every dns node the desired VIPs, and those to withdraw: the deleted
+// ones and those that health withholds as no l4lb serves them (nil: withholds none)
 // (DnsControlService.SetVips). UpdateVip, which the dns nodes get too, only adds:
 // from this push a node learns that a VIP was deleted and withdraws its A record.
 //
-// It pushes on a change of the VIPs, inside the apply, so that apply returns a
+// It pushes on a change of what health withholds; on a change of the VIPs, inside the apply, so that apply returns a
 // provider's refusal (ConfirmPush); on dns (re)connect, in the background, as a
 // slow provider must not hold up the node's other pushes; and on a tick, to every
 // node, changed or not: the answer says whether the zone is up to date now, which an
@@ -42,13 +43,14 @@ type DnsVipSource interface {
 // that predates SetVips keeps working from UpdateVip as it did: logged, not an
 // error, which would keep node_run from starting it.
 //
-// Only a deletion this process saw withdraws a VIP, never its mere absence: a
+// Of the VIPs that are not desired, only one whose deletion this process saw is
+// withdrawn; its mere absence is no reason: a
 // control plane that lost its state, or holds an entry that is not an address, must
 // not take the public name down. The cost: a VIP deleted while a dns node was away
 // or refusing keeps its record if the control plane restarts before that node took
 // the push. The node goes on reporting it, so drift (WatchDrift) shows it; applying
 // and deleting it again withdraws it.
-func DnsVips(ctx context.Context, vips DnsVipSource, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
+func DnsVips(ctx context.Context, vips DnsVipSource, health *VipHealth, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
 	var mu sync.Mutex // one round at a time
 	var pushedMu sync.Mutex
 	pushed := map[string]string{} // dns CN -> the last request it took
@@ -89,6 +91,17 @@ func DnsVips(ctx context.Context, vips DnsVipSource, broker *dpbroker.Broker, st
 		logger.Info("reconcile dns_vips: pushed", "node", cn, "vips", req.Vips, "withdrawn", req.Withdrawn)
 	}
 
+	// split is the desired VIPs to publish and those to withhold.
+	split := func() (publish, withhold []string) {
+		for _, v := range vips.Desired() {
+			publish = append(publish, v.Vip)
+		}
+		if health == nil {
+			return publish, nil
+		}
+		return health.split(publish)
+	}
+
 	reconcile := func(again bool) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -106,12 +119,9 @@ func DnsVips(ctx context.Context, vips DnsVipSource, broker *dpbroker.Broker, st
 		}
 		// Deleted before Desired: a VIP applied again in between is in both, and the
 		// node takes it as desired.
-		req := &pb.DnsControlServiceSetVipsRequest{Withdrawn: addrs(vips.Deleted())}
-		var desired []string
-		for _, v := range vips.Desired() {
-			desired = append(desired, v.Vip)
-		}
-		req.Vips = addrs(desired)
+		deleted := vips.Deleted()
+		publish, withhold := split()
+		req := &pb.DnsControlServiceSetVipsRequest{Withdrawn: addrs(append(deleted, withhold...)), Vips: addrs(publish)}
 		if p := strings.Join(invalid, ","); p != lastInvalid {
 			lastInvalid = p
 			if p != "" {
@@ -144,6 +154,27 @@ func DnsVips(ctx context.Context, vips DnsVipSource, broker *dpbroker.Broker, st
 			reconcile(false)
 		})
 	})
+	if health != nil {
+		split() // what is desired now is what was restored
+		safe.Go(logger, "dns_vips-health", func() {
+			t := time.NewTicker(health.tick)
+			defer t.Stop()
+			var last string
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+				publish, withhold := split()
+				if now := strings.Join(publish, ",") + "|" + strings.Join(withhold, ","); now != last {
+					last = now
+					// Apart: the l4lbs are looked at while a slow provider holds up a round.
+					safe.Go(logger, "dns_vips-health-push", func() { reconcile(false) })
+				}
+			}
+		})
+	}
 	safe.Go(logger, DnsVipsResource, func() {
 		t := time.NewTicker(tick)
 		defer t.Stop()
