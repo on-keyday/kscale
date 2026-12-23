@@ -310,3 +310,69 @@ func TestHighestSerial(t *testing.T) {
 	want(st2, other, 100)
 	want(st2, expiring, 20)
 }
+
+// MatchCertificate accepts the bytes a name's record was written for and no others, also
+// after an update, a reopen and a migration to another key.
+func TestMatchCertificate(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	st, err := NewDirStorage(dir, time.Now, testKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, _ := MakeRandomManagerID()
+	other, _ := MakeRandomManagerID()
+	v := ValidityInfo{NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour)}
+	for _, name := range []string{"a", "b"} {
+		if err := st.SaveCertificate(mgr, name, MustNewSerialNumber(3), v, []byte(name+"1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(when string, st CertificateStorage, name, data string, match bool) {
+		t.Helper()
+		got, err := st.MatchCertificate(mgr, name, []byte(data))
+		if err != nil || got != match {
+			t.Fatalf("%s: %q as the certificate of %q: got %v (%v), want %v", when, data, name, got, err, match)
+		}
+	}
+	want("saved", st, "a", "a1", true)
+	want("saved", st, "a", "b1", false) // same serial, another certificate
+	want("saved", st, "a", "", false)
+	if err := st.UpdateCertificate(mgr, "a", MustNewSerialNumber(3), v, []byte("a2")); err != nil {
+		t.Fatal(err)
+	}
+	want("updated", st, "a", "a2", true)
+	want("updated", st, "a", "a1", false)
+	st.Close()
+
+	st, err = NewDirStorage(dir, time.Now, testKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	want("reopened", st, "a", "a2", true)
+	want("reopened", st, "a", "a1", false)
+
+	newKey := testKey()
+	newKey[0] ^= 0xff
+	moved, err := MigrateDirStorage(st, t.TempDir(), newKey, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer moved.Close()
+	want("migrated", moved, "a", "a2", true)
+	want("migrated", moved, "a", "a1", false)
+	want("migrated", moved, "b", "b1", true)
+
+	if err := st.DeleteCertificate(mgr, "a"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		mgr  ManagerID
+		name string
+	}{{mgr, "a"}, {mgr, "none"}, {other, "b"}} {
+		if ok, err := st.MatchCertificate(c.mgr, c.name, []byte("a2")); ok || !errors.Is(err, ErrNotExist) {
+			t.Fatalf("%q without a record: got %v (%v), want ErrNotExist", c.name, ok, err)
+		}
+	}
+}

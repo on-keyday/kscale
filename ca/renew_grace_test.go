@@ -336,7 +336,7 @@ func TestRevokeClearsPreviousSerial(t *testing.T) {
 	if _, err := e.ca.VerifyCertificate(boot.SelfCert, "app", EqualAppName); err == nil {
 		t.Fatal("previous certificate accepted after revoke")
 	}
-	if _, err := e.ca.storage.GetBlobRawIndex(e.ca.prevSerialManagerID(), cn); err == nil {
+	if _, err := e.ca.storage.GetBlobRawIndex(e.ca.prevCertManagerID(), cn); err == nil {
 		t.Fatal("previous-serial record left after revoke")
 	}
 }

@@ -238,9 +238,9 @@ func newFromCAStateAt(data []byte, c storage.CertificateStorage, caStatePath str
 		return nil, err
 	}
 	// The next serial must be above every serial the storage has recorded for this CA.
-	// The state's serial can be behind it after the crash above; handing it out again
-	// would give a re-enrolled name the serial of the certificate it held before the
-	// revoke, and that certificate would pass checkSerial again.
+	// The state's serial can be behind it after the crash above, and a serial must not be
+	// issued twice (RFC 5280, 4.1.2.2). What a name may authenticate with does not rest on
+	// that: checkCertificate compares the certificate, not only its serial.
 	serialRaised := false
 	if hs, ok := ca.storage.HighestSerial(s.ManagerID); ok {
 		if floor := new(big.Int).Add(new(big.Int).SetBytes(hs.Serial[:]), big.NewInt(1)); floor.Cmp(serial) > 0 {
@@ -470,9 +470,9 @@ func (ca *CA) revokeCertificate(commonName string) (deleted bool, _ error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to revoke certificate: %w", err)
 	}
-	// Cleanup only: with the name's index gone, checkSerial already rejects every serial,
+	// Cleanup only: with the name's index gone, checkCertificate already rejects every certificate,
 	// and IssueCertificate drops a leftover record before the name is enrolled again.
-	_ = ca.dropPrevSerial(commonName)
+	_ = ca.dropPrevCert(commonName)
 	return true, ca.saveCAState()
 }
 
@@ -605,7 +605,7 @@ func (ca *CA) deleteCertificate(mgrID storage.ManagerID, commonName string) (del
 		return false, fmt.Errorf("failed to delete certificate: %w", err)
 	}
 	if mgrID == ca.mgrID {
-		_ = ca.dropPrevSerial(commonName) // cleanup only, as in RevokeCertificate
+		_ = ca.dropPrevCert(commonName) // cleanup only, as in RevokeCertificate
 	}
 	return true, ca.saveCAState()
 }
@@ -733,8 +733,8 @@ func (ca *CA) UpdateCertificate(commonName string, pubKey any, appName string, e
 }
 
 // renewCertificate is UpdateCertificate for a renewal authenticated by the certificate
-// presented. When presented is not nil, its serial is recorded as commonName's previous
-// serial before the index moves to the new serial (see renew_grace.go), so a client that
+// presented. When presented is not nil, it is recorded as commonName's previous
+// certificate before the index moves to the new one (see renew_grace.go), so a client that
 // never stores the new certificate can still authenticate with the one it has.
 func (ca *CA) renewCertificate(commonName string, pubKey any, appName string, expires time.Duration, presented *x509.Certificate) ([]byte, *big.Int, error) {
 	// Resolved before taking caLock: it calls the control plane's hook.
@@ -744,12 +744,12 @@ func (ca *CA) renewCertificate(commonName string, pubKey any, appName string, ex
 	if ca.storage == nil { // on migration, storage can be nil
 		return nil, nil, ErrOnMigration
 	}
-	// The handshake checked presented's serial, then waited for the client's request (up to
+	// The handshake checked presented, then waited for the client's request (up to
 	// its 30s deadline) without caLock. Check again: a revoke and re-enrollment of the name in
-	// between gave it a new serial, and the write below would replace that certificate with
+	// between gave it another certificate, and the write below would replace that certificate with
 	// one for the key of the certificate it replaced.
 	if presented != nil {
-		if err := ca.checkSerialLocked(presented); err != nil {
+		if err := ca.checkCertificateLocked(presented); err != nil {
 			return nil, nil, fmt.Errorf("certificate replaced during the renewal: %w", err)
 		}
 	}
@@ -766,15 +766,15 @@ func (ca *CA) renewCertificate(commonName string, pubKey any, appName string, ex
 		return nil, nil, fmt.Errorf("failed to get serial number: %w", err)
 	}
 	// Written before the index moves: if the index update below fails, the record names
-	// the serial the index still holds (or a name that no longer exists), which changes
+	// the certificate the index still holds (or a name that no longer exists), which changes
 	// nothing.
 	if presented != nil {
-		err = ca.putPrevSerial(commonName, presented, window)
+		err = ca.putPrevCert(commonName, presented, window)
 	} else {
-		err = ca.dropPrevSerial(commonName)
+		err = ca.dropPrevCert(commonName)
 	}
 	if err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("failed to update previous serial: %w", err), ca.saveCAState())
+		return nil, nil, errors.Join(fmt.Errorf("failed to update previous certificate: %w", err), ca.saveCAState())
 	}
 	err = ca.storage.UpdateCertificate(ca.mgrID, commonName, serial, storage.ValidityInfo{
 		NotBefore: template.NotBefore,
@@ -805,9 +805,9 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 	if err != nil {
 		return nil, fmt.Errorf("failed to get serial number: %w", err)
 	}
-	// A fresh enrollment starts without a previous serial. One can be left behind when the
+	// A fresh enrollment starts without a previous certificate. One can be left behind when the
 	// name's certificate was removed without it (expiry, a failed cleanup on revoke); it
-	// names a serial of an earlier holder and must not authenticate against this one. When
+	// names a certificate of an earlier holder and must not authenticate against this one. When
 	// the name still holds an unexpired certificate, SaveCertificate below refuses, so leave
 	// its record alone.
 	//
@@ -819,8 +819,8 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, commonName)
 	replace := err == nil && ca.clock().After(time.Unix(int64(idx.Common.NotAfter.Seconds), 0))
 	if errors.Is(err, storage.ErrNotExist) || replace {
-		if err := ca.dropPrevSerial(commonName); err != nil {
-			return nil, errors.Join(fmt.Errorf("failed to drop stale previous serial: %w", err), ca.saveCAState())
+		if err := ca.dropPrevCert(commonName); err != nil {
+			return nil, errors.Join(fmt.Errorf("failed to drop stale previous certificate: %w", err), ca.saveCAState())
 		}
 	}
 	if replace {
@@ -829,7 +829,7 @@ func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, ex
 		err = ca.storage.SaveCertificate(ca.mgrID, commonName, serial, validity, certDER)
 	}
 	if err != nil {
-		// dropPrevSerial above may have written; the saved state must match storage's counter.
+		// dropPrevCert above may have written; the saved state must match storage's counter.
 		return nil, errors.Join(fmt.Errorf("failed to save issued certificate: %w", err), ca.saveCAState())
 	}
 	if err := ca.saveCAState(); err != nil {
@@ -861,7 +861,7 @@ func (ca *CA) VerifyCertificate(certDER []byte, app string, validateApp func(cer
 	if err := validateApp(cert.Subject.OrganizationalUnit[0], app); err != nil {
 		return nil, fmt.Errorf("failed to validate certificate organization: %w", err)
 	}
-	if err := ca.checkSerial(cert); err != nil {
+	if err := ca.checkCertificate(cert); err != nil {
 		return nil, err
 	}
 	return cert, nil
@@ -1222,8 +1222,8 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 	// it, so the previous one (kept after a renewal, see renew_grace.go) can go. A failure
 	// here leaves the previous certificate usable until its own expiry; it does not make
 	// this valid certificate fail.
-	if err := ca.retirePrevSerial(cert); err != nil {
-		logger.Error("failed to retire previous serial (previous certificate stays accepted)", "common_name", cert.Subject.CommonName, "error", err)
+	if err := ca.retirePrevCert(cert); err != nil {
+		logger.Error("failed to retire the previous certificate (it stays accepted)", "common_name", cert.Subject.CommonName, "error", err)
 	}
 	err = ca.sendControlPlaneResponse(logger, role, append(transcript, app...), active)
 	if err != nil {

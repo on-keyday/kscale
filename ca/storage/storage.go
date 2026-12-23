@@ -67,6 +67,10 @@ type CertificateStorage interface {
 	UpdateCertificate(id ManagerID, name string, serial SerialNumber, validity ValidityInfo, certData []byte) error
 	LoadCertificate(id ManagerID, name string) ([]byte, error)
 	GetCertificateRawIndex(id ManagerID, name string) (*index.CertIndex, error)
+	// MatchCertificate reports whether certData is, byte for byte, the certificate name's
+	// index record was written for. It compares with the hash in the record and does not
+	// read the certificate file.
+	MatchCertificate(id ManagerID, name string, certData []byte) (bool, error)
 	DeleteCertificate(id ManagerID, name string) error
 
 	SaveKeyPair(id ManagerID, name string, serial SerialNumber, validity ValidityInfo, privData, certData []byte) error

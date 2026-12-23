@@ -19,9 +19,9 @@ import (
 //     valid), so signature, issuer and key usage are checked as for any certificate;
 //   - the CA certificate itself is valid now;
 //   - the app (OU) passes validateApp, as for any certificate;
-//   - the name's index record is still there and names this serial, or this serial is the
-//     name's previous serial (renew_grace.go). A revoked name has no record, and a name
-//     enrolled again since has a new serial, so neither renews.
+//   - the name's index record is still there and holds this certificate, or this is the
+//     name's previous certificate (renew_grace.go). A revoked name has no record, and a
+//     name enrolled again since has another certificate, so neither renews.
 //
 // The connection still proves possession of the certificate's key (CAHandshake checks the
 // transcript signature), and a renewal is one-shot: the server closes the connection after
@@ -92,7 +92,7 @@ func (ca *CA) verifyCertificateForRenewal(certDER []byte, app string, validateAp
 	if window <= 0 || now.After(cert.NotAfter.Add(window)) {
 		return nil, false, fmt.Errorf("%w (expired %s ago, renewal window %s)", verifyErr, now.Sub(cert.NotAfter).Round(time.Second), window)
 	}
-	if err := ca.checkSerial(cert); err != nil {
+	if err := ca.checkCertificate(cert); err != nil {
 		return nil, false, err
 	}
 	return cert, true, nil

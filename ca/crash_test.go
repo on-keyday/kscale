@@ -47,8 +47,7 @@ func freshPub(t *testing.T) ed25519.PublicKey {
 // The control plane stops after the storage took a certificate and before the CA state was
 // saved (here: the state file is put back to the version before). It used to refuse to start
 // for good. Now it starts, the next serial is above the lost ones, and a name revoked and
-// enrolled again does not get its old serial back, which would let the revoked certificate
-// pass checkSerial again.
+// enrolled again does not get its old serial back.
 func TestRestartAfterStateSaveLost(t *testing.T) {
 	e := newGraceEnv(t)
 	before, err := os.ReadFile(e.statePath)
@@ -103,11 +102,11 @@ func TestRestartAfterStateSaveLost(t *testing.T) {
 		if fresh.SerialNumber.Cmp(old.SerialNumber) == 0 {
 			t.Fatalf("re-enrolled name got serial %v again", old.SerialNumber)
 		}
-		if err := c.checkSerial(old); err == nil {
-			t.Fatalf("certificate with serial %v, revoked, passes checkSerial", old.SerialNumber)
+		if err := c.checkCertificate(old); err == nil {
+			t.Fatalf("certificate with serial %v, revoked, passes checkCertificate", old.SerialNumber)
 		}
 	}
-	if err := c.checkSerial(fresh); err != nil {
+	if err := c.checkCertificate(fresh); err != nil {
 		t.Fatalf("re-enrolled certificate: %v", err)
 	}
 	if _, err := e.reopen(t); err != nil {

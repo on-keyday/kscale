@@ -97,7 +97,7 @@ func TestReenrollExpiredNameDropsPreviousSerial(t *testing.T) {
 	if _, err := e.ca.VerifyCertificate(a.SelfCert, "app", EqualAppName); err == nil || !strings.Contains(err.Error(), "serial number mismatch") {
 		t.Fatalf("previous serial next to the re-enrolled certificate: got %v, want a serial mismatch", err)
 	}
-	if _, err := e.ca.storage.GetBlobRawIndex(e.ca.prevSerialManagerID(), cn); err == nil {
+	if _, err := e.ca.storage.GetBlobRawIndex(e.ca.prevCertManagerID(), cn); err == nil {
 		t.Fatal("previous-serial record left after the re-enrollment")
 	}
 	if _, err := e.renew(cn, a); err == nil {

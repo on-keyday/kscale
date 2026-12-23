@@ -109,7 +109,7 @@ func RenewCertLoop(ctx context.Context, ep objproto.Endpoint, cid objproto.Conne
 
 // Renewals of one saved certificate are serialized, within the process and between the
 // processes that share the file. Two renewals that start from the same certificate both
-// succeed at the CA (the second one presents what is by then the name's previous serial, see
+// succeed at the CA (the second one presents what is by then the name's previous certificate, see
 // ca/renew_grace.go), and the CA then knows only the second result and the certificate both
 // started from: whoever kept the first result holds a certificate the CA refuses for
 // everything, renewal included. Within a process the paths that can collide are a reconnect

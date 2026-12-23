@@ -1141,6 +1141,17 @@ func (c *dirStorage) LoadCertificate(id ManagerID, name string) ([]byte, error) 
 	})
 }
 
+func (c *dirStorage) MatchCertificate(id ManagerID, name string, certData []byte) (bool, error) {
+	c.certMapLock.RLock()
+	defer c.certMapLock.RUnlock()
+	entry, exists := c.certs.Get(id, name)
+	if !exists {
+		return false, fmt.Errorf("%w: certificate with name %s does not exist", ErrNotExist, name)
+	}
+	hash := KeyHash(DeriveKey(entry.Value.Pointer.Pointer, certHashContext, c.storageMasterKey), certData)
+	return subtle.ConstantTimeCompare(hash[:], entry.Value.CertificateHash.Hash[:]) == 1, nil
+}
+
 func (c *dirStorage) SaveKeyPair(id ManagerID, name string, serial SerialNumber, valid ValidityInfo, privData, certData []byte) error {
 	return save(c, &c.certMapLock, c.keypairs, index.IndexKind_Keypair, id, name, valid, append(privData, certData...), func(now time.Time, fileNumber uint64, hashKey []byte) (*index.KeyPairIndex, error) {
 		c.highestSerials.note(id, serial)

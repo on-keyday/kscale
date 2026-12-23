@@ -30,11 +30,11 @@ import (
 //
 // A renewal does not close anything. The client renews on a separate connection and goes
 // on using its existing connections with the certificate it made them with; the index then
-// holds a newer serial for the same name. Matching serials here, as checkSerial does at the
-// handshake, would close those connections at the first renewal or, at the latest, when the
-// next renewal retires the previous serial (renew_grace.go). Instead a connection lasts at
-// most until the NotAfter of the certificate it was made with, and the client reconnects
-// with the certificate it holds by then.
+// holds a newer certificate for the same name. Matching certificates here, as
+// checkCertificate does at the handshake, would close those connections at the first renewal
+// or, at the latest, when the next renewal retires the previous certificate
+// (renew_grace.go). Instead a connection lasts at most until the NotAfter of the certificate
+// it was made with, and the client reconnects with the certificate it holds by then.
 type SessionGuard struct {
 	ca     *CA
 	logger *slog.Logger
@@ -53,7 +53,7 @@ type guardedSession struct {
 // Reasons passed to a tracked connection's close function. Revoked also covers a name
 // whose certificate left the index by other means. Replaced is Track's: the name still
 // has a certificate, but no longer accepts the one presented (re-enrolled, or a previous
-// serial retired, between the handshake and the registration).
+// certificate retired, between the handshake and the registration).
 const (
 	SessionClosedRevoked  = "certificate revoked"
 	SessionClosedExpired  = "certificate expired"
@@ -93,7 +93,7 @@ func (g *SessionGuard) Track(cert *x509.Certificate, close func(reason string)) 
 	set[s] = struct{}{}
 	g.mu.Unlock()
 	release = func() { g.remove(s) }
-	err := g.ca.checkSerial(cert)
+	err := g.ca.checkCertificate(cert)
 	switch {
 	case errors.Is(err, ErrOnMigration):
 		// The storage is being replaced and cannot be read; a revoke cannot complete

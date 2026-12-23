@@ -55,8 +55,10 @@ func (ca *CA) Snapshot(during func() error) (*Snapshot, error) {
 
 // SkipSerialsAfterRestore moves the next serial past every serial the CA can have issued
 // after the backup it was restored from, and saves the state. The storage of the backup
-// does not know those serials. Issued again, one could go to the name that held it
-// before, and that name's old certificate, revoked or not, would pass checkSerial.
+// does not know those serials, and would issue them again. That would not admit a
+// certificate that held one before (checkCertificate compares the certificate, not only
+// its serial), but a serial is meant to name one certificate (RFC 5280, 4.1.2.2), in the
+// logs and in the certificate list too.
 //
 // The next serial becomes at least now in µs since 1970 (the same choice as
 // desiredstate.NextRevision): a CA issues far fewer than one certificate per µs, so this

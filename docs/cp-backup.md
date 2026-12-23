@@ -111,6 +111,11 @@ What happened after the backup is lost:
 Certificate serials and object revisions do not go back. A restore moves the next
 serial to at least the current time in microseconds, and the stores issue revisions
 from the clock in the same way. This relies on the clock: set it before restoring.
+A serial issued twice anyway, for example after copying the files back by hand, does not
+let the earlier certificate in: the CA compares the whole certificate, not only the serial.
+(A CP built before this check compared the serial only. What it stored about a renewal the
+node had not completed is still compared that way, until the node presents its new
+certificate or the old one expires.)
 
 ## What is in the file
 

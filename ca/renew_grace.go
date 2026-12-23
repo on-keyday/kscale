@@ -2,6 +2,7 @@ package ca
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -9,22 +10,31 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage"
+	"github.com/on-keyday/kscale/ca/storage/index"
 )
 
-// Renewal grace: the "previous serial" record.
+// Which certificate a name may authenticate with.
 //
-// The index holds one serial per name, and VerifyCertificate accepts only that serial. A
-// renewal moves the index to the new serial BEFORE the client has the new certificate, so
-// when the client never stores it (the response is lost, the client rejects it, crashes, or
-// fails to write it) the certificate it still holds is rejected from then on and the node
-// cannot renew again without being enrolled from scratch.
+// A certificate the CA signed is accepted only while it is the one the index holds for its
+// name. The index record has the serial and a keyed hash of the whole certificate, and both
+// must match. The serial alone is not enough: it names one certificate only as long as the
+// CA never issues a serial twice, and a CA put back to an older copy of its storage and
+// state does. The name's new certificate could then get the serial of one issued after that
+// copy, and that one, revoked or stolen, would be accepted again.
 //
-// To close that gap, a renewal also records the serial of the certificate that
-// authenticated it, under the name. checkSerial accepts that serial as well, until the
-// name's current serial is presented for the first time; then the record is dropped and only
-// the current serial is accepted again. A client that retries the renewal with the certificate
-// it still holds gets yet another new certificate, and the record keeps naming the
-// certificate it holds.
+// Renewal grace: the "previous certificate" record.
+//
+// The index holds one certificate per name. A renewal moves the index to the new one BEFORE
+// the client has it, so when the client never stores it (the response is lost, the client
+// rejects it, crashes, or fails to write it) the certificate it still holds is rejected from
+// then on and the node cannot renew again without being enrolled from scratch.
+//
+// To close that gap, a renewal also records the certificate that authenticated it, under the
+// name. checkCertificate accepts that certificate as well, until the name's current
+// certificate is presented for the first time; then the record is dropped and only the
+// current one is accepted again. A client that retries the renewal with the certificate it
+// still holds gets yet another new certificate, and the record keeps naming the certificate
+// it holds.
 //
 // What this costs: after a renewal the previous certificate stays usable until the new one
 // is first presented (normally the next renewal or reconnect), and at the latest until the
@@ -33,14 +43,20 @@ import (
 // (renew_expired.go) the record is kept until NotAfter+W, and the previous certificate can
 // renew (only renew) until then, as the name's current certificate can.
 //
-// Records are blobs under prevSerialManagerID, named by the common name; the body is the
-// serial in the index's SerialNumber format.
+// Records are blobs under prevCertManagerID, named by the common name; the body is the
+// certificate in the index's IssuedCert format. Before, it was only the serial, in the
+// SerialNumber format. Such a record is still read, and matches by the serial: refusing it
+// would lock out a node whose last renewal failed before the CA was upgraded. For such a
+// record the serial alone still decides, so if that serial had been issued twice before the
+// upgrade, either certificate passes. The record goes away like any other, at the latest at
+// the end of its validity, and none is written any more.
 
-// prevSerialManagerID derives the manager id the records are kept under from the CA's own,
+// prevCertManagerID derives the manager id the records are kept under from the CA's own,
 // so they share neither a namespace with certificates nor with other users of blobs, and no
 // extra state needs to be saved to find them.
-func (ca *CA) prevSerialManagerID() storage.ManagerID {
+func (ca *CA) prevCertManagerID() storage.ManagerID {
 	h := sha256.New()
+	// The text dates from when a record held the serial. Changing it would lose the records.
 	h.Write([]byte("kscale/ca: previous serial accepted after a renewal\x00"))
 	h.Write(ca.mgrID.Id[:])
 	var id storage.ManagerID
@@ -48,14 +64,14 @@ func (ca *CA) prevSerialManagerID() storage.ManagerID {
 	return id
 }
 
-// putPrevSerial records presented's serial as commonName's previous serial, kept until
-// window past presented's NotAfter. caLock held.
-func (ca *CA) putPrevSerial(commonName string, presented *x509.Certificate, window time.Duration) error {
-	sn, err := storage.SerialNumberFromBigInt(presented.SerialNumber)
-	if err != nil {
-		return err
+// putPrevCert records presented as commonName's previous certificate, kept until window
+// past its NotAfter. caLock held.
+func (ca *CA) putPrevCert(commonName string, presented *x509.Certificate, window time.Duration) error {
+	var rec index.IssuedCert
+	if !rec.SetCertificate(presented.Raw) {
+		return fmt.Errorf("certificate of %d bytes does not fit the record", len(presented.Raw))
 	}
-	body, err := sn.Encode()
+	body, err := rec.Encode()
 	if err != nil {
 		return err
 	}
@@ -66,91 +82,126 @@ func (ca *CA) putPrevSerial(commonName string, presented *x509.Certificate, wind
 		keepUntil = t.Add(time.Second)
 	}
 	validity := storage.ValidityInfo{NotBefore: presented.NotBefore, NotAfter: keepUntil}
-	mgr := ca.prevSerialManagerID()
+	mgr := ca.prevCertManagerID()
 	if _, err := ca.storage.GetBlobRawIndex(mgr, commonName); err == nil {
 		return ca.storage.UpdateBlob(mgr, commonName, validity, body)
 	}
 	return ca.storage.SaveBlob(mgr, commonName, validity, body)
 }
 
-// loadPrevSerial returns commonName's previous serial, or nil when there is none. caLock held.
-func (ca *CA) loadPrevSerial(commonName string) (*big.Int, error) {
-	body, err := ca.storage.LoadBlob(ca.prevSerialManagerID(), commonName)
+// serialRecordSize is the size of a record that holds only the serial. An IssuedCert record
+// is never this short: 18 bytes do not hold a certificate.
+const serialRecordSize = len(storage.SerialNumber{}.Serial)
+
+// isPrevCert reports whether cert is its name's previous certificate. caLock held.
+func (ca *CA) isPrevCert(cert *x509.Certificate) (bool, error) {
+	body, err := ca.storage.LoadBlob(ca.prevCertManagerID(), cert.Subject.CommonName)
 	if errors.Is(err, storage.ErrNotExist) {
-		return nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	var sn storage.SerialNumber
-	if err := sn.DecodeExact(body); err != nil {
-		return nil, fmt.Errorf("failed to decode previous serial: %w", err)
+	if len(body) == serialRecordSize {
+		var sn storage.SerialNumber
+		if err := sn.DecodeExact(body); err != nil {
+			return false, fmt.Errorf("failed to decode serial: %w", err)
+		}
+		return new(big.Int).SetBytes(sn.Serial[:]).Cmp(cert.SerialNumber) == 0, nil
 	}
-	return new(big.Int).SetBytes(sn.Serial[:]), nil
+	var rec index.IssuedCert
+	if err := rec.DecodeExact(body); err != nil {
+		return false, fmt.Errorf("failed to decode certificate: %w", err)
+	}
+	return subtle.ConstantTimeCompare(rec.Certificate, cert.Raw) == 1, nil
 }
 
-// dropPrevSerial removes commonName's previous serial; having none is not an error. It
+// dropPrevCert removes commonName's previous-certificate record; having none is not an error. It
 // writes to storage, so the caller saves the CA state afterwards. caLock held.
-func (ca *CA) dropPrevSerial(commonName string) error {
-	mgr := ca.prevSerialManagerID()
+func (ca *CA) dropPrevCert(commonName string) error {
+	mgr := ca.prevCertManagerID()
 	if _, err := ca.storage.GetBlobRawIndex(mgr, commonName); err != nil {
 		return nil
 	}
 	return ca.storage.DeleteBlob(mgr, commonName)
 }
 
-// checkSerial accepts cert when its serial is its name's current serial, or the name's
-// previous serial (see above). It does not write; retirePrevSerial does, once the holder of
-// the current certificate has proven it holds the key.
-func (ca *CA) checkSerial(cert *x509.Certificate) error {
+// checkCertificate accepts cert when it is its name's current certificate, or the name's
+// previous one (see above). It does not write; retirePrevCert does, once the holder of the
+// current certificate has proven it holds the key.
+func (ca *CA) checkCertificate(cert *x509.Certificate) error {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
 	if ca.storage == nil { // on migration, storage can be nil
 		return ErrOnMigration
 	}
-	return ca.checkSerialLocked(cert)
+	return ca.checkCertificateLocked(cert)
 }
 
-// checkSerialLocked is checkSerial with caLock held.
-func (ca *CA) checkSerialLocked(cert *x509.Certificate) error {
+// checkCertificateLocked is checkCertificate with caLock held.
+func (ca *CA) checkCertificateLocked(cert *x509.Certificate) error {
 	name := cert.Subject.CommonName
 	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, name)
 	if err != nil { // if fail, maybe revoked
 		return fmt.Errorf("failed to get certificate index: %w", err)
 	}
+	current, err := ca.isCurrentCert(idx, cert)
+	if err != nil {
+		return err
+	}
+	if current {
+		return nil
+	}
+	prev, err := ca.isPrevCert(cert)
+	if err != nil {
+		return fmt.Errorf("failed to load previous certificate: %w", err)
+	}
+	if prev {
+		return nil
+	}
 	idxSerial := new(big.Int).SetBytes(idx.SerialNumber.Serial[:])
 	if idxSerial.Cmp(cert.SerialNumber) == 0 {
-		return nil
-	}
-	prev, err := ca.loadPrevSerial(name)
-	if err != nil {
-		return fmt.Errorf("failed to load previous serial: %w", err)
-	}
-	if prev != nil && prev.Cmp(cert.SerialNumber) == 0 {
-		return nil
+		return fmt.Errorf("certificate mismatch: serial number %d was issued again, and %q now holds another certificate with it", idxSerial, name)
 	}
 	return fmt.Errorf("certificate serial number mismatch: expected %d, got %d", idxSerial, cert.SerialNumber)
 }
 
-// retirePrevSerial drops the name's previous serial when cert is the name's current
-// certificate: the new certificate has reached its holder, so the one it replaced is no
-// longer needed. Called by CAHandshake after the peer's signature is verified.
-func (ca *CA) retirePrevSerial(cert *x509.Certificate) error {
+// isCurrentCert reports whether cert is the certificate idx, its name's index record, was
+// written for. caLock held.
+func (ca *CA) isCurrentCert(idx *index.CertIndex, cert *x509.Certificate) (bool, error) {
+	if new(big.Int).SetBytes(idx.SerialNumber.Serial[:]).Cmp(cert.SerialNumber) != 0 {
+		return false, nil
+	}
+	ok, err := ca.storage.MatchCertificate(ca.mgrID, cert.Subject.CommonName, cert.Raw)
+	if err != nil {
+		return false, fmt.Errorf("failed to compare with the index: %w", err)
+	}
+	return ok, nil
+}
+
+// retirePrevCert drops the name's previous certificate when cert is the name's current one:
+// the new certificate has reached its holder, so the one it replaced is no longer needed.
+// Called by CAHandshake after the peer's signature is verified.
+func (ca *CA) retirePrevCert(cert *x509.Certificate) error {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
 	if ca.storage == nil { // on migration, storage can be nil
 		return ErrOnMigration
 	}
 	name := cert.Subject.CommonName
-	mgr := ca.prevSerialManagerID()
+	mgr := ca.prevCertManagerID()
 	if _, err := ca.storage.GetBlobRawIndex(mgr, name); err != nil {
-		return nil // no previous serial: the common case
+		return nil // no previous certificate: the common case
 	}
 	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, name)
 	if err != nil {
 		return nil // revoked meanwhile; nothing to retire against
 	}
-	if new(big.Int).SetBytes(idx.SerialNumber.Serial[:]).Cmp(cert.SerialNumber) != 0 {
+	current, err := ca.isCurrentCert(idx, cert)
+	if err != nil {
+		return err
+	}
+	if !current {
 		return nil // presented the previous certificate: keep the record
 	}
 	if err := ca.storage.DeleteBlob(mgr, name); err != nil {
