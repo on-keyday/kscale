@@ -1,5 +1,5 @@
 // Package bgpspeaker holds the bgp_speaker resource: the BGP session each l4lb
-// node announces its VIP/32 routes over. The generated store keeps the
+// node announces its VIP routes over. The generated store keeps the
 // declarations; Service checks an apply before it is stored, so a session the
 // l4lb would refuse is refused here, at the operator, instead of as a push
 // error later.

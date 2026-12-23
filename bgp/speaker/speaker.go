@@ -29,7 +29,7 @@ type Config struct {
 	RetryMin time.Duration
 	Logger   *slog.Logger
 	// GracefulRestart, with a RestartTime, has the speaker advertise the
-	// Graceful Restart capability (RFC 4724) for IPv4 unicast.
+	// Graceful Restart capability (RFC 4724) for every family it carries.
 	GracefulRestart GracefulRestart
 }
 
@@ -38,8 +38,8 @@ type Config struct {
 // The speaker advertises the capability on every OPEN, with the R bit on the
 // OPENs before its first Established session (a new Speaker is a restarted
 // BGP process as far as the peer can tell) and the F bit set from Forwarding.
-// It sends End-of-RIB once the route set is complete (SetRoutes, not
-// SetPendingRoutes). A Run ended with ErrRestart closes the connection
+// It sends End-of-RIB for each family once that family's route set is complete
+// (SetPendingRoutes). A Run ended with ErrRestart closes the connection
 // without a NOTIFICATION when the peer advertised the capability too, so the
 // peer keeps our routes, marked stale, for RestartTime (RFC 4724 4.2). The N
 // bit of RFC 8538 is not advertised: any NOTIFICATION, a hold timer expiry
@@ -50,7 +50,8 @@ type GracefulRestart struct {
 	// 0: the capability is not advertised. At most 4095.
 	RestartTime uint16
 	// Forwarding says whether the forwarding state for the routes we announce
-	// was kept across the previous restart (the F bit); asked on each OPEN.
+	// was kept across the previous restart (the F bit, of every family alike);
+	// asked on each OPEN.
 	// nil: never. A peer that gets F = 0 drops our stale routes at once.
 	Forwarding ForwardingState
 }
@@ -67,8 +68,8 @@ var ErrRestart = errors.New("bgp: speaker leaving for a restart")
 
 // Route is one route the speaker originates.
 type Route struct {
-	Prefix  netip.Prefix // IPv4; masked by SetRoutes
-	NextHop netip.Addr   // IPv4 NEXT_HOP; need not be the speaker's own address (RFC 4271 5.1.3)
+	Prefix  netip.Prefix // IPv4 or IPv6; masked by SetRoutes
+	NextHop netip.Addr   // of Prefix's family (CheckNextHop); need not be the speaker's own address (RFC 4271 5.1.3)
 	MED     uint32       // MULTI_EXIT_DISC; the peer prefers the lower
 }
 
@@ -79,13 +80,13 @@ type Route struct {
 // (Config.GracefulRestart): the peer keeps the routes, stale, until the
 // restarted speaker's End-of-RIB or the restart time.
 type Speaker struct {
-	cfg      Config
-	log      *slog.Logger
-	mu       sync.Mutex
-	want     map[netip.Prefix]Route
-	complete bool // want is the whole set: End-of-RIB may follow it (under mu)
-	changed  chan struct{}
-	status   Status // under mu
+	cfg     Config
+	log     *slog.Logger
+	mu      sync.Mutex
+	want    map[netip.Prefix]Route
+	pending familySet // families whose part of want is not the whole set yet: End-of-RIB is held (under mu)
+	changed chan struct{}
+	status  Status // under mu
 	// restarted: no session of this Speaker has reached Established yet (the
 	// R bit). Only the Run goroutine touches it.
 	restarted bool
@@ -100,6 +101,10 @@ type Status struct {
 	// Advertised is what the peer has been sent and not withdrawn in the
 	// current session, sorted (empty when not Established).
 	Advertised []netip.Prefix
+	// NotOffered is the prefixes that are wanted but not sent, because the peer
+	// did not offer their family in the current session's OPEN, sorted (empty
+	// when not Established).
+	NotOffered []netip.Prefix
 	// LastError is why the last session ended or a dial failed ("" before
 	// the first failure; kept while a later session is up).
 	LastError string
@@ -113,7 +118,8 @@ type Status struct {
 	// GracefulRestart: both sides advertised the Graceful Restart capability
 	// in the current session (false when not Established).
 	GracefulRestart bool
-	// EndOfRIBSent: End-of-RIB was sent in the current session.
+	// EndOfRIBSent: End-of-RIB was sent in the current session, for every family
+	// both sides carry.
 	EndOfRIBSent bool
 }
 
@@ -122,7 +128,7 @@ func (s *Speaker) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.status
-	st.Advertised = slices.Clone(st.Advertised)
+	st.Advertised, st.NotOffered = slices.Clone(st.Advertised), slices.Clone(st.NotOffered)
 	return st
 }
 
@@ -143,40 +149,41 @@ func New(cfg Config) *Speaker {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, changed: make(chan struct{}, 1), restarted: true}
+	return &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, pending: setOf(Families...),
+		changed: make(chan struct{}, 1), restarted: true}
 }
 
 // SetRoutes replaces the set of routes to announce. A prefix given twice keeps
-// the last route. A set with a route that is not IPv4 is refused as a whole.
-// The set is complete: once it is announced the speaker sends End-of-RIB, if
-// it has not in this session.
+// the last route. A set with a route whose next hop does not fit its prefix's
+// family is refused as a whole. The set is complete: once it is announced the
+// speaker sends End-of-RIB for each family, if it has not in this session.
+// Routes of a family the peer does not offer are kept back (Status.NotOffered)
+// and do not hinder the others.
 func (s *Speaker) SetRoutes(routes []Route) error {
-	return s.setRoutes(routes, true)
+	return s.SetPendingRoutes(routes)
 }
 
-// SetPendingRoutes is SetRoutes for a set that is not complete yet: it is
-// announced, but End-of-RIB is held back until a SetRoutes. Until then a peer
-// that kept our routes from before a restart (GracefulRestart) keeps the ones
-// not announced again, as stale. Once End-of-RIB is sent, it is the same as
-// SetRoutes for the rest of the session.
-func (s *Speaker) SetPendingRoutes(routes []Route) error {
-	return s.setRoutes(routes, false)
-}
-
-func (s *Speaker) setRoutes(routes []Route, complete bool) error {
+// SetPendingRoutes is SetRoutes for a set that is not complete yet in the
+// families of pending: their routes are announced, but their End-of-RIB is held
+// back until a call that does not name them. Until then a peer that kept our
+// routes from before a restart (GracefulRestart) keeps the ones of that family
+// not announced again, as stale. Once a family's End-of-RIB is sent, naming it
+// changes nothing for the rest of the session.
+func (s *Speaker) SetPendingRoutes(routes []Route, pending ...Family) error {
 	want := make(map[netip.Prefix]Route, len(routes))
 	for _, r := range routes {
-		if !r.Prefix.IsValid() || !r.Prefix.Addr().Is4() {
-			return fmt.Errorf("bgp: route prefix %v is not IPv4", r.Prefix)
+		f, err := prefixFamily(r.Prefix)
+		if err != nil {
+			return err
 		}
-		if !r.NextHop.Is4() {
-			return fmt.Errorf("bgp: route %v: next hop %v is not IPv4", r.Prefix, r.NextHop)
+		if err := CheckNextHop(f, r.NextHop); err != nil {
+			return fmt.Errorf("bgp: route %v: %w", r.Prefix, err)
 		}
 		r.Prefix = r.Prefix.Masked()
 		want[r.Prefix] = r
 	}
 	s.mu.Lock()
-	s.want, s.complete = want, complete
+	s.want, s.pending = want, setOf(pending...)
 	s.mu.Unlock()
 	select {
 	case s.changed <- struct{}{}:
@@ -185,14 +192,21 @@ func (s *Speaker) setRoutes(routes []Route, complete bool) error {
 	return nil
 }
 
-func (s *Speaker) wanted() (map[netip.Prefix]Route, bool) {
+// wanted is the routes to announce to a peer that offers families, the sorted
+// prefixes of the families it does not offer, and the families still pending.
+func (s *Speaker) wanted(families familySet) (want map[netip.Prefix]Route, notOffered []netip.Prefix, pending familySet) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := make(map[netip.Prefix]Route, len(s.want))
+	want = make(map[netip.Prefix]Route, len(s.want))
 	for p, r := range s.want {
-		m[p] = r
+		if f, err := prefixFamily(p); err != nil || !families[f] {
+			notOffered = append(notOffered, p)
+			continue
+		}
+		want[p] = r
 	}
-	return m, s.complete
+	slices.SortFunc(notOffered, netip.Prefix.Compare)
+	return want, notOffered, s.pending
 }
 
 // validate refuses a configuration that could only produce an OPEN the peer
@@ -228,7 +242,7 @@ func (s *Speaker) Run(ctx context.Context) error {
 		established := false
 		err := s.session(ctx, &established)
 		s.setStatus(func(st *Status) {
-			st.Established, st.Since, st.Advertised = false, time.Time{}, nil
+			st.Established, st.Since, st.Advertised, st.NotOffered = false, time.Time{}, nil, nil
 			st.GracefulRestart, st.EndOfRIBSent = false, false
 			if err != nil && ctx.Err() == nil {
 				st.LastError = err.Error()
@@ -494,11 +508,11 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	// OpenSent
 	var gr *openGR
 	if g := s.cfg.GracefulRestart; g.RestartTime > 0 {
-		gr = &openGR{restartTime: g.RestartTime, restarting: s.restarted, families: true,
+		gr = &openGR{restartTime: g.RestartTime, restarting: s.restarted, families: Families,
 			forwarding: g.Forwarding != nil && g.Forwarding.ForwardingPreserved()}
 		s.log.Info("bgp graceful restart capability", "restart_time", g.RestartTime, "restarting", gr.restarting, "forwarding_preserved", gr.forwarding)
 	}
-	if err := c.send(encodeOpen(s.cfg.LocalAS, s.cfg.HoldTime, s.cfg.RouterID, gr)); err != nil {
+	if err := c.send(encodeOpen(s.cfg.LocalAS, s.cfg.HoldTime, s.cfg.RouterID, Families, gr)); err != nil {
 		return err
 	}
 	p, err := c.next(ctx, msgs, 4*time.Minute)
@@ -531,7 +545,10 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	// Graceful restart holds when both sides advertised the capability; the
 	// peer as a helper needs no family of its own.
 	grNegotiated := gr != nil && gracefulRestartOf(o.Options).present
-	s.log.Info("bgp established", "peer", s.cfg.Peer, "hold", hold, "graceful_restart", grNegotiated)
+	// We offer every family, so the session carries the ones the peer offers.
+	families := familiesOf(o.Options)
+	s.log.Info("bgp established", "peer", s.cfg.Peer, "hold", hold, "graceful_restart", grNegotiated,
+		"ipv4_unicast", families[IPv4Unicast], "ipv6_unicast", families[IPv6Unicast])
 	*established = true
 	s.restarted = false
 
@@ -539,9 +556,9 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	// (any) the configuration does not say.
 	ibgp := o.As == s.cfg.LocalAS
 	advertised := map[netip.Prefix]Route{}
-	eorSent := false
+	var eorSent familySet
 	sync := func() error {
-		want, complete := s.wanted()
+		want, notOffered, pending := s.wanted(families)
 		updates, add, del, err := encodeDiff(advertised, want, s.cfg.LocalAS, ibgp)
 		if err != nil {
 			return err
@@ -560,15 +577,21 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 			sent = append(sent, p)
 		}
 		slices.SortFunc(sent, netip.Prefix.Compare)
-		s.setStatus(func(st *Status) { st.Advertised = sent })
-		if complete && !eorSent {
-			// The initial update is complete (RFC 4724 2): a peer that kept our
-			// routes from the last session drops the ones not announced again.
-			if err := c.send(encodeEndOfRIB()); err != nil {
+		s.setStatus(func(st *Status) { st.Advertised, st.NotOffered = sent, notOffered })
+		for _, f := range Families {
+			if !families[f] || pending[f] || eorSent[f] {
+				continue
+			}
+			// The family's initial update is complete (RFC 4724 2): a peer that
+			// kept our routes from the last session drops the ones not announced
+			// again.
+			if err := c.send(encodeEndOfRIB(f)); err != nil {
 				return err
 			}
-			eorSent = true
-			s.log.Info("bgp end-of-rib sent", "routes", len(want))
+			eorSent[f] = true
+			s.log.Info("bgp end-of-rib sent", "family", f.String())
+		}
+		if eorSent == families {
 			s.setStatus(func(st *Status) { st.EndOfRIBSent = true })
 		}
 		return nil
@@ -630,20 +653,29 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 }
 
 // maxPrefixesPerUpdate keeps an UPDATE well under the 4096-octet limit: an
-// IPv4 prefix takes at most 5 octets, the attributes we send under 64.
-const maxPrefixesPerUpdate = 500
+// IPv4 prefix takes at most 5 octets, an IPv6 one 17, the attributes we send
+// (without the NLRI in MP_REACH_NLRI) under 100.
+var maxPrefixesPerUpdate = [numFamilies]int{IPv4Unicast: 500, IPv6Unicast: 200}
 
 // encodeDiff builds the UPDATEs that move the peer from `have` to `want`:
-// withdrawals for the prefixes no longer wanted, and announcements, one group
-// per distinct (next hop, MED), for the prefixes that are new or whose
-// attributes changed (a new announcement replaces the old, RFC 4271 3.1).
+// withdrawals for the prefixes no longer wanted, per family, and announcements,
+// one group per distinct (next hop, MED), for the prefixes that are new or whose
+// attributes changed (a new announcement replaces the old, RFC 4271 3.1). A
+// next hop is of its prefixes' family, so a group is of one family too.
 func encodeDiff(have, want map[netip.Prefix]Route, localAS uint16, ibgp bool) (msgs [][]byte, add, del []netip.Prefix, err error) {
+	var delOf [numFamilies][]netip.Prefix
 	for p := range have {
 		if _, ok := want[p]; !ok {
+			f, err := prefixFamily(p)
+			if err != nil {
+				return nil, nil, nil, err
+			}
 			del = append(del, p)
+			delOf[f] = append(delOf[f], p)
 		}
 	}
 	type group struct {
+		family  Family
 		nextHop netip.Addr
 		med     uint32
 	}
@@ -652,35 +684,39 @@ func encodeDiff(have, want map[netip.Prefix]Route, localAS uint16, ibgp bool) (m
 		if old, ok := have[p]; ok && old == r {
 			continue
 		}
-		g := group{r.NextHop, r.MED}
+		f, err := prefixFamily(p)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		g := group{f, r.NextHop, r.MED}
 		groups[g] = append(groups[g], p)
 		add = append(add, p)
 	}
 	slices.SortFunc(del, netip.Prefix.Compare)
 	slices.SortFunc(add, netip.Prefix.Compare)
-	for chunk := range slices.Chunk(del, maxPrefixesPerUpdate) {
-		m, err := encodeUpdate(chunk, nil, updateAttrs{})
-		if err != nil {
-			return nil, nil, nil, err
+	for _, f := range Families {
+		slices.SortFunc(delOf[f], netip.Prefix.Compare)
+		for chunk := range slices.Chunk(delOf[f], maxPrefixesPerUpdate[f]) {
+			m, err := encodeWithdraw(f, chunk)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			msgs = append(msgs, m)
 		}
-		msgs = append(msgs, m)
 	}
 	keys := make([]group, 0, len(groups))
 	for g := range groups {
 		keys = append(keys, g)
 	}
 	slices.SortFunc(keys, func(a, b group) int {
-		if c := a.nextHop.Compare(b.nextHop); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.med, b.med)
+		return cmp.Or(cmp.Compare(a.family, b.family), a.nextHop.Compare(b.nextHop), cmp.Compare(a.med, b.med))
 	})
 	for _, g := range keys {
 		ps := groups[g]
 		slices.SortFunc(ps, netip.Prefix.Compare)
 		attrs := updateAttrs{localAS: localAS, ibgp: ibgp, nextHop: g.nextHop, med: g.med}
-		for chunk := range slices.Chunk(ps, maxPrefixesPerUpdate) {
-			m, err := encodeUpdate(nil, chunk, attrs)
+		for chunk := range slices.Chunk(ps, maxPrefixesPerUpdate[g.family]) {
+			m, err := encodeAnnounce(g.family, chunk, attrs)
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -746,5 +782,14 @@ func (s *Speaker) discardUpdate(me *malformedError) {
 // logUpdate logs what the peer sent, by count only: routes from the peer are
 // not used, and a router may send a large table.
 func logUpdate(log *slog.Logger, u *wire.Update) {
-	log.Debug("bgp update received (ignored)", "nlri", len(u.Nlri), "withdrawn", len(u.WithdrawnRoutes.Data), "attrs", len(u.PathAttr.Data))
+	nlri, withdrawn := len(u.Nlri), len(u.WithdrawnRoutes.Data)
+	for i := range u.PathAttr.Data {
+		if mp := u.PathAttr.Data[i].MpReachNlri(); mp != nil {
+			nlri += len(mp.Nlri)
+		}
+		if mp := u.PathAttr.Data[i].MpUnreachNlri(); mp != nil {
+			withdrawn += len(mp.Withdrawn)
+		}
+	}
+	log.Debug("bgp update received (ignored)", "nlri", nlri, "withdrawn", withdrawn, "attrs", len(u.PathAttr.Data))
 }

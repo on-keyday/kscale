@@ -37,14 +37,14 @@ func decodeUpdate(t *testing.T, b []byte) decoded {
 	u := p.Update()
 	var d decoded
 	for _, w := range u.WithdrawnRoutes.Data {
-		pp, err := fromPrefix(w)
+		pp, err := fromPrefix(IPv4Unicast, w)
 		if err != nil {
 			t.Fatal(err)
 		}
 		d.withdrawn = append(d.withdrawn, pp)
 	}
 	for _, w := range u.Nlri {
-		pp, err := fromPrefix(w)
+		pp, err := fromPrefix(IPv4Unicast, w)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,18 +141,26 @@ func TestEncodeDiffSplitsLargeSets(t *testing.T) {
 	}
 }
 
-func TestSetRoutesRefusesNonIPv4(t *testing.T) {
+func TestSetRoutesRefusesMixedFamilies(t *testing.T) {
 	s := New(Config{})
 	if err := s.SetRoutes([]Route{{Prefix: netip.MustParsePrefix("2001:db8::/64"), NextHop: nh1}}); err == nil {
-		t.Fatal("IPv6 prefix accepted")
+		t.Fatal("IPv6 prefix with an IPv4 next hop accepted")
 	}
 	if err := s.SetRoutes([]Route{{Prefix: p1, NextHop: netip.MustParseAddr("2001:db8::1")}}); err == nil {
-		t.Fatal("IPv6 next hop accepted")
+		t.Fatal("IPv4 prefix with an IPv6 next hop accepted")
+	}
+	for _, nh := range []string{"fe80::1", "::ffff:198.51.100.1", "::1", "::"} {
+		if err := s.SetRoutes([]Route{{Prefix: v6a, NextHop: netip.MustParseAddr(nh)}}); err == nil {
+			t.Errorf("IPv6 next hop %s accepted: not a global address", nh)
+		}
+	}
+	if err := s.SetRoutes([]Route{{Prefix: netip.PrefixFrom(netip.MustParseAddr("::ffff:203.0.113.10"), 128), NextHop: nh6}}); err == nil {
+		t.Error("IPv4-mapped prefix accepted")
 	}
 	if err := s.SetRoutes([]Route{{Prefix: netip.MustParsePrefix("203.0.113.10/24"), NextHop: nh1}}); err != nil {
 		t.Fatal(err)
 	}
-	if want, _ := s.wanted(); want[netip.MustParsePrefix("203.0.113.0/24")] == (Route{}) {
+	if want, _, _ := s.wanted(setOf(Families...)); want[netip.MustParsePrefix("203.0.113.0/24")] == (Route{}) {
 		t.Fatalf("prefix not masked: %v", want)
 	}
 }

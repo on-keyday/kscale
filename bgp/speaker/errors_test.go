@@ -159,7 +159,7 @@ func speakerDialing(t *testing.T) *testRouter {
 func establishWithSpeaker(t *testing.T) *testRouter {
 	t.Helper()
 	r := speakerDialing(t)
-	r.send(encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1"), nil))
+	r.send(encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1"), []Family{IPv4Unicast}, nil))
 	r.send(encodeKeepalive())
 	if p := r.next(); p.Header.Type != wire.BGPType_Keepalive {
 		t.Fatalf("answer to OPEN %v, want KEEPALIVE", p.Header.Type)
@@ -170,10 +170,10 @@ func establishWithSpeaker(t *testing.T) *testRouter {
 			continue
 		}
 		if u := p.Update(); len(u.Nlri) == 1 {
-			if got, _ := fromPrefix(u.Nlri[0]); got == p1 {
+			if got, _ := fromPrefix(IPv4Unicast, u.Nlri[0]); got == p1 {
 				// The route set was complete: End-of-RIB follows it.
-				if p := r.next(); p.Header.Type != wire.BGPType_Update || !isEndOfRIB(p.Update()) {
-					t.Fatalf("after the announcement: %v, want End-of-RIB", p.Header.Type)
+				if f, ok := r.endOfRIB(); !ok || f != IPv4Unicast {
+					t.Fatal("after the announcement: want the IPv4 unicast End-of-RIB")
 				}
 				return r
 			}
@@ -198,6 +198,17 @@ func (r *testRouter) next() wire.BGPPacket {
 		r.t.Fatalf("from the speaker: %v", err)
 	}
 	return p
+}
+
+// endOfRIB reads the next message, which must be an UPDATE, and says which
+// family's End-of-RIB it is, if one.
+func (r *testRouter) endOfRIB() (Family, bool) {
+	r.t.Helper()
+	p := r.next()
+	if p.Header.Type != wire.BGPType_Update {
+		r.t.Fatalf("speaker sent %v, want an UPDATE", p.Header.Type)
+	}
+	return endOfRIBOf(p.Update())
 }
 
 // drain: read whatever the speaker has already sent, which must be KEEPALIVEs.

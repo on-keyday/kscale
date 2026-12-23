@@ -11,8 +11,8 @@ import (
 const Port = 179
 
 // ParsePeer reads a peer as an IPv4 address with an optional port ("192.0.2.1"
-// or "192.0.2.1:1179"; port 179 when none is given). The speaker
-// carries IPv4 unicast only, and a host name is refused: which router a node
+// or "192.0.2.1:1179"; port 179 when none is given). The session
+// runs over IPv4 whatever families it carries, and a host name is refused: which router a node
 // peers with should not depend on name resolution.
 func ParsePeer(s string) (netip.AddrPort, error) {
 	if a, err := netip.ParseAddr(s); err == nil {

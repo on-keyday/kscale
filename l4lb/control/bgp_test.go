@@ -19,10 +19,13 @@ import (
 )
 
 var (
-	bgpVIP    = netip.MustParseAddr("203.0.113.10")
-	bgpVIP2   = netip.MustParseAddr("203.0.113.11")
-	bgpVIPNet = netip.PrefixFrom(bgpVIP, 32)
-	bgpNode   = netip.MustParseAddr("198.51.100.11") // the node's address on the router's segment
+	bgpVIP     = netip.MustParseAddr("203.0.113.10")
+	bgpVIP2    = netip.MustParseAddr("203.0.113.11")
+	bgpVIPNet  = netip.PrefixFrom(bgpVIP, 32)
+	bgpNode    = netip.MustParseAddr("198.51.100.11") // the node's address on the router's segment
+	bgpVIP6    = netip.MustParseAddr("2001:db8::10")
+	bgpVIP6Net = netip.PrefixFrom(bgpVIP6, 128)
+	bgpNode6   = netip.MustParseAddr("2001:db8:1::11")
 )
 
 // Documentation ASNs (RFC 5398).
@@ -85,6 +88,12 @@ func newBGPController(t *testing.T) (*Controller, *portFilterDriver) {
 			return interfaceIPv4(name) // "" -> no interface bound
 		}
 		return bgpNode, nil
+	}
+	c.ifaceAddr6 = func(name string) (netip.Addr, error) {
+		if name != "eth-test" {
+			return interfaceIPv6(name)
+		}
+		return bgpNode6, nil
 	}
 	c.xdpAttached = func(string) (bool, error) { return false, nil } // a stub driver attaches nothing
 	c.bgpDrainSettle = 50 * time.Millisecond

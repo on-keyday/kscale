@@ -315,7 +315,7 @@ message DataplaneServiceSetPortFilterRequest {
     repeated PortFilterVip vips = 1;
 }
 
-// BgpSpeaker is the BGP session an l4lb node announces its VIP/32 routes over
+// BgpSpeaker is the BGP session an l4lb node announces its VIP routes over
 // (bgp_speaker resource). peer is an IPv4 address or address:port (179 when
 // none); ASes are 2-octet; hold_time 0 means 90 s.
 message BgpSpeaker {

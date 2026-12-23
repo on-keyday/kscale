@@ -118,7 +118,7 @@ func TestGracefulRestartKeepsRoutesUntilEndOfRIB(t *testing.T) {
 	}
 
 	sp2, _ := runSpeaker(t, peer, 30, fw)
-	if err := sp2.SetPendingRoutes(routes(p1)); err != nil {
+	if err := sp2.SetPendingRoutes(routes(p1), Families...); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "p1 announced again", func() bool { return sameStale(staleOf(t, r), map[netip.Prefix]bool{p1: false, p2: true}) })
@@ -164,18 +164,18 @@ func TestGracefulRestartWithoutForwardingDropsAtOnce(t *testing.T) {
 	fw := &forwarding{}
 	fw.kept.Store(true)
 	sp, stop := runSpeaker(t, peer, 30, fw)
-	if err := sp.SetRoutes(routes(p1, p2)); err != nil {
+	if err := sp.SetRoutes(bothFamilies([]netip.Prefix{p1}, v6a)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "routes", func() bool { return len(r.Prefixes()) == 2 && sp.Status().GracefulRestart })
 	stop(ErrRestart)
 	waitFor(t, "kept as stale", func() bool {
-		return r.Established() == 0 && sameStale(staleOf(t, r), map[netip.Prefix]bool{p1: true, p2: true})
+		return r.Established() == 0 && sameStale(staleOf(t, r), map[netip.Prefix]bool{p1: true, v6a: true})
 	})
 
 	fw.kept.Store(false) // the data plane went with the process
 	sp2, _ := runSpeaker(t, peer, 30, fw)
-	if err := sp2.SetPendingRoutes(nil); err != nil { // End-of-RIB held: the F bit alone must clear them
+	if err := sp2.SetPendingRoutes(nil, Families...); err != nil { // End-of-RIB held: the F bit alone must clear them
 		t.Fatal(err)
 	}
 	waitFor(t, "new session", func() bool { return r.Established() == 1 })
@@ -235,11 +235,12 @@ func startPlainReceiver(t *testing.T) (*Receiver, string) {
 // OPEN without it reads as absent.
 func TestOpenCarriesGracefulRestart(t *testing.T) {
 	for _, tc := range []openGR{
-		{restartTime: 120, restarting: true, families: true, forwarding: true},
-		{restartTime: 4095, families: true},
+		{restartTime: 120, restarting: true, families: Families, forwarding: true},
+		{restartTime: 4095, families: []Family{IPv4Unicast}},
+		{restartTime: 30, families: []Family{IPv6Unicast}, forwarding: true},
 		{}, // helper only
 	} {
-		b, err := encodeOpen(64497, 90, nh1, &tc)
+		b, err := encodeOpen(64497, 90, nh1, Families, &tc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,12 +249,15 @@ func TestOpenCarriesGracefulRestart(t *testing.T) {
 			t.Fatalf("%+v: %v", tc, err)
 		}
 		got := gracefulRestartOf(p.Open().Options)
-		want := peerGR{present: true, restartTime: tc.restartTime, restarting: tc.restarting, ipv4: tc.families, forwarding: tc.forwarding}
+		want := peerGR{present: true, restartTime: tc.restartTime, restarting: tc.restarting, families: setOf(tc.families...)}
+		if tc.forwarding {
+			want.forwarding = want.families
+		}
 		if got != want {
 			t.Fatalf("%+v: read %+v, want %+v", tc, got, want)
 		}
 	}
-	b, err := encodeOpen(64497, 90, nh1, nil)
+	b, err := encodeOpen(64497, 90, nh1, Families, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +268,7 @@ func TestOpenCarriesGracefulRestart(t *testing.T) {
 	if got := gracefulRestartOf(p.Open().Options); got.present {
 		t.Fatalf("OPEN without the capability read as %+v", got)
 	}
-	if _, err := encodeOpen(64497, 90, nh1, &openGR{restartTime: 4096}); err == nil {
+	if _, err := encodeOpen(64497, 90, nh1, Families, &openGR{restartTime: 4096}); err == nil {
 		t.Fatal("restart time 4096 encoded")
 	}
 	if err := (&Config{RouterID: nh1, LocalAS: 64497, GracefulRestart: GracefulRestart{RestartTime: 4096}}).validate(); err == nil ||

@@ -17,6 +17,8 @@ import (
 var (
 	vip     = netip.MustParseAddr("203.0.113.10")
 	vip2    = netip.MustParseAddr("203.0.113.11")
+	vip6    = netip.MustParseAddr("2001:db8::10")
+	nodeA6  = netip.MustParseAddr("2001:db8:1::11")
 	vipNet  = netip.PrefixFrom(vip, 32)
 	nodeA   = netip.MustParseAddr("198.51.100.11")
 	nodeB   = netip.MustParseAddr("198.51.100.12")
@@ -30,12 +32,12 @@ const (
 )
 
 func healthy(vips ...netip.Addr) Health {
-	return Health{Running: true, Serving: vips, DropsUndeclaredPorts: true}
+	return Health{Running: true, Serving: vips, DropsUndeclaredPorts: true, DropsUndeclaredPorts6: true}
 }
 
 func TestDecide(t *testing.T) {
 	route := func(v, nh netip.Addr, med uint32) speaker.Route {
-		return speaker.Route{Prefix: netip.PrefixFrom(v, 32), NextHop: nh, MED: med}
+		return speaker.Route{Prefix: netip.PrefixFrom(v, v.BitLen()), NextHop: nh, MED: med}
 	}
 	cases := []struct {
 		name    string
@@ -60,9 +62,56 @@ func TestDecide(t *testing.T) {
 			want: []speaker.Route{route(vip, nodeA, 0)},
 		},
 		{
-			name:    "IPv6 VIP left out",
-			in:      Input{VIPs: []netip.Addr{netip.MustParseAddr("2001:db8::1")}, NextHop: nodeA, Health: healthy(netip.MustParseAddr("2001:db8::1"))},
-			leftOut: []string{"not IPv4"},
+			name: "both families: /32 and /128, each over its own next hop",
+			in:   Input{VIPs: []netip.Addr{vip6, vip}, NextHop: nodeA, NextHop6: nodeA6, MED: 10, Health: healthy(vip, vip6)},
+			want: []speaker.Route{route(vip, nodeA, 10), route(vip6, nodeA6, 10)},
+		},
+		{
+			name:    "no IPv6 next hop: IPv4 goes on",
+			in:      Input{VIPs: []netip.Addr{vip, vip6}, NextHop: nodeA, Health: healthy(vip, vip6)},
+			want:    []speaker.Route{route(vip, nodeA, 0)},
+			leftOut: []string{"all IPv6 VIPs: the node has no IPv6 next hop"},
+		},
+		{
+			name:    "no IPv4 next hop: IPv6 goes on",
+			in:      Input{VIPs: []netip.Addr{vip, vip6}, NextHop6: nodeA6, Health: healthy(vip, vip6)},
+			want:    []speaker.Route{route(vip6, nodeA6, 0)},
+			leftOut: []string{"all IPv4 VIPs: the node has no IPv4 next hop"},
+		},
+		{
+			name:    "a link-local address is no IPv6 next hop",
+			in:      Input{VIPs: []netip.Addr{vip6}, NextHop: nodeA, NextHop6: netip.MustParseAddr("fe80::1"), Health: healthy(vip6)},
+			leftOut: []string{"not a global IPv6 address"},
+		},
+		{
+			name: "undeclared IPv6 ports not dropped: IPv4 goes on",
+			in: Input{VIPs: []netip.Addr{vip, vip6}, NextHop: nodeA, NextHop6: nodeA6,
+				Health: Health{Running: true, Serving: []netip.Addr{vip, vip6}, DropsUndeclaredPorts: true}},
+			want:    []speaker.Route{route(vip, nodeA, 0)},
+			leftOut: []string{"all IPv6 VIPs: balancer does not drop undeclared ports"},
+		},
+		{
+			name: "undeclared IPv4 ports not dropped: IPv6 goes on",
+			in: Input{VIPs: []netip.Addr{vip, vip6}, NextHop: nodeA, NextHop6: nodeA6,
+				Health: Health{Running: true, Serving: []netip.Addr{vip, vip6}, DropsUndeclaredPorts6: true}},
+			want:    []speaker.Route{route(vip6, nodeA6, 0)},
+			leftOut: []string{"all IPv4 VIPs: balancer does not drop undeclared ports"},
+		},
+		{
+			name:    "an IPv6 VIP the balancer has not programmed is left out",
+			in:      Input{VIPs: []netip.Addr{vip, vip6}, NextHop: nodeA, NextHop6: nodeA6, Health: healthy(vip)},
+			want:    []speaker.Route{route(vip, nodeA, 0)},
+			leftOut: []string{"2001:db8::10: not programmed"},
+		},
+		{
+			name:    "drained: both families, one reason",
+			in:      Input{VIPs: []netip.Addr{vip, vip6}, NextHop: nodeA, NextHop6: nodeA6, Drain: true, Health: healthy(vip, vip6)},
+			leftOut: []string{"all VIPs: " + ReasonDrained},
+		},
+		{
+			name:    "IPv4-mapped VIP left out",
+			in:      Input{VIPs: []netip.Addr{netip.MustParseAddr("::ffff:203.0.113.10")}, NextHop: nodeA, NextHop6: nodeA6, Health: healthy(vip)},
+			leftOut: []string{"IPv4-mapped"},
 		},
 		{
 			name:    "balancer not running",

@@ -577,3 +577,29 @@ func TestDrainAgentRestart(t *testing.T) {
 		}
 	}
 }
+
+// TestDrainBgpIPv6: an IPv6 VIP a drained l4lb announced needs another l4lb that
+// announces it, as an IPv4 one does; one that no l4lb is known to have announced
+// holds nothing back.
+func TestDrainBgpIPv6(t *testing.T) {
+	const s1, s2 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local"
+	const v4, v6 = "203.0.113.10/32", "2001:db8::10/128"
+	now := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name   string
+		s1, s2 *pbstat.StatBatch
+		want   bool
+	}{
+		{"s2 has the IPv4 VIP only", bgpBatch(v4, v6), bgpBatch(v4), false},
+		{"s2 has both", bgpBatch(v4, v6), bgpBatch(v4, v6), true},
+		{"s1 never announced the IPv6 VIP", bgpBatch(v4), bgpBatch(v4), true},
+		{"not known what s1 announced", bgpBatch(), bgpBatch(v4), true},
+	} {
+		nodes := expectednode.New()
+		nodes.SetDrained(map[string]string{s1: "l4lb"}, drainAt)
+		b := newBgpDrain(NewNodeDrains(nodes, l4Stats{s1: tc.s1, s2: tc.s2}), 0, func() time.Time { return now })
+		if got, _ := b.decide(s1, []string{s1, s2}, []string{"203.0.113.10", "2001:db8::10"}); got != tc.want {
+			t.Errorf("%s: withdraw = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -1273,8 +1273,15 @@ resources:
               - name: state
                 type: string
     # bgp_speaker: the BGP session an l4lb node keeps with the router in front of
-    # it, over which the node announces VIP/32 with its own address as the next
-    # hop while its balancer can carry the VIP (bgp/vipadvert). node is a
+    # it, over which the node announces its VIPs (IPv4 /32, IPv6 /128) with its
+    # own address of that family as the next hop while its balancer can carry the
+    # VIP (bgp/vipadvert). The IPv6 ones go over the same session (to the
+    # router's IPv4 address) and only if the router has IPv6 unicast on for it;
+    # the next hop is the global IPv6 address of the node's bound interface. What
+    # is missing for IPv6 does not stop the IPv4 VIPs; the interface's IPv4
+    # address is the router ID too, so without it no session runs. Turn IPv6
+    # unicast on at the router only once IPv6 VIP traffic is known to get through
+    # the l4lb to its destinations: the node does not check that. node is a
     # selector (a node, "l4lb/*" or "*"); the most specific entry wins as a
     # whole, so a per-node entry restates the session and sets that node's med
     # or drain. peer: the router's IPv4 address (port 179) or address:port.
@@ -1283,9 +1290,9 @@ resources:
     # lowest active and the rest standby. drain: withdraw every route while the
     # session stays up. An l4lb with no matching entry runs no speaker. A
     # VIP is announced only while the l4lb's port filter covers it (vip
-    # port_filter on, and an lb.o that enforces it): a VIP/32 route sends
+    # port_filter on, and an lb.o that enforces it): a VIP route sends
     # every port to the node. The session is not
-    # authenticated: the router must accept only the VIP /32s from each node,
+    # authenticated: the router must accept only the VIP /32s and /128s from each node,
     # with a maximum-prefix. The port filter admits routed (l4_route) ports and
     # source-limited open_port ports from any source, so the router keeps its
     # inbound ACL on the VIP traffic as a filter. Session state, the routes announced and why a
@@ -1293,7 +1300,7 @@ resources:
     # (reconcile/bgpspeaker.go): every l4lb gets its entry and the desired VIP
     # set via DataplaneService.SetBgpSpeaker.
     - name: bgp_speaker
-      description: The BGP session an l4lb node announces its VIP/32 routes over (declarative; reconciled to each l4lb)
+      description: The BGP session an l4lb node announces its VIP routes over (declarative; reconciled to each l4lb)
       command_name: bgp-speaker
       monitor:
           list: "List the declared BGP sessions of the l4lb nodes (peer, ASes, MED, drain). The live session state and the routes each node announces, or why not, are in the node's stats (bgp)."

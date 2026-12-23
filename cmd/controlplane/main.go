@@ -703,7 +703,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Handlers: sourceBlockStore, Protected: sourceBlockProtected, FromNodes: sourceVerdicts,
 		PushError: func() error { return reconcileStatus.ResourceError("source_block") }, Logger: logger,
 	})
-	// bgp_speaker: the BGP session each l4lb node announces its VIP/32 routes over.
+	// bgp_speaker: the BGP session each l4lb node announces its VIP routes over.
 	// The Service wrapper refuses a session the l4lb could not run.
 	bgpSpeakerStore := stores.bgpSpeaker
 	service.RegisterBgpSpeaker(mgr, gd, &bgpspeaker.Service{Handlers: bgpSpeakerStore})

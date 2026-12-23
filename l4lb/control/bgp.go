@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
+
+	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/on-keyday/kscale/bgp/speaker"
 	"github.com/on-keyday/kscale/bgp/vipadvert"
@@ -19,13 +23,17 @@ import (
 // declares a session for this node, one goroutine (bgpLoop) owns a
 // speaker.Speaker: it keeps the session to the declared peer and, on every
 // change of the inputs and every bgpPoll, decides with vipadvert.Decide which
-// VIP/32 routes this node announces and hands them to the speaker. The inputs:
+// VIP routes (IPv4 /32, IPv6 /128) this node announces and hands them to the
+// speaker, which carries both families over the one session to the peer's IPv4
+// address, IPv6 only when the peer offers it. The inputs:
 //   - the desired VIP set and the session (SetBgpSpeaker);
 //   - the balancer's health, from the controller's own state: the driver is
-//     built on a bound interface, the IPv4 VIP the driver last programmed
-//     without an error, and whether the port filter (B7) drops undeclared
-//     proto:port to that VIP (portFilterOnLocked);
-//   - the next hop and router ID: the bound interface's IPv4 address.
+//     built on a bound interface, the IPv4 and the IPv6 VIP the driver last
+//     programmed without an error, and whether the port filter (B7) drops
+//     undeclared proto:port to each of them (portFilterOnLocked);
+//   - the router ID and IPv4 next hop: the bound interface's IPv4 address;
+//   - the IPv6 next hop: the bound interface's global IPv6 address. Without one
+//     only the IPv6 VIPs are left out.
 // With no session declared no goroutine runs and nothing is dialed.
 //
 // Restarts and stops. The balancer's XDP program stays attached, with its
@@ -38,9 +46,10 @@ import (
 //   - the agent leaving (CloseBGP) closes the session without a NOTIFICATION
 //     when the program stays attached, so the router keeps the routes as
 //     stale for bgpRestartTime;
-//   - the restarted agent holds End-of-RIB until its balancer is built again
-//     with its port filter on (or nothing is attached any more, or
-//     bgpRestartTime has passed), so the router does not drop the stale
+//   - the restarted agent holds each family's End-of-RIB until its balancer is
+//     built again with the port filter on for that family's VIP (or the family
+//     has no desired VIP, or nothing is attached any more, or bgpRestartTime has
+//     passed), so the router does not drop the stale
 //     routes while the old program still forwards for them;
 //   - a stop of the data plane (Stop) withdraws the routes first and detaches
 //     after (drainBGPBeforeStop), and removing the session sends Cease: the
@@ -60,7 +69,7 @@ var _ portFilterSupporter = (*l4lbdrv.L4LB)(nil)
 // nobody declared is dropped in XDP: the loaded object enforces the filter,
 // the filter was programmed without an error, and it names vip (the filter is
 // opt-in per VIP: vip.port_filter). vipadvert requires it before a route is
-// announced: a VIP/32 route sends every port of the VIP to this node, so
+// announced: a VIP route sends every port of the VIP to this node, so
 // without it the route would open ports the router's ACL keeps closed.
 // Caller holds mu.
 func (c *Controller) portFilterOnLocked(vip netip.Addr) bool {
@@ -105,6 +114,57 @@ func interfaceIPv4(name string) (netip.Addr, error) {
 		}
 	}
 	return netip.Addr{}, fmt.Errorf("no IPv4 address on interface %s", name)
+}
+
+// interfaceIPv6 is the interface's IPv6 address to use as a next hop (pickIPv6).
+func interfaceIPv6(name string) (netip.Addr, error) {
+	if name == "" {
+		return netip.Addr{}, errors.New("no interface bound")
+	}
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	addrs, err := netlink.AddrList(link, netlink.FAMILY_V6)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	if ip := pickIPv6(addrs); ip.IsValid() {
+		return ip, nil
+	}
+	return netip.Addr{}, fmt.Errorf("no global IPv6 address on interface %s", name)
+}
+
+// pickIPv6 is the lowest global unicast IPv6 address of addrs that can serve as a
+// next hop (invalid when there is none). An interface often has several, and the
+// kernel's order changes as they come and go; the lowest stays the same, so the
+// routes are not announced again for nothing (and a 2000::/3 address goes before
+// a unique local one). Not taken: an address that is not known to be this node's
+// (duplicate address detection under way or failed) and a temporary one (RFC
+// 8981), which is replaced within days. A deprecated one still receives, so it is
+// taken when there is no other.
+func pickIPv6(addrs []netlink.Addr) netip.Addr {
+	var best, deprecated netip.Addr
+	for _, a := range addrs {
+		if a.IPNet == nil || a.Flags&(unix.IFA_F_TENTATIVE|unix.IFA_F_DADFAILED|unix.IFA_F_TEMPORARY) != 0 {
+			continue
+		}
+		ip, ok := netip.AddrFromSlice(a.IP)
+		if !ok || speaker.CheckNextHop(speaker.IPv6Unicast, ip) != nil {
+			continue
+		}
+		to := &best
+		if a.Flags&unix.IFA_F_DEPRECATED != 0 {
+			to = &deprecated
+		}
+		if !to.IsValid() || ip.Less(*to) {
+			*to = ip
+		}
+	}
+	if best.IsValid() {
+		return best
+	}
+	return deprecated
 }
 
 // xdpForwarding is the speaker's ForwardingState: the data plane forwards
@@ -244,11 +304,36 @@ func (c *Controller) bgpHealthLocked() vipadvert.Health {
 		return h
 	}
 	h.Running = true
-	if c.servingV4.IsValid() {
-		h.Serving = []netip.Addr{c.servingV4}
+	for _, v := range []netip.Addr{c.servingV4, c.servingV6} {
+		if v.IsValid() {
+			h.Serving = append(h.Serving, v)
+		}
 	}
 	h.DropsUndeclaredPorts = c.portFilterOnLocked(c.servingV4)
+	h.DropsUndeclaredPorts6 = c.portFilterOnLocked(c.servingV6)
 	return h
+}
+
+// pendingFamilies is the families whose decision is not final yet, because the
+// balancer is not back with the port filter on for their VIP (what Decide needs
+// to announce it: the control plane may push Start before SetPortFilter). A
+// family with no desired VIP has nothing to wait for.
+func pendingFamilies(vips []netip.Addr, h vipadvert.Health) []speaker.Family {
+	var out []speaker.Family
+	for _, f := range speaker.Families {
+		drops := h.DropsUndeclaredPorts
+		if f == speaker.IPv6Unicast {
+			drops = h.DropsUndeclaredPorts6
+		}
+		desired := slices.ContainsFunc(vips, func(v netip.Addr) bool {
+			vf, ok := vipadvert.FamilyOf(v)
+			return ok && vf == f
+		})
+		if desired && !(h.Running && drops) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // bgpLoop owns the speaker until ctx ends, then stops it with ctx's cause
@@ -328,13 +413,17 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 			spCfg = speaker.Config{}
 		}
 
+		// No IPv6 address is no error: Decide leaves out the IPv6 VIPs, if any.
+		nextHop6, err := c.ifaceAddr6(iface)
+		if err != nil {
+			nextHop6 = netip.Addr{}
+		}
 		d := vipadvert.Decide(vipadvert.Input{
-			VIPs: set.VIPs, NextHop: nextHop, MED: set.Speaker.MED, Drain: set.Speaker.Drain, Health: health,
+			VIPs: set.VIPs, NextHop: nextHop, NextHop6: nextHop6, MED: set.Speaker.MED, Drain: set.Speaker.Drain, Health: health,
 		})
 		if sp != nil {
-			// The set is complete once the balancer runs with its port filter
-			// on (what Decide needs to announce a VIP: the control plane may
-			// push Start before SetPortFilter), or Stop is draining it
+			// A family's set is complete once the balancer runs with its port
+			// filter on for it (pendingFamilies), or Stop is draining it
 			// (drainBGPBeforeStop needs End-of-RIB). Until then a router that
 			// kept this node's routes over an agent restart keeps them while
 			// the program attached before the restart still forwards, for at
@@ -342,13 +431,11 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 			c.mu.Lock()
 			stopping := c.bgpStopping
 			c.mu.Unlock()
-			ready := health.Running && health.DropsUndeclaredPorts
-			complete := ready || stopping || !c.forwardingOn(iface) || time.Since(started) >= c.bgpRestartTime
-			announce := sp.SetRoutes
-			if !complete {
-				announce = sp.SetPendingRoutes
+			pending := pendingFamilies(set.VIPs, health)
+			if stopping || !c.forwardingOn(iface) || time.Since(started) >= c.bgpRestartTime {
+				pending = nil
 			}
-			if err := announce(d.Routes); err != nil && c.logger != nil {
+			if err := sp.SetPendingRoutes(d.Routes, pending...); err != nil && c.logger != nil {
 				c.logger.Error("l4lb: bgp routes", "error", err)
 			}
 		}
@@ -436,6 +523,13 @@ func (c *Controller) bgpStatLocked() *pbstat.Stats {
 		b.BgpLastError = st.LastError
 		for _, p := range st.Advertised {
 			b.BgpAnnounced.Items = append(b.BgpAnnounced.Items, p.String())
+		}
+		for _, p := range st.NotOffered {
+			family := speaker.IPv4Unicast
+			if p.Addr().Is6() {
+				family = speaker.IPv6Unicast
+			}
+			b.BgpLeftOut.Items = append(b.BgpLeftOut.Items, fmt.Sprintf("%v: the peer did not offer %v in its OPEN", p.Addr(), family))
 		}
 	}
 	return &pbstat.Stats{Bgp: b}

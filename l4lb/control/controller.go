@@ -166,10 +166,11 @@ type Controller struct {
 	// embedded reports whether this binary carries its own objects
 	// (l4lbdrv.EmbeddedObjects; tests replace it).
 	embedded func() (*l4lbdrv.ObjectPair, error)
-	// servingV4 is the IPv4 VIP the running driver programmed without an error
-	// (invalid while stopped, or after a VIP update failed): what the BGP
-	// speaker may announce (bgp.go).
+	// servingV4 and servingV6 are the VIPs the running driver programmed without
+	// an error (invalid while stopped, or after an update of that VIP failed):
+	// what the BGP speaker may announce (bgp.go).
 	servingV4 netip.Addr
+	servingV6 netip.Addr
 	// portFilterLive: the running driver programmed c.dyn.PortFilter without
 	// an error (at build, or the last live SetPortFilter). The BGP speaker
 	// announces a VIP only while the filter covers it (bgp.go).
@@ -189,10 +190,11 @@ type Controller struct {
 	// bgpStopping: Stop is withdrawing the routes before it detaches (the
 	// balancer counts as not running for the decision).
 	bgpStopping bool
-	// ifaceAddr finds the bound interface's IPv4 address (interfaceIPv4;
-	// tests replace it), bgpPollEvery and bgpRetryMin pace the loop and the
+	// ifaceAddr and ifaceAddr6 find the bound interface's IPv4 and IPv6 address
+	// (interfaceIPv4, interfaceIPv6; tests replace them), bgpPollEvery and bgpRetryMin pace the loop and the
 	// speaker's redial (0: the speaker's default).
 	ifaceAddr    func(string) (netip.Addr, error)
+	ifaceAddr6   func(string) (netip.Addr, error)
 	bgpPollEvery time.Duration
 	bgpRetryMin  time.Duration
 	// xdpAttached reports whether the balancer's XDP program is attached to
@@ -272,9 +274,12 @@ func (c *Controller) buildLocked(why string, fix *l4lbdrv.FixedConfig, id object
 	c.fix = fix
 	c.refused, c.startErr, c.standIn = "", "", false
 	c.loaded = id
-	c.servingV4 = netip.Addr{}
+	c.servingV4, c.servingV6 = netip.Addr{}, netip.Addr{}
 	if c.dyn.VIP.Is4() {
 		c.servingV4 = c.dyn.VIP
+	}
+	if c.dyn.VIPv6.Is6() {
+		c.servingV6 = c.dyn.VIPv6
 	}
 	c.portFilterLive = true // a built driver programmed the staged filter
 	c.kickBGP()
@@ -443,6 +448,7 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 		embedded:     l4lbdrv.EmbeddedObjects,
 		bgpKick:      make(chan struct{}, 1),
 		ifaceAddr:    interfaceIPv4,
+		ifaceAddr6:   interfaceIPv6,
 		bgpPollEvery: bgpPoll,
 		xdpAttached:  l4lbdrv.XDPAttached,
 		// The restart time covers the agent's restart, plus the restore of the
@@ -833,7 +839,7 @@ func (c *Controller) Stop() error {
 	c.drv = nil
 	c.loaded = objectIdentity{}
 	c.refused, c.standIn = "", false // the next Start tries the selection again
-	c.servingV4 = netip.Addr{}
+	c.servingV4, c.servingV6 = netip.Addr{}, netip.Addr{}
 	c.portFilterLive = false
 	c.lc.SetStopped()
 	c.kickBGP()
@@ -859,7 +865,9 @@ func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 	}
 	if err := c.drv.UpdateVIP(vip, icmpEcho); err != nil {
 		if vip.Is4() {
-			c.servingV4 = netip.Addr{} // unknown: announce nothing until a VIP update succeeds
+			c.servingV4 = netip.Addr{} // unknown: not announced until a VIP update succeeds
+		} else {
+			c.servingV6 = netip.Addr{}
 		}
 		return err
 	}
@@ -870,6 +878,7 @@ func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 		c.servingV4 = vip
 	} else if vip.Is6() {
 		c.dyn.VIPv6 = vip
+		c.servingV6 = vip
 	}
 	return nil
 }

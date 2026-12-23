@@ -23,9 +23,12 @@ type ReceiverConfig struct {
 	Logger   *slog.Logger
 	// GracefulRestart makes the receiver a Graceful Restart helper (RFC 4724
 	// 4.2): it advertises the capability with no families and, for a peer that
-	// advertised it for IPv4 unicast, keeps the peer's routes as stale when the
-	// connection ends without a NOTIFICATION.
+	// advertised it for a family, keeps the peer's routes of that family as stale
+	// when the connection ends without a NOTIFICATION.
 	GracefulRestart bool
+	// IPv4Only makes the receiver offer IPv4 unicast alone, like a router with no
+	// IPv6 unicast configured for the peer; otherwise it offers both families.
+	IPv4Only bool
 	// StalePathTime limits how long stale routes are kept after the peer's
 	// new session comes up without End-of-RIB (the "local timer" of RFC 4724
 	// 4.2). 0 means 360s.
@@ -45,7 +48,7 @@ type Path struct {
 }
 
 // Receiver is a passive BGP speaker: it accepts sessions, keeps the IPv4
-// unicast routes each one announces, and forgets them when the session ends
+// and IPv6 unicast routes each one announces, and forgets them when the session ends
 // (closed, Cease, hold timer), unless it helps the peer's graceful restart
 // (ReceiverConfig.GracefulRestart). It never announces anything itself. kscale
 // uses it to stand in for the router in tests; Best shows what a router
@@ -60,15 +63,20 @@ type Receiver struct {
 	nextID   int
 	sessions map[int]map[netip.Prefix]Path
 	sessUp   int
-	// stale is, per peer BGP identifier, the routes kept from its last
-	// session while it restarts.
-	stale map[netip.Addr]*staleRoutes
+	// stale is, per peer BGP identifier and family, the routes kept from its
+	// last session while it restarts.
+	stale map[staleKey]*staleRoutes
 	// peerGR is, per peer BGP identifier, the Graceful Restart capability of
 	// its last OPEN.
 	peerGR map[netip.Addr]peerGR
 }
 
-// staleRoutes is one peer's routes kept across its restart. timer is the
+type staleKey struct {
+	peerID netip.Addr
+	family Family
+}
+
+// staleRoutes is one peer's routes of one family kept across its restart. timer is the
 // restart timer until the peer's new session comes up, then the stale path
 // timer; either deletes the set when it fires.
 type staleRoutes struct {
@@ -88,7 +96,7 @@ func NewReceiver(cfg ReceiverConfig) *Receiver {
 		log = slog.Default()
 	}
 	return &Receiver{cfg: cfg, log: log, sessions: map[int]map[netip.Prefix]Path{},
-		stale: map[netip.Addr]*staleRoutes{}, peerGR: map[netip.Addr]peerGR{}}
+		stale: map[staleKey]*staleRoutes{}, peerGR: map[netip.Addr]peerGR{}}
 }
 
 // Serve accepts sessions on ln until ctx is done or Accept fails, then closes
@@ -124,7 +132,7 @@ func (r *Receiver) PeerGracefulRestart(id netip.Addr) (present, forwarding bool)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	g := r.peerGR[id]
-	return g.present, g.ipv4 && g.forwarding
+	return g.present, g.forwarding[IPv4Unicast]
 }
 
 // Established is the number of sessions in Established.
@@ -239,14 +247,23 @@ func (r *Receiver) session(ctx context.Context, nc net.Conn) (err error) {
 	}
 	peerAS, peerID := o.As, idAddr(o.Id)
 	// The peer's routes outlive the connection only when both sides advertised
-	// the capability and the peer named IPv4 unicast in it (RFC 4724 4.2).
+	// the capability, and then only in the families the peer named in it (RFC
+	// 4724 4.2).
 	peerGR := gracefulRestartOf(o.Options)
-	helping := r.cfg.GracefulRestart && peerGR.present && peerGR.ipv4
+	helping := r.cfg.GracefulRestart && peerGR.present
+	offer := Families
+	if r.cfg.IPv4Only {
+		offer = []Family{IPv4Unicast}
+	}
+	families := familiesOf(o.Options)
+	for _, f := range Families {
+		families[f] = families[f] && slices.Contains(offer, f)
+	}
 	var gr *openGR
 	if r.cfg.GracefulRestart {
 		gr = &openGR{} // helper only: no families
 	}
-	if err := c.send(encodeOpen(r.cfg.LocalAS, r.cfg.HoldTime, r.cfg.RouterID, gr)); err != nil {
+	if err := c.send(encodeOpen(r.cfg.LocalAS, r.cfg.HoldTime, r.cfg.RouterID, offer, gr)); err != nil {
 		return err
 	}
 	if err := c.send(encodeKeepalive()); err != nil {
@@ -268,7 +285,9 @@ func (r *Receiver) session(ctx context.Context, nc net.Conn) (err error) {
 	r.sessions[id] = rib
 	r.sessUp++
 	r.peerGR[peerID] = peerGR
-	r.restartedLocked(peerID, helping && peerGR.forwarding)
+	for _, f := range Families {
+		r.restartedLocked(staleKey{peerID, f}, helping && peerGR.forwarding[f])
+	}
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
@@ -279,10 +298,16 @@ func (r *Receiver) session(ctx context.Context, nc net.Conn) (err error) {
 		// ends the session the normal way (RFC 4724 4.2; no N bit, RFC 8538).
 		var ne *NotificationError
 		if helping && !errors.As(err, &ne) && ctx.Err() == nil {
-			r.keepStaleLocked(peerID, rib, peerGR.restartTime)
+			for _, f := range Families {
+				if peerGR.families[f] {
+					r.keepStaleLocked(staleKey{peerID, f}, rib, peerGR.restartTime)
+				}
+			}
 			return
 		}
-		r.dropStaleLocked(peerID)
+		for _, f := range Families {
+			r.dropStaleLocked(staleKey{peerID, f})
+		}
 	}()
 	r.log.Info("bgp receiver: established", "remote", nc.RemoteAddr(), "as", peerAS, "id", peerID, "hold", hold, "graceful_restart", helping)
 
@@ -319,11 +344,11 @@ func (r *Receiver) session(ctx context.Context, nc net.Conn) (err error) {
 			case wire.BGPType_Keepalive:
 			case wire.BGPType_Update:
 				u := m.pkt.Update()
-				if isEndOfRIB(u) {
-					r.endOfRIB(peerID)
+				if f, ok := endOfRIBOf(u); ok {
+					r.endOfRIB(staleKey{peerID, f})
 					continue
 				}
-				if err := r.apply(id, peerAS, peerID, u); err != nil {
+				if err := r.apply(id, peerAS, peerID, families, u); err != nil {
 					return c.notify(err)
 				}
 			case wire.BGPType_Notification:
@@ -338,26 +363,28 @@ func (r *Receiver) session(ctx context.Context, nc net.Conn) (err error) {
 
 var errMissingNextHop = &NotificationError{Code: 3, Subcode: 3, Data: []byte{uint8(wire.AttributeCode_NEXT_HOP)}}
 
+// errAttributeList: an attribute that may appear once appears twice (RFC 7606 3 g).
+var errAttributeList = &NotificationError{Code: 3, Subcode: 1}
+
 // apply updates session id's routes from one UPDATE: withdrawals first, then
-// the announced NLRI with the UPDATE's attributes (RFC 4271 3.1, 9). Of the
-// UPDATE error checks (RFC 4271 6.3) only a missing NEXT_HOP is enforced.
-func (r *Receiver) apply(id int, peerAS uint16, peerID netip.Addr, u *wire.Update) error {
-	var withdrawn, announced []netip.Prefix
-	for _, w := range u.WithdrawnRoutes.Data {
-		p, err := fromPrefix(w)
-		if err != nil {
-			return &NotificationError{Code: 3, Subcode: 10} // invalid network field
-		}
-		withdrawn = append(withdrawn, p)
+// the announced NLRI with the UPDATE's attributes (RFC 4271 3.1, 9; for
+// MP_REACH_NLRI and MP_UNREACH_NLRI RFC 4760 3 and 4). families is what the
+// session carries: the MP attributes of another one are ignored. Of the UPDATE
+// error checks (RFC 4271 6.3, RFC 7606) a missing NEXT_HOP, a bad prefix, a
+// repeated MP attribute and a next hop of the wrong length are enforced.
+func (r *Receiver) apply(id int, peerAS uint16, peerID netip.Addr, families familySet, u *wire.Update) error {
+	badPrefix := &NotificationError{Code: 3, Subcode: 10} // invalid network field
+	withdrawn, err := fromPrefixes(IPv4Unicast, u.WithdrawnRoutes.Data)
+	if err != nil {
+		return badPrefix
 	}
-	for _, w := range u.Nlri {
-		p, err := fromPrefix(w)
-		if err != nil {
-			return &NotificationError{Code: 3, Subcode: 10}
-		}
-		announced = append(announced, p)
+	announced, err := fromPrefixes(IPv4Unicast, u.Nlri)
+	if err != nil {
+		return badPrefix
 	}
 	path := Path{Session: id, PeerAS: peerAS, PeerID: peerID}
+	var reach *wire.MPReachNLRI
+	var unreach *wire.MPUnreachNLRI
 	for i := range u.PathAttr.Data {
 		a := &u.PathAttr.Data[i]
 		if nh := a.NextHop(); nh != nil {
@@ -366,9 +393,59 @@ func (r *Receiver) apply(id int, peerAS uint16, peerID netip.Addr, u *wire.Updat
 		if med := a.MultiExitDisc(); med != nil {
 			path.MED = *med
 		}
+		if mp := a.MpReachNlri(); mp != nil {
+			if reach != nil {
+				return errAttributeList
+			}
+			reach = mp
+		}
+		if mp := a.MpUnreachNlri(); mp != nil {
+			if unreach != nil {
+				return errAttributeList
+			}
+			unreach = mp
+		}
 	}
 	if len(announced) > 0 && !path.NextHop.IsValid() {
 		return errMissingNextHop
+	}
+	learned := map[netip.Prefix]Path{}
+	for _, p := range announced {
+		learned[p] = path
+	}
+	if unreach != nil {
+		if f, ok := familyOf(unreach.Afi, unreach.Safi); ok && families[f] {
+			ps, err := fromPrefixes(f, unreach.Withdrawn)
+			if err != nil {
+				return badPrefix
+			}
+			withdrawn = append(withdrawn, ps...)
+		} else {
+			r.log.Warn("bgp receiver: withdrawal in a family the session does not carry ignored", "afi", unreach.Afi, "safi", unreach.Safi)
+		}
+	}
+	if reach != nil {
+		if f, ok := familyOf(reach.Afi, reach.Safi); ok && families[f] {
+			ps, err := fromPrefixes(f, reach.Nlri)
+			if err != nil {
+				return badPrefix
+			}
+			// IPv6: the global address, or that and the link-local one (RFC 2545 3).
+			nh := reach.NextHop
+			if f == IPv6Unicast && len(nh) == 32 {
+				nh = nh[:16]
+			}
+			mpPath := path
+			mpPath.NextHop, _ = netip.AddrFromSlice(nh)
+			if CheckNextHop(f, mpPath.NextHop) != nil {
+				return &NotificationError{Code: 3, Subcode: 9} // optional attribute error (RFC 4760 7)
+			}
+			for _, p := range ps {
+				learned[p] = mpPath
+			}
+		} else {
+			r.log.Warn("bgp receiver: routes in a family the session does not carry ignored", "afi", reach.Afi, "safi", reach.Safi)
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -378,82 +455,88 @@ func (r *Receiver) apply(id int, peerAS uint16, peerID netip.Addr, u *wire.Updat
 	}
 	// What the new session says about a prefix replaces the stale route for it
 	// (RFC 4724 4.2).
-	var stale map[netip.Prefix]Path
-	if st := r.stale[peerID]; st != nil {
-		stale = st.routes
+	dropStale := func(p netip.Prefix) {
+		for _, f := range Families {
+			if st := r.stale[staleKey{peerID, f}]; st != nil {
+				delete(st.routes, p)
+			}
+		}
 	}
 	for _, p := range withdrawn {
 		delete(rib, p)
-		delete(stale, p)
+		dropStale(p)
 	}
-	for _, p := range announced {
+	for p, path := range learned {
 		rib[p] = path
-		delete(stale, p)
+		dropStale(p)
 	}
 	return nil
 }
 
-// keepStaleLocked keeps a restarting peer's routes as stale for its restart
-// time. Routes still stale from an earlier restart are deleted (consecutive
-// restarts, RFC 4724 4.2). Caller holds mu.
-func (r *Receiver) keepStaleLocked(peerID netip.Addr, rib map[netip.Prefix]Path, restartTime uint16) {
-	r.dropStaleLocked(peerID)
-	if restartTime == 0 || len(rib) == 0 {
+// keepStaleLocked keeps a restarting peer's routes of k's family in rib as stale
+// for its restart time. Routes still stale from an earlier restart are deleted
+// (consecutive restarts, RFC 4724 4.2). Caller holds mu.
+func (r *Receiver) keepStaleLocked(k staleKey, rib map[netip.Prefix]Path, restartTime uint16) {
+	r.dropStaleLocked(k)
+	st := &staleRoutes{routes: map[netip.Prefix]Path{}}
+	for p, path := range rib {
+		if f, err := prefixFamily(p); err == nil && f == k.family {
+			path.Stale = true
+			st.routes[p] = path
+		}
+	}
+	if restartTime == 0 || len(st.routes) == 0 {
 		return
 	}
-	st := &staleRoutes{routes: make(map[netip.Prefix]Path, len(rib))}
-	for p, path := range rib {
-		path.Stale = true
-		st.routes[p] = path
-	}
-	r.stale[peerID] = st
-	st.timer = r.expireStale(peerID, st, time.Duration(restartTime)*time.Second, "restart time passed without a new session")
-	r.log.Info("bgp receiver: peer restarting, routes kept as stale", "id", peerID, "routes", len(st.routes), "restart_time", restartTime)
+	r.stale[k] = st
+	st.timer = r.expireStale(k, st, time.Duration(restartTime)*time.Second, "restart time passed without a new session")
+	r.log.Info("bgp receiver: peer restarting, routes kept as stale", "id", k.peerID, "family", k.family.String(), "routes", len(st.routes), "restart_time", restartTime)
 }
 
 // expireStale deletes st after d, unless it has been replaced or dropped.
-func (r *Receiver) expireStale(peerID netip.Addr, st *staleRoutes, d time.Duration, why string) *time.Timer {
+func (r *Receiver) expireStale(k staleKey, st *staleRoutes, d time.Duration, why string) *time.Timer {
 	return time.AfterFunc(d, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if r.stale[peerID] == st {
-			delete(r.stale, peerID)
-			r.log.Info("bgp receiver: stale routes deleted", "id", peerID, "routes", len(st.routes), "why", why)
+		if r.stale[k] == st {
+			delete(r.stale, k)
+			r.log.Info("bgp receiver: stale routes deleted", "id", k.peerID, "family", k.family.String(), "routes", len(st.routes), "why", why)
 		}
 	})
 }
 
-// restartedLocked handles a restarting peer's new session: with the F bit for
-// IPv4 unicast its stale routes stay until End-of-RIB (or the stale path
-// timer); without it, or without the capability, they go at once (RFC 4724
-// 4.2). Caller holds mu.
-func (r *Receiver) restartedLocked(peerID netip.Addr, forwarding bool) {
-	st := r.stale[peerID]
+// restartedLocked handles a restarting peer's new session for one family: with
+// the F bit for it the family's stale routes stay until its End-of-RIB (or the
+// stale path timer); without it, or without the capability, they go at once (RFC
+// 4724 4.2). Caller holds mu.
+func (r *Receiver) restartedLocked(k staleKey, forwarding bool) {
+	st := r.stale[k]
 	if st == nil {
 		return
 	}
 	st.timer.Stop()
 	if !forwarding {
-		r.dropStaleLocked(peerID)
-		r.log.Info("bgp receiver: restarted peer did not keep its forwarding state, stale routes deleted", "id", peerID)
+		r.dropStaleLocked(k)
+		r.log.Info("bgp receiver: restarted peer did not keep its forwarding state, stale routes deleted", "id", k.peerID, "family", k.family.String())
 		return
 	}
-	st.timer = r.expireStale(peerID, st, r.cfg.StalePathTime, "no End-of-RIB within the stale path time")
+	st.timer = r.expireStale(k, st, r.cfg.StalePathTime, "no End-of-RIB within the stale path time")
 }
 
-// endOfRIB deletes the routes the peer left stale and did not announce again.
-func (r *Receiver) endOfRIB(peerID netip.Addr) {
+// endOfRIB deletes the routes of k's family the peer left stale and did not
+// announce again.
+func (r *Receiver) endOfRIB(k staleKey) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if st := r.stale[peerID]; st != nil {
-		r.log.Info("bgp receiver: end-of-rib, stale routes deleted", "id", peerID, "routes", len(st.routes))
+	if st := r.stale[k]; st != nil {
+		r.log.Info("bgp receiver: end-of-rib, stale routes deleted", "id", k.peerID, "family", k.family.String(), "routes", len(st.routes))
 	}
-	r.dropStaleLocked(peerID)
+	r.dropStaleLocked(k)
 }
 
-func (r *Receiver) dropStaleLocked(peerID netip.Addr) {
-	if st := r.stale[peerID]; st != nil {
+func (r *Receiver) dropStaleLocked(k staleKey) {
+	if st := r.stale[k]; st != nil {
 		st.timer.Stop()
-		delete(r.stale, peerID)
+		delete(r.stale, k)
 	}
 }

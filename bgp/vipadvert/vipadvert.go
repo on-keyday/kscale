@@ -1,8 +1,9 @@
 // Package vipadvert decides which VIP routes one l4lb node announces over BGP
 // to the router in front of it, and hands them to its speaker.
 //
-// Every l4lb node runs its own speaker and announces VIP/32 with its own
-// address as the next hop, and only while its balancer can carry that VIP. The
+// Every l4lb node runs its own speaker and announces VIP/32 (IPv4) or VIP/128
+// (IPv6) with its own address of that family as the next hop, and only while its
+// balancer can carry that VIP. The
 // router learns one path per healthy node: with equal MEDs it spreads flows
 // over all of them (ECMP), with distinct MEDs it uses the lowest and keeps the
 // others as installed backups (active / standby). A node that stops, or whose
@@ -23,22 +24,29 @@ import (
 type Health struct {
 	// Running: the balancer's XDP program is attached and forwarding.
 	Running bool
-	// Serving: the VIPs the balancer has programmed.
+	// Serving: the VIPs the balancer has programmed, of both families.
 	Serving []netip.Addr
-	// DropsUndeclaredPorts: the balancer drops VIP traffic to every proto:port
-	// that is not declared. A VIP/32 route sends every port of the VIP to the
-	// node, so without this the route would open ports a router ACL keeps
-	// closed today; no route is announced until it holds.
-	DropsUndeclaredPorts bool
+	// DropsUndeclaredPorts (IPv4 VIPs) and DropsUndeclaredPorts6 (IPv6 VIPs):
+	// the balancer drops VIP traffic to every proto:port that is not declared;
+	// it has one switch per family. A VIP route sends every port of the VIP to
+	// the node, so without this the route would open ports a router ACL keeps
+	// closed today; no route of the family is announced until it holds. It is
+	// about TCP and UDP: what the balancer does with a VIP packet that is
+	// neither, or has its ports behind IP options or an IPv6 extension header,
+	// is not covered.
+	DropsUndeclaredPorts  bool
+	DropsUndeclaredPorts6 bool
 }
 
 // Input is everything one node's decision depends on.
 type Input struct {
 	// VIPs is the desired VIP set (the vip resource).
 	VIPs []netip.Addr
-	// NextHop is the node's IPv4 address on the segment it shares with the
-	// router: where the router should send VIP traffic.
-	NextHop netip.Addr
+	// NextHop (IPv4) and NextHop6 (global IPv6) are the node's addresses on the
+	// segment it shares with the router: where the router should send the traffic
+	// of that family's VIPs. Without one, only that family is left out.
+	NextHop  netip.Addr
+	NextHop6 netip.Addr
 	// MED is put on every route. Equal on every node: ECMP. Distinct: the
 	// lowest is active, the rest standby.
 	MED uint32
@@ -58,10 +66,23 @@ type Decision struct {
 // for it in the node's stats (reconcile.NodeDrains): keep the text.
 const ReasonDrained = "node is drained"
 
-// Decide computes the node's routes. It announces VIP/32 for each desired IPv4
-// VIP the balancer serves, and nothing at all when the node is drained, the
-// balancer is not running or does not drop undeclared ports, or the next hop
-// is not IPv4.
+// FamilyOf is the family a VIP is announced in; false for an IPv4-mapped IPv6
+// address, which no route is announced for.
+func FamilyOf(vip netip.Addr) (speaker.Family, bool) {
+	switch {
+	case vip.Is4():
+		return speaker.IPv4Unicast, true
+	case vip.Is6() && !vip.Is4In6():
+		return speaker.IPv6Unicast, true
+	}
+	return 0, false
+}
+
+// Decide computes the node's routes. It announces VIP/32 or VIP/128 for each
+// desired VIP the balancer serves, and nothing at all when the node is drained
+// or the balancer is not running. Each family stands on its own: when the
+// balancer does not drop the undeclared ports of one, or the node has no next
+// hop for it, only the VIPs of that family are left out.
 func Decide(in Input) Decision {
 	var d Decision
 	all := func(reason string) Decision {
@@ -71,14 +92,10 @@ func Decide(in Input) Decision {
 		return d
 	}
 	switch {
-	case !in.NextHop.Is4():
-		return all(fmt.Sprintf("next hop %v is not an IPv4 address", in.NextHop))
 	case in.Drain:
 		return all(ReasonDrained)
 	case !in.Health.Running:
 		return all("balancer is not running")
-	case !in.Health.DropsUndeclaredPorts:
-		return all("balancer does not drop undeclared ports (a VIP/32 route would expose every port)")
 	}
 	serving := map[netip.Addr]bool{}
 	for _, v := range in.Health.Serving {
@@ -87,18 +104,54 @@ func Decide(in Input) Decision {
 	vips := slices.Clone(in.VIPs)
 	slices.SortFunc(vips, netip.Addr.Compare)
 	vips = slices.Compact(vips)
-	for _, v := range vips {
-		switch {
-		case !v.Is4():
-			d.LeftOut = append(d.LeftOut, fmt.Sprintf("%v: not IPv4", v))
-		case !serving[v]:
-			d.LeftOut = append(d.LeftOut, fmt.Sprintf("%v: not programmed in the balancer", v))
-		default:
+	for _, f := range []struct {
+		family  speaker.Family
+		name    string
+		nextHop netip.Addr
+		drops   bool
+	}{
+		{speaker.IPv4Unicast, "IPv4", in.NextHop, in.Health.DropsUndeclaredPorts},
+		{speaker.IPv6Unicast, "IPv6", in.NextHop6, in.Health.DropsUndeclaredPorts6},
+	} {
+		var mine []netip.Addr
+		for _, v := range vips {
+			if vf, ok := FamilyOf(v); ok && vf == f.family {
+				mine = append(mine, v)
+			}
+		}
+		if len(mine) == 0 {
+			continue
+		}
+		family := func(reason string) {
+			d.LeftOut = append(d.LeftOut, "all "+f.name+" VIPs: "+reason)
+		}
+		if !f.nextHop.IsValid() {
+			family("the node has no " + f.name + " next hop (an address on the bound interface)")
+			continue
+		}
+		if err := speaker.CheckNextHop(f.family, f.nextHop); err != nil {
+			family(err.Error())
+			continue
+		}
+		if !f.drops {
+			family("balancer does not drop undeclared ports (a route to the VIP would expose every port)")
+			continue
+		}
+		for _, v := range mine {
+			if !serving[v] {
+				d.LeftOut = append(d.LeftOut, fmt.Sprintf("%v: not programmed in the balancer", v))
+				continue
+			}
 			d.Routes = append(d.Routes, speaker.Route{
-				Prefix:  netip.PrefixFrom(v, 32),
-				NextHop: in.NextHop,
+				Prefix:  netip.PrefixFrom(v, v.BitLen()),
+				NextHop: f.nextHop,
 				MED:     in.MED,
 			})
+		}
+	}
+	for _, v := range vips {
+		if _, ok := FamilyOf(v); !ok {
+			d.LeftOut = append(d.LeftOut, fmt.Sprintf("%v: neither an IPv4 nor an IPv6 address (IPv4-mapped)", v))
 		}
 	}
 	return d

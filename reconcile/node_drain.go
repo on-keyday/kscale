@@ -332,9 +332,11 @@ func newBgpDrain(drains *NodeDrains, startupGrace time.Duration, now func() time
 // It withdraws while the other l4lbs that are not in maintenance report that
 // they announce the VIPs cn stands for: of the desired vips, those it announced
 // when it last announced any (its own withdrawal, or a session that is down, does
-// not make them fewer), or every IPv4 one if that is not known. It takes the VIPs
-// back when that has not held for memberHold: an agent that reconnects has no
-// stats for a moment while its routes stay.
+// not make them fewer), or every IPv4 one if that is not known (an IPv6 one is
+// announced only to a router that offers IPv6, so it may be that no l4lb
+// announces it, and waiting for one would keep the node from ever draining). It
+// takes the VIPs back when that has not held for memberHold: an agent that
+// reconnects has no stats for a moment while its routes stay.
 func (b *bgpDrain) decide(cn string, l4lbs, vips []string) (withdraw, wait bool) {
 	if a := announcedVIPs(b.drains.statCache(), cn); len(a) > 0 {
 		b.last[cn] = slices.Collect(maps.Keys(a))
@@ -354,11 +356,11 @@ func (b *bgpDrain) decide(cn string, l4lbs, vips []string) (withdraw, wait bool)
 	last, known := b.last[cn]
 	for _, v := range vips {
 		a, err := netip.ParseAddr(v)
-		if err != nil || !a.Is4() {
+		if err != nil {
 			continue // never announced
 		}
-		p := netip.PrefixFrom(a, 32).String()
-		if !known || slices.Contains(last, p) {
+		p := netip.PrefixFrom(a, a.BitLen()).String()
+		if (!known && a.Is4()) || slices.Contains(last, p) {
 			ok = ok && others[p]
 		}
 	}

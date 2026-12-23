@@ -33,7 +33,7 @@ func TestReceiverDropsSilentPeerAtHoldExpiry(t *testing.T) {
 	defer nc.Close()
 	go io.Copy(io.Discard, nc) // read the receiver's OPEN and KEEPALIVEs
 	c := &conn{c: nc}
-	if err := c.send(encodeOpen(64497, 3, nh1, nil)); err != nil {
+	if err := c.send(encodeOpen(64497, 3, nh1, Families, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.send(encodeKeepalive()); err != nil {

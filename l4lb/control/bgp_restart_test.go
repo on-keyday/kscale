@@ -73,6 +73,12 @@ func newNodeController(t *testing.T, node netip.Addr, link *xdpLink) (*Controlle
 		}
 		return node, nil
 	}
+	c.ifaceAddr6 = func(name string) (netip.Addr, error) {
+		if name != "eth-test" {
+			return interfaceIPv6(name)
+		}
+		return bgpNode6, nil
+	}
 	c.xdpAttached = link.query
 	c.bgpPollEvery = 50 * time.Millisecond
 	c.bgpRetryMin = 50 * time.Millisecond
