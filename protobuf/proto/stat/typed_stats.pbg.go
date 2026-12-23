@@ -3596,52 +3596,56 @@ func (p *CdnAppRealtimeStat) Append(w []byte) ([]byte, error) {
 }
 
 type PopcacheStat struct {
-	RequestsTotal               uint64 `json:"requests_total,omitempty"`
-	RequestsEndTotal            uint64 `json:"requests_end_total,omitempty"`
-	ConnectTotal                uint64 `json:"connect_total,omitempty"`
-	CacheHitsTotal              uint64 `json:"cache_hits_total,omitempty"`
-	CacheMissesTotal            uint64 `json:"cache_misses_total,omitempty"`
-	CloseTotal                  uint64 `json:"close_total,omitempty"`
-	HijackedTotal               uint64 `json:"hijacked_total,omitempty"`
-	PerMethodTotalGet           uint64 `json:"per_method_total_get,omitempty"`
-	PerMethodTotalHead          uint64 `json:"per_method_total_head,omitempty"`
-	PerMethodTotalPost          uint64 `json:"per_method_total_post,omitempty"`
-	PerMethodTotalPut           uint64 `json:"per_method_total_put,omitempty"`
-	PerMethodTotalDelete        uint64 `json:"per_method_total_delete,omitempty"`
-	PerMethodTotalPatch         uint64 `json:"per_method_total_patch,omitempty"`
-	PerMethodTotalOptions       uint64 `json:"per_method_total_options,omitempty"`
-	PerMethodTotalTrace         uint64 `json:"per_method_total_trace,omitempty"`
-	PerMethodTotalConnect       uint64 `json:"per_method_total_connect,omitempty"`
-	PerMethodTotalOther         uint64 `json:"per_method_total_other,omitempty"`
-	PerProtocolTotalHttp10Plain uint64 `json:"per_protocol_total_http10_plain,omitempty"`
-	PerProtocolTotalHttp10      uint64 `json:"per_protocol_total_http10,omitempty"`
-	PerProtocolTotalHttp11Plain uint64 `json:"per_protocol_total_http11_plain,omitempty"`
-	PerProtocolTotalHttp11      uint64 `json:"per_protocol_total_http11,omitempty"`
-	PerProtocolTotalHttp2       uint64 `json:"per_protocol_total_http2,omitempty"`
-	PerProtocolTotalHttp3       uint64 `json:"per_protocol_total_http3,omitempty"`
-	PerProtocolTotalOtherPlain  uint64 `json:"per_protocol_total_other_plain,omitempty"`
-	PerProtocolTotalOther       uint64 `json:"per_protocol_total_other,omitempty"`
-	HttpPort                    uint32 `json:"http_port,omitempty"`
-	HttpsPort                   uint32 `json:"https_port,omitempty"`
-	Http3Port                   uint32 `json:"http3_port,omitempty"`
-	CacheEntries                uint64 `json:"cache_entries,omitempty"`
-	CacheBytes                  uint64 `json:"cache_bytes,omitempty"`
-	CacheEvictionsTotal         uint64 `json:"cache_evictions_total,omitempty"`
-	CacheTooLargeTotal          uint64 `json:"cache_too_large_total,omitempty"`
-	WasmStateEntries            uint64 `json:"wasm_state_entries,omitempty"`
-	WasmStateBytes              uint64 `json:"wasm_state_bytes,omitempty"`
-	WasmStateEvictionsTotal     uint64 `json:"wasm_state_evictions_total,omitempty"`
-	WasmStateTooLargeTotal      uint64 `json:"wasm_state_too_large_total,omitempty"`
-	GeolocAsnBuildTimestamp     uint64 `json:"geoloc_asn_build_timestamp,omitempty"`
-	GeolocCityBuildTimestamp    uint64 `json:"geoloc_city_build_timestamp,omitempty"`
-	ConnsOpen                   uint64 `json:"conns_open,omitempty"`
-	ConnsRefusedClientTotal     uint64 `json:"conns_refused_client_total,omitempty"`
-	ConnsRefusedNodeTotal       uint64 `json:"conns_refused_node_total,omitempty"`
-	ConnsTimeoutHandshakeTotal  uint64 `json:"conns_timeout_handshake_total,omitempty"`
-	ConnsTimeoutHeaderTotal     uint64 `json:"conns_timeout_header_total,omitempty"`
-	ConnsTimeoutIdleTotal       uint64 `json:"conns_timeout_idle_total,omitempty"`
-	RequestBodyTimeoutsTotal    uint64 `json:"request_body_timeouts_total,omitempty"`
-	QuicRetriesTotal            uint64 `json:"quic_retries_total,omitempty"`
+	RequestsTotal                  uint64 `json:"requests_total,omitempty"`
+	RequestsEndTotal               uint64 `json:"requests_end_total,omitempty"`
+	ConnectTotal                   uint64 `json:"connect_total,omitempty"`
+	CacheHitsTotal                 uint64 `json:"cache_hits_total,omitempty"`
+	CacheMissesTotal               uint64 `json:"cache_misses_total,omitempty"`
+	CloseTotal                     uint64 `json:"close_total,omitempty"`
+	HijackedTotal                  uint64 `json:"hijacked_total,omitempty"`
+	PerMethodTotalGet              uint64 `json:"per_method_total_get,omitempty"`
+	PerMethodTotalHead             uint64 `json:"per_method_total_head,omitempty"`
+	PerMethodTotalPost             uint64 `json:"per_method_total_post,omitempty"`
+	PerMethodTotalPut              uint64 `json:"per_method_total_put,omitempty"`
+	PerMethodTotalDelete           uint64 `json:"per_method_total_delete,omitempty"`
+	PerMethodTotalPatch            uint64 `json:"per_method_total_patch,omitempty"`
+	PerMethodTotalOptions          uint64 `json:"per_method_total_options,omitempty"`
+	PerMethodTotalTrace            uint64 `json:"per_method_total_trace,omitempty"`
+	PerMethodTotalConnect          uint64 `json:"per_method_total_connect,omitempty"`
+	PerMethodTotalOther            uint64 `json:"per_method_total_other,omitempty"`
+	PerProtocolTotalHttp10Plain    uint64 `json:"per_protocol_total_http10_plain,omitempty"`
+	PerProtocolTotalHttp10         uint64 `json:"per_protocol_total_http10,omitempty"`
+	PerProtocolTotalHttp11Plain    uint64 `json:"per_protocol_total_http11_plain,omitempty"`
+	PerProtocolTotalHttp11         uint64 `json:"per_protocol_total_http11,omitempty"`
+	PerProtocolTotalHttp2          uint64 `json:"per_protocol_total_http2,omitempty"`
+	PerProtocolTotalHttp3          uint64 `json:"per_protocol_total_http3,omitempty"`
+	PerProtocolTotalOtherPlain     uint64 `json:"per_protocol_total_other_plain,omitempty"`
+	PerProtocolTotalOther          uint64 `json:"per_protocol_total_other,omitempty"`
+	HttpPort                       uint32 `json:"http_port,omitempty"`
+	HttpsPort                      uint32 `json:"https_port,omitempty"`
+	Http3Port                      uint32 `json:"http3_port,omitempty"`
+	CacheEntries                   uint64 `json:"cache_entries,omitempty"`
+	CacheBytes                     uint64 `json:"cache_bytes,omitempty"`
+	CacheEvictionsTotal            uint64 `json:"cache_evictions_total,omitempty"`
+	CacheTooLargeTotal             uint64 `json:"cache_too_large_total,omitempty"`
+	WasmStateEntries               uint64 `json:"wasm_state_entries,omitempty"`
+	WasmStateBytes                 uint64 `json:"wasm_state_bytes,omitempty"`
+	WasmStateEvictionsTotal        uint64 `json:"wasm_state_evictions_total,omitempty"`
+	WasmStateTooLargeTotal         uint64 `json:"wasm_state_too_large_total,omitempty"`
+	GeolocAsnBuildTimestamp        uint64 `json:"geoloc_asn_build_timestamp,omitempty"`
+	GeolocCityBuildTimestamp       uint64 `json:"geoloc_city_build_timestamp,omitempty"`
+	ConnsOpen                      uint64 `json:"conns_open,omitempty"`
+	ConnsRefusedClientTotal        uint64 `json:"conns_refused_client_total,omitempty"`
+	ConnsRefusedNodeTotal          uint64 `json:"conns_refused_node_total,omitempty"`
+	ConnsTimeoutHandshakeTotal     uint64 `json:"conns_timeout_handshake_total,omitempty"`
+	ConnsTimeoutHeaderTotal        uint64 `json:"conns_timeout_header_total,omitempty"`
+	ConnsTimeoutIdleTotal          uint64 `json:"conns_timeout_idle_total,omitempty"`
+	RequestBodyTimeoutsTotal       uint64 `json:"request_body_timeouts_total,omitempty"`
+	QuicRetriesTotal               uint64 `json:"quic_retries_total,omitempty"`
+	CacheRevalidatedTotal          uint64 `json:"cache_revalidated_total,omitempty"`
+	CacheStaleWhileRevalidateTotal uint64 `json:"cache_stale_while_revalidate_total,omitempty"`
+	CacheStaleIfErrorTotal         uint64 `json:"cache_stale_if_error_total,omitempty"`
+	CacheBackgroundFailuresTotal   uint64 `json:"cache_background_failures_total,omitempty"`
 }
 
 func (p *PopcacheStat) Read(data io.Reader) error {
@@ -3931,6 +3935,30 @@ func (p *PopcacheStat) Read(data io.Reader) error {
 				return fmt.Errorf("field QuicRetriesTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.QuicRetriesTotal = uint64((*val).Value)
+		case 47:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheRevalidatedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheRevalidatedTotal = uint64((*val).Value)
+		case 48:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheStaleWhileRevalidateTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheStaleWhileRevalidateTotal = uint64((*val).Value)
+		case 49:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheStaleIfErrorTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheStaleIfErrorTotal = uint64((*val).Value)
+		case 50:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheBackgroundFailuresTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheBackgroundFailuresTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4224,6 +4252,30 @@ func (p *PopcacheStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field QuicRetriesTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.QuicRetriesTotal = uint64((*val).Value)
+		case 47:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheRevalidatedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheRevalidatedTotal = uint64((*val).Value)
+		case 48:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheStaleWhileRevalidateTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheStaleWhileRevalidateTotal = uint64((*val).Value)
+		case 49:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheStaleIfErrorTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheStaleIfErrorTotal = uint64((*val).Value)
+		case 50:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheBackgroundFailuresTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheBackgroundFailuresTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4514,6 +4566,30 @@ func (p *PopcacheStat) Decode(data []byte) error {
 				return fmt.Errorf("field QuicRetriesTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.QuicRetriesTotal = uint64((*val).Value)
+		case 47:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheRevalidatedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheRevalidatedTotal = uint64((*val).Value)
+		case 48:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheStaleWhileRevalidateTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheStaleWhileRevalidateTotal = uint64((*val).Value)
+		case 49:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheStaleIfErrorTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheStaleIfErrorTotal = uint64((*val).Value)
+		case 50:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CacheBackgroundFailuresTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CacheBackgroundFailuresTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4892,6 +4968,38 @@ func (p *PopcacheStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(47)
+	if p.CacheRevalidatedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheRevalidatedTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(48)
+	if p.CacheStaleWhileRevalidateTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheStaleWhileRevalidateTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(49)
+	if p.CacheStaleIfErrorTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheStaleIfErrorTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(50)
+	if p.CacheBackgroundFailuresTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheBackgroundFailuresTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -5260,6 +5368,38 @@ func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.QuicRetriesTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.QuicRetriesTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(47)
+	if p.CacheRevalidatedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheRevalidatedTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(48)
+	if p.CacheStaleWhileRevalidateTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheStaleWhileRevalidateTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(49)
+	if p.CacheStaleIfErrorTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheStaleIfErrorTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(50)
+	if p.CacheBackgroundFailuresTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheBackgroundFailuresTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -5722,6 +5862,46 @@ func (p *PopcacheStat) Append(w []byte) ([]byte, error) {
 	if p.QuicRetriesTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.QuicRetriesTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(47)
+	if p.CacheRevalidatedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheRevalidatedTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(48)
+	if p.CacheStaleWhileRevalidateTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheStaleWhileRevalidateTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(49)
+	if p.CacheStaleIfErrorTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheStaleIfErrorTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(50)
+	if p.CacheBackgroundFailuresTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.CacheBackgroundFailuresTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

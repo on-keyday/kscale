@@ -138,6 +138,10 @@ type Server struct {
 	bodyLimits   bodyLimits
 	openConns    clientCounter
 
+	// Expired cache entries (revalidate.go).
+	impatientOrigin http.RoundTripper
+	revalidating    revalidations
+
 	// The HTTP/3 listener's keys and its limit on unvalidated clients (quickeys.go).
 	nodeKey         *NodeKey
 	quicRetryLimits quicRetryLimits // zero = the default
@@ -420,6 +424,7 @@ func NewServer(config Config, logger *slog.Logger) (*Server, error) {
 		geo:          geo,
 
 		http2WriteByteTimeout: defaultHTTP2WriteByteTimeout,
+		impatientOrigin:       newImpatientOrigin(),
 	}
 	s.originURL.Store(originURL)
 	// Seed the cert/key path atomics so Set*/Reload*/startServer never observe an
@@ -507,8 +512,9 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 	// answers: the module answers every request itself (ModuleSpec.Answers);
 	// edgeFailed: its hooks failed. Such a request never reaches the origin.
 	answers, edgeFailed := false, false
-	bodyLate := false    // the response phase ended because the request body was late
-	var body *clientBody // nil = none, or no module
+	hasModule := !errors.Is(err, edge.ErrNoEdgeFunction) // also one that could not start
+	bodyLate := false                                    // the response phase ended because the request body was late
+	var body *clientBody                                 // nil = none, or no module
 	// A body that does not come in time: the module, if one runs, did not see it,
 	// and the origin would get a part of it.
 	bodyTimedOut := func() {
@@ -713,43 +719,73 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	isCacheable := r.Method == http.MethodGet || r.Method == http.MethodHead
 	var cacheKey string
+	var stored *cache.Candidate // not fresh
+	// Whether the origin may be asked about stored, or for a new one, without this
+	// request's module: not if it has one, whose response phase shapes the body (a
+	// 304 has none), decides what is stored and ends with the request; not if one
+	// shaped stored; and not for a HEAD, as a GET of the URL can have a module of its
+	// own.
+	plain := false
+	serveCached := func(w http.ResponseWriter, k *cache.Candidate, state string) {
+		resp := k.Response(r)
+		reqlog.SetHandler(r.Context(), "cache")
+		s.logger.Info("Cache hit", "key", cacheKey, "state", state)
+		s.connStat.IncrementCacheHitsTotal()
+		if routing == edge.Routing_SkipResponseExecIfCached {
+			handleResponse(resp)
+			if bodyLate {
+				bodyTimedOut()
+				return
+			}
+		}
+		// The stored header fields describe the stored body (Content-Type,
+		// Content-Encoding), carry the rest of the response (Location) and its
+		// age; without them the body alone is not the response.
+		if !hasModule && !k.Shaped() { // or the body need not be the one its ETag names
+			answerCondition(r, resp)
+		}
+		copyEndToEndHeader(w.Header(), resp.Header)
+		w.Header().Set("X-KScale-PoPCache-Hit", "true")
+		w.Header().Set(cacheStateHeader, state)
+		w.WriteHeader(resp.StatusCode)
+		if _, err := io.Copy(w, resp.Body); err != nil {
+			s.logger.Error("Failed to write cached response body", "error", err)
+		}
+	}
 	if isCacheable && !(routing == edge.Routing_NoCache ||
 		routing == edge.Routing_SkipCache) {
-		key, resp, found := s.cache.HasCache(r)
-		if found {
-			reqlog.SetHandler(r.Context(), "cache")
-			s.logger.Info("Cache hit", "key", key)
-			s.connStat.IncrementCacheHitsTotal()
-			if routing == edge.Routing_SkipResponseExecIfCached {
-				handleResponse(resp)
-				if bodyLate {
-					bodyTimedOut()
-					return
-				}
-			}
-			// The stored header fields describe the stored body (Content-Type,
-			// Content-Encoding), carry the rest of the response (Location) and its
-			// age; without them the body alone is not the response.
-			copyEndToEndHeader(w.Header(), resp.Header)
-			w.Header().Set("X-KScale-PoPCache-Hit", "true")
-			w.WriteHeader(resp.StatusCode)
-			if _, err := io.Copy(w, resp.Body); err != nil {
-				s.logger.Error("Failed to write cached response body", "error", err)
-			}
+		cacheKey, stored = s.cache.Lookup(r)
+		if stored != nil && stored.Fresh() {
+			serveCached(w, stored, "fresh")
 			return
 		}
-		cacheKey = key
+		plain = stored != nil && !hasModule && !stored.Shaped() && r.Method == http.MethodGet
+		if plain && stored.ServeWhileRevalidate() {
+			s.revalidateInBackground(r, originURL, cacheKey, stored)
+			s.connStat.IncrementCacheStaleWhileRevalidateTotal()
+			serveCached(w, stored, "stale-while-revalidate")
+			return
+		}
 	}
 	reqlog.SetHandler(r.Context(), "origin")
 	s.logger.Info("Fetching from origin", "url", originURL.String()+r.URL.RequestURI())
 	// Handle GET and HEAD requests
+	conditional := false // the origin was asked whether stored is still current
+	// Settled now: the window must not close on a request that was cut short for it.
+	onError := stored != nil && stored.ServeOnError()
 	reverseProxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetXForwarded()
-			r.Out.Header.Set("X-KScale-PoPCache-NodeId", s.NodeID)
-			r.SetURL(originURL)
+			if !plain || r.In.Header.Get("Range") != "" {
+				// (A 304 would make the whole body of the part asked for.)
+				s.rewriteToOrigin(r, originURL, nil)
+				return
+			}
+			conditional = s.rewriteToOrigin(r, originURL, stored)
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if originFailed(resp.StatusCode) && onError {
+				return fmt.Errorf("origin answered %d", resp.StatusCode) // to ErrorHandler
+			}
 			handleResponse(resp)
 			if bodyLate {
 				return os.ErrDeadlineExceeded // to ErrorHandler
@@ -763,13 +799,31 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 			// request phase, or a method that is never looked up). Nothing is
 			// stored then: before, such a response went under a key made from
 			// the origin's URL, which no lookup used, so it was never served.
-			if routing != edge.Routing_NoCache && cacheKey != "" {
-				// Store does not read the body; it captures it while the proxy
-				// copies it to the client.
-				s.cache.Store(cacheKey, r, resp, routing == edge.Routing_ForceCache)
+			if conditional && resp.StatusCode == http.StatusNotModified {
+				resp.Body.Close()
+				setCookie := resp.Header.Values("Set-Cookie")
+				*resp = *stored.Revalidated(r, resp.Header).Response(r)
+				for _, v := range setCookie { // for this client only
+					resp.Header.Add("Set-Cookie", v)
+				}
+				answerCondition(r, resp)
+				reqlog.SetHandler(r.Context(), "cache")
+				s.connStat.IncrementCacheHitsTotal()
+				s.connStat.IncrementCacheRevalidatedTotal()
+				resp.Header.Set("X-KScale-PoPCache-Hit", "true")
+				resp.Header.Set(cacheStateHeader, "revalidated")
+				return nil
+			}
+			// Store does not read the body; it captures it while the proxy
+			// copies it to the client.
+			if routing != edge.Routing_NoCache && cacheKey != "" &&
+				!s.cache.Store(cacheKey, r, resp, cache.StoreOptions{Force: routing == edge.Routing_ForceCache, Shaped: hasModule}) &&
+				stored != nil && r.Method == http.MethodGet {
+				stored.Superseded(resp.StatusCode, resp.Header)
 			}
 			s.connStat.IncrementCacheMissesTotal()
 			resp.Header.Set("X-KScale-PoPCache-Hit", "false")
+			resp.Header.Del(cacheStateHeader) // the origin's, if that is a popcache
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
@@ -778,8 +832,19 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.logger.Error("Failed to proxy to origin", "error", err)
+			if onError && r.Context().Err() == nil {
+				if plain && timedOut(err) {
+					s.revalidateInBackground(r, originURL, cacheKey, stored)
+				}
+				s.connStat.IncrementCacheStaleIfErrorTotal()
+				serveCached(w, stored, "stale-if-error")
+				return
+			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
+	}
+	if onError && plain { // else a slow origin would never renew the entry
+		reverseProxy.Transport = s.impatientOrigin
 	}
 	reverseProxy.ServeHTTP(w, r)
 }

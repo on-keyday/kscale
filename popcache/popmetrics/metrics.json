@@ -210,6 +210,22 @@
         {
             "name": "quic_retries_total",
             "type": "uint64"
+        },
+        {
+            "name": "cache_revalidated_total",
+            "type": "uint64"
+        },
+        {
+            "name": "cache_stale_while_revalidate_total",
+            "type": "uint64"
+        },
+        {
+            "name": "cache_stale_if_error_total",
+            "type": "uint64"
+        },
+        {
+            "name": "cache_background_failures_total",
+            "type": "uint64"
         }
     ]
 }

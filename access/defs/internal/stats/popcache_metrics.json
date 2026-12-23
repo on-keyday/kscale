@@ -487,6 +487,70 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_revalidated_total",
+            "help": "Popcache metric cache_revalidated_total",
+            "long_name": "PopcacheCacheRevalidatedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheRevalidatedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_stale_while_revalidate_total",
+            "help": "Popcache metric cache_stale_while_revalidate_total",
+            "long_name": "PopcacheCacheStaleWhileRevalidateTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheStaleWhileRevalidateTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_stale_if_error_total",
+            "help": "Popcache metric cache_stale_if_error_total",
+            "long_name": "PopcacheCacheStaleIfErrorTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheStaleIfErrorTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_cache_background_failures_total",
+            "help": "Popcache metric cache_background_failures_total",
+            "long_name": "PopcacheCacheBackgroundFailuresTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.CacheBackgroundFailuresTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

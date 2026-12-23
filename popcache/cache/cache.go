@@ -1,16 +1,15 @@
-// Package cache is popcache's in-memory HTTP response cache. The decisions that
-// read header fields (Cache-Control directives, Vary matching) come from kyache;
-// the store, its byte limit and eviction, the conditions for storing a response
-// and the capture of the response body are here.
+// Package cache is popcache's in-memory HTTP response cache. kyache parses the
+// header fields and decides on the Cache-Control directives that forbid storing;
+// the store, its byte limit and eviction, the conditions for storing a response,
+// the selection by Vary, revalidation, stale responses and the capture of the
+// response body are here.
 package cache
 
 import (
-	"bytes"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -83,9 +82,10 @@ func (c *Cache) Stats() Stats {
 	return Stats{Entries: entries, Bytes: bytes, Evictions: evictions, TooLarge: c.tooLarge.Load()}
 }
 
-// Sweep deletes the entries that are no longer fresh. Eviction drops such an
-// entry when it reaches a queue's tail and a fetched response replaces it;
-// Sweep removes the rest, so they do not hold space until then.
+// Sweep deletes the entries that are of no more use: not fresh, not to be served
+// stale, not worth revalidating. Eviction drops such an entry when it reaches a
+// queue's tail and a fetched response replaces it; Sweep removes the rest, so
+// they do not hold space until then.
 func (c *Cache) Sweep() int {
 	return c.s.sweep(c.now())
 }
@@ -129,41 +129,6 @@ func normalizeHost(host, defaultPort string) string {
 	return string(b)
 }
 
-func (c *Cache) HasCache(r *http.Request) (string, *http.Response, bool) {
-	key := c.GenerateCacheKey(r)
-	e, found := c.s.get(key)
-	if !found {
-		return key, nil, false
-	}
-	now := c.now()
-	if !now.Before(e.freshUntil) {
-		// There is no revalidation, so a stale entry is not served. It is left
-		// in place: the response this miss fetches replaces it where it stands
-		// in its queue (see store.set); if that response is not stored, the
-		// sweep or the queue's tail removes it.
-		return key, nil, false
-	}
-	reqHeaderStruct := cache.NewParsedHeaders(r.Header)
-	if !cache.IsReqAllowedToUseCache(reqHeaderStruct, cache.NewParsedHeaders(e.varyRequest), cache.NewParsedHeaders(e.header)) {
-		return key, nil, false
-	}
-	e.touch()
-	header := e.header.Clone()
-	age := now.Sub(e.storedAt) + e.initialAge
-	header.Set("Age", strconv.Itoa(int(age/time.Second)))
-	resp := &http.Response{
-		StatusCode:    e.statusCode,
-		Header:        header,
-		Body:          io.NopCloser(bytes.NewReader(e.body)),
-		ContentLength: int64(len(e.body)),
-		Request:       r,
-		ProtoMajor:    1,
-		ProtoMinor:    1,
-		Proto:         "HTTP/1.1",
-	}
-	return key, resp, true
-}
-
 // freshnessLifetime is the explicit freshness lifetime of a response (RFC 9111
 // section 4.2.1): s-maxage, then max-age, then Expires minus Date. Heuristic
 // freshness (section 4.2.2) is not used.
@@ -198,19 +163,24 @@ func freshnessLifetime(h http.Header, parsed *cache.ParsedHeaders, now time.Time
 	return max(expTime.Sub(date), 0)
 }
 
-// storable decides whether resp may be stored for req and until when it is
-// fresh. force (the wasm routing ForceCache) lifts only what the response and
-// the request's credentials say against storing — Cache-Control no-cache /
-// no-store / private and RFC 9111 section 3.5 — and nothing else.
-//
-// A response is stored only if it can be served later. The cache has no
-// revalidation and no heuristic freshness, so that means: an explicit freshness
-// lifetime that the response's Age has not used up.
-func (c *Cache) storable(req *http.Request, resp *http.Response, force bool, now time.Time) (parsed *cache.ParsedHeaders, lifetime time.Duration, ok bool) {
+// StoreOptions are what a wasm module on the route means for storing a response.
+type StoreOptions struct {
+	// Force is the routing ForceCache, see storable.
+	Force bool
+	// Shaped: the module's response phase ran, so the body need not be the one the
+	// origin's ETag and Last-Modified are about. They are good for nothing then.
+	Shaped bool
+}
+
+// storable decides whether resp may be stored for req and how long it is of use.
+// opt.Force (the wasm routing ForceCache) lifts only what the response and the
+// request's credentials say against storing — Cache-Control no-cache / no-store /
+// private and RFC 9111 section 3.5 — and nothing else.
+func (c *Cache) storable(req *http.Request, resp *http.Response, opt StoreOptions, now time.Time) (policy, bool) {
 	if req.Method != http.MethodGet {
 		// The key has no method in it: the bodiless response to a HEAD would be
 		// served to a later GET.
-		return nil, 0, false
+		return policy{}, false
 	}
 	switch {
 	case resp.StatusCode < 200,
@@ -218,41 +188,9 @@ func (c *Cache) storable(req *http.Request, resp *http.Response, force bool, now
 		resp.StatusCode == http.StatusNotModified,                  // the answer to the client's own condition
 		resp.StatusCode == http.StatusPreconditionFailed,           // likewise (If-Match, If-Unmodified-Since)
 		resp.StatusCode == http.StatusRequestedRangeNotSatisfiable: // the answer to the client's own Range
-		return nil, 0, false
+		return policy{}, false
 	}
-	if len(resp.Header.Values("Set-Cookie")) > 0 {
-		// A hit returns the stored header fields, and the cache does not tell
-		// one client from another: a stored Set-Cookie would hand one client's
-		// cookie (a session) to the next. RFC 9111 does not forbid storing it;
-		// this cache does, also when forced. A wasm module that wants such a
-		// response stored removes the field in its response phase, which runs
-		// before this.
-		return nil, 0, false
-	}
-	parsed = cache.NewParsedHeaders(resp.Header)
-	if parsed.IsVaryWildcard() {
-		return nil, 0, false // never matches a later request
-	}
-	if !force {
-		if !cache.IsCacheable(req.Method, parsed) {
-			return nil, 0, false
-		}
-		if req.Header.Get("Authorization") != "" {
-			// RFC 9111 section 3.5: a shared cache stores the response to a request
-			// with credentials only if the response allows it.
-			_, public := parsed.GetDirective("Cache-Control", "public")
-			_, mustRevalidate := parsed.GetDirective("Cache-Control", "must-revalidate")
-			_, sMaxAge := parsed.GetDirective("Cache-Control", "s-maxage")
-			if !public && !mustRevalidate && !sMaxAge {
-				return nil, 0, false
-			}
-		}
-	}
-	lifetime = freshnessLifetime(resp.Header, parsed, now)
-	if lifetime <= time.Duration(parsed.GetValidatedAge())*time.Second {
-		return nil, 0, false
-	}
-	return parsed, lifetime, true
+	return policyOf(req, resp.StatusCode, resp.Header, opt, now)
 }
 
 // Store arranges for resp to be stored under key if it may be (see storable)
@@ -261,7 +199,7 @@ func (c *Cache) storable(req *http.Request, resp *http.Response, force bool, now
 // the entry is stored when the body ends. A body that turns out to exceed the
 // limit of one entry, or that the caller closes before its end, is not stored;
 // the client receives it all the same.
-func (c *Cache) Store(key string, req *http.Request, resp *http.Response, force bool) bool {
+func (c *Cache) Store(key string, req *http.Request, resp *http.Response, opt StoreOptions) bool {
 	if c.limits.MaxBytes <= 0 || resp.Body == nil {
 		return false
 	}
@@ -273,19 +211,11 @@ func (c *Cache) Store(key string, req *http.Request, resp *http.Response, force 
 		return false
 	}
 	now := c.now()
-	parsed, lifetime, ok := c.storable(req, resp, force, now)
+	p, ok := c.storable(req, resp, opt, now)
 	if !ok {
 		return false
 	}
-	e := &entry{
-		key:         key,
-		statusCode:  resp.StatusCode,
-		varyRequest: varyRequestHeader(req.Header, resp.Header),
-		header:      resp.Header.Clone(),
-		storedAt:    now,
-		initialAge:  time.Duration(parsed.GetValidatedAge()) * time.Second,
-	}
-	e.freshUntil = now.Add(lifetime - e.initialAge)
+	e := newEntry(key, req, resp.StatusCode, resp.Header.Clone(), p, now)
 	bodyLimit := c.limits.MaxObjectBytes - e.computeSize()
 	if bodyLimit < 0 || resp.ContentLength > bodyLimit {
 		c.tooLarge.Add(1)
@@ -293,23 +223,17 @@ func (c *Cache) Store(key string, req *http.Request, resp *http.Response, force 
 	}
 	// Nothing is allocated or charged here: a response whose body has not
 	// arrived yet holds none of the budget for bodies in flight.
-	resp.Body = &captureBody{rc: resp.Body, c: c, e: e, limit: bodyLimit, announced: max(resp.ContentLength, 0)}
+	resp.Body = &captureBody{rc: resp.Body, c: c, e: e, req: req.Header, limit: bodyLimit, announced: max(resp.ContentLength, 0)}
 	return true
 }
 
-// varyRequestHeader returns the request header fields that the response's Vary
-// names.
-func varyRequestHeader(req, resp http.Header) http.Header {
-	out := make(http.Header)
-	for _, v := range resp.Values("Vary") {
-		for name := range strings.SplitSeq(v, ",") {
-			name = http.CanonicalHeaderKey(strings.TrimSpace(name))
-			if vals := req.Values(name); len(vals) > 0 {
-				out[name] = append([]string(nil), vals...)
-			}
-		}
+func newEntry(key string, req *http.Request, status int, header http.Header, p policy, now time.Time) *entry {
+	vary := varyNames(header)
+	return &entry{
+		key: key, statusCode: status, header: header, policy: p, storedAt: now,
+		initialAge: responseAge(header),
+		vary:       vary, variant: variantOf(req.Header, vary),
 	}
-	return out
 }
 
 // captureBody passes a response body through and keeps a copy for the cache
@@ -318,6 +242,7 @@ type captureBody struct {
 	rc    io.ReadCloser
 	c     *Cache
 	e     *entry
+	req   http.Header // of the request the response answers
 	limit int64
 	// announced is the body's Content-Length, 0 if unknown. It is within limit.
 	announced int64
@@ -376,6 +301,9 @@ func (t *captureBody) Read(p []byte) (int, error) {
 		if int64(len(t.buf)+n) > t.limit {
 			t.c.tooLarge.Add(1)
 			t.giveUp()
+			if old := t.c.variant(t.e.key, t.req); old != nil {
+				t.c.s.remove(old) // it is outdated all the same
+			}
 		} else if !t.grow(len(t.buf) + n) {
 			t.c.tooLarge.Add(1)
 			t.giveUp()
@@ -394,7 +322,7 @@ func (t *captureBody) Read(p []byte) (int, error) {
 		}
 		t.giveUp()
 		t.e.body = body
-		t.c.s.set(t.e, t.c.now())
+		t.c.s.set(t.e, t.req, t.c.now())
 	}
 	return n, err
 }

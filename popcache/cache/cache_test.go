@@ -64,7 +64,7 @@ func run(t *testing.T, c *Cache, x exchange) (received string, arranged bool) {
 	if x.unknownLength {
 		resp.ContentLength = -1
 	}
-	arranged = c.Store(c.GenerateCacheKey(req), req, resp, x.force)
+	arranged = c.Store(c.GenerateCacheKey(req), req, resp, StoreOptions{Force: x.force})
 	got, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
@@ -86,10 +86,11 @@ func lookup(t *testing.T, c *Cache, url string, reqHeader http.Header) (*http.Re
 	for k, v := range reqHeader {
 		req.Header[k] = v
 	}
-	_, resp, ok := c.HasCache(req)
-	if !ok {
+	_, k := c.Lookup(req)
+	if k == nil || !k.Fresh() {
 		return nil, "", false
 	}
+	resp := k.Response(req)
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +172,7 @@ func TestStoreConditions(t *testing.T) {
 	}{
 		{"200 without freshness or validator", exchange{}, false},
 		{"404 without freshness", exchange{status: 404}, false},
-		{"200 with only ETag (no revalidation)", exchange{header: http.Header{"Etag": {`"v1"`}}}, false},
+		{"200 with only ETag (every use would ask the origin)", exchange{header: http.Header{"Etag": {`"v1"`}}}, false},
 		{"200 with only Last-Modified (no heuristic freshness)", exchange{header: http.Header{"Last-Modified": {date}}}, false},
 		{"max-age=0", exchange{header: http.Header{"Cache-Control": {"max-age=0"}}}, false},
 		{"max-age=0 with a future Expires", exchange{header: http.Header{"Cache-Control": {"max-age=0"}, "Expires": {future}}}, false},
@@ -269,7 +270,7 @@ func TestCaptureStopsBufferingAtTheLimit(t *testing.T) {
 	c, _ := newTestCache(1<<20, 16<<10)
 	req := httptest.NewRequest(http.MethodGet, "http://edge.example/stream", nil)
 	resp := &http.Response{StatusCode: 200, Header: fresh.Clone(), Body: io.NopCloser(bytes.NewReader(make([]byte, 1<<20))), ContentLength: -1, Request: req}
-	if !c.Store("k", req, resp, false) {
+	if !c.Store("k", req, resp, StoreOptions{}) {
 		t.Fatal("not arranged")
 	}
 	cb := resp.Body.(*captureBody)
@@ -294,7 +295,7 @@ func TestBodiesInFlightShareTheByteLimit(t *testing.T) {
 	open := func(i int) *http.Response {
 		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://edge.example/f%d", i), nil)
 		resp := &http.Response{StatusCode: 200, Header: fresh.Clone(), Body: io.NopCloser(bytes.NewReader(make([]byte, 6<<10))), ContentLength: -1, Request: req}
-		if !c.Store(c.GenerateCacheKey(req), req, resp, false) {
+		if !c.Store(c.GenerateCacheKey(req), req, resp, StoreOptions{}) {
 			t.Fatal("not arranged")
 		}
 		return resp
@@ -331,7 +332,7 @@ func TestAnnouncedLengthIsChargedAsItArrives(t *testing.T) {
 	open := func(i int) *http.Response {
 		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://edge.example/k%d", i), nil)
 		resp := &http.Response{StatusCode: 200, Header: fresh.Clone(), Body: io.NopCloser(bytes.NewReader(make([]byte, size))), ContentLength: size, Request: req}
-		if !c.Store(c.GenerateCacheKey(req), req, resp, false) {
+		if !c.Store(c.GenerateCacheKey(req), req, resp, StoreOptions{}) {
 			t.Fatalf("response %d was not arranged to be stored", i)
 		}
 		return resp
@@ -402,8 +403,8 @@ func TestReplacementKeepsItsPlaceInTheMainQueue(t *testing.T) {
 	run(t, c, exchange{url: url, header: fresh, body: "v1"})
 	lookup(t, c, url, nil)
 	scan("a")
-	if e, ok := c.s.get(keyOf(c, url)); !ok || !e.inMain {
-		t.Fatalf("the entry that was hit is not in the main queue (stored=%v); the test's premise is wrong", ok)
+	if es := c.s.get(keyOf(c, url)); len(es) != 1 || !es[0].inMain {
+		t.Fatalf("the entry that was hit is not in the main queue (%d stored); the test's premise is wrong", len(es))
 	}
 	// It expires; the miss fetches it again.
 	clk.t = clk.t.Add(61 * time.Second)
@@ -412,9 +413,8 @@ func TestReplacementKeepsItsPlaceInTheMainQueue(t *testing.T) {
 	}
 	before := c.Stats()
 	run(t, c, exchange{url: url, header: fresh, body: "v2"})
-	e, ok := c.s.get(keyOf(c, url))
-	if !ok || !e.inMain {
-		t.Fatalf("the replacement is not in the main queue (stored=%v)", ok)
+	if es := c.s.get(keyOf(c, url)); len(es) != 1 || !es[0].inMain {
+		t.Fatalf("the replacement is not in the main queue (%d stored)", len(es))
 	}
 	if st := c.Stats(); st.Entries != before.Entries || st.Bytes != before.Bytes || st.Evictions != before.Evictions {
 		t.Fatalf("replacing a same-size entry changed the stats from %+v to %+v", before, st)
@@ -434,17 +434,17 @@ func TestCloseDelimitedBodyIsNotStored(t *testing.T) {
 	c, _ := newTestCache(1<<20, 1<<16)
 	req := httptest.NewRequest(http.MethodGet, "http://edge.example/old", nil)
 	resp := &http.Response{StatusCode: 200, ProtoMajor: 1, Header: fresh.Clone(), Body: io.NopCloser(strings.NewReader("body")), ContentLength: -1, Request: req}
-	if c.Store("k", req, resp, false) {
+	if c.Store("k", req, resp, StoreOptions{}) {
 		t.Fatal("arranged to store a close-delimited body")
 	}
 	resp.Uncompressed = true
-	if !c.Store("k", req, resp, false) {
+	if !c.Store("k", req, resp, StoreOptions{}) {
 		t.Fatal("a body the transport decompressed (no length left) was refused")
 	}
 	resp.Uncompressed = false
 	resp.Body = io.NopCloser(strings.NewReader("body"))
 	resp.TransferEncoding = []string{"chunked"}
-	if !c.Store("k", req, resp, false) {
+	if !c.Store("k", req, resp, StoreOptions{}) {
 		t.Fatal("a chunked body was refused")
 	}
 }
@@ -455,7 +455,7 @@ func TestBodyClosedEarlyIsNotStored(t *testing.T) {
 	c, _ := newTestCache(1<<20, 1<<16)
 	req := httptest.NewRequest(http.MethodGet, "http://edge.example/cut", nil)
 	resp := &http.Response{StatusCode: 200, Header: fresh.Clone(), Body: io.NopCloser(strings.NewReader("whole body")), ContentLength: 10, Request: req}
-	if !c.Store("k", req, resp, false) {
+	if !c.Store("k", req, resp, StoreOptions{}) {
 		t.Fatal("not arranged")
 	}
 	if _, err := io.ReadFull(resp.Body, make([]byte, 5)); err != nil {
@@ -537,12 +537,12 @@ func TestVaryKeepsOnlyNamedRequestFields(t *testing.T) {
 		header:    http.Header{"Cache-Control": {"max-age=60"}, "Vary": {"accept-encoding"}},
 		body:      "gz",
 	})
-	e, ok := c.s.get(keyOf(c, "http://edge.example/v"))
-	if !ok {
-		t.Fatal("not stored")
+	es := c.s.get(keyOf(c, "http://edge.example/v"))
+	if len(es) != 1 {
+		t.Fatalf("%d stored", len(es))
 	}
-	if len(e.varyRequest) != 1 || e.varyRequest.Get("Accept-Encoding") != "gzip" {
-		t.Fatalf("kept request fields %v, want only Accept-Encoding", e.varyRequest)
+	if want := "\"Accept-Encoding\" \"gzip\"\n"; es[0].variant != want {
+		t.Fatalf("kept %q of the request, want %q", es[0].variant, want)
 	}
 	if _, _, ok := lookup(t, c, "http://edge.example/v", http.Header{"Accept-Encoding": {"gzip"}}); !ok {
 		t.Fatal("a request with the same Accept-Encoding was not answered")

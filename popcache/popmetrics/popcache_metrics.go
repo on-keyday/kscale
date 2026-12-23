@@ -56,6 +56,10 @@ type PoPMetrics struct {
     ConnsTimeoutIdleTotal uint64
     RequestBodyTimeoutsTotal uint64
     QuicRetriesTotal uint64
+    CacheRevalidatedTotal uint64
+    CacheStaleWhileRevalidateTotal uint64
+    CacheStaleIfErrorTotal uint64
+    CacheBackgroundFailuresTotal uint64
 }
 
 type PoPMetricsWithLock struct {
@@ -883,6 +887,86 @@ func (p *PoPMetricsWithLock) IncrementQuicRetriesTotal() {
     p.metrics.IncrementQuicRetriesTotal()
 }
 
+func (p *PoPMetrics) AddCacheRevalidatedTotal(v uint64) {
+    atomic.AddUint64(&p.CacheRevalidatedTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementCacheRevalidatedTotal() {
+    p.AddCacheRevalidatedTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddCacheRevalidatedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddCacheRevalidatedTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementCacheRevalidatedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementCacheRevalidatedTotal()
+}
+
+func (p *PoPMetrics) AddCacheStaleWhileRevalidateTotal(v uint64) {
+    atomic.AddUint64(&p.CacheStaleWhileRevalidateTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementCacheStaleWhileRevalidateTotal() {
+    p.AddCacheStaleWhileRevalidateTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddCacheStaleWhileRevalidateTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddCacheStaleWhileRevalidateTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementCacheStaleWhileRevalidateTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementCacheStaleWhileRevalidateTotal()
+}
+
+func (p *PoPMetrics) AddCacheStaleIfErrorTotal(v uint64) {
+    atomic.AddUint64(&p.CacheStaleIfErrorTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementCacheStaleIfErrorTotal() {
+    p.AddCacheStaleIfErrorTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddCacheStaleIfErrorTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddCacheStaleIfErrorTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementCacheStaleIfErrorTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementCacheStaleIfErrorTotal()
+}
+
+func (p *PoPMetrics) AddCacheBackgroundFailuresTotal(v uint64) {
+    atomic.AddUint64(&p.CacheBackgroundFailuresTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementCacheBackgroundFailuresTotal() {
+    p.AddCacheBackgroundFailuresTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddCacheBackgroundFailuresTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddCacheBackgroundFailuresTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementCacheBackgroundFailuresTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementCacheBackgroundFailuresTotal()
+}
+
 type PoPMetricsMetricsInterface interface {
     AddRequestsTotal(v uint64)
     IncrementRequestsTotal()
@@ -966,6 +1050,14 @@ type PoPMetricsMetricsInterface interface {
     IncrementRequestBodyTimeoutsTotal()
     AddQuicRetriesTotal(v uint64)
     IncrementQuicRetriesTotal()
+    AddCacheRevalidatedTotal(v uint64)
+    IncrementCacheRevalidatedTotal()
+    AddCacheStaleWhileRevalidateTotal(v uint64)
+    IncrementCacheStaleWhileRevalidateTotal()
+    AddCacheStaleIfErrorTotal(v uint64)
+    IncrementCacheStaleIfErrorTotal()
+    AddCacheBackgroundFailuresTotal(v uint64)
+    IncrementCacheBackgroundFailuresTotal()
 }
 
 func (p *PoPMetrics) String() string {
@@ -1154,6 +1246,22 @@ func (p *PoPMetrics) String() string {
  if p.QuicRetriesTotal != 0 {
     if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("QuicRetriesTotal: %v", p.QuicRetriesTotal))
+ }
+ if p.CacheRevalidatedTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheRevalidatedTotal: %v", p.CacheRevalidatedTotal))
+ }
+ if p.CacheStaleWhileRevalidateTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheStaleWhileRevalidateTotal: %v", p.CacheStaleWhileRevalidateTotal))
+ }
+ if p.CacheStaleIfErrorTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheStaleIfErrorTotal: %v", p.CacheStaleIfErrorTotal))
+ }
+ if p.CacheBackgroundFailuresTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("CacheBackgroundFailuresTotal: %v", p.CacheBackgroundFailuresTotal))
  }
     buf.WriteString("}")
     return buf.String()

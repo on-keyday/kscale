@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"hash/maphash"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,18 +15,17 @@ import (
 type entry struct {
 	key        string
 	statusCode int
-	// varyRequest holds only the request header fields the response's Vary names
-	// (the fields a later request is compared against); the other request header
-	// fields are not kept.
-	varyRequest http.Header
-	header      http.Header
-	body        []byte
-	storedAt    time.Time
-	initialAge  time.Duration
-	// freshUntil is storedAt + freshness lifetime - initialAge. The cache does
-	// not revalidate, so an entry past it can never be served again.
-	freshUntil time.Time
-	size       int64
+	// vary is the request header fields the response's Vary names, and variant
+	// what the request that fetched the response had in them (variantOf); the
+	// other request header fields are not kept.
+	vary       []string
+	variant    string
+	header     http.Header
+	body       []byte
+	storedAt   time.Time
+	initialAge time.Duration
+	policy
+	size int64
 
 	// freq counts hits since the entry was inserted or last given a second
 	// chance (saturating at maxFreq). A hit changes nothing else, so the lookup
@@ -68,7 +68,7 @@ func headerSize(h http.Header) int64 {
 }
 
 func (e *entry) computeSize() int64 {
-	return entryOverhead + int64(len(e.key)) + int64(len(e.body)) + headerSize(e.header) + headerSize(e.varyRequest)
+	return entryOverhead + int64(len(e.key)) + int64(len(e.body)) + headerSize(e.header) + int64(len(e.variant))
 }
 
 // store is a byte-bounded map of entries evicted by S3-FIFO (Yang et al.,
@@ -83,11 +83,15 @@ type store struct {
 	mu          sync.RWMutex
 	maxBytes    int64
 	smallTarget int64
-	items       map[string]*entry
-	small       *list.List // front = newest
-	main        *list.List
-	smallBytes  int64
-	mainBytes   int64
+	// items has the variants of each key (responses that differ by Vary), the
+	// newest last. A slice is never changed once it is in the map, so a reader may
+	// use it after the lock is released.
+	items      map[string][]*entry
+	entries    int
+	small      *list.List // front = newest
+	main       *list.List
+	smallBytes int64
+	mainBytes  int64
 
 	// The ghost queue keeps seeded 64-bit hashes, not keys: the keys are chosen
 	// by clients and can be long, the hashes cost a fixed size each. A collision
@@ -109,7 +113,7 @@ func newStore(maxBytes int64) *store {
 	return &store{
 		maxBytes:    maxBytes,
 		smallTarget: maxBytes / 10,
-		items:       make(map[string]*entry),
+		items:       make(map[string][]*entry),
 		small:       list.New(),
 		main:        list.New(),
 		seed:        maphash.MakeSeed(),
@@ -119,48 +123,51 @@ func newStore(maxBytes int64) *store {
 	}
 }
 
-// get returns the entry without recording a hit; the caller calls touch when it
-// serves the entry.
-func (s *store) get(key string) (*entry, bool) {
+// maxVariants limits the variants of one key. Clients choose the values that
+// Vary compares, and a lookup compares them one by one.
+const maxVariants = 32
+
+// get returns the variants of key, the newest last, without recording a hit; the
+// caller calls touch on the one it serves.
+func (s *store) get(key string) []*entry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	e, ok := s.items[key]
-	return e, ok
+	return s.items[key]
 }
 
-// set stores e, replacing any entry of the same key, and evicts until the
-// stored size is within the limit. It reports false (and stores nothing) when e
-// alone exceeds the limit.
+// set stores e, the response to a request with the header req, and evicts until
+// the stored size is within the limit. It reports false (and stores nothing) when
+// e alone exceeds the limit.
 //
-// A replacement takes the old entry's place — its queue, its position in it and
-// its hit count: a popular URL whose response is fetched again (it expired) is
-// the same popular URL, and must not start again in the small queue.
-func (s *store) set(e *entry, now time.Time) bool {
+// The entries of the key that match req are what e replaces. e takes the place
+// of the newest of them — its queue, its position in it and its hit count: a
+// popular URL whose response is fetched again (it expired) is the same popular
+// URL, and must not start again in the small queue. The others go too: they could
+// otherwise answer again, older than e, once e is gone.
+func (s *store) set(e *entry, req http.Header, now time.Time) bool {
 	e.size = e.computeSize()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.items[e.key]; ok {
-		if e.size > s.maxBytes {
-			s.unlink(old)
-			return false
+	var old *entry
+	for _, v := range s.items[e.key] {
+		if v.matches(req) {
+			if old != nil {
+				s.unlink(old)
+			}
+			old = v
 		}
-		e.freq.Store(old.freq.Load())
-		e.inMain, e.elem = old.inMain, old.elem
-		e.elem.Value = e
-		old.elem = nil
-		if e.inMain {
-			s.mainBytes += e.size - old.size
-		} else {
-			s.smallBytes += e.size - old.size
-		}
-		s.items[e.key] = e
-		s.evict(now)
-		return true
+	}
+	if old != nil {
+		return s.replace(old, e, now)
 	}
 	if e.size > s.maxBytes {
 		return false
 	}
-	h := maphash.String(s.seed, e.key)
+	if variants := s.items[e.key]; len(variants) >= maxVariants {
+		s.unlink(variants[0])
+		s.evictions.Add(1)
+	}
+	h := s.hash(e)
 	if g, ok := s.ghost[h]; ok {
 		s.ghostQ.Remove(g)
 		delete(s.ghost, h)
@@ -172,12 +179,66 @@ func (s *store) set(e *entry, now time.Time) bool {
 		e.elem = s.small.PushFront(e)
 		s.smallBytes += e.size
 	}
-	s.items[e.key] = e
+	s.addItem(e)
 	s.evict(now)
 	return true
 }
 
-// sweep deletes every entry that is no longer fresh and returns how many.
+// refresh puts e in the place of old, if old is still stored: what took its place
+// since is newer than what e was made from.
+func (s *store) refresh(old, e *entry, now time.Time) bool {
+	e.size = e.computeSize()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return old.elem != nil && s.replace(old, e, now)
+}
+
+// remove deletes e if it is still stored.
+func (s *store) remove(e *entry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.elem != nil {
+		s.unlink(e)
+	}
+}
+
+// replace is called with mu held and old stored.
+func (s *store) replace(old, e *entry, now time.Time) bool {
+	if e.size > s.maxBytes {
+		s.unlink(old)
+		return false
+	}
+	e.freq.Store(old.freq.Load())
+	e.inMain, e.elem = old.inMain, old.elem
+	e.elem.Value = e
+	old.elem = nil
+	if e.inMain {
+		s.mainBytes += e.size - old.size
+	} else {
+		s.smallBytes += e.size - old.size
+	}
+	s.removeItem(old)
+	s.addItem(e)
+	s.evict(now)
+	return true
+}
+
+func (s *store) addItem(e *entry) {
+	s.items[e.key] = append(slices.Clone(s.items[e.key]), e)
+	s.entries++
+}
+
+func (s *store) removeItem(e *entry) {
+	left := slices.DeleteFunc(slices.Clone(s.items[e.key]), func(v *entry) bool { return v == e })
+	if len(left) == 0 {
+		delete(s.items, e.key)
+	} else {
+		s.items[e.key] = left
+	}
+	s.entries--
+}
+
+// sweep deletes every entry that is of no more use and returns how many.
 func (s *store) sweep(now time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,7 +246,7 @@ func (s *store) sweep(now time.Time) int {
 	for _, q := range []*list.List{s.small, s.main} {
 		for el := q.Front(); el != nil; {
 			next := el.Next()
-			if e := el.Value.(*entry); !now.Before(e.freshUntil) {
+			if e := el.Value.(*entry); !now.Before(e.usefulUntil) {
 				s.unlink(e)
 				n++
 			}
@@ -198,7 +259,7 @@ func (s *store) sweep(now time.Time) int {
 func (s *store) stats() (entries int, bytes int64, evictions uint64) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return len(s.items), s.smallBytes + s.mainBytes, s.evictions.Load()
+	return s.entries, s.smallBytes + s.mainBytes, s.evictions.Load()
 }
 
 func (s *store) unlink(e *entry) {
@@ -210,7 +271,7 @@ func (s *store) unlink(e *entry) {
 		s.smallBytes -= e.size
 	}
 	e.elem = nil
-	delete(s.items, e.key)
+	s.removeItem(e)
 }
 
 func (s *store) evict(now time.Time) {
@@ -229,7 +290,7 @@ func (s *store) evict(now time.Time) {
 
 func (s *store) evictSmall(now time.Time) {
 	e := s.small.Back().Value.(*entry)
-	if e.freq.Load() > 0 && now.Before(e.freshUntil) {
+	if e.freq.Load() > 0 && now.Before(e.usefulUntil) {
 		s.small.Remove(e.elem)
 		s.smallBytes -= e.size
 		e.freq.Store(0)
@@ -240,12 +301,12 @@ func (s *store) evictSmall(now time.Time) {
 	}
 	s.unlink(e)
 	s.evictions.Add(1)
-	s.addGhost(e.key)
+	s.addGhost(e)
 }
 
 func (s *store) evictMain(now time.Time) {
 	e := s.main.Back().Value.(*entry)
-	if f := e.freq.Load(); f > 0 && now.Before(e.freshUntil) {
+	if f := e.freq.Load(); f > 0 && now.Before(e.usefulUntil) {
 		// A concurrent hit between Load and Add is lost at worst; freq is a hint.
 		e.freq.Add(-1)
 		s.main.MoveToFront(e.elem)
@@ -255,8 +316,18 @@ func (s *store) evictMain(now time.Time) {
 	s.evictions.Add(1)
 }
 
-func (s *store) addGhost(key string) {
-	h := maphash.String(s.seed, key)
+// hash identifies e's key and variant in the ghost queue.
+func (s *store) hash(e *entry) uint64 {
+	var h maphash.Hash
+	h.SetSeed(s.seed)
+	h.WriteString(e.key)
+	h.WriteByte('\n')
+	h.WriteString(e.variant)
+	return h.Sum64()
+}
+
+func (s *store) addGhost(e *entry) {
+	h := s.hash(e)
 	if _, ok := s.ghost[h]; ok {
 		return
 	}

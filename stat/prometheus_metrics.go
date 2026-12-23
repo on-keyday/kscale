@@ -106,6 +106,10 @@ type PromMetrics struct {
 	PopcacheConnsTimeoutIdleTotal           uint64
 	PopcacheRequestBodyTimeoutsTotal        uint64
 	PopcacheQuicRetriesTotal                uint64
+	PopcacheCacheRevalidatedTotal           uint64
+	PopcacheCacheStaleWhileRevalidateTotal  uint64
+	PopcacheCacheStaleIfErrorTotal          uint64
+	PopcacheCacheBackgroundFailuresTotal    uint64
 	PopcacheEnabled                         bool
 	CpuUsages                               []float64
 	MemoryUsage                             uint64
@@ -261,6 +265,10 @@ func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
 	s.PopcacheConnsTimeoutIdleTotal = uint64(stat.PopcacheStats.ConnsTimeoutIdleTotal)
 	s.PopcacheRequestBodyTimeoutsTotal = uint64(stat.PopcacheStats.RequestBodyTimeoutsTotal)
 	s.PopcacheQuicRetriesTotal = uint64(stat.PopcacheStats.QuicRetriesTotal)
+	s.PopcacheCacheRevalidatedTotal = uint64(stat.PopcacheStats.CacheRevalidatedTotal)
+	s.PopcacheCacheStaleWhileRevalidateTotal = uint64(stat.PopcacheStats.CacheStaleWhileRevalidateTotal)
+	s.PopcacheCacheStaleIfErrorTotal = uint64(stat.PopcacheStats.CacheStaleIfErrorTotal)
+	s.PopcacheCacheBackgroundFailuresTotal = uint64(stat.PopcacheStats.CacheBackgroundFailuresTotal)
 	/*set by user*/
 }
 
@@ -695,6 +703,18 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_quic_retries_total", "Popcache metric quic_retries_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheQuicRetriesTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_revalidated_total", "Popcache metric cache_revalidated_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheCacheRevalidatedTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_stale_while_revalidate_total", "Popcache metric cache_stale_while_revalidate_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheCacheStaleWhileRevalidateTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_stale_if_error_total", "Popcache metric cache_stale_if_error_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheCacheStaleIfErrorTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_cache_background_failures_total", "Popcache metric cache_background_failures_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheCacheBackgroundFailuresTotal), s.CommonName)
 	}
 	for i, v := range s.CpuUsages {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_cpu_usage_percentage", "CPU usage percentage", []string{"instance", "core"}, nil), prometheus.GaugeValue, v, s.CommonName, fmt.Sprintf("cpu%d", i))
