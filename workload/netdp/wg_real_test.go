@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
@@ -125,6 +127,9 @@ func newWGLab(t *testing.T) *wgLab {
 			must(netlink.LinkSetUp(v))
 		}
 	})
+	// Whatever the host's is: the nodes' guard needs it not to be loose.
+	l.enter(l.nodeB, func() { must(os.WriteFile("/proc/sys/net/ipv4/conf/all/rp_filter", []byte("0"), 0)) })
+	l.enter(l.nodeA, func() { must(os.WriteFile("/proc/sys/net/ipv4/conf/all/rp_filter", []byte("0"), 0)) })
 	for addr, ns := range map[netip.Addr]netns.NsHandle{labAddrA: l.nodeA, labAddrB: l.nodeB, labAddrM: l.m} {
 		l.enter(ns, func() {
 			n, err := netlink.LinkByName("nic0")
@@ -590,6 +595,21 @@ func TestXPeerRealEncrypted(t *testing.T) {
 		}
 		restarted(t)
 	})
+	t.Run("agent rolled back and upgraded again", func(t *testing.T) {
+		l.enter(l.nodeB, func() {
+			l.dB.Close()
+			if err = pinAsOldAgent(l.pinB); err == nil {
+				l.dB, err = NewPinned(nil, l.pinB)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.dB.frozen == nil || l.dB.xcfg.Required != 1 {
+			t.Fatalf("frozen %v, encryption required %d: want both (the WireGuard program runs on maps this agent does not drive)", l.dB.frozen != nil, l.dB.xcfg.Required)
+		}
+		restarted(t)
+	})
 	t.Run("device removed", func(t *testing.T) {
 		l.enter(l.nodeB, func() {
 			var wg netlink.Link
@@ -651,6 +671,57 @@ func TestXPeerRealEncrypted(t *testing.T) {
 		}
 		encrypted(t)
 	})
+}
+
+// pinAsOldAgent leaves dir as an agent from before the WireGuard program does
+// when it loads an object there: the links it knows run the new object, whose
+// maps and programs are pinned, and the WireGuard link and program are left.
+func pinAsOldAgent(dir string) error {
+	coll, err := ebpf.LoadCollection(objPath)
+	if err != nil {
+		return err
+	}
+	defer coll.Close()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == pinWG || !strings.HasPrefix(name, "link_") {
+			continue
+		}
+		lk, err := link.LoadPinnedLink(filepath.Join(dir, name), nil)
+		if err != nil {
+			return err
+		}
+		prog := coll.Programs["netdp_egress"]
+		if name == pinNIC {
+			prog = coll.Programs["netdp_ingress"]
+		}
+		err = lk.Update(prog)
+		lk.Close()
+		if err != nil {
+			return err
+		}
+	}
+	pins := map[string]pinner{}
+	for name, m := range coll.Maps {
+		pins[pinMapPfx+name] = m
+	}
+	for _, name := range []string{"netdp_ingress", "netdp_egress"} {
+		pins[pinProgPfx+name] = coll.Programs[name]
+	}
+	for name, p := range pins {
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		if err := p.Pin(path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // testWGKeys gives M a WireGuard device of its own and lets it claim addresses.
@@ -731,13 +802,17 @@ func testWGKeys(t *testing.T, l *wgLab, keyA, keyB workload.NodeKey) {
 		}
 	}()
 	// M is a node now, and speaks for its own pod.
-	reached := false
-	for i := 0; i < 20 && !reached; i++ {
-		msg := randomText()
-		send(labPodX, labPodB, 5353, msg)
-		reached = l.arrives(msg, 300*time.Millisecond)
+	podGets := func() bool {
+		for i := 0; i < 20; i++ {
+			msg := randomText()
+			send(labPodX, labPodB, 5353, msg)
+			if l.arrives(msg, 300*time.Millisecond) {
+				return true
+			}
+		}
+		return false
 	}
-	if !reached {
+	if !podGets() {
 		t.Fatal("node M's own pod does not reach the pod")
 	}
 	other := randomText()
@@ -777,23 +852,146 @@ func testWGKeys(t *testing.T, l *wgLab, keyA, keyB workload.NodeKey) {
 	if hostGets() {
 		t.Error("a packet for node B itself passed the device without its program")
 	}
-	// It is the guard that drops it: the packet does arrive without.
-	filter := "/proc/sys/net/ipv4/conf/" + wgDevice + "/rp_filter"
+	// Only the strict filter holds whatever the host's addresses and routes
+	// are. With an address on the device and a default route (the way back to
+	// x), the loose one lets the packet through.
+	rpFilter := func(conf, v string) {
+		t.Helper()
+		l.enter(l.nodeB, func() { err = os.WriteFile("/proc/sys/net/ipv4/conf/"+conf+"/rp_filter", []byte(v), 0) })
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	effective := func() string {
+		t.Helper()
+		var b []byte
+		l.enter(l.nodeB, func() { b, err = os.ReadFile("/proc/sys/net/ipv4/conf/" + wgDevice + "/rp_filter") })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	isUp := func() bool {
+		t.Helper()
+		var dev netlink.Link
+		l.enter(l.nodeB, func() { dev, err = netlink.LinkByName(wgDevice) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dev.Attrs().Flags&net.FlagUp != 0
+	}
+	stray := &netlink.Addr{IPNet: &net.IPNet{IP: net.IPv4(192, 0, 2, 99), Mask: net.CIDRMask(32, 32)}}
+	var defRoute *netlink.Route
 	l.enter(l.nodeB, func() {
-		_ = os.WriteFile("/proc/sys/net/ipv4/conf/all/rp_filter", []byte("0"), 0)
-		err = os.WriteFile(filter, []byte("0"), 0)
+		var dev, nic netlink.Link
+		if dev, err = netlink.LinkByName(wgDevice); err != nil {
+			return
+		}
+		if nic, err = netlink.LinkByName("nic0"); err != nil {
+			return
+		}
+		_, all, _ := net.ParseCIDR("0.0.0.0/0")
+		defRoute = &netlink.Route{LinkIndex: nic.Attrs().Index, Dst: all, Gw: labAddrM.AsSlice()}
+		err = errors.Join(netlink.AddrAdd(dev, stray), netlink.RouteAdd(defRoute))
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hostGets() {
-		t.Error("the packet does not arrive with the guard off either: the check above proves nothing")
+	if hostGets() {
+		t.Error("the guard as the datapath set it does not hold with an address on the device and a default route")
 	}
-	l.enter(l.nodeB, func() { _, err = l.dB.RequireEncryption(wgTestPort) })
+	rpFilter("all", "0")
+	rpFilter(wgDevice, "2")
+	if !hostGets() {
+		t.Error("the packet does not arrive with the loose filter: the check above cannot tell it from the strict one")
+	}
+
+	// A guard that cannot be strict is refused, and the device an earlier agent
+	// left up goes down.
+	require := func() error {
+		l.enter(l.nodeB, func() { _, err = l.dB.RequireEncryption(wgTestPort) })
+		return err
+	}
+	if !isUp() {
+		t.Fatal("the device is down before the checks that it is taken down")
+	}
+	rpFilter("all", "2")
+	if err := require(); err == nil {
+		t.Error("RequireEncryption with conf.all.rp_filter=2: no error")
+	}
+	if isUp() {
+		t.Error("the device is still up after its guard failed")
+	}
+	if hostGets() {
+		t.Error("a packet for node B itself passed after the guard failed")
+	}
+	rpFilter("all", "0")
+	if err := require(); err != nil {
+		t.Fatal(err)
+	}
+	if !isUp() || effective() != "1" {
+		t.Fatalf("after a retry: up %v, rp_filter %s; want up and 1", isUp(), effective())
+	}
+	// The value of a host whose default is loose, where the agent cannot write it.
+	rpFilter(wgDevice, "2")
+	if err := l.readOnlySysctl(l.nodeB, strictWGSource); err == nil || !strings.Contains(err.Error(), "is 2 ") {
+		t.Errorf("rp_filter 2 that cannot be written: %v, want it refused as not strict", err)
+	}
+	if effective() != "2" {
+		t.Fatal("rp_filter was written on a read-only /proc/sys: the check above proves nothing")
+	}
+	// Set back by the host after the device was made: the next push repairs it.
+	if err := l.setRemote(l.nodeB, l.dB, l.remoteA(keyA), x); err != nil {
+		t.Fatal(err)
+	}
+	if v := effective(); v != "1" {
+		t.Errorf("rp_filter after a push = %s, want 1", v)
+	}
+	// The program is back on the device: the session with M works, and with the
+	// filter loose only the program can drop this.
+	if !podGets() {
+		t.Error("node M's pod does not reach the pod after the retry")
+	}
+	rpFilter(wgDevice, "2")
+	if hostGets() {
+		t.Error("RequireEncryption did not put the datapath's program back")
+	}
+	rpFilter(wgDevice, "1")
+	l.enter(l.nodeB, func() {
+		var dev netlink.Link
+		if dev, err = netlink.LinkByName(wgDevice); err == nil {
+			err = errors.Join(netlink.AddrDel(dev, stray), netlink.RouteDel(defRoute))
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hostGets() {
-		t.Error("RequireEncryption did not put the datapath's program and the guard back")
+}
+
+// readOnlySysctl runs f in ns on a thread that sees /proc/sys read-only, as a
+// service with ProtectKernelTunables does.
+func (l *wgLab) readOnlySysctl(ns netns.NsHandle, f func() error) error {
+	l.t.Helper()
+	var setup, err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread() // never unlocked: the thread ends with the goroutine
+		if setup = unix.Unshare(unix.CLONE_NEWNS); setup != nil {
+			return
+		}
+		if setup = errors.Join(
+			unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""),
+			unix.Mount("/proc/sys", "/proc/sys", "", unix.MS_BIND, ""),
+			unix.Mount("", "/proc/sys", "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY, ""),
+			netns.Set(ns)); setup != nil {
+			return
+		}
+		err = f()
+	}()
+	<-done
+	if setup != nil {
+		l.t.Fatalf("read-only /proc/sys: %v", setup)
 	}
+	return err
 }

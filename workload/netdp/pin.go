@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cilium/ebpf"
@@ -309,15 +310,20 @@ var readBackMaps = []string{"netdp_config", "netdp_flow_cfg", "netdp_snat_cfg", 
 	"netdp_local_out", "netdp_local_addrs", "netdp_pod_veth", "netdp_egress_allow", "netdp_peer_ports", "netdp_peer_allow",
 	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg}
 
+// wgProgMaps are those of readBackMaps that netdp_wg_ingress reads.
+var wgProgMaps = []string{"netdp_pod_veth", "netdp_peer_ports", "netdp_peer_allow", "netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg}
+
 // checkPinnedSet reports whether the pins are one object: every link runs the
 // pinned program of its hook, and every pinned map the agent drives or carries
 // is one those programs use. An agent cut off while it re-pinned a new object
 // (or one whose re-pin failed) can leave pins of two objects behind; driving
 // the old object's maps would not reach the programs that run, and a revoked
-// allow would stay in force. Such a set is taken over frozen.
+// allow would stay in force. So can an agent from before the WireGuard program,
+// which re-pins all but that one: it goes on running on the maps of the object
+// it came with. Such a set is taken over frozen.
 func checkPinnedSet(coll *ebpf.Collection, linkProgs map[string]ebpf.ProgramID) error {
 	ids := map[string]ebpf.ProgramID{}
-	used := map[ebpf.MapID]bool{}
+	used, wgUsed := map[ebpf.MapID]bool{}, map[ebpf.MapID]bool{}
 	for _, name := range []string{"netdp_ingress", "netdp_egress", wgProg} {
 		p := coll.Programs[name]
 		if p == nil && name == wgProg {
@@ -337,7 +343,11 @@ func checkPinnedSet(coll *ebpf.Collection, linkProgs map[string]ebpf.ProgramID) 
 		}
 		ids[name] = id
 		for _, m := range mapIDs {
-			used[m] = true
+			if name == wgProg {
+				wgUsed[m] = true
+			} else {
+				used[m] = true
+			}
 		}
 	}
 	for pin, prog := range linkProgs {
@@ -363,6 +373,8 @@ func checkPinnedSet(coll *ebpf.Collection, linkProgs map[string]ebpf.ProgramID) 
 		}
 		if id, ok := info.ID(); !ok || !used[id] {
 			return fmt.Errorf("pinned map %s is not one the pinned programs use", name)
+		} else if coll.Programs[wgProg] != nil && slices.Contains(wgProgMaps, name) && !wgUsed[id] {
+			return fmt.Errorf("pinned map %s is not the one %s uses", name, wgProg)
 		}
 	}
 	return nil

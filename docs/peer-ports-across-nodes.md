@@ -111,7 +111,22 @@ every node uses IPIP.
 - **MTU.** The device's MTU is the NIC's minus 60 (IPIP: minus 20). The pods
   learn it through path MTU discovery, as they do for IPIP.
 - **What a node needs.** The kernel's `wireguard` module, one UDP port (the
-  same on every node) reachable from the other nodes, and a writable
-  `/proc/sys/net` or `net.ipv4.conf.all.rp_filter` set to 1 or 2:
-  reverse path filtering keeps the node's own stack from taking decrypted
-  packets while the datapath's program is not attached.
+  same on every node) reachable from the other nodes, and strict reverse path
+  filtering on the device: it keeps the node's own stack from taking decrypted
+  packets while the datapath's program is not attached. The agent sets
+  `net.ipv4.conf.kscale-wg.rp_filter` to 1, so it must be able to write
+  `/proc/sys/net`, and `net.ipv4.conf.all.rp_filter` must not be 2: the kernel
+  uses the larger of the two. Loose filtering (2) is not accepted: without
+  strict filtering `RequireEncryption`, an object load and an agent restart
+  report an error or a warning and take the device down, so connections across
+  nodes are closed.
+- **Rolling back the agent.** An agent from before this feature does not know
+  that encryption was required: once it loads its object, the node is back to
+  IPIP. Before the rollback, call `DisableEncryption`. Otherwise the device
+  `kscale-wg` stays with its key and peers. With `--netdp-pin-dir` it also stays
+  up with its program, which goes on delivering to the pods by the declarations
+  the old agent found, so a revoked `peer_ports` entry stays open to the other
+  nodes' keys. To clean up after a rollback, remove the device
+  (`ip link del kscale-wg`) and the pins `link_wg` and `prog_netdp_wg_ingress`.
+  If the device is left, an agent that knows the feature requires encryption
+  again from its next object load.

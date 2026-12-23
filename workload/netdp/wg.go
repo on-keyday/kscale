@@ -177,7 +177,7 @@ func (d *Datapath) checkWGLocked() {
 		return
 	}
 	d.xcfg.Required = 1
-	if err := guardWGDevice(); err != nil {
+	if err := guardWGDevice(l); err != nil {
 		d.logger.Warn("netdp: WireGuard device of an earlier agent not taken over", "error", err)
 		return
 	}
@@ -238,7 +238,7 @@ func setupWGDevice(port uint16) (uint32, workload.NodeKey, error) {
 	if l.Type() != "wireguard" {
 		return 0, none, fmt.Errorf("device %s is a %s, not WireGuard", wgDevice, l.Type())
 	}
-	if err := guardWGDevice(); err != nil {
+	if err := guardWGDevice(l); err != nil {
 		return 0, none, err
 	}
 	c, err := wgctrl.New()
@@ -269,24 +269,53 @@ func setupWGDevice(port uint16) (uint32, workload.NodeKey, error) {
 	return uint32(l.Attrs().Index), workload.NodeKey(key.PublicKey()), nil
 }
 
-// guardWGDevice makes the node's stack drop whatever the device decrypts and
-// netdp_wg_ingress does not take: a tcx link goes with the process that made it
-// unless it is pinned, and the device does not. With reverse path filtering on
-// (RFC 3704), a source is refused on a device that has no address and no route
-// to it, which holds for every source here.
-func guardWGDevice() error {
-	path := "/proc/sys/net/ipv4/conf/" + wgDevice + "/rp_filter"
-	werr := os.WriteFile(path, []byte("1"), 0)
-	// The stack uses the larger of the device's value and conf/all's, so a
-	// read-only /proc/sys will do when one of them is set.
-	for _, p := range []string{path, "/proc/sys/net/ipv4/conf/all/rp_filter"} {
-		if b, err := os.ReadFile(p); err == nil {
-			if v, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && v > 0 {
-				return nil
-			}
-		}
+// guardWGDevice makes the node's stack drop whatever the device l decrypts and
+// netdp_wg_ingress does not take (strictWGSource), or takes the device down:
+// one that an earlier agent left up must not go on unguarded.
+func guardWGDevice(l netlink.Link) error {
+	err := strictWGSource()
+	if err == nil {
+		return nil
 	}
-	return fmt.Errorf("reverse path filtering on %s is off and cannot be set: %w", wgDevice, werr)
+	if derr := netlink.LinkSetDown(l); derr != nil {
+		err = errors.Join(err, fmt.Errorf("%s down: %w", wgDevice, derr))
+	}
+	return err
+}
+
+// strictWGSource turns strict reverse path filtering (RFC 3704) on for the
+// device and fails unless it is in force. A tcx link goes with the process that
+// made it unless it is pinned, and the device does not: without the program,
+// what the device decrypts goes to the node's own stack. The strict filter
+// refuses every source whose route does not lead back through the device, and
+// no route does. The loose one (2) is not enough: it takes any source with a
+// route, the default route included, as soon as someone gives the device an
+// address. The stack uses the larger of the device's value and conf/all's, so
+// all=2 makes strict impossible.
+func strictWGSource() error {
+	const conf = "/proc/sys/net/ipv4/conf/"
+	path := conf + wgDevice + "/rp_filter"
+	werr := os.WriteFile(path, []byte("1"), 0)
+	mode := 0
+	for _, p := range []string{path, conf + "all/rp_filter"} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("reverse path filtering on %s: %w", wgDevice, errors.Join(err, werr))
+		}
+		v, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		mode = max(mode, v)
+	}
+	if mode == 1 {
+		return nil
+	}
+	err := fmt.Errorf("reverse path filtering on %s is %d (the larger of its rp_filter and conf.all's), not strict (1)", wgDevice, mode)
+	if werr != nil {
+		err = fmt.Errorf("%w: %w", err, werr)
+	}
+	return err
 }
 
 // refreshWGMTULocked keeps the device's MTU at what fits the bound NIC's.
@@ -341,6 +370,9 @@ func (d *Datapath) attachWGLocked() error {
 	l, err := netlink.LinkByIndex(int(idx))
 	if err != nil {
 		return fmt.Errorf("netdp: %s: %w", wgDevice, err)
+	}
+	if err := guardWGDevice(l); err != nil {
+		return fmt.Errorf("netdp: encryption: %w", err)
 	}
 	if err := netlink.LinkSetUp(l); err != nil {
 		return fmt.Errorf("netdp: %s up (UDP port %d): %w", wgDevice, d.wgPort, err)
@@ -475,7 +507,16 @@ func wantWGPeers(rs []workload.RemoteEndpoint, xpods map[[4]byte][4]byte) map[wo
 // While a taken-over datapath's placements are held (adoptedRemote), their keys
 // are not known here and the device keeps the peers it has.
 func (d *Datapath) syncWGLocked() error {
-	if d.xcfg.Required == 0 || d.xcfg.WGIfindex == 0 || d.adoptedRemote != nil || d.adoptedPeers {
+	if d.xcfg.Required == 0 || d.xcfg.WGIfindex == 0 {
+		return nil
+	}
+	// Again: a host's sysctl settings may be applied to a new device after it
+	// was made (systemd does so from udev). The program runs, so a failure
+	// closes nothing yet; it is what a crash would then expose.
+	if err := strictWGSource(); err != nil {
+		d.logger.Warn("netdp: encryption: should this agent stop unpinned, the node itself would take what the device decrypts", "error", err)
+	}
+	if d.adoptedRemote != nil || d.adoptedPeers {
 		return nil
 	}
 	rs, _ := d.remotesLocked() // reported by the caller
