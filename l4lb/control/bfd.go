@@ -28,7 +28,8 @@ type bfdDriver interface {
 
 var _ bfdDriver = (*l4lbdrv.L4LB)(nil)
 
-// bfdPoll is how often the BFD session is looked at while one is declared.
+// bfdPoll is how often bgpLoop looks at the BFD session, if one is declared, and at
+// whether the balancer still runs.
 const bfdPoll = 100 * time.Millisecond
 
 // bfdSession is the BFD session the declaration asks for with local as this node's

@@ -91,6 +91,14 @@ type attachReporter interface {
 
 var _ attachReporter = (*l4lbdrv.L4LB)(nil)
 
+// detachReporter says whether the program came off the interface and could not be put
+// back: of the attachReporter's problems, the one with which nothing forwards.
+type detachReporter interface {
+	Detached() bool
+}
+
+var _ detachReporter = (*l4lbdrv.L4LB)(nil)
+
 // fragNeededStatSource is the counts of ICMP Fragmentation Needed to the VIP,
 // read apart from statSource like the port filter's.
 type fragNeededStatSource interface {
@@ -521,6 +529,13 @@ func (c *Controller) attachProblemLocked() string {
 		return r.AttachProblem()
 	}
 	return ""
+}
+
+// detachedLocked reports whether the running driver's program is off the interface.
+// Caller holds c.mu.
+func (c *Controller) detachedLocked() bool {
+	r, ok := c.drv.(detachReporter)
+	return ok && r.Detached()
 }
 
 // LocalStatus is what the node's status file says (dataplane.LocalStatusReporter).

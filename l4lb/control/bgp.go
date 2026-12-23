@@ -28,9 +28,10 @@ import (
 // address, IPv6 only when the peer offers it. The inputs:
 //   - the desired VIP set and the session (SetBgpSpeaker);
 //   - the balancer's health, from the controller's own state: the driver is
-//     built on a bound interface, the IPv4 and the IPv6 VIP the driver last
-//     programmed without an error, and whether the port filter (B7) drops
-//     undeclared proto:port to each of them (portFilterOnLocked);
+//     built on a bound interface and its XDP program is not off it
+//     (detachedLocked), the IPv4 and the IPv6 VIP the driver last programmed
+//     without an error, and whether the port filter (B7) drops undeclared
+//     proto:port to each of them (portFilterOnLocked);
 //   - the router ID and IPv4 next hop: the bound interface's IPv4 address;
 //   - the IPv6 next hop: the bound interface's global IPv6 address. Without one
 //     only the IPv6 VIPs are left out.
@@ -323,6 +324,9 @@ func (c *Controller) speakerConfig(d *dataplane.BgpSpeakerConfig, routerID netip
 	}, nil
 }
 
+// reasonDetached is why the VIPs are left out while the program is off the interface.
+const reasonDetached = "the balancer's XDP program is not attached to the interface (xdp_attach_error says why)"
+
 // bgpHealthLocked is what the controller knows about the balancer. Caller
 // holds mu.
 func (c *Controller) bgpHealthLocked() vipadvert.Health {
@@ -330,7 +334,11 @@ func (c *Controller) bgpHealthLocked() vipadvert.Health {
 	if c.drv == nil || c.dyn.InterfaceName == "" || c.bgpStopping {
 		return h
 	}
-	h.Running = true
+	if c.detachedLocked() {
+		h.NotRunning = reasonDetached
+	} else {
+		h.Running = true
+	}
 	for _, v := range []netip.Addr{c.servingV4, c.servingV6} {
 		if v.IsValid() {
 			h.Serving = append(h.Serving, v)
@@ -391,8 +399,8 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 	}()
 	t := time.NewTicker(c.bgpPollEvery)
 	defer t.Stop()
-	bfd := time.NewTicker(bfdPoll)
-	defer bfd.Stop()
+	look := time.NewTicker(bfdPoll)
+	defer look.Stop()
 	// started bounds how long End-of-RIB is held for a balancer that is not
 	// back (complete below).
 	started := time.Now()
@@ -499,8 +507,12 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 				wait = false
 			case <-t.C:
 				wait = false
-			case <-bfd.C:
+			case <-look.C:
 				c.watchBFD(sp)
+				// The driver does not say when its program goes off or back on.
+				c.mu.Lock()
+				wait = c.bgpHealthLocked().Running == health.Running
+				c.mu.Unlock()
 			}
 		}
 	}

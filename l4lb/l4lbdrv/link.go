@@ -54,8 +54,9 @@ type LinkAttacher struct {
 
 	stopMonitor func() // nil while the monitor is not running
 
-	mu      sync.Mutex
-	problem string
+	mu       sync.Mutex
+	problem  string
+	detached bool // see Detached
 }
 
 // linkPinPath is where the link of iface is pinned. bpffs refuses a "." in a name, which
@@ -220,19 +221,19 @@ func (a *LinkAttacher) check() {
 		ifindex, prog, err := xdpLinkInfo(a.link)
 		switch {
 		case err != nil:
-			a.report("cannot read the XDP link: " + err.Error())
+			a.report("cannot read the XDP link: "+err.Error(), false)
 			return
 		case ifindex != 0 && prog != a.progID:
 			// Through the pin: another agent on the same pin dir. Not fought over.
-			a.report(fmt.Sprintf("the XDP link runs another program (%s): another agent took it over", describeProgram(prog)))
+			a.report(fmt.Sprintf("the XDP link runs another program (%s): another agent took it over", describeProgram(prog)), false)
 			return
 		case ifindex != 0:
 			a.ifindex = ifindex
 			if err := a.keepPin(); err != nil {
-				a.report("the XDP link is not pinned, so the program would go with this process: " + err.Error())
+				a.report("the XDP link is not pinned, so the program would go with this process: "+err.Error(), false)
 				return
 			}
-			a.report("")
+			a.report("", false)
 			return
 		}
 		a.logger.Warn("The balancer XDP program came off the interface", append(a.attrs(), slog.String("cause", a.lossCause()))...)
@@ -243,11 +244,11 @@ func (a *LinkAttacher) check() {
 		}
 	}
 	if err := a.attach(false); err != nil {
-		a.report("the balancer XDP program is not attached: " + err.Error())
+		a.report("the balancer XDP program is not attached: "+err.Error(), true)
 		return
 	}
 	a.logger.Warn("Reattached the balancer XDP program", a.attrs()...)
-	a.report("")
+	a.report("", false)
 }
 
 // lossCause says how the link lost its interface.
@@ -277,11 +278,12 @@ func (a *LinkAttacher) keepPin() error {
 	return nil
 }
 
-// report records the state the last look found ("": as it should be), and logs a change.
-func (a *LinkAttacher) report(problem string) {
+// report records the state the last look found ("": as it should be; detached: see
+// Detached), and logs a change.
+func (a *LinkAttacher) report(problem string, detached bool) {
 	a.mu.Lock()
 	was := a.problem
-	a.problem = problem
+	a.problem, a.detached = problem, detached
 	a.mu.Unlock()
 	if problem != "" && problem != was {
 		a.logger.Error("l4lb: "+problem, a.attrs()...)
@@ -295,6 +297,18 @@ func (a *LinkAttacher) Problem() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.problem
+}
+
+// Detached reports whether the last look found the program off the interface and could
+// not put it back, so that nothing balances there. It is narrower than Problem: with the
+// other problems a balancer still runs (another agent's through the same link, or ours
+// without a pin), or the link could not be read, which does not take the program off. A
+// program that came off and went back on in one look, so within LinkCheckFrequency, never
+// shows here.
+func (a *LinkAttacher) Detached() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.detached
 }
 
 // Replace puts prog on the interface in place of a's program and returns the attacher

@@ -24,6 +24,9 @@ import (
 type Health struct {
 	// Running: the balancer's XDP program is attached and forwarding.
 	Running bool
+	// NotRunning is why Running is false, for LeftOut; "": the balancer was not
+	// started, or is being stopped.
+	NotRunning string
 	// Serving: the VIPs the balancer has programmed, of both families.
 	Serving []netip.Addr
 	// DropsUndeclaredPorts (IPv4 VIPs) and DropsUndeclaredPorts6 (IPv6 VIPs):
@@ -95,6 +98,9 @@ func Decide(in Input) Decision {
 	case in.Drain:
 		return all(ReasonDrained)
 	case !in.Health.Running:
+		if in.Health.NotRunning != "" {
+			return all(in.Health.NotRunning)
+		}
 		return all("balancer is not running")
 	}
 	serving := map[netip.Addr]bool{}

@@ -38,6 +38,30 @@ func TestLinkPinPath(t *testing.T) {
 	}
 }
 
+// unreadableLink is a link whose state cannot be read.
+type unreadableLink struct{ link.Link }
+
+func (unreadableLink) Info() (*link.Info, error) { return nil, errors.New("no info") }
+
+// TestDetachedOnlyWhenOff: of what check can find wrong, only a program that is off the
+// interface and cannot go back counts as detached (the cases that need a kernel are in
+// TestXDPLinkMonitor).
+func TestDetachedOnlyWhenOff(t *testing.T) {
+	a := &LinkAttacher{logger: slog.New(slog.DiscardHandler), iface: "kslb-none0", pin: t.TempDir() + "/pin"}
+	if a.Detached() {
+		t.Error("detached before the first look")
+	}
+	a.check() // no link, and no interface to attach to
+	if !a.Detached() || !strings.Contains(a.Problem(), "not attached") {
+		t.Errorf("off the interface: detached %v, problem %q", a.Detached(), a.Problem())
+	}
+	a.link = unreadableLink{}
+	a.check()
+	if a.Detached() || !strings.Contains(a.Problem(), "cannot read") {
+		t.Errorf("link not readable: detached %v, problem %q", a.Detached(), a.Problem())
+	}
+}
+
 // logLines collects a logger's messages.
 type logLines struct {
 	mu sync.Mutex
@@ -293,17 +317,27 @@ func TestXDPLinkMonitor(t *testing.T) {
 		forceDetach(lt)
 		lt.eventually("the cause in the log", func() bool { return lt.log.has("detached by force") })
 		back(lt, lb)
+		// Every new problem is logged: Detached was never true.
+		if lb.Detached() || lt.log.has("is not attached") {
+			t.Error("the look that found the program off did not put it back")
+		}
 	})
 	t.Run("interface made again", func(t *testing.T) {
 		lt := newLinkTest(t)
 		lb := lt.balancer()
 		lt.must(netlink.LinkDel(lt.iface()))
 		lt.eventually("a problem", func() bool { return strings.Contains(lb.AttachProblem(), "not attached") })
+		if !lb.Detached() {
+			t.Error("not Detached without an interface")
+		}
 		if !lt.log.has("the interface was deleted") {
 			t.Error("the cause is not in the log")
 		}
 		lt.addVeth()
 		back(lt, lb)
+		if lb.Detached() {
+			t.Error("Detached after the program is back")
+		}
 	})
 	t.Run("another program took the place", func(t *testing.T) {
 		lt := newLinkTest(t)
@@ -317,6 +351,9 @@ func TestXDPLinkMonitor(t *testing.T) {
 		lt.eventually("a problem that names the program", func() bool {
 			return strings.Contains(lb.AttachProblem(), fmt.Sprintf("another XDP program is on the interface (program %d", id))
 		})
+		if !lb.Detached() {
+			t.Error("not Detached with another program in the place")
+		}
 		if lt.attached() != id {
 			t.Error("the monitor took the other program off")
 		}
@@ -328,6 +365,9 @@ func TestXDPLinkMonitor(t *testing.T) {
 		first := lt.balancer()
 		second := lt.balancer()
 		lt.eventually("a problem at the first", func() bool { return strings.Contains(first.AttachProblem(), "another agent took it over") })
+		if first.Detached() {
+			t.Error("Detached though the second agent's program runs in the link")
+		}
 		if p := second.AttachProblem(); p != "" {
 			t.Errorf("the second agent has a problem: %s", p)
 		}

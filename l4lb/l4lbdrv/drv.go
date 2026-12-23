@@ -334,6 +334,12 @@ func (lb *L4LB) AttachProblem() string {
 	return lb.linkAttacher.Problem()
 }
 
+// Detached reports whether the program is off the interface it was attached to and could
+// not be put back (LinkAttacher.Detached).
+func (lb *L4LB) Detached() bool {
+	return lb.linkAttacher != nil && lb.linkAttacher.Detached()
+}
+
 // Close detaches the program from the link and frees the maps and program. The
 // monitor stops before the program is closed.
 func (lb *L4LB) Close() error {

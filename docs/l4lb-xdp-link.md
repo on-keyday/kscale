@@ -14,7 +14,11 @@ name is written `%2E`.
 | reboot | gone, with the pin; attached again when the node starts |
 
 If it cannot be put back, `stats` shows why in `xdp_attach_error`, and
-`<data>/status.l4lb.json` in `degraded`.
+`<data>/status.l4lb.json` in `degraded`. With a `bgp_speaker`, the node withdraws its VIP
+routes while the program is off, and announces them again when it is back; `bgp_left_out`
+says so. A link that was detached by force and is back at dpagent's next look, within a
+second, does not change them, unless BFD is declared and its detection time is shorter: the
+program answers BFD, so the router then ends the session itself.
 
 At the start, dpagent takes off a program that somebody attached without a link. The
 balancer does not start if another link holds the interface. That can be the balancer's
