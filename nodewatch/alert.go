@@ -96,7 +96,10 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 	a.passLLM = ""
 
 	// What must be seen first comes first: the lines at the end may be folded away.
-	findings = slices.Clone(findings)
+	findings = slices.DeleteFunc(slices.Clone(findings), func(f Finding) bool {
+		_, told := a.sent[f.Key]
+		return f.Settling && !told
+	})
 	news := func(f Finding) int { // new, worse, as last sent
 		switch old, known := a.sent[f.Key]; {
 		case !known:

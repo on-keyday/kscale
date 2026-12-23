@@ -102,6 +102,13 @@
             "string_format": "fmt.Sprintf(\"1min: %.2f, 5min: %.2f, 15min: %.2f\", $src[0], $src[1], $src[2])"
         },
         {
+            "name": "disk_available",
+            "display_name": "Disk Available",
+            "type": "uint64",
+            "category": "host_realtime",
+            "string_format": "humanSize($src)"
+        },
+        {
             "name": "interfaces",
             "display_name": "Network Interfaces",
             "long_name": "Interfaces",
@@ -555,6 +562,17 @@
             "help": "Disk usage in bytes",
             "value_type": "gauge",
             "source_metric": "disk_usage",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_disk_available_bytes",
+            "help": "Disk space in bytes that processes other than root can still use",
+            "value_type": "gauge",
+            "source_metric": "disk_available",
             "labels": [
                 {
                     "name": "instance"

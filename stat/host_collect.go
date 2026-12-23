@@ -73,7 +73,7 @@ func GetHostRealtimeStat() (*HostRealtimeStat, error) {
 	}
 	out.MemoryUsage = vmem.Used
 	if du, err := disk.Usage("/"); err == nil {
-		out.DiskUsage = du.Used
+		out.DiskUsage, out.DiskAvailable = du.Used, du.Free
 	}
 	if sw, err := mem.SwapMemory(); err == nil {
 		out.DiskSwap = sw.UsedPercent

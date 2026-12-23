@@ -130,6 +130,7 @@ func (s *HostRealtimeStat) ToProto() *pbstat.HostRealtimeStat {
 	out.HostUptime = s.HostUptime
 	out.ServerUptime = int64(s.ServerUptime)
 	out.LoadAvg = append([]float64(nil), s.LoadAvg[:]...)
+	out.DiskAvailable = s.DiskAvailable
 	return out
 }
 
@@ -148,6 +149,7 @@ func (s *HostRealtimeStat) FromProto(in *pbstat.HostRealtimeStat) {
 		copy(arr[:], in.LoadAvg)
 		s.LoadAvg = arr
 	}
+	s.DiskAvailable = in.DiskAvailable
 }
 
 func (s *NetworkSpecStat) ToProto() *pbstat.NetworkSpecStat {

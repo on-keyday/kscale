@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,10 @@ type Finding struct {
 	// Level, for a rule that grades its finding: a higher one than was last sent is
 	// worth a new notice although the Key is not new.
 	Level int
+	// Settling: it may pass by itself. Not told before it is seen without this, but one
+	// already told is not resolved by it either (its age starts anew when the control
+	// plane does).
+	Settling bool
 }
 
 // ToolCaller runs one read-only tool by name with no arguments and returns its raw
@@ -26,7 +31,7 @@ type ToolCaller func(ctx context.Context, tool string) (string, error)
 
 // RuleTools are the read tools a Monitor's rule caller must make available: the ones
 // CheckRules calls, plus open_port_list for the sources notices redact.
-var RuleTools = []string{"node_list", "expected_node_list", "container_diff", "wasm_diff", "open_port_diff", "vip_list", "open_port_list"}
+var RuleTools = []string{"node_list", "expected_node_list", "container_diff", "wasm_diff", "open_port_diff", "vip_list", "alert_list", "open_port_list"}
 
 // drainForgotten is how long a node may be in maintenance (`node drain`) before
 // that is a finding by itself: a reboot takes minutes, and nothing ends a drain but
@@ -64,7 +69,8 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 	// "stopped") is stopped on purpose. drain: a node that is otherwise fine but has
 	// been in maintenance for longer than drainForgotten. undeclared: a node that is
 	// connected although the inventory does not have it. (The control plane's
-	// undeclared_node alert also covers those that are not connected.) node_list holds dataplane nodes only, so an
+	// undeclared_node alert, below, also covers those that are not connected.)
+	// node_list holds dataplane nodes only, so an
 	// admin or a monitor never shows up here.
 	var expected struct {
 		Items []struct {
@@ -99,7 +105,8 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 			DrainedAt  string `json:"drained_at"`
 		} `json:"items"`
 	}
-	if get("node_list", &nodes) {
+	nodesRead := get("node_list", &nodes)
+	if nodesRead {
 		for _, n := range nodes.Items {
 			if inventory && !listed[n.CommonName] && n.AppStatus != "NotConnected" {
 				out = append(out, Finding{Key: "undeclared:" + n.CommonName,
@@ -153,6 +160,17 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 				out = append(out, Finding{Key: "vip:" + v.VIP, Text: fmt.Sprintf("VIP %s is applied on no node", v.VIP)})
 			}
 		}
+	}
+
+	// alert: what the control plane's own evaluator found (package alert).
+	var alerts struct {
+		Items []cpAlert `json:"items"`
+	}
+	if get("alert_list", &alerts) {
+		// What was read just now goes before an alert, which may be of half a minute ago.
+		out = addAlerts(out, slices.DeleteFunc(alerts.Items, func(a cpAlert) bool {
+			return a.Kind == alertAppError && nodesRead || a.Kind == alertUndeclaredNode && listed[a.Node]
+		}))
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })

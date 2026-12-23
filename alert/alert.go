@@ -33,6 +33,9 @@ const (
 	KindReconcileError = "reconcile_error"
 	KindAppError       = "app_error"
 	KindResourceHigh   = "resource_high"
+	// The host's root filesystem, or its memory, has little left.
+	KindDiskLow   = "disk_low"
+	KindMemoryLow = "memory_low"
 	// A managed public certificate (edge_certificate) that runs out, or that cannot
 	// be renewed. Node names the certificate: "edge_certificate/<name>".
 	KindEdgeCertExpiring = "edge_cert_expiring"
@@ -53,6 +56,19 @@ const (
 // reconnect while the renewal runs), and its next renewal makes it good.
 const certNotAdoptedAfter = 2
 
+// The defaults of the Evaluator's Disk* and Memory* thresholds. By the percentage alone a
+// large disk or memory would alert with plenty left; the bytes bound that.
+const (
+	DefaultDiskLowPct     = 10
+	DefaultDiskLowBytes   = 20 << 30
+	DefaultMemoryLowPct   = 10
+	DefaultMemoryLowBytes = 4 << 30
+)
+
+// lowClearRatio is how far above its threshold what is left must be before a disk_low or
+// memory_low alert ends, so that one at the threshold does not come and go.
+const lowClearRatio = 1.25
+
 // Alert is one active condition. Since is when it was first observed.
 type Alert struct {
 	Kind     string
@@ -63,6 +79,12 @@ type Alert struct {
 }
 
 func key(kind, node string) string { return kind + "\x00" + node }
+
+// reconcileKey: each resource that fails on a node is an alert of its own, so that a
+// second one is not hidden behind the first.
+func reconcileKey(node, resource string) string {
+	return key(KindReconcileError, node) + "\x00" + resource
+}
 
 // Evaluator periodically derives and tracks the active alert set.
 type Evaluator struct {
@@ -81,6 +103,12 @@ type Evaluator struct {
 	CertExpiryWarn time.Duration // alert when a connected node's cert expires within this
 	CPUHighPct     float64       // alert when mean CPU% exceeds this
 	LoadPerCore    float64       // alert when load1 / cores exceeds this
+	// Alert when less than both the percentage of the total and the bytes are available;
+	// critical at half of that.
+	DiskLowPct     float64
+	DiskLowBytes   uint64
+	MemoryLowPct   float64
+	MemoryLowBytes uint64
 
 	mu     sync.Mutex
 	active map[string]Alert
@@ -89,15 +117,7 @@ type Evaluator struct {
 // Run evaluates every `every` until ctx ends, logging alert transitions. Defaults are
 // filled in for any unset threshold.
 func (e *Evaluator) Run(ctx context.Context, every time.Duration) {
-	if e.CertExpiryWarn == 0 {
-		e.CertExpiryWarn = 8 * time.Hour
-	}
-	if e.CPUHighPct == 0 {
-		e.CPUHighPct = 90
-	}
-	if e.LoadPerCore == 0 {
-		e.LoadPerCore = 2
-	}
+	e.setDefaults()
 	if every <= 0 {
 		every = 30 * time.Second
 	}
@@ -110,6 +130,30 @@ func (e *Evaluator) Run(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+func (e *Evaluator) setDefaults() {
+	if e.CertExpiryWarn == 0 {
+		e.CertExpiryWarn = 8 * time.Hour
+	}
+	if e.CPUHighPct == 0 {
+		e.CPUHighPct = 90
+	}
+	if e.LoadPerCore == 0 {
+		e.LoadPerCore = 2
+	}
+	if e.DiskLowPct == 0 {
+		e.DiskLowPct = DefaultDiskLowPct
+	}
+	if e.DiskLowBytes == 0 {
+		e.DiskLowBytes = DefaultDiskLowBytes
+	}
+	if e.MemoryLowPct == 0 {
+		e.MemoryLowPct = DefaultMemoryLowPct
+	}
+	if e.MemoryLowBytes == 0 {
+		e.MemoryLowBytes = DefaultMemoryLowBytes
 	}
 }
 
@@ -212,8 +256,13 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 
 		// 2. reconcile push failing for this node, or objects its agent could not run.
-		if errs := reconcile.WithRefusedObjects(e.Reconcile.ErrorsForNode(cn), e.Stat.Get(cn)); len(errs) > 0 {
-			add(KindReconcileError, SevWarning, cn, strings.Join(errs, "; "))
+		for _, msg := range reconcile.WithRefusedObjects(e.Reconcile.ErrorsForNode(cn), e.Stat.Get(cn)) {
+			resource, _, _ := strings.Cut(msg, ": ")
+			k := reconcileKey(cn, resource)
+			if prev, ok := out[k]; ok { // several objects refused
+				msg = prev.Message + "; " + strings.TrimPrefix(msg, resource+": ")
+			}
+			out[k] = Alert{Kind: KindReconcileError, Severity: SevWarning, Node: cn, Message: msg, Since: now}
 		}
 
 		if why := e.Reconcile.WithheldOn(reconcile.EdgeCertificateResource, cn)[reconcile.EdgeCertificateReload]; why != "" {
@@ -221,7 +270,27 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 
 		// 3 & 4: app state + host resource, from the stat cache.
-		sb := e.Stat.Get(cn)
+		sb, spec := e.Stat.Get(cn), e.Stat.HostSpec(cn)
+		// low judges what is left of a total. No total: not reported, not judged.
+		low := func(kind, what string, avail, total uint64, pct float64, bytes uint64) {
+			if total == 0 {
+				return
+			}
+			line := min(float64(total)*pct/100, float64(bytes))
+			limit := line
+			if _, firing := e.active[key(kind, cn)]; firing {
+				limit *= lowClearRatio
+			}
+			if float64(avail) >= limit {
+				return
+			}
+			sev := SevWarning
+			if float64(avail) < line/2 {
+				sev = SevCritical
+			}
+			add(kind, sev, cn, fmt.Sprintf("%s: %.1f GiB of %.1f GiB available (%.1f%%)", what,
+				float64(avail)/(1<<30), float64(total)/(1<<30), 100*float64(avail)/float64(total)))
+		}
 		for _, st := range sb.Stats {
 			if st == nil {
 				continue
@@ -231,6 +300,17 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				add(KindAppError, SevCritical, cn, "dataplane app is in Error state")
 			}
 			if st.HostRealtime != nil {
+				// A usage of 0 is a reading that is missing (an older agent, a failed read).
+				if hr := st.HostRealtime; spec != nil {
+					if hr.DiskUsage > 0 {
+						low(KindDiskLow, "disk /", hr.DiskAvailable, spec.DiskTotal, e.DiskLowPct, e.DiskLowBytes)
+					}
+					// memory_usage is the total less what is available (MemAvailable): the
+					// page cache is not in it.
+					if hr.MemoryUsage > 0 && hr.MemoryUsage <= spec.MemoryTotal {
+						low(KindMemoryLow, "memory", spec.MemoryTotal-hr.MemoryUsage, spec.MemoryTotal, e.MemoryLowPct, e.MemoryLowBytes)
+					}
+				}
 				if cpu := meanCPU(st.HostRealtime.CpuUsages); cpu > e.CPUHighPct {
 					add(KindResourceHigh, SevWarning, cn, fmt.Sprintf("CPU %.0f%%", cpu))
 				}
@@ -271,7 +351,10 @@ func (e *Evaluator) Active() []Alert {
 		if out[i].Node != out[j].Node {
 			return out[i].Node < out[j].Node
 		}
-		return out[i].Kind < out[j].Kind
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].Message < out[j].Message
 	})
 	return out
 }

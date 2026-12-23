@@ -156,6 +156,8 @@ func TestHostRealtimeStatProtoRoundTrip(t *testing.T) {
 	s.ServerUptime = time.Duration(10000000)
 
 	s.LoadAvg = [3]float64{0.15, 0.10, 0.05}
+	s.DiskAvailable = uint64(10000000)
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -585,6 +587,8 @@ func TestHostRealtimeStatAppendString(t *testing.T) {
 	s.ServerUptime = time.Duration(10000000)
 
 	s.LoadAvg = [3]float64{0.15, 0.10, 0.05}
+	s.DiskAvailable = uint64(10000000)
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -608,6 +612,9 @@ func TestHostRealtimeStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Load Average: ") {
 		t.Errorf("AppendString output missing metric Load Average")
+	}
+	if !strings.Contains(output, "Disk Available: ") {
+		t.Errorf("AppendString output missing metric Disk Available")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

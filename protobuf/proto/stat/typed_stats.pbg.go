@@ -1226,13 +1226,14 @@ func (p *HostSpecStat) Append(w []byte) ([]byte, error) {
 }
 
 type HostRealtimeStat struct {
-	CpuUsages    []float64 `json:"cpu_usages,omitempty"`
-	MemoryUsage  uint64    `json:"memory_usage,omitempty"`
-	DiskSwap     float64   `json:"disk_swap,omitempty"`
-	DiskUsage    uint64    `json:"disk_usage,omitempty"`
-	HostUptime   uint64    `json:"host_uptime,omitempty"`
-	ServerUptime int64     `json:"server_uptime,omitempty"`
-	LoadAvg      []float64 `json:"load_avg,omitempty"`
+	CpuUsages     []float64 `json:"cpu_usages,omitempty"`
+	MemoryUsage   uint64    `json:"memory_usage,omitempty"`
+	DiskSwap      float64   `json:"disk_swap,omitempty"`
+	DiskUsage     uint64    `json:"disk_usage,omitempty"`
+	HostUptime    uint64    `json:"host_uptime,omitempty"`
+	ServerUptime  int64     `json:"server_uptime,omitempty"`
+	LoadAvg       []float64 `json:"load_avg,omitempty"`
+	DiskAvailable uint64    `json:"disk_available,omitempty"`
 }
 
 func (p *HostRealtimeStat) Read(data io.Reader) error {
@@ -1314,6 +1315,12 @@ func (p *HostRealtimeStat) Read(data io.Reader) error {
 					packedData = pRem
 				}
 			}
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskAvailable unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskAvailable = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1399,6 +1406,12 @@ func (p *HostRealtimeStat) ReadBuffer(data *bytes.Reader) error {
 					packedData = pRem
 				}
 			}
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskAvailable unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskAvailable = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1481,6 +1494,12 @@ func (p *HostRealtimeStat) Decode(data []byte) error {
 					packedData = pRem
 				}
 			}
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskAvailable unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskAvailable = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1571,6 +1590,14 @@ func (p *HostRealtimeStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(8)
+	if p.DiskAvailable != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskAvailable)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *HostRealtimeStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -1651,6 +1678,14 @@ func (p *HostRealtimeStat) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(buf))})
 		field.SetValueData(buf)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.DiskAvailable != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskAvailable)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1747,6 +1782,16 @@ func (p *HostRealtimeStat) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(buf))})
 		field.SetValueData(buf)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.DiskAvailable != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskAvailable)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

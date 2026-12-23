@@ -2251,7 +2251,7 @@ resources:
               - name: active
                 type: bool
     # alert: active control-plane alerts from the deterministic evaluator (cert expiry /
-    # renewal stall, reconcile-push failure, app Error, host CPU/load over threshold) —
+    # renewal stall, reconcile-push failure, app Error, host CPU/load/memory/disk) —
     # derived from state the CP already holds, no LLM. Surfaced here AND emitted to the log
     # so silent failures (e.g. the cert-renewal wedge) become visible.
     - name: alert

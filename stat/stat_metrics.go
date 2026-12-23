@@ -47,6 +47,8 @@ const StatServerUptime = "server_uptime"
 
 const StatLoadAvg = "load_avg"
 
+const StatDiskAvailable = "disk_available"
+
 const StatInterfaces = "interfaces"
 
 const StatName = "name"
@@ -189,6 +191,7 @@ var StatMetricsHostRealtime = []string{
 	StatHostUptime,
 	StatServerUptime,
 	StatLoadAvg,
+	StatDiskAvailable,
 }
 
 var StatMetricsNetworkSpec = []string{
@@ -378,6 +381,13 @@ func AppendLoadAvgString(buf *strings.Builder, indent string, value [3]float64) 
 	buf.WriteString(indent)
 	buf.WriteString("Load Average: ")
 	buf.WriteString(fmt.Sprintf("1min: %.2f, 5min: %.2f, 15min: %.2f", value[0], value[1], value[2]))
+	buf.WriteString("\n")
+}
+
+func AppendDiskAvailableString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Disk Available: ")
+	buf.WriteString(humanSize(value))
 	buf.WriteString("\n")
 }
 
@@ -781,13 +791,14 @@ type HostSpecStat struct {
 }
 
 type HostRealtimeStat struct {
-	CpuUsages    []float64     `json:"cpu_usages"`
-	MemoryUsage  uint64        `json:"memory_usage"`
-	DiskSwap     float64       `json:"disk_swap"`
-	DiskUsage    uint64        `json:"disk_usage"`
-	HostUptime   uint64        `json:"host_uptime"`
-	ServerUptime time.Duration `json:"server_uptime"`
-	LoadAvg      [3]float64    `json:"load_avg"`
+	CpuUsages     []float64     `json:"cpu_usages"`
+	MemoryUsage   uint64        `json:"memory_usage"`
+	DiskSwap      float64       `json:"disk_swap"`
+	DiskUsage     uint64        `json:"disk_usage"`
+	HostUptime    uint64        `json:"host_uptime"`
+	ServerUptime  time.Duration `json:"server_uptime"`
+	LoadAvg       [3]float64    `json:"load_avg"`
+	DiskAvailable uint64        `json:"disk_available"`
 }
 
 type NetworkSpecStat struct {
@@ -1059,6 +1070,9 @@ func (s *HostRealtimeStat) Equal(other *HostRealtimeStat) bool {
 	if s.LoadAvg != other.LoadAvg {
 		return false
 	}
+	if s.DiskAvailable != other.DiskAvailable {
+		return false
+	}
 	return true
 }
 
@@ -1070,6 +1084,7 @@ func (s *HostRealtimeStat) AppendString(buf *strings.Builder, indent string) {
 	AppendHostUptimeString(buf, indent, s.HostUptime)
 	AppendServerUptimeString(buf, indent, s.ServerUptime)
 	AppendLoadAvgString(buf, indent, s.LoadAvg)
+	AppendDiskAvailableString(buf, indent, s.DiskAvailable)
 }
 
 func (s *NetworkSpecStat) Equal(other *NetworkSpecStat) bool {

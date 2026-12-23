@@ -38,7 +38,7 @@ and can enroll any name of that type until it expires.
 ## A node that is not declared
 
 The control plane raises the alert `undeclared_node` for a node that holds a certificate
-but is not in the inventory, connected or not; nodewatch reports the connected ones
+but is not in the inventory, connected or not; nodewatch sends it to the operator
 (`undeclared`). So a delete without its `retire` shows. Either declare the node or retire
 it.
 

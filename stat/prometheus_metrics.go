@@ -114,6 +114,7 @@ type PromMetrics struct {
 	CpuUsages                               []float64
 	MemoryUsage                             uint64
 	DiskUsage                               uint64
+	DiskAvailable                           uint64
 	DiskSwap                                float64
 	ServerUptime                            float64
 	LoadAvg                                 [3]float64
@@ -281,6 +282,7 @@ func (s *PromMetrics) UpdateHostRealtimeStat(stat *HostRealtimeStat) {
 	s.CpuUsages = stat.CpuUsages
 	s.MemoryUsage = stat.MemoryUsage
 	s.DiskUsage = stat.DiskUsage
+	s.DiskAvailable = stat.DiskAvailable
 	s.DiskSwap = stat.DiskSwap
 	s.ServerUptime = stat.ServerUptime.Seconds()
 	s.LoadAvg = stat.LoadAvg
@@ -731,6 +733,7 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_memory_usage_bytes", "Memory usage in bytes", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.MemoryUsage), s.CommonName)
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_disk_usage_bytes", "Disk usage in bytes", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.DiskUsage), s.CommonName)
+	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_disk_available_bytes", "Disk space in bytes that processes other than root can still use", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.DiskAvailable), s.CommonName)
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_disk_swap_percentage", "Disk swap usage percentage", []string{"instance"}, nil), prometheus.GaugeValue, s.DiskSwap, s.CommonName)
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_server_uptime_seconds", "Server uptime in seconds", []string{"instance"}, nil), prometheus.GaugeValue, s.ServerUptime, s.CommonName)
 	for i, v := range s.LoadAvg {

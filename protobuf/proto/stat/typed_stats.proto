@@ -48,6 +48,7 @@ message HostRealtimeStat {
     uint64 host_uptime = 5;
     int64 server_uptime = 6;
     repeated double load_avg = 7;
+    uint64 disk_available = 8;
 }
 
 message NetworkSpecStat {

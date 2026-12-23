@@ -346,6 +346,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	auditTrace := fs.Bool("audit", false, "print the full ABAC policy evaluation (resolved attribute values + per-condition results + decision) to stderr — use to see why a request is allowed/denied")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain: the authority-tree root + cert CommonName suffix. MUST match every client and dataplane agent's --ca-domain.")
 	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Set it before declaring a wasm_module with can_block_sources (docs/source-block-verdicts.md). Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected.")
+	alertDiskPct := fs.Float64("alert-disk-low-pct", alert.DefaultDiskLowPct, "alert disk_low when less than this percentage of a node's root filesystem is available, and less than --alert-disk-low-bytes; critical at half; 0 = the default, negative = never")
+	alertDiskBytes := fs.Uint64("alert-disk-low-bytes", alert.DefaultDiskLowBytes, "see --alert-disk-low-pct; 0 = the default")
+	alertMemoryPct := fs.Float64("alert-memory-low-pct", alert.DefaultMemoryLowPct, "alert memory_low when less than this percentage of a node's memory is available, and less than --alert-memory-low-bytes; critical at half; 0 = the default, negative = never")
+	alertMemoryBytes := fs.Uint64("alert-memory-low-bytes", alert.DefaultMemoryLowBytes, "see --alert-memory-low-pct; 0 = the default")
 	cplaneFileMaxBytes := fs.Int64("cplane-file-max-bytes", cplanefile.DefaultMaxFileBytes, "largest file one cplane-file upload may carry, in bytes")
 	cplaneFileMaxTotalBytes := fs.Int64("cplane-file-max-total-bytes", cplanefile.DefaultMaxTotalBytes, "most bytes the cplane-file store may hold, counting each distinct content once (previous versions included); an upload that would exceed it is refused")
 	backupRecipientsFile := fs.String("backup-recipients", "", "file of age recipients (public keys, one per line) that `cli --backup` archives are encrypted to. Keep the matching identity off this host. Empty (default): the backup op is refused.")
@@ -918,7 +922,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterConnection(mgr, gd, &connection.Handlers{Endpoint: ep, Broker: broker})
 	// alert: deterministic evaluator over broker / stat cache / reconcile status / CA cert
 	// validity. Logs transitions (so they hit the log feed) and exposes the active set.
-	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses, UndeclaredNodes: expectedNodes.Undeclared}
+	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses, UndeclaredNodes: expectedNodes.Undeclared,
+		DiskLowPct: *alertDiskPct, DiskLowBytes: *alertDiskBytes, MemoryLowPct: *alertMemoryPct, MemoryLowBytes: *alertMemoryBytes}
 	safe.Go(logger, "alert-evaluator", func() { alertEval.Run(ctx, 30*time.Second) })
 	service.RegisterAlert(mgr, gd, &alertsvc.Handlers{Eval: alertEval})
 	service.RegisterCplaneFile(mgr, gd, &cplanefile.Handlers{Store: cplaneFiles, InUse: func(name string) []string {

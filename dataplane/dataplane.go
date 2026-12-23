@@ -608,8 +608,8 @@ func storePath(fileDir, name string) string {
 }
 
 // StreamStats streams a StatBatch every 2s until the control plane closes it. The
-// base Stats carries node identity + this binary's build + the host's CPU
-// count and memory + host realtime (and the
+// base Stats carries node identity + this binary's build + the host's capacity (CPU
+// count, memory, size of /) + host realtime (and the
 // latest RTT if a Pong has been observed); the Hooks supply any per-dp extra Stats
 // entries.
 func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.DataplaneServiceStreamStatsServerStream) error {
@@ -622,15 +622,15 @@ func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.Da
 			return ctx.Err()
 		case <-ticker.C:
 			base := s.identityStats(build)
-			// What this node has of CPU and memory: the control plane compares the
-			// limits of its containers with it, and by the architecture tells whether
+			// What this node has of CPU, memory and disk: the control plane compares the
+			// limits of its containers and what is left (alert) with it, and by the architecture tells whether
 			// two nodes must have the same image (service/container/images.go).
 			spec, err := stat.GetHostCapacity()
 			if err != nil {
 				s.logger.Warn("StreamStats: GetHostCapacity", "error", err)
 			}
 			base.HostSpec = spec
-			// Realtime host metrics (CPU / mem / load + uptime). On error fall back to
+			// Realtime host metrics (CPU / mem / disk / load + uptime). On error fall back to
 			// uptime-only so the batch still flows.
 			if hr, err := stat.GetMachineStat(); err != nil {
 				s.logger.Warn("StreamStats: GetMachineStat", "error", err)
