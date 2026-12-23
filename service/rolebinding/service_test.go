@@ -75,7 +75,7 @@ func TestRolesOf(t *testing.T) {
 }
 
 func TestApplyRefuses(t *testing.T) {
-	s, _ := newService()
+	s, c := newService()
 	for _, tc := range []struct{ name, cn, role, expires, reason, want string }{
 		{"x", deploy, "admin", Never, "r", `grant_role "admin" cannot be granted`},
 		{"x", deploy, "root_issuer_bot", Never, "r", "cannot be granted"},
@@ -91,6 +91,7 @@ func TestApplyRefuses(t *testing.T) {
 		{"x", deploy, "monitor", "", "r", "expires_at is required"},
 		{"x", deploy, "monitor", "-1h", "r", "not in the future"},
 		{"x", deploy, "monitor", "2026-11-30T00:00:00Z", "r", "not in the future"},
+		{"x", deploy, "monitor", "9999-12-31T23:59:59-01:00", "r", "year 9999"},
 		{"x", deploy, "monitor", "tomorrow", "r", "want an RFC 3339"},
 		{"x", deploy, "monitor", Never, " ", "reason is required"},
 		{"x", deploy, "monitor", Never, strings.Repeat("r", MaxReasonLen+1), "longer"},
@@ -106,6 +107,38 @@ func TestApplyRefuses(t *testing.T) {
 	if n := len(s.Handlers.store); n != 0 {
 		t.Errorf("%d refused bindings were stored", n)
 	}
+	// The last time that can be stored is accepted: it reads back and grants its role.
+	if err := bind(s, "last", deploy, "viewer", "9999-12-31T23:59:59Z"); err != nil {
+		t.Fatalf("9999-12-31T23:59:59Z: %v", err)
+	}
+	got := s.Handlers.store["last"].ExpiresAt
+	if got != "9999-12-31T23:59:59Z" {
+		t.Errorf("stored %q, want 9999-12-31T23:59:59Z", got)
+	}
+	if gone, err := expired(got, start); err != nil || gone {
+		t.Errorf("expired(%q) at the start = %v, %v: want it to read back and not be expired", got, gone, err)
+	}
+	wantRoles(t, s, deploy, "monitor", "monitor", "viewer")
+	// The same wall clock time in a zone behind UTC is in the year 10000 in UTC: it is
+	// refused, not stored as a time nothing can read back.
+	if err := bind(s, "last", deploy, "viewer", "9999-12-31T23:59:59-01:00"); err == nil {
+		t.Error("9999-12-31T23:59:59-01:00 was accepted: it stores 10000-01-01T00:59:59Z, which time.Parse refuses")
+	}
+	if _, ok := s.Handlers.store["last"]; !ok {
+		t.Fatal("the accepted boundary binding is gone")
+	}
+	// It is not gone early, and it does end at its own instant: a binding stored at the end
+	// of year 9999 is one the sweep can delete, not one that lingers unreadable.
+	s.removeExpired(context.Background())
+	if _, ok := s.Handlers.store["last"]; !ok {
+		t.Fatal("the boundary binding was removed before its expiry")
+	}
+	c.t = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	s.removeExpired(context.Background())
+	if _, ok := s.Handlers.store["last"]; ok {
+		t.Error("the boundary binding did not end at its expiry")
+	}
+	c.t = start
 	if err := bind(s, "x", deploy, "monitor", "8h"); err != nil {
 		t.Fatal(err)
 	}

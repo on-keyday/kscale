@@ -130,6 +130,12 @@ func parseExpiry(v string, now time.Time) (string, error) {
 	}
 	// Stored to the second: check what is stored.
 	t = t.UTC().Truncate(time.Second)
+	// A stored expires_at is read back with time.Parse(time.RFC3339), which takes a four
+	// digit year: an instant past the end of year 9999 would be stored as a time nothing can
+	// read, so it grants nothing yet the sweep cannot end it either.
+	if t.Year() > 9999 {
+		return "", fmt.Errorf("expires_at %q is %s in UTC: later than the end of year 9999, which is as far as an expiry is stored", v, t.Format(time.RFC3339))
+	}
 	if !t.After(now) {
 		return "", fmt.Errorf("expires_at %s is not in the future", t.Format(time.RFC3339))
 	}
