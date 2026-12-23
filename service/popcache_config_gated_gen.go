@@ -50,11 +50,19 @@ func (s *PopcacheConfigGated) authorize(ctx context.Context, action string, args
 	return nil
 }
 
-func (s *PopcacheConfigGated) Apply(ctx context.Context, req *pbaccess.ResourcePopcacheConfigActionApplyArgsDTO) (*pbaccess.ResourcePopcacheConfigActionApplyResponseDTO, error) {
+func (s *PopcacheConfigGated) Apply(ctx context.Context, req *pbaccess.ResourcePopcacheConfigActionApplyArgsDTO) (resp *pbaccess.ResourcePopcacheConfigActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "popcache_config", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("origin", req.Origin), access.NewAttribute("http_port", int64(req.HttpPort)), access.NewAttribute("https_port", int64(req.HttpsPort)), access.NewAttribute("http3_port", int64(req.Http3Port)), access.NewAttribute("wasm_compute_default_ms", int64(req.WasmComputeDefaultMs)), access.NewAttribute("wasm_compute_max_ms", int64(req.WasmComputeMaxMs)), access.NewAttribute("cert_path", req.CertPath), access.NewAttribute("key_path", req.KeyPath), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *PopcacheConfigGated) Get(ctx context.Context, req *pbaccess.ResourcePopcacheConfigActionGetArgsDTO) (*pbaccess.ResourcePopcacheConfigActionGetResponseDTO, error) {

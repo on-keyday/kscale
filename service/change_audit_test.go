@@ -1,0 +1,223 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"testing"
+
+	"github.com/on-keyday/kscale/access"
+	"github.com/on-keyday/kscale/access/audit"
+	"github.com/on-keyday/kscale/access/predefined"
+	"github.com/on-keyday/kscale/desiredstate"
+	"github.com/on-keyday/kscale/peer"
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/service"
+)
+
+const domain = "kscale.local"
+
+// recorder keeps the change records and drops the rest.
+type recorder struct {
+	audit.Audit
+	changes []audit.ChangeRecord
+}
+
+func newRecorder() *recorder { return &recorder{Audit: audit.NewLoggerAudit(io.Discard)} }
+
+func (r *recorder) RecordChange(c *audit.ChangeRecord) { r.changes = append(r.changes, *c) }
+
+// last returns the only record made since the previous call.
+func (r *recorder) last(t *testing.T) audit.ChangeRecord {
+	t.Helper()
+	if len(r.changes) != 1 {
+		t.Fatalf("%d change records, want 1: %+v", len(r.changes), r.changes)
+	}
+	c := r.changes[0]
+	r.changes = nil
+	return c
+}
+
+// caller returns a root authority and a context whose peer is authenticated under
+// admin.ca.manager with the given role, as the control plane builds it.
+func caller(t *testing.T, role string) (access.RootAuthority, context.Context, string) {
+	t.Helper()
+	cn := role + ".manager.ca.admin." + domain
+	root := access.NewRootAuthority(domain)
+	fn, err := access.ParseCommonNameToFullNameStrict(cn, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := root.CreateLeafDescendant(fn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := access.NewUserContext(leaf, []access.Attribute{
+		access.NewAttribute("application", role),
+		access.NewAttribute("roles", []string{role}),
+	})
+	return root, peer.WithPeer(context.Background(), peer.NewPeer(nil, access.NewContextCollector().CollectUser(user))), cn
+}
+
+type fakeNodeFile struct {
+	pb.NodeFileServiceServer
+	err    error
+	stored bool // Apply returns the object next to err
+	panic  bool
+	calls  int
+}
+
+func (f *fakeNodeFile) Apply(_ context.Context, req *pbaccess.ResourceNodeFileActionApplyArgsDTO) (*pbaccess.ResourceNodeFileActionApplyResponseDTO, error) {
+	f.calls++
+	if f.panic {
+		panic("boom")
+	}
+	if f.err != nil && !f.stored {
+		return nil, f.err
+	}
+	return &pbaccess.ResourceNodeFileActionApplyResponseDTO{Name: req.Name, Revision: 42}, f.err
+}
+
+func (f *fakeNodeFile) Delete(_ context.Context, req *pbaccess.ResourceNodeFileActionDeleteArgsDTO) (*pbaccess.ResourceNodeFileActionDeleteResponseDTO, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &pbaccess.ResourceNodeFileActionDeleteResponseDTO{Name: req.Name}, nil
+}
+
+func (f *fakeNodeFile) List(context.Context, *pbaccess.ResourceNodeFileActionListArgsDTO) (*pbaccess.ResourceNodeFileActionListResponseDTO, error) {
+	return &pbaccess.ResourceNodeFileActionListResponseDTO{}, nil
+}
+
+func nodeFileGate(root access.RootAuthority, inner *fakeNodeFile, rec *recorder) *service.NodeFileGated {
+	return &service.NodeFileGated{
+		Inner:      inner,
+		Controller: access.NewAccessController(predefined.PolicyMap),
+		Resource:   predefined.ResourceMap()[predefined.ResourceNodeFile],
+		Root:       root,
+		Audit:      rec,
+	}
+}
+
+func TestNodeFileChangesAreRecorded(t *testing.T) {
+	failure := errors.New("disk full")
+	conflict := fmt.Errorf("node_file: %w", desiredstate.ErrConflict)
+	for _, c := range []struct {
+		name, role string
+		innerErr   error
+		outcome    audit.ChangeOutcome
+	}{
+		{"allowed", "admin", nil, audit.ChangeAllowed},
+		{"denied", "viewer", nil, audit.ChangeDenied},
+		{"conflict", "admin", conflict, audit.ChangeConflict},
+		{"failed", "admin", failure, audit.ChangeFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, ctx, cn := caller(t, c.role)
+			inner, rec := &fakeNodeFile{err: c.innerErr}, newRecorder()
+			g := nodeFileGate(root, inner, rec)
+			check := func(action string, revision uint64, err error) {
+				t.Helper()
+				got := rec.last(t)
+				if (err == nil) != (c.outcome == audit.ChangeAllowed) {
+					t.Errorf("%s: err = %v", action, err)
+				}
+				if got.Err != err {
+					t.Errorf("%s: recorded error %v, returned %v", action, got.Err, err)
+				}
+				got.Err = nil
+				want := audit.ChangeRecord{Caller: cn, Resource: "node_file", Action: action, Key: "motd", ExpectRevision: 41, Outcome: c.outcome, Revision: revision}
+				if got != want {
+					t.Errorf("%s: recorded %+v, want %+v", action, got, want)
+				}
+			}
+			var revision uint64
+			if c.outcome == audit.ChangeAllowed {
+				revision = 42
+			}
+			_, err := g.Apply(ctx, &pbaccess.ResourceNodeFileActionApplyArgsDTO{Name: "motd", ExpectRevision: 41})
+			check("apply", revision, err)
+			_, err = g.Delete(ctx, &pbaccess.ResourceNodeFileActionDeleteArgsDTO{Name: "motd", ExpectRevision: 41})
+			check("delete", 0, err)
+			if ran := inner.calls > 0; ran == (c.outcome == audit.ChangeDenied) {
+				t.Errorf("inner ran %d times", inner.calls)
+			}
+		})
+	}
+}
+
+// The generated stores return the stored object next to the error when the push to
+// a node failed: the record says which revision was stored.
+func TestStoredButUndeliveredChangeKeepsItsRevision(t *testing.T) {
+	root, ctx, _ := caller(t, "admin")
+	rec := newRecorder()
+	inner := &fakeNodeFile{err: errors.New("push to node1 failed"), stored: true}
+	if _, err := nodeFileGate(root, inner, rec).Apply(ctx, &pbaccess.ResourceNodeFileActionApplyArgsDTO{Name: "motd"}); err == nil {
+		t.Error("the push error was lost")
+	}
+	if got := rec.last(t); got.Outcome != audit.ChangeFailed || got.Revision != 42 {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+func TestUnauthenticatedChangeIsRecorded(t *testing.T) {
+	root, _, _ := caller(t, "admin")
+	rec := newRecorder()
+	if _, err := nodeFileGate(root, &fakeNodeFile{}, rec).Apply(context.Background(), &pbaccess.ResourceNodeFileActionApplyArgsDTO{Name: "motd"}); err == nil {
+		t.Error("allowed without a peer")
+	}
+	if got := rec.last(t); got.Caller != "" || got.Outcome != audit.ChangeDenied {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+// A panic after the gate passed may have changed something: it must not go
+// unrecorded, nor read as a success.
+func TestPanickingChangeIsRecordedAsFailed(t *testing.T) {
+	root, ctx, _ := caller(t, "admin")
+	rec := newRecorder()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the gate swallowed the panic")
+			}
+		}()
+		_, _ = nodeFileGate(root, &fakeNodeFile{panic: true}, rec).Apply(ctx, &pbaccess.ResourceNodeFileActionApplyArgsDTO{Name: "motd"})
+	}()
+	if got := rec.last(t); got.Outcome != audit.ChangeFailed {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+func TestReadsAreNotRecorded(t *testing.T) {
+	root, ctx, _ := caller(t, "admin")
+	rec := newRecorder()
+	if _, err := nodeFileGate(root, &fakeNodeFile{}, rec).List(ctx, &pbaccess.ResourceNodeFileActionListArgsDTO{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.changes) != 0 {
+		t.Errorf("a list was recorded: %+v", rec.changes)
+	}
+}
+
+// A request refused while its value is put in canonical form (before the policy
+// runs) is a denied change too.
+func TestRefusedPolicyValueIsRecorded(t *testing.T) {
+	root, ctx, _ := caller(t, "admin")
+	rec := newRecorder()
+	g := &service.OpenPortGated{
+		Controller: access.NewAccessController(predefined.PolicyMap),
+		Resource:   predefined.ResourceMap()[predefined.ResourceOpenPort],
+		Root:       root,
+		Audit:      rec,
+	}
+	if _, err := g.Apply(ctx, &pbaccess.ResourceOpenPortActionApplyArgsDTO{AclName: "web", Ports: []string{"not a port"}}); err == nil {
+		t.Error("allowed")
+	}
+	if got := rec.last(t); got.Key != "web" || got.Outcome != audit.ChangeDenied || got.Err == nil {
+		t.Errorf("recorded %+v", got)
+	}
+}

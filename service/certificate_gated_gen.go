@@ -64,18 +64,28 @@ func (s *CertificateGated) Get(ctx context.Context, req *pbaccess.ResourceCertif
 	return s.Inner.Get(ctx, req)
 }
 
-func (s *CertificateGated) Delete(ctx context.Context, req *pbaccess.ResourceCertificateActionDeleteArgsDTO) (*pbaccess.ResourceCertificateActionDeleteResponseDTO, error) {
+func (s *CertificateGated) Delete(ctx context.Context, req *pbaccess.ResourceCertificateActionDeleteArgsDTO) (resp *pbaccess.ResourceCertificateActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "certificate", Action: "delete", Key: req.CommonName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
-func (s *CertificateGated) GarbageCollect(ctx context.Context, req *pbaccess.ResourceCertificateActionGarbageCollectArgsDTO) (*pbaccess.ResourceCertificateActionGarbageCollectResponseDTO, error) {
+func (s *CertificateGated) GarbageCollect(ctx context.Context, req *pbaccess.ResourceCertificateActionGarbageCollectArgsDTO) (resp *pbaccess.ResourceCertificateActionGarbageCollectResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "certificate", Action: "garbage_collect", Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "garbage_collect", nil); err != nil {
 		return nil, err
 	}
-	return s.Inner.GarbageCollect(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.GarbageCollect(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *CertificateGated) CaInfo(ctx context.Context, req *pbaccess.ResourceCertificateActionCaInfoArgsDTO) (*pbaccess.ResourceCertificateActionCaInfoResponseDTO, error) {

@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/consts"
+	"github.com/on-keyday/kscale/logbuf"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/proto/stat"
@@ -254,7 +255,7 @@ func formatLogLine(raw, source string) string {
 			tag = a.Value
 			continue
 		}
-		attrs.WriteString(" " + a.Key + "=" + a.Value)
+		attrs.WriteString(" " + a.Key + "=" + logbuf.QuoteValue(a.Value))
 	}
 	ts := ""
 	if r.TimeUnixNano > 0 {

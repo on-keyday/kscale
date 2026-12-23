@@ -50,11 +50,19 @@ func (s *SourceBlockGated) authorize(ctx context.Context, action string, args []
 	return nil
 }
 
-func (s *SourceBlockGated) Apply(ctx context.Context, req *pbaccess.ResourceSourceBlockActionApplyArgsDTO) (*pbaccess.ResourceSourceBlockActionApplyResponseDTO, error) {
+func (s *SourceBlockGated) Apply(ctx context.Context, req *pbaccess.ResourceSourceBlockActionApplyArgsDTO) (resp *pbaccess.ResourceSourceBlockActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "source_block", Action: "apply", Key: req.Prefix, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("prefix", req.Prefix), access.NewAttribute("expires_at", req.ExpiresAt), access.NewAttribute("reason", req.Reason), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *SourceBlockGated) Get(ctx context.Context, req *pbaccess.ResourceSourceBlockActionGetArgsDTO) (*pbaccess.ResourceSourceBlockActionGetResponseDTO, error) {
@@ -71,11 +79,16 @@ func (s *SourceBlockGated) List(ctx context.Context, req *pbaccess.ResourceSourc
 	return s.Inner.List(ctx, req)
 }
 
-func (s *SourceBlockGated) Delete(ctx context.Context, req *pbaccess.ResourceSourceBlockActionDeleteArgsDTO) (*pbaccess.ResourceSourceBlockActionDeleteResponseDTO, error) {
+func (s *SourceBlockGated) Delete(ctx context.Context, req *pbaccess.ResourceSourceBlockActionDeleteArgsDTO) (resp *pbaccess.ResourceSourceBlockActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "source_block", Action: "delete", Key: req.Prefix, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("prefix", req.Prefix), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *SourceBlockGated) Diff(ctx context.Context, req *pbaccess.ResourceSourceBlockActionDiffArgsDTO) (*pbaccess.ResourceSourceBlockActionDiffResponseDTO, error) {

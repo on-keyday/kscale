@@ -50,16 +50,26 @@ func (s *BootstrapTokenGated) authorize(ctx context.Context, action string, args
 	return nil
 }
 
-func (s *BootstrapTokenGated) Issue(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionIssueArgsDTO) (*pbaccess.ResourceBootstrapTokenActionIssueResponseDTO, error) {
+func (s *BootstrapTokenGated) Issue(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionIssueArgsDTO) (resp *pbaccess.ResourceBootstrapTokenActionIssueResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "bootstrap_token", Action: "issue", Key: req.Domain, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "issue", []access.Attribute{access.NewAttribute("duration", req.Duration), access.NewAttribute("appName", req.AppName), access.NewAttribute("domain", req.Domain), access.NewAttribute("expires_period", req.ExpiresPeriod)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Issue(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Issue(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
-func (s *BootstrapTokenGated) Revoke(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionRevokeArgsDTO) (*pbaccess.ResourceBootstrapTokenActionRevokeResponseDTO, error) {
+func (s *BootstrapTokenGated) Revoke(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionRevokeArgsDTO) (resp *pbaccess.ResourceBootstrapTokenActionRevokeResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "bootstrap_token", Action: "revoke", Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "revoke", []access.Attribute{access.NewAttribute("token", req.Token)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Revoke(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Revoke(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

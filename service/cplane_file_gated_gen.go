@@ -50,11 +50,16 @@ func (s *CplaneFileGated) authorize(ctx context.Context, action string, args []a
 	return nil
 }
 
-func (s *CplaneFileGated) Upload(ctx context.Context, req *pbaccess.ResourceCplaneFileActionUploadArgsDTO) (*pbaccess.ResourceCplaneFileActionUploadResponseDTO, error) {
+func (s *CplaneFileGated) Upload(ctx context.Context, req *pbaccess.ResourceCplaneFileActionUploadArgsDTO) (resp *pbaccess.ResourceCplaneFileActionUploadResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "cplane_file", Action: "upload", Key: req.FileName, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "upload", []access.Attribute{access.NewAttribute("file_name", req.FileName), access.NewAttribute("expect_digest", req.ExpectDigest)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Upload(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Upload(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *CplaneFileGated) Get(ctx context.Context, req *pbaccess.ResourceCplaneFileActionGetArgsDTO) (*pbaccess.ResourceCplaneFileActionGetResponseDTO, error) {
@@ -64,11 +69,16 @@ func (s *CplaneFileGated) Get(ctx context.Context, req *pbaccess.ResourceCplaneF
 	return s.Inner.Get(ctx, req)
 }
 
-func (s *CplaneFileGated) Restore(ctx context.Context, req *pbaccess.ResourceCplaneFileActionRestoreArgsDTO) (*pbaccess.ResourceCplaneFileActionRestoreResponseDTO, error) {
+func (s *CplaneFileGated) Restore(ctx context.Context, req *pbaccess.ResourceCplaneFileActionRestoreArgsDTO) (resp *pbaccess.ResourceCplaneFileActionRestoreResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "cplane_file", Action: "restore", Key: req.FileName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "restore", []access.Attribute{access.NewAttribute("file_name", req.FileName), access.NewAttribute("sha256", req.Sha256), access.NewAttribute("expect_digest", req.ExpectDigest)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Restore(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Restore(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *CplaneFileGated) List(ctx context.Context, req *pbaccess.ResourceCplaneFileActionListArgsDTO) (*pbaccess.ResourceCplaneFileActionListResponseDTO, error) {
@@ -78,9 +88,14 @@ func (s *CplaneFileGated) List(ctx context.Context, req *pbaccess.ResourceCplane
 	return s.Inner.List(ctx, req)
 }
 
-func (s *CplaneFileGated) Delete(ctx context.Context, req *pbaccess.ResourceCplaneFileActionDeleteArgsDTO) (*pbaccess.ResourceCplaneFileActionDeleteResponseDTO, error) {
+func (s *CplaneFileGated) Delete(ctx context.Context, req *pbaccess.ResourceCplaneFileActionDeleteArgsDTO) (resp *pbaccess.ResourceCplaneFileActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "cplane_file", Action: "delete", Key: req.FileName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("file_name", req.FileName)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

@@ -50,11 +50,16 @@ func (s *SecretGated) authorize(ctx context.Context, action string, args []acces
 	return nil
 }
 
-func (s *SecretGated) Apply(ctx context.Context, req *pbaccess.ResourceSecretActionApplyArgsDTO) (*pbaccess.ResourceSecretActionApplyResponseDTO, error) {
+func (s *SecretGated) Apply(ctx context.Context, req *pbaccess.ResourceSecretActionApplyArgsDTO) (resp *pbaccess.ResourceSecretActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "secret", Action: "apply", Key: req.Name, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("length", int64(req.Length))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *SecretGated) List(ctx context.Context, req *pbaccess.ResourceSecretActionListArgsDTO) (*pbaccess.ResourceSecretActionListResponseDTO, error) {
@@ -64,11 +69,16 @@ func (s *SecretGated) List(ctx context.Context, req *pbaccess.ResourceSecretActi
 	return s.Inner.List(ctx, req)
 }
 
-func (s *SecretGated) Delete(ctx context.Context, req *pbaccess.ResourceSecretActionDeleteArgsDTO) (*pbaccess.ResourceSecretActionDeleteResponseDTO, error) {
+func (s *SecretGated) Delete(ctx context.Context, req *pbaccess.ResourceSecretActionDeleteArgsDTO) (resp *pbaccess.ResourceSecretActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "secret", Action: "delete", Key: req.Name, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *SecretGated) Get(ctx context.Context, req *pbaccess.ResourceSecretActionGetArgsDTO) (*pbaccess.ResourceSecretActionGetResponseDTO, error) {

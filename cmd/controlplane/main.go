@@ -545,7 +545,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// $env.authority.system.dp.popcache actually resolves to.
 		auditWriter = os.Stderr
 	}
-	auditLog := audit.NewLoggerAudit(auditWriter)
+	// Changes (apply, delete, ...) are always recorded, in the CP's own log.
+	auditLog := audit.WithChangeLog(audit.NewLoggerAudit(auditWriter), logger)
 
 	mgr := rpc.NewRPCManager()
 	// gd bundles the singletons every gated adapter needs; the generated

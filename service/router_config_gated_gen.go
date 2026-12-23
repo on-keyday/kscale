@@ -50,11 +50,19 @@ func (s *RouterConfigGated) authorize(ctx context.Context, action string, args [
 	return nil
 }
 
-func (s *RouterConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceRouterConfigActionApplyArgsDTO) (*pbaccess.ResourceRouterConfigActionApplyResponseDTO, error) {
+func (s *RouterConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceRouterConfigActionApplyArgsDTO) (resp *pbaccess.ResourceRouterConfigActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "router_config", Action: "apply", Key: req.Node, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("hostname", req.Hostname), access.NewAttribute("username", req.Username), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *RouterConfigGated) Get(ctx context.Context, req *pbaccess.ResourceRouterConfigActionGetArgsDTO) (*pbaccess.ResourceRouterConfigActionGetResponseDTO, error) {

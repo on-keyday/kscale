@@ -50,11 +50,19 @@ func (s *MtuGated) authorize(ctx context.Context, action string, args []access.A
 	return nil
 }
 
-func (s *MtuGated) Apply(ctx context.Context, req *pbaccess.ResourceMtuActionApplyArgsDTO) (*pbaccess.ResourceMtuActionApplyResponseDTO, error) {
+func (s *MtuGated) Apply(ctx context.Context, req *pbaccess.ResourceMtuActionApplyArgsDTO) (resp *pbaccess.ResourceMtuActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "mtu", Action: "apply", Key: req.Node, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("mtu", req.Mtu), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *MtuGated) List(ctx context.Context, req *pbaccess.ResourceMtuActionListArgsDTO) (*pbaccess.ResourceMtuActionListResponseDTO, error) {
@@ -64,11 +72,16 @@ func (s *MtuGated) List(ctx context.Context, req *pbaccess.ResourceMtuActionList
 	return s.Inner.List(ctx, req)
 }
 
-func (s *MtuGated) Delete(ctx context.Context, req *pbaccess.ResourceMtuActionDeleteArgsDTO) (*pbaccess.ResourceMtuActionDeleteResponseDTO, error) {
+func (s *MtuGated) Delete(ctx context.Context, req *pbaccess.ResourceMtuActionDeleteArgsDTO) (resp *pbaccess.ResourceMtuActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "mtu", Action: "delete", Key: req.Node, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *MtuGated) Get(ctx context.Context, req *pbaccess.ResourceMtuActionGetArgsDTO) (*pbaccess.ResourceMtuActionGetResponseDTO, error) {

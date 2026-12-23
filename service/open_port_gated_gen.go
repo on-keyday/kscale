@@ -51,7 +51,9 @@ func (s *OpenPortGated) authorize(ctx context.Context, action string, args []acc
 	return nil
 }
 
-func (s *OpenPortGated) Apply(ctx context.Context, req *pbaccess.ResourceOpenPortActionApplyArgsDTO) (*pbaccess.ResourceOpenPortActionApplyResponseDTO, error) {
+func (s *OpenPortGated) Apply(ctx context.Context, req *pbaccess.ResourceOpenPortActionApplyArgsDTO) (resp *pbaccess.ResourceOpenPortActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "open_port", Action: "apply", Key: req.AclName, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	pvPorts, err := openport.PolicyPorts(req.Ports)
 	if err != nil {
 		err = fmt.Errorf("permission denied: %s: %w", "ports", err)
@@ -60,7 +62,13 @@ func (s *OpenPortGated) Apply(ctx context.Context, req *pbaccess.ResourceOpenPor
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("acl_name", req.AclName), access.NewAttribute("ports", pvPorts), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *OpenPortGated) List(ctx context.Context, req *pbaccess.ResourceOpenPortActionListArgsDTO) (*pbaccess.ResourceOpenPortActionListResponseDTO, error) {
@@ -70,11 +78,16 @@ func (s *OpenPortGated) List(ctx context.Context, req *pbaccess.ResourceOpenPort
 	return s.Inner.List(ctx, req)
 }
 
-func (s *OpenPortGated) Delete(ctx context.Context, req *pbaccess.ResourceOpenPortActionDeleteArgsDTO) (*pbaccess.ResourceOpenPortActionDeleteResponseDTO, error) {
+func (s *OpenPortGated) Delete(ctx context.Context, req *pbaccess.ResourceOpenPortActionDeleteArgsDTO) (resp *pbaccess.ResourceOpenPortActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "open_port", Action: "delete", Key: req.AclName, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("acl_name", req.AclName), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *OpenPortGated) Get(ctx context.Context, req *pbaccess.ResourceOpenPortActionGetArgsDTO) (*pbaccess.ResourceOpenPortActionGetResponseDTO, error) {

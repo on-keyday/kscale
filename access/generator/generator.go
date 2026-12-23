@@ -108,6 +108,67 @@ type Action struct {
 	// still works via the legacy stream path
 	// (ksdk notes/ai/2026_06_02_admin_shell_rpc_design.md Phase 2c).
 	RpcSkip bool `json:"rpc_skip,omitempty"`
+	// AuditKey names the args that identify the object this action changes, for the
+	// change record the generated gate writes (joined with "/"). Default: the
+	// schema's key. Needed only on hand-declared actions of a resource whose key is
+	// not among their args. A secret-bearing arg must not be named here.
+	AuditKey StringOrArray `json:"audit_key,omitempty"`
+}
+
+// readOnlyActions are the actions that change nothing, so the gate writes no change
+// record for them: the standard read verbs, and "resource.action" for the others.
+// Reads are listed rather than changes, so that a new action is recorded until
+// someone says here that it only reads. (acme list and get-cert register an ACME
+// account when none is stored for the directory; they still count as reads.)
+var readOnlyActions = map[string]bool{
+	"list": true, "get": true, "watch": true, "diff": true,
+	"certificate.ca_info":   true,
+	"logs.tail":             true,
+	"logs.get_level":        true,
+	"acme.get-cert":         true,
+	"container.logs":        true,
+	"control_plane.version": true,
+	"stats.transfer_state":  true,
+	"stats.scrape_metrics":  true,
+}
+
+// recordsChange reports whether the generated gate writes a change record for a.
+// Streaming actions have no single result to record, and are left out.
+func (r *ResourceTemplate) recordsChange(a *Action) bool {
+	return !readOnlyActions[a.Name] && !readOnlyActions[r.Name+"."+a.Name] && !a.isStreamingResponse()
+}
+
+// auditKeyArgs returns the args that identify the object a changes: AuditKey, or
+// the schema's key when a takes it; none otherwise.
+func (r *ResourceTemplate) auditKeyArgs(a *Action) []*ActionArg {
+	names := []string(a.AuditKey)
+	explicit := len(names) > 0
+	if !explicit && r.Schema != nil {
+		names = []string{r.Schema.Key}
+	}
+	var out []*ActionArg
+	for _, name := range names {
+		arg := a.arg(name)
+		switch {
+		case arg == nil && explicit:
+			panic(fmt.Errorf("resource %q action %q: audit_key %q is not among its args", r.Name, a.Name, name))
+		case arg == nil:
+			continue
+		case arg.Sensitive:
+			panic(fmt.Errorf("resource %q action %q: audit key %q is sensitive", r.Name, a.Name, name))
+		}
+		out = append(out, arg)
+	}
+	return out
+}
+
+func (a *Action) arg(name string) *ActionArg {
+	for i := range a.Args {
+		if a.Args[i].Name == name {
+			return &a.Args[i]
+		}
+	}
+	return nil
 }
 
 // rpcActions returns r's actions that participate in the generated admin RPC

@@ -50,11 +50,16 @@ func (s *WorkloadSecretGated) authorize(ctx context.Context, action string, args
 	return nil
 }
 
-func (s *WorkloadSecretGated) Apply(ctx context.Context, req *pbaccess.ResourceWorkloadSecretActionApplyArgsDTO) (*pbaccess.ResourceWorkloadSecretActionApplyResponseDTO, error) {
+func (s *WorkloadSecretGated) Apply(ctx context.Context, req *pbaccess.ResourceWorkloadSecretActionApplyArgsDTO) (resp *pbaccess.ResourceWorkloadSecretActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "workload_secret", Action: "apply", Key: req.Name, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *WorkloadSecretGated) Get(ctx context.Context, req *pbaccess.ResourceWorkloadSecretActionGetArgsDTO) (*pbaccess.ResourceWorkloadSecretActionGetResponseDTO, error) {
@@ -71,9 +76,14 @@ func (s *WorkloadSecretGated) List(ctx context.Context, req *pbaccess.ResourceWo
 	return s.Inner.List(ctx, req)
 }
 
-func (s *WorkloadSecretGated) Delete(ctx context.Context, req *pbaccess.ResourceWorkloadSecretActionDeleteArgsDTO) (*pbaccess.ResourceWorkloadSecretActionDeleteResponseDTO, error) {
+func (s *WorkloadSecretGated) Delete(ctx context.Context, req *pbaccess.ResourceWorkloadSecretActionDeleteArgsDTO) (resp *pbaccess.ResourceWorkloadSecretActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "workload_secret", Action: "delete", Key: req.Name, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

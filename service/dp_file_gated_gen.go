@@ -57,16 +57,26 @@ func (s *DpFileGated) List(ctx context.Context, req *pbaccess.ResourceDpFileActi
 	return s.Inner.List(ctx, req)
 }
 
-func (s *DpFileGated) Send(ctx context.Context, req *pbaccess.ResourceDpFileActionSendArgsDTO) (*pbaccess.ResourceDpFileActionSendResponseDTO, error) {
+func (s *DpFileGated) Send(ctx context.Context, req *pbaccess.ResourceDpFileActionSendArgsDTO) (resp *pbaccess.ResourceDpFileActionSendResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dp_file", Action: "send", Key: req.CommonName + "/" + req.SaveAs, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "send", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("cplane_file", req.CplaneFile), access.NewAttribute("save_as", req.SaveAs)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Send(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Send(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
-func (s *DpFileGated) Delete(ctx context.Context, req *pbaccess.ResourceDpFileActionDeleteArgsDTO) (*pbaccess.ResourceDpFileActionDeleteResponseDTO, error) {
+func (s *DpFileGated) Delete(ctx context.Context, req *pbaccess.ResourceDpFileActionDeleteArgsDTO) (resp *pbaccess.ResourceDpFileActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dp_file", Action: "delete", Key: req.CommonName + "/" + req.File, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("file", req.File)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

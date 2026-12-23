@@ -50,11 +50,19 @@ func (s *DnsConfigGated) authorize(ctx context.Context, action string, args []ac
 	return nil
 }
 
-func (s *DnsConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigActionApplyArgsDTO) (*pbaccess.ResourceDnsConfigActionApplyResponseDTO, error) {
+func (s *DnsConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigActionApplyArgsDTO) (resp *pbaccess.ResourceDnsConfigActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dns_config", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", int64(req.Port)), access.NewAttribute("domain", req.Domain), access.NewAttribute("mail", req.Mail), access.NewAttribute("api_zone_id", req.ApiZoneId), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *DnsConfigGated) Get(ctx context.Context, req *pbaccess.ResourceDnsConfigActionGetArgsDTO) (*pbaccess.ResourceDnsConfigActionGetResponseDTO, error) {

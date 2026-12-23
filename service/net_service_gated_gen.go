@@ -51,7 +51,9 @@ func (s *NetServiceGated) authorize(ctx context.Context, action string, args []a
 	return nil
 }
 
-func (s *NetServiceGated) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceActionApplyArgsDTO) (*pbaccess.ResourceNetServiceActionApplyResponseDTO, error) {
+func (s *NetServiceGated) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceActionApplyArgsDTO) (resp *pbaccess.ResourceNetServiceActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "net_service", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	pvPorts, err := openport.PolicyPorts(req.Ports)
 	if err != nil {
 		err = fmt.Errorf("permission denied: %s: %w", "ports", err)
@@ -60,7 +62,13 @@ func (s *NetServiceGated) Apply(ctx context.Context, req *pbaccess.ResourceNetSe
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("acl_name", req.AclName), access.NewAttribute("ports", pvPorts), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *NetServiceGated) Get(ctx context.Context, req *pbaccess.ResourceNetServiceActionGetArgsDTO) (*pbaccess.ResourceNetServiceActionGetResponseDTO, error) {
@@ -77,11 +85,16 @@ func (s *NetServiceGated) List(ctx context.Context, req *pbaccess.ResourceNetSer
 	return s.Inner.List(ctx, req)
 }
 
-func (s *NetServiceGated) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceActionDeleteArgsDTO) (*pbaccess.ResourceNetServiceActionDeleteResponseDTO, error) {
+func (s *NetServiceGated) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceActionDeleteArgsDTO) (resp *pbaccess.ResourceNetServiceActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "net_service", Action: "delete", Key: req.Name, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *NetServiceGated) Diff(ctx context.Context, req *pbaccess.ResourceNetServiceActionDiffArgsDTO) (*pbaccess.ResourceNetServiceActionDiffResponseDTO, error) {

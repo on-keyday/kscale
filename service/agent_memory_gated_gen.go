@@ -50,11 +50,19 @@ func (s *AgentMemoryGated) authorize(ctx context.Context, action string, args []
 	return nil
 }
 
-func (s *AgentMemoryGated) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionApplyArgsDTO) (*pbaccess.ResourceAgentMemoryActionApplyResponseDTO, error) {
+func (s *AgentMemoryGated) Apply(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionApplyArgsDTO) (resp *pbaccess.ResourceAgentMemoryActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "agent_memory", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("text", req.Text), access.NewAttribute("writer", req.Writer), access.NewAttribute("verified_at", req.VerifiedAt), access.NewAttribute("verified_by", req.VerifiedBy), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *AgentMemoryGated) Get(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionGetArgsDTO) (*pbaccess.ResourceAgentMemoryActionGetResponseDTO, error) {
@@ -71,9 +79,14 @@ func (s *AgentMemoryGated) List(ctx context.Context, req *pbaccess.ResourceAgent
 	return s.Inner.List(ctx, req)
 }
 
-func (s *AgentMemoryGated) Delete(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionDeleteArgsDTO) (*pbaccess.ResourceAgentMemoryActionDeleteResponseDTO, error) {
+func (s *AgentMemoryGated) Delete(ctx context.Context, req *pbaccess.ResourceAgentMemoryActionDeleteArgsDTO) (resp *pbaccess.ResourceAgentMemoryActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "agent_memory", Action: "delete", Key: req.Name, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

@@ -71,16 +71,26 @@ func (s *DataplaneNodeGated) Watch(ctx context.Context, req *pbaccess.ResourceDa
 	return s.Inner.Watch(ctx, req, stream)
 }
 
-func (s *DataplaneNodeGated) Start(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionStartArgsDTO) (*pbaccess.ResourceDataplaneNodeActionStartResponseDTO, error) {
+func (s *DataplaneNodeGated) Start(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionStartArgsDTO) (resp *pbaccess.ResourceDataplaneNodeActionStartResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dataplane_node", Action: "start", Key: req.CommonName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "start", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Start(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Start(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
-func (s *DataplaneNodeGated) Stop(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionStopArgsDTO) (*pbaccess.ResourceDataplaneNodeActionStopResponseDTO, error) {
+func (s *DataplaneNodeGated) Stop(ctx context.Context, req *pbaccess.ResourceDataplaneNodeActionStopArgsDTO) (resp *pbaccess.ResourceDataplaneNodeActionStopResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dataplane_node", Action: "stop", Key: req.CommonName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "stop", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Stop(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Stop(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

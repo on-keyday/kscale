@@ -50,11 +50,19 @@ func (s *ConnectorGated) authorize(ctx context.Context, action string, args []ac
 	return nil
 }
 
-func (s *ConnectorGated) Apply(ctx context.Context, req *pbaccess.ResourceConnectorActionApplyArgsDTO) (*pbaccess.ResourceConnectorActionApplyResponseDTO, error) {
+func (s *ConnectorGated) Apply(ctx context.Context, req *pbaccess.ResourceConnectorActionApplyArgsDTO) (resp *pbaccess.ResourceConnectorActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "connector", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("service", req.Service), access.NewAttribute("node", req.Node), access.NewAttribute("state", req.State), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *ConnectorGated) Get(ctx context.Context, req *pbaccess.ResourceConnectorActionGetArgsDTO) (*pbaccess.ResourceConnectorActionGetResponseDTO, error) {
@@ -71,9 +79,14 @@ func (s *ConnectorGated) List(ctx context.Context, req *pbaccess.ResourceConnect
 	return s.Inner.List(ctx, req)
 }
 
-func (s *ConnectorGated) Delete(ctx context.Context, req *pbaccess.ResourceConnectorActionDeleteArgsDTO) (*pbaccess.ResourceConnectorActionDeleteResponseDTO, error) {
+func (s *ConnectorGated) Delete(ctx context.Context, req *pbaccess.ResourceConnectorActionDeleteArgsDTO) (resp *pbaccess.ResourceConnectorActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "connector", Action: "delete", Key: req.Name, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

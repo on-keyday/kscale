@@ -50,11 +50,19 @@ func (s *EdgeSiteGated) authorize(ctx context.Context, action string, args []acc
 	return nil
 }
 
-func (s *EdgeSiteGated) Apply(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionApplyArgsDTO) (*pbaccess.ResourceEdgeSiteActionApplyResponseDTO, error) {
+func (s *EdgeSiteGated) Apply(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionApplyArgsDTO) (resp *pbaccess.ResourceEdgeSiteActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "edge_site", Action: "apply", Key: req.Hostname, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("hostname", req.Hostname), access.NewAttribute("cert_path", req.CertPath), access.NewAttribute("key_path", req.KeyPath), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *EdgeSiteGated) Get(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionGetArgsDTO) (*pbaccess.ResourceEdgeSiteActionGetResponseDTO, error) {
@@ -71,11 +79,16 @@ func (s *EdgeSiteGated) List(ctx context.Context, req *pbaccess.ResourceEdgeSite
 	return s.Inner.List(ctx, req)
 }
 
-func (s *EdgeSiteGated) Delete(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionDeleteArgsDTO) (*pbaccess.ResourceEdgeSiteActionDeleteResponseDTO, error) {
+func (s *EdgeSiteGated) Delete(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionDeleteArgsDTO) (resp *pbaccess.ResourceEdgeSiteActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "edge_site", Action: "delete", Key: req.Hostname, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("hostname", req.Hostname), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *EdgeSiteGated) Diff(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionDiffArgsDTO) (*pbaccess.ResourceEdgeSiteActionDiffResponseDTO, error) {

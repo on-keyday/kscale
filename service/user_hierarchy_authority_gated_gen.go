@@ -51,7 +51,9 @@ func (s *UserHierarchyAuthorityGated) authorize(ctx context.Context, action stri
 	return nil
 }
 
-func (s *UserHierarchyAuthorityGated) Create(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionCreateArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionCreateResponseDTO, error) {
+func (s *UserHierarchyAuthorityGated) Create(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionCreateArgsDTO) (resp *pbaccess.ResourceUserHierarchyAuthorityActionCreateResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "user_hierarchy_authority", Action: "create", Key: req.AuthorityName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	pvAuthorityName, err := userhierarchyauthority.PolicyAuthorityName(req.AuthorityName)
 	if err != nil {
 		err = fmt.Errorf("permission denied: %s: %w", "authority_name", err)
@@ -60,7 +62,10 @@ func (s *UserHierarchyAuthorityGated) Create(ctx context.Context, req *pbaccess.
 	if err := s.authorize(ctx, "create", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Create(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Create(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *UserHierarchyAuthorityGated) Get(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionGetArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionGetResponseDTO, error) {
@@ -82,7 +87,9 @@ func (s *UserHierarchyAuthorityGated) List(ctx context.Context, req *pbaccess.Re
 	return s.Inner.List(ctx, req)
 }
 
-func (s *UserHierarchyAuthorityGated) Delete(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionDeleteArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionDeleteResponseDTO, error) {
+func (s *UserHierarchyAuthorityGated) Delete(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionDeleteArgsDTO) (resp *pbaccess.ResourceUserHierarchyAuthorityActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "user_hierarchy_authority", Action: "delete", Key: req.AuthorityName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	pvAuthorityName, err := userhierarchyauthority.PolicyAuthorityName(req.AuthorityName)
 	if err != nil {
 		err = fmt.Errorf("permission denied: %s: %w", "authority_name", err)
@@ -91,7 +98,10 @@ func (s *UserHierarchyAuthorityGated) Delete(ctx context.Context, req *pbaccess.
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *UserHierarchyAuthorityGated) Watch(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionWatchArgsDTO, stream *pb.UserHierarchyAuthorityServiceWatchServerStream) error {
@@ -101,7 +111,9 @@ func (s *UserHierarchyAuthorityGated) Watch(ctx context.Context, req *pbaccess.R
 	return s.Inner.Watch(ctx, req, stream)
 }
 
-func (s *UserHierarchyAuthorityGated) Apply(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionApplyArgsDTO) (*pbaccess.ResourceUserHierarchyAuthorityActionApplyResponseDTO, error) {
+func (s *UserHierarchyAuthorityGated) Apply(ctx context.Context, req *pbaccess.ResourceUserHierarchyAuthorityActionApplyArgsDTO) (resp *pbaccess.ResourceUserHierarchyAuthorityActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "user_hierarchy_authority", Action: "apply", Key: req.AuthorityName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	pvAuthorityName, err := userhierarchyauthority.PolicyAuthorityName(req.AuthorityName)
 	if err != nil {
 		err = fmt.Errorf("permission denied: %s: %w", "authority_name", err)
@@ -110,5 +122,8 @@ func (s *UserHierarchyAuthorityGated) Apply(ctx context.Context, req *pbaccess.R
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

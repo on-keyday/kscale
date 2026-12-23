@@ -10,6 +10,7 @@ import (
 
 	"github.com/on-keyday/kscale/agentserve"
 	"github.com/on-keyday/kscale/internal/safe"
+	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -144,7 +145,7 @@ func formatTailEntry(label string, rec *pb.LogRecord) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[%s] %s %s %s", label, time.Unix(0, rec.TimeUnixNano).Format(time.RFC3339), rec.Level, rec.Message)
 	for _, a := range rec.Attrs {
-		fmt.Fprintf(&b, " %s=%s", a.Key, a.Value)
+		fmt.Fprintf(&b, " %s=%s", a.Key, logbuf.QuoteValue(a.Value))
 	}
 	return b.String()
 }

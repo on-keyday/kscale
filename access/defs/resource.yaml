@@ -175,6 +175,7 @@ resources:
           # DataplaneService.Set/GetLogLevel; the CP handles its own in-process.
           - name: set_level
             command_name: set-level
+            audit_key: node
             args:
                 - name: node
                   type: string
@@ -347,6 +348,7 @@ resources:
       actions:
           - name: obtain
             command_name: obtain
+            audit_key: [domain, ca_dir_url]
             args:
                 - name: domain
                   type: string
@@ -388,6 +390,7 @@ resources:
                       type: string
           - name: delete-cert
             command_name: delete-cert
+            audit_key: [domain, ca_dir_url]
             args:
                 - name: domain
                   type: string
@@ -400,6 +403,7 @@ resources:
                       type: string
           - name: delete-account
             command_name: delete-account
+            audit_key: ca_dir_url
             args:
                 - name: ca_dir_url
                   type: string
@@ -1439,6 +1443,7 @@ resources:
       actions:
           - name: issue
             command_name: issue
+            audit_key: domain
             args:
                 - name: duration
                   type: time.Duration
@@ -1464,6 +1469,7 @@ resources:
                       type: string
           - name: revoke
             command_name: revoke
+            # no audit_key: the only arg is the token itself, a secret
             args:
                 - name: token
                   type: string
@@ -1948,6 +1954,7 @@ resources:
       actions:
           - name: upload
             command_name: upload
+            audit_key: file_name
             args:
                 - name: file_name
                   type: string
@@ -2000,6 +2007,7 @@ resources:
           # content it replaces goes to the history.
           - name: restore
             command_name: restore
+            audit_key: file_name
             args:
                 - name: file_name
                   type: string
@@ -2024,6 +2032,7 @@ resources:
                       type: "[]string"
           - name: delete
             command_name: delete
+            audit_key: file_name
             args:
                 - name: file_name
                   type: string
@@ -2055,6 +2064,7 @@ resources:
                       type: "[]string"
           - name: send
             command_name: send
+            audit_key: [common_name, save_as]
             args:
                 - name: common_name
                   type: string
@@ -2068,6 +2078,7 @@ resources:
                       type: string
           - name: delete
             command_name: delete
+            audit_key: [common_name, file]
             args:
                 - name: common_name
                   type: string

@@ -50,11 +50,19 @@ func (s *EdgeCertificateGated) authorize(ctx context.Context, action string, arg
 	return nil
 }
 
-func (s *EdgeCertificateGated) Apply(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionApplyArgsDTO) (*pbaccess.ResourceEdgeCertificateActionApplyResponseDTO, error) {
+func (s *EdgeCertificateGated) Apply(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionApplyArgsDTO) (resp *pbaccess.ResourceEdgeCertificateActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "edge_certificate", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("domains", req.Domains), access.NewAttribute("ca_dir_url", req.CaDirUrl), access.NewAttribute("email", req.Email), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *EdgeCertificateGated) Get(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionGetArgsDTO) (*pbaccess.ResourceEdgeCertificateActionGetResponseDTO, error) {
@@ -71,11 +79,16 @@ func (s *EdgeCertificateGated) List(ctx context.Context, req *pbaccess.ResourceE
 	return s.Inner.List(ctx, req)
 }
 
-func (s *EdgeCertificateGated) Delete(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionDeleteArgsDTO) (*pbaccess.ResourceEdgeCertificateActionDeleteResponseDTO, error) {
+func (s *EdgeCertificateGated) Delete(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionDeleteArgsDTO) (resp *pbaccess.ResourceEdgeCertificateActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "edge_certificate", Action: "delete", Key: req.Name, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *EdgeCertificateGated) Diff(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionDiffArgsDTO) (*pbaccess.ResourceEdgeCertificateActionDiffResponseDTO, error) {

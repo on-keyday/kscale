@@ -50,11 +50,16 @@ func (s *VipGated) authorize(ctx context.Context, action string, args []access.A
 	return nil
 }
 
-func (s *VipGated) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApplyArgsDTO) (*pbaccess.ResourceVipActionApplyResponseDTO, error) {
+func (s *VipGated) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApplyArgsDTO) (resp *pbaccess.ResourceVipActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "vip", Action: "apply", Key: req.Vip, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("vip", req.Vip)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *VipGated) List(ctx context.Context, req *pbaccess.ResourceVipActionListArgsDTO) (*pbaccess.ResourceVipActionListResponseDTO, error) {
@@ -64,11 +69,16 @@ func (s *VipGated) List(ctx context.Context, req *pbaccess.ResourceVipActionList
 	return s.Inner.List(ctx, req)
 }
 
-func (s *VipGated) Delete(ctx context.Context, req *pbaccess.ResourceVipActionDeleteArgsDTO) (*pbaccess.ResourceVipActionDeleteResponseDTO, error) {
+func (s *VipGated) Delete(ctx context.Context, req *pbaccess.ResourceVipActionDeleteArgsDTO) (resp *pbaccess.ResourceVipActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "vip", Action: "delete", Key: req.Vip, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("vip", req.Vip)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *VipGated) Get(ctx context.Context, req *pbaccess.ResourceVipActionGetArgsDTO) (*pbaccess.ResourceVipActionGetResponseDTO, error) {

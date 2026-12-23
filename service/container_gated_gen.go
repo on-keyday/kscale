@@ -50,11 +50,19 @@ func (s *ContainerGated) authorize(ctx context.Context, action string, args []ac
 	return nil
 }
 
-func (s *ContainerGated) Apply(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
+func (s *ContainerGated) Apply(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (resp *pbaccess.ResourceContainerActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "container", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("image", req.Image), access.NewAttribute("command", req.Command), access.NewAttribute("args", req.Args), access.NewAttribute("env", req.Env), access.NewAttribute("mounts", req.Mounts), access.NewAttribute("restart", req.Restart), access.NewAttribute("network", req.Network), access.NewAttribute("ports", req.Ports), access.NewAttribute("volumes", req.Volumes), access.NewAttribute("devices", req.Devices), access.NewAttribute("capabilities", req.Capabilities), access.NewAttribute("env_files", req.EnvFiles), access.NewAttribute("stop_timeout", int64(req.StopTimeout)), access.NewAttribute("local_ports", req.LocalPorts), access.NewAttribute("cpu_limit_millicores", int64(req.CpuLimitMillicores)), access.NewAttribute("memory_limit_bytes", int64(req.MemoryLimitBytes)), access.NewAttribute("secret_env", req.SecretEnv), access.NewAttribute("egress", req.Egress), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("peer_ports", req.PeerPorts), access.NewAttribute("update_deadline", int64(req.UpdateDeadline)), access.NewAttribute("seccomp", req.Seccomp)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	if resp != nil {
+		change.Revision = resp.Revision
+	}
+	return resp, err
 }
 
 func (s *ContainerGated) Get(ctx context.Context, req *pbaccess.ResourceContainerActionGetArgsDTO) (*pbaccess.ResourceContainerActionGetResponseDTO, error) {
@@ -71,11 +79,16 @@ func (s *ContainerGated) List(ctx context.Context, req *pbaccess.ResourceContain
 	return s.Inner.List(ctx, req)
 }
 
-func (s *ContainerGated) Delete(ctx context.Context, req *pbaccess.ResourceContainerActionDeleteArgsDTO) (*pbaccess.ResourceContainerActionDeleteResponseDTO, error) {
+func (s *ContainerGated) Delete(ctx context.Context, req *pbaccess.ResourceContainerActionDeleteArgsDTO) (resp *pbaccess.ResourceContainerActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "container", Action: "delete", Key: req.Name, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *ContainerGated) Diff(ctx context.Context, req *pbaccess.ResourceContainerActionDiffArgsDTO) (*pbaccess.ResourceContainerActionDiffResponseDTO, error) {

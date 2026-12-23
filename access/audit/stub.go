@@ -3,6 +3,7 @@ package audit
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -86,6 +87,13 @@ func (a *stubAudit) RecordRemoteShellStderr(data []byte) {
 func (a *stubAudit) RecordRemoteShellExit(code error) {
 	if a.Writer != nil {
 		fmt.Fprintf(a.Writer, "%s: Remote Shell Exit: Code=%v\n", time.Now().Format(time.RFC3339), code)
+	}
+}
+
+func (a *stubAudit) RecordChange(record *ChangeRecord) {
+	if a.Writer != nil {
+		// The text handler quotes the caller-controlled values and writes the line at once.
+		(&changeLogAudit{handler: slog.NewTextHandler(a.Writer, nil)}).RecordChange(record)
 	}
 }
 

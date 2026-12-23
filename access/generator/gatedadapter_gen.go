@@ -41,6 +41,9 @@ var gatePolicyValueImports = map[string]string{
 // hand-written ({Resource}Handlers, embedding pb.Unimplemented{Resource}ServiceServer
 // so partially-implemented services still satisfy the interface); only the gate
 // is mechanical (kscale charter M4 — replaces the hand-written CaManagementGated).
+//
+// An action that changes something also leaves one audit.ChangeRecord when it
+// ends, however it ends (see recordsChange and service/change_audit.go).
 func GenerateGatedAdapters(input *Input) []GatedAdapterFile {
 	var files []GatedAdapterFile
 	for _, r := range input.Definition.Resources {
@@ -181,7 +184,7 @@ func emitGatedAdapter(w *Writer, r *ResourceTemplate) {
 	w.Printf("}\n\n")
 
 	for _, a := range r.rpcActions() {
-		emitGatedMethod(w, svc, gated, &a)
+		emitGatedMethod(w, r, svc, gated, &a)
 	}
 }
 
@@ -261,7 +264,50 @@ func attrValueExpr(arg *ActionArg) string {
 	}
 }
 
-func emitGatedMethod(w *Writer, svc, gated string, a *Action) {
+// auditKeyExpr is the Go expression for a change record's Key, "" when a has none.
+func auditKeyExpr(r *ResourceTemplate, a *Action) string {
+	var parts []string
+	for _, arg := range r.auditKeyArgs(a) {
+		field := "req." + toCamelCase(arg.Name)
+		if arg.Type != "string" {
+			field = "fmt.Sprint(" + field + ")"
+		}
+		parts = append(parts, field)
+	}
+	return strings.Join(parts, ` + "/" + `)
+}
+
+// emitChangeRecord writes the start of a recorded method: the record, and the
+// deferred write of it. Until the gate passes, the outcome is "denied".
+func emitChangeRecord(w *Writer, r *ResourceTemplate, a *Action) {
+	fields := []string{fmt.Sprintf("Resource: %q", r.Name), fmt.Sprintf("Action: %q", a.Name)}
+	if key := auditKeyExpr(r, a); key != "" {
+		fields = append(fields, "Key: "+key)
+	}
+	for _, name := range []string{expectRevisionArg.Name, expectAbsentArg.Name} {
+		if a.arg(name) != nil {
+			fields = append(fields, toCamelCase(name)+": req."+toCamelCase(name))
+		}
+	}
+	fields = append(fields, "Outcome: audit.ChangeDenied")
+	w.Printf("change := audit.ChangeRecord{%s}\n", strings.Join(fields, ", "))
+	w.Printf("defer func() { recordChange(ctx, s.Audit, &change, err) }()\n")
+}
+
+// returnsRevision reports whether a's response carries the object's new revision.
+func (a *Action) returnsRevision() bool {
+	if a.Response == nil || a.Response.Use != nil {
+		return false
+	}
+	for _, f := range a.Response.Fields {
+		if f.Name == revisionField.Name && f.Type == revisionField.Type {
+			return true
+		}
+	}
+	return false
+}
+
+func emitGatedMethod(w *Writer, r *ResourceTemplate, svc, gated string, a *Action) {
 	method := toCamelCase(a.Name) // CreateUserHierarchyAuthority
 	reqProto := fmt.Sprintf("pbaccess.Resource%sAction%sArgsDTO", svc, method)
 	args := gatedArgsExpr(a)
@@ -290,13 +336,36 @@ func emitGatedMethod(w *Writer, svc, gated string, a *Action) {
 		retType = fmt.Sprintf("pbaccess.Resource%sAction%sResponseDTO", svc, method)
 	}
 
-	w.Printf("func (s *%s) %s(ctx context.Context, req *%s) (*%s, error) {\n", gated, method, reqProto, retType)
+	record := r.recordsChange(a)
+	results := fmt.Sprintf("*%s, error", retType)
+	if record {
+		// Named, so that the deferred record sees the error.
+		results = fmt.Sprintf("resp *%s, err error", retType)
+	}
+	w.Printf("func (s *%s) %s(ctx context.Context, req *%s) (%s) {\n", gated, method, reqProto, results)
 	w.Indented(func(w *Writer) {
+		if record {
+			emitChangeRecord(w, r, a)
+		}
 		gatedPolicyValues(w, a, "nil, err")
 		w.Printf("if err := s.authorize(ctx, %q, %s); err != nil {\n", a.Name, args)
 		w.Indented(func(w *Writer) { w.Printf("return nil, err\n") })
 		w.Printf("}\n")
-		w.Printf("return s.Inner.%s(ctx, req)\n", method)
+		if !record {
+			w.Printf("return s.Inner.%s(ctx, req)\n", method)
+			return
+		}
+		w.Printf("change.Outcome = audit.ChangeFailed // unless Inner returns\n")
+		w.Printf("resp, err = s.Inner.%s(ctx, req)\n", method)
+		w.Printf("change.Outcome = changeOutcome(err)\n")
+		if a.returnsRevision() {
+			// Also next to an error: an apply that is stored but whose push failed
+			// returns both.
+			w.Printf("if resp != nil {\n")
+			w.Indented(func(w *Writer) { w.Printf("change.Revision = resp.Revision\n") })
+			w.Printf("}\n")
+		}
+		w.Printf("return resp, err\n")
 	})
 	w.Printf("}\n\n")
 }

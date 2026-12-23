@@ -64,11 +64,16 @@ func (s *LogsGated) Tail(ctx context.Context, req *pbaccess.ResourceLogsActionTa
 	return s.Inner.Tail(ctx, req)
 }
 
-func (s *LogsGated) SetLevel(ctx context.Context, req *pbaccess.ResourceLogsActionSetLevelArgsDTO) (*pbaccess.ResourceLogsActionSetLevelResponseDTO, error) {
+func (s *LogsGated) SetLevel(ctx context.Context, req *pbaccess.ResourceLogsActionSetLevelArgsDTO) (resp *pbaccess.ResourceLogsActionSetLevelResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "logs", Action: "set_level", Key: req.Node, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "set_level", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("level", req.Level)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.SetLevel(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.SetLevel(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *LogsGated) GetLevel(ctx context.Context, req *pbaccess.ResourceLogsActionGetLevelArgsDTO) (*pbaccess.ResourceLogsActionGetLevelResponseDTO, error) {

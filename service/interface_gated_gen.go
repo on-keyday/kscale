@@ -50,11 +50,16 @@ func (s *InterfaceGated) authorize(ctx context.Context, action string, args []ac
 	return nil
 }
 
-func (s *InterfaceGated) Apply(ctx context.Context, req *pbaccess.ResourceInterfaceActionApplyArgsDTO) (*pbaccess.ResourceInterfaceActionApplyResponseDTO, error) {
+func (s *InterfaceGated) Apply(ctx context.Context, req *pbaccess.ResourceInterfaceActionApplyArgsDTO) (resp *pbaccess.ResourceInterfaceActionApplyResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "interface", Action: "apply", Key: req.Node, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("interface", req.Interface)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Apply(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Apply(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *InterfaceGated) List(ctx context.Context, req *pbaccess.ResourceInterfaceActionListArgsDTO) (*pbaccess.ResourceInterfaceActionListResponseDTO, error) {
@@ -64,11 +69,16 @@ func (s *InterfaceGated) List(ctx context.Context, req *pbaccess.ResourceInterfa
 	return s.Inner.List(ctx, req)
 }
 
-func (s *InterfaceGated) Delete(ctx context.Context, req *pbaccess.ResourceInterfaceActionDeleteArgsDTO) (*pbaccess.ResourceInterfaceActionDeleteResponseDTO, error) {
+func (s *InterfaceGated) Delete(ctx context.Context, req *pbaccess.ResourceInterfaceActionDeleteArgsDTO) (resp *pbaccess.ResourceInterfaceActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "interface", Action: "delete", Key: req.Node, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node)}); err != nil {
 		return nil, err
 	}
-	return s.Inner.Delete(ctx, req)
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }
 
 func (s *InterfaceGated) Get(ctx context.Context, req *pbaccess.ResourceInterfaceActionGetArgsDTO) (*pbaccess.ResourceInterfaceActionGetResponseDTO, error) {

@@ -59,4 +59,5 @@ type RemoteShellAudit interface {
 type Audit interface {
 	PolicyAudit
 	RemoteShellAudit
+	ChangeAudit
 }
