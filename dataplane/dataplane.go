@@ -623,7 +623,8 @@ func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.Da
 		case <-ticker.C:
 			base := s.identityStats(build)
 			// What this node has of CPU and memory: the control plane compares the
-			// limits of its containers with it.
+			// limits of its containers with it, and by the architecture tells whether
+			// two nodes must have the same image (service/container/images.go).
 			spec, err := stat.GetHostCapacity()
 			if err != nil {
 				s.logger.Warn("StreamStats: GetHostCapacity", "error", err)

@@ -3,6 +3,7 @@ package stat
 import (
 	"errors"
 	"fmt"
+	"runtime"
 
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -36,11 +37,11 @@ func GetMachineStat() (*pbstat.HostRealtimeStat, error) {
 	return out, nil
 }
 
-// GetHostCapacity returns the logical CPU count and the memory of this host, and nothing
-// else of its spec: every reader of the stats sees it. A part that could not be read is 0
-// and in the error.
+// GetHostCapacity returns the logical CPU count, the memory and the CPU architecture of
+// this host, and nothing else of its spec: every reader of the stats sees it. A part that
+// could not be read is 0 and in the error.
 func GetHostCapacity() (*pbstat.HostSpecStat, error) {
-	out := &pbstat.HostSpecStat{}
+	out := &pbstat.HostSpecStat{Arch: runtime.GOARCH}
 	var errs []error
 	if n, err := cpu.Counts(true); err != nil {
 		errs = append(errs, fmt.Errorf("cpu count: %w", err))
