@@ -17,21 +17,30 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/wkt"
+	"github.com/on-keyday/kscale/service/cplanefile"
 	"github.com/on-keyday/kscale/service/nodefile"
 )
 
 // fakeFileNode is a dataplane node whose DataplaneService counts every SendFile
-// landing, so a test can tell which entries reached the node.
+// landing, so a test can tell which entries reached the node, and holds the content.
 type fakeFileNode struct {
 	pb.UnimplementedDataplaneServiceServer
 	mu   sync.Mutex
-	sent map[string]int // save_as -> times received
+	sent map[string]int    // save_as -> times received
+	held map[string]string // save_as -> digest
+}
+
+func (f *fakeFileNode) HasFile(_ context.Context, req *pb.DataplaneServiceHasFileRequest) (*pb.DataplaneServiceHasFileResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &pb.DataplaneServiceHasFileResponse{Present: f.held[req.SaveAs] == req.Digest}, nil
 }
 
 func (f *fakeFileNode) SendFile(_ context.Context, req *pb.DataplaneServiceSendFileRequest) (*wkt.Empty, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent[req.SaveAs]++
+	f.held[req.SaveAs] = cplanefile.Digest(req.Content)
 	return &wkt.Empty{}, nil
 }
 
@@ -41,7 +50,7 @@ func (f *fakeFileNode) count(saveAs string) int {
 	return f.sent[saveAs]
 }
 
-// fakeCPFiles is the CP file store behind readCPFile and onCPFileUpload: upload
+// fakeCPFiles is the CP file store (NodeFileContent): upload
 // stages the content and fires the callback NodeFile registered, like a real
 // cplane_file upload. failRead stages a file whose read always fails with a chosen
 // error, so a test can watch what one failing entry does to the node's status.
@@ -52,17 +61,22 @@ type fakeCPFiles struct {
 	cb       func(string)
 }
 
-func (f *fakeCPFiles) read(name string) ([]byte, error) {
+func (f *fakeCPFiles) ReadCurrent(name string) ([]byte, cplanefile.Descriptor, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err, ok := f.readErrs[name]; ok {
-		return nil, err
+		return nil, cplanefile.Descriptor{}, err
 	}
 	content, ok := f.files[name]
 	if !ok {
-		return nil, fmt.Errorf("cplane file %q: not found", name)
+		return nil, cplanefile.Descriptor{}, fmt.Errorf("cplane file %q: not found", name)
 	}
-	return []byte(content), nil
+	return []byte(content), cplanefile.Descriptor{Digest: cplanefile.Digest([]byte(content)), Size: int64(len(content))}, nil
+}
+
+func (f *fakeCPFiles) Current(name string) (cplanefile.Descriptor, error) {
+	_, d, err := f.ReadCurrent(name)
+	return d, err
 }
 
 func (f *fakeCPFiles) failRead(name string, err error) {
@@ -74,7 +88,7 @@ func (f *fakeCPFiles) failRead(name string, err error) {
 	f.readErrs[name] = err
 }
 
-func (f *fakeCPFiles) register(cb func(string)) {
+func (f *fakeCPFiles) OnUpload(cb func(string)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cb = cb
@@ -99,10 +113,10 @@ func nodeFileHarness(t *testing.T) (*nodefile.Handlers, *fakeCPFiles, *fakeFileN
 	status := NewStatus()
 	store := nodefile.New()
 	cp := &fakeCPFiles{files: map[string]string{}}
-	node := &fakeFileNode{sent: map[string]int{}}
+	node := &fakeFileNode{sent: map[string]int{}, held: map[string]string{}}
 	var nodeCN string
 	b.OnConnect(func(_ string, p *peer.Peer) { nodeCN = p.CommonName() })
-	NodeFile(t.Context(), store, b, cp.read, cp.register, status, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	NodeFile(t.Context(), store, b, cp, status, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	serveL4lb(t, b, "s1.l4lb.dp.system.kscale.local", node)
 	if nodeCN == "" {
 		t.Fatal("the node never connected")

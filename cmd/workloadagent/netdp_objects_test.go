@@ -204,6 +204,32 @@ func TestDpObjectWinsOverWorkloadNetdpObject(t *testing.T) {
 	})
 }
 
+// A file that arrives under the running name and fails to load is tried again by the
+// next push of the selection: the control plane does not send an unchanged file again.
+func TestWorkloadNetdpObjectRetriesAFailedArrival(t *testing.T) {
+	f := newSlotFixture(t)
+	f.nodeFile(t, "netdp.o", "v1")
+	if err := f.objects.set("netdp.o"); err != nil {
+		t.Fatal(err)
+	}
+	f.nodeFile(t, "netdp.o", "v2")
+	f.dp.failOn = "v2"
+	f.objects.fileReceived("netdp.o")
+	if err := f.objects.set("netdp.o"); err == nil {
+		t.Fatal("the push of a selection that does not load: want an error")
+	}
+	if f.dp.running != "v1" {
+		t.Fatalf("running %q, want v1 kept", f.dp.running)
+	}
+	f.dp.failOn = ""
+	if err := f.objects.set("netdp.o"); err != nil {
+		t.Fatal(err)
+	}
+	if f.dp.running != "v2" {
+		t.Fatalf("running %q, want v2", f.dp.running)
+	}
+}
+
 // After dp_object stops declaring the slot the node is fenced; a
 // workload_netdp_object push that arrives after that loads again (it is the
 // lower-precedence source, not a forbidden one).

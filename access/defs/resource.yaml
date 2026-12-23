@@ -740,7 +740,7 @@ resources:
     # node_file: declare a file that should exist on a dataplane node — the declarative
     # counterpart of the imperative dp-file send. Reconcile is hand-written
     # (reconcile/node_file.go): it reads the named cplane_file from the CP file store and
-    # SendFiles it to the node as save_as, on change + on node connect (content sourced
+    # SendFiles it to each node that does not hold it as save_as, on change + on node connect (content sourced
     # from the CP store, not a DTO field, so the generated field-copy emitter can't do it).
     - name: node_file
       description: A file that should exist on a dataplane node (declarative; shipped from the CP file store)

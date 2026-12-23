@@ -53,7 +53,7 @@ func (h *Handlers) List(ctx context.Context, req *pbaccess.ResourceDpFileActionL
 }
 
 func (h *Handlers) Send(ctx context.Context, req *pbaccess.ResourceDpFileActionSendArgsDTO) (*pbaccess.ResourceDpFileActionSendResponseDTO, error) {
-	content, err := h.CplaneFiles.Read(req.CplaneFile)
+	content, desc, err := h.CplaneFiles.ReadCurrent(req.CplaneFile)
 	if err != nil {
 		return nil, fmt.Errorf("staged file %q: %w", req.CplaneFile, err)
 	}
@@ -62,7 +62,7 @@ func (h *Handlers) Send(ctx context.Context, req *pbaccess.ResourceDpFileActionS
 		return nil, err
 	}
 	if _, err := c.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{
-		FileName: req.CplaneFile, SaveAs: req.SaveAs, Content: content,
+		FileName: req.CplaneFile, SaveAs: req.SaveAs, Content: content, Digest: desc.Digest,
 	}); err != nil {
 		return nil, err
 	}

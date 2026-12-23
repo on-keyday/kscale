@@ -145,12 +145,32 @@ message DataplaneServiceUpdateMtuRequest {
 message DataplaneServiceSendFileRequest {
     string file_name = 1;
     string save_as = 2;
-    // The file content, pushed inline (unary). Small files only (config / WASM ~
-    // 100s of KB); a large-blob path would stream instead.
+    // The whole file content, inline in one request (so at most rpc/wire's
+    // MAX_BODY_LEN). HasFile tells first whether it needs to be sent at all.
     bytes content = 3;
     // The content holds a secret (a private key): the file is readable by the
     // agent's user only. An agent that predates this field writes it like any other.
     bool private = 4;
+    // digest of content, "sha256:<64 lowercase hex>". The agent refuses content that
+    // does not match it and keeps the file it has. Empty: not checked. An agent that
+    // predates this field does not check it.
+    string digest = 5;
+}
+
+// HasFile asks whether the node's file save_as is already what a SendFile of content
+// with this digest and size would leave there, so that the content is sent only to a
+// node that lacks it. The agent answers from the file on its disk, not from memory. If
+// the file is present, the agent acts on it as on one sent now, unless it already has.
+// An agent that predates HasFile answers Unimplemented: send it the content.
+message DataplaneServiceHasFileRequest {
+    string save_as = 1;
+    string digest = 2; // "sha256:<64 lowercase hex>"
+    int64 size = 3;
+    bool private = 4;  // as in SendFile; a file with the other mode is not present
+}
+
+message DataplaneServiceHasFileResponse {
+    bool present = 1;
 }
 
 // LogAttr is one structured slog attribute (key plus the value rendered to its
@@ -358,6 +378,9 @@ service DataplaneService {
     rpc BindInterface(DataplaneServiceBindInterfaceRequest) returns (google.protobuf.Empty);
     rpc UpdateMtu(DataplaneServiceUpdateMtuRequest) returns (google.protobuf.Empty);
     rpc SendFile(DataplaneServiceSendFileRequest) returns (google.protobuf.Empty);
+    // HasFile is asked before SendFile: does the node hold this content already?
+    // An older agent answers Unimplemented and is sent every file.
+    rpc HasFile(DataplaneServiceHasFileRequest) returns (DataplaneServiceHasFileResponse);
     // SetLogLevel switches this node's live slog level (the control plane calls it
     // when an admin sets the logs set-level action for the node).
     rpc SetLogLevel(DataplaneServiceSetLogLevelRequest) returns (google.protobuf.Empty);

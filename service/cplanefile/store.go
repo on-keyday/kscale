@@ -189,7 +189,8 @@ func NewStore(dir string, opts Options) (*Store, error) {
 
 // OnUpload registers a callback fired (with the name) after each successful upload
 // or restore — also one that found the content already there, so re-uploading a file
-// re-ships it as it always did. The node_file and dp_object reconciles subscribe.
+// pushes it to the nodes again (node_file: to those that lost it). The node_file and
+// dp_object reconciles subscribe.
 func (s *Store) OnUpload(fn func(name string)) {
 	s.cbMu.Lock()
 	defer s.cbMu.Unlock()
@@ -242,14 +243,42 @@ func (s *Store) flatPath(name string) string { return filepath.Join(s.opts.FlatD
 // upload stores it), checked against its descriptor, so a damaged blob is an error
 // rather than a push.
 func (s *Store) Read(name string) ([]byte, error) {
-	name = filepath.Base(name)
+	b, _, err := s.ReadCurrent(name)
+	return b, err
+}
+
+// ReadCurrent is Read that also returns the descriptor of the content it read: with
+// Current and Read, an upload in between would pair one version's digest with
+// another's content.
+func (s *Store) ReadCurrent(name string) ([]byte, Descriptor, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	d, err := s.currentLocked(name)
+	if err != nil {
+		return nil, Descriptor{}, err
+	}
+	b, err := s.readBlob(d)
+	if err != nil {
+		return nil, Descriptor{}, err
+	}
+	return b, d, nil
+}
+
+// Current returns the descriptor of name's current content (name reduced as Read
+// does) without reading the content.
+func (s *Store) Current(name string) (Descriptor, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.currentLocked(name)
+}
+
+func (s *Store) currentLocked(name string) (Descriptor, error) {
+	name = filepath.Base(name)
 	e, ok := s.idx.Files[name]
 	if !ok {
-		return nil, fmt.Errorf("cplane_file %q: %w", name, fs.ErrNotExist)
+		return Descriptor{}, fmt.Errorf("cplane_file %q: %w", name, fs.ErrNotExist)
 	}
-	return s.readBlob(e.Current)
+	return e.Current, nil
 }
 
 // readBlob reads d's blob and checks its size, and its digest on the first read since

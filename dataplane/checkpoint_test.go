@@ -117,7 +117,7 @@ func newCPFixture(t *testing.T) *cpFixture {
 func (f *cpFixture) process(hooks Hooks) (*checkpoint, *dpService) {
 	logger := slog.New(slog.DiscardHandler)
 	cp := newCheckpoint(f.path, hooks.DpType(), nil, f.clock.now, logger)
-	return cp, &dpService{hooks: hooks, fileDir: f.dir, cp: cp, runCtx: context.Background(), logger: logger}
+	return cp, &dpService{hooks: hooks, fileDir: f.dir, notices: newFileNotices(), cp: cp, runCtx: context.Background(), logger: logger}
 }
 
 func (f *cpFixture) read(t *testing.T) *AppliedConfig {

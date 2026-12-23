@@ -104,7 +104,7 @@ func (d *geoDatabase[T]) reload() {
 		return
 	}
 	old := d.current.Load()
-	// The control plane sends every file again on each reconnect.
+	// An older control plane sends every file again on each reconnect.
 	if old != nil {
 		if digest, err := d.fileDigest(); err == nil && digest == old.Digest() {
 			return

@@ -410,6 +410,9 @@ func (o *netdpObjects) fileReceived(name string) {
 	}
 	if err := o.loadLocked(name); err != nil {
 		o.logger.Error("netdp: load on file arrival", "object", name, "error", err)
+		// The datapath does not run the file's content, and an unchanged file is not
+		// sent again: the next push of the selection (on every connect) must try it.
+		o.current = ""
 	}
 }
 

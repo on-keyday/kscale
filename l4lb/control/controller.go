@@ -798,8 +798,8 @@ func (c *Controller) reloadLocked(next *l4lbdrv.FixedConfig, id objectIdentity, 
 
 // OnFileReceived tries the selection again when one of its files arrives while the
 // embedded pair stands in for it: the file may have been missing, or another one, when
-// it was last tried (dataplane.FileReceiver). The control plane sends the files again
-// on every reconnect; unchanged ones are left to the push of the selection.
+// it was last tried (dataplane.FileReceiver). An older control plane sends the
+// files again on every reconnect; unchanged ones are left to the push of the selection.
 func (c *Controller) OnFileReceived(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

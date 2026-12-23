@@ -171,7 +171,7 @@ func NewDetached(ctx context.Context, cfg Config, logger *slog.Logger) *Detached
 	fileDir := ResolveFileDir(cfg)
 	objects := newAgentObjects(ObjectDir(cfg), cfg.Hooks, logger)
 	cp := startCheckpoint(ctx, cfg, fileDir, objects, logger)
-	return &Detached{dpService: &dpService{hooks: cfg.Hooks, fileDir: fileDir, objects: objects, cp: cp, runCtx: ctx, logger: logger}}
+	return &Detached{dpService: &dpService{hooks: cfg.Hooks, fileDir: fileDir, notices: newFileNotices(), objects: objects, cp: cp, runCtx: ctx, logger: logger}}
 }
 
 // Connect opens a control-plane connection, as far as the checkpoint is

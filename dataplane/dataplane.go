@@ -109,7 +109,10 @@ func ObjectDir(cfg Config) string {
 
 // FileReceiver is an optional Hooks capability: OnFileReceived is called after a
 // SendFile (node_file / dp-file send) has written name into the file store, so a
-// dp can act on a file that arrives after it was told to use it.
+// dp can act on a file that arrives after it was told to use it, and once per process
+// for a node_file that was in the store already (HasFile). It is not a retry signal:
+// the control plane does not send unchanged content again, so whatever failed on a
+// file must be tried again by something else.
 type FileReceiver interface {
 	OnFileReceived(name string)
 }
@@ -182,6 +185,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if err := os.MkdirAll(fileDir, 0o755); err != nil {
 		return fmt.Errorf("dataplane: file dir: %w", err)
 	}
+	removeStaleTemps(fileDir, time.Now().Add(-staleTempAge), logger)
 	// dp_object sets live outside the file store (the dp-file plane can't touch them)
 	// and outlive a connection: what a slot runs survives reconnects. One directory
 	// per app: agents of different apps may share DataDir (it is keyed by app, as
@@ -193,6 +197,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	// a restored dataplane reports the same LbId the control plane will assign.
 	cfg.Hooks.SetServerID(serverIDFromCN(cn))
 	cp := startCheckpoint(ctx, cfg, fileDir, objects, logger)
+	notices := newFileNotices()
 	startLocalStatus(ctx, cfg, logger)
 
 	savePath := filepath.Join(cfg.DataDir, "client."+cfg.App+".boot")
@@ -251,7 +256,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 
 		logger.Info("dataplane: connected; serving DataplaneService",
 			"addr", cfg.Addr, "common_name", cn, "dp_type", cfg.Hooks.DpType())
-		err = serve(ctx, p, cfg, cn, fileDir, objects, cp, logger)
+		err = serve(ctx, p, cfg, cn, fileDir, notices, objects, cp, logger)
 		if cp != nil {
 			// serve may return before the peer's context ends; the connection is
 			// over either way, and a pending restore must not wait on it.
@@ -285,7 +290,7 @@ func serverIDFromCN(cn string) uint32 {
 // serve registers the common DataplaneService (+ RegisterExtra) on a fresh RPC
 // manager, wires the magic registry (RPCS -> RPC dispatch, HTTP -> metrics when
 // the dp exposes prometheus), and runs the accept-loop until it errors.
-func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, objects *ObjectManager, cp *checkpoint, logger *slog.Logger) error {
+func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, notices *fileNotices, objects *ObjectManager, cp *checkpoint, logger *slog.Logger) error {
 	// Serve on the peer's per-connection context: when the connection dies
 	// (transport error, peer close, or liveness timeout) it is cancelled, so the
 	// AcceptBidirectionalStream loop below returns and Run()'s reconnect loop
@@ -302,7 +307,7 @@ func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, ob
 	// it from the stable CN here is self-consistent (the node's connid generator and
 	// its reported LbId agree) and needs no extra RPC round-trip.
 	cfg.Hooks.SetServerID(serverIDFromCN(cn))
-	pb.RegisterDataplaneServiceServer(mgr, &dpService{hooks: cfg.Hooks, fileDir: fileDir, objects: objects, cp: cp, cn: cn, peer: p, runCtx: runCtx, logger: logger})
+	pb.RegisterDataplaneServiceServer(mgr, &dpService{hooks: cfg.Hooks, fileDir: fileDir, notices: notices, objects: objects, cp: cp, cn: cn, peer: p, runCtx: runCtx, logger: logger})
 	if cfg.RegisterExtra != nil {
 		cfg.RegisterExtra(mgr)
 	}
@@ -561,7 +566,7 @@ func updateHostMetrics(m *stat.PromMetrics, mu *sync.Mutex, p *peer.Peer, hooks 
 }
 
 // dpService is the single DataplaneServiceServer implementation shared by every
-// dataplane: the node-local file plane (ListFiles/SendFile/RemoveFile/RemoveDir),
+// dataplane: the node-local file plane (ListFiles/HasFile/SendFile/RemoveFile/RemoveDir),
 // lifecycle (Start/StopDataplane), the l4lb-style setters (UpdateVip/SyncSecret/
 // BindInterface/UpdateMtu) — all delegated to Hooks — and the southbound
 // StreamStats reporting path. SetLogStreaming is left Unimplemented (TODO).
@@ -569,6 +574,7 @@ type dpService struct {
 	pb.UnimplementedDataplaneServiceServer
 	hooks   Hooks
 	fileDir string
+	notices *fileNotices
 	objects *ObjectManager
 	// cp checkpoints what the Hooks accepted (nil unless the Hooks are Restorable
 	// and restore is enabled).
@@ -1134,26 +1140,10 @@ func (s *dpService) ListFiles(ctx context.Context, req *pb.DataplaneServiceListF
 	return resp, nil
 }
 
-func (s *dpService) SendFile(ctx context.Context, req *pb.DataplaneServiceSendFileRequest) (*wkt.Empty, error) {
-	name := filepath.Base(req.SaveAs)
-	perm := os.FileMode(0o644)
-	if req.Private {
-		perm = 0o600
-	}
-	if err := writeFileAtomic(filepath.Join(s.fileDir, name), req.Content, perm); err != nil {
-		return nil, err
-	}
-	s.logger.Info("dataplane: SendFile received", "name", name, "bytes", len(req.Content))
-	if r, ok := s.hooks.(FileReceiver); ok {
-		r.OnFileReceived(name)
-	}
-	return &wkt.Empty{}, nil
-}
-
 // writeFileAtomic replaces path with data via a temp file + rename in the same
 // directory, so a concurrent reader sees either the old or the new content, never a
-// truncated one. The CP re-ships node files on every reconnect while other
-// reconcilers may be reading them (l4lb hashing / loading its eBPF objects).
+// truncated one: the CP may send a file while other reconcilers read the one it
+// replaces (l4lb hashing / loading its eBPF objects).
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {

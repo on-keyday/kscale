@@ -1052,9 +1052,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// what makes open-port actually converge the device instead of being a disconnected
 	// desired-state store.
 	reconcile.OpenPort(ctx, aclSource, broker, reconcileStatus, logger)
-	// Reconcile desired node files: ship each declared cplane_file to its node as save_as
+	// Reconcile desired node files: ship each declared cplane_file to its node as save_as,
+	// unless the node holds that content already
 	// (the declarative counterpart of the imperative dp-file send).
-	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
+	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles, reconcileStatus, logger)
 	// Reconcile desired containers onto workload nodes via WorkloadService.ApplyContainers
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
 	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,
