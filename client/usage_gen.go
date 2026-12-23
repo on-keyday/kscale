@@ -485,7 +485,7 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "get", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 	}},
 	{Command: "node", Key: "common_name", Actions: []ActionSpec{
-		{Command: "list", Stream: false, Description: "List every dataplane node with its dp_type, connection state, and lifecycle status (RUNNING/STOPPED). Start here for 'which servers/nodes are up', 'is X connected', or fleet inventory. For a workload node also its memory and CPU capacity, the reserve and the sum of its containers' limits; over_capacity set = more is declared than fits, which can be on purpose.", Args: []ArgSpec{}},
+		{Command: "list", Stream: false, Description: "List every dataplane node with its dp_type, connection state, and lifecycle status (RUNNING/STOPPED). Start here for 'which servers/nodes are up', 'is X connected', or fleet inventory. For a workload node also its memory and CPU capacity, the reserve and the sum of its containers' limits; over_capacity set = more is declared than fits, which can be on purpose. cert_not_adopted set = the node went on with its previous certificate after a renewal; if it stays set, the node loses access after cert_not_after.", Args: []ArgSpec{}},
 		{Command: "get", Stream: false, Description: "Get one dataplane node's inventory, connection, lifecycle status, the build revision its agent runs, and for a workload node its capacity and what is declared on it, by common_name.", Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
 		{Command: "watch", Stream: true, Args: []ArgSpec{}},
 		{Command: "start", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}, {Name: "force", Type: "bool", Default: ""}}},

@@ -866,6 +866,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		Build: statCache.Build,
 		// what a workload node has, and what the containers declared on it may use.
 		AddCapacity: containerSvc.AddCapacity,
+		// the certificate a node really holds, not the one the CA issued last.
+		PresentedCert: caObj.PresentedCertificate,
 		// start/stop as declarative sugar: write desired_run + generation bump,
 		// then read back the inline node_run push outcome per node.
 		SetDesiredRun:  expectedNodeStore.SetDesiredRun,

@@ -119,7 +119,11 @@ func (ca *CA) isPrevCert(cert *x509.Certificate) (bool, error) {
 
 // dropPrevCert removes commonName's previous-certificate record; having none is not an error. It
 // writes to storage, so the caller saves the CA state afterwards. caLock held.
+//
+// The certificate last presented (presented.go) is forgotten with it: after every call the
+// name accepts neither that one nor the previous one.
 func (ca *CA) dropPrevCert(commonName string) error {
+	delete(ca.presented, commonName)
 	mgr := ca.prevCertManagerID()
 	if _, err := ca.storage.GetBlobRawIndex(mgr, commonName); err != nil {
 		return nil
@@ -128,7 +132,7 @@ func (ca *CA) dropPrevCert(commonName string) error {
 }
 
 // checkCertificate accepts cert when it is its name's current certificate, or the name's
-// previous one (see above). It does not write; retirePrevCert does, once the holder of the
+// previous one (see above). It does not write; certPresented does, once the holder of the
 // current certificate has proven it holds the key.
 func (ca *CA) checkCertificate(cert *x509.Certificate) error {
 	ca.caLock.Lock()
@@ -183,35 +187,4 @@ func (ca *CA) isCurrentCert(idx *index.CertIndex, cert *x509.Certificate) (bool,
 		return false, fmt.Errorf("failed to compare with the index: %w", err)
 	}
 	return ok, nil
-}
-
-// retirePrevCert drops the name's previous certificate when cert is the name's current one:
-// the new certificate has reached its holder, so the one it replaced is no longer needed.
-// Called by CAHandshake after the peer's signature is verified.
-func (ca *CA) retirePrevCert(cert *x509.Certificate) error {
-	ca.caLock.Lock()
-	defer ca.caLock.Unlock()
-	if ca.storage == nil { // on migration, storage can be nil
-		return ErrOnMigration
-	}
-	name := cert.Subject.CommonName
-	mgr := ca.prevCertManagerID()
-	if _, err := ca.storage.GetBlobRawIndex(mgr, name); err != nil {
-		return nil // no previous certificate: the common case
-	}
-	idx, err := ca.storage.GetCertificateRawIndex(ca.mgrID, name)
-	if err != nil {
-		return nil // revoked meanwhile; nothing to retire against
-	}
-	current, err := ca.isCurrentCert(idx, cert)
-	if err != nil {
-		return err
-	}
-	if !current {
-		return nil // presented the previous certificate: keep the record
-	}
-	if err := ca.storage.DeleteBlob(mgr, name); err != nil {
-		return errors.Join(err, ca.saveCAState())
-	}
-	return ca.saveCAState()
 }

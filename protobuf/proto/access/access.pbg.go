@@ -42073,6 +42073,8 @@ type ResourceDataplaneNodeActionGetResponseDTO struct {
 	ContainersWithoutMemoryLimit uint32   `json:"containers_without_memory_limit,omitempty"`
 	ContainersWithoutCpuLimit    uint32   `json:"containers_without_cpu_limit,omitempty"`
 	OverCapacity                 []string `json:"over_capacity,omitempty"`
+	CertNotAfter                 string   `json:"cert_not_after,omitempty"`
+	CertNotAdopted               string   `json:"cert_not_adopted,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
@@ -42234,6 +42236,18 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAdopted unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAdopted = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -42399,6 +42413,18 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) ReadBuffer(data *bytes.Reade
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAdopted unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAdopted = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -42561,6 +42587,18 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAdopted unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAdopted = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -42765,6 +42803,24 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(23)
+	if len(p.CertNotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAfter))})
+		field.SetValueData([]byte(p.CertNotAfter))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	if len(p.CertNotAdopted) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAdopted))})
+		field.SetValueData([]byte(p.CertNotAdopted))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -42959,6 +43015,24 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(23)
+	if len(p.CertNotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAfter))})
+		field.SetValueData([]byte(p.CertNotAfter))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	if len(p.CertNotAdopted) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAdopted))})
+		field.SetValueData([]byte(p.CertNotAdopted))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -43199,6 +43273,28 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Append(w []byte) ([]byte, er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(23)
+	if len(p.CertNotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAfter))})
+		field.SetValueData([]byte(p.CertNotAfter))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(24)
+	if len(p.CertNotAdopted) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAdopted))})
+		field.SetValueData([]byte(p.CertNotAdopted))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -43768,6 +43864,8 @@ type ResourceDataplaneNodeActionWatchResponseDTO struct {
 	ContainersWithoutMemoryLimit uint32   `json:"containers_without_memory_limit,omitempty"`
 	ContainersWithoutCpuLimit    uint32   `json:"containers_without_cpu_limit,omitempty"`
 	OverCapacity                 []string `json:"over_capacity,omitempty"`
+	CertNotAfter                 string   `json:"cert_not_after,omitempty"`
+	CertNotAdopted               string   `json:"cert_not_adopted,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error {
@@ -43929,6 +44027,18 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAdopted unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAdopted = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -44094,6 +44204,18 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) ReadBuffer(data *bytes.Rea
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAdopted unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAdopted = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -44256,6 +44378,18 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Decode(data []byte) error 
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.OverCapacity = append(p.OverCapacity, tmp)
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAfter unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAfter = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 24:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field CertNotAdopted unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.CertNotAdopted = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -44460,6 +44594,24 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Encode(w io.Writer) error 
 			return err
 		}
 	}
+	field.Tag.SetNumber(23)
+	if len(p.CertNotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAfter))})
+		field.SetValueData([]byte(p.CertNotAfter))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	if len(p.CertNotAdopted) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAdopted))})
+		field.SetValueData([]byte(p.CertNotAdopted))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -44654,6 +44806,24 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buff
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(23)
+	if len(p.CertNotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAfter))})
+		field.SetValueData([]byte(p.CertNotAfter))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(24)
+	if len(p.CertNotAdopted) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAdopted))})
+		field.SetValueData([]byte(p.CertNotAdopted))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -44894,6 +45064,28 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Append(w []byte) ([]byte, 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(23)
+	if len(p.CertNotAfter) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAfter))})
+		field.SetValueData([]byte(p.CertNotAfter))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(24)
+	if len(p.CertNotAdopted) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.CertNotAdopted))})
+		field.SetValueData([]byte(p.CertNotAdopted))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

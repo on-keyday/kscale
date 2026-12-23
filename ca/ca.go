@@ -45,6 +45,9 @@ type CA struct {
 	caStateSecret []byte
 	mgrID         storage.ManagerID
 
+	// presented is the certificate each name presented last (presented.go). caLock held.
+	presented map[string]PresentedCertificate
+
 	bootstrapLock sync.Mutex
 	bootstrapInfo map[string]bootstrapInfo
 
@@ -938,6 +941,7 @@ func (ca *CA) deleteExpiredCertificatesAt(logger *slog.Logger, now time.Time) er
 		logger.Error("failed to delete expired certificates", "error", err)
 		return err
 	}
+	ca.prunePresented()
 	return ca.saveCAState()
 }
 
@@ -1271,9 +1275,9 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 	// Only after the signature: presenting the current certificate proves its holder has
 	// it, so the previous one (kept after a renewal, see renew_grace.go) can go. A failure
 	// here leaves the previous certificate usable until its own expiry; it does not make
-	// this valid certificate fail.
-	if err := ca.retirePrevCert(cert); err != nil {
-		logger.Error("failed to retire the previous certificate (it stays accepted)", "common_name", cert.Subject.CommonName, "error", err)
+	// this valid certificate fail. It also records what the holder has (presented.go).
+	if err := ca.certPresented(cert); err != nil {
+		logger.Error("failed to record the presented certificate (a previous one stays accepted)", "common_name", cert.Subject.CommonName, "error", err)
 	}
 	err = ca.sendControlPlaneResponse(logger, role, append(transcript, app...), active)
 	if err != nil {

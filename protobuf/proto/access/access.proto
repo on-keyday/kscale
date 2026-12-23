@@ -1241,6 +1241,8 @@ message ResourceDataplaneNodeActionGetResponseDTO {
     uint32 containers_without_memory_limit = 20;
     uint32 containers_without_cpu_limit = 21;
     repeated string over_capacity = 22;
+    string cert_not_after = 23;
+    string cert_not_adopted = 24;
 }
 
 message ResourceDataplaneNodeActionListResponseDTO {
@@ -1282,6 +1284,8 @@ message ResourceDataplaneNodeActionWatchResponseDTO {
     uint32 containers_without_memory_limit = 20;
     uint32 containers_without_cpu_limit = 21;
     repeated string over_capacity = 22;
+    string cert_not_after = 23;
+    string cert_not_adopted = 24;
 }
 
 message ResourceDnsConfigActionApplyResponseDTO {

@@ -27,7 +27,9 @@ import (
 )
 
 const (
-	KindCertExpiring   = "cert_expiring"
+	KindCertExpiring = "cert_expiring"
+	// A node goes on with its previous certificate although renewed ones were issued to it.
+	KindCertNotAdopted = "cert_not_adopted"
 	KindReconcileError = "reconcile_error"
 	KindAppError       = "app_error"
 	KindResourceHigh   = "resource_high"
@@ -45,6 +47,11 @@ const (
 	SevWarning  = "warning"
 	SevCritical = "critical"
 )
+
+// certNotAdoptedAfter is how many renewed certificates in a row must not have come into
+// use before it is an alert. A single one happens to a healthy node (a lost response, a
+// reconnect while the renewal runs), and its next renewal makes it good.
+const certNotAdoptedAfter = 2
 
 // Alert is one active condition. Since is when it was first observed.
 type Alert struct {
@@ -140,7 +147,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		out[key(kind, node)] = Alert{Kind: kind, Severity: sev, Node: node, Message: msg, Since: now}
 	}
 
-	// Latest cert expiry per CN (renewals issue new serials; the active one is the latest).
+	// Expiry of the cert the CA issued last, per CN.
 	expiry := map[string]time.Time{}
 	if e.CA != nil {
 		for _, c := range e.CA.ListCertificates() {
@@ -180,7 +187,21 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 
 		// 1. cert expiring soon (also catches a stalled renewal: if renewal worked the
 		// cert would always be ~a full TTL out, never inside the warn window).
-		if ea, ok := expiry[cn]; ok {
+		// A node known to go on with an older certificate than the one the CA issued last
+		// (it cannot save the renewed ones) is judged by the one it holds. Without such
+		// evidence the issued one counts: a renewal presents the certificate it replaces,
+		// so until the next one the presented certificate is the old one for a healthy
+		// node too.
+		ea, ok := expiry[cn]
+		if e.CA != nil {
+			if p, _ := e.CA.PresentedCertificate(cn); p.Unadopted > 0 {
+				ea, ok = p.NotAfter, true
+				if p.Unadopted >= certNotAdoptedAfter {
+					add(KindCertNotAdopted, SevWarning, cn, p.NotAdopted())
+				}
+			}
+		}
+		if ok {
 			if left := ea.Sub(now); left < e.CertExpiryWarn {
 				sev := SevWarning
 				if left < e.CertExpiryWarn/3 {

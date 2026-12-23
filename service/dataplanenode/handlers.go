@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -78,6 +79,9 @@ type Handlers struct {
 	// AddCapacity fills in a row's capacity columns (container.Service.AddCapacity).
 	// Optional — nil leaves them empty.
 	AddCapacity func(row *pbaccess.ResourceDataplaneNodeActionGetResponseDTO)
+	// PresentedCert returns the certificate a node presented last
+	// (ca.CA.PresentedCertificate). Optional — nil leaves the cert columns empty.
+	PresentedCert func(commonName string) (ca.PresentedCertificate, bool)
 }
 
 var _ pb.DataplaneNodeServiceServer = (*Handlers)(nil)
@@ -122,6 +126,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 		}
 		h.addDrain(row)
 		h.addCapacity(row)
+		h.addCert(row)
 		out = append(out, row)
 	}
 	if h.ExpectedNodes != nil {
@@ -142,6 +147,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 			}
 			h.addDrain(row)
 			h.addCapacity(row)
+			h.addCert(row)
 			out = append(out, row)
 		}
 	}
@@ -161,6 +167,16 @@ func (h *Handlers) addDrain(row *pbaccess.ResourceDataplaneNodeActionGetResponse
 func (h *Handlers) addCapacity(row *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) {
 	if h.AddCapacity != nil {
 		h.AddCapacity(row)
+	}
+}
+
+// addCert fills in the certificate columns of a row.
+func (h *Handlers) addCert(row *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) {
+	if h.PresentedCert == nil {
+		return
+	}
+	if p, ok := h.PresentedCert(row.CommonName); ok {
+		row.CertNotAfter, row.CertNotAdopted = p.NotAfter.UTC().Format(time.RFC3339), p.NotAdopted()
 	}
 }
 
@@ -219,6 +235,9 @@ func watchRow(n *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) *pbaccess.R
 		ContainersWithoutMemoryLimit: n.ContainersWithoutMemoryLimit,
 		ContainersWithoutCpuLimit:    n.ContainersWithoutCpuLimit,
 		OverCapacity:                 n.OverCapacity,
+
+		CertNotAfter:   n.CertNotAfter,
+		CertNotAdopted: n.CertNotAdopted,
 	}
 }
 
