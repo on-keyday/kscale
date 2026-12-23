@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -205,6 +206,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		RunAs:              item.RunAs,
 		NoNewPrivs:         item.NoNewPrivs,
 		ReadonlyRootfs:     item.ReadonlyRootfs,
+		IdentityDir:        item.IdentityDir,
 	}
 	// Only with update_deadline: on every container, the field would withhold
 	// all of them from an agent that does not know it.
@@ -279,8 +281,20 @@ func ContainersUsingSecret(desired []*pbaccess.ResourceContainerActionGetRespons
 // ApplyContainers REPLACES the node's set, so a push that read an older set and landed
 // after a newer one would remove the newer containers until the next change; the pushes
 // to one node therefore go through a pushQueue.
-func Container(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
-	containerLoop(ctx, store, secrets, broker, status, logger, workloadRPC{logger})
+//
+// identities, when not nil, issues and revokes the certificates of the containers that
+// declare identity_dir (container_identity.go).
+func Container(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker *dpbroker.Broker, status *Status, logger *slog.Logger, identities *ContainerIdentities) {
+	rpc := workloadRPC{logger}
+	if identities == nil {
+		containerLoop(ctx, store, secrets, broker, status, logger, rpc)
+		return
+	}
+	// Before the loop registers its own: a deleted container's certificate is revoked first,
+	// not after the pushes, which may wait for a node that does not answer.
+	store.OnChange(identities.Reap)
+	push := containerLoop(ctx, store, secrets, broker, status, logger, identityNode{containerNode: rpc, agent: rpc, ids: identities, status: status})
+	safe.Go(logger, "container-identities", func() { identities.run(ctx, broker, push) })
 }
 
 // containerNode is the agent side of a container push: which spec fields the
@@ -307,8 +321,8 @@ func (w workloadRPC) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadSe
 }
 
 // containerLoop is Container with the node's RPCs passed in, so a test can stand in for
-// the node.
-func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) {
+// the node. push sends one connected workload node its set again.
+func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) (push func(*peer.Peer)) {
 	// The push sends peer p its complete desired container set (every desired
 	// container whose Node selector matches p, with the secrets those containers
 	// reference). Always called for workload peers, even with an empty set. A secret
@@ -375,4 +389,5 @@ func containerLoop(ctx context.Context, store ContainerDesired, secrets Containe
 			q.Push(dpType, p) // converge the (re)connected workload node to its desired set
 		}
 	})
+	return func(p *peer.Peer) { q.Push("workload", p) }
 }

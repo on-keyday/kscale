@@ -171,6 +171,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 				return "", fmt.Errorf("arg readonly_rootfs: %w", err)
 			}
 		}
+		dto.IdentityDir = args["identity_dir"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

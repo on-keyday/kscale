@@ -24,6 +24,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -233,6 +234,16 @@ func commonNameToAuthority(cn string, root access.RootAuthority) (access.Authori
 	return a, nil
 }
 
+// declaredAuthorities is list without the containers' identities. `authority list` is what
+// `cli --dump` writes for a later `--apply`, and those names are not declared: the control
+// plane makes and removes them with the containers (`certificate list` has them).
+func declaredAuthorities(list func() ([]string, error)) func() ([]string, error) {
+	return func() ([]string, error) {
+		names, err := list()
+		return slices.DeleteFunc(names, func(cn string) bool { return reconcile.IsContainerIdentity(cn, demo.Domain) }), err
+	}
+}
+
 // l4RouteStartupGrace is how long after the control plane starts the l4_route loop
 // keeps from pushing a port-route set that leaves a member out (reconcile.L4Route):
 // the time the nodes have to reconnect (a dataplane retries every 5s) and send their
@@ -410,6 +421,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return 0
 	}
 
+	// A container's identity is replaced by the control plane while the container is declared
+	// (reconcile/container_identity.go). If it could renew itself, a stolen copy could too.
+	caObj.NoSelfRenewal = func(app string, cn string) bool {
+		return app == reconcile.ContainerIdentityApp || reconcile.IsContainerIdentity(cn, demo.Domain)
+	}
+
 	// Seed each demo principal as a leaf under admin.ca.manager so its issued cert
 	// can authenticate (commonNameToAuthority requires an existing leaf).
 	// The root authority is named with the domain (ksdk convention,
@@ -583,7 +600,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	cpMetrics.MustRegister(driftGauge)
 	cpMetrics.MustRegister(newCAExpiryGauge(caObj))
 
-	service.RegisterUserHierarchyAuthority(mgr, gd, &userhierarchyauthority.Handlers{Authorities: caObj.ListCommonNames, Root: root, Domain: demo.Domain})
+	service.RegisterUserHierarchyAuthority(mgr, gd, &userhierarchyauthority.Handlers{Authorities: declaredAuthorities(caObj.ListCommonNames), Root: root, Domain: demo.Domain})
 	service.RegisterCertificate(mgr, gd, &certificate.Handlers{
 		Certs:  caObj.ListCertificates,
 		Revoke: caObj.RevokeCertificate,
@@ -1028,7 +1045,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles.Read, cplaneFiles.OnUpload, reconcileStatus, logger)
 	// Reconcile desired containers onto workload nodes via WorkloadService.ApplyContainers
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
-	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger)
+	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,
+		&reconcile.ContainerIdentities{CA: caObj, Root: root, Domain: demo.Domain, Desired: containerStore.Desired, Logger: logger})
 	// Reconcile which eBPF objects each l4lb node loads (DataplaneService.SetBalancerObject).
 	reconcile.L4LbObject(ctx, l4lbObjectStore, broker, reconcileStatus, logger)
 	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes): the

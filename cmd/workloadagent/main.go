@@ -671,6 +671,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		RunAs:              c.RunAs,
 		NoNewPrivs:         c.NoNewPrivs,
 		ReadonlyRootfs:     c.ReadonlyRootfs,
+		IdentityDir:        c.IdentityDir,
 	}
 }
 
@@ -696,6 +697,32 @@ func (s *workloadService) Features(ctx context.Context, _ *wkt.Empty) (*pb.Workl
 		return nil, err
 	}
 	return &pb.WorkloadServiceFeaturesResponse{ContainerSpecFields: fields}, nil
+}
+
+// NewIdentityKey makes the key of a container's identity; the private half stays here.
+func (s *workloadService) NewIdentityKey(ctx context.Context, req *pb.WorkloadServiceNewIdentityKeyRequest) (*pb.WorkloadServiceNewIdentityKeyResponse, error) {
+	if req.Spec == nil {
+		return nil, errors.New("no container spec")
+	}
+	secrets := make(map[string]workload.Secret, len(req.Secrets))
+	for _, sec := range req.Secrets {
+		secrets[sec.Name] = workload.Secret{Tag: sec.Tag}
+	}
+	pub, ended, err := s.engine.NewIdentityKey(ctx, specFromProto(req.Spec, secrets))
+	if err != nil {
+		return nil, err
+	}
+	return &pb.WorkloadServiceNewIdentityKeyResponse{PublicKey: pub, Ended: ended}, nil
+}
+
+// InstallIdentity puts the certificate the control plane made for that key where the
+// container reads it.
+func (s *workloadService) InstallIdentity(ctx context.Context, req *pb.WorkloadServiceInstallIdentityRequest) (*wkt.Empty, error) {
+	if err := s.engine.InstallIdentity(req.Container, req.Certificate, req.CaCertificate); err != nil {
+		return nil, err
+	}
+	s.logger.Info("workloadagent: container identity installed", "name", req.Container)
+	return &wkt.Empty{}, nil
 }
 
 func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb.WorkloadServiceListContainersResponse, error) {

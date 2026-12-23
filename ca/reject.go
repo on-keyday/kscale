@@ -96,6 +96,7 @@ var rejectInfo = map[pbca.HandshakeRejectCode]struct {
 	pbca.HandshakeRejectCode_REJECT_CERT_EXPIRED:        {RejectTemporary, "the certificate has expired but can still be renewed"},
 	pbca.HandshakeRejectCode_REJECT_RENEW_WINDOW_PASSED: {RejectCredential, "the certificate has been expired for longer than the control plane renews; set the cached certificate aside (it is used before any token) and enroll again with a new bootstrap token"},
 	pbca.HandshakeRejectCode_REJECT_CA_EXPIRED:          {RejectConfig, "the root CA certificate has expired"},
+	pbca.HandshakeRejectCode_REJECT_RENEWAL_NOT_ALLOWED: {RejectConfig, "a certificate of this kind does not renew itself; the control plane replaces it where it was delivered"},
 }
 
 // HandshakeRejectedError is a refusal the control plane sent.

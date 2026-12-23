@@ -49,6 +49,7 @@ const (
 	ReasonUserNamespaceFailed = "UserNamespaceFailed"
 	ReasonLogDirFailed        = "LogDirFailed"
 	ReasonSecretFileFailed    = "SecretFileFailed"
+	ReasonIdentityMissing     = "IdentityMissing"
 	ReasonRemoveFailed        = "RemoveFailed" // the old container or sandbox, or one no longer declared
 	ReasonSandboxFailed       = "SandboxFailed"
 	ReasonCreateFailed        = "CreateFailed"

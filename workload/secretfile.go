@@ -67,23 +67,30 @@ func ParseSecretFiles(refs []string) ([]SecretFile, error) {
 		if i < 0 || !secretName.MatchString(r[i+1:]) {
 			return nil, fmt.Errorf("secret file %q: want /container/path=<secret name> with the name matching %s", r, secretName)
 		}
-		p := r[:i]
-		if !path.IsAbs(p) || path.Clean(p) != p || p == "/" || strings.ContainsFunc(p, unicode.IsControl) {
-			return nil, fmt.Errorf("secret file %q: container path must be a clean absolute path other than /", r)
+		if err := checkMountPath(r[:i]); err != nil {
+			return nil, fmt.Errorf("secret file %q: %w", r, err)
 		}
-		for _, part := range strings.Split(p, "/") {
-			if len(part) > 255 {
-				return nil, fmt.Errorf("secret file %q: a name in the container path is longer than 255 bytes", r)
-			}
-		}
-		for _, sys := range []string{"/proc", "/sys", "/dev"} {
-			if within(p, sys) {
-				return nil, fmt.Errorf("secret file %q: container path must not be under %s", r, sys)
-			}
-		}
-		out = append(out, SecretFile{Path: p, Name: r[i+1:]})
+		out = append(out, SecretFile{Path: r[:i], Name: r[i+1:]})
 	}
 	return out, nil
+}
+
+// checkMountPath refuses a container path the agent does not mount a secret at.
+func checkMountPath(p string) error {
+	if !path.IsAbs(p) || path.Clean(p) != p || p == "/" || strings.ContainsFunc(p, unicode.IsControl) {
+		return errors.New("container path must be a clean absolute path other than /")
+	}
+	for _, part := range strings.Split(p, "/") {
+		if len(part) > 255 {
+			return errors.New("a name in the container path is longer than 255 bytes")
+		}
+	}
+	for _, sys := range []string{"/proc", "/sys", "/dev"} {
+		if within(p, sys) {
+			return fmt.Errorf("container path must not be under %s", sys)
+		}
+	}
+	return nil
 }
 
 // within reports whether the clean absolute path p is dir or below it.
@@ -130,6 +137,12 @@ func (e *Engine) checkSecretFiles(spec Spec) error {
 	if e.secretRoot == "" {
 		return errors.New("secret files: this agent has no directory for them")
 	}
+	return e.checkSecretRoot()
+}
+
+// checkSecretRoot makes the secret root if it is missing, and reports why a secret must not
+// be written there.
+func (e *Engine) checkSecretRoot() error {
 	if err := os.MkdirAll(e.secretRoot, 0o700); err != nil {
 		return fmt.Errorf("secret root: %w", err)
 	}

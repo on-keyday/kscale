@@ -28,6 +28,7 @@ const (
 	HandshakeRejectCode_REJECT_CERT_EXPIRED        HandshakeRejectCode = 10
 	HandshakeRejectCode_REJECT_RENEW_WINDOW_PASSED HandshakeRejectCode = 11
 	HandshakeRejectCode_REJECT_CA_EXPIRED          HandshakeRejectCode = 12
+	HandshakeRejectCode_REJECT_RENEWAL_NOT_ALLOWED HandshakeRejectCode = 13
 )
 
 type HandshakeRequest struct {

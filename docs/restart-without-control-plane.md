@@ -33,6 +33,9 @@ is"), so its restored value stays until the agent restarts.
   QUIC-LB secret, and workloadagent's the workload secrets, those of `secret_files`
   too: the files are in memory and gone after a reboot, and the containers get them
   again from the record.
+- A container with an `identity_dir` does not come back after a reboot until the node
+  connects: only the control plane can issue its certificate, and no record holds one
+  ([container-identity.md](container-identity.md)).
 - popcacheagent also keeps `quic.popcache.key` there, a random key of this node
   alone, whatever `--restore-after` is. With it a restarted node tells the clients of
   its old QUIC connections that they are gone. Do not copy it to another node. If it

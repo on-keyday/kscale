@@ -115,6 +115,7 @@ func TestRestoreLeavesRunningContainers(t *testing.T) {
 	prev, _ := recordedEngine(t, f, path)
 	full := fullSpec(t)
 	full.Mounts, full.Devices, full.EnvFiles = nil, nil, nil // refused, or need the node's files
+	deliverIdentity(t, prev, full.Name, time.Hour)
 	if err := applySettled(ctx, prev, []Spec{nginx(), full}); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +426,7 @@ func fullSpec(t *testing.T) Spec {
 		SecretEnv: []string{"API_KEY=api"}, Secrets: map[string]Secret{"api": {Value: "v", Tag: "t"}},
 		UpdateDeadline: 60, Revision: 3, Seccomp: SeccompUnconfined, Unfiltered: true,
 		SecretFiles: []string{"/run/secrets/api=api"}, UserNamespace: UserNamespaceHost,
-		RunAs: "1000:1000", NoNewPrivs: NoNewPrivsOff, ReadonlyRootfs: true,
+		RunAs: "1000:1000", NoNewPrivs: NoNewPrivsOff, ReadonlyRootfs: true, IdentityDir: "/run/kscale",
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {

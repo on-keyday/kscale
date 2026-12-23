@@ -356,6 +356,9 @@ func (e *Engine) creatable(ctx context.Context, spec Spec) (bool, error) {
 	if _, err := e.checkUserns(ctx, spec); err != nil {
 		return false, err
 	}
+	if _, err := e.identityMount(spec); err != nil {
+		return false, err
+	}
 	if _, err := e.writeSecretFiles(spec, specHash(spec)); err != nil {
 		return false, err
 	}
@@ -464,6 +467,9 @@ func rollbackSpec(good *Spec, desired Spec) (Spec, error) {
 	}
 	if (good.Network == NetworkPod) != (desired.Network == NetworkPod) {
 		return Spec{}, errors.New("the update changes the network mode")
+	}
+	if good.IdentityDir != "" && desired.IdentityDir == "" {
+		return Spec{}, errors.New("the update takes the container's identity away")
 	}
 	s := *good
 	// Every field outside the spec hash.

@@ -64,6 +64,12 @@ type CA struct {
 	// construction, as RenewCertExp. See renew_expired.go.
 	ExpiredRenewWindow func(app, commonName string) time.Duration
 
+	// NoSelfRenewal reports that a certificate of the app and CommonName may not renew
+	// itself (the update_cert role): the control plane replaces it (ReplaceCertificate), so
+	// a copy of it that got away is worth nothing after its NotAfter. nil = every one may.
+	// Set it after construction, as RenewCertExp.
+	NoSelfRenewal func(app, commonName string) bool
+
 	// now is the CA's clock; nil means time.Now. Tests set it to put the CA's clock ahead
 	// of or behind the client's.
 	now func() time.Time
@@ -1259,6 +1265,9 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify peer signature: %w", err))
 	}
 	logger.Info("peer certificate verified", "remote", active.ConnectionID(), "common_name", cert.Subject.CommonName, "app", app)
+	if peerRole == "update_cert" && ca.NoSelfRenewal != nil && ca.NoSelfRenewal(app, cert.Subject.CommonName) {
+		return nil, refuse(pbca.HandshakeRejectCode_REJECT_RENEWAL_NOT_ALLOWED, fmt.Errorf("%q may not renew its own certificate", cert.Subject.CommonName))
+	}
 	// Only after the signature: presenting the current certificate proves its holder has
 	// it, so the previous one (kept after a renewal, see renew_grace.go) can go. A failure
 	// here leaves the previous certificate usable until its own expiry; it does not make

@@ -25,7 +25,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		LocalPorts: req.LocalPorts, CPULimitMillicores: req.CpuLimitMillicores, MemoryLimitBytes: req.MemoryLimitBytes,
 		SecretEnv: req.SecretEnv, SecretFiles: req.SecretFiles, Egress: req.Egress, PeerPorts: req.PeerPorts, UpdateDeadline: req.UpdateDeadline,
 		Seccomp: req.Seccomp, UserNamespace: req.UserNamespace,
-		RunAs: req.RunAs, NoNewPrivs: req.NoNewPrivs, ReadonlyRootfs: req.ReadonlyRootfs,
+		RunAs: req.RunAs, NoNewPrivs: req.NoNewPrivs, ReadonlyRootfs: req.ReadonlyRootfs, IdentityDir: req.IdentityDir,
 	}
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)

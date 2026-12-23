@@ -8,6 +8,7 @@ package workload
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -142,6 +144,9 @@ type Spec struct {
 	// ReadonlyRootfs mounts the container's root filesystem read-only: it writes
 	// only to its volumes, the image's (VOLUME) and what the runtime mounts (/dev/shm).
 	ReadonlyRootfs bool `json:"readonly_rootfs,omitempty"`
+	// IdentityDir is a directory in the container that holds a client certificate of
+	// its own for the control plane, with its key ("" = none; identity.go).
+	IdentityDir string `json:"identity_dir,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -264,6 +269,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := validateSecretFiles(s.SecretFiles, vols); err != nil {
+		return err
+	}
+	if err := validateIdentity(s, vols); err != nil {
 		return err
 	}
 	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes); err != nil {
@@ -434,7 +442,12 @@ type Engine struct {
 	pulls      map[string]*pullState
 	now        func() time.Time
 	volumeRoot string
-	secretRoot string // "" = no secret files (secretfile.go)
+	secretRoot string // "" = no secret files (secretfile.go) and no identities (identity.go)
+	// identityMu guards identityKeys, the private keys of NewIdentityKey that wait for
+	// their certificate, by container name, and the files under identityDir. Taken
+	// after mu, never before it.
+	identityMu   sync.Mutex
+	identityKeys map[string]ed25519.PrivateKey
 	// cgroupParent is the pod sandbox's CRI CgroupParent ("" = the runtime's
 	// default). With a systemd cgroup driver it must be a slice ("kscale.slice"):
 	// containerd then asks for "<slice>:cri-containerd:<id>". Left empty, containerd
@@ -489,7 +502,8 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		rollouts: map[string]*rollout{},
 		puller:   rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[string]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
-		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
+		identityKeys: map[string]ed25519.PrivateKey{},
+		startFailed:  map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -548,7 +562,11 @@ func (e *Engine) replaceLocked(ctx context.Context, specs []Spec) error {
 	e.known = true
 	e.restored = false
 	e.saveRecordLocked(true)
-	return e.convergeLocked(ctx)
+	err := e.convergeLocked(ctx)
+	// Only here, not on every converge: an identity is delivered before the set that
+	// first declares its container.
+	e.sweepIdentities(ctx)
+	return err
 }
 
 // Known reports whether there is a desired set: the control plane's (the first
@@ -790,11 +808,15 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	if err := e.ensureLogDir(spec.Name); err != nil {
 		return keepRunning(ReasonLogDirFailed, err)
 	}
+	identityMount, err := e.identityMount(spec)
+	if err != nil {
+		return keepRunning(ReasonIdentityMissing, err)
+	}
 	secretMounts, err := e.writeSecretFiles(spec, hash)
 	if err != nil {
 		return keepRunning(ReasonSecretFileFailed, err)
 	}
-	mounts = append(mounts, secretMounts...)
+	mounts = slices.Concat(mounts, secretMounts, identityMount)
 	idMapped(mounts, userns)
 
 	// Recreate: tear down the stale container and sandbox for this name.
@@ -1289,6 +1311,10 @@ func specHash(s Spec) string {
 	}
 	if s.ReadonlyRootfs {
 		write("readonly_rootfs")
+	}
+	if s.IdentityDir != "" {
+		// Where it is, not the certificate: a new one is put in the same directory.
+		write("identity_dir", s.IdentityDir)
 	}
 	// A field left out here must be taken from the current declaration by
 	// rollbackSpec (rollout.go).

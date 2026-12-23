@@ -1,0 +1,28 @@
+{
+    "name": "ContainerSelf",
+    "policy": "Allow",
+    "description": "What a container may do with its own identity (container identity_dir): get its own declaration. The last label of the authority is the container's name. No other policy names the authority `container` or the role; in particular nothing that hands out or changes a credential is allowed.",
+    "resource": "container",
+    "action": [
+        "get"
+    ],
+    "or": [
+        {
+            "name": "ContainerReadsItself",
+            "and": [
+                {
+                    "name": "UserAuthorityIsContainer",
+                    "condition": "$user.authority.full_name suffix $env.authority.container."
+                },
+                {
+                    "name": "UserHasContainerRole",
+                    "condition": "$user.roles list_contains `container`"
+                },
+                {
+                    "name": "ItIsTheContainerItself",
+                    "condition": "$env.args.name == $user.authority.name"
+                }
+            ]
+        }
+    ]
+}

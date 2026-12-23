@@ -203,6 +203,7 @@ message ResourceContainerActionApplyArgsDTO {
     string run_as = 28;
     string no_new_privs = 29;
     bool readonly_rootfs = 30;
+    string identity_dir = 31;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1111,6 +1112,7 @@ message ResourceContainerActionApplyResponseDTO {
     string run_as = 30;
     string no_new_privs = 31;
     bool readonly_rootfs = 32;
+    string identity_dir = 33;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1152,6 +1154,7 @@ message ResourceContainerActionGetResponseDTO {
     string run_as = 28;
     string no_new_privs = 29;
     bool readonly_rootfs = 30;
+    string identity_dir = 31;
 }
 
 message ResourceContainerActionListResponseDTO {

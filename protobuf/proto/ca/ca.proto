@@ -51,6 +51,7 @@ enum HandshakeRejectCode {
     REJECT_CERT_EXPIRED = 10;          // expired, but the control plane would still renew it
     REJECT_RENEW_WINDOW_PASSED = 11;   // expired for longer than the control plane renews
     REJECT_CA_EXPIRED = 12;            // the root CA certificate has expired
+    REJECT_RENEWAL_NOT_ALLOWED = 13;   // the control plane replaces certificates of this kind itself
 }
 
 // What the control plane signs. The transcript hash ties it to one connection.

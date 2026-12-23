@@ -69,6 +69,10 @@ message WorkloadServiceContainerSpec {
     string no_new_privs = 27;
     // The container's root filesystem is mounted read-only.
     bool readonly_rootfs = 28;
+    // Directory in the container where the agent keeps the container's own client
+    // certificate and key (InstallIdentity), read-only. "" = the container has no
+    // identity.
+    string identity_dir = 29;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is
@@ -248,6 +252,34 @@ message WorkloadServiceReadContainerLogResponse {
     bool more = 2;
 }
 
+// NewIdentityKey has the agent make a key pair for a container's identity
+// (ContainerSpec.identity_dir) and keep the private key: only the public key
+// leaves the node. The control plane signs it and answers with InstallIdentity
+// on the same connection; the key replaces one asked for and not installed.
+// spec is the declaration the identity is for, and secrets the ones it references,
+// without their values (the tag is part of what a container was made from). The agent
+// answers ended instead if the container it has was made from exactly that, has exited,
+// and stays so by its restart policy. It has then removed the credential, and the control
+// plane revokes it.
+message WorkloadServiceNewIdentityKeyRequest {
+    WorkloadServiceContainerSpec spec = 1;
+    repeated WorkloadServiceSecret secrets = 2;
+}
+
+message WorkloadServiceNewIdentityKeyResponse {
+    bytes public_key = 1; // Ed25519
+    bool ended = 2;       // no key: the container runs no more
+}
+
+// InstallIdentity hands the agent the certificate for the last NewIdentityKey of
+// that container, and the CA certificate the container checks the control plane
+// against (both DER). It precedes the ApplyContainers that creates the container.
+message WorkloadServiceInstallIdentityRequest {
+    string container = 1;
+    bytes certificate = 2;
+    bytes ca_certificate = 3;
+}
+
 service WorkloadService {
     rpc ApplyContainers(WorkloadServiceApplyContainersRequest) returns (google.protobuf.Empty);
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
@@ -257,4 +289,6 @@ service WorkloadService {
     rpc ListPodEndpoints(google.protobuf.Empty) returns (WorkloadServiceListPodEndpointsResponse);
     rpc SetRemoteEndpoints(WorkloadServiceSetRemoteEndpointsRequest) returns (google.protobuf.Empty);
     rpc ReadContainerLog(WorkloadServiceReadContainerLogRequest) returns (WorkloadServiceReadContainerLogResponse);
+    rpc NewIdentityKey(WorkloadServiceNewIdentityKeyRequest) returns (WorkloadServiceNewIdentityKeyResponse);
+    rpc InstallIdentity(WorkloadServiceInstallIdentityRequest) returns (google.protobuf.Empty);
 }

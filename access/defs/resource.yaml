@@ -859,6 +859,7 @@ resources:
           fields:
               - name: name
                 type: string
+                policy_verbatim: the store's key, looked up byte for byte
               - name: node
                 type: string
               - name: image
@@ -1011,6 +1012,16 @@ resources:
               # the container). Changing it recreates the container.
               - name: readonly_rootfs
                 type: bool
+              # identity_dir: a directory in the container ("/run/kscale") that holds
+              # a client certificate of the container's own, with its key, made on the
+              # node and replaced before it expires. The control plane revokes it when the
+              # container is deleted, moved or declared without it. With it the
+              # container may get its own declaration and nothing else. "" = none.
+              # The name must then be a DNS label. No path inside a volume.
+              # Changing it recreates the container. docs/container-identity.md.
+              - name: identity_dir
+                type: string
+                policy_verbatim: apply refuses every path that is not clean and absolute
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

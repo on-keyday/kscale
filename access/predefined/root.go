@@ -608,7 +608,7 @@ const ResourceWorkloadSecretActionDeleteArgName = "name"
 
 const ResourceContainer = "container"
 
-var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes", "secret_env", "egress", "expect_revision", "expect_absent", "peer_ports", "update_deadline", "seccomp", "secret_files", "user_namespace", "run_as", "no_new_privs", "readonly_rootfs"})
+var ResourceContainerActionApply = access.NewAction("apply", []string{"name", "node", "image", "command", "args", "env", "mounts", "restart", "network", "ports", "volumes", "devices", "capabilities", "env_files", "stop_timeout", "local_ports", "cpu_limit_millicores", "memory_limit_bytes", "secret_env", "egress", "expect_revision", "expect_absent", "peer_ports", "update_deadline", "seccomp", "secret_files", "user_namespace", "run_as", "no_new_privs", "readonly_rootfs", "identity_dir"})
 
 const ResourceContainerActionApplyArgName = "name"
 const ResourceContainerActionApplyArgNode = "node"
@@ -640,6 +640,7 @@ const ResourceContainerActionApplyArgUserNamespace = "user_namespace"
 const ResourceContainerActionApplyArgRunAs = "run_as"
 const ResourceContainerActionApplyArgNoNewPrivs = "no_new_privs"
 const ResourceContainerActionApplyArgReadonlyRootfs = "readonly_rootfs"
+const ResourceContainerActionApplyArgIdentityDir = "identity_dir"
 
 var ResourceContainerActionGet = access.NewAction("get", []string{"name"})
 
@@ -1417,6 +1418,18 @@ var PolicyContainerMonitor = policy.NewAndPolicy("ContainerMonitor",
 		policy.NewAndPolicy("CanContainerMonitor",
 			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
 			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
+var PolicyContainerSelf = policy.NewAndPolicy("ContainerSelf",
+	policy.MustParsePolicy("ResourceIsContainer", "$resource.name == `container`"),
+	policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+	policy.NewOrPolicy("ContainerSelf",
+		policy.NewAndPolicy("ContainerReadsItself",
+			policy.MustParsePolicy("UserAuthorityIsContainer", "$user.authority.full_name suffix $env.authority.container."),
+			policy.MustParsePolicy("UserHasContainerRole", "$user.roles list_contains `container`"),
+			policy.MustParsePolicy("ItIsTheContainerItself", "$env.args.name == $user.authority.name"),
 		),
 	),
 )
@@ -2455,6 +2468,7 @@ func AllowPolicies() []access.Policy {
 		PolicyConnectorMonitor,
 		PolicyContainerManager,
 		PolicyContainerMonitor,
+		PolicyContainerSelf,
 		PolicyControlPlaneBackup,
 		PolicyControlPlaneViewer,
 		PolicyCplaneFileManager,
@@ -2756,6 +2770,7 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Allow: []access.Policy{
 				PolicyContainerManager,
 				PolicyContainerMonitor,
+				PolicyContainerSelf,
 			},
 		},
 		"list": &access.PolicyList{
