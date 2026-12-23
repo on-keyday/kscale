@@ -359,6 +359,118 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_popcache_conns_open",
+            "help": "Popcache metric conns_open",
+            "long_name": "PopcacheConnsOpen",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.ConnsOpen)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_conns_refused_client_total",
+            "help": "Popcache metric conns_refused_client_total",
+            "long_name": "PopcacheConnsRefusedClientTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.ConnsRefusedClientTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_conns_refused_node_total",
+            "help": "Popcache metric conns_refused_node_total",
+            "long_name": "PopcacheConnsRefusedNodeTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.ConnsRefusedNodeTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_conns_timeout_handshake_total",
+            "help": "Popcache metric conns_timeout_handshake_total",
+            "long_name": "PopcacheConnsTimeoutHandshakeTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.ConnsTimeoutHandshakeTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_conns_timeout_header_total",
+            "help": "Popcache metric conns_timeout_header_total",
+            "long_name": "PopcacheConnsTimeoutHeaderTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.ConnsTimeoutHeaderTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_conns_timeout_idle_total",
+            "help": "Popcache metric conns_timeout_idle_total",
+            "long_name": "PopcacheConnsTimeoutIdleTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.ConnsTimeoutIdleTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_request_body_timeouts_total",
+            "help": "Popcache metric request_body_timeouts_total",
+            "long_name": "PopcacheRequestBodyTimeoutsTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.RequestBodyTimeoutsTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

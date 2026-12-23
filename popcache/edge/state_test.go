@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -509,5 +510,28 @@ func TestUnknownHostFunction(t *testing.T) {
 	e.register(t, 1, "/", stateWasm("not_in_this_host", stateOut))
 	if err := e.request("/", stateReq(StateOp_Get, "k"), false); !errors.Is(err, ErrAnswersModuleFailed) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A request the host cannot describe to the module (its method is too long) does not
+// leave the module's instance behind.
+func TestFinishUnprocessedRequest(t *testing.T) {
+	e := newStateEdge(t)
+	e.register(t, 1, "/", stateWasm("state", 1<<10))
+	ctx := context.Background()
+	req := httptest.NewRequest(strings.Repeat("M", 300), "/", nil)
+	id, err := e.StartRequest(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := e.getHandleContext(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ProcessRequest(ctx, id, 1, req); err == nil {
+		t.Fatal("the method was accepted")
+	}
+	if err := e.FinishRequest(ctx, id); err != nil || !h.mod.IsClosed() {
+		t.Errorf("%v, instance closed: %v", err, h.mod.IsClosed())
 	}
 }

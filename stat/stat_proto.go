@@ -316,6 +316,13 @@ func (s *PopcacheStat) ToProto() *pbstat.PopcacheStat {
 	out.WasmStateTooLargeTotal = s.PopcacheStats.WasmStateTooLargeTotal
 	out.GeolocAsnBuildTimestamp = s.PopcacheStats.GeolocAsnBuildTimestamp
 	out.GeolocCityBuildTimestamp = s.PopcacheStats.GeolocCityBuildTimestamp
+	out.ConnsOpen = s.PopcacheStats.ConnsOpen
+	out.ConnsRefusedClientTotal = s.PopcacheStats.ConnsRefusedClientTotal
+	out.ConnsRefusedNodeTotal = s.PopcacheStats.ConnsRefusedNodeTotal
+	out.ConnsTimeoutHandshakeTotal = s.PopcacheStats.ConnsTimeoutHandshakeTotal
+	out.ConnsTimeoutHeaderTotal = s.PopcacheStats.ConnsTimeoutHeaderTotal
+	out.ConnsTimeoutIdleTotal = s.PopcacheStats.ConnsTimeoutIdleTotal
+	out.RequestBodyTimeoutsTotal = s.PopcacheStats.RequestBodyTimeoutsTotal
 	return out
 }
 
@@ -361,6 +368,13 @@ func (s *PopcacheStat) FromProto(in *pbstat.PopcacheStat) {
 	s.PopcacheStats.WasmStateTooLargeTotal = in.WasmStateTooLargeTotal
 	s.PopcacheStats.GeolocAsnBuildTimestamp = in.GeolocAsnBuildTimestamp
 	s.PopcacheStats.GeolocCityBuildTimestamp = in.GeolocCityBuildTimestamp
+	s.PopcacheStats.ConnsOpen = in.ConnsOpen
+	s.PopcacheStats.ConnsRefusedClientTotal = in.ConnsRefusedClientTotal
+	s.PopcacheStats.ConnsRefusedNodeTotal = in.ConnsRefusedNodeTotal
+	s.PopcacheStats.ConnsTimeoutHandshakeTotal = in.ConnsTimeoutHandshakeTotal
+	s.PopcacheStats.ConnsTimeoutHeaderTotal = in.ConnsTimeoutHeaderTotal
+	s.PopcacheStats.ConnsTimeoutIdleTotal = in.ConnsTimeoutIdleTotal
+	s.PopcacheStats.RequestBodyTimeoutsTotal = in.RequestBodyTimeoutsTotal
 }
 
 func (s *DnsStat) ToProto() *pbstat.DnsStat {

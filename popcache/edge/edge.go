@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	pathlib "path"
 	"slices"
 	"strings"
@@ -1035,20 +1036,20 @@ const maxPullBodyBytes = 1 << 20 // 1 MiB
 
 // loadBody reads up to maxPullBodyBytes from body exactly once, returning the
 // buffered bytes and a ReadCloser that replays the FULL original stream so the
-// request/response can still be forwarded. ok=false (bytes nil) means the body
-// exceeded the cap or errored — the replay reader still carries everything, but
+// request/response can still be forwarded. The bytes are nil when the body
+// exceeded the cap or errored (err) — the replay reader still carries everything, but
 // oversized bodies are not exposed to modules in this version.
-func loadBody(body io.ReadCloser) (buf []byte, restored io.ReadCloser, ok bool) {
+func loadBody(body io.ReadCloser) (buf []byte, restored io.ReadCloser, err error) {
 	if body == nil {
-		return nil, nil, true
+		return nil, nil, nil
 	}
 	read, err := io.ReadAll(io.LimitReader(body, maxPullBodyBytes+1))
 	if err != nil || len(read) > maxPullBodyBytes {
 		// Replay the prefix we consumed plus whatever remains unread.
-		return nil, io.NopCloser(io.MultiReader(bytes.NewReader(read), body)), false
+		return nil, io.NopCloser(io.MultiReader(bytes.NewReader(read), body)), err
 	}
 	body.Close()
-	return read, io.NopCloser(bytes.NewReader(read)), true
+	return read, io.NopCloser(bytes.NewReader(read)), nil
 }
 
 // writeBody copies min(outSize, len(body)) bytes of body into the module's
@@ -1084,8 +1085,19 @@ func (r *edgeComputing) handleFromCtx(c context.Context) (*HandleContext, bool) 
 	return h, true
 }
 
+// PulledBody is a request body whose client can be held to a time limit while a
+// module waits for all of it. A read past the limit fails with
+// os.ErrDeadlineExceeded.
+type PulledBody interface {
+	io.ReadCloser
+	LimitPull() (lift func())
+}
+
 // getRequestBody is the "kscale.get_request_body" host function: lazily buffer the
-// request body (once, capped) and copy it into the module buffer.
+// request body (once, capped) and copy it into the module buffer. The compute clock
+// stands still while it waits for the client, as in fetch; the body has a time limit
+// of its own (PulledBody), and one that does not keep it ends the hook: the module
+// must not take the missing body for an empty one.
 func (r *edgeComputing) getRequestBody(c context.Context, mod api.Module, outPtr, outSize uint32) uint32 {
 	handleCtx, ok := r.handleFromCtx(c)
 	if !ok {
@@ -1095,7 +1107,17 @@ func (r *edgeComputing) getRequestBody(c context.Context, mod api.Module, outPtr
 	handleCtx.withLock(func(h *HandleContext) error {
 		if !h.reqBodyDone {
 			if h.rawReq != nil {
-				buf, restored, _ := loadBody(h.rawReq.Body)
+				if h.watchdog != nil {
+					h.watchdog.pause()
+					defer h.watchdog.resume()
+				}
+				if p, ok := h.rawReq.Body.(PulledBody); ok {
+					defer p.LimitPull()()
+				}
+				buf, restored, err := loadBody(h.rawReq.Body)
+				if errors.Is(err, os.ErrDeadlineExceeded) {
+					panic(fmt.Errorf("request body did not arrive in time: %w", err)) // wazero makes it the hook's error
+				}
 				h.reqBody = buf
 				if restored != nil {
 					h.rawReq.Body = restored
@@ -1737,14 +1759,16 @@ func (r *edgeComputing) FinishRequest(ctx context.Context, reqID uint64) error {
 		defer r.handlerRW.Unlock()
 		delete(r.handleContext, reqID)
 	}()
+	processed := false
 	mod, err := handleCtx.getModule(reqID, func(h *HandleContext) error {
-		if h.req == nil {
-			return fmt.Errorf("request not processed for request ID %d", reqID)
-		}
+		processed = h.req != nil
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("failed to get module for request ID %d: %w", reqID, err)
+	}
+	if !processed { // on_request did not run (a method too long to encode, a late body)
+		return mod.Close(ctx)
 	}
 	err = r.executeWasm(ctx, mod, reqID, hookOnFinish)
 	err2 := mod.Close(ctx)

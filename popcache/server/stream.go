@@ -9,7 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/on-keyday/kscale/popcache/edge"
@@ -84,25 +84,31 @@ func cutReason(err error) string {
 // another one in r.Body; ended tells whether the client's was read to its end.
 type clientBody struct {
 	io.ReadCloser
-	ended bool
+	ended atomic.Bool
+	guard *bodyGuard
+	pull  time.Duration
 }
+
+// LimitPull implements edge.PulledBody.
+func (b *clientBody) LimitPull() (lift func()) { return b.guard.limitReads(b.pull) }
 
 func (b *clientBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err == io.EOF {
-		b.ended = true
+		b.ended.Store(true)
 	}
 	return n, err
 }
 
 // drainRequest reads what is left of the client's request body. Over HTTP/1.1
-// net/http reads it when the head goes out, with no limit in time, and notices a
-// client that leaves only after its end.
-func drainRequest(rc *http.ResponseController, body *clientBody, limit time.Duration) error {
-	if body == nil || body.ended {
+// net/http reads it when the head goes out, and notices a client that leaves only
+// after its end. (The end can lie behind already, unseen here: the request log reads
+// a short one before the module starts.)
+func drainRequest(g *bodyGuard, body *clientBody, limit time.Duration) error {
+	if body == nil || body.ended.Load() {
 		return nil
 	}
-	_ = rc.SetReadDeadline(time.Now().Add(limit))
+	defer g.limitReads(limit)()
 	n, err := io.Copy(io.Discard, io.LimitReader(body, maxStreamRequestBody+1))
 	if n > maxStreamRequestBody || errors.Is(err, os.ErrDeadlineExceeded) {
 		return errStreamRequest
@@ -110,12 +116,6 @@ func drainRequest(rc *http.ResponseController, body *clientBody, limit time.Dura
 	if err != nil {
 		return fmt.Errorf("%w: %w", errStreamClient, err)
 	}
-	// Off again before anything is sent: net/http keeps a read open during the
-	// answer, and takes any error of it for the client leaving. After a failure it
-	// stays: net/http reads the body once more before it closes the connection.
-	// (The end of the body can lie behind already, unseen here: the request log
-	// reads a short one before the module starts.)
-	_ = rc.SetReadDeadline(time.Time{})
 	return nil
 }
 
@@ -130,47 +130,13 @@ func dropLength(h http.Header) {
 	}
 }
 
-// openStreams counts the open streams, all and by client.
-type openStreams struct {
-	mu       sync.Mutex
-	total    int
-	byClient map[netip.Prefix]int
-}
-
-// clientKey is who a stream counts against (edge.ClientKey).
+// clientKey is who a connection or stream counts against (edge.ClientKey).
 func clientKey(remoteAddr string) netip.Prefix {
 	ap, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
 		return netip.Prefix{}
 	}
 	return edge.ClientKey(ap.Addr())
-}
-
-// acquire takes a place for one more stream, or names the limit that is reached.
-func (o *openStreams) acquire(c netip.Prefix, lim streamLimits) (full string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.byClient[c] >= lim.maxClient {
-		return "client"
-	}
-	if o.total >= lim.maxOpen {
-		return "node"
-	}
-	if o.byClient == nil {
-		o.byClient = make(map[netip.Prefix]int)
-	}
-	o.total++
-	o.byClient[c]++
-	return ""
-}
-
-func (o *openStreams) release(c netip.Prefix) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.total--
-	if o.byClient[c]--; o.byClient[c] == 0 {
-		delete(o.byClient, c)
-	}
 }
 
 // streamable: an answer to method with this status can have a body.
@@ -193,7 +159,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body *clien
 		lim = defaultStreamLimits
 	}
 	client := clientKey(r.RemoteAddr)
-	if full := s.openStreams.acquire(client, lim); full != "" {
+	if full := s.openStreams.acquire(client, lim.maxOpen, lim.maxClient); full != "" {
 		s.logger.Warn("Too many open streams, refusing one", "path", r.URL.Path, "remote_address", r.RemoteAddr, "limit", full)
 		reqlog.SetHandler(r.Context(), "wasm-stream-refused:"+full)
 		if answers {
@@ -220,7 +186,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body *clien
 	}
 
 	var sent int64
-	err := drainRequest(rc, body, lim.requestTime)
+	err := drainRequest(guardFrom(r), body, lim.requestTime)
 	if err == nil {
 		sent, err = s.sendStream(ctx, w, rc, reqID, resp, lim.maxBytes)
 	}

@@ -44,10 +44,10 @@ type Record struct {
 	Path          string              `json:"path"`
 	Query         string              `json:"query,omitempty"`
 	Headers       map[string][]string `json:"headers"`
-	Body          []byte              `json:"body,omitempty"` // first MaxBody bytes (base64 in JSON)
-	BodyTruncated bool                `json:"body_truncated,omitempty"`
-	Status        int                 `json:"status"`            // 0 = no answer was sent
-	Handler       string              `json:"handler,omitempty"` // who answered, or why nobody did in full: origin, cache, wasm-deny, wasm-abort, wasm-stream-cut:<why>, ...
+	Body          []byte              `json:"body,omitempty"`           // first MaxBody bytes (base64 in JSON)
+	BodyTruncated bool                `json:"body_truncated,omitempty"` // Body is only a part: over MaxBody, or the rest did not come
+	Status        int                 `json:"status"`                   // 0 = no answer was sent
+	Handler       string              `json:"handler,omitempty"`        // who answered, or why nobody did in full: origin, cache, wasm-deny, wasm-abort, wasm-stream-cut:<why>, ...
 	RespBytes     int64               `json:"resp_bytes"`
 	DurationMs    float64             `json:"duration_ms"`
 	Conn          *ConnInfo           `json:"conn,omitempty"`      // KindConn only
@@ -133,11 +133,12 @@ func Middleware(next http.Handler, o Options) http.Handler {
 			rec.TLS = &TLSInfo{SNI: r.TLS.ServerName, ALPN: r.TLS.NegotiatedProtocol, Version: tlsVersion(r.TLS.Version)}
 		}
 		if r.Body != nil && r.Body != http.NoBody {
-			head, _ := io.ReadAll(io.LimitReader(r.Body, int64(maxBody)+1))
+			head, err := io.ReadAll(io.LimitReader(r.Body, int64(maxBody)+1))
 			if len(head) > maxBody {
 				rec.Body, rec.BodyTruncated = head[:maxBody], true
 			} else {
-				rec.Body = head
+				// A read that failed (too slow, the client left) leaves a part.
+				rec.Body, rec.BodyTruncated = head, err != nil
 			}
 			r.Body = struct {
 				io.Reader

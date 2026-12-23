@@ -127,10 +127,16 @@ type Server struct {
 	// Answers a module sends piece by piece (stream.go). runCtx is the context of
 	// the running listeners: it ends their open streams.
 	streamLimits streamLimits
-	openStreams  openStreams
+	openStreams  clientCounter
 	runCtx       atomic.Pointer[context.Context]
 
 	http2WriteByteTimeout time.Duration
+
+	// What a client may hold (conns.go, body.go); zero = the defaults.
+	connTimeouts connTimeouts
+	connLimits   connLimits
+	bodyLimits   bodyLimits
+	openConns    clientCounter
 }
 
 // SetDebugPrefix puts the debug endpoints (/statusz, /latencyz, /streamz, /ipz —
@@ -335,6 +341,7 @@ func (s *Server) sendMetrics(ctx context.Context) {
 			s.syncCacheMetrics()
 			s.syncStateMetrics()
 			s.syncGeolocMetrics()
+			s.connStat.SetConnsOpen(uint64(s.openConns.count()))
 			metricsCopy := s.connStat.GetMetrics()
 			originURL := s.originURL.Load()
 			ps := stat.PopcacheStat{
@@ -481,15 +488,30 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		conn.Close() // Close the connection to abort
 
 	}
-	reqID, err := s.ec.StartRequest(r.Context(), r)
+	hookCtx, hookDone := hookContext(r)
+	defer hookDone()
+	reqID, err := s.ec.StartRequest(hookCtx, r)
 	var handleRequest func(*http.Request)
 	var handleResponse func(*http.Response)
 	routing := edge.Routing_Cont
 	// answers: the module answers every request itself (ModuleSpec.Answers);
 	// edgeFailed: its hooks failed. Such a request never reaches the origin.
 	answers, edgeFailed := false, false
-	finishCtx := r.Context()
+	bodyLate := false    // the response phase ended because the request body was late
 	var body *clientBody // nil = none, or no module
+	// A body that does not come in time: the module, if one runs, did not see it,
+	// and the origin would get a part of it.
+	bodyTimedOut := func() {
+		reqlog.SetHandler(r.Context(), "body-timeout")
+		if answers {
+			panic(http.ErrAbortHandler) // the host gives no answer of its own
+		}
+		clear(w.Header())      // what the module made of a deny so far
+		if r.ProtoMajor == 1 { // a header HTTP/2 and HTTP/3 forbid
+			w.Header().Set("Connection", "close")
+		}
+		w.WriteHeader(http.StatusRequestTimeout)
+	}
 	if errors.Is(err, edge.ErrAnswersModuleFailed) {
 		s.logger.Error("Edge module that answers every request could not start; dropping the connection", "error", err)
 		reqlog.SetHandler(r.Context(), "wasm-abort")
@@ -507,24 +529,30 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		s.logger.Info("Edge function started", "method", r.Method, "path", r.URL.Path, "req_id", reqID)
 		answers = s.ec.Answers(reqID)
 		if r.Body != nil && r.Body != http.NoBody {
-			body = &clientBody{ReadCloser: r.Body}
+			body = &clientBody{ReadCloser: r.Body, guard: guardFrom(r), pull: s.bodyLimits.pull}
+			if body.pull <= 0 {
+				body.pull = defaultBodyLimits.pull
+			}
 			r.Body = body
 		}
 		defer func() {
-			if err := s.ec.FinishRequest(finishCtx, reqID); err != nil {
+			// Also when the request is cancelled (the client left), so the module learns
+			// of the end; not when a hook was running or called after that: it kills the
+			// instance.
+			if err := s.ec.FinishRequest(context.WithoutCancel(r.Context()), reqID); err != nil {
 				s.logger.Error("Failed to finish request", "error", err)
 			}
 		}()
 		handleRequest = func(req *http.Request) {
 			req.Header.Set("Host", req.Host) // reset for edge function
-			err := s.ec.ProcessRequest(r.Context(), reqID, s.ServerID, req)
+			err := s.ec.ProcessRequest(hookCtx, reqID, s.ServerID, req)
 			if err != nil {
 				s.logger.Error("Failed to process request", "error", err)
 				edgeFailed = true
 			}
 			cloned := req.Clone(r.Context())
 			changeRoute := edge.Routing_Cont
-			err = s.ec.ModifyRequest(r.Context(), reqID, func(d []edge.DiffData) error {
+			err = s.ec.ModifyRequest(hookCtx, reqID, func(d []edge.DiffData) error {
 				for i := range d {
 					if r := d[i].Routing(); r != nil {
 						changeRoute = *r
@@ -551,7 +579,7 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 				apply = edge.ModifyResponseExactKeys
 			}
 			// first, apply the changes from on_request
-			err := s.ec.ModifyResponse(r.Context(), reqID, func(d []edge.DiffData) error {
+			err := s.ec.ModifyResponse(hookCtx, reqID, func(d []edge.DiffData) error {
 				for i := range d {
 					if r := d[i].Routing(); r != nil {
 						routing = *r
@@ -569,13 +597,17 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 				edgeFailed = true
 				return
 			}
-			err = s.ec.ProcessResponse(r.Context(), reqID, resp)
+			err = s.ec.ProcessResponse(hookCtx, reqID, resp)
 			if err != nil {
 				s.logger.Error("Failed to process response", "error", err)
 				edgeFailed = true
+				if guardFrom(r).timedOut() {
+					bodyLate = true
+					return // half an answer; the caller sends a 408 instead
+				}
 			}
 			// then, apply the changes from on_response
-			err = s.ec.ModifyResponse(r.Context(), reqID, func(d []edge.DiffData) error {
+			err = s.ec.ModifyResponse(hookCtx, reqID, func(d []edge.DiffData) error {
 				for i := range d {
 					if r := d[i].Routing(); r != nil {
 						routing = *r
@@ -594,7 +626,13 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	handleRequest(r)
+	if !guardFrom(r).timedOut() { // the request log reads the start of it
+		handleRequest(r)
+	}
+	if guardFrom(r).timedOut() {
+		bodyTimedOut()
+		return
+	}
 	if answers && (edgeFailed || (routing != edge.Routing_Respond && routing != edge.Routing_Deny && routing != edge.Routing_Abort)) {
 		s.logger.Error("Edge module that answers every request gave no answer; dropping the connection",
 			"method", r.Method, "path", r.URL.Path, "failed", edgeFailed, "routing", routing)
@@ -614,6 +652,10 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		reqlog.SetHandler(r.Context(), "wasm")
 		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}
 		handleResponse(resp)
+		if bodyLate {
+			bodyTimedOut()
+			return
+		}
 		if routing == edge.Routing_Abort || (answers && edgeFailed) {
 			reqlog.SetHandler(r.Context(), "wasm-abort")
 			doAbort()
@@ -622,11 +664,6 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		if routing == edge.Routing_Stream && !edgeFailed {
 			dropLength(resp.Header)
 			if streamable(r.Method, resp.StatusCode) {
-				// A stream often ends by the client leaving, which cancels r's
-				// context. on_finish runs all the same, so the module learns of
-				// the end, unless the end came during an on_stream call: that
-				// kills the instance.
-				finishCtx = context.WithoutCancel(r.Context())
 				s.serveStream(w, r, body, reqID, resp, answers)
 				return
 			}
@@ -653,6 +690,10 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 			Body:       io.NopCloser(bytes.NewBufferString("Access denied by edge function")),
 		}
 		handleResponse(resp)
+		if bodyLate {
+			bodyTimedOut()
+			return
+		}
 		w.Header().Set("X-KScale-PoPCache-Hit", "false")
 		w.WriteHeader(resp.StatusCode)
 		if _, err := io.Copy(w, resp.Body); err != nil {
@@ -671,6 +712,10 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 			s.connStat.IncrementCacheHitsTotal()
 			if routing == edge.Routing_SkipResponseExecIfCached {
 				handleResponse(resp)
+				if bodyLate {
+					bodyTimedOut()
+					return
+				}
 			}
 			// The stored header fields describe the stored body (Content-Type,
 			// Content-Encoding), carry the rest of the response (Location) and its
@@ -696,6 +741,9 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			handleResponse(resp)
+			if bodyLate {
+				return os.ErrDeadlineExceeded // to ErrorHandler
+			}
 			if routing == edge.Routing_Abort {
 				reqlog.SetHandler(r.Context(), "wasm-abort")
 				doAbort()
@@ -713,6 +761,14 @@ func (s *Server) mainHandler(w http.ResponseWriter, r *http.Request) {
 			s.connStat.IncrementCacheMissesTotal()
 			resp.Header.Set("X-KScale-PoPCache-Hit", "false")
 			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			if guardFrom(r).timedOut() {
+				bodyTimedOut()
+				return
+			}
+			s.logger.Error("Failed to proxy to origin", "error", err)
+			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
 	reverseProxy.ServeHTTP(w, r)
@@ -879,7 +935,7 @@ func (s *Server) setHandlers() http.Handler {
 
 	mux.HandleFunc("/", s.mainHandler)
 
-	return rps
+	return s.guardBodies(rps)
 }
 
 // withRequestLog wraps h so every request is recorded, when a request log is set.
@@ -894,6 +950,7 @@ func (s *Server) withRequestLog(h http.Handler) http.Handler {
 
 func (s *Server) getConnStateLogger() func(conn net.Conn, state http.ConnState) {
 	return func(conn net.Conn, state http.ConnState) {
+		s.countTimeout(conn, state)
 		switch state {
 		case http.StateNew:
 			s.connStat.IncrementConnectTotal()
@@ -921,12 +978,16 @@ func (s *Server) setupShutdown(ctx context.Context, shutdown interface{ Shutdown
 	})
 }
 
+// setTimeout sets connTimeouts. net/http takes the TLS handshake's from
+// ReadHeaderTimeout, and HTTP/2 its idle one from IdleTimeout.
+//
 // TODO: make this configurable
 func (s *Server) setTimeout(srv *http.Server) {
-	srv.ReadHeaderTimeout = 5 * time.Second // slowloris対策
+	t := s.timeouts()
+	srv.ReadHeaderTimeout = t.header
 	srv.ReadTimeout = 0
 	srv.WriteTimeout = 0
-	srv.IdleTimeout = 120 * time.Second
+	srv.IdleTimeout = t.idle
 }
 
 func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errgroup.Group, cancel context.CancelFunc) error {
@@ -948,7 +1009,7 @@ func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errg
 	}
 	gr.Go(func() error {
 		defer cancel()
-		if err := httpServ.Serve(s.captureFirstBytes(lis)); err != nil {
+		if err := httpServ.Serve(s.captureFirstBytes(s.limitConns(lis, false))); err != nil {
 			if errors.Is(err, http.ErrServerClosed) {
 				s.logger.Info("HTTP server closed")
 				return nil
@@ -1156,6 +1217,7 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 		ConnState: s.getConnStateLogger(),
 		Handler:   mux,
 	}
+	s.setTimeout(tlsServ) // before http2.ConfigureServer, which reads it
 	s.trackConns(tlsServ)
 
 	lis, err := net.Listen("tcp", s.SecureListenAddr)
@@ -1169,7 +1231,7 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 	if s.connTracker != nil {
 		s.connTracker.SetupTLS(tcpConf) // connection records carry the decrypted client bytes
 	}
-	lis = tls.NewListener(s.captureFirstBytes(lis), tcpConf)
+	lis = tls.NewListener(s.captureFirstBytes(s.limitConns(lis, true)), tcpConf)
 
 	// Without WriteByteTimeout a client that stops reading its TCP connection
 	// holds the handlers of all its streams for ever: a stream's write deadline

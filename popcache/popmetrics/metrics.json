@@ -177,6 +177,35 @@
             "name": "geoloc_city_build_timestamp",
             "type": "uint64",
             "kind": "gauge"
+        },
+        {
+            "name": "conns_open",
+            "type": "uint64",
+            "kind": "gauge"
+        },
+        {
+            "name": "conns_refused_client_total",
+            "type": "uint64"
+        },
+        {
+            "name": "conns_refused_node_total",
+            "type": "uint64"
+        },
+        {
+            "name": "conns_timeout_handshake_total",
+            "type": "uint64"
+        },
+        {
+            "name": "conns_timeout_header_total",
+            "type": "uint64"
+        },
+        {
+            "name": "conns_timeout_idle_total",
+            "type": "uint64"
+        },
+        {
+            "name": "request_body_timeouts_total",
+            "type": "uint64"
         }
     ]
 }

@@ -45,8 +45,12 @@ type streamModule struct {
 	pieces []string
 	gapMs  int32
 	ends   bool
-	spins  bool // on_stream never returns
-	noHook bool // no on_stream export
+	spins  bool          // on_stream never returns
+	noHook bool          // no on_stream export
+	pulls  bool          // on_request asks for the request body first
+	late   bool          // on_response does instead
+	deny   bool          // on_request answers deny, not respond
+	budget time.Duration // the compute budget, if not the usual one
 }
 
 const finishedLog = "on_finish ran"
@@ -92,12 +96,25 @@ func (m streamModule) build(t *testing.T) []byte {
 		data = append(data, b...)
 		return cat([]byte{0x41}, leb(int64(p)), []byte{0x41}, leb(int64(len(b))))
 	}
-	const changeReq, changeResp, logOut = 0, 1, 2                // imported functions
+	const changeReq, changeResp, logOut, getBody = 0, 1, 2, 3    // imported functions
 	call := func(f byte) []byte { return []byte{0x10, f, 0x1a} } // call f; drop
 	body := func(code ...[]byte) []byte { return sized(cat([]byte{0}, cat(code...), []byte{0x0b})) }
 
-	onRequest := body(place(changeSet(append(m.req, routingDiff(edge.Routing_Respond))...)), call(changeReq))
-	onResponse := body(place(changeSet(m.head...)), call(changeResp))
+	var pull []byte
+	var latePull []byte
+	getRequestBody := cat([]byte{0x41, 0, 0x41, 0}, call(getBody)) // get_request_body(0, 0)
+	if m.pulls {
+		pull = getRequestBody
+	}
+	if m.late {
+		latePull = getRequestBody
+	}
+	route := edge.Routing_Respond
+	if m.deny {
+		route = edge.Routing_Deny
+	}
+	onRequest := body(pull, place(changeSet(append(m.req, routingDiff(route))...)), call(changeReq))
+	onResponse := body(latePull, place(changeSet(m.head...)), call(changeResp))
 	onFinish := body([]byte{0x41, byte(edge.LogLevel_INFO)}, place([]byte(finishedLog)), call(logOut))
 
 	// on_stream: for every piece but the last: if n == i { n = i+1; send; return gap }
@@ -127,18 +144,18 @@ func (m streamModule) build(t *testing.T) []byte {
 	}
 	exports := [][]byte{
 		cat(sized([]byte("memory")), []byte{2, 0}),
-		cat(sized([]byte("on_request")), []byte{0, 3}),
-		cat(sized([]byte("on_response")), []byte{0, 4}),
-		cat(sized([]byte("on_finish")), []byte{0, 5}),
+		cat(sized([]byte("on_request")), []byte{0, 4}),
+		cat(sized([]byte("on_response")), []byte{0, 5}),
+		cat(sized([]byte("on_finish")), []byte{0, 6}),
 	}
 	if !m.noHook {
-		exports = append(exports, cat(sized([]byte("on_stream")), []byte{0, 6}))
+		exports = append(exports, cat(sized([]byte("on_stream")), []byte{0, 7}))
 	}
 	section := func(id byte, content []byte) []byte { return cat([]byte{id}, sized(content)) }
 	const i32 = 0x7f
 	return cat([]byte("\x00asm\x01\x00\x00\x00"),
 		section(1, vec([]byte{0x60, 0, 0}, []byte{0x60, 0, 1, i32}, []byte{0x60, 2, i32, i32, 1, i32}, []byte{0x60, 3, i32, i32, i32, 1, i32})),
-		section(2, vec(imp("change_request_info", 2), imp("change_response_info", 2), imp("log_output", 3))),
+		section(2, vec(imp("change_request_info", 2), imp("change_response_info", 2), imp("log_output", 3), imp("get_request_body", 2))),
 		section(3, vec([]byte{0}, []byte{0}, []byte{0}, []byte{1})),
 		section(5, vec(cat([]byte{0}, uleb(len(data)/65536+1)))),
 		section(6, vec([]byte{i32, 1, 0x41, 0, 0x0b})),
@@ -208,8 +225,6 @@ func streamSpec(answers bool) edge.ModuleSpec {
 	return edge.ModuleSpec{ID: 1, Method: "*", Path: "/", MatchType: edge.MatchTypePrefix, FilePath: "m.wasm", Answers: answers}
 }
 
-func (o *openStreams) count() int { o.mu.Lock(); defer o.mu.Unlock(); return o.total }
-
 func newStreamFixture(t *testing.T, m streamModule, lim streamLimits) *streamFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -219,6 +234,9 @@ func newStreamFixture(t *testing.T, m streamModule, lim streamLimits) *streamFix
 	budget := 5 * time.Second                                                                      // of real time: a busy machine must not spend it
 	if m.spins {
 		budget = 100 * time.Millisecond
+	}
+	if m.budget != 0 {
+		budget = m.budget
 	}
 	ec, err := edge.NewEdgeComputing(rt, budget, logger, nil)
 	if err != nil {
@@ -241,7 +259,7 @@ func newStreamFixture(t *testing.T, m streamModule, lim streamLimits) *streamFix
 	}
 	s.logger, s.streamLimits = logger, lim
 	f.Server = s
-	f.handler = reqlog.Middleware(http.HandlerFunc(s.mainHandler), reqlog.Options{Node: "t", Sink: f.sink})
+	f.handler = s.guardBodies(reqlog.Middleware(http.HandlerFunc(s.mainHandler), reqlog.Options{Node: "t", Sink: f.sink}))
 	return f
 }
 
@@ -261,7 +279,7 @@ func (f *streamFixture) waitDone(t *testing.T) {
 // instance is closed.
 func (f *streamFixture) record(t *testing.T, i int) reqlog.Record {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		f.sink.mu.Lock()
 		recs := f.sink.recs
 		f.sink.mu.Unlock()
@@ -555,6 +573,8 @@ func (f *streamFixture) startReal(t *testing.T, withTLS bool, byteTimeout time.D
 	}
 	s.ec.Close()
 	s.ec, s.streamLimits = f.edge, f.Server.streamLimits
+	s.connTimeouts, s.connLimits, s.bodyLimits = f.Server.connTimeouts, f.Server.connLimits, f.Server.bodyLimits
+	s.SetRequestLog(f.sink, "t")
 	if s.http2WriteByteTimeout <= 0 {
 		t.Error("NewServer sets no HTTP/2 write timeout")
 	}

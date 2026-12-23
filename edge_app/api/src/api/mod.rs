@@ -368,6 +368,9 @@ fn pull_body(call: impl Fn(*mut u8, u32) -> u32) -> Option<Vec<u8>> {
 
 /// Fetch the request body from the host (lazy pull; the host buffers it only on
 /// demand and caps the size). None means no body, or a body too large to expose.
+/// Waiting for the client does not use up the compute budget. A client that does not
+/// send the body in time (about 30 seconds) ends the request: this call does not
+/// return then, and the host answers 408 or drops the connection.
 pub fn get_request_body() -> Option<Vec<u8>> {
     pull_body(|ptr, len| unsafe { host_get_request_body(ptr, len) })
 }

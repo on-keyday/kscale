@@ -96,6 +96,13 @@ type PromMetrics struct {
 	PopcacheWasmStateTooLargeTotal          uint64
 	PopcacheGeolocAsnBuildTimestamp         uint64
 	PopcacheGeolocCityBuildTimestamp        uint64
+	PopcacheConnsOpen                       uint64
+	PopcacheConnsRefusedClientTotal         uint64
+	PopcacheConnsRefusedNodeTotal           uint64
+	PopcacheConnsTimeoutHandshakeTotal      uint64
+	PopcacheConnsTimeoutHeaderTotal         uint64
+	PopcacheConnsTimeoutIdleTotal           uint64
+	PopcacheRequestBodyTimeoutsTotal        uint64
 	PopcacheEnabled                         bool
 	CpuUsages                               []float64
 	MemoryUsage                             uint64
@@ -239,6 +246,13 @@ func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
 	s.PopcacheWasmStateTooLargeTotal = uint64(stat.PopcacheStats.WasmStateTooLargeTotal)
 	s.PopcacheGeolocAsnBuildTimestamp = uint64(stat.PopcacheStats.GeolocAsnBuildTimestamp)
 	s.PopcacheGeolocCityBuildTimestamp = uint64(stat.PopcacheStats.GeolocCityBuildTimestamp)
+	s.PopcacheConnsOpen = uint64(stat.PopcacheStats.ConnsOpen)
+	s.PopcacheConnsRefusedClientTotal = uint64(stat.PopcacheStats.ConnsRefusedClientTotal)
+	s.PopcacheConnsRefusedNodeTotal = uint64(stat.PopcacheStats.ConnsRefusedNodeTotal)
+	s.PopcacheConnsTimeoutHandshakeTotal = uint64(stat.PopcacheStats.ConnsTimeoutHandshakeTotal)
+	s.PopcacheConnsTimeoutHeaderTotal = uint64(stat.PopcacheStats.ConnsTimeoutHeaderTotal)
+	s.PopcacheConnsTimeoutIdleTotal = uint64(stat.PopcacheStats.ConnsTimeoutIdleTotal)
+	s.PopcacheRequestBodyTimeoutsTotal = uint64(stat.PopcacheStats.RequestBodyTimeoutsTotal)
 	/*set by user*/
 }
 
@@ -641,6 +655,27 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_geoloc_city_build_timestamp", "Popcache metric geoloc_city_build_timestamp", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.PopcacheGeolocCityBuildTimestamp), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_conns_open", "Popcache metric conns_open", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.PopcacheConnsOpen), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_conns_refused_client_total", "Popcache metric conns_refused_client_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheConnsRefusedClientTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_conns_refused_node_total", "Popcache metric conns_refused_node_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheConnsRefusedNodeTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_conns_timeout_handshake_total", "Popcache metric conns_timeout_handshake_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheConnsTimeoutHandshakeTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_conns_timeout_header_total", "Popcache metric conns_timeout_header_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheConnsTimeoutHeaderTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_conns_timeout_idle_total", "Popcache metric conns_timeout_idle_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheConnsTimeoutIdleTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_request_body_timeouts_total", "Popcache metric request_body_timeouts_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheRequestBodyTimeoutsTotal), s.CommonName)
 	}
 	for i, v := range s.CpuUsages {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_cpu_usage_percentage", "CPU usage percentage", []string{"instance", "core"}, nil), prometheus.GaugeValue, v, s.CommonName, fmt.Sprintf("cpu%d", i))

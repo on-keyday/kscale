@@ -3544,6 +3544,13 @@ type PopcacheStat struct {
 	WasmStateTooLargeTotal      uint64 `json:"wasm_state_too_large_total,omitempty"`
 	GeolocAsnBuildTimestamp     uint64 `json:"geoloc_asn_build_timestamp,omitempty"`
 	GeolocCityBuildTimestamp    uint64 `json:"geoloc_city_build_timestamp,omitempty"`
+	ConnsOpen                   uint64 `json:"conns_open,omitempty"`
+	ConnsRefusedClientTotal     uint64 `json:"conns_refused_client_total,omitempty"`
+	ConnsRefusedNodeTotal       uint64 `json:"conns_refused_node_total,omitempty"`
+	ConnsTimeoutHandshakeTotal  uint64 `json:"conns_timeout_handshake_total,omitempty"`
+	ConnsTimeoutHeaderTotal     uint64 `json:"conns_timeout_header_total,omitempty"`
+	ConnsTimeoutIdleTotal       uint64 `json:"conns_timeout_idle_total,omitempty"`
+	RequestBodyTimeoutsTotal    uint64 `json:"request_body_timeouts_total,omitempty"`
 }
 
 func (p *PopcacheStat) Read(data io.Reader) error {
@@ -3785,6 +3792,48 @@ func (p *PopcacheStat) Read(data io.Reader) error {
 				return fmt.Errorf("field GeolocCityBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.GeolocCityBuildTimestamp = uint64((*val).Value)
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsOpen unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsOpen = uint64((*val).Value)
+		case 40:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsRefusedClientTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsRefusedClientTotal = uint64((*val).Value)
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsRefusedNodeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsRefusedNodeTotal = uint64((*val).Value)
+		case 42:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutHandshakeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutHandshakeTotal = uint64((*val).Value)
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutHeaderTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutHeaderTotal = uint64((*val).Value)
+		case 44:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutIdleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutIdleTotal = uint64((*val).Value)
+		case 45:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RequestBodyTimeoutsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RequestBodyTimeoutsTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4030,6 +4079,48 @@ func (p *PopcacheStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field GeolocCityBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.GeolocCityBuildTimestamp = uint64((*val).Value)
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsOpen unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsOpen = uint64((*val).Value)
+		case 40:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsRefusedClientTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsRefusedClientTotal = uint64((*val).Value)
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsRefusedNodeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsRefusedNodeTotal = uint64((*val).Value)
+		case 42:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutHandshakeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutHandshakeTotal = uint64((*val).Value)
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutHeaderTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutHeaderTotal = uint64((*val).Value)
+		case 44:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutIdleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutIdleTotal = uint64((*val).Value)
+		case 45:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RequestBodyTimeoutsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RequestBodyTimeoutsTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4272,6 +4363,48 @@ func (p *PopcacheStat) Decode(data []byte) error {
 				return fmt.Errorf("field GeolocCityBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.GeolocCityBuildTimestamp = uint64((*val).Value)
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsOpen unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsOpen = uint64((*val).Value)
+		case 40:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsRefusedClientTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsRefusedClientTotal = uint64((*val).Value)
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsRefusedNodeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsRefusedNodeTotal = uint64((*val).Value)
+		case 42:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutHandshakeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutHandshakeTotal = uint64((*val).Value)
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutHeaderTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutHeaderTotal = uint64((*val).Value)
+		case 44:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ConnsTimeoutIdleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ConnsTimeoutIdleTotal = uint64((*val).Value)
+		case 45:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RequestBodyTimeoutsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RequestBodyTimeoutsTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4586,6 +4719,62 @@ func (p *PopcacheStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(39)
+	if p.ConnsOpen != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsOpen)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(40)
+	if p.ConnsRefusedClientTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsRefusedClientTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.ConnsRefusedNodeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsRefusedNodeTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(42)
+	if p.ConnsTimeoutHandshakeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutHandshakeTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(43)
+	if p.ConnsTimeoutHeaderTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutHeaderTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(44)
+	if p.ConnsTimeoutIdleTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutIdleTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(45)
+	if p.RequestBodyTimeoutsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RequestBodyTimeoutsTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -4890,6 +5079,62 @@ func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.GeolocCityBuildTimestamp != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocCityBuildTimestamp)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(39)
+	if p.ConnsOpen != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsOpen)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(40)
+	if p.ConnsRefusedClientTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsRefusedClientTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.ConnsRefusedNodeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsRefusedNodeTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(42)
+	if p.ConnsTimeoutHandshakeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutHandshakeTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(43)
+	if p.ConnsTimeoutHeaderTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutHeaderTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(44)
+	if p.ConnsTimeoutIdleTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutIdleTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(45)
+	if p.RequestBodyTimeoutsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RequestBodyTimeoutsTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -5272,6 +5517,76 @@ func (p *PopcacheStat) Append(w []byte) ([]byte, error) {
 	if p.GeolocCityBuildTimestamp != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocCityBuildTimestamp)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(39)
+	if p.ConnsOpen != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsOpen)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(40)
+	if p.ConnsRefusedClientTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsRefusedClientTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.ConnsRefusedNodeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsRefusedNodeTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(42)
+	if p.ConnsTimeoutHandshakeTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutHandshakeTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(43)
+	if p.ConnsTimeoutHeaderTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutHeaderTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(44)
+	if p.ConnsTimeoutIdleTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ConnsTimeoutIdleTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(45)
+	if p.RequestBodyTimeoutsTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RequestBodyTimeoutsTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

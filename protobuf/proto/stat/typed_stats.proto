@@ -117,6 +117,13 @@ message PopcacheStat {
     uint64 wasm_state_too_large_total = 36;
     uint64 geoloc_asn_build_timestamp = 37;
     uint64 geoloc_city_build_timestamp = 38;
+    uint64 conns_open = 39;
+    uint64 conns_refused_client_total = 40;
+    uint64 conns_refused_node_total = 41;
+    uint64 conns_timeout_handshake_total = 42;
+    uint64 conns_timeout_header_total = 43;
+    uint64 conns_timeout_idle_total = 44;
+    uint64 request_body_timeouts_total = 45;
 }
 
 message DnsStat {

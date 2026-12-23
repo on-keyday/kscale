@@ -167,6 +167,14 @@ func (t *ConnTracker) ConnContext(ctx context.Context, c net.Conn) context.Conte
 	return context.WithValue(ctx, connKey{}, e)
 }
 
+// Refused records a TCP connection that the server closed as soon as it accepted it,
+// and why. Nothing was read from it; isTLS says whether the listener speaks TLS.
+func (t *ConnTracker) Refused(c net.Conn, isTLS bool, reason string) {
+	e := t.register(c.RemoteAddr(), c.LocalAddr(), isTLS, false)
+	e.closeMsg = reason
+	t.finish(e)
+}
+
 // Listener wraps a TCP listener so each connection's first bytes are kept on its
 // record (ConnInfo.FirstBytes). Put it directly on the socket listener, under
 // tls.NewListener on the TLS port, so what is kept is what was on the wire.
@@ -220,6 +228,9 @@ func (c *captureConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// NetConn returns the wrapped connection, as tls.Conn's does.
+func (c *captureConn) NetConn() net.Conn { return c.Conn }
+
 // ReadFrom and CloseWrite pass through, so net/http keeps sendfile and its
 // half-close on the plain port as with the bare *net.TCPConn.
 func (c *captureConn) ReadFrom(r io.Reader) (int64, error) {
@@ -249,6 +260,9 @@ const (
 // after its first line and closes, leaving the rest in the socket buffer — so the
 // capture holds what the client sent, not only what the server parsed.
 func (c *captureConn) Close() error {
+	if n, ok := c.Conn.(interface{ Closing() }); ok {
+		n.Closing() // the reads from here on are drain's
+	}
 	c.drain()
 	return c.Conn.Close()
 }

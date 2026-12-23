@@ -48,6 +48,13 @@ type PoPMetrics struct {
     WasmStateTooLargeTotal uint64
     GeolocAsnBuildTimestamp uint64
     GeolocCityBuildTimestamp uint64
+    ConnsOpen uint64
+    ConnsRefusedClientTotal uint64
+    ConnsRefusedNodeTotal uint64
+    ConnsTimeoutHandshakeTotal uint64
+    ConnsTimeoutHeaderTotal uint64
+    ConnsTimeoutIdleTotal uint64
+    RequestBodyTimeoutsTotal uint64
 }
 
 type PoPMetricsWithLock struct {
@@ -725,6 +732,136 @@ func (p *PoPMetricsWithLock) SetGeolocCityBuildTimestamp(v uint64) {
     p.metrics.SetGeolocCityBuildTimestamp(v)
 }
 
+func (p *PoPMetrics) SetConnsOpen(v uint64) {
+    atomic.StoreUint64(&p.ConnsOpen, uint64(v))
+}
+
+func (p *PoPMetricsWithLock) SetConnsOpen(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetConnsOpen(v)
+}
+
+func (p *PoPMetrics) AddConnsRefusedClientTotal(v uint64) {
+    atomic.AddUint64(&p.ConnsRefusedClientTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementConnsRefusedClientTotal() {
+    p.AddConnsRefusedClientTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddConnsRefusedClientTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddConnsRefusedClientTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementConnsRefusedClientTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementConnsRefusedClientTotal()
+}
+
+func (p *PoPMetrics) AddConnsRefusedNodeTotal(v uint64) {
+    atomic.AddUint64(&p.ConnsRefusedNodeTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementConnsRefusedNodeTotal() {
+    p.AddConnsRefusedNodeTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddConnsRefusedNodeTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddConnsRefusedNodeTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementConnsRefusedNodeTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementConnsRefusedNodeTotal()
+}
+
+func (p *PoPMetrics) AddConnsTimeoutHandshakeTotal(v uint64) {
+    atomic.AddUint64(&p.ConnsTimeoutHandshakeTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementConnsTimeoutHandshakeTotal() {
+    p.AddConnsTimeoutHandshakeTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddConnsTimeoutHandshakeTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddConnsTimeoutHandshakeTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementConnsTimeoutHandshakeTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementConnsTimeoutHandshakeTotal()
+}
+
+func (p *PoPMetrics) AddConnsTimeoutHeaderTotal(v uint64) {
+    atomic.AddUint64(&p.ConnsTimeoutHeaderTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementConnsTimeoutHeaderTotal() {
+    p.AddConnsTimeoutHeaderTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddConnsTimeoutHeaderTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddConnsTimeoutHeaderTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementConnsTimeoutHeaderTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementConnsTimeoutHeaderTotal()
+}
+
+func (p *PoPMetrics) AddConnsTimeoutIdleTotal(v uint64) {
+    atomic.AddUint64(&p.ConnsTimeoutIdleTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementConnsTimeoutIdleTotal() {
+    p.AddConnsTimeoutIdleTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddConnsTimeoutIdleTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddConnsTimeoutIdleTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementConnsTimeoutIdleTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementConnsTimeoutIdleTotal()
+}
+
+func (p *PoPMetrics) AddRequestBodyTimeoutsTotal(v uint64) {
+    atomic.AddUint64(&p.RequestBodyTimeoutsTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementRequestBodyTimeoutsTotal() {
+    p.AddRequestBodyTimeoutsTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddRequestBodyTimeoutsTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddRequestBodyTimeoutsTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementRequestBodyTimeoutsTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementRequestBodyTimeoutsTotal()
+}
+
 type PoPMetricsMetricsInterface interface {
     AddRequestsTotal(v uint64)
     IncrementRequestsTotal()
@@ -793,6 +930,19 @@ type PoPMetricsMetricsInterface interface {
     IncrementWasmStateTooLargeTotal()
     SetGeolocAsnBuildTimestamp(v uint64)
     SetGeolocCityBuildTimestamp(v uint64)
+    SetConnsOpen(v uint64)
+    AddConnsRefusedClientTotal(v uint64)
+    IncrementConnsRefusedClientTotal()
+    AddConnsRefusedNodeTotal(v uint64)
+    IncrementConnsRefusedNodeTotal()
+    AddConnsTimeoutHandshakeTotal(v uint64)
+    IncrementConnsTimeoutHandshakeTotal()
+    AddConnsTimeoutHeaderTotal(v uint64)
+    IncrementConnsTimeoutHeaderTotal()
+    AddConnsTimeoutIdleTotal(v uint64)
+    IncrementConnsTimeoutIdleTotal()
+    AddRequestBodyTimeoutsTotal(v uint64)
+    IncrementRequestBodyTimeoutsTotal()
 }
 
 func (p *PoPMetrics) String() string {
@@ -949,6 +1099,34 @@ func (p *PoPMetrics) String() string {
  if p.GeolocCityBuildTimestamp != 0 {
     if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("GeolocCityBuildTimestamp: %v", p.GeolocCityBuildTimestamp))
+ }
+ if p.ConnsOpen != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("ConnsOpen: %v", p.ConnsOpen))
+ }
+ if p.ConnsRefusedClientTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("ConnsRefusedClientTotal: %v", p.ConnsRefusedClientTotal))
+ }
+ if p.ConnsRefusedNodeTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("ConnsRefusedNodeTotal: %v", p.ConnsRefusedNodeTotal))
+ }
+ if p.ConnsTimeoutHandshakeTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("ConnsTimeoutHandshakeTotal: %v", p.ConnsTimeoutHandshakeTotal))
+ }
+ if p.ConnsTimeoutHeaderTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("ConnsTimeoutHeaderTotal: %v", p.ConnsTimeoutHeaderTotal))
+ }
+ if p.ConnsTimeoutIdleTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("ConnsTimeoutIdleTotal: %v", p.ConnsTimeoutIdleTotal))
+ }
+ if p.RequestBodyTimeoutsTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("RequestBodyTimeoutsTotal: %v", p.RequestBodyTimeoutsTotal))
  }
     buf.WriteString("}")
     return buf.String()
