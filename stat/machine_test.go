@@ -25,3 +25,17 @@ func TestGetMachineStatDisk(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestGetMachineStatPressure(t *testing.T) {
+	want, err := ReadPressure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) == 0 {
+		t.Skip("no PSI on this kernel")
+	}
+	got, err := GetMachineStat()
+	if err != nil || len(got.Pressure) != len(want) {
+		t.Fatalf("got %+v, %v, want %d entries", got, err, len(want))
+	}
+}

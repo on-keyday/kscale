@@ -32,16 +32,28 @@ import (
 
 // Cache holds the latest reported StatBatch per node (by common name).
 type Cache struct {
-	mu     sync.Mutex
-	latest map[string]*pbstat.StatBatch
+	mu       sync.Mutex
+	latest   map[string]*pbstat.StatBatch
+	received map[string]time.Time // when latest arrived
 }
 
-func NewCache() *Cache { return &Cache{latest: map[string]*pbstat.StatBatch{}} }
+func NewCache() *Cache {
+	return &Cache{latest: map[string]*pbstat.StatBatch{}, received: map[string]time.Time{}}
+}
 
 func (c *Cache) Set(commonName string, b *pbstat.StatBatch) {
 	c.mu.Lock()
 	c.latest[commonName] = b
+	c.received[commonName] = time.Now()
 	c.mu.Unlock()
+}
+
+// ReceivedAt returns when a node's latest batch arrived; the zero time when there is none.
+// The cache keeps a batch for as long as the node is connected, also when no more come.
+func (c *Cache) ReceivedAt(commonName string) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.received[commonName]
 }
 
 // Delete drops a node's cached stats (called when it disconnects so the cache
@@ -49,6 +61,7 @@ func (c *Cache) Set(commonName string, b *pbstat.StatBatch) {
 func (c *Cache) Delete(commonName string) {
 	c.mu.Lock()
 	delete(c.latest, commonName)
+	delete(c.received, commonName)
 	c.mu.Unlock()
 }
 

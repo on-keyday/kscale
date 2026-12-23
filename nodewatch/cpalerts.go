@@ -14,6 +14,7 @@ const (
 	alertResourceHigh   = "resource_high"
 	alertMemoryLow      = "memory_low"
 	alertDiskLow        = "disk_low"
+	alertStatsStale     = "stats_stale"
 	alertCritical       = "critical"
 )
 
@@ -27,12 +28,13 @@ type cpAlert struct {
 }
 
 // alertSettle is how long an alert of a kind that comes and goes by itself (a build that
-// takes the CPU, a push that the next one makes good) must have lasted to be told. A
+// takes the CPU, a push that the next one makes good, a connection that is about to end) must have lasted to be told. A
 // critical one, and the other kinds, are told at once.
 var alertSettle = map[string]time.Duration{
 	alertResourceHigh:   15 * time.Minute,
 	alertMemoryLow:      15 * time.Minute,
 	alertReconcileError: 5 * time.Minute,
+	alertStatsStale:     5 * time.Minute,
 }
 
 // hostAlerts are the kinds about the machine, which is the first label of a node's name.

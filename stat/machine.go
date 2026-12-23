@@ -12,7 +12,7 @@ import (
 	"github.com/shirou/gopsutil/v4/mem"
 )
 
-// GetMachineStat samples this host's realtime CPU / memory / disk (/) / load and returns them as the
+// GetMachineStat samples this host's realtime CPU / memory / disk (/) / load / pressure and returns them as the
 // proto HostRealtimeStat (ported from ksdk's GetMachineStat). CPU is sampled non-blocking
 // — usage since the previous call — so it fits a periodic reporting loop without stalling
 // it; the first sample after process start reads ~0. ServerUptime is the dp's own uptime.
@@ -40,6 +40,12 @@ func GetMachineStat() (*pbstat.HostRealtimeStat, error) {
 	// LoadAvg is best-effort (unsupported on some platforms) — don't fail the whole sample.
 	if la, err := load.Avg(); err == nil {
 		out.LoadAvg = []float64{la.Load1, la.Load5, la.Load15}
+	}
+
+	// Best-effort: without it the control plane judges the CPU by its usage and the load.
+	ps, _ := ReadPressure()
+	for i := range ps {
+		out.Pressure = append(out.Pressure, ps[i].ToProto())
 	}
 	return out, nil
 }

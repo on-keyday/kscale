@@ -1274,14 +1274,15 @@ func (p *HostSpecStat) Append(w []byte) ([]byte, error) {
 }
 
 type HostRealtimeStat struct {
-	CpuUsages     []float64 `json:"cpu_usages,omitempty"`
-	MemoryUsage   uint64    `json:"memory_usage,omitempty"`
-	DiskSwap      float64   `json:"disk_swap,omitempty"`
-	DiskUsage     uint64    `json:"disk_usage,omitempty"`
-	HostUptime    uint64    `json:"host_uptime,omitempty"`
-	ServerUptime  int64     `json:"server_uptime,omitempty"`
-	LoadAvg       []float64 `json:"load_avg,omitempty"`
-	DiskAvailable uint64    `json:"disk_available,omitempty"`
+	CpuUsages     []float64       `json:"cpu_usages,omitempty"`
+	MemoryUsage   uint64          `json:"memory_usage,omitempty"`
+	DiskSwap      float64         `json:"disk_swap,omitempty"`
+	DiskUsage     uint64          `json:"disk_usage,omitempty"`
+	HostUptime    uint64          `json:"host_uptime,omitempty"`
+	ServerUptime  int64           `json:"server_uptime,omitempty"`
+	LoadAvg       []float64       `json:"load_avg,omitempty"`
+	DiskAvailable uint64          `json:"disk_available,omitempty"`
+	Pressure      []*PressureStat `json:"pressure,omitempty"`
 }
 
 func (p *HostRealtimeStat) Read(data io.Reader) error {
@@ -1369,6 +1370,19 @@ func (p *HostRealtimeStat) Read(data io.Reader) error {
 				return fmt.Errorf("field DiskAvailable unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.DiskAvailable = uint64((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Pressure unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PressureStat
+				tmp = new(PressureStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Pressure = append(p.Pressure, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1460,6 +1474,19 @@ func (p *HostRealtimeStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field DiskAvailable unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.DiskAvailable = uint64((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Pressure unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PressureStat
+				tmp = new(PressureStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Pressure = append(p.Pressure, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1548,6 +1575,19 @@ func (p *HostRealtimeStat) Decode(data []byte) error {
 				return fmt.Errorf("field DiskAvailable unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.DiskAvailable = uint64((*val).Value)
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Pressure unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PressureStat
+				tmp = new(PressureStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Pressure = append(p.Pressure, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1646,6 +1686,23 @@ func (p *HostRealtimeStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	for _, v := range p.Pressure {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *HostRealtimeStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -1734,6 +1791,23 @@ func (p *HostRealtimeStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.DiskAvailable != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.DiskAvailable)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	for _, v := range p.Pressure {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1840,6 +1914,322 @@ func (p *HostRealtimeStat) Append(w []byte) ([]byte, error) {
 	if p.DiskAvailable != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.DiskAvailable)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	for _, v := range p.Pressure {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type PressureStat struct {
+	Resource string  `json:"resource,omitempty"`
+	Kind     string  `json:"kind,omitempty"`
+	Avg10    float64 `json:"avg10,omitempty"`
+	Avg60    float64 `json:"avg60,omitempty"`
+	Total    int64   `json:"total,omitempty"`
+}
+
+func (p *PressureStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Resource unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Resource = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Kind unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Kind = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Avg10 unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Avg10 = math.Float64frombits((*val).Value)
+		case 4:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Avg60 unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Avg60 = math.Float64frombits((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Total unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Total = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PressureStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Resource unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Resource = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Kind unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Kind = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Avg10 unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Avg10 = math.Float64frombits((*val).Value)
+		case 4:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Avg60 unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Avg60 = math.Float64frombits((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Total unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Total = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PressureStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Resource unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Resource = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Kind unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Kind = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Avg10 unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Avg10 = math.Float64frombits((*val).Value)
+		case 4:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Avg60 unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Avg60 = math.Float64frombits((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Total unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Total = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *PressureStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Resource) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Resource))})
+		field.SetValueData([]byte(p.Resource))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Kind) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Kind))})
+		field.SetValueData([]byte(p.Kind))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Avg10 != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Avg10)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Avg60 != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Avg60)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Total != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Total)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PressureStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Resource) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Resource))})
+		field.SetValueData([]byte(p.Resource))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Kind) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Kind))})
+		field.SetValueData([]byte(p.Kind))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Avg10 != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Avg10)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Avg60 != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Avg60)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Total != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Total)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PressureStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Resource) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Resource))})
+		field.SetValueData([]byte(p.Resource))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Kind) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Kind))})
+		field.SetValueData([]byte(p.Kind))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.Avg10 != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Avg10)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Avg60 != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Avg60)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Total != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Total)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -8965,6 +9355,207 @@ func (p *DpObjectStat) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type ProcessStat struct {
+	SchedLatencyP50     int64  `json:"sched_latency_p50,omitempty"`
+	SchedLatencyP99     int64  `json:"sched_latency_p99,omitempty"`
+	SchedLatencySamples uint64 `json:"sched_latency_samples,omitempty"`
+}
+
+func (p *ProcessStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencyP50 unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencyP50 = int64((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencyP99 unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencyP99 = int64((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencySamples unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencySamples = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ProcessStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencyP50 unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencyP50 = int64((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencyP99 unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencyP99 = int64((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencySamples unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencySamples = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ProcessStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencyP50 unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencyP50 = int64((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencyP99 unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencyP99 = int64((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SchedLatencySamples unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SchedLatencySamples = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ProcessStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.SchedLatencyP50 != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencyP50)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.SchedLatencyP99 != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencyP99)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.SchedLatencySamples != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencySamples)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ProcessStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.SchedLatencyP50 != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencyP50)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.SchedLatencyP99 != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencyP99)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.SchedLatencySamples != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencySamples)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ProcessStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.SchedLatencyP50 != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencyP50)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.SchedLatencyP99 != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencyP99)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.SchedLatencySamples != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SchedLatencySamples)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type BuildStat struct {
 	Revision  string `json:"revision,omitempty"`
 	VcsTime   string `json:"vcs_time,omitempty"`
@@ -9630,6 +10221,7 @@ type Stats struct {
 	DpObject        *DpObjectStat        `json:"dp_object,omitempty"`
 	Build           *BuildStat           `json:"build,omitempty"`
 	Bgp             *BgpStat             `json:"bgp,omitempty"`
+	Process         *ProcessStat         `json:"process,omitempty"`
 }
 
 func (p *Stats) Read(data io.Reader) error {
@@ -9806,6 +10398,15 @@ func (p *Stats) Read(data io.Reader) error {
 			}
 			p.Bgp = new(BgpStat)
 			if err := p.Bgp.Decode((*val)); err != nil {
+				return err
+			}
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Process unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Process = new(ProcessStat)
+			if err := p.Process.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -9990,6 +10591,15 @@ func (p *Stats) ReadBuffer(data *bytes.Reader) error {
 			if err := p.Bgp.Decode((*val)); err != nil {
 				return err
 			}
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Process unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Process = new(ProcessStat)
+			if err := p.Process.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -10167,6 +10777,15 @@ func (p *Stats) Decode(data []byte) error {
 			}
 			p.Bgp = new(BgpStat)
 			if err := p.Bgp.Decode((*val)); err != nil {
+				return err
+			}
+		case 20:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Process unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Process = new(ProcessStat)
+			if err := p.Process.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -10486,6 +11105,23 @@ func (p *Stats) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(20)
+	if p.Process != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Process.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
@@ -10786,6 +11422,23 @@ func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.Bgp.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.Process != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Process.Append(mBuf); err != nil {
 				return err
 			} else {
 				mBuf = appendTmp
@@ -11133,6 +11786,25 @@ func (p *Stats) Append(w []byte) ([]byte, error) {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.Bgp.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(20)
+	if p.Process != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Process.Append(mBuf); err != nil {
 				return nil, err
 			} else {
 				mBuf = appendTmp

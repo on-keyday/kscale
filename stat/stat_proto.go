@@ -133,6 +133,13 @@ func (s *HostRealtimeStat) ToProto() *pbstat.HostRealtimeStat {
 	out.ServerUptime = int64(s.ServerUptime)
 	out.LoadAvg = append([]float64(nil), s.LoadAvg[:]...)
 	out.DiskAvailable = s.DiskAvailable
+	{
+		tmp := make([]*pbstat.PressureStat, len(s.Pressure))
+		for i := range s.Pressure {
+			tmp[i] = s.Pressure[i].ToProto()
+		}
+		out.Pressure = tmp
+	}
 	return out
 }
 
@@ -152,6 +159,36 @@ func (s *HostRealtimeStat) FromProto(in *pbstat.HostRealtimeStat) {
 		s.LoadAvg = arr
 	}
 	s.DiskAvailable = in.DiskAvailable
+	{
+		tmp := make([]PressureStat, len(in.Pressure))
+		for i := range in.Pressure {
+			if in.Pressure[i] != nil {
+				tmp[i].FromProto(in.Pressure[i])
+			}
+		}
+		s.Pressure = tmp
+	}
+}
+
+func (s *PressureStat) ToProto() *pbstat.PressureStat {
+	out := &pbstat.PressureStat{}
+	out.Resource = s.Resource
+	out.Kind = s.Kind
+	out.Avg10 = s.Avg10
+	out.Avg60 = s.Avg60
+	out.Total = int64(s.Total)
+	return out
+}
+
+func (s *PressureStat) FromProto(in *pbstat.PressureStat) {
+	if in == nil {
+		return
+	}
+	s.Resource = in.Resource
+	s.Kind = in.Kind
+	s.Avg10 = in.Avg10
+	s.Avg60 = in.Avg60
+	s.Total = time.Duration(in.Total)
 }
 
 func (s *NetworkSpecStat) ToProto() *pbstat.NetworkSpecStat {
@@ -570,6 +607,23 @@ func (s *DpObjectStat) FromProto(in *pbstat.DpObjectStat) {
 	if in.RefusedObjects != nil {
 		s.RefusedObjects = append([]string(nil), in.RefusedObjects.Items...)
 	}
+}
+
+func (s *ProcessStat) ToProto() *pbstat.ProcessStat {
+	out := &pbstat.ProcessStat{}
+	out.SchedLatencyP50 = int64(s.SchedLatencyP50)
+	out.SchedLatencyP99 = int64(s.SchedLatencyP99)
+	out.SchedLatencySamples = s.SchedLatencySamples
+	return out
+}
+
+func (s *ProcessStat) FromProto(in *pbstat.ProcessStat) {
+	if in == nil {
+		return
+	}
+	s.SchedLatencyP50 = time.Duration(in.SchedLatencyP50)
+	s.SchedLatencyP99 = time.Duration(in.SchedLatencyP99)
+	s.SchedLatencySamples = in.SchedLatencySamples
 }
 
 func (s *BuildStat) ToProto() *pbstat.BuildStat {

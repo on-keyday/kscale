@@ -50,6 +50,15 @@ message HostRealtimeStat {
     int64 server_uptime = 6;
     repeated double load_avg = 7;
     uint64 disk_available = 8;
+    repeated PressureStat pressure = 9;
+}
+
+message PressureStat {
+    string resource = 1;
+    string kind = 2;
+    double avg10 = 3;
+    double avg60 = 4;
+    int64 total = 5;
 }
 
 message NetworkSpecStat {
@@ -203,6 +212,12 @@ message DpObjectStat {
     StringList refused_objects = 3;
 }
 
+message ProcessStat {
+    int64 sched_latency_p50 = 1;
+    int64 sched_latency_p99 = 2;
+    uint64 sched_latency_samples = 3;
+}
+
 message BuildStat {
     string revision = 1;
     string vcs_time = 2;
@@ -245,5 +260,6 @@ message Stats {
     DpObjectStat dp_object = 17;
     BuildStat build = 18;
     BgpStat bgp = 19;
+    ProcessStat process = 20;
 }
 

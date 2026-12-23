@@ -1,7 +1,8 @@
 {
-    "appended_categories": ["workload", "dp_object", "build", "bgp"],
+    "appended_categories": ["workload", "dp_object", "build", "bgp", "process"],
     "nested_categories": [
-        "interface_spec"
+        "interface_spec",
+        "pressure"
     ],
     "imports": [
         "net/netip",
@@ -107,6 +108,51 @@
             "type": "uint64",
             "category": "host_realtime",
             "string_format": "humanSize($src)"
+        },
+        {
+            "name": "pressure",
+            "display_name": "Pressure",
+            "type": "[]PressureStat",
+            "proto_type": "repeated PressureStat",
+            "category": "host_realtime",
+            "to_proto": "{ tmp := make([]*pbstat.PressureStat, len($src)); for i := range $src { tmp[i] = $src[i].ToProto() }; $dst = tmp }",
+            "from_proto": "{ tmp := make([]PressureStat, len($src)); for i := range $src { if $src[i] != nil { tmp[i].FromProto($src[i]) } }; $dst = tmp }",
+            "sample_value": [
+                "[]PressureStat{{Resource: \"cpu\", Kind: \"some\", Avg10: 1.5, Avg60: 0.5, Total: time.Second}}",
+                "[]PressureStat{{Resource: \"io\", Kind: \"full\", Avg10: 2.5, Avg60: 1.5, Total: time.Minute}}"
+            ]
+        },
+        {
+            "name": "resource",
+            "display_name": "Resource",
+            "type": "string",
+            "category": "pressure"
+        },
+        {
+            "name": "kind",
+            "display_name": "Kind",
+            "type": "string",
+            "category": "pressure"
+        },
+        {
+            "name": "avg10",
+            "display_name": "Average 10s",
+            "type": "float64",
+            "category": "pressure",
+            "string_format": "fmt.Sprintf(\"%.2f%%\", $src)"
+        },
+        {
+            "name": "avg60",
+            "display_name": "Average 60s",
+            "type": "float64",
+            "category": "pressure",
+            "string_format": "fmt.Sprintf(\"%.2f%%\", $src)"
+        },
+        {
+            "name": "total",
+            "display_name": "Total",
+            "type": "time.Duration",
+            "category": "pressure"
         },
         {
             "name": "interfaces",
@@ -453,6 +499,24 @@
             "proto_presence": true
         },
         {
+            "name": "sched_latency_p50",
+            "display_name": "Scheduling Latency p50",
+            "type": "time.Duration",
+            "category": "process"
+        },
+        {
+            "name": "sched_latency_p99",
+            "display_name": "Scheduling Latency p99",
+            "type": "time.Duration",
+            "category": "process"
+        },
+        {
+            "name": "sched_latency_samples",
+            "display_name": "Scheduling Latency Samples",
+            "type": "uint64",
+            "category": "process"
+        },
+        {
             "name": "revision",
             "display_name": "Revision",
             "long_name": "Revision",
@@ -659,6 +723,18 @@
                     "name": "interval",
                     "convert": "func() string { switch i { case 0: return \"1min\"; case 1: return \"5min\"; case 2: return \"15min\"; default: return \"unknown\" } }()"
                 }
+            ]
+        },
+        {
+            "metric_name": "ksdk_pressure_stalled_seconds_total",
+            "help": "Time in which some or all (full) of the host's tasks waited for the resource; no series on a kernel without PSI",
+            "value_type": "custom",
+            "source_metric": "pressure",
+            "custom_collect": "for _, p := range $src { ch <- prometheus.MustNewConstMetric($desc, prometheus.CounterValue, p.Total.Seconds()$labels) }",
+            "labels": [
+                {"name": "instance"},
+                {"name": "resource", "convert": "p.Resource"},
+                {"name": "kind", "convert": "p.Kind"}
             ]
         },
         {

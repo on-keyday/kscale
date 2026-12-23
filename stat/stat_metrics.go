@@ -49,6 +49,18 @@ const StatLoadAvg = "load_avg"
 
 const StatDiskAvailable = "disk_available"
 
+const StatPressure = "pressure"
+
+const StatResource = "resource"
+
+const StatKind = "kind"
+
+const StatAvg10 = "avg10"
+
+const StatAvg60 = "avg60"
+
+const StatTotal = "total"
+
 const StatInterfaces = "interfaces"
 
 const StatName = "name"
@@ -127,6 +139,12 @@ const StatObjectTrials = "object_trials"
 
 const StatRefusedObjects = "refused_objects"
 
+const StatSchedLatencyP50 = "sched_latency_p50"
+
+const StatSchedLatencyP99 = "sched_latency_p99"
+
+const StatSchedLatencySamples = "sched_latency_samples"
+
 const StatRevision = "revision"
 
 const StatVcsTime = "vcs_time"
@@ -195,6 +213,15 @@ var StatMetricsHostRealtime = []string{
 	StatServerUptime,
 	StatLoadAvg,
 	StatDiskAvailable,
+	StatPressure,
+}
+
+var StatMetricsPressure = []string{
+	StatResource,
+	StatKind,
+	StatAvg10,
+	StatAvg60,
+	StatTotal,
 }
 
 var StatMetricsNetworkSpec = []string{
@@ -263,6 +290,12 @@ var StatMetricsDpObject = []string{
 	StatLoadedObjects,
 	StatObjectTrials,
 	StatRefusedObjects,
+}
+
+var StatMetricsProcess = []string{
+	StatSchedLatencyP50,
+	StatSchedLatencyP99,
+	StatSchedLatencySamples,
 }
 
 var StatMetricsBuild = []string{
@@ -391,6 +424,48 @@ func AppendDiskAvailableString(buf *strings.Builder, indent string, value uint64
 	buf.WriteString(indent)
 	buf.WriteString("Disk Available: ")
 	buf.WriteString(humanSize(value))
+	buf.WriteString("\n")
+}
+
+func AppendPressureString(buf *strings.Builder, indent string, value []PressureStat) {
+	buf.WriteString(indent)
+	buf.WriteString("Pressure: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendResourceString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Resource: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendKindString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Kind: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendAvg10String(buf *strings.Builder, indent string, value float64) {
+	buf.WriteString(indent)
+	buf.WriteString("Average 10s: ")
+	buf.WriteString(fmt.Sprintf("%.2f%%", value))
+	buf.WriteString("\n")
+}
+
+func AppendAvg60String(buf *strings.Builder, indent string, value float64) {
+	buf.WriteString(indent)
+	buf.WriteString("Average 60s: ")
+	buf.WriteString(fmt.Sprintf("%.2f%%", value))
+	buf.WriteString("\n")
+}
+
+func AppendTotalString(buf *strings.Builder, indent string, value time.Duration) {
+	buf.WriteString(indent)
+	buf.WriteString("Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
 	buf.WriteString("\n")
 }
 
@@ -667,6 +742,27 @@ func AppendRefusedObjectsString(buf *strings.Builder, indent string, value []str
 	buf.WriteString("\n")
 }
 
+func AppendSchedLatencyP50String(buf *strings.Builder, indent string, value time.Duration) {
+	buf.WriteString(indent)
+	buf.WriteString("Scheduling Latency p50: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendSchedLatencyP99String(buf *strings.Builder, indent string, value time.Duration) {
+	buf.WriteString(indent)
+	buf.WriteString("Scheduling Latency p99: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendSchedLatencySamplesString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Scheduling Latency Samples: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendRevisionString(buf *strings.Builder, indent string, value string) {
 	buf.WriteString(indent)
 	buf.WriteString("Revision: ")
@@ -802,14 +898,23 @@ type HostSpecStat struct {
 }
 
 type HostRealtimeStat struct {
-	CpuUsages     []float64     `json:"cpu_usages"`
-	MemoryUsage   uint64        `json:"memory_usage"`
-	DiskSwap      float64       `json:"disk_swap"`
-	DiskUsage     uint64        `json:"disk_usage"`
-	HostUptime    uint64        `json:"host_uptime"`
-	ServerUptime  time.Duration `json:"server_uptime"`
-	LoadAvg       [3]float64    `json:"load_avg"`
-	DiskAvailable uint64        `json:"disk_available"`
+	CpuUsages     []float64      `json:"cpu_usages"`
+	MemoryUsage   uint64         `json:"memory_usage"`
+	DiskSwap      float64        `json:"disk_swap"`
+	DiskUsage     uint64         `json:"disk_usage"`
+	HostUptime    uint64         `json:"host_uptime"`
+	ServerUptime  time.Duration  `json:"server_uptime"`
+	LoadAvg       [3]float64     `json:"load_avg"`
+	DiskAvailable uint64         `json:"disk_available"`
+	Pressure      []PressureStat `json:"pressure"`
+}
+
+type PressureStat struct {
+	Resource string        `json:"resource"`
+	Kind     string        `json:"kind"`
+	Avg10    float64       `json:"avg10"`
+	Avg60    float64       `json:"avg60"`
+	Total    time.Duration `json:"total"`
 }
 
 type NetworkSpecStat struct {
@@ -878,6 +983,12 @@ type DpObjectStat struct {
 	LoadedObjects  []string `json:"loaded_objects"`
 	ObjectTrials   []string `json:"object_trials"`
 	RefusedObjects []string `json:"refused_objects"`
+}
+
+type ProcessStat struct {
+	SchedLatencyP50     time.Duration `json:"sched_latency_p50"`
+	SchedLatencyP99     time.Duration `json:"sched_latency_p99"`
+	SchedLatencySamples uint64        `json:"sched_latency_samples"`
 }
 
 type BuildStat struct {
@@ -1088,6 +1199,9 @@ func (s *HostRealtimeStat) Equal(other *HostRealtimeStat) bool {
 	if s.DiskAvailable != other.DiskAvailable {
 		return false
 	}
+	if !slices.Equal(s.Pressure, other.Pressure) {
+		return false
+	}
 	return true
 }
 
@@ -1100,6 +1214,37 @@ func (s *HostRealtimeStat) AppendString(buf *strings.Builder, indent string) {
 	AppendServerUptimeString(buf, indent, s.ServerUptime)
 	AppendLoadAvgString(buf, indent, s.LoadAvg)
 	AppendDiskAvailableString(buf, indent, s.DiskAvailable)
+	AppendPressureString(buf, indent, s.Pressure)
+}
+
+func (s *PressureStat) Equal(other *PressureStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.Resource != other.Resource {
+		return false
+	}
+	if s.Kind != other.Kind {
+		return false
+	}
+	if s.Avg10 != other.Avg10 {
+		return false
+	}
+	if s.Avg60 != other.Avg60 {
+		return false
+	}
+	if s.Total != other.Total {
+		return false
+	}
+	return true
+}
+
+func (s *PressureStat) AppendString(buf *strings.Builder, indent string) {
+	AppendResourceString(buf, indent, s.Resource)
+	AppendKindString(buf, indent, s.Kind)
+	AppendAvg10String(buf, indent, s.Avg10)
+	AppendAvg60String(buf, indent, s.Avg60)
+	AppendTotalString(buf, indent, s.Total)
 }
 
 func (s *NetworkSpecStat) Equal(other *NetworkSpecStat) bool {
@@ -1348,6 +1493,28 @@ func (s *DpObjectStat) AppendString(buf *strings.Builder, indent string) {
 	AppendLoadedObjectsString(buf, indent, s.LoadedObjects)
 	AppendObjectTrialsString(buf, indent, s.ObjectTrials)
 	AppendRefusedObjectsString(buf, indent, s.RefusedObjects)
+}
+
+func (s *ProcessStat) Equal(other *ProcessStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.SchedLatencyP50 != other.SchedLatencyP50 {
+		return false
+	}
+	if s.SchedLatencyP99 != other.SchedLatencyP99 {
+		return false
+	}
+	if s.SchedLatencySamples != other.SchedLatencySamples {
+		return false
+	}
+	return true
+}
+
+func (s *ProcessStat) AppendString(buf *strings.Builder, indent string) {
+	AppendSchedLatencyP50String(buf, indent, s.SchedLatencyP50)
+	AppendSchedLatencyP99String(buf, indent, s.SchedLatencyP99)
+	AppendSchedLatencySamplesString(buf, indent, s.SchedLatencySamples)
 }
 
 func (s *BuildStat) Equal(other *BuildStat) bool {

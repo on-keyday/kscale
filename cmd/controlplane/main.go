@@ -350,6 +350,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	alertDiskBytes := fs.Uint64("alert-disk-low-bytes", alert.DefaultDiskLowBytes, "see --alert-disk-low-pct; 0 = the default")
 	alertMemoryPct := fs.Float64("alert-memory-low-pct", alert.DefaultMemoryLowPct, "alert memory_low when less than this percentage of a node's memory is available, and less than --alert-memory-low-bytes; critical at half; 0 = the default, negative = never")
 	alertMemoryBytes := fs.Uint64("alert-memory-low-bytes", alert.DefaultMemoryLowBytes, "see --alert-memory-low-pct; 0 = the default")
+	alertCPUPressure := fs.Float64("alert-cpu-pressure-pct", alert.DefaultCPUPressurePct, "alert resource_high when tasks of a node waited for a CPU for more than this percentage of the last minute (PSI cpu some), and its CPU usage is above it too; 0 = the default, negative = never. A node without PSI is judged by CPU usage (90%) and load (2 per core) whatever this is")
+	alertMemoryPressure := fs.Float64("alert-memory-pressure-pct", alert.DefaultMemoryPressurePct, "alert resource_high when all tasks of a node waited for memory for more than this percentage of the last minute (PSI memory full); 0 = the default, negative = never")
+	alertIOPressure := fs.Float64("alert-io-pressure-pct", alert.DefaultIOPressurePct, "alert resource_high when all tasks of a node waited for I/O for more than this percentage of the last minute (PSI io full), and its load is above 2 per core; 0 = the default, negative = never")
 	cplaneFileMaxBytes := fs.Int64("cplane-file-max-bytes", cplanefile.DefaultMaxFileBytes, "largest file one cplane-file upload may carry, in bytes")
 	cplaneFileMaxTotalBytes := fs.Int64("cplane-file-max-total-bytes", cplanefile.DefaultMaxTotalBytes, "most bytes the cplane-file store may hold, counting each distinct content once (previous versions included); an upload that would exceed it is refused")
 	backupRecipientsFile := fs.String("backup-recipients", "", "file of age recipients (public keys, one per line) that `cli --backup` archives are encrypted to. Keep the matching identity off this host. Empty (default): the backup op is refused.")
@@ -923,7 +926,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// alert: deterministic evaluator over broker / stat cache / reconcile status / CA cert
 	// validity. Logs transitions (so they hit the log feed) and exposes the active set.
 	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses, UndeclaredNodes: expectedNodes.Undeclared,
-		DiskLowPct: *alertDiskPct, DiskLowBytes: *alertDiskBytes, MemoryLowPct: *alertMemoryPct, MemoryLowBytes: *alertMemoryBytes}
+		DiskLowPct: *alertDiskPct, DiskLowBytes: *alertDiskBytes, MemoryLowPct: *alertMemoryPct, MemoryLowBytes: *alertMemoryBytes,
+		CPUPressurePct: *alertCPUPressure, MemoryPressurePct: *alertMemoryPressure, IOPressurePct: *alertIOPressure}
 	safe.Go(logger, "alert-evaluator", func() { alertEval.Run(ctx, 30*time.Second) })
 	service.RegisterAlert(mgr, gd, &alertsvc.Handlers{Eval: alertEval})
 	service.RegisterCplaneFile(mgr, gd, &cplanefile.Handlers{Store: cplaneFiles, InUse: func(name string) []string {

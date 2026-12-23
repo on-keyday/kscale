@@ -160,11 +160,34 @@ func TestHostRealtimeStatProtoRoundTrip(t *testing.T) {
 	s.LoadAvg = [3]float64{0.15, 0.10, 0.05}
 	s.DiskAvailable = uint64(10000000)
 
+	s.Pressure = []PressureStat{{Resource: "cpu", Kind: "some", Avg10: 1.5, Avg60: 0.5, Total: time.Second}}
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
 	}
 	s2 := &HostRealtimeStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
+func TestPressureStatProtoRoundTrip(t *testing.T) {
+	s := &PressureStat{}
+	s.Resource = "sample0"
+
+	s.Kind = "sample0"
+
+	s.Avg10 = float64(math.Pi + 0)
+
+	s.Avg60 = float64(math.Pi + 0)
+
+	s.Total = time.Duration(10000000)
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &PressureStat{}
 	s2.FromProto(p)
 	if !s.Equal(s2) {
 		t.Errorf("FromProto did not round-trip")
@@ -364,6 +387,24 @@ func TestDpObjectStatProtoRoundTrip(t *testing.T) {
 		t.Fatalf("ToProto returned nil")
 	}
 	s2 := &DpObjectStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
+func TestProcessStatProtoRoundTrip(t *testing.T) {
+	s := &ProcessStat{}
+	s.SchedLatencyP50 = time.Duration(10000000)
+
+	s.SchedLatencyP99 = time.Duration(10000000)
+
+	s.SchedLatencySamples = uint64(10000000)
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &ProcessStat{}
 	s2.FromProto(p)
 	if !s.Equal(s2) {
 		t.Errorf("FromProto did not round-trip")
@@ -596,6 +637,7 @@ func TestHostRealtimeStatAppendString(t *testing.T) {
 	s.LoadAvg = [3]float64{0.15, 0.10, 0.05}
 	s.DiskAvailable = uint64(10000000)
 
+	s.Pressure = []PressureStat{{Resource: "cpu", Kind: "some", Avg10: 1.5, Avg60: 0.5, Total: time.Second}}
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -622,6 +664,41 @@ func TestHostRealtimeStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Disk Available: ") {
 		t.Errorf("AppendString output missing metric Disk Available")
+	}
+	if !strings.Contains(output, "Pressure: ") {
+		t.Errorf("AppendString output missing metric Pressure")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestPressureStatAppendString(t *testing.T) {
+	s := &PressureStat{}
+	s.Resource = "sample0"
+
+	s.Kind = "sample0"
+
+	s.Avg10 = float64(math.Pi + 0)
+
+	s.Avg60 = float64(math.Pi + 0)
+
+	s.Total = time.Duration(10000000)
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Resource: ") {
+		t.Errorf("AppendString output missing metric Resource")
+	}
+	if !strings.Contains(output, "Kind: ") {
+		t.Errorf("AppendString output missing metric Kind")
+	}
+	if !strings.Contains(output, "Average 10s: ") {
+		t.Errorf("AppendString output missing metric Average 10s")
+	}
+	if !strings.Contains(output, "Average 60s: ") {
+		t.Errorf("AppendString output missing metric Average 60s")
+	}
+	if !strings.Contains(output, "Total: ") {
+		t.Errorf("AppendString output missing metric Total")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }
@@ -857,6 +934,28 @@ func TestDpObjectStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Refused Objects: ") {
 		t.Errorf("AppendString output missing metric Refused Objects")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestProcessStatAppendString(t *testing.T) {
+	s := &ProcessStat{}
+	s.SchedLatencyP50 = time.Duration(10000000)
+
+	s.SchedLatencyP99 = time.Duration(10000000)
+
+	s.SchedLatencySamples = uint64(10000000)
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Scheduling Latency p50: ") {
+		t.Errorf("AppendString output missing metric Scheduling Latency p50")
+	}
+	if !strings.Contains(output, "Scheduling Latency p99: ") {
+		t.Errorf("AppendString output missing metric Scheduling Latency p99")
+	}
+	if !strings.Contains(output, "Scheduling Latency Samples: ") {
+		t.Errorf("AppendString output missing metric Scheduling Latency Samples")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

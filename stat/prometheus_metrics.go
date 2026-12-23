@@ -118,6 +118,7 @@ type PromMetrics struct {
 	DiskSwap                                float64
 	ServerUptime                            float64
 	LoadAvg                                 [3]float64
+	Pressure                                []PressureStat
 	MemoryTotal                             uint64
 	DiskTotal                               uint64
 	CommonName                              string
@@ -287,6 +288,7 @@ func (s *PromMetrics) UpdateHostRealtimeStat(stat *HostRealtimeStat) {
 	s.DiskSwap = stat.DiskSwap
 	s.ServerUptime = stat.ServerUptime.Seconds()
 	s.LoadAvg = stat.LoadAvg
+	s.Pressure = stat.Pressure
 }
 
 func (s *PromMetrics) UpdateHostSpecStat(stat *HostSpecStat) {
@@ -751,6 +753,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 				return "unknown"
 			}
 		}())
+	}
+	for _, p := range s.Pressure {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_pressure_stalled_seconds_total", "Time in which some or all (full) of the host's tasks waited for the resource; no series on a kernel without PSI", []string{"instance", "resource", "kind"}, nil), prometheus.CounterValue, p.Total.Seconds(), s.CommonName, p.Resource, p.Kind)
 	}
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_memory_total_bytes", "Total memory in bytes", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.MemoryTotal), s.CommonName)
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_disk_total_bytes", "Total disk size in bytes", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.DiskTotal), s.CommonName)

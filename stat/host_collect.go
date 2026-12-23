@@ -53,7 +53,7 @@ func GetHostSpecStat() (*HostSpecStat, error) {
 }
 
 // GetHostRealtimeStat collects realtime host stats (per-core CPU usage, memory/disk
-// usage, swap %, host + server uptime, load average). Ported from ksdk's GetMachineStat.
+// usage, swap %, host + server uptime, load average, pressure). Ported from ksdk's GetMachineStat.
 // CPU is sampled over a 1s window so the reading is an independent measurement (not tied
 // to gopsutil's package-global last-sample, which machine.go's non-blocking sampler uses
 // for the StreamStats path).
@@ -81,6 +81,7 @@ func GetHostRealtimeStat() (*HostRealtimeStat, error) {
 	if la, err := load.Avg(); err == nil {
 		out.LoadAvg = [3]float64{la.Load1, la.Load5, la.Load15}
 	}
+	out.Pressure, _ = ReadPressure()
 	return out, nil
 }
 

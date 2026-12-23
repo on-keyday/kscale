@@ -21,6 +21,7 @@ import (
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dpbroker"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/reconcile"
 	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/stats"
@@ -32,7 +33,10 @@ const (
 	KindCertNotAdopted = "cert_not_adopted"
 	KindReconcileError = "reconcile_error"
 	KindAppError       = "app_error"
-	KindResourceHigh   = "resource_high"
+	// Work on the host waits for its CPUs, memory or I/O.
+	KindResourceHigh = "resource_high"
+	// A connected node's stats no longer arrive: its CPU, memory and disk are not judged.
+	KindStatsStale = "stats_stale"
 	// The host's root filesystem, or its memory, has little left.
 	KindDiskLow   = "disk_low"
 	KindMemoryLow = "memory_low"
@@ -65,9 +69,20 @@ const (
 	DefaultMemoryLowBytes = 4 << 30
 )
 
-// lowClearRatio is how far above its threshold what is left must be before a disk_low or
-// memory_low alert ends, so that one at the threshold does not come and go.
-const lowClearRatio = 1.25
+// clearRatio is how far on the good side of its threshold a value must be before a disk_low,
+// memory_low or (by pressure) resource_high alert ends, so that one at the threshold does
+// not come and go.
+const clearRatio = 1.25
+
+// The defaults of the Evaluator's *PressurePct thresholds: percentages of the last minute.
+const (
+	DefaultCPUPressurePct    = 60
+	DefaultMemoryPressurePct = 10
+	DefaultIOPressurePct     = 50
+)
+
+// statMaxAge is how old a node's stats may be to be judged. Agents report every 2s.
+const statMaxAge = 30 * time.Second
 
 // Alert is one active condition. Since is when it was first observed.
 type Alert struct {
@@ -101,8 +116,15 @@ type Evaluator struct {
 
 	// Thresholds (zero -> a sensible default in Run).
 	CertExpiryWarn time.Duration // alert when a connected node's cert expires within this
-	CPUHighPct     float64       // alert when mean CPU% exceeds this
-	LoadPerCore    float64       // alert when load1 / cores exceeds this
+	// Alert when the host's tasks waited for more than this percentage of the last minute:
+	// some of them for a CPU, all of them for memory or I/O (PSI). Negative: never.
+	CPUPressurePct    float64
+	MemoryPressurePct float64
+	IOPressurePct     float64 // and load1 / cores exceeds LoadPerCore
+	// Without pressure, only for a node that does not report it for the CPU (a kernel
+	// without PSI, an older agent).
+	CPUHighPct  float64 // alert when mean CPU% exceeds this
+	LoadPerCore float64 // alert when load1 / cores exceeds this
 	// Alert when less than both the percentage of the total and the bytes are available;
 	// critical at half of that.
 	DiskLowPct     float64
@@ -112,6 +134,13 @@ type Evaluator struct {
 
 	mu     sync.Mutex
 	active map[string]Alert
+	hosts  map[string]hostState // by node; only evaluate uses it
+}
+
+// hostState is what one evaluation of a node's host leaves for the next.
+type hostState struct {
+	cpu  float64         // CPU usage, smoothed
+	high map[string]bool // the pressures ("cpu some") that were over their threshold
 }
 
 // Run evaluates every `every` until ctx ends, logging alert transitions. Defaults are
@@ -136,6 +165,15 @@ func (e *Evaluator) Run(ctx context.Context, every time.Duration) {
 func (e *Evaluator) setDefaults() {
 	if e.CertExpiryWarn == 0 {
 		e.CertExpiryWarn = 8 * time.Hour
+	}
+	if e.CPUPressurePct == 0 {
+		e.CPUPressurePct = DefaultCPUPressurePct
+	}
+	if e.MemoryPressurePct == 0 {
+		e.MemoryPressurePct = DefaultMemoryPressurePct
+	}
+	if e.IOPressurePct == 0 {
+		e.IOPressurePct = DefaultIOPressurePct
 	}
 	if e.CPUHighPct == 0 {
 		e.CPUHighPct = 90
@@ -226,6 +264,8 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 	}
 
+	last := e.hosts
+	e.hosts = map[string]hostState{}
 	for _, n := range e.Broker.Nodes() {
 		cn := n.CommonName
 
@@ -279,7 +319,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 			line := min(float64(total)*pct/100, float64(bytes))
 			limit := line
 			if _, firing := e.active[key(kind, cn)]; firing {
-				limit *= lowClearRatio
+				limit *= clearRatio
 			}
 			if float64(avail) >= limit {
 				return
@@ -291,6 +331,26 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 			add(kind, sev, cn, fmt.Sprintf("%s: %.1f GiB of %.1f GiB available (%.1f%%)", what,
 				float64(avail)/(1<<30), float64(total)/(1<<30), 100*float64(avail)/float64(total)))
 		}
+		// Readings that are old or missing say nothing about now: they neither start nor end
+		// an alert.
+		keep := func(kind string) {
+			if a, firing := e.active[key(kind, cn)]; firing {
+				out[key(kind, cn)] = a
+			}
+			if h, ok := last[cn]; ok {
+				e.hosts[cn] = h
+			}
+		}
+		received := e.Stat.ReceivedAt(cn)
+		fresh := now.Sub(received) <= statMaxAge
+		if !fresh {
+			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow} {
+				keep(kind)
+			}
+			if !received.IsZero() { // zero: it connected just now
+				add(KindStatsStale, SevWarning, cn, fmt.Sprintf("connected, but its last stats came at %s: its CPU, memory and disk are not judged", received.UTC().Format(time.RFC3339)))
+			}
+		}
 		for _, st := range sb.Stats {
 			if st == nil {
 				continue
@@ -299,7 +359,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				*st.CdnAppRealtime.Appstat == uint32(consts.AppStatusError) {
 				add(KindAppError, SevCritical, cn, "dataplane app is in Error state")
 			}
-			if st.HostRealtime != nil {
+			if st.HostRealtime != nil && fresh {
 				// A usage of 0 is a reading that is missing (an older agent, a failed read).
 				if hr := st.HostRealtime; spec != nil {
 					if hr.DiskUsage > 0 {
@@ -311,18 +371,78 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 						low(KindMemoryLow, "memory", spec.MemoryTotal-hr.MemoryUsage, spec.MemoryTotal, e.MemoryLowPct, e.MemoryLowBytes)
 					}
 				}
-				if cpu := meanCPU(st.HostRealtime.CpuUsages); cpu > e.CPUHighPct {
-					add(KindResourceHigh, SevWarning, cn, fmt.Sprintf("CPU %.0f%%", cpu))
-				}
-				if cores := len(st.HostRealtime.CpuUsages); cores > 0 && len(st.HostRealtime.LoadAvg) > 0 {
-					if per := st.HostRealtime.LoadAvg[0] / float64(cores); per > e.LoadPerCore {
-						add(KindResourceHigh, SevWarning, cn, fmt.Sprintf("load %.2f over %d cores", st.HostRealtime.LoadAvg[0], cores))
+				if hr := st.HostRealtime; len(hr.CpuUsages) == 0 && len(hr.Pressure) == 0 {
+					keep(KindResourceHigh) // the agent could not read them
+				} else {
+					var why string
+					if why, e.hosts[cn] = e.resourceHigh(hr, last[cn]); why != "" {
+						add(KindResourceHigh, SevWarning, cn, why)
 					}
 				}
 			}
 		}
 	}
 	return out
+}
+
+// resourceHigh returns what of the host is saturated, "" if nothing is, and the state for
+// the next evaluation.
+func (e *Evaluator) resourceHigh(hr *pbstat.HostRealtimeStat, last hostState) (string, hostState) {
+	var why []string
+	cpu := meanCPU(hr.CpuUsages)
+	// The usage is of the 2s before the report, the pressure of the last minute: smoothed, a
+	// moment of less work does not end the alert.
+	next := hostState{cpu: cpu, high: map[string]bool{}}
+	if last.high != nil {
+		next.cpu = (last.cpu + cpu) / 2
+	}
+	var loadPerCore float64
+	if cores := len(hr.CpuUsages); cores > 0 && len(hr.LoadAvg) > 0 {
+		loadPerCore = hr.LoadAvg[0] / float64(cores)
+	}
+	judge := func(what string, pct, threshold float64, msg string) {
+		if last.high[what] {
+			threshold /= clearRatio
+		}
+		if threshold > 0 && pct > threshold {
+			next.high[what] = true
+			why = append(why, msg)
+		}
+	}
+	cpuPressure := false
+	for _, p := range hr.Pressure {
+		if p == nil {
+			continue
+		}
+		switch what := p.Resource + " " + p.Kind; what {
+		case "cpu some":
+			cpuPressure = true
+			// A container held back by its own CPU limit, or tasks pinned to one CPU, wait
+			// while the host has CPUs to spare. Tasks that wait because the host has none
+			// left do so while every CPU is busy: the usage is then at least as high.
+			judge(what, min(p.Avg60, next.cpu), e.CPUPressurePct,
+				fmt.Sprintf("tasks waited for a CPU %.0f%% of the last minute (usage %.0f%%)", p.Avg60, next.cpu))
+		case "memory full":
+			judge(what, p.Avg60, e.MemoryPressurePct,
+				fmt.Sprintf("all tasks waited for memory %.0f%% of the last minute (the host is short of it, or a container is at its limit)", p.Avg60))
+		case "io full":
+			// A single task that does nothing but I/O (a backup) on an idle host is "all
+			// tasks" too. The load, which counts the waiting tasks, tells it from a queue.
+			if loadPerCore > e.LoadPerCore {
+				judge(what, p.Avg60, e.IOPressurePct,
+					fmt.Sprintf("all tasks waited for I/O %.0f%% of the last minute (load %.2f)", p.Avg60, hr.LoadAvg[0]))
+			}
+		}
+	}
+	if !cpuPressure {
+		if cpu > e.CPUHighPct {
+			why = append(why, fmt.Sprintf("CPU %.0f%%", cpu))
+		}
+		if loadPerCore > e.LoadPerCore {
+			why = append(why, fmt.Sprintf("load %.2f over %d cores", hr.LoadAvg[0], len(hr.CpuUsages)))
+		}
+	}
+	return strings.Join(why, "; "), next
 }
 
 func meanCPU(cpus []float64) float64 {

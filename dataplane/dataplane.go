@@ -24,6 +24,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"sync"
@@ -450,6 +451,13 @@ func (c promCollector) Collect(ch chan<- prometheus.Metric) {
 	c.m.Collect(ch)
 }
 
+// goCollector is the standard Go collector (go_goroutines ...) with
+// go_sched_latencies_seconds: how long goroutines waited to run.
+func goCollector() prometheus.Collector {
+	return collectors.NewGoCollector(collectors.WithGoCollectorRuntimeMetrics(
+		collectors.GoRuntimeMetricsRule{Matcher: regexp.MustCompile(`^/sched/latencies:seconds$`)}))
+}
+
 // serveMetricsOverTransport serves GET /metrics over a transport-proxy listener,
 // so the control plane scrapes prometheus through the encrypted peer connection —
 // not a local TCP port. Returns the listener the accept-loop feeds StreamMagicHTTP
@@ -467,7 +475,7 @@ func serveMetricsOverTransport(ctx context.Context, m *stat.PromMetrics, cn stri
 	// distinct per node through metricsgw's merge.
 	nodeReg := prometheus.WrapRegistererWith(prometheus.Labels{"instance": cn}, reg)
 	nodeReg.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	nodeReg.MustRegister(collectors.NewGoCollector())
+	nodeReg.MustRegister(goCollector())
 	if h, ok := hooks.(MetricsCollector); ok {
 		for _, c := range h.MetricsCollectors() {
 			if err := nodeReg.Register(c); err != nil {
@@ -615,13 +623,14 @@ func storePath(fileDir, name string) string {
 
 // StreamStats streams a StatBatch every 2s until the control plane closes it. The
 // base Stats carries node identity + this binary's build + the host's capacity (CPU
-// count, memory, size of /) + host realtime (and the
-// latest RTT if a Pong has been observed); the Hooks supply any per-dp extra Stats
+// count, memory, size of /) + host realtime + how long this process' goroutines wait to
+// run (and the latest RTT if a Pong has been observed); the Hooks supply any per-dp extra Stats
 // entries.
 func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.DataplaneServiceStreamStatsServerStream) error {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	build := buildStat(buildinfo.Read())
+	var sched stat.SchedLatency
 	for {
 		select {
 		case <-ctx.Done():
@@ -636,6 +645,7 @@ func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.Da
 				s.logger.Warn("StreamStats: GetHostCapacity", "error", err)
 			}
 			base.HostSpec = spec
+			base.Process = sched.Sample(time.Now())
 			// Realtime host metrics (CPU / mem / disk / load + uptime). On error fall back to
 			// uptime-only so the batch still flows.
 			if hr, err := stat.GetMachineStat(); err != nil {
