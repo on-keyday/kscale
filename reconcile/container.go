@@ -201,6 +201,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		SecretFiles:        item.SecretFiles,
 		UpdateDeadline:     item.UpdateDeadline,
 		Seccomp:            item.Seccomp,
+		UserNamespace:      item.UserNamespace,
 	}
 	// Only with update_deadline: on every container, the field would withhold
 	// all of them from an agent that does not know it.

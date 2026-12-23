@@ -29,6 +29,10 @@
 #     value is not in containerd's database on the node, where a secret_env value
 #     is; updating it recreates the container; deleting the container removes
 #     the file.
+#   - root in a container with user_namespace pod is an unprivileged uid of the
+#     node, and still reads its secret file and writes its volume (as uid 0);
+#     without the field it is the node's uid 0. Under youki, which has no ID-mapped
+#     mounts, the agent takes the node's runc for it.
 #
 #   ./phase11_workload_security.sh [runc|youki]     (default runc)
 #
@@ -263,5 +267,40 @@ seccomp_apply --seccomp runtime-default
 wait_seccomp runtime-default 2
 must --resource container --op delete --name scmp-sim
 
+echo "=== user_namespace: refused with a capability ==="
+out=$(cli --resource container --op apply --name bad --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --user_namespace pod --capabilities '["IPC_LOCK"]')
+echo "$out" | grep -q 'have no effect' || { echo "$out" >&2; fail "user_namespace pod with IPC_LOCK was not refused"; }
+echo "refused as expected"
+
+# userns_apply [args]; wait_userns <what> <"<base> <secret>" the container must report>
+must --resource workload-secret --op apply --name nskey --value "nsv-$$"
+ex workloadnode "chmod 0700 /volumes"
+userns_apply() {
+	must --resource container --op apply --name ns-sim --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --volumes '["nsout:/out"]' \
+		--secret_files '["/etc/app/key=nskey"]' "$@" \
+		--command '["sh","-c","echo $(awk \"{print \\$2}\" /proc/self/uid_map) $(cat /etc/app/key) > /out/seen; exec sleep 3600"]'
+}
+wait_userns() {
+	i=0
+	until [ "$(ex workloadnode 'cat /volumes/nsout/seen 2>/dev/null')" = "$2" ]; do
+		i=$((i+1)); [ $i -gt 40 ] && fail "ns-sim ($1) never reported $2 (last: $(ex workloadnode 'cat /volumes/nsout/seen' 2>&1))"
+		sleep 3
+	done
+	echo "in-container ($1): uid 0 is the node's ${2%% *}"
+}
+echo "=== user_namespace: the node's by default ==="
+userns_apply
+wait_userns default "0 nsv-$$"
+echo "=== user_namespace: its own ==="
+ex workloadnode "rm -f /volumes/nsout/seen"
+userns_apply --user_namespace pod
+wait_userns pod "1879048192 nsv-$$"
+[ "$(ex workloadnode 'stat -c %u /volumes/nsout/seen')" = 0 ] || fail "a file it wrote to the volume is not uid 0's"
+ex workloadnode 'for p in $(pgrep -f "^sleep 3600"); do stat -c %u /proc/$p; done' | grep -qx 1879048192 || fail "no process of ns-sim runs as uid 1879048192 on the node"
+must --resource container --op delete --name ns-sim
+must --resource workload-secret --op delete --name nskey
+
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration) under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration) under $E2E_OCI_RUNTIME"

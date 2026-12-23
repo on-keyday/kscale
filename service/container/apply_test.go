@@ -67,6 +67,8 @@ func TestApplySecurityFields(t *testing.T) {
 	for _, bad := range []*pbaccess.ResourceContainerActionApplyArgsDTO{
 		{Name: "caps", Node: "*", Image: "x", Capabilities: []string{"SYS_ADMIN"}},
 		{Name: "seccomp", Node: "*", Image: "x", Seccomp: "none"},
+		{Name: "userns", Node: "*", Image: "x", UserNamespace: "private"},
+		{Name: "usernscap", Node: "*", Image: "x", UserNamespace: "pod", Capabilities: []string{"IPC_LOCK"}},
 		{Name: "secretfile", Node: "*", Image: "x", SecretFiles: []string{"key=api"}},
 		{Name: "envf", Node: "*", Image: "x", EnvFiles: []string{"API_KEY=../etc/shadow"}},
 	} {

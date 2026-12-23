@@ -198,6 +198,7 @@ message ResourceContainerActionApplyArgsDTO {
     uint32 update_deadline = 24;
     string seccomp = 25;
     repeated string secret_files = 26;
+    string user_namespace = 27;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1067,6 +1068,7 @@ message ResourceContainerActionApplyResponseDTO {
     uint32 update_deadline = 25;
     string seccomp = 26;
     repeated string secret_files = 27;
+    string user_namespace = 28;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1103,6 +1105,7 @@ message ResourceContainerActionGetResponseDTO {
     uint32 update_deadline = 23;
     string seccomp = 24;
     repeated string secret_files = 25;
+    string user_namespace = 26;
 }
 
 message ResourceContainerActionListResponseDTO {

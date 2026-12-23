@@ -2,9 +2,12 @@ package workload_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -190,5 +193,89 @@ func TestRealSecretFiles(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(secrets); len(left) != 0 {
 		t.Fatalf("left after the container was removed: %v", left)
+	}
+}
+
+// TestRealUserNamespace runs a container in a user namespace of its own and looks
+// at it from both sides: which uid of the node its root is, and whether that root
+// still has its volume, its secret file and the seccomp filter. Same requirements
+// as TestRealSecretFiles, in the runtime's pid namespace and as root (it reads the
+// container's /proc entry), and an OCI runtime with ID-mapped mounts among the
+// runtime's handlers. With CRI_POD_NETWORK set, also on the pod network (the
+// kscale CNI plugin).
+func TestRealUserNamespace(t *testing.T) {
+	socket := os.Getenv("CRI_SOCKET")
+	if socket == "" {
+		t.Skip("set CRI_SOCKET to run against a real containerd")
+	}
+	networks := []string{workload.NetworkHost}
+	if os.Getenv("CRI_POD_NETWORK") != "" {
+		networks = append(networks, workload.NetworkPod)
+	}
+	root := t.TempDir()
+	client := cri.NewClient(socket, nil)
+	e := workload.NewEngine(client, nil, workload.WithVolumeRoot(root), workload.WithSecretRoot("/run/kscale-workload-test"))
+	defer e.Close()
+	ctx := context.Background()
+	defer func() {
+		if err := e.Apply(context.Background(), nil); err != nil {
+			t.Logf("cleanup: %v", err)
+		}
+	}()
+	vol := filepath.Join(root, "out")
+	if err := os.Mkdir(vol, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, network := range networks {
+		_ = os.Remove(filepath.Join(vol, "seen"))
+		// Only the node's root may read it, as one a container without a user
+		// namespace left there.
+		if err := os.WriteFile(filepath.Join(vol, "before"), []byte("kept"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		spec := workload.Spec{
+			Name: "kscale-userns-selftest", Image: "docker.io/library/busybox:latest", Restart: "always", Network: network,
+			UserNamespace: workload.UserNamespacePod,
+			Volumes:       []string{"out:/out"}, SecretFiles: []string{"/etc/app/key=f"},
+			Secrets: map[string]workload.Secret{"f": {Value: "the-secret", Tag: "1"}},
+			Command: []string{"sh", "-c", `echo $(id -u) $(cat /out/before) $(stat -c %u /out/before) $(cat /etc/app/key) $(grep ^Seccomp: /proc/self/status) $(cat /proc/self/uid_map) > /out/tmp; mv /out/tmp /out/seen; exec sleep 3600`},
+		}
+		if err := e.Apply(ctx, []workload.Spec{spec}); err != nil {
+			t.Fatalf("%s: %v", network, err)
+		}
+		var got []byte
+		for deadline := time.Now().Add(60 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+			if err := e.Converge(ctx); err != nil {
+				t.Fatalf("%s: %v", network, err)
+			}
+			got, _ = os.ReadFile(filepath.Join(vol, "seen"))
+		}
+		var base uint32
+		if _, err := fmt.Sscanf(string(got), "0 kept 0 the-secret Seccomp: 2 0 %d 65536\n", &base); err != nil || base < 1879048192 {
+			t.Fatalf("%s: the container sees %q (%v)", network, got, err)
+		}
+		fi, err := os.Stat(filepath.Join(vol, "seen"))
+		if err != nil || fi.Sys().(*syscall.Stat_t).Uid != 0 {
+			t.Fatalf("%s: what it wrote to the volume: %+v, %v, want uid 0's", network, fi, err)
+		}
+		list, err := e.List(ctx)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%s: List = %+v, %v", network, list, err)
+		}
+		st, err := client.ContainerStatus(ctx, &criapi.ContainerStatusRequest{ContainerId: list[0].ContainerID, Verbose: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var info struct {
+			Pid int `json:"pid"`
+		}
+		if err := json.Unmarshal([]byte(st.Info["info"]), &info); err != nil || info.Pid == 0 {
+			t.Fatalf("%s: pid %d, %v", network, info.Pid, err)
+		}
+		pfi, err := os.Stat(fmt.Sprintf("/proc/%d", info.Pid))
+		if err != nil || pfi.Sys().(*syscall.Stat_t).Uid != base {
+			t.Fatalf("%s: the container's process on the node: %+v, %v, want uid %d", network, pfi, err, base)
+		}
+		t.Logf("%s: %s", network, strings.TrimSpace(string(got)))
 	}
 }

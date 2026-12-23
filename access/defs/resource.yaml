@@ -870,7 +870,7 @@ resources:
               - name: devices
                 type: "[]string"
               # capabilities: Linux capabilities to add, allowlist only (IPC_LOCK,
-              # SYS_RESOURCE): containers run as root without a user namespace.
+              # SYS_RESOURCE): containers run as root, by default without a user namespace.
               - name: capabilities
                 type: "[]string"
               # env_files: "KEY=volume/path" — KEY gets the content of a file inside
@@ -956,6 +956,16 @@ resources:
               # recreates the container. No path inside a volume.
               - name: secret_files
                 type: "[]string"
+              # user_namespace: "" / "host" — root in the container is the node's
+              # root (uid 0). "pod" — the container has a user namespace of its own:
+              # its uids 0-65535 are 65536 unprivileged uids of the node that no
+              # other container there has. Files in volumes keep the ids the
+              # container sees. Needs an OCI runtime with ID-mapped mounts on the
+              # node (runc 1.2 or later; the agent picks one that has them), and is
+              # not created without. Not together with capabilities. Changing it
+              # recreates the container. docs/container-user-namespace.md.
+              - name: user_namespace
+                type: string
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

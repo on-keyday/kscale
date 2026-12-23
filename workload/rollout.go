@@ -47,6 +47,8 @@ import (
 //   - A healthy declaration without seccomp whose container was created before
 //     seccomp was the default goes back without the filter (ranUnfiltered): that
 //     is what was healthy, and under the filter it could fail like the update.
+//   - Likewise an update that declares user_namespace "pod" goes back to a container
+//     without one if that is what was healthy: root in it is the node's root again.
 //   - A secret the current declaration references too is as the control plane has
 //     it now: rotated, or gone if it was deleted (the container is then not
 //     created; a running one stays). For one that only the healthy declaration
@@ -347,6 +349,9 @@ func (e *Engine) creatable(ctx context.Context, spec Spec) (bool, error) {
 		return false, err
 	}
 	if err := e.ensureLogDir(spec.Name); err != nil {
+		return false, err
+	}
+	if _, err := e.checkUserns(ctx, spec); err != nil {
 		return false, err
 	}
 	if _, err := e.writeSecretFiles(spec, specHash(spec)); err != nil {

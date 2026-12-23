@@ -653,6 +653,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		UpdateDeadline:     c.UpdateDeadline,
 		Revision:           c.Revision,
 		Seccomp:            c.Seccomp,
+		UserNamespace:      c.UserNamespace,
 	}
 }
 

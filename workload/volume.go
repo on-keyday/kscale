@@ -32,7 +32,9 @@ const DefaultVolumeRoot = "/var/lib/kscale-workload/volumes"
 
 // WithVolumeRoot sets the directory volumes are created under. It must not be
 // reachable from inside any container (never mount it, or a parent of it).
-func WithVolumeRoot(dir string) Option { return func(e *Engine) { e.volumeRoot = dir } }
+func WithVolumeRoot(dir string) Option {
+	return func(e *Engine) { e.volumeRoot = filepath.Clean(dir) }
+}
 
 var volumeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
 
@@ -81,7 +83,12 @@ func (e *Engine) ensureVolumes(vols []Volume) ([]*criapi.Mount, error) {
 	if len(vols) == 0 {
 		return nil, nil
 	}
-	if err := os.MkdirAll(e.volumeRoot, 0o755); err != nil {
+	// 0700 for one that is not there yet: containers get at a volume through its
+	// mount, not this path (and see openToOthers).
+	if err := os.MkdirAll(filepath.Dir(e.volumeRoot), 0o755); err != nil {
+		return nil, fmt.Errorf("volume root: %w", err)
+	}
+	if err := os.Mkdir(e.volumeRoot, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("volume root: %w", err)
 	}
 	if fi, err := os.Lstat(e.volumeRoot); err != nil || !fi.IsDir() {

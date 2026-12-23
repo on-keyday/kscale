@@ -60,6 +60,7 @@ type Runtime interface {
 	ContainerStatus(context.Context, *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error)
 	UpdateContainerResources(context.Context, *criapi.UpdateContainerResourcesRequest) (*criapi.UpdateContainerResourcesResponse, error)
 	ReopenContainerLog(context.Context, *criapi.ReopenContainerLogRequest) (*criapi.ReopenContainerLogResponse, error)
+	Status(context.Context, *criapi.StatusRequest) (*criapi.StatusResponse, error)
 }
 
 // Spec is one desired container (the WorkloadService wire spec, decoupled from
@@ -128,6 +129,9 @@ type Spec struct {
 	// container without the filter, so that going back to it runs what was
 	// healthy. Not part of the spec hash: the declaration is the same one.
 	Unfiltered bool `json:"unfiltered,omitempty"`
+	// UserNamespace is "" / "host" (root in the container is the node's root) or
+	// "pod" (a user namespace of its own, where it is not; userns.go).
+	UserNamespace string `json:"user_namespace,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -235,6 +239,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := ValidateSeccomp(s.Seccomp); err != nil {
+		return err
+	}
+	if err := validateUserNamespace(s); err != nil {
 		return err
 	}
 	if _, err := ParseEnvFiles(s.EnvFiles); err != nil {
@@ -745,6 +752,14 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		return keepRunning(err)
 	}
 	injected := append(fileEnv, secretEnv...)
+	handler, err := e.checkUserns(ctx, spec)
+	if err != nil {
+		return keepRunning(err)
+	}
+	userns, err := e.allocUserns(ctx, spec)
+	if err != nil {
+		return keepRunning(err)
+	}
 	if err := e.ensureLogDir(spec.Name); err != nil {
 		return keepRunning(err)
 	}
@@ -753,6 +768,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		return keepRunning(err)
 	}
 	mounts = append(mounts, secretMounts...)
+	idMapped(mounts, userns)
 
 	// Recreate: tear down the stale container and sandbox for this name.
 	e.rolloutReplacing(spec)
@@ -777,8 +793,8 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 
 	e.replaceUnreadableLog(ctx, spec.Name)
 
-	sandboxConfig := e.sandboxConfig(spec)
-	run, err := e.rt.RunPodSandbox(ctx, &criapi.RunPodSandboxRequest{Config: sandboxConfig})
+	sandboxConfig := e.sandboxConfig(spec, userns)
+	run, err := e.rt.RunPodSandbox(ctx, &criapi.RunPodSandboxRequest{Config: sandboxConfig, RuntimeHandler: handler})
 	if err != nil {
 		e.removeSecretFiles(spec.Name, hash)
 		return fmt.Errorf("run sandbox: %w", err)
@@ -786,7 +802,7 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 
 	created, err := e.rt.CreateContainer(ctx, &criapi.CreateContainerRequest{
 		PodSandboxId:  run.PodSandboxId,
-		Config:        e.containerConfig(spec, hash, mounts, injected, lin),
+		Config:        e.containerConfig(spec, hash, mounts, injected, lin, userns),
 		SandboxConfig: sandboxConfig,
 	})
 	if err != nil {
@@ -891,7 +907,8 @@ func (e *Engine) StartReady(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (e *Engine) sandboxConfig(spec Spec) *criapi.PodSandboxConfig {
+// userns is the sandbox's user namespace, nil for the node's (allocUserns).
+func (e *Engine) sandboxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.PodSandboxConfig {
 	// Host network: no CNI, the container shares the node netns. Pod network: the
 	// runtime creates a netns and the kscale CNI plugin wires it.
 	mode, network := criapi.NamespaceMode_NODE, NetworkHost
@@ -904,22 +921,27 @@ func (e *Engine) sandboxConfig(spec Spec) *criapi.PodSandboxConfig {
 	if e.logRoot != "" {
 		logDir = e.logDir(spec.Name)
 	}
+	labels := map[string]string{labelManaged: "true", labelNetwork: network}
+	if userns != nil {
+		labels[labelUserns] = usernsLabel(userns.Uids[0].HostId)
+	}
 	return &criapi.PodSandboxConfig{
 		Metadata:     &criapi.PodSandboxMetadata{Name: spec.Name, Uid: spec.Name, Namespace: sandboxNS},
-		Labels:       map[string]string{labelManaged: "true", labelNetwork: network},
+		Labels:       labels,
 		LogDirectory: logDir,
 		Linux: &criapi.LinuxPodSandboxConfig{
 			CgroupParent: e.cgroupParent,
 			SecurityContext: &criapi.LinuxSandboxSecurityContext{
-				NamespaceOptions: &criapi.NamespaceOption{Network: mode},
+				NamespaceOptions: &criapi.NamespaceOption{Network: mode, UsernsOptions: userns},
 			},
 		},
 	}
 }
 
 // injected are the env entries resolved on the node (env_files, then secret_env),
-// appended after the declared env. lin is the crash-loop lineage it inherits.
-func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount, injected []*criapi.KeyValue, lin lineage) *criapi.ContainerConfig {
+// appended after the declared env. lin is the crash-loop lineage it inherits, userns
+// its sandbox's user namespace (nil = the node's).
+func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount, injected []*criapi.KeyValue, lin lineage, userns *criapi.UserNamespace) *criapi.ContainerConfig {
 	envs := parseEnv(spec.Env)
 	if len(injected) > 0 {
 		envs = append(envs, injected...)
@@ -937,7 +959,7 @@ func (e *Engine) containerConfig(spec Spec, hash string, mounts []*criapi.Mount,
 		Envs:        envs,
 		Mounts:      mounts,
 		CDIDevices:  cdiDevices(spec.Devices),
-		Linux:       linuxConfig(spec),
+		Linux:       linuxConfig(spec, userns),
 		Labels:      map[string]string{labelManaged: "true", labelSpecHash: hash, labelSeccomp: spec.seccompMode()},
 		Annotations: lin.annotations(),
 	}
@@ -1205,6 +1227,9 @@ func specHash(s Spec) string {
 		// filter comes with the next recreate; declaring "runtime-default" is how
 		// one container gets it now.
 		write("seccomp", s.Seccomp)
+	}
+	if s.UserNamespace != "" && s.UserNamespace != UserNamespaceHost { // the two run alike
+		write("user_namespace", s.UserNamespace)
 	}
 	// A field left out here must be taken from the current declaration by
 	// rollbackSpec (rollout.go).

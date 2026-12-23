@@ -72,7 +72,7 @@ func TestSeccompPassedToCRI(t *testing.T) {
 // RuntimeDefault is the enum's zero, so its message is empty: it must still be
 // on the wire, or the runtime would see no profile and run unconfined.
 func TestSeccompDefaultIsOnTheWire(t *testing.T) {
-	b, err := linuxConfig(nginx()).Append(nil)
+	b, err := linuxConfig(nginx(), nil).Append(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestSeccompHash(t *testing.T) {
 	}
 }
 
-// Containers run as root without a user namespace: a capability like SYS_ADMIN
+// Containers run as root, by default without a user namespace: a capability like SYS_ADMIN
 // owns the node, so only an allowlist is accepted.
 func TestCapabilitiesOutsideAllowlistRejected(t *testing.T) {
 	for _, c := range []string{"SYS_ADMIN", "NET_ADMIN", "ALL", "CAP_IPC_LOCK", "ipc_lock", ""} {

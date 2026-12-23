@@ -58,6 +58,9 @@ message WorkloadServiceContainerSpec {
     // "/container/path=<secret name>": a read-only file that holds the secret's
     // value, resolved as secret_env.
     repeated string secret_files = 24;
+    // "" / "host" (root in the container is the node's uid 0) | "pod" (a user
+    // namespace of its own: root is an unprivileged uid of the node).
+    string user_namespace = 25;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

@@ -18,7 +18,7 @@ import (
 const DefaultStopTimeout = 10
 
 // allowedCapabilities are the only Linux capabilities a spec may add. Containers
-// run as root without a user namespace, so a capability like SYS_ADMIN, NET_ADMIN
+// run as root, by default without a user namespace, so a capability like SYS_ADMIN, NET_ADMIN
 // or SYS_PTRACE hands out the node; these two only let a process lock memory and
 // lift its own resource limits (an inference server pinning model weights).
 var allowedCapabilities = map[string]bool{"IPC_LOCK": true, "SYS_RESOURCE": true}
@@ -69,13 +69,17 @@ func (s Spec) seccompMode() string {
 
 // linuxConfig is the container's CRI Linux section: the seccomp profile, added
 // capabilities and resource limits. The profile is always stated: what the
-// runtime does without one is up to the node's configuration.
-func linuxConfig(spec Spec) *criapi.LinuxContainerConfig {
+// runtime does without one is up to the node's configuration. userns is the
+// sandbox's user namespace (nil = the node's): CRI wants the same in both.
+func linuxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.LinuxContainerConfig {
 	profile := criapi.SecurityProfile_RuntimeDefault
 	if spec.seccompMode() == SeccompUnconfined {
 		profile = criapi.SecurityProfile_Unconfined
 	}
 	sc := &criapi.LinuxContainerSecurityContext{Seccomp: &criapi.SecurityProfile{ProfileType: profile}}
+	if userns != nil {
+		sc.NamespaceOptions = &criapi.NamespaceOption{UsernsOptions: userns}
+	}
 	if len(spec.Capabilities) > 0 {
 		sc.Capabilities = &criapi.Capability{AddCapabilities: append([]string(nil), spec.Capabilities...)}
 	}

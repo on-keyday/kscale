@@ -69,6 +69,10 @@ type fakeRuntime struct {
 	asRuntime func(fn func())
 	stopErr   error  // if set, StopContainer fails with it
 	stopHook  func() // if set, runs in StopContainer: a stop that takes time
+	// handlers is what Status reports; sandboxes are the RunPodSandbox requests, by
+	// sandbox id.
+	handlers  []*criapi.RuntimeHandler
+	sandboxes map[string]*criapi.RunPodSandboxRequest
 }
 
 // ReopenContainerLog does what the runtime does for a running container:
@@ -134,7 +138,8 @@ func newFake() *fakeRuntime {
 		mounts: map[string][]*criapi.Mount{}, cdi: map[string][]*criapi.CDIDevice{}, cgroups: map[string]string{},
 		linux: map[string]*criapi.LinuxContainerConfig{}, envs: map[string][]*criapi.KeyValue{},
 		res: map[string]*criapi.LinuxContainerResources{}, exits: map[string]*criapi.ContainerStatus{},
-		logDirs: map[string]string{}, logPaths: map[string]string{}, logFiles: map[string]*os.File{}}
+		logDirs: map[string]string{}, logPaths: map[string]string{}, logFiles: map[string]*os.File{},
+		sandboxes: map[string]*criapi.RunPodSandboxRequest{}}
 }
 
 // crash makes the named container exit with code/reason after running from
@@ -227,10 +232,15 @@ func (f *fakeRuntime) RunPodSandbox(_ context.Context, r *criapi.RunPodSandboxRe
 	f.modes[id] = r.Config.Linux.SecurityContext.NamespaceOptions.Network
 	f.cgroups[id] = r.Config.Linux.CgroupParent
 	f.logDirs[id] = r.Config.LogDirectory
+	f.sandboxes[id] = r
 	if f.modes[id] == criapi.NamespaceMode_POD {
 		f.podIPs[id] = fmt.Sprintf("10.200.0.%d", f.nextID)
 	}
 	return &criapi.RunPodSandboxResponse{PodSandboxId: id}, nil
+}
+
+func (f *fakeRuntime) Status(context.Context, *criapi.StatusRequest) (*criapi.StatusResponse, error) {
+	return &criapi.StatusResponse{RuntimeHandlers: f.handlers}, nil
 }
 
 func (f *fakeRuntime) PodSandboxStatus(_ context.Context, r *criapi.PodSandboxStatusRequest) (*criapi.PodSandboxStatusResponse, error) {

@@ -163,6 +163,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.SecretFiles = l
 		}
+		dto.UserNamespace = args["user_namespace"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

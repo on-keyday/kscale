@@ -38,6 +38,7 @@ type WorkloadServiceContainerSpec struct {
 	Revision           uint64   `json:"revision,omitempty"`
 	Seccomp            string   `json:"seccomp,omitempty"`
 	SecretFiles        []string `json:"secret_files,omitempty"`
+	UserNamespace      string   `json:"user_namespace,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -251,6 +252,12 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.SecretFiles = append(p.SecretFiles, tmp)
 			}
+		case 25:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -468,6 +475,12 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.SecretFiles = append(p.SecretFiles, tmp)
 			}
+		case 25:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -682,6 +695,12 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.SecretFiles = append(p.SecretFiles, tmp)
 			}
+		case 25:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field UserNamespace unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.UserNamespace = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -903,6 +922,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(25)
+	if len(p.UserNamespace) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
+		field.SetValueData([]byte(p.UserNamespace))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1114,6 +1142,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(25)
+	if len(p.UserNamespace) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
+		field.SetValueData([]byte(p.UserNamespace))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1375,6 +1412,17 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(25)
+	if len(p.UserNamespace) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.UserNamespace))})
+		field.SetValueData([]byte(p.UserNamespace))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

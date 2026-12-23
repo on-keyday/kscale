@@ -81,6 +81,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		UpdateDeadline:     req.UpdateDeadline,
 		Seccomp:            req.Seccomp,
 		SecretFiles:        req.SecretFiles,
+		UserNamespace:      req.UserNamespace,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -113,6 +114,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		UpdateDeadline:     req.UpdateDeadline,
 		Seccomp:            req.Seccomp,
 		SecretFiles:        req.SecretFiles,
+		UserNamespace:      req.UserNamespace,
 	}
 	h.mu.Unlock()
 	h.notify()
