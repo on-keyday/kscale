@@ -51,7 +51,15 @@ did not change.
 ## Downgrading the agent
 
 An older agent does not read the newer agent's rollout record: it forgets the
-last healthy declarations, and tries an update that was rolled back again.
+last healthy declarations, and tries an update that was rolled back again. So
+before a downgrade, re-declare the version that runs for every container whose
+last update was rolled back. An older agent also:
+
+- loses every container that declares `runtime-default` (see above): take the
+  value out first;
+- refuses its record for a restart without the control plane while any container
+  on the node declares `seccomp`: until the control plane answers, such a node
+  starts nothing after a reboot.
 
 ## Check that it is in force
 
