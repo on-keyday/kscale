@@ -1,6 +1,6 @@
 // Command kscale-cni is the kscale CNI plugin: containerd's CRI plugin execs it
 // (as root, once per sandbox) to wire a pod netns — a veth pair, a node-local
-// pod IP, and a gateway route/neighbor so every pod packet leaves through the
+// pod IP (IPv4, and an IPv6 one derived from it for the IPv6 VIP), and a gateway route/neighbor so every pod packet leaves through the
 // host-side veth. Which VIP ports reach the pod, and what the pod may send, is
 // the workload eBPF datapath's job (in workloadagent), and the two agree on
 // names through workload/podnet's rules instead of talking to each other.
@@ -272,19 +272,26 @@ func add(stdout io.Writer, conf netConf, ipam *podnet.IPAM, id, ifName, netnsPat
 		return fail(errGeneric, "wire pod: %v", err)
 	}
 	podIdx := 1
+	ips := []map[string]any{
+		{"address": netip.PrefixFrom(w.PodIP, 32).String(), "gateway": w.GatewayAddr.String(), "interface": podIdx},
+	}
+	routes := []map[string]any{{"dst": "0.0.0.0/0", "gw": w.GatewayAddr.String()}}
+	if w.PodIP6.IsValid() {
+		gw := podnet.GatewayIP6.String()
+		ips = append(ips, map[string]any{"address": netip.PrefixFrom(w.PodIP6, 128).String(), "gateway": gw, "interface": podIdx})
+		routes = append(routes, map[string]any{"dst": "::/0", "gw": gw})
+	} else {
+		fmt.Fprintf(os.Stderr, "kscale-cni: %s: no IPv6 address, an IPv6 VIP will not reach it: %v\n", id, w.IPv6Err)
+	}
 	return json.NewEncoder(stdout).Encode(map[string]any{
 		"cniVersion": conf.CNIVersion,
 		"interfaces": []map[string]any{
 			{"name": w.HostVeth, "mac": w.HostMAC.String()},
 			{"name": w.PodIfName, "mac": w.PodMAC.String(), "sandbox": w.NetnsPath},
 		},
-		"ips": []map[string]any{
-			{"address": netip.PrefixFrom(w.PodIP, 32).String(), "gateway": w.GatewayAddr.String(), "interface": podIdx},
-		},
-		"routes": []map[string]any{
-			{"dst": "0.0.0.0/0", "gw": w.GatewayAddr.String()},
-		},
-		"dns": map[string]any{},
+		"ips":    ips,
+		"routes": routes,
+		"dns":    map[string]any{},
 	})
 }
 

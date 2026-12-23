@@ -21,6 +21,23 @@ import (
 // datapath's egress program sees it) without ARP.
 var GatewayIP = netip.MustParseAddr("169.254.1.1")
 
+// GatewayIP6 is GatewayIP for the pod's IPv6 packets.
+var GatewayIP6 = netip.MustParseAddr("fe80::1")
+
+// podPrefix6 is where the pods' IPv6 addresses are: a unique local prefix (RFC
+// 4193, its global ID drawn at random), the same on every node.
+var podPrefix6 = netip.MustParsePrefix("fd29:f031:e77e::/96")
+
+// PodIPv6 is the IPv6 address of the pod whose IPv4 address is ip: podPrefix6
+// followed by ip, so it needs no lease of its own. It is seen only between the
+// pod and the datapath, which puts the IPv6 VIP in its place in what leaves the
+// node.
+func PodIPv6(ip netip.Addr) netip.Addr {
+	b, v4 := podPrefix6.Addr().As16(), ip.As4()
+	copy(b[12:], v4[:])
+	return netip.AddrFrom16(b)
+}
+
 // idPrefixLen is how many hex chars of the sandbox ID the names use: "ksc" + 12
 // = 15 chars, the Linux interface-name limit (IFNAMSIZ-1).
 const idPrefixLen = 12

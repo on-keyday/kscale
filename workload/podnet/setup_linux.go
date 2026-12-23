@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"runtime"
 
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
+	"golang.org/x/sys/unix"
 )
 
 // Wired describes a pod interface after Setup, for the CNI result.
@@ -19,13 +22,18 @@ type Wired struct {
 	PodIP       netip.Addr
 	NetnsPath   string
 	GatewayAddr netip.Addr
+	// PodIP6 is PodIPv6(PodIP), invalid when the pod could not get it; IPv6Err
+	// says why.
+	PodIP6  netip.Addr
+	IPv6Err error
 }
 
 // Setup wires a pod netns: a veth pair whose pod end (ifName, PodMAC) lives in
 // the netns at netnsPath with podIP/32, a scope-link route to GatewayIP, a
 // default route via it, and a permanent neighbor entry GatewayIP -> host-side
 // veth MAC (HostMAC, set at creation so udev does not replace it). Any leftover host veth of the same sandbox (a retried ADD) is
-// removed first. The host veth gets its pod guard (AttachGuard) before it is
+// removed first. The pod gets its IPv6 address too (setupIPv6), unless that fails
+// (Wired.IPv6Err): it is then an IPv4 pod. The host veth gets its pod guard (AttachGuard) before it is
 // up, so the pod is fenced from its first packet whether or not workloadagent
 // runs. Runs as root (the CNI plugin).
 func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wired, error) {
@@ -132,6 +140,12 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 		return nil, fmt.Errorf("gateway neighbor: %w", err)
 	}
 
+	podIP6 := PodIPv6(podIP)
+	ipv6Err := setupIPv6(ns, nsh, pod, podIP6, host.Attrs().HardwareAddr)
+	if ipv6Err != nil {
+		podIP6 = netip.Addr{}
+	}
+
 	ok = true
 	return &Wired{
 		HostVeth:    hostName,
@@ -141,7 +155,67 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 		PodIP:       podIP,
 		NetnsPath:   netnsPath,
 		GatewayAddr: GatewayIP,
+		PodIP6:      podIP6,
+		IPv6Err:     ipv6Err,
 	}, nil
+}
+
+// setupIPv6 gives the pod end ip/128, a default route via GatewayIP6 and a
+// permanent neighbor entry for it. The address is for answers to clients of the
+// IPv6 VIP; the datapath drops every other IPv6 packet of the pod, as it does
+// egress that is not declared. A name with addresses of both families is still
+// dialled over IPv4 first: the unique local source does not match the label of
+// a global destination (RFC 6724, rule 5). On an error the address is taken
+// away again.
+func setupIPv6(ns netns.NsHandle, nsh *netlink.Handle, pod netlink.Link, ip netip.Addr, hostMAC net.HardwareAddr) (err error) {
+	// A node with IPv6 off passes that on to new namespaces.
+	sysctl := "/proc/sys/net/ipv6/conf/" + pod.Attrs().Name + "/disable_ipv6"
+	if err := inNetns(ns, func() error { return os.WriteFile(sysctl, []byte("0"), 0) }); err != nil {
+		return fmt.Errorf("turn IPv6 on: %w", err)
+	}
+	idx := pod.Attrs().Index
+	host := &net.IPNet{IP: ip.AsSlice(), Mask: net.CIDRMask(128, 128)}
+	// No duplicate address detection: the link has no one else.
+	addr := &netlink.Addr{IPNet: host, Flags: unix.IFA_F_NODAD}
+	if err := nsh.AddrAdd(pod, addr); err != nil {
+		return fmt.Errorf("addr %v: %w", ip, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = nsh.AddrDel(pod, addr)
+		}
+	}()
+	gw := GatewayIP6.AsSlice()
+	if err := nsh.NeighAdd(&netlink.Neigh{LinkIndex: idx, Family: netlink.FAMILY_V6, State: netlink.NUD_PERMANENT, IP: gw, HardwareAddr: hostMAC}); err != nil {
+		return fmt.Errorf("IPv6 gateway neighbor: %w", err)
+	}
+	all := &net.IPNet{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}
+	if err := nsh.RouteAdd(&netlink.Route{LinkIndex: idx, Dst: all, Gw: gw}); err != nil {
+		return fmt.Errorf("IPv6 default route: %w", err)
+	}
+	return nil
+}
+
+// inNetns runs f on a thread that is in ns.
+func inNetns(ns netns.NsHandle, f func() error) error {
+	runtime.LockOSThread()
+	home, err := netns.Get()
+	if err != nil {
+		runtime.UnlockOSThread()
+		return err
+	}
+	defer home.Close()
+	if err := netns.Set(ns); err != nil {
+		runtime.UnlockOSThread()
+		return err
+	}
+	err = f()
+	if back := netns.Set(home); back != nil {
+		// The thread stays locked, so no other goroutine runs in ns.
+		return errors.Join(err, fmt.Errorf("leave netns: %w", back))
+	}
+	runtime.UnlockOSThread()
+	return err
 }
 
 // Teardown removes the sandbox's host veth (its pod end goes with it), then the

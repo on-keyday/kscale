@@ -103,7 +103,7 @@ func newPinEnv(t *testing.T) *pinEnv {
 
 // pinEndpoint is the pod: VIP port tcp 8080, egress to 203.0.113.0/24:443.
 func pinEndpoint(t *testing.T) workload.Endpoint {
-	return workload.Endpoint{Name: "web", SandboxID: pinSandbox, PodIP: podIP,
+	return workload.Endpoint{Name: "web", SandboxID: pinSandbox, PodIP: podIP, PodIP6: podIP6,
 		Ports:  []workload.Port{{Proto: "tcp", Port: 8080}},
 		Egress: egressRules(t, "tcp:203.0.113.0/24:443")}
 }
@@ -116,7 +116,7 @@ func loadPinned(t *testing.T, e *pinEnv, spec *ebpf.CollectionSpec) *Datapath {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SetVIP(vip); err != nil {
+	if err := errors.Join(d.SetVIP(vip), d.SetVIP(vip6)); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.SetLBSources([]netip.Addr{lbIP}); err != nil {
@@ -292,6 +292,9 @@ func TestPinnedDatapathOutlivesTheAgent(t *testing.T) {
 	}
 	if d.cfg.VIP != vip.As4() || d.snat.SNATIP != nodeIP.As4() || d.cfg.NICIfindex != e.nicIdx {
 		t.Fatalf("state read back: cfg %+v snat %+v", d.cfg, d.snat)
+	}
+	if d.vip6 != vip6.As16() || len(d.podIP6) != 1 || d.podIP6[podIP.As4()] != podIP6.As16() {
+		t.Fatalf("IPv6 state read back: VIP %v, pods %v", d.vip6, d.podIP6)
 	}
 	if got := d.BoundInterface(); got != "nic0" {
 		t.Fatalf("BoundInterface = %q, want nic0", got)

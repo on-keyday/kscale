@@ -14,6 +14,7 @@ import (
 	"github.com/on-keyday/kscale/cri"
 	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
 	"github.com/on-keyday/kscale/workload"
+	"github.com/on-keyday/kscale/workload/podnet"
 )
 
 // TestRealConverge drives the Engine against a real containerd, running an actual
@@ -365,4 +366,42 @@ func TestRealRunAs(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRealPodNetwork: the runtime takes the two addresses the CNI plugin gives a
+// pod-network sandbox, and the engine reports both. Same requirements as
+// TestRealConverge, and the runtime's CNI network must be kscale-cni.
+func TestRealPodNetwork(t *testing.T) {
+	socket := os.Getenv("CRI_SOCKET")
+	if socket == "" || os.Getenv("KSCALE_CNI_TEST") == "" {
+		t.Skip("set CRI_SOCKET and KSCALE_CNI_TEST=1 to run against a real containerd with kscale-cni")
+	}
+	e := workload.NewEngine(cri.NewClient(socket, nil), nil)
+	defer e.Close()
+	ctx := context.Background()
+	defer func() {
+		if err := e.Apply(context.Background(), nil); err != nil {
+			t.Logf("cleanup: %v", err)
+		}
+	}()
+	spec := workload.Spec{Name: "kscale-podnet", Image: "docker.io/library/busybox:1.37", Command: []string{"sleep", "3600"},
+		Network: workload.NetworkPod, Ports: []string{"tcp:8080"}, Restart: "always"}
+	if err := e.Apply(ctx, []workload.Spec{spec}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	var eps []workload.Endpoint
+	var err error
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline) && len(eps) == 0; time.Sleep(500 * time.Millisecond) {
+		if err := e.Converge(ctx); err != nil {
+			t.Fatalf("Converge: %v", err)
+		}
+		eps, err = e.Endpoints(ctx)
+	}
+	if err != nil || len(eps) != 1 {
+		t.Fatalf("Endpoints = %+v, %v; want the pod", eps, err)
+	}
+	if want := podnet.PodIPv6(eps[0].PodIP); eps[0].PodIP6 != want {
+		t.Errorf("pod %v has IPv6 address %v, want %v", eps[0].PodIP, eps[0].PodIP6, want)
+	}
+	t.Logf("pod addresses: %v, %v", eps[0].PodIP, eps[0].PodIP6)
 }

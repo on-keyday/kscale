@@ -153,6 +153,7 @@ type PromMetrics struct {
 	WorkloadNetdpDnsRefusedTotal            uint64
 	WorkloadNetdpDnsFullTotal               uint64
 	WorkloadNetdpOutEgressExpiredTotal      uint64
+	WorkloadNetdpInNoPodIp6Total            uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -334,6 +335,7 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpDnsRefusedTotal = uint64(stat.NetdpStats.DnsRefusedTotal)
 	s.WorkloadNetdpDnsFullTotal = uint64(stat.NetdpStats.DnsFullTotal)
 	s.WorkloadNetdpOutEgressExpiredTotal = uint64(stat.NetdpStats.OutEgressExpiredTotal)
+	s.WorkloadNetdpInNoPodIp6Total = uint64(stat.NetdpStats.InNoPodIp6Total)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -750,13 +752,13 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_rtt_to_control_plane_microseconds", "Round-trip time to control plane in microseconds", []string{"instance"}, nil), prometheus.GaugeValue, s.RTT, s.CommonName)
 	ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_app_status", "Application status", []string{"instance"}, nil), prometheus.GaugeValue, s.AppStatus, s.CommonName)
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_steered_total", "IPIP packets from an l4lb front to a VIP port owned by a pod, decapped and redirected into the pod.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInSteeredTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_steered_total", "Packets (IPIP, or IPv6 in IPv4 for the IPv6 VIP) from an l4lb front to a VIP port owned by a pod, decapped and redirected into the pod.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInSteeredTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_not_lb_src_total", "IPIP packets whose outer source is not a known l4lb front (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInNotLbSrcTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_not_lb_src_total", "IPIP packets, and IPv6 in IPv4 while there is an IPv6 VIP, whose outer source is not a known l4lb front (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInNotLbSrcTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_no_port_total", "IPIP packets from an l4lb front to a VIP port no pod owns (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInNoPortTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_no_port_total", "Packets (IPIP, or IPv6 in IPv4 for the IPv6 VIP) from an l4lb front to a VIP port no pod owns (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInNoPortTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_err_total", "Inbound packets dropped because a rewrite helper failed.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInErrTotal), s.CommonName)
@@ -838,6 +840,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_expired_total", "New egress sessions to an address whose DNS TTL has passed and that the pod did not look up again (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressExpiredTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_no_pod_ip6_total", "TCP/UDP from an l4lb front to the IPv6 VIP and a pod's port, but the pod has no IPv6 address: it was made before pods had one, or its node has IPv6 off (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInNoPodIp6Total), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

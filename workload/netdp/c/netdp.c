@@ -17,6 +17,8 @@
 //     IPIP whose inner destination is a pod of this node (netdp_pod_veth): a peer
 //     connection across nodes (see "peer ports across nodes" below); delivered
 //     or dropped, never left to the kernel.
+//     IPv6 in IPv4 (protocol 41) from a known l4lb front, inner TCP/UDP to the
+//     IPv6 VIP: as IPIP above, to the pod's IPv6 address (see "IPv6 VIP" below).
 //     anything else -> TC_ACT_OK (popcache's kernel IPIP decap still handles it).
 //
 //   netdp_wg_ingress  (tcx ingress on the agent's WireGuard device, when peer
@@ -53,6 +55,7 @@
 //     TCP from <pod IP, tcp, sport in local_out> (a local_ports reply to the
 //       agent's relay on the node), addressed to one of the node's own
 //       addresses (local_addrs) and not a pure SYN -> TC_ACT_OK, unchanged.
+//     IPv6: the same for a reply from the IPv6 VIP's ports, and nothing else.
 //     anything else -> TC_ACT_SHOT: a pod starts nothing on its own — not to the
 //       node's addresses (which the relay's host route makes reachable), not to
 //       the LAN, not over IPv6 or ICMP
@@ -129,10 +132,17 @@
 // Only what the client sends (ingress) creates or refreshes a flow: a pod that
 // keeps sending cannot keep its flow alive.
 // A UDP checksum of 0 means "not computed" and stays 0 (BPF_F_MARK_MANGLED_0).
+//
+// IPv6 VIP. A pod is known by its IPv4 address everywhere here; its IPv6 address
+// (netdp_pod_ip6, a pod may have none) serves the IPv6 VIP alone. The ports are
+// those of the IPv4 VIP. Egress, peer ports and local_ports stay IPv4. As on the
+// l4lb, only TCP/UDP right behind the fixed IPv6 header is steered: extension
+// headers and fragments are left to the kernel. ICMPv6 errors are not passed on.
 #include <linux/bpf.h>
 #include <linux/if_ether.h>
 #include <linux/in.h>
 #include <linux/ip.h>
+#include <linux/ipv6.h>
 #include <linux/pkt_cls.h>
 #include <linux/tcp.h>
 #include <linux/types.h>
@@ -142,6 +152,10 @@
 
 #ifndef BPF_F_ADJ_ROOM_DECAP_L3_IPV4
 #define BPF_F_ADJ_ROOM_DECAP_L3_IPV4 (1ULL << 7)
+#endif
+
+#ifndef BPF_F_ADJ_ROOM_DECAP_L3_IPV6
+#define BPF_F_ADJ_ROOM_DECAP_L3_IPV6 (1ULL << 8)
 #endif
 
 #define IP_DF 0x4000
@@ -219,6 +233,7 @@ enum counter {
   C_DNS_REFUSED,    // an address in a DNS answer that is never opened by name (an except range, the node, a pod, an l4lb)
   C_DNS_FULL,       // an allow not added: the pod's quota or the table is full
   C_OUT_EGRESS_EXPIRED,  // a new session to a learned address whose TTL has passed (dropped)
+  C_IN_NO_POD_IP6,  // to the IPv6 VIP and a pod's port, but the pod has no IPv6 address (left alone)
   C_MAX,
 };
 
@@ -313,6 +328,49 @@ struct {
   __type(key, struct flow_key);
   __type(value, __u64);
 } netdp_flows_syn SEC(".maps");
+
+// The IPv6 VIP, set by the agent. All zero: none (steer no IPv6).
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct in6_addr);
+} netdp_vip6 SEC(".maps");
+
+// The IPv6 address of each pod that has one, by its IPv4 address (kept by the
+// agent). The last 4 bytes of the IPv6 address are the IPv4 one
+// (podnet.PodIPv6), so the egress finds the pod from an IPv6 source here too.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // pod IPv4, network order
+  __type(value, struct in6_addr);
+} netdp_pod_ip6 SEC(".maps");
+
+// flow_key of a client of the IPv6 VIP, and its two tables, which work like
+// netdp_flows and netdp_flows_syn. The agent hands them on likewise.
+struct flow6_key {
+  struct in6_addr client_ip;
+  __u32 pod_ip;       // the pod's IPv4 address, network order
+  __u16 client_port;  // network order
+  __u16 port;         // network order
+  __u8 proto;
+  __u8 pad[3];
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 65536);
+  __type(key, struct flow6_key);
+  __type(value, __u64);
+} netdp_flows6 SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, 16384);
+  __type(key, struct flow6_key);
+  __type(value, __u64);
+} netdp_flows6_syn SEC(".maps");
 
 // How long a flow stays valid after the client's last packet, set by the agent.
 // 0 means expired at once (fail closed: an unfilled entry passes no reply).
@@ -845,7 +903,7 @@ static __always_inline int fresh(__u64 seen, __u64 now, __u64 timeout) {
   return (__s64)(now - seen) < (__s64)timeout;
 }
 
-// live_flow returns the entry of the flow fk that lets a reply through, or NULL
+// live_entry returns the entry of the flow fk (of proto) that lets a reply through, or NULL
 // when there is none: the one in flows, or, for a TCP handshake in progress (the
 // SYN-ACK, or TCP Fast Open data before the client's ACK), the one in half_open.
 // An expired entry counts as absent. It stays in its table until the LRU needs
@@ -856,15 +914,41 @@ static __always_inline int fresh(__u64 seen, __u64 now, __u64 timeout) {
 // between, and leave on NULL: when the compiler keeps the NULL in a register and
 // tests it later, kernels before 6.17 refuse the use after the test from a loader
 // without CAP_PERFMON (they also verify the path where the test goes wrong).
-static __always_inline void *live_flow(void *flows, void *half_open, struct flow_key *fk) {
+static __always_inline void *live_entry(void *flows, void *half_open, void *fk, __u8 proto) {
   __u64 now = bpf_ktime_get_coarse_ns();
-  __u64 timeout = flow_timeout(fk->proto);
+  __u64 timeout = flow_timeout(proto);
   __u64 *seen = bpf_map_lookup_elem(flows, fk);
   if (seen && fresh(*seen, now, timeout)) return seen;
-  if (fk->proto != IPPROTO_TCP) return NULL;
+  if (proto != IPPROTO_TCP) return NULL;
   seen = bpf_map_lookup_elem(half_open, fk);
   if (seen && fresh(*seen, now, timeout)) return seen;
   return NULL;
+}
+
+static __always_inline void *live_flow(void *flows, void *half_open, struct flow_key *fk) {
+  return live_entry(flows, half_open, fk, fk->proto);
+}
+
+// record_flow records the VIP flow fk so the pod may answer this client: in
+// half_open for a pure SYN, else in flows. An existing entry is refreshed in
+// place, and only once per FLOW_REFRESH_NS, so a busy flow does not write the
+// map on every packet.
+static __always_inline void record_flow(void *flows, void *half_open, void *fk, int pure_syn) {
+  __u64 now = bpf_ktime_get_coarse_ns();
+  __u64 *seen;
+  if (pure_syn) {
+    seen = bpf_map_lookup_elem(half_open, fk);
+    if (!seen)
+      bpf_map_update_elem(half_open, fk, &now, BPF_ANY);
+    else if (now - *seen > FLOW_REFRESH_NS)
+      *seen = now;
+  } else {
+    seen = bpf_map_lookup_elem(flows, fk);
+    if (!seen)
+      bpf_map_update_elem(flows, fk, &now, BPF_ANY);
+    else if (now - *seen > FLOW_REFRESH_NS)
+      *seen = now;
+  }
 }
 
 _Static_assert(__builtin_offsetof(struct peer_flow, seen) == 0, "live_flow reads seen at the start");
@@ -2130,6 +2214,180 @@ static __always_inline int ipip_to_pod_drop(struct __sk_buff *skb, __u64 inner_o
   return TC_ACT_SHOT;
 }
 
+// Offsets within an Ethernet + IPv6 + TCP/UDP frame.
+#define IP6_OFF_SADDR (IP_OFF + __builtin_offsetof(struct ipv6hdr, saddr))
+#define IP6_OFF_DADDR (IP_OFF + __builtin_offsetof(struct ipv6hdr, daddr))
+#define L4_OFF6 (IP_OFF + sizeof(struct ipv6hdr))
+
+static __always_inline int same_ip6(struct in6_addr *a, struct in6_addr *b) {
+  return a->in6_u.u6_addr32[0] == b->in6_u.u6_addr32[0] && a->in6_u.u6_addr32[1] == b->in6_u.u6_addr32[1] &&
+         a->in6_u.u6_addr32[2] == b->in6_u.u6_addr32[2] && a->in6_u.u6_addr32[3] == b->in6_u.u6_addr32[3];
+}
+
+// get_vip6 copies the IPv6 VIP to vip; 0 when there is none.
+static __always_inline int get_vip6(struct in6_addr *vip) {
+  __u32 zero = 0;
+  struct in6_addr *v = bpf_map_lookup_elem(&netdp_vip6, &zero);
+  if (!v) return 0;
+  *vip = *v;
+  return (vip->in6_u.u6_addr32[0] | vip->in6_u.u6_addr32[1] | vip->in6_u.u6_addr32[2] | vip->in6_u.u6_addr32[3]) != 0;
+}
+
+// What the IPv6 paths read of a packet. Loaded, not read in place: the headers
+// need not be in the linear data that far.
+struct packet6 {
+  struct ipv6hdr ip;
+  struct l4_ports ports;
+  int pure_syn;
+};
+
+// load6 reads the IPv6 packet at off. 0 when it is not TCP or UDP right behind
+// the fixed header, or its L4 header is cut short.
+static __always_inline int load6(struct __sk_buff *skb, __u32 off, struct packet6 *p) {
+  // Filled for the verifier: without CAP_PERFMON, kernels before 6.17 also follow
+  // the callers past a return of 0, and refuse what they would then read.
+  __builtin_memset(p, 0, sizeof(*p));
+  asm volatile("" ::: "memory");
+  if (bpf_skb_load_bytes(skb, off, &p->ip, sizeof(p->ip)) || p->ip.version != 6) return 0;
+  off += sizeof(p->ip);
+  if (p->ip.nexthdr == IPPROTO_TCP) {
+    struct tcphdr th;
+    if (bpf_ntohs(p->ip.payload_len) < sizeof(th) || bpf_skb_load_bytes(skb, off, &th, sizeof(th))) return 0;
+    p->ports.source = th.source;
+    p->ports.dest = th.dest;
+    p->pure_syn = th.syn && !th.ack;
+    return 1;
+  }
+  if (p->ip.nexthdr == IPPROTO_UDP) {
+    struct udphdr uh;
+    if (bpf_ntohs(p->ip.payload_len) < sizeof(uh) || bpf_skb_load_bytes(skb, off, &uh, sizeof(uh))) return 0;
+    p->ports.source = uh.source;
+    p->ports.dest = uh.dest;
+    return 1;
+  }
+  return 0;
+}
+
+// nat6 rewrites one address (at addr_off) of the frame's IPv6 packet from from
+// to to, and the TCP or UDP checksum with it.
+// IPv6 has no header checksum, so the change of the address and that of the L4
+// checksum cancel out in skb->csum (CHECKSUM_COMPLETE). bpf_l4_csum_replace
+// takes the second into it, as IPv4 needs; bpf_csum_update puts the first
+// beside it (and does nothing in the other checksum states). The helper's
+// BPF_F_IPV6 does the same, but kernels before 6.16 may refuse it.
+// Returns 0, or -1 with the frame possibly changed (the caller drops it).
+static __always_inline int nat6(struct __sk_buff *skb, __u32 addr_off, __u8 proto, struct in6_addr *from,
+                                struct in6_addr *to) {
+  __s64 diff = bpf_csum_diff((__be32 *)from, sizeof(*from), (__be32 *)to, sizeof(*to), 0);
+  if (diff < 0) return -1;
+  __u32 off = L4_OFF6 + __builtin_offsetof(struct tcphdr, check);
+  __u64 flags = BPF_F_PSEUDO_HDR;
+  if (proto == IPPROTO_UDP) {
+    off = L4_OFF6 + __builtin_offsetof(struct udphdr, check);
+    flags |= BPF_F_MARK_MANGLED_0;
+  }
+  if (bpf_l4_csum_replace(skb, off, 0, diff, flags)) return -1;
+  bpf_csum_update(skb, diff);
+  return bpf_skb_store_bytes(skb, addr_off, to, sizeof(*to), 0) ? -1 : 0;
+}
+
+// ingress_vip6 steers IPv6 in IPv4 (protocol 41, RFC 4213) from an l4lb front to
+// the pod that owns the port, as netdp_ingress does with IPIP: strip the outer
+// IPv4 header, DNAT the IPv6 VIP -> the pod's IPv6 address, record the flow.
+// Anything else is left to the kernel's decap (TC_ACT_OK), a port of a pod
+// without an IPv6 address too.
+static __noinline int ingress_vip6(struct __sk_buff *skb, __u32 outer_src) {
+  struct in6_addr vip;
+  if (!get_vip6(&vip)) return TC_ACT_OK;
+  if (!bpf_map_lookup_elem(&netdp_lb_srcs, &outer_src)) {
+    count(C_IN_NOT_LB_SRC);
+    return TC_ACT_OK;
+  }
+  struct packet6 p;
+  if (!load6(skb, L4_OFF, &p) || !same_ip6(&p.ip.daddr, &vip)) return TC_ACT_OK;
+  __u8 proto = p.ip.nexthdr;
+  struct port_key key = {.proto = proto, .port = p.ports.dest};
+  struct pod_dest *dst = bpf_map_lookup_elem(&netdp_ports_in, &key);
+  if (!dst) {
+    count(C_IN_NO_PORT);
+    return TC_ACT_OK;
+  }
+  struct flow6_key fk = {.client_ip = p.ip.saddr,
+                         .pod_ip = dst->pod_ip,
+                         .client_port = p.ports.source,
+                         .port = p.ports.dest,
+                         .proto = proto};
+  __u64 ifindex = dst->ifindex;
+  opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
+  // The Ethernet header of the frame once the outer header is gone.
+  struct ethhdr eth = {.h_proto = bpf_htons(ETH_P_IPV6)};
+  __builtin_memcpy(eth.h_dest, dst->pod_mac, ETH_ALEN);
+  __builtin_memcpy(eth.h_source, dst->host_mac, ETH_ALEN);
+  struct in6_addr *pod = bpf_map_lookup_elem(&netdp_pod_ip6, &fk.pod_ip);
+  if (!pod) {
+    count(C_IN_NO_POD_IP6);
+    return TC_ACT_OK;
+  }
+  struct in6_addr pod_ip6 = *pod;
+
+  // As ipip_decap: a GRO packet that refuses the plain decap keeps its segment size.
+  if (bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_DECAP_L3_IPV6) &&
+      bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC,
+                          BPF_F_ADJ_ROOM_DECAP_L3_IPV6 | BPF_F_ADJ_ROOM_FIXED_GSO))
+    goto err;
+  if (nat6(skb, IP6_OFF_DADDR, proto, &vip, &pod_ip6)) goto err;
+  if (bpf_skb_store_bytes(skb, 0, &eth, sizeof(eth), 0)) goto err;
+  record_flow(&netdp_flows6, &netdp_flows6_syn, &fk, p.pure_syn);
+  count(C_IN_STEERED);
+  return bpf_redirect_peer(ifindex, 0);
+err:
+  count(C_IN_ERR);
+  return TC_ACT_SHOT;
+}
+
+// egress_vip6 lets a pod's IPv6 packet out only as the reply from a port of the
+// VIP to a client that ingress_vip6 steered in, on the conditions netdp_egress
+// has for IPv4: the source is the address of the pod on this veth, the port is
+// declared, it is not a pure SYN, the flow is live. SNAT to the IPv6 VIP, out of
+// the bound NIC. Anything else is dropped (neighbour discovery too: the pod's
+// neighbour entry for its gateway is permanent).
+static __noinline int egress_vip6(struct __sk_buff *skb) {
+  struct packet6 p;
+  if (!load6(skb, IP_OFF, &p) || p.pure_syn) goto deny;
+  __u32 pod_ip = p.ip.saddr.in6_u.u6_addr32[3];
+  struct in6_addr *own = bpf_map_lookup_elem(&netdp_pod_ip6, &pod_ip);
+  if (!own || !same_ip6(own, &p.ip.saddr)) goto deny;
+  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &pod_ip);
+  if (!veth || *veth != skb->ifindex) goto deny;
+  __u8 proto = p.ip.nexthdr;
+  struct out_key key = {.pod_ip = pod_ip, .proto = proto, .port = p.ports.source};
+  if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) goto deny;
+  struct flow6_key fk = {.client_ip = p.ip.daddr,
+                         .pod_ip = pod_ip,
+                         .client_port = p.ports.dest,
+                         .port = p.ports.source,
+                         .proto = proto};
+  if (!live_entry(&netdp_flows6, &netdp_flows6_syn, &fk, proto)) {
+    count(C_OUT_NO_FLOW);
+    return TC_ACT_SHOT;
+  }
+  struct in6_addr vip;
+  struct config *cfg = get_config();
+  if (!cfg || cfg->nic_ifindex == 0) goto deny;
+  __u64 nic = cfg->nic_ifindex;
+  opaque64(nic);
+  if (!get_vip6(&vip)) goto deny;
+  if (nat6(skb, IP6_OFF_SADDR, proto, &p.ip.saddr, &vip)) {
+    count(C_OUT_ERR);
+    return TC_ACT_SHOT;
+  }
+  count(C_OUT_SNAT);
+  return bpf_redirect_neigh(nic, NULL, 0, 0);
+deny:
+  count(C_OUT_DENIED);
+  return TC_ACT_SHOT;
+}
+
 SEC("tc")
 int netdp_ingress(struct __sk_buff *skb) {
   void *data = (void *)(long)skb->data;
@@ -2152,6 +2410,7 @@ int netdp_ingress(struct __sk_buff *skb) {
   }
   if (outer->protocol == IPPROTO_ICMP)
     return ingress_snat_icmp(skb, outer->daddr, outer->saddr, IP_OFF + bpf_ntohs(outer->tot_len));
+  if (outer->protocol == IPPROTO_IPV6) return ingress_vip6(skb, outer->saddr);
   if (outer->protocol != IPPROTO_IPIP) return ingress_snat_reply(skb, outer, data_end);
   if ((void *)(inner + 1) > data_end) return ipip_to_pod_drop(skb, L4_OFF);
 
@@ -2204,24 +2463,7 @@ int netdp_ingress(struct __sk_buff *skb) {
   if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &pod_ip, sizeof(pod_ip), 0)) goto err;
   if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
 
-  // Record the flow so the pod may answer this client. An existing entry is
-  // refreshed in place, and only once per FLOW_REFRESH_NS, so a busy flow does
-  // not write the map on every packet.
-  __u64 now = bpf_ktime_get_coarse_ns();
-  __u64 *seen;
-  if (pure_syn) {
-    seen = bpf_map_lookup_elem(&netdp_flows_syn, &fk);
-    if (!seen)
-      bpf_map_update_elem(&netdp_flows_syn, &fk, &now, BPF_ANY);
-    else if (now - *seen > FLOW_REFRESH_NS)
-      *seen = now;
-  } else {
-    seen = bpf_map_lookup_elem(&netdp_flows, &fk);
-    if (!seen)
-      bpf_map_update_elem(&netdp_flows, &fk, &now, BPF_ANY);
-    else if (now - *seen > FLOW_REFRESH_NS)
-      *seen = now;
-  }
+  record_flow(&netdp_flows, &netdp_flows_syn, &fk, pure_syn);
 
   count(C_IN_STEERED);
   return bpf_redirect_peer(ifindex, 0);
@@ -2254,16 +2496,15 @@ deny:
   return TC_ACT_SHOT;
 }
 
-SEC("tc")
-int netdp_egress(struct __sk_buff *skb) {
+// egress_ipv4 is netdp_egress for an IPv4 packet. It and egress_vip6 have stack
+// frames of their own: in one, or one below the other, they would not fit the
+// 512 bytes a program and what it calls share.
+static __noinline int egress_ipv4(struct __sk_buff *skb) {
   void *data = (void *)(long)skb->data;
   void *data_end = (void *)(long)skb->data_end;
 
   struct ethhdr *eth = data;
   struct iphdr *ip = (void *)(eth + 1);
-  if ((void *)(eth + 1) > data_end) goto deny;
-  if (eth->h_proto == bpf_htons(ETH_P_ARP)) return TC_ACT_OK;
-  if (eth->h_proto != bpf_htons(ETH_P_IP)) goto deny;
   if ((void *)(ip + 1) > data_end) goto deny;
   if (!plain_ipv4(ip)) goto deny;
   // The source must be the pod of this veth (skb->ifindex: the device this
@@ -2339,6 +2580,18 @@ int netdp_egress(struct __sk_buff *skb) {
 err:
   count(C_OUT_ERR);
   return TC_ACT_SHOT;
+deny:
+  count(C_OUT_DENIED);
+  return TC_ACT_SHOT;
+}
+
+SEC("tc")
+int netdp_egress(struct __sk_buff *skb) {
+  struct ethhdr *eth = (void *)(long)skb->data;
+  if ((void *)(eth + 1) > (void *)(long)skb->data_end) goto deny;
+  if (eth->h_proto == bpf_htons(ETH_P_ARP)) return TC_ACT_OK;
+  if (eth->h_proto == bpf_htons(ETH_P_IP)) return egress_ipv4(skb);
+  if (eth->h_proto == bpf_htons(ETH_P_IPV6)) return egress_vip6(skb);
 deny:
   count(C_OUT_DENIED);
   return TC_ACT_SHOT;

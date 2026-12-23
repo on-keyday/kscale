@@ -321,7 +321,10 @@ type Endpoint struct {
 	Name      string
 	SandboxID string
 	PodIP     netip.Addr
-	Ports     []Port
+	// PodIP6 is the pod's IPv6 address, where the IPv6 VIP reaches it (invalid:
+	// it has none).
+	PodIP6 netip.Addr
+	Ports  []Port
 	// LocalPorts are published on the node's 127.0.0.1 by the agent's relay.
 	LocalPorts []LocalPort
 	// Egress is what the pod may start on its own (SNATed to the node).
@@ -948,7 +951,7 @@ func (e *Engine) StartReady(ctx context.Context) error {
 			e.clearProblem(name, AreaPodNetwork)
 			continue
 		}
-		ip, err := e.podIP(ctx, c.PodSandboxId)
+		ip, _, err := e.podIP(ctx, c.PodSandboxId)
 		if err == nil {
 			err = e.netReady(c.PodSandboxId, ip)
 		}
@@ -1207,7 +1210,7 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 		if err != nil {
 			continue // likewise
 		}
-		ip, err := e.podIP(ctx, p.Id)
+		ip, ip6, err := e.podIP(ctx, p.Id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sandbox %q: %w", name, err))
 			if len(local) > 0 {
@@ -1216,7 +1219,7 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 			}
 			continue
 		}
-		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, Ports: ports, LocalPorts: local, Egress: egress, PeerPorts: peers})
+		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, PodIP6: ip6, Ports: ports, LocalPorts: local, Egress: egress, PeerPorts: peers})
 	}
 	for name := range e.problems {
 		if p := e.problems[name][AreaLocalPorts]; p != nil && p.Reason == ReasonNoPodIP && !noIP[name] {
@@ -1227,20 +1230,34 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 	return out, errors.Join(errs...)
 }
 
-// podIP is the IPv4 address the CNI result gave the sandbox (PodSandboxStatus).
-func (e *Engine) podIP(ctx context.Context, sandboxID string) (netip.Addr, error) {
+// podIP is the IPv4 address the CNI result gave the sandbox (PodSandboxStatus),
+// and the IPv6 address if it gave one too.
+func (e *Engine) podIP(ctx context.Context, sandboxID string) (ip, ip6 netip.Addr, err error) {
 	st, err := e.rt.PodSandboxStatus(ctx, &criapi.PodSandboxStatusRequest{PodSandboxId: sandboxID})
 	if err != nil {
-		return netip.Addr{}, fmt.Errorf("sandbox status: %w", err)
+		return ip, ip6, fmt.Errorf("sandbox status: %w", err)
 	}
-	var ip netip.Addr
 	if st.Status != nil && st.Status.Network != nil {
-		ip, _ = netip.ParseAddr(st.Status.Network.Ip)
+		// Either may come first: containerd's ip_pref decides.
+		ips := []string{st.Status.Network.Ip}
+		for _, a := range st.Status.Network.AdditionalIps {
+			ips = append(ips, a.Ip)
+		}
+		for _, s := range ips {
+			v, err := netip.ParseAddr(s)
+			switch {
+			case err != nil:
+			case v.Is4() && !ip.IsValid():
+				ip = v
+			case v.Is6() && !ip6.IsValid():
+				ip6 = v
+			}
+		}
 	}
 	if !ip.Is4() {
-		return netip.Addr{}, errors.New("no IPv4 pod IP yet")
+		return netip.Addr{}, netip.Addr{}, errors.New("no IPv4 pod IP yet")
 	}
-	return ip, nil
+	return ip, ip6, nil
 }
 
 func stateString(s criapi.ContainerState) string {

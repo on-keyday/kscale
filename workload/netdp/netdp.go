@@ -261,7 +261,7 @@ func protoNumber(p string) (uint8, error) {
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
 	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
 	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big",
-	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired"}
+	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired", "in_no_pod_ip6"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -270,6 +270,7 @@ type Datapath struct {
 
 	// Desired state, kept whether or not an object is loaded.
 	cfg    config
+	vip6   [16]byte // the IPv6 VIP (netdp_vip6; zero: none)
 	flow   flowCfg
 	nic    string
 	lbSrcs map[[4]byte]bool
@@ -283,6 +284,9 @@ type Datapath struct {
 	// accepts that IP as a source only on that veth.
 	podVeth map[[4]byte]uint32
 	veths   map[string]int // host veth name -> ifindex
+	// podIP6 is the IPv6 address of each pod that has one, by its pod IP
+	// (netdp_pod_ip6).
+	podIP6 map[[4]byte][16]byte
 	// egress holds every pod's egress allows (netdp_egress_allow).
 	egress map[egressAllowKey]uint8
 	// names are the DNS names the pods may reach (netdp_egress_names), dns the
@@ -385,6 +389,7 @@ func blank(logger *slog.Logger) *Datapath {
 		local:      map[outKey]bool{},
 		localAddrs: map[[4]byte]bool{},
 		podVeth:    map[[4]byte]uint32{},
+		podIP6:     map[[4]byte][16]byte{},
 		veths:      map[string]int{},
 		egress:     map[egressAllowKey]uint8{},
 		names:      map[egressNameKey]egressName{},
@@ -478,6 +483,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 	}
 	d.coll, d.object, d.mapsErr = coll, objPath, nil // fillMaps wrote the whole state
 	d.adopted = false
+	d.warnNoVIP6Locked()
 	if old != nil {
 		old.Close()
 	}
@@ -520,7 +526,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 // (ingress) and the peer connections (both).
 // Carrying them keeps the pods' connections alive across a swap.
 var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn",
-	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", mapLearned, mapLearnedN}
+	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", "netdp_flows6", "netdp_flows6_syn", mapLearned, mapLearnedN}
 
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
@@ -714,6 +720,8 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncMap(coll.Maps["netdp_ports_in"], d.in),
 		syncLocal(coll, d.local, d.localAddrs),
 		syncPodVeth(coll, d.podVeth),
+		writeVIP6(coll, d.vip6),
+		syncPodIP6(coll, d.podIP6),
 		writeFlowCfg(coll, d.flow),
 		syncEgress(coll, d.egress),
 		d.fillNames(coll),
@@ -869,6 +877,25 @@ func syncPodVeth(coll *ebpf.Collection, podVeth map[[4]byte]uint32) error {
 		return nil
 	}
 	return syncMap(m, podVeth)
+}
+
+// writeVIP6 and syncPodIP6 fill the IPv6 VIP and the pods' IPv6 addresses when
+// the object has them. An object built before them steers no IPv6: what comes
+// for the IPv6 VIP is left to the kernel.
+func writeVIP6(coll *ebpf.Collection, vip [16]byte) error {
+	m := coll.Maps["netdp_vip6"]
+	if m == nil {
+		return nil
+	}
+	return m.Put(uint32(0), vip)
+}
+
+func syncPodIP6(coll *ebpf.Collection, podIP6 map[[4]byte][16]byte) error {
+	m := coll.Maps["netdp_pod_ip6"]
+	if m == nil {
+		return nil
+	}
+	return syncMap(m, podIP6)
 }
 
 // writeFlowCfg sets the flow timeouts in an object that gates replies on flows
@@ -1109,15 +1136,35 @@ func (d *Datapath) attachNICLocked() error {
 	return nil
 }
 
-// SetVIP sets the address the datapath steers (and SNATs replies to).
+// SetVIP sets the address of the VIP's family that the datapath steers (and
+// SNATs replies to); the other family's stays. The IPv6 VIP reaches the pods
+// that have an IPv6 address (workload.Endpoint.PodIP6), once an object that
+// knows it is loaded.
 func (d *Datapath) SetVIP(vip netip.Addr) error {
-	if !vip.Is4() {
-		return fmt.Errorf("netdp: VIP %v: only IPv4 is steered", vip)
+	vip = vip.Unmap()
+	if !vip.IsValid() {
+		return errors.New("netdp: no VIP")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if vip.Is6() {
+		d.vip6 = vip.As16()
+		if d.coll == nil {
+			return nil
+		}
+		d.warnNoVIP6Locked()
+		return writeVIP6(d.coll, d.vip6)
+	}
 	d.cfg.VIP = vip.As4()
 	return d.writeConfig()
+}
+
+// warnNoVIP6Locked says that the loaded object cannot steer the IPv6 VIP.
+func (d *Datapath) warnNoVIP6Locked() {
+	if d.vip6 != [16]byte{} && d.coll.Maps["netdp_vip6"] == nil {
+		d.logger.Warn("netdp: the loaded object was built before IPv6 VIPs: this one reaches no pod until a newer object is loaded",
+			"vip", netip.AddrFrom16(d.vip6), "object", d.object)
+	}
 }
 
 // SetLBSources replaces the set of l4lb fronts whose IPIP the ingress program
@@ -1159,6 +1206,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	out := map[outKey]bool{}
 	local := map[outKey]bool{}
 	podVeth := map[[4]byte]uint32{}
+	podIP6 := map[[4]byte][16]byte{}
 	ipOwner := map[[4]byte]string{}
 	veths := map[string]int{}
 	owner := map[portKey]string{}
@@ -1191,6 +1239,14 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			continue
 		}
 		ipOf[ep.Name] = dest.PodIP
+		if ep.PodIP6.IsValid() {
+			// The datapath finds the pod from the last 4 bytes.
+			if ep.PodIP6 == podnet.PodIPv6(ep.PodIP) {
+				podIP6[dest.PodIP] = ep.PodIP6.As16()
+			} else {
+				errs = append(errs, fmt.Errorf("%s: pod IPv6 %v is not the one of pod IP %v: the IPv6 VIP does not reach it", ep.Name, ep.PodIP6, ep.PodIP))
+			}
+		}
 		if len(ep.PeerPorts) > 0 {
 			peers = append(peers, peerClaim{name: ep.Name, dest: dest, ports: ep.PeerPorts})
 		}
@@ -1227,7 +1283,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		keepAdoptedRemote(&ps, d.adoptedRemote, peers, ipOf, podVeth)
 	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
-	d.names, d.dns = names, dns
+	d.names, d.dns, d.podIP6 = names, dns, podIP6
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
@@ -1262,6 +1318,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	}
 	if err := syncPodVeth(d.coll, d.podVeth); err != nil {
 		mapErrs = append(mapErrs, err)
+	}
+	if err := syncPodIP6(d.coll, d.podIP6); err != nil {
+		errs = append(errs, err)
 	}
 	if err := syncEgress(d.coll, d.egress); err != nil {
 		mapErrs = append(mapErrs, err)
@@ -1861,6 +1920,7 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		DnsRefusedTotal:        c["dns_refused"],
 		DnsFullTotal:           c["dns_full"],
 		OutEgressExpiredTotal:  c["out_egress_expired"],
+		InNoPodIp6Total:        c["in_no_pod_ip6"],
 		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }

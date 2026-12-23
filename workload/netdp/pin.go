@@ -308,7 +308,7 @@ func checkVeth(name string, ifindex uint32) error {
 // the maps checkPinnedSet requires the running programs to use.
 var readBackMaps = []string{"netdp_config", "netdp_flow_cfg", "netdp_snat_cfg", "netdp_lb_srcs", "netdp_ports_in", "netdp_ports_out",
 	"netdp_local_out", "netdp_local_addrs", "netdp_pod_veth", "netdp_egress_allow", "netdp_peer_ports", "netdp_peer_allow",
-	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg, mapNames, mapDNS}
+	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg, mapNames, mapDNS, "netdp_vip6", "netdp_pod_ip6"}
 
 // wgProgMaps are those of readBackMaps that netdp_wg_ingress reads.
 var wgProgMaps = []string{"netdp_pod_veth", "netdp_peer_ports", "netdp_peer_allow", "netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg}
@@ -401,6 +401,8 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	s := blank(d.logger)
 	var errs []error
 	readArray(coll, "netdp_config", &s.cfg, &errs)
+	readArray(coll, "netdp_vip6", &s.vip6, &errs)
+	readHash(coll, "netdp_pod_ip6", &s.podIP6, &errs)
 	readArray(coll, "netdp_flow_cfg", &s.flow, &errs)
 	readArray(coll, "netdp_snat_cfg", &s.snat, &errs)
 	readSet(coll, "netdp_lb_srcs", &s.lbSrcs, &errs)
@@ -423,6 +425,7 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	d.cfg, d.flow, d.snat, d.lbSrcs = s.cfg, s.flow, s.snat, s.lbSrcs
 	d.in, d.out, d.local, d.localAddrs, d.podVeth, d.egress = s.in, s.out, s.local, s.localAddrs, s.podVeth, s.egress
 	d.names, d.dns = s.names, s.dns
+	d.vip6, d.podIP6 = s.vip6, s.podIP6
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = s.peerIn, s.peerAllow, s.xpeerIn, s.xpeerPods
 	d.xcfg = s.xcfg
 	return nil

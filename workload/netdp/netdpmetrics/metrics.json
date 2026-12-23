@@ -3,17 +3,17 @@
         {
             "name": "in_steered_total",
             "type": "uint64",
-            "help": "IPIP packets from an l4lb front to a VIP port owned by a pod, decapped and redirected into the pod."
+            "help": "Packets (IPIP, or IPv6 in IPv4 for the IPv6 VIP) from an l4lb front to a VIP port owned by a pod, decapped and redirected into the pod."
         },
         {
             "name": "in_not_lb_src_total",
             "type": "uint64",
-            "help": "IPIP packets whose outer source is not a known l4lb front (left to the kernel)."
+            "help": "IPIP packets, and IPv6 in IPv4 while there is an IPv6 VIP, whose outer source is not a known l4lb front (left to the kernel)."
         },
         {
             "name": "in_no_port_total",
             "type": "uint64",
-            "help": "IPIP packets from an l4lb front to a VIP port no pod owns (left to the kernel)."
+            "help": "Packets (IPIP, or IPv6 in IPv4 for the IPv6 VIP) from an l4lb front to a VIP port no pod owns (left to the kernel)."
         },
         {
             "name": "in_err_total",
@@ -150,6 +150,11 @@
             "name": "out_egress_expired_total",
             "type": "uint64",
             "help": "New egress sessions to an address whose DNS TTL has passed and that the pod did not look up again (dropped)."
+        },
+        {
+            "name": "in_no_pod_ip6_total",
+            "type": "uint64",
+            "help": "TCP/UDP from an l4lb front to the IPv6 VIP and a pod's port, but the pod has no IPv6 address: it was made before pods had one, or its node has IPv6 off (left to the kernel)."
         }
     ]
 }

@@ -502,6 +502,7 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.DnsRefusedTotal = s.NetdpStats.DnsRefusedTotal
 	out.DnsFullTotal = s.NetdpStats.DnsFullTotal
 	out.OutEgressExpiredTotal = s.NetdpStats.OutEgressExpiredTotal
+	out.InNoPodIp6Total = s.NetdpStats.InNoPodIp6Total
 	return out
 }
 
@@ -539,6 +540,7 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.DnsRefusedTotal = in.DnsRefusedTotal
 	s.NetdpStats.DnsFullTotal = in.DnsFullTotal
 	s.NetdpStats.OutEgressExpiredTotal = in.OutEgressExpiredTotal
+	s.NetdpStats.InNoPodIp6Total = in.InNoPodIp6Total
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

@@ -42,6 +42,7 @@ type fakeRuntime struct {
 	mounts    map[string][]*criapi.Mount              // container id -> requested mounts
 	cdi       map[string][]*criapi.CDIDevice          // container id -> requested CDI devices
 	podIPs    map[string]string                       // sandbox id -> IP PodSandboxStatus reports
+	podIP6s   map[string]string                       // sandbox id -> its additional IP
 	cgroups   map[string]string                       // sandbox or container id -> CgroupParent its request carried
 	linux     map[string]*criapi.LinuxContainerConfig // container id -> requested Linux config
 	envs      map[string][]*criapi.KeyValue           // container id -> requested env
@@ -253,6 +254,9 @@ func (f *fakeRuntime) PodSandboxStatus(_ context.Context, r *criapi.PodSandboxSt
 	st := &criapi.PodSandboxStatus{Id: r.PodSandboxId}
 	if ip, ok := f.podIPs[r.PodSandboxId]; ok {
 		st.Network = &criapi.PodSandboxNetworkStatus{Ip: ip}
+		if ip6, ok := f.podIP6s[r.PodSandboxId]; ok {
+			st.Network.AdditionalIps = []*criapi.PodIP{{Ip: ip6}}
+		}
 	}
 	return &criapi.PodSandboxStatusResponse{Status: st}, nil
 }
@@ -747,6 +751,17 @@ func TestEndpointsReportPodNetworkOnly(t *testing.T) {
 	}
 	if want := f.podIPs[f.podOf("web")]; eps[0].PodIP.String() != want {
 		t.Fatalf("pod IP %v, want %s", eps[0].PodIP, want)
+	}
+	if eps[0].PodIP6.IsValid() {
+		t.Fatalf("pod IPv6 %v, but the runtime reports none", eps[0].PodIP6)
+	}
+	f.podIP6s = map[string]string{f.podOf("web"): "2001:db8::2"}
+	if eps, err = e.Endpoints(ctx); err != nil || len(eps) != 1 || eps[0].PodIP6.String() != "2001:db8::2" {
+		t.Fatalf("with an additional IPv6 address: %+v, %v", eps, err)
+	}
+	f.podIPs[f.podOf("web")], f.podIP6s[f.podOf("web")] = "2001:db8::2", "198.51.100.2"
+	if eps, err = e.Endpoints(ctx); err != nil || len(eps) != 1 || eps[0].PodIP.String() != "198.51.100.2" || eps[0].PodIP6.String() != "2001:db8::2" {
+		t.Fatalf("with the IPv6 address first: %+v, %v", eps, err)
 	}
 	if len(eps[0].Ports) != 2 || eps[0].Ports[0] != (Port{"tcp", 8080}) || eps[0].Ports[1] != (Port{"tcp", 9090}) {
 		t.Fatalf("ports %+v", eps[0].Ports)

@@ -149,8 +149,15 @@ echo "=== the replaced object's file is collected; the running one is reported a
 gc_ok=0
 waitstore 'echo "$s" | grep -qE -- "-netdp-v2\.o\$" && ! echo "$s" | grep -qE -- "-netdp\.o\$"' && gc_ok=1
 echo "node store: $(store | tr '\n' ' ')"
+# The control plane has the node's last batch, and the node sends one every 2s: right
+# after the swap it can still name the replaced object.
 stat_ok=0
-cli --resource stats --op get --common_name $WL | grep -q 'netdp/main=netdp-v2.o@sha256:' && stat_ok=1
+for i in 1 2 3 4 5; do
+	st=$(cli --resource stats --op get --common_name $WL)
+	echo "$st" | grep -q 'netdp/main=netdp-v2.o@sha256:' && { stat_ok=1; break; }
+	sleep 2
+done
+[ $stat_ok -eq 1 ] || echo "dp_object stat: $(echo "$st" | grep '@sha256:' || echo none)"
 
 echo "=== cplane-file delete: refused for the running object, allowed once unreferenced ==="
 out=$(cli --resource cplane-file --op delete --file-name netdp-v2.o)

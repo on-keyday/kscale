@@ -37,6 +37,14 @@ func TestNames(t *testing.T) {
 	}
 }
 
+func TestPodIPv6(t *testing.T) {
+	ip := netip.MustParseAddr("10.200.0.2")
+	got := PodIPv6(ip)
+	if want := netip.MustParseAddr("fd29:f031:e77e::0ac8:0002"); got != want {
+		t.Errorf("PodIPv6(%v) = %v, want %v", ip, got, want)
+	}
+}
+
 func newTestIPAM(t *testing.T, subnet string) *IPAM {
 	t.Helper()
 	m, err := NewIPAM(t.TempDir(), netip.MustParsePrefix(subnet))
