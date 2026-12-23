@@ -18,11 +18,12 @@ import (
 // usageFake is fakeRuntime with stats: a container has them if it is in stats.
 type usageFake struct {
 	*fakeRuntime
-	stats    map[string]*criapi.ContainerStats // by container id
-	statsErr error
-	listErr  error
-	pids     map[string]int // by container id
-	verbose  error          // if set, ContainerStatus fails with it
+	stats     map[string]*criapi.ContainerStats // by container id
+	statsErr  error
+	statsHang bool // if set, ListContainerStats does not answer before ctx ends
+	listErr   error
+	pids      map[string]int // by container id
+	verbose   error          // if set, ContainerStatus fails with it
 }
 
 func (f *usageFake) ListContainers(ctx context.Context, r *criapi.ListContainersRequest) (*criapi.ListContainersResponse, error) {
@@ -32,7 +33,11 @@ func (f *usageFake) ListContainers(ctx context.Context, r *criapi.ListContainers
 	return f.fakeRuntime.ListContainers(ctx, r)
 }
 
-func (f *usageFake) ListContainerStats(_ context.Context, r *criapi.ListContainerStatsRequest) (*criapi.ListContainerStatsResponse, error) {
+func (f *usageFake) ListContainerStats(ctx context.Context, r *criapi.ListContainerStatsRequest) (*criapi.ListContainerStatsResponse, error) {
+	if f.statsHang {
+		<-ctx.Done()
+		return nil, fmt.Errorf("runtime did not answer: %w", ctx.Err())
+	}
 	if f.statsErr != nil {
 		return nil, f.statsErr
 	}
@@ -242,6 +247,21 @@ func TestUsageNotMeasuredIsNotZero(t *testing.T) {
 	b.f.statsErr, b.f.verbose = nil, errors.New("status down")
 	b.c.Sample(ctx)
 	b.want("db", samples(usageSamples, []string{"usage_measured/limits=0", "usage_measured/events=0"})...)
+}
+
+// A ListContainerStats that does not answer before the sample's limit takes the
+// usage part of that sample and nothing else: the limits and the cgroup's counters
+// of every container are read before it, so they are not held up by it.
+func TestUsageOfUnansweredStatsKeepsTheRest(t *testing.T) {
+	b := newUsageBed(t, "web", "db")
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	b.f.statsHang = true
+	b.c.Sample(ctx)
+	b.wantSampled(1)
+	for _, name := range []string{"web", "db"} {
+		b.want(name, samples([]string{"usage_measured/usage=0"}, limitSamples, cgroupSamples)...)
+	}
 }
 
 func TestUsageOfStoppedContainerIsDropped(t *testing.T) {

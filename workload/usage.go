@@ -54,6 +54,7 @@ type UsageCollector struct {
 // containerUsage is one container's sample; nil = not measured, or no limit.
 type containerUsage struct {
 	name string
+	id   string // the runtime's container id, which its stats are under
 
 	cpuSeconds, workingSet *float64
 	cpuLimit, memoryLimit  *float64
@@ -185,6 +186,32 @@ func (c *UsageCollector) sample(ctx context.Context) ([]containerUsage, map[stri
 	if len(running) == 0 {
 		return nil, failed
 	}
+	// note records one part of one container: what failed is said by "<name> <part>".
+	note := func(u *containerUsage, part string, err error) {
+		u.measured[part] = err == nil
+		if err != nil {
+			failed[u.name+" "+part] = err
+		}
+	}
+	// The status of every container is read first, and ListContainerStats is asked for
+	// once after it. That call is the one a runtime can fail to answer at all: it walks
+	// every container the runtime has, and one stuck container among them uses the rest
+	// of the sample's limit. Asked for first, it took the limits and the cgroup's
+	// counters of every container with it, instead of only the usage part of them.
+	out := make([]containerUsage, 0, len(running))
+	for name, ctr := range running {
+		u := containerUsage{name: name, id: ctr.Id, measured: map[string]bool{}}
+		limits, events := c.readStatus(ctx, &u, ctr.Id)
+		if errors.Is(limits, errNotRunning) {
+			continue
+		}
+		note(&u, usagePartLimits, limits)
+		note(&u, usagePartEvents, events)
+		out = append(out, u)
+	}
+	if len(out) == 0 {
+		return out, failed // none of them runs any more: nothing to measure
+	}
 	stats := map[string]*criapi.ContainerStats{}
 	var resp *criapi.ListContainerStatsResponse
 	statsErr := ctx.Err()
@@ -198,27 +225,13 @@ func (c *UsageCollector) sample(ctx context.Context) ([]containerUsage, map[stri
 			}
 		}
 	}
-	out := make([]containerUsage, 0, len(running))
-	for name, ctr := range running {
-		u := containerUsage{name: name, measured: map[string]bool{}}
-		limits, events := c.readStatus(ctx, &u, ctr.Id)
-		if errors.Is(limits, errNotRunning) {
-			continue
-		}
-		note := func(part string, err error) {
-			u.measured[part] = err == nil
-			if err != nil {
-				failed[name+" "+part] = err
-			}
-		}
+	for i := range out {
+		u := &out[i]
 		if statsErr != nil {
-			note(usagePartUsage, fmt.Errorf("list container stats: %w", statsErr))
+			note(u, usagePartUsage, fmt.Errorf("list container stats: %w", statsErr))
 		} else {
-			note(usagePartUsage, u.readStats(stats[ctr.Id]))
+			note(u, usagePartUsage, u.readStats(stats[u.id]))
 		}
-		note(usagePartLimits, limits)
-		note(usagePartEvents, events)
-		out = append(out, u)
 	}
 	return out, failed
 }
