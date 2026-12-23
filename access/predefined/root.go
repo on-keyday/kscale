@@ -186,6 +186,7 @@ func Resources() []access.ResourceTemplate {
 			ResourceExpectedNodeActionList,
 			ResourceExpectedNodeActionDelete,
 			ResourceExpectedNodeActionGet,
+			ResourceExpectedNodeActionRetire,
 		}),
 		access.NewResourceTemplate("vip", nil, []access.Attribute{}, []access.Action{
 			ResourceVipActionApply,
@@ -901,6 +902,11 @@ const ResourceExpectedNodeActionDeleteArgExpectRevision = "expect_revision"
 var ResourceExpectedNodeActionGet = access.NewAction("get", []string{"common_name"})
 
 const ResourceExpectedNodeActionGetArgCommonName = "common_name"
+
+var ResourceExpectedNodeActionRetire = access.NewAction("retire", []string{"common_name", "force"})
+
+const ResourceExpectedNodeActionRetireArgCommonName = "common_name"
+const ResourceExpectedNodeActionRetireArgForce = "force"
 
 const ResourceVip = "vip"
 
@@ -1722,6 +1728,7 @@ var PolicyExpectedNodeManager = policy.NewAndPolicy("ExpectedNodeManager",
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+		policy.MustParsePolicy("ActionIsRetire", "$action.name == `retire`"),
 	),
 	policy.NewOrPolicy("ExpectedNodeManager",
 		policy.NewAndPolicy("CanManageExpectedNodes",
@@ -3159,6 +3166,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyExpectedNodeManager,
+			},
+		},
+		"retire": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyExpectedNodeManager,

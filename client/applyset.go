@@ -201,7 +201,7 @@ func PlanConfig(ctx context.Context, src *wire.StreamSource, set string, data []
 		}
 		seen[m] = i
 		if s, ok := owner[m]; ok {
-			return nil, fmt.Errorf("%s is a member of set %q: release it there first (apply %q without it, which deletes it, or rewrite %q's members with `--resource %s --op apply`)", m, s, s, s, applySetResource)
+			return nil, fmt.Errorf("%s is a member of set %q: release it there first (rewrite %q's members without it with `--resource %s --op apply`, which leaves the object as it is; or apply %q without it, which deletes the object)", m, s, s, applySetResource, s)
 		}
 		it := PlanItem{Resource: e.Resource, Key: key, args: e.Args}
 		if !exists {
@@ -212,6 +212,10 @@ func PlanConfig(ctx context.Context, src *wire.StreamSource, set string, data []
 			changed, unknown, err := compareEntry(spec, e.Args, obj)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", m, err)
+			}
+			if e.Resource == expectedNodeResource && obj["declared"] != true {
+				// node start or drain made the entry: only an apply declares the node.
+				changed = append(changed, "declared")
 			}
 			it.Fields, it.Unknown = changed, unknown
 			it.Op = PlanUnchanged
@@ -256,9 +260,20 @@ func PlanConfig(ctx context.Context, src *wire.StreamSource, set string, data []
 			} else {
 				it.Op, it.Revision = PlanDelete, itemRevision(obj)
 				it.Key = ck
+				if res == expectedNodeResource {
+					it.Note = "the node's certificate stays valid; `expected-node --op retire` revokes it"
+				}
 			}
 		}
 		gone = append(gone, it)
+	}
+	// The same for the node inventory: a --dump whose list of it failed has only a
+	// comment there. Without any declaration, nothing tells a retired node, or a
+	// mistyped name, from a node in service.
+	inDocument := func(it PlanItem) bool { return it.args != nil && it.Resource == expectedNodeResource }
+	dropped := func(it PlanItem) bool { return it.Op == PlanDelete && it.Resource == expectedNodeResource }
+	if slices.ContainsFunc(gone, dropped) && !slices.ContainsFunc(p.Items, inDocument) {
+		return nil, fmt.Errorf("the document has no %s entry left: refusing to delete every node declaration of set %q (if that is meant, delete them with `--resource %s --op delete` first)", expectedNodeResource, set, expectedNodeResource)
 	}
 	order := map[string]int{}
 	for i, r := range ResourceSpecs {

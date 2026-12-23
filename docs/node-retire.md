@@ -3,35 +3,52 @@
 ```
 cli --resource node --op drain --common_name <cn>            # optional: move its traffic first
 # stop the agent on the node
-cli --resource expected-node --op delete --common_name <cn>
+cli --resource expected-node --op delete --common_name <cn>  # out of the declared inventory
+cli --resource expected-node --op retire --common_name <cn>  # revoke its certificate
 ```
 
-`expected-node --op delete` removes the node from the declared inventory and revokes its
-certificate. Its connections to the control plane are closed at once, and the certificate
-neither connects nor renews any more, expired or not. Deleting an entry only to declare it
-again therefore cuts the node off as well. This also holds for a delete that
-`cli --apply --set` makes because the document no longer has the entry.
+After `retire` the certificate neither connects nor renews, expired or not. The node can
+come back only by being enrolled again, which takes work at the node.
 
-- **Bringing it back**: declare it again, create its authority again (`authority --op
-  apply`; a control plane restart drops that of a name without a certificate), issue a
-  bootstrap token, and enroll it as a new node. A control plane backup from before the delete also has the certificate.
-- **The agent**: it keeps running what it has until it is stopped. The control plane can
-  no longer stop it, so stop it before the delete.
-- **An unused bootstrap token** is not revoked: a token belongs to a dataplane type, not
-  to a node. One issued shortly before can still enroll the name until it expires.
-- **If the revoke fails**, the declaration stays. Run the same command again.
-- **A name with neither a declaration nor a certificate** is an error.
-- Only names under `dp.system.<domain>` have a certificate revoked. An entry with another
-  name is just removed.
+`retire` is the only operation on the inventory that revokes. `delete` does not, whether
+you run it or `cli --apply --set` does because a document no longer has the entry: until
+the `retire`, the node goes on connecting, and applying the entry again declares it again
+(its run-state and maintenance state are lost, see the end). A set refuses a document
+that would delete all its node declarations at once.
 
-## A node that is connected but not declared
+`retire` revokes nothing and fails when
 
-nodewatch reports it (`undeclared`). It may have been retired before the delete revoked
-certificates, or enrolled again with a leftover token, or nobody declared it. Run the
-delete above for a node that should be gone (it works without a declaration), or `apply`
-one that should be there.
+- the name still has a declaration. A mistyped name that is another node's stops here;
+- nothing is declared at all, so that the check above says nothing. `--force true` revokes
+  anyway;
+- the node is connected (a control plane that has just started may not know it yet). Stop
+  its agent first: afterwards the control plane cannot, and it keeps running what it has.
+  If the agent cannot be stopped (the node is not yours any more), `--force true` revokes
+  and closes its connections;
+- the name is not one under `dp.system.<domain>`, or has no certificate. Names are compared
+  exactly, upper and lower case included.
 
-Nothing is reported while the inventory is empty. `node start` and `node stop` on an
-undeclared node declare it; `node drain` does not. A node that holds a valid certificate
-but is not connected is not reported: compare `cli --resource certificate --op list` with
-the inventory once, for the nodes retired earlier.
+**Bringing it back**: declare it, create its authority again (`authority --op apply`; a
+control plane restart drops that of a name without a certificate), issue a bootstrap token,
+and enroll it as a new node.
+
+An unused bootstrap token is not revoked: it belongs to a dataplane type, not to a node,
+and can enroll any name of that type until it expires.
+
+## A node that is not declared
+
+The control plane raises the alert `undeclared_node` for a node that holds a certificate
+but is not in the inventory, connected or not; nodewatch reports the connected ones
+(`undeclared`). So a delete without its `retire` shows. Either declare the node or retire
+it.
+
+Neither says anything while no entry was written by `apply`: a node missing from entries
+that only `node start` or `node drain` made is nothing unusual. The same goes for an
+inventory whose entries were all deleted. `node start` and `node stop` on an undeclared
+node make an entry that counts for that node.
+
+## Clearing the desired run-state
+
+`node start` and `node stop` set `desired_run`; to have the control plane manage neither,
+delete the entry and apply it again. The certificate and the connection stay. The
+maintenance state (`node drain`) goes with the entry too.

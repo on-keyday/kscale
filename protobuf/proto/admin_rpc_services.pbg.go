@@ -2801,6 +2801,7 @@ type ExpectedNodeServiceServer interface {
 	List(context.Context, *access.ResourceExpectedNodeActionListArgsDTO) (*access.ResourceExpectedNodeActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceExpectedNodeActionDeleteArgsDTO) (*access.ResourceExpectedNodeActionDeleteResponseDTO, error)
 	Get(context.Context, *access.ResourceExpectedNodeActionGetArgsDTO) (*access.ResourceExpectedNodeActionGetResponseDTO, error)
+	Retire(context.Context, *access.ResourceExpectedNodeActionRetireArgsDTO) (*access.ResourceExpectedNodeActionRetireResponseDTO, error)
 }
 
 type UnimplementedExpectedNodeServiceServer struct {
@@ -2822,11 +2823,16 @@ func (s *UnimplementedExpectedNodeServiceServer) Get(context.Context, *access.Re
 	return nil, errors.New("method ksdk.rpc.ExpectedNodeService.Get not implemented")
 }
 
+func (s *UnimplementedExpectedNodeServiceServer) Retire(context.Context, *access.ResourceExpectedNodeActionRetireArgsDTO) (*access.ResourceExpectedNodeActionRetireResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ExpectedNodeService.Retire not implemented")
+}
+
 type ExpectedNodeServiceClient interface {
 	Apply(context.Context, *access.ResourceExpectedNodeActionApplyArgsDTO) (*access.ResourceExpectedNodeActionApplyResponseDTO, error)
 	List(context.Context, *access.ResourceExpectedNodeActionListArgsDTO) (*access.ResourceExpectedNodeActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceExpectedNodeActionDeleteArgsDTO) (*access.ResourceExpectedNodeActionDeleteResponseDTO, error)
 	Get(context.Context, *access.ResourceExpectedNodeActionGetArgsDTO) (*access.ResourceExpectedNodeActionGetResponseDTO, error)
+	Retire(context.Context, *access.ResourceExpectedNodeActionRetireArgsDTO) (*access.ResourceExpectedNodeActionRetireResponseDTO, error)
 }
 
 type DefaultExpectedNodeServiceClient struct {
@@ -2847,6 +2853,10 @@ func (c *DefaultExpectedNodeServiceClient) Delete(arg0 context.Context, arg1 *ac
 
 func (c *DefaultExpectedNodeServiceClient) Get(arg0 context.Context, arg1 *access.ResourceExpectedNodeActionGetArgsDTO) (*access.ResourceExpectedNodeActionGetResponseDTO, error) {
 	return wire.NewCall[access.ResourceExpectedNodeActionGetArgsDTO, access.ResourceExpectedNodeActionGetResponseDTO](arg0, "ksdk.rpc.ExpectedNodeService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultExpectedNodeServiceClient) Retire(arg0 context.Context, arg1 *access.ResourceExpectedNodeActionRetireArgsDTO) (*access.ResourceExpectedNodeActionRetireResponseDTO, error) {
+	return wire.NewCall[access.ResourceExpectedNodeActionRetireArgsDTO, access.ResourceExpectedNodeActionRetireResponseDTO](arg0, "ksdk.rpc.ExpectedNodeService", "Retire", c.stream, arg1)
 }
 
 func NewExpectedNodeServiceClient(stream *wire.StreamSource) ExpectedNodeServiceClient {
@@ -2897,6 +2907,18 @@ func RegisterExpectedNodeServiceServer(reg rpc.Registry, impl ExpectedNodeServic
 				return nil, err
 			}
 			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ExpectedNodeService", "Retire",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceExpectedNodeActionRetireArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Retire(ctx, req)
 			if err != nil {
 				return nil, err
 			}

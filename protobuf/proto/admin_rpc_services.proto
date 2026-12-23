@@ -193,6 +193,7 @@ service ExpectedNodeService {
     rpc List(ksdk.access.ResourceExpectedNodeActionListArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceExpectedNodeActionDeleteArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionDeleteResponseDTO);
     rpc Get(ksdk.access.ResourceExpectedNodeActionGetArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionGetResponseDTO);
+    rpc Retire(ksdk.access.ResourceExpectedNodeActionRetireArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionRetireResponseDTO);
 }
 
 service VipService {

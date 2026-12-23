@@ -38,6 +38,9 @@ const (
 	// A popcache node has the managed certificates but its TLS reload failed: it may
 	// go on serving an old one.
 	KindEdgeCertNotLoaded = "edge_cert_not_loaded"
+	// A node that is not in the declared inventory holds a certificate, connected or
+	// not: it was taken out and not retired, or nobody declared it.
+	KindUndeclaredNode = "undeclared_node"
 
 	SevWarning  = "warning"
 	SevCritical = "critical"
@@ -63,6 +66,9 @@ type Evaluator struct {
 	Logger    *slog.Logger
 	// EdgeCertificates returns the state of the managed public certificates (nil: none).
 	EdgeCertificates func() []edgecertificate.Status
+	// UndeclaredNodes returns the nodes that hold a certificate without being in the
+	// declared inventory (nil: not checked).
+	UndeclaredNodes func() ([]string, error)
 
 	// Thresholds (zero -> a sensible default in Run).
 	CertExpiryWarn time.Duration // alert when a connected node's cert expires within this
@@ -156,6 +162,16 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				}
 				add(kind, sev, "edge_certificate/"+st.Name, p.Message)
 			}
+		}
+	}
+
+	if e.UndeclaredNodes != nil {
+		names, err := e.UndeclaredNodes()
+		if err != nil { // the storage is being migrated: the next pass sees it
+			e.Logger.Warn("could not check for undeclared nodes", "error", err)
+		}
+		for _, cn := range names {
+			add(KindUndeclaredNode, SevWarning, cn, "holds a certificate but is not declared: declare it (expected-node apply), or if it is out of service revoke the certificate (expected-node retire)")
 		}
 	}
 

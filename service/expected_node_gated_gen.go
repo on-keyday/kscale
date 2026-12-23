@@ -90,3 +90,15 @@ func (s *ExpectedNodeGated) Get(ctx context.Context, req *pbaccess.ResourceExpec
 	}
 	return s.Inner.Get(ctx, req)
 }
+
+func (s *ExpectedNodeGated) Retire(ctx context.Context, req *pbaccess.ResourceExpectedNodeActionRetireArgsDTO) (resp *pbaccess.ResourceExpectedNodeActionRetireResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "expected_node", Action: "retire", Key: req.CommonName, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
+	if err := s.authorize(ctx, "retire", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
+		return nil, err
+	}
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Retire(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
+}

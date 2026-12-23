@@ -518,7 +518,7 @@ func (m model) submit() (model, tea.Cmd) {
 // needsConfirm reports whether a live action mutates CP state and so should be
 // confirmed before running (read-only ops run immediately).
 func needsConfirm(cmd string) bool {
-	return cmd == "apply" || cmd == "delete"
+	return cmd == "apply" || cmd == "delete" || cmd == "retire"
 }
 
 // applyActionIdx is the index of a resource's "apply" action, or -1 if it has none.

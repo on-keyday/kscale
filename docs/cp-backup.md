@@ -99,8 +99,8 @@ of `cli --backup` does not say that the CA's records and the desired state read 
 What happened after the backup is lost:
 
 - **Revoked certificates are valid again** until they expire. Revoke them again. For a
-  node retired since the backup, that is `expected-node --op delete`
-  ([node-retire.md](node-retire.md)); its declaration is back too.
+  node retired since the backup, that is `expected-node --op delete`, then
+  `--op retire` ([node-retire.md](node-retire.md)): its declaration is back too.
 - **Nodes that enrolled or renewed since then are refused**, because the restored CA does
   not know their certificate. Enroll them again with a new token. Every renewal counts,
   and a node renews after a third of its certificate's validity (`--machine-cert-exp`, 7

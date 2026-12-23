@@ -62,6 +62,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 		obj.RunGeneration = prev.RunGeneration
 		obj.DrainedAt = prev.DrainedAt
 		obj.DrainEntryRevision = prev.DrainEntryRevision
+		obj.Declared = prev.Declared
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -76,6 +77,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceExpectedNode
 		Revision:           obj.Revision,
 		DrainedAt:          obj.DrainedAt,
 		DrainEntryRevision: obj.DrainEntryRevision,
+		Declared:           obj.Declared,
 	}
 	h.mu.Unlock()
 	h.notify()

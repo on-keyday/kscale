@@ -84,3 +84,15 @@ func (h *Handlers) SetDrained(nodes map[string]string, at string) {
 	h.mu.Unlock()
 	h.notify()
 }
+
+// markDeclared records that apply wrote cn's entry. The revision stays: apply has just
+// given its caller that one.
+func (h *Handlers) markDeclared(cn string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if prev := h.store[cn]; prev != nil && !prev.Declared {
+		obj := *prev // copy-on-write, as in SetDesiredRun
+		obj.Declared = true
+		h.store[cn] = &obj
+	}
+}

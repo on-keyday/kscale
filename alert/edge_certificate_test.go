@@ -33,3 +33,12 @@ func TestEdgeCertificateAlerts(t *testing.T) {
 		t.Errorf("alerts: %v", got)
 	}
 }
+
+// A node that holds a certificate without being declared is an alert, connected or not.
+func TestUndeclaredNodeAlert(t *testing.T) {
+	e := &Evaluator{Broker: dpbroker.New(), UndeclaredNodes: func() ([]string, error) { return []string{"s1"}, nil }}
+	got := e.evaluate(time.Now())
+	if a, ok := got[key(KindUndeclaredNode, "s1")]; !ok || len(got) != 1 || a.Severity != SevWarning {
+		t.Fatalf("alerts = %+v", got)
+	}
+}

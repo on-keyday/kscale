@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/service/agentmemory"
 	"github.com/on-keyday/kscale/service/applyset"
+	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/mtu"
 	"github.com/on-keyday/kscale/service/podsubnet"
 	"github.com/on-keyday/kscale/service/routerconfig"
@@ -26,6 +28,8 @@ type setStores struct {
 	routers *routerconfig.Handlers
 	sets    *applyset.Handlers
 	subnets *podsubnet.Service
+	nodes   *expectednode.Service
+	revoked *atomic.Int32 // certificates revoked through nodes
 }
 
 // startSetCP serves the generated stores a set apply touches over the mock
@@ -35,13 +39,17 @@ func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
 	logger := slog.New(slog.DiscardHandler)
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
 	mock.BackgroundIO(t, clientT, serverT)
-	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}}
+	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}, revoked: new(atomic.Int32)}
+	st.nodes = &expectednode.Service{Handlers: expectednode.New(), Domain: "kscale.local", Logger: logger,
+		RevokeCertificate: func(string) error { st.revoked.Add(1); return nil },
+		Connected:         func(string) bool { return false }}
 	mgr := rpc.NewRPCManager()
 	pb.RegisterMtuServiceServer(mgr, st.mtu)
 	pb.RegisterAgentMemoryServiceServer(mgr, st.memory)
 	pb.RegisterRouterConfigServiceServer(mgr, st.routers)
 	pb.RegisterApplySetServiceServer(mgr, st.sets)
 	pb.RegisterPodSubnetServiceServer(mgr, st.subnets)
+	pb.RegisterExpectedNodeServiceServer(mgr, st.nodes)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	go func() {
@@ -514,5 +522,67 @@ func TestApplySetFailedApplyInventory(t *testing.T) {
 	}
 	if got := mtuNodes(st); !mapsEqual(got, map[string]string{"l4lb-1": "1500", "l4lb-2": "1500"}) {
 		t.Fatalf("mtu after a failed apply = %v", got)
+	}
+}
+
+// A node missing from the document loses its declaration, not its certificate, and the
+// plan says so. Revoking takes the retire op.
+func TestApplySetNeverRevokesANode(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	node := func(n string) string {
+		return ApplyEntryYAML("expected-node", map[string]string{"common_name": n + ".l4lb.dp.system.kscale.local", "dp_type": "l4lb"})
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(node("s1")+node("s2")+node("s3"))); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	next := []byte(node("s1"))
+	plan, err := PlanConfig(ctx, src, "a", next)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if n := strings.Count(plan.String(), "certificate stays valid"); n != 2 {
+		t.Errorf("%d of 2 deletes say what becomes of the certificate:\n%s", n, plan)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", next); err != nil {
+		t.Fatalf("pruning apply: %v", err)
+	}
+	if left, revoked := len(st.nodes.Desired()), st.revoked.Load(); left != 1 || revoked != 0 {
+		t.Fatalf("after the prune: %d declared, %d certificates revoked; want 1 and 0", left, revoked)
+	}
+	out, err := DispatchResource(ctx, src, "expected-node", "retire", map[string]string{"common_name": "s2.l4lb.dp.system.kscale.local"})
+	if err != nil || st.revoked.Load() != 1 || !strings.Contains(out, "certificate_revoked") {
+		t.Fatalf("retire: %q, %v, %d revoked", out, err, st.revoked.Load())
+	}
+}
+
+// A document without any node entry (a --dump whose list failed) does not empty the
+// inventory. An entry that node start or drain made is applied, not passed over as
+// unchanged: it is no declaration until then.
+func TestApplySetKeepsTheNodeInventory(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	const s1, s2 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local"
+	node := func(cn string) string {
+		return ApplyEntryYAML("expected-node", map[string]string{"common_name": cn, "dp_type": "l4lb"})
+	}
+	st.nodes.SetDesiredRun(map[string]string{s1: "l4lb"}, "running")
+	st.nodes.SetDrained(map[string]string{s2: "l4lb"}, "2026-01-02T03:04:05Z")
+	doc := []byte(node(s1) + node(s2) + mtuDoc("l4lb-1", "1500"))
+	if _, err := ApplySetConfig(ctx, src, "a", doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range st.nodes.Desired() {
+		if !n.Declared || n.DrainEntryRevision == n.Revision {
+			t.Errorf("not declared by the apply: %+v", n)
+		}
+	}
+	plan, err := PlanConfig(ctx, src, "a", doc)
+	if err != nil || planOps(plan)["expected-node/"+s1] != PlanUnchanged || planOps(plan)["expected-node/"+s2] != PlanUnchanged {
+		t.Errorf("second plan: %v\n%v", err, plan)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1400"))); err == nil || !strings.Contains(err.Error(), "refusing") {
+		t.Errorf("a document without nodes: %v", err)
+	}
+	if n, mtu := len(st.nodes.Desired()), mtuNodes(st)["l4lb-1"]; n != 2 || mtu != "1500" {
+		t.Errorf("after the refusal: %d nodes, mtu %s", n, mtu)
 	}
 }

@@ -84,6 +84,23 @@ func DispatchExpectedNode(ctx context.Context, c pb.ExpectedNodeServiceClient, a
 			return "", err
 		}
 		return string(b), nil
+	case "retire":
+		dto := &pbaccess.ResourceExpectedNodeActionRetireArgsDTO{}
+		dto.CommonName = args["common_name"]
+		if v, ok := args["force"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.Force); err != nil {
+				return "", fmt.Errorf("arg force: %w", err)
+			}
+		}
+		resp, err := c.Retire(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

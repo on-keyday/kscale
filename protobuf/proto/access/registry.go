@@ -171,6 +171,8 @@ var dtoFactories = map[string]func() DTO{
 	"ResourceExpectedNodeActionGetResponseDTO":               func() DTO { return &ResourceExpectedNodeActionGetResponseDTO{} },
 	"ResourceExpectedNodeActionListArgsDTO":                  func() DTO { return &ResourceExpectedNodeActionListArgsDTO{} },
 	"ResourceExpectedNodeActionListResponseDTO":              func() DTO { return &ResourceExpectedNodeActionListResponseDTO{} },
+	"ResourceExpectedNodeActionRetireArgsDTO":                func() DTO { return &ResourceExpectedNodeActionRetireArgsDTO{} },
+	"ResourceExpectedNodeActionRetireResponseDTO":            func() DTO { return &ResourceExpectedNodeActionRetireResponseDTO{} },
 	"ResourceHttpProxyActionConnectToTargetArgsDTO":          func() DTO { return &ResourceHttpProxyActionConnectToTargetArgsDTO{} },
 	"ResourceHttpProxyActionRequestViaProxyArgsDTO":          func() DTO { return &ResourceHttpProxyActionRequestViaProxyArgsDTO{} },
 	"ResourceInterfaceActionApplyArgsDTO":                    func() DTO { return &ResourceInterfaceActionApplyArgsDTO{} },

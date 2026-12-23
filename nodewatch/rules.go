@@ -63,8 +63,8 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 	// declared run-state is "running". A Stopped node with no declared run-state (or
 	// "stopped") is stopped on purpose. drain: a node that is otherwise fine but has
 	// been in maintenance for longer than drainForgotten. undeclared: a node that is
-	// connected although the inventory does not have it, such as one that was retired
-	// with its certificate left valid. node_list holds dataplane nodes only, so an
+	// connected although the inventory does not have it. (The control plane's
+	// undeclared_node alert also covers those that are not connected.) node_list holds dataplane nodes only, so an
 	// admin or a monitor never shows up here.
 	var expected struct {
 		Items []struct {
@@ -74,17 +74,21 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 			// The revision of an entry that node drain made for an undeclared node:
 			// while it is still the entry's, nobody has declared the node.
 			DrainEntryRevision uint64 `json:"drain_entry_revision"`
+			Declared           bool   `json:"declared"`
 		} `json:"items"`
 	}
 	desiredRun := map[string]string{}
-	// Empty when the list could not be read, or when nobody keeps an inventory:
-	// then nothing is reported as undeclared.
-	declared := map[string]bool{}
+	// listed is the nodes with an entry; inventory: someone keeps one, that is, apply
+	// wrote an entry. Entries that only node start or drain made are no inventory, and
+	// the nodes missing from them no finding. The control plane decides the same way
+	// (service/expectednode Undeclared).
+	listed, inventory := map[string]bool{}, false
 	if get("expected_node_list", &expected) {
 		for _, e := range expected.Items {
 			desiredRun[e.CommonName] = e.DesiredRun
 			if e.DrainEntryRevision == 0 || e.DrainEntryRevision != e.Revision {
-				declared[e.CommonName] = true
+				listed[e.CommonName] = true
+				inventory = inventory || e.Declared || e.DesiredRun == ""
 			}
 		}
 	}
@@ -97,9 +101,9 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 	}
 	if get("node_list", &nodes) {
 		for _, n := range nodes.Items {
-			if len(declared) > 0 && !declared[n.CommonName] && n.AppStatus != "NotConnected" {
+			if inventory && !listed[n.CommonName] && n.AppStatus != "NotConnected" {
 				out = append(out, Finding{Key: "undeclared:" + n.CommonName,
-					Text: fmt.Sprintf("node %s is connected but not declared (expected-node delete revokes the certificate of a retired node; expected-node apply declares one that should be there)", n.CommonName)})
+					Text: fmt.Sprintf("node %s is connected but not in the declared inventory (declare it with expected-node apply; or, if it is out of service, see docs/node-retire.md)", n.CommonName)})
 			}
 			bad := n.AppStatus == "NotConnected" || n.AppStatus == "Error" ||
 				(n.AppStatus != "Running" && desiredRun[n.CommonName] == "running")

@@ -199,6 +199,10 @@ func TestRulesUndeclaredNode(t *testing.T) {
 			"node:away,node:broken,undeclared:broken,undeclared:drained,undeclared:retired"},
 		{"no inventory", `{}`, nil, "node:away,node:broken"},
 		{"no inventory, one drained", `{"items":[` + drainOnly + `]}`, nil, "node:away,node:broken"},
+		{"only entries node start made", `{"items":[{"common_name":"known","revision":3,"desired_run":"running"},` + drainOnly + `]}`, nil,
+			"node:away,node:broken"},
+		{"applied, then started", `{"items":[{"common_name":"known","revision":3,"desired_run":"running","declared":true}]}`, nil,
+			"node:away,node:broken,undeclared:adopted,undeclared:broken,undeclared:drained,undeclared:retired"},
 		{"inventory unreadable", ``, errors.New("timeout"), "check:expected_node_list,node:away,node:broken"},
 	} {
 		errs := map[string]error{}

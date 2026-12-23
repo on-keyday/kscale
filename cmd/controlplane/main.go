@@ -763,11 +763,13 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// dataplane_node's NotConnected fold-in below; the run-state is converged by
 	// reconcile.NodeRun (wired after the desired-state load, into nodeRunCtrl).
 	expectedNodeStore := stores.expectedNode
-	// The Service wrapper's delete also revokes the node's certificate.
-	service.RegisterExpectedNode(mgr, gd, &expectednode.Service{
-		Handlers: expectedNodeStore, Domain: demo.Domain, RevokeCertificate: caObj.RevokeCertificate, Logger: logger,
+	// The Service wrapper adds retire, which revokes a node's certificate.
+	expectedNodes := &expectednode.Service{
+		Handlers: expectedNodeStore, Domain: demo.Domain, Logger: logger,
+		RevokeCertificate: caObj.RevokeCertificate, CertificateNames: caObj.ListCommonNames,
 		Connected: func(cn string) bool { _, ok := broker.Find(cn); return ok },
-	})
+	}
+	service.RegisterExpectedNode(mgr, gd, expectedNodes)
 	// declaredNodes is the declared inventory, common_name -> dp_type.
 	declaredNodes := func() map[string]string {
 		resp, err := expectedNodeStore.List(ctx, &pbaccess.ResourceExpectedNodeActionListArgsDTO{})
@@ -862,7 +864,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterConnection(mgr, gd, &connection.Handlers{Endpoint: ep, Broker: broker})
 	// alert: deterministic evaluator over broker / stat cache / reconcile status / CA cert
 	// validity. Logs transitions (so they hit the log feed) and exposes the active set.
-	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses}
+	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses, UndeclaredNodes: expectedNodes.Undeclared}
 	safe.Go(logger, "alert-evaluator", func() { alertEval.Run(ctx, 30*time.Second) })
 	service.RegisterAlert(mgr, gd, &alertsvc.Handlers{Eval: alertEval})
 	service.RegisterCplaneFile(mgr, gd, &cplanefile.Handlers{Store: cplaneFiles, InUse: func(name string) []string {
