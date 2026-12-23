@@ -91,6 +91,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		IdentityDir:        req.IdentityDir,
 		Dns:                req.Dns,
 		ImagePullSecret:    req.ImagePullSecret,
+		EgressMaxAge:       req.EgressMaxAge,
 	}
 	if prev != nil {
 		obj.Drift = prev.Drift
@@ -138,6 +139,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		Images:             obj.Images,
 		Dns:                req.Dns,
 		ImagePullSecret:    req.ImagePullSecret,
+		EgressMaxAge:       req.EgressMaxAge,
 	}
 	h.mu.Unlock()
 	h.notify()

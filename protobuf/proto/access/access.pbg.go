@@ -5610,6 +5610,7 @@ type ResourceContainerActionApplyArgsDTO struct {
 	IdentityDir        string   `json:"identity_dir,omitempty"`
 	Dns                []string `json:"dns,omitempty"`
 	ImagePullSecret    string   `json:"image_pull_secret,omitempty"`
+	EgressMaxAge       uint32   `json:"egress_max_age,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
@@ -5881,6 +5882,12 @@ func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 34:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6156,6 +6163,12 @@ func (p *ResourceContainerActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 34:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6428,6 +6441,12 @@ func (p *ResourceContainerActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 34:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6740,6 +6759,14 @@ func (p *ResourceContainerActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(34)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -7042,6 +7069,14 @@ func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(34)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -7412,6 +7447,16 @@ func (p *ResourceContainerActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(34)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -39421,6 +39466,7 @@ type ResourceContainerActionApplyResponseDTO struct {
 	Images             []string `json:"images,omitempty"`
 	Dns                []string `json:"dns,omitempty"`
 	ImagePullSecret    string   `json:"image_pull_secret,omitempty"`
+	EgressMaxAge       uint32   `json:"egress_max_age,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -39736,6 +39782,12 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40055,6 +40107,12 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40371,6 +40429,12 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -40714,6 +40778,14 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(38)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -41047,6 +41119,14 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -41456,6 +41536,16 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -41981,6 +42071,7 @@ type ResourceContainerActionGetResponseDTO struct {
 	Images             []string `json:"images,omitempty"`
 	Dns                []string `json:"dns,omitempty"`
 	ImagePullSecret    string   `json:"image_pull_secret,omitempty"`
+	EgressMaxAge       uint32   `json:"egress_max_age,omitempty"`
 }
 
 func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
@@ -42276,6 +42367,12 @@ func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -42575,6 +42672,12 @@ func (p *ResourceContainerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -42871,6 +42974,12 @@ func (p *ResourceContainerActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -43196,6 +43305,14 @@ func (p *ResourceContainerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(36)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -43511,6 +43628,14 @@ func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(36)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -43898,6 +44023,16 @@ func (p *ResourceContainerActionGetResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(36)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

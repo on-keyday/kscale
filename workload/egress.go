@@ -36,6 +36,25 @@ type EgressRule struct {
 // names the same declaration allows.
 const EgressDNS = "dns"
 
+// Bounds of Spec.EgressMaxAge, in seconds. The control plane confirms the declarations
+// every 15 seconds (reconcile.confirmEvery).
+const (
+	MinEgressMaxAge = 60
+	MaxEgressMaxAge = 7 * 24 * 3600
+)
+
+func validateEgressMaxAge(s Spec) error {
+	switch {
+	case s.EgressMaxAge == 0:
+		return nil
+	case s.EgressMaxAge < MinEgressMaxAge || s.EgressMaxAge > MaxEgressMaxAge:
+		return fmt.Errorf("egress_max_age %d: want %d to %d seconds (0 = no limit)", s.EgressMaxAge, MinEgressMaxAge, MaxEgressMaxAge)
+	case s.Network != NetworkPod:
+		return fmt.Errorf("egress_max_age needs network %q (host network is not filtered)", NetworkPod)
+	}
+	return nil
+}
+
 func (r EgressRule) String() string {
 	dst := r.Name
 	if dst == "" {

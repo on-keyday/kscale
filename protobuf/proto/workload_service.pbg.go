@@ -45,6 +45,7 @@ type WorkloadServiceContainerSpec struct {
 	IdentityDir        string   `json:"identity_dir,omitempty"`
 	Dns                []string `json:"dns,omitempty"`
 	ImagePullSecret    string   `json:"image_pull_secret,omitempty"`
+	EgressMaxAge       uint32   `json:"egress_max_age,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -304,6 +305,12 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 32:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -567,6 +574,12 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 32:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -827,6 +840,12 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field ImagePullSecret unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImagePullSecret = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 32:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressMaxAge = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1116,6 +1135,14 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(32)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1395,6 +1422,14 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(32)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1738,6 +1773,16 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImagePullSecret))})
 		field.SetValueData([]byte(p.ImagePullSecret))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(32)
+	if p.EgressMaxAge != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -7822,6 +7867,117 @@ func (p *WorkloadServiceDeleteVolumeResponse) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type WorkloadServiceConfirmContainersRequest struct {
+	Generation uint64 `json:"generation,omitempty"`
+}
+
+func (p *WorkloadServiceConfirmContainersRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Generation unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Generation = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceConfirmContainersRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Generation unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Generation = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceConfirmContainersRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Generation unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Generation = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceConfirmContainersRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Generation != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Generation)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceConfirmContainersRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Generation != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Generation)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceConfirmContainersRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Generation != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Generation)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type WorkloadServiceServer interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
@@ -7836,6 +7992,7 @@ type WorkloadServiceServer interface {
 	ListDrops(context.Context, *wkt.Empty) (*WorkloadServiceListDropsResponse, error)
 	ListVolumes(context.Context, *wkt.Empty) (*WorkloadServiceListVolumesResponse, error)
 	DeleteVolume(context.Context, *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error)
+	ConfirmContainers(context.Context, *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error)
 }
 
 type UnimplementedWorkloadServiceServer struct {
@@ -7893,6 +8050,10 @@ func (s *UnimplementedWorkloadServiceServer) DeleteVolume(context.Context, *Work
 	return nil, errors.New("method ksdk.rpc.WorkloadService.DeleteVolume not implemented")
 }
 
+func (s *UnimplementedWorkloadServiceServer) ConfirmContainers(context.Context, *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.ConfirmContainers not implemented")
+}
+
 type WorkloadServiceClient interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
@@ -7907,6 +8068,7 @@ type WorkloadServiceClient interface {
 	ListDrops(context.Context, *wkt.Empty) (*WorkloadServiceListDropsResponse, error)
 	ListVolumes(context.Context, *wkt.Empty) (*WorkloadServiceListVolumesResponse, error)
 	DeleteVolume(context.Context, *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error)
+	ConfirmContainers(context.Context, *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error)
 }
 
 type DefaultWorkloadServiceClient struct {
@@ -7963,6 +8125,10 @@ func (c *DefaultWorkloadServiceClient) ListVolumes(arg0 context.Context, arg1 *w
 
 func (c *DefaultWorkloadServiceClient) DeleteVolume(arg0 context.Context, arg1 *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error) {
 	return wire.NewCall[WorkloadServiceDeleteVolumeRequest, WorkloadServiceDeleteVolumeResponse](arg0, "ksdk.rpc.WorkloadService", "DeleteVolume", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) ConfirmContainers(arg0 context.Context, arg1 *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error) {
+	return wire.NewCall[WorkloadServiceConfirmContainersRequest, wkt.Empty](arg0, "ksdk.rpc.WorkloadService", "ConfirmContainers", c.stream, arg1)
 }
 
 func NewWorkloadServiceClient(stream *wire.StreamSource) WorkloadServiceClient {
@@ -8121,6 +8287,18 @@ func RegisterWorkloadServiceServer(reg rpc.Registry, impl WorkloadServiceServer)
 				return nil, err
 			}
 			resp, err := impl.DeleteVolume(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "ConfirmContainers",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &WorkloadServiceConfirmContainersRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.ConfirmContainers(ctx, req)
 			if err != nil {
 				return nil, err
 			}

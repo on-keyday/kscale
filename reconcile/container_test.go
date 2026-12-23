@@ -35,6 +35,10 @@ func (f fakeAgent) fields(ctx context.Context, _ *peer.Peer) (ContainerSpecField
 	return f.known, nil
 }
 
+func (fakeAgent) confirm(context.Context, *peer.Peer, uint64) error { return nil }
+
+func (fakeAgent) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) {}
+
 func (f fakeAgent) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
 	return f.send(ctx, p, req)
 }
@@ -287,6 +291,11 @@ func (erroringAgent) fields(context.Context, *peer.Peer) (ContainerSpecFields, e
 	return nil, errors.New("stream reset")
 }
 
+func (erroringAgent) confirm(context.Context, *peer.Peer, uint64) error { return nil }
+
+func (erroringAgent) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) {
+}
+
 func (e erroringAgent) apply(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error {
 	e.pushed()
 	return nil
@@ -323,7 +332,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 31 {
+	if len(all) != 32 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {

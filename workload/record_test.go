@@ -428,7 +428,7 @@ func fullSpec(t *testing.T) Spec {
 		UpdateDeadline: 60, Revision: 3, Seccomp: SeccompUnconfined, Unfiltered: true,
 		SecretFiles: []string{"/run/secrets/api=api"}, UserNamespace: UserNamespaceHost,
 		RunAs: "1000:1000", NoNewPrivs: NoNewPrivsOff, ReadonlyRootfs: true, IdentityDir: "/run/kscale",
-		DNS: []string{"198.51.100.53"}, ImagePullSecret: "regcred",
+		DNS: []string{"198.51.100.53"}, ImagePullSecret: "regcred", EgressMaxAge: 60,
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {

@@ -1100,6 +1100,16 @@ resources:
               # docs/container-registry-auth.md.
               - name: image_pull_secret
                 type: string
+              # egress_max_age: seconds (60-604800; 0 = no limit, the default). The
+              # container's egress stops, open connections included, while the control
+              # plane last confirmed the declarations to the node longer ago than this:
+              # the node is cut off, or its agent does not run. It opens again with the
+              # next confirmation. With it, an egress entry taken away here is out of
+              # force there after this time at the latest, reachable node or not.
+              # network "pod" only. Changing it does not recreate the container.
+              # docs/egress-max-age.md.
+              - name: egress_max_age
+                type: uint32
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

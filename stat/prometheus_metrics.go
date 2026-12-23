@@ -158,6 +158,8 @@ type PromMetrics struct {
 	WorkloadNetdpOutEgressExpiredTotal      uint64
 	WorkloadNetdpInNoPodIp6Total            uint64
 	WorkloadNetdpDropUnrecordedTotal        uint64
+	WorkloadNetdpOutEgressLapsedTotal       uint64
+	WorkloadNetdpConfirmedTimestamp         uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -344,6 +346,8 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpOutEgressExpiredTotal = uint64(stat.NetdpStats.OutEgressExpiredTotal)
 	s.WorkloadNetdpInNoPodIp6Total = uint64(stat.NetdpStats.InNoPodIp6Total)
 	s.WorkloadNetdpDropUnrecordedTotal = uint64(stat.NetdpStats.DropUnrecordedTotal)
+	s.WorkloadNetdpOutEgressLapsedTotal = uint64(stat.NetdpStats.OutEgressLapsedTotal)
+	s.WorkloadNetdpConfirmedTimestamp = uint64(stat.NetdpStats.ConfirmedTimestamp)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -861,6 +865,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_drop_unrecorded_total", "Dropped packets that the datapath did not record for container drops: their interface, or the node, had too many different ones at once. They are also in the counter of their reason.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpDropUnrecordedTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_lapsed_total", "Packets a pod's egress allows, dropped because the control plane last confirmed the declarations longer ago than the container's egress_max_age.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressLapsedTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_confirmed_timestamp", "When the control plane last confirmed the container declarations that the datapath runs with, in Unix seconds (0 = not since the node booted, or since the agent started if its datapath is not pinned).", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpConfirmedTimestamp), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

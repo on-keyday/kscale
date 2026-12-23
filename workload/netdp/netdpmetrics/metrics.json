@@ -160,6 +160,17 @@
             "name": "drop_unrecorded_total",
             "type": "uint64",
             "help": "Dropped packets that the datapath did not record for container drops: their interface, or the node, had too many different ones at once. They are also in the counter of their reason."
+        },
+        {
+            "name": "out_egress_lapsed_total",
+            "type": "uint64",
+            "help": "Packets a pod's egress allows, dropped because the control plane last confirmed the declarations longer ago than the container's egress_max_age."
+        },
+        {
+            "name": "confirmed_timestamp",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "When the control plane last confirmed the container declarations that the datapath runs with, in Unix seconds (0 = not since the node booted, or since the agent started if its datapath is not pinned)."
         }
     ]
 }

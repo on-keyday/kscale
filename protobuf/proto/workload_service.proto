@@ -79,6 +79,9 @@ message WorkloadServiceContainerSpec {
     // Name of the secret the agent authenticates to the image's registry with when
     // it pulls: a docker config.json, resolved as secret_env. "" = without.
     string image_pull_secret = 31;
+    // Seconds (60-604800; 0 = no limit): the pod's egress stops while the control
+    // plane last confirmed the declarations (ConfirmContainers) longer ago than this.
+    uint32 egress_max_age = 32;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is
@@ -361,6 +364,14 @@ message WorkloadServiceDeleteVolumeResponse {
     string left = 2; // unfinished: where they are and why they were not removed; "" = they are being removed
 }
 
+// ConfirmContainers tells the agent that the set of the push with this generation is
+// still the one the control plane wants on the node. The agent takes the egress_max_age
+// of the containers from the last confirmation, and ignores one about another set than its
+// datapath runs with.
+message WorkloadServiceConfirmContainersRequest {
+    uint64 generation = 1; // WorkloadServiceApplyContainersRequest.generation
+}
+
 service WorkloadService {
     rpc ApplyContainers(WorkloadServiceApplyContainersRequest) returns (google.protobuf.Empty);
     rpc ListContainers(google.protobuf.Empty) returns (WorkloadServiceListContainersResponse);
@@ -378,4 +389,7 @@ service WorkloadService {
     rpc ListVolumes(google.protobuf.Empty) returns (WorkloadServiceListVolumesResponse);
     // An older agent answers Unimplemented: container delete_volume fails with it, and nothing is deleted.
     rpc DeleteVolume(WorkloadServiceDeleteVolumeRequest) returns (WorkloadServiceDeleteVolumeResponse);
+    // Sent every few seconds. An older agent answers Unimplemented, which is success: it is sent
+    // no container with egress_max_age, so nothing there depends on it.
+    rpc ConfirmContainers(WorkloadServiceConfirmContainersRequest) returns (google.protobuf.Empty);
 }

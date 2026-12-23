@@ -211,7 +211,9 @@ type identityNode struct {
 // the agent's own error.
 const IdentityResource = "container_identity"
 
-func (n identityNode) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
+// prepare delivers them. Whatever fails here: the other containers do not wait for it, and
+// the agent keeps what runs and does not create a container whose identity it lacks.
+func (n identityNode) prepare(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) {
 	var errs []error
 	wanted := false
 	for _, spec := range req.Containers {
@@ -232,9 +234,6 @@ func (n identityNode) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadS
 	if wanted || n.status.NodeError(IdentityResource, p.CommonName()) != nil {
 		n.status.Record(IdentityResource, p.CommonName(), req.Generation, time.Now(), errors.Join(errs...))
 	}
-	// Whatever failed above: the other containers do not wait for it, and the agent keeps
-	// what runs and does not create a container whose identity it lacks.
-	return n.containerNode.apply(ctx, p, req)
 }
 
 // identityKeyRequest names what the node would make the container from: its spec and the

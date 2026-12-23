@@ -527,6 +527,7 @@ type endpointDatapath interface {
 	SetEndpoints([]workload.Endpoint) error
 	DropAdoptedRemote()
 	SweepSNAT() (netdp.SweepStats, error)
+	Confirm(at uint64) error
 	LocalReady(sandboxID string) error
 	Ports() ([]string, error)
 }
@@ -550,6 +551,8 @@ type endpointSync struct {
 	epsMu  sync.Mutex
 	eps    []workload.Endpoint
 	hasEps bool
+
+	confirms confirmations
 }
 
 // synced is the pods the datapath was last synced with; ok is false before the
@@ -577,7 +580,7 @@ func (s *endpointSync) run(ctx context.Context) {
 		return
 	}
 	token := s.engine.SyncToken()
-	eps, err := s.engine.Endpoints(ctx)
+	eps, set, err := s.engine.EndpointsOf(ctx)
 	if err != nil {
 		s.logger.Warn("netdp: endpoints", "error", err)
 	}
@@ -598,12 +601,18 @@ func (s *endpointSync) run(ctx context.Context) {
 	if !s.engine.RestoredSynced() {
 		s.dp.DropAdoptedRemote()
 	}
+	s.confirms.syncing(set)
 	if err := s.dp.SetEndpoints(eps); err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
 	} else {
 		// Nothing an earlier set allowed is left in the datapath.
 		s.engine.MarkSynced(token)
 	}
+	// Whatever SetEndpoints reported: the datapath refuses the confirmation if it
+	// could not take the declarations. Before StartReady: a container whose egress
+	// depends on it starts with it.
+	s.confirms.synced(set)
+	s.applyConfirmation()
 	// Reported to the control plane from here on, also after an error: that
 	// is about single endpoints, and the pod IPs stand either way.
 	s.epsMu.Lock()
@@ -637,6 +646,7 @@ func (s *endpointSync) run(ctx context.Context) {
 }
 
 func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadServiceApplyContainersRequest) (*wkt.Empty, error) {
+	at, clockErr := netdp.BootTime() // the set was current no later than now
 	secrets := make(map[string]workload.Secret, len(req.Secrets))
 	for _, sec := range req.Secrets {
 		secrets[sec.Name] = workload.Secret{Value: sec.Value, Tag: sec.Tag}
@@ -656,7 +666,18 @@ func (s *workloadService) ApplyContainers(ctx context.Context, req *pb.WorkloadS
 		}
 		specs = append(specs, specFromProto(c, own))
 	}
-	err := s.engine.ApplyAt(ctx, workload.PushOrder{Conn: s.conn, Gen: req.Generation}, specs)
+	order := workload.PushOrder{Conn: s.conn, Gen: req.Generation}
+	s.sync.confirms.arrived(order, specs)
+	if clockErr != nil {
+		s.logger.Warn("workload: push not taken as a confirmation", "error", clockErr)
+	} else {
+		s.sync.confirms.heard(order, at)
+	}
+	// The generation counts the changes for all nodes, so most pushes bring a node the
+	// set it has. The datapath is confirmed for those here, not after ApplyAt: that waits
+	// for a converge, which may wait for the runtime.
+	s.sync.applyConfirmation()
+	err := s.engine.ApplyAt(ctx, order, specs)
 	if errors.Is(err, workload.ErrStalePush) {
 		// A newer push went through while this one waited: nothing changed. The
 		// caller is usually gone (its connection dropped); the error reaches the
@@ -709,6 +730,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		IdentityDir:        c.IdentityDir,
 		DNS:                c.Dns,
 		ImagePullSecret:    c.ImagePullSecret,
+		EgressMaxAge:       c.EgressMaxAge,
 	}
 }
 

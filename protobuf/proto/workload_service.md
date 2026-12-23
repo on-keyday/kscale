@@ -75,7 +75,8 @@ effect on that node.
   `no_new_privs` or `readonly_rootfs` it runs with more rights than declared. `egress`, `peer_ports`,
   `local_ports` and `dns` leave a container that cannot do what it declares, and nothing
   shows why. Without `image_pull_secret` the pull fails as if no login had been declared. Without `update_deadline` (and `revision`, sent only with it) a
-  broken update stays, although its declaration says that it is rolled back. One
+  broken update stays, although its declaration says that it is rolled back. Without
+  `egress_max_age` the egress would go on past its limit. One
   value is exempt: `seccomp: unconfined` is sent to an agent without `seccomp`
   too, because such an agent runs every container unconfined
   (`reconcile.ContainerWithheld`). A

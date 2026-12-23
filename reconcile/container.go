@@ -2,8 +2,11 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +20,7 @@ import (
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
+	framewire "github.com/on-keyday/kscale/rpc/wire"
 	"github.com/on-keyday/kscale/workload"
 )
 
@@ -208,6 +212,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		IdentityDir:        item.IdentityDir,
 		Dns:                item.Dns,
 		ImagePullSecret:    item.ImagePullSecret,
+		EgressMaxAge:       item.EgressMaxAge,
 	}
 	// Only with update_deadline: on every container, the field would withhold
 	// all of them from an agent that does not know it.
@@ -254,6 +259,9 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 			}
 		}
 	}
+	// The store's order is not a property of the set (sameSet).
+	slices.SortFunc(req.Containers, func(a, b *pb.WorkloadServiceContainerSpec) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(req.Secrets, func(a, b *pb.WorkloadServiceSecret) int { return strings.Compare(a.Name, b.Name) })
 	return req, withheld
 }
 
@@ -299,10 +307,13 @@ func Container(ctx context.Context, store ContainerDesired, secrets ContainerSec
 }
 
 // containerNode is the agent side of a container push: which spec fields the
-// node's agent knows, and the push itself.
+// node's agent knows, what the node needs before the push, the push itself, and the
+// word that the set pushed at a generation is still current.
 type containerNode interface {
 	fields(context.Context, *peer.Peer) (ContainerSpecFields, error)
+	prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest)
 	apply(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error
+	confirm(ctx context.Context, p *peer.Peer, gen uint64) error
 }
 
 // workloadRPC is containerNode over the node's WorkloadService.
@@ -316,14 +327,177 @@ func (w workloadRPC) fields(ctx context.Context, p *peer.Peer) (ContainerSpecFie
 	return NodeContainerSpecFields(ctx, w.client(p))
 }
 
+func (workloadRPC) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) {}
+
 func (w workloadRPC) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
 	_, err := w.client(p).ApplyContainers(ctx, req)
 	return err
 }
 
+func (w workloadRPC) confirm(ctx context.Context, p *peer.Peer, gen uint64) error {
+	_, err := w.client(p).ConfirmContainers(ctx, &pb.WorkloadServiceConfirmContainersRequest{Generation: gen})
+	return err
+}
+
+// prepareLimit bounds how long a push waits for containerNode.prepare. Until the agent has
+// a push, a node that has connected again is confirmed for nothing, and prepare may wait
+// for the node's runtime: with confirmEvery, less than workload.MinEgressMaxAge.
+const prepareLimit = 15 * time.Second
+
+// confirmEvery is how often each workload node hears that its set is still current.
+// workload.MinEgressMaxAge leaves room for a few that get lost.
+const confirmEvery = 15 * time.Second
+
+// nodePushes is what the control plane knows of the last push on each connection: the
+// request, and whether it was lost on the way.
+type nodePushes struct {
+	mu   sync.Mutex
+	lost map[*peer.Peer]bool
+	sent map[*peer.Peer]sentPush
+}
+
+// sentPush is a request as sent, and the spec fields it was made for.
+type sentPush struct {
+	req   *pb.WorkloadServiceApplyContainersRequest
+	known ContainerSpecFields
+}
+
+func newNodePushes() *nodePushes {
+	return &nodePushes{lost: map[*peer.Peer]bool{}, sent: map[*peer.Peer]sentPush{}}
+}
+
+func (n *nodePushes) markSent(p *peer.Peer, s sentPush) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.sent[p] = s
+}
+
+func (n *nodePushes) lastSent(p *peer.Peer) (sentPush, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	s, ok := n.sent[p]
+	return s, ok
+}
+
+func (n *nodePushes) markLost(p *peer.Peer) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.lost[p] = true
+}
+
+// takeLost reports whether p's push was lost, and forgets it.
+func (n *nodePushes) takeLost(p *peer.Peer) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	was := n.lost[p]
+	delete(n.lost, p)
+	return was
+}
+
+// peers returns the connections that something is known of.
+func (n *nodePushes) peers() map[*peer.Peer]bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	all := maps.Clone(n.lost)
+	for p := range n.sent {
+		all[p] = true
+	}
+	return all
+}
+
+func (n *nodePushes) forget(p *peer.Peer) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.lost, p)
+	delete(n.sent, p)
+}
+
+// sameSet reports whether two requests bring a node the same, whatever their generation.
+func sameSet(a, b *pb.WorkloadServiceApplyContainersRequest) bool {
+	return reflect.DeepEqual(a.Containers, b.Containers) && reflect.DeepEqual(a.Secrets, b.Secrets)
+}
+
+// answered reports whether err is an answer that repeating the RPC would only bring
+// again: the agent has the request (Unknown: its handler failed), or refuses its size.
+func answered(err error) bool {
+	var rpcErr *rpc.RPCError
+	return errors.As(err, &rpcErr) &&
+		(rpcErr.Status == framewire.RPCStatus_Unknown || rpcErr.Status == framewire.RPCStatus_ResourceExhausted)
+}
+
+// confirmLoop tells every connected workload node, on each tick, that the set of its last
+// push is still current. current returns that push's generation; false: the node was sent
+// none, or its set has changed since. The agent matches the generation with what its
+// datapath runs: a live connection alone would not show that a push is in force. A node
+// that has not answered the last confirmation gets no second one meanwhile.
+//
+// A node whose last push was lost on the way gets it again. Without that, a connected
+// node would stay unconfirmed until the next change of a declaration. The confirmations
+// do not wait for that push, nor for any other: it may take as long as the node's runtime.
+func confirmLoop(ctx context.Context, tick <-chan time.Time, broker containerNodes, current func(*peer.Peer) (uint64, bool), node containerNode,
+	pushes *nodePushes, push func(*peer.Peer), logger *slog.Logger) {
+	var mu sync.Mutex
+	busy := map[*peer.Peer]bool{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick:
+		}
+		// Taken before the connected ones: a node that connects in between is not gone.
+		gone := pushes.peers()
+		broker.ForEachNode(func(dpType string, p *peer.Peer) {
+			if dpType != "workload" {
+				return
+			}
+			delete(gone, p)
+			if pushes.takeLost(p) {
+				safe.Go(logger, "container-push-again", func() { push(p) })
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if busy[p] {
+				return
+			}
+			busy[p] = true
+			safe.Go(logger, "container-confirm", func() {
+				defer func() {
+					mu.Lock()
+					delete(busy, p)
+					mu.Unlock()
+				}()
+				gen, ok := current(p)
+				if !ok {
+					return
+				}
+				ctx, cancel := context.WithTimeout(ctx, confirmEvery)
+				defer cancel()
+				// An older agent has no container that depends on this.
+				if err := node.confirm(ctx, p, gen); err != nil && !isUnimplemented(err) {
+					logger.Warn("reconcile container: declarations not confirmed to the node", "node", p.CommonName(), "error", err)
+				}
+			})
+		})
+		for p := range gone {
+			pushes.forget(p)
+		}
+	}
+}
+
 // containerLoop is Container with the node's RPCs passed in, so a test can stand in for
 // the node. push sends one connected workload node its set again.
 func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) (push func(*peer.Peer)) {
+	return containerLoopTicked(ctx, store, secrets, broker, status, logger, node, containerTiming{time.Tick(confirmEvery), pushWaitLimit, prepareLimit})
+}
+
+// containerTiming is what a test sets otherwise than containerLoop does.
+type containerTiming struct {
+	confirm <-chan time.Time
+	wait    time.Duration // pushQueue.limit
+	prepare time.Duration
+}
+
+func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode, timing containerTiming) (push func(*peer.Peer)) {
 	// The push sends peer p its complete desired container set (every desired
 	// container whose Node selector matches p, with the secrets those containers
 	// reference). Always called for workload peers, even with an empty set. A secret
@@ -337,25 +511,52 @@ func containerLoop(ctx context.Context, store ContainerDesired, secrets Containe
 	if secrets != nil {
 		gen = func() uint64 { return max(store.Generation(), secrets.Generation()) }
 	}
+	pushes := newNodePushes()
+	// The set of p as it is now, stamped with its generation. The same generation before
+	// and after: one generation never names two sets, or the agent could take the word
+	// that one is current for the other.
+	request := func(p *peer.Peer, known ContainerSpecFields) (*pb.WorkloadServiceApplyContainersRequest, map[string]string) {
+		for {
+			g := gen()
+			req, withheld := containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
+				return broker.MatchSpecificity(item.Node, "workload", p) > 0
+			}, secrets, known)
+			if gen() == g {
+				req.Generation = g
+				return req, withheld
+			}
+		}
+	}
 	q := newPushQueue("container", status, gen, func(_ string, p *peer.Peer) {
-		gen := gen() // read before Desired() and the secrets: the request includes every change up to gen
+		gen := gen()
 		// Asked on every push, not once per connection: one small round trip, and
 		// nothing to keep in step with reconnects.
 		known, err := node.fields(ctx, p)
 		if err != nil {
 			// No push on a guess: the node keeps what it runs until the next push.
+			pushes.markLost(p)
 			status.Record("container", p.CommonName(), gen, time.Now(), err)
 			logger.Error("reconcile container: cannot read the agent's spec fields", "node", p.CommonName(), "error", err)
 			return
 		}
-		req, withheld := containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
-			return broker.MatchSpecificity(item.Node, "workload", p) > 0
-		}, secrets, known)
-		// The agent refuses a push older than one it applied (a handler that waited
-		// while a newer push went through), by this generation.
-		req.Generation = gen
+		req, _ := request(p, known)
+		prepareCtx, cancel := context.WithTimeout(ctx, timing.prepare)
+		node.prepare(prepareCtx, p, req)
+		cancel()
+		// Again: the agent takes a push as current when it arrives, and the set may have
+		// changed while prepare waited. A container that is new since then has its own push.
+		// The agent refuses a push older than one it applied (a handler that waited while a
+		// newer push went through), by the request's generation.
+		req, withheld := request(p, known)
+		gen = req.Generation
+		// Not before prepare: until the agent has this push, it can match a confirmation
+		// only with the one before.
+		pushes.markSent(p, sentPush{req, known})
 		err = node.apply(ctx, p, req)
 		if err != nil {
+			if !answered(err) {
+				pushes.markLost(p)
+			}
 			// The count only: the request carries secret values.
 			logger.Error("reconcile container: ApplyContainers failed", "node", p.CommonName(), "count", len(req.Containers), "error", err)
 		}
@@ -373,12 +574,22 @@ func containerLoop(ctx context.Context, store ContainerDesired, secrets Containe
 		status.Record("container", p.CommonName(), gen, time.Now(), err)
 	})
 
+	q.limit = timing.wait
+
 	pushAllWorkloadNodes := func() {
+		var wg sync.WaitGroup
 		broker.ForEachNode(func(dpType string, p *peer.Peer) {
 			if dpType == "workload" {
-				q.Push(dpType, p)
+				// Side by side: a node that hangs must not keep the others at an older
+				// set, which nobody confirms (confirmLoop).
+				wg.Add(1)
+				safe.Go(logger, "container-push", func() {
+					defer wg.Done()
+					q.Push(dpType, p)
+				})
 			}
 		})
+		wg.Wait()
 	}
 
 	store.OnChange(pushAllWorkloadNodes)
@@ -389,6 +600,20 @@ func containerLoop(ctx context.Context, store ContainerDesired, secrets Containe
 		if dpType == "workload" {
 			q.Push(dpType, p) // converge the (re)connected workload node to its desired set
 		}
+	})
+	safe.Go(logger, "container-confirm-loop", func() {
+		// By the set, not by the store's generation: that moves with every change for any
+		// node, and the push that would bring a node the new one waits behind an earlier
+		// push while the node's runtime does not answer.
+		current := func(p *peer.Peer) (uint64, bool) {
+			last, ok := pushes.lastSent(p)
+			if !ok {
+				return 0, false
+			}
+			now, _ := request(p, last.known)
+			return last.req.Generation, sameSet(last.req, now)
+		}
+		confirmLoop(ctx, timing.confirm, broker, current, node, pushes, func(p *peer.Peer) { q.Push("workload", p) }, logger)
 	})
 	return func(p *peer.Peer) { q.Push("workload", p) }
 }

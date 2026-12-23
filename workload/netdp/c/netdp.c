@@ -77,6 +77,10 @@
 //       -> also allowed to an address learned for a declared DNS name
 //          (netdp_egress_learned), which no except range contains. Once the
 //          address has expired, only sessions that exist go on.
+//       -> never, by either way, for a pod with a limit in netdp_egress_max_age
+//          once the control plane last confirmed the declarations
+//          (netdp_confirmed) longer ago than that. Checked on every packet in
+//          both directions, so sessions stop too, whether an agent runs or not.
 //
 //   netdp_ingress, non-IPIP TCP/UDP to the SNAT address and a port in the SNAT
 //   range whose netdp_snat_rev entry points at a live session that is still
@@ -240,6 +244,7 @@ enum counter {
   C_OUT_EGRESS_EXPIRED,  // a new session to a learned address whose TTL has passed (dropped)
   C_IN_NO_POD_IP6,  // to the IPv6 VIP and a pod's port, but the pod has no IPv6 address (left alone)
   C_DROP_UNRECORDED,  // a dropped packet that is in no entry of netdp_drops (its interface's quota or the table is full)
+  C_OUT_EGRESS_LAPSED,  // allowed, but the declarations are older than the pod's limit (dropped)
   C_MAX,
 };
 
@@ -419,6 +424,26 @@ struct {
   __type(value, __u8);
   __uint(map_flags, BPF_F_NO_PREALLOC);
 } netdp_egress_allow SEC(".maps");
+
+// How old the declarations may be for a pod's egress, in nanoseconds, kept by the
+// agent. A pod without an entry has no limit, so the agent writes an entry
+// before the allows of its pod.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // pod IPv4, network order
+  __type(value, __u64);
+} netdp_egress_max_age SEC(".maps");
+
+// When the control plane last confirmed the declarations these maps hold, set by
+// the agent: bpf_ktime_get_boot_ns, which goes on while the node is suspended.
+// 0: not since the node booted.
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, __u64);
+} netdp_confirmed SEC(".maps");
 
 // Destinations carved out of every allow (kept by the agent, the same for all
 // pods): a hard range is never reachable (loopback, link-local, multicast, ...);
@@ -1170,6 +1195,20 @@ static __always_inline int egress_allowed(__u32 pod_ip, __u8 proto, __u16 port, 
   return learned_allowed(pod_ip, proto, port, dst);
 }
 
+// egress_lapsed reports whether the declarations are too old for what the pod's
+// allow (netdp_egress_max_age).
+static __always_inline int egress_lapsed(__u32 pod_ip) {
+  __u64 *max_age = bpf_map_lookup_elem(&netdp_egress_max_age, &pod_ip);
+  if (!max_age) return 0;
+  __u64 limit = *max_age;
+  __u32 zero = 0;
+  __u64 *confirmed = bpf_map_lookup_elem(&netdp_confirmed, &zero);
+  if (!confirmed) return 1;
+  __u64 at = *confirmed;
+  // Unsigned: a time in the future counts as too old.
+  return at == 0 || bpf_ktime_get_boot_ns() - at >= limit;
+}
+
 // snat_alloc reserves a SNAT port for a new session in netdp_snat_rev: rk is the
 // reply's key without the port (snat_port is set on success), rv the session.
 // A port already reserved for the same remote endpoint is taken over only when
@@ -1215,6 +1254,7 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
   __u16 pod_port = l4->source, dport = l4->dest;
   int allowed = egress_allowed(pod_ip, proto, dport, dst);
   if (allowed == EGRESS_DENIED) goto deny;
+  if (egress_lapsed(pod_ip)) return DROP(C_OUT_EGRESS_LAPSED);
   int pure_syn = 0, closing = 0;
   if (proto == IPPROTO_TCP) {
     // Checked again where the flags are read (see the local_out path).
@@ -1544,7 +1584,8 @@ static __noinline int ingress_snat_reply(struct __sk_buff *skb, struct iphdr *ip
   struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
   __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &rv->pod_ip);
   if (!fv || fv->snat_port != l4->dest || !fresh(fv->seen, bpf_ktime_get_coarse_ns(), session_timeout(fv, proto, sc)) ||
-      !veth || *veth != rv->ifindex || !egress_allowed(rv->pod_ip, proto, l4->source, ip->saddr)) {
+      !veth || *veth != rv->ifindex || !egress_allowed(rv->pod_ip, proto, l4->source, ip->saddr) ||
+      egress_lapsed(rv->pod_ip)) {
     count(C_IN_EGRESS_STALE);
     return TC_ACT_OK;
   }
@@ -1672,7 +1713,8 @@ static __noinline int ingress_snat_icmp(struct __sk_buff *skb, __u32 daddr, __u3
   struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
   __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &rv->pod_ip);
   if (!fv || fv->snat_port != p.source || !fresh(fv->seen, bpf_ktime_get_coarse_ns(), session_timeout(fv, proto, sc)) ||
-      !veth || *veth != rv->ifindex || !egress_allowed(rv->pod_ip, proto, p.dest, q.daddr))
+      !veth || *veth != rv->ifindex || !egress_allowed(rv->pod_ip, proto, p.dest, q.daddr) ||
+      egress_lapsed(rv->pod_ip))
     goto stale;
   __u32 snat_ip = daddr, pod_ip = rv->pod_ip;
   __u64 ifindex = rv->ifindex;

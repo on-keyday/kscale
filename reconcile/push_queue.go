@@ -11,7 +11,7 @@ import (
 // pushWaitLimit bounds how long a caller of pushQueue.Push waits for an EARLIER push to
 // the same node to finish before giving up on confirming its own. It bounds only the
 // wait this queue adds: the caller's own push, once it starts, is not cut short.
-var pushWaitLimit = 60 * time.Second
+const pushWaitLimit = 60 * time.Second
 
 // pushQueue runs one resource's push to each node connection one at a time.
 //
@@ -36,6 +36,7 @@ type pushQueue struct {
 	status   *Status
 	gen      func() uint64
 	push     func(dpType string, p *peer.Peer)
+	limit    time.Duration // pushWaitLimit; a test sets its own before the first Push
 
 	mu    sync.Mutex
 	slots map[*peer.Peer]*pushSlot
@@ -56,14 +57,14 @@ type pushSlot struct {
 // newPushQueue builds the queue for resource. gen is the store's current generation;
 // push sends one node its whole desired state and records the outcome in status.
 func newPushQueue(resource string, status *Status, gen func() uint64, push func(dpType string, p *peer.Peer)) *pushQueue {
-	return &pushQueue{resource: resource, status: status, gen: gen, push: push, slots: map[*peer.Peer]*pushSlot{}}
+	return &pushQueue{resource: resource, status: status, gen: gen, push: push, limit: pushWaitLimit, slots: map[*peer.Peer]*pushSlot{}}
 }
 
 // Push makes sure a push to p that starts after this call runs, and waits for it to
 // finish. If an EARLIER push to p is still running after pushWaitLimit, Push marks p's
 // status not confirmed at the current generation and returns; the push it owes is then
 // started as soon as the earlier one finishes (one push however many callers gave up).
-func (q *pushQueue) Push(dpType string, p *peer.Peer) { q.do(dpType, p, pushWaitLimit) }
+func (q *pushQueue) Push(dpType string, p *peer.Peer) { q.do(dpType, p, q.limit) }
 
 // do is Push's core. limit <= 0 waits without a limit.
 func (q *pushQueue) do(dpType string, p *peer.Peer, limit time.Duration) {
@@ -107,7 +108,7 @@ func (q *pushQueue) do(dpType string, p *peer.Peer, limit time.Duration) {
 			// started, it carries this call's change: keep waiting for it instead.
 			sl.owed, sl.owedType = true, dpType
 			q.status.recordUnconfirmed(q.resource, p.CommonName(), q.gen(),
-				fmt.Errorf("push not confirmed within %s: an earlier push to this node is still running", pushWaitLimit))
+				fmt.Errorf("push not confirmed within %s: an earlier push to this node is still running", limit))
 			break
 		}
 	}

@@ -511,6 +511,38 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_out_egress_lapsed_total",
+            "help": "Packets a pod's egress allows, dropped because the control plane last confirmed the declarations longer ago than the container's egress_max_age.",
+            "long_name": "WorkloadNetdpOutEgressLapsedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.OutEgressLapsedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_confirmed_timestamp",
+            "help": "When the control plane last confirmed the container declarations that the datapath runs with, in Unix seconds (0 = not since the node booted, or since the agent started if its datapath is not pinned).",
+            "long_name": "WorkloadNetdpConfirmedTimestamp",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.ConfirmedTimestamp)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

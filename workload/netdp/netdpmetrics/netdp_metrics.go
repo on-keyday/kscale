@@ -42,6 +42,8 @@ type NetdpMetrics struct {
     OutEgressExpiredTotal uint64
     InNoPodIp6Total uint64
     DropUnrecordedTotal uint64
+    OutEgressLapsedTotal uint64
+    ConfirmedTimestamp uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -679,6 +681,36 @@ func (p *NetdpMetricsWithLock) IncrementDropUnrecordedTotal() {
     p.metrics.IncrementDropUnrecordedTotal()
 }
 
+func (p *NetdpMetrics) AddOutEgressLapsedTotal(v uint64) {
+    atomic.AddUint64(&p.OutEgressLapsedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementOutEgressLapsedTotal() {
+    p.AddOutEgressLapsedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddOutEgressLapsedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddOutEgressLapsedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementOutEgressLapsedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementOutEgressLapsedTotal()
+}
+
+func (p *NetdpMetrics) SetConfirmedTimestamp(v uint64) {
+    atomic.StoreUint64(&p.ConfirmedTimestamp, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetConfirmedTimestamp(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetConfirmedTimestamp(v)
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -743,6 +775,9 @@ type NetdpMetricsMetricsInterface interface {
     IncrementInNoPodIp6Total()
     AddDropUnrecordedTotal(v uint64)
     IncrementDropUnrecordedTotal()
+    AddOutEgressLapsedTotal(v uint64)
+    IncrementOutEgressLapsedTotal()
+    SetConfirmedTimestamp(v uint64)
 }
 
 func (p *NetdpMetrics) String() string {
@@ -875,6 +910,14 @@ func (p *NetdpMetrics) String() string {
  if p.DropUnrecordedTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("DropUnrecordedTotal: %v", p.DropUnrecordedTotal))
+ }
+ if p.OutEgressLapsedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("OutEgressLapsedTotal: %v", p.OutEgressLapsedTotal))
+ }
+ if p.ConfirmedTimestamp != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("ConfirmedTimestamp: %v", p.ConfirmedTimestamp))
  }
     buf.WriteString("}")
     return buf.String()

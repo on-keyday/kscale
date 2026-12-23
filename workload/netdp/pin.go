@@ -41,7 +41,8 @@ import (
 //
 // While the agent is down the datapath runs with the declarations it was
 // given last, as it does while the agent runs and cannot reach the control
-// plane. The datapath checks the declarations on every packet, so what the
+// plane, except for the egress of a pod that limits how old they may be
+// (max_age.go). The datapath checks the declarations on every packet, so what the
 // restarted agent learns applies to the connections already open, too.
 const (
 	pinNIC      = "link_nic"
@@ -308,7 +309,8 @@ func checkVeth(name string, ifindex uint32) error {
 // the maps checkPinnedSet requires the running programs to use.
 var readBackMaps = []string{"netdp_config", "netdp_flow_cfg", "netdp_snat_cfg", "netdp_lb_srcs", "netdp_ports_in", "netdp_ports_out",
 	"netdp_local_out", "netdp_local_addrs", "netdp_pod_veth", "netdp_egress_allow", "netdp_peer_ports", "netdp_peer_allow",
-	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg, mapNames, mapDNS, "netdp_vip6", "netdp_pod_ip6"}
+	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg, mapNames, mapDNS, "netdp_vip6", "netdp_pod_ip6",
+	mapMaxAge, mapConfirmed}
 
 // wgProgMaps are those of readBackMaps that netdp_wg_ingress reads.
 var wgProgMaps = []string{"netdp_pod_veth", "netdp_peer_ports", "netdp_peer_allow", "netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg}
@@ -412,6 +414,8 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	readSet(coll, "netdp_local_addrs", &s.localAddrs, &errs)
 	readHash(coll, "netdp_pod_veth", &s.podVeth, &errs)
 	readHash(coll, "netdp_egress_allow", &s.egress, &errs)
+	readHash(coll, mapMaxAge, &s.maxAge, &errs)
+	readArray(coll, mapConfirmed, &s.confirmed, &errs)
 	readHash(coll, mapNames, &s.names, &errs)
 	readSet(coll, mapDNS, &s.dns, &errs)
 	readHash(coll, "netdp_peer_ports", &s.peerIn, &errs)
@@ -425,6 +429,7 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	d.cfg, d.flow, d.snat, d.lbSrcs = s.cfg, s.flow, s.snat, s.lbSrcs
 	d.in, d.out, d.local, d.localAddrs, d.podVeth, d.egress = s.in, s.out, s.local, s.localAddrs, s.podVeth, s.egress
 	d.names, d.dns = s.names, s.dns
+	d.maxAge, d.confirmed = s.maxAge, s.confirmed
 	d.vip6, d.podIP6 = s.vip6, s.podIP6
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = s.peerIn, s.peerAllow, s.xpeerIn, s.xpeerPods
 	d.xcfg = s.xcfg

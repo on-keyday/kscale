@@ -80,6 +80,14 @@ type gateDatapath struct {
 	synced   map[string]netip.Addr // sandbox ID -> pod IP, from the last SetEndpoints
 	asked    int
 	dropped  int // DropAdoptedRemote calls
+	// confirmed are the times Confirm got; early: a pod was asked for before any.
+	confirmed []uint64
+	early     bool
+}
+
+func (d *gateDatapath) Confirm(at uint64) error {
+	d.confirmed = append(d.confirmed, at)
+	return nil
 }
 
 func (d *gateDatapath) SetLocalAddrs([]netip.Addr) error { return nil }
@@ -96,6 +104,7 @@ func (d *gateDatapath) LocalReady(string) error              { return errors.New
 func (d *gateDatapath) Ports() ([]string, error)             { return nil, nil }
 func (d *gateDatapath) PodReady(sandboxID string, podIP netip.Addr) error {
 	d.asked++
+	d.early = d.early || len(d.confirmed) == 0
 	if ip, ok := d.synced[sandboxID]; !ok || ip != podIP {
 		return errors.New("pod not in the datapath")
 	}

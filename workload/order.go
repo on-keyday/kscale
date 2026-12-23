@@ -30,8 +30,8 @@ type PushOrder struct {
 	Gen  uint64
 }
 
-// before reports whether o was sent before last.
-func (o PushOrder) before(last PushOrder) bool {
+// Before reports whether o was sent before last.
+func (o PushOrder) Before(last PushOrder) bool {
 	if o.Conn != last.Conn {
 		return o.Conn < last.Conn
 	}

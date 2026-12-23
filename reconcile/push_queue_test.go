@@ -184,13 +184,9 @@ func TestPushQueueCoalescesWaiters(t *testing.T) {
 }
 
 // TestPushQueueGivesUpWaitingButStillPushes: a caller stuck behind a slow push gives
-// up after pushWaitLimit with the node marked not confirmed, and its change is still
+// up after the wait limit with the node marked not confirmed, and its change is still
 // pushed once the slow push finishes.
 func TestPushQueueGivesUpWaitingButStillPushes(t *testing.T) {
-	save := pushWaitLimit
-	pushWaitLimit = 50 * time.Millisecond
-	t.Cleanup(func() { pushWaitLimit = save })
-
 	var gen atomic.Uint64
 	gen.Store(1)
 	status := NewStatus()
@@ -203,6 +199,7 @@ func TestPushQueueGivesUpWaitingButStillPushes(t *testing.T) {
 		}
 		status.Record("r", p.CommonName(), g, time.Now(), nil)
 	})
+	q.limit = 50 * time.Millisecond
 	p := peer.NewPeer(nil, nil)
 
 	first := make(chan struct{})
@@ -210,7 +207,7 @@ func TestPushQueueGivesUpWaitingButStillPushes(t *testing.T) {
 	waitFor(t, func() bool { return runs.Load() == 1 })
 
 	gen.Store(2)
-	q.Push("t", p) // gives up after pushWaitLimit
+	q.Push("t", p) // gives up after the wait limit
 	if err := status.ResourceErrorSince("r", 2); err == nil || !strings.Contains(err.Error(), "not confirmed") {
 		t.Fatalf("err = %v, want the node reported not confirmed at generation 2", err)
 	}
@@ -228,10 +225,6 @@ func TestPushQueueGivesUpWaitingButStillPushes(t *testing.T) {
 // carries this caller's change, the caller keeps waiting for it: no "not confirmed"
 // mark and no extra push.
 func TestPushQueueKeepsWaitingOnceItsPushStarted(t *testing.T) {
-	save := pushWaitLimit
-	pushWaitLimit = 50 * time.Millisecond
-	t.Cleanup(func() { pushWaitLimit = save })
-
 	status := NewStatus()
 	var runs atomic.Int32
 	release1 := make(chan struct{})
@@ -244,6 +237,7 @@ func TestPushQueueKeepsWaitingOnceItsPushStarted(t *testing.T) {
 		}
 		status.Record("r", p.CommonName(), 1, time.Now(), nil)
 	})
+	q.limit = 50 * time.Millisecond
 	p := peer.NewPeer(nil, nil)
 
 	go q.Push("t", p)
@@ -273,10 +267,6 @@ func TestPushQueueKeepsWaitingOnceItsPushStarted(t *testing.T) {
 // cleared by a later push even when that push records nothing (the node stopped
 // being a target).
 func TestPushQueueClearsUnconfirmedWhenNothingIsPushed(t *testing.T) {
-	save := pushWaitLimit
-	pushWaitLimit = 30 * time.Millisecond
-	t.Cleanup(func() { pushWaitLimit = save })
-
 	status := NewStatus()
 	var gen atomic.Uint64
 	gen.Store(1)
@@ -288,6 +278,7 @@ func TestPushQueueClearsUnconfirmedWhenNothingIsPushed(t *testing.T) {
 		}
 		// records nothing: the node is not a target
 	})
+	q.limit = 30 * time.Millisecond
 	p := peer.NewPeer(nil, nil)
 	go q.Push("t", p)
 	waitFor(t, func() bool { return runs.Load() == 1 })
@@ -363,15 +354,11 @@ func (f *fakeSecretStore) apply() uint64 {
 }
 
 // TestSecretPushNotConfirmedIsReported: a secret apply whose push waits behind a
-// stuck one past pushWaitLimit must not read as confirmed. A secret change does not
+// stuck one past the wait limit must not read as confirmed. A secret change does not
 // move the container store's generation, so the "not confirmed" mark has to be
 // stamped with the secret's; otherwise it is dropped and the node's earlier OK
 // answers the apply. Once the stuck push ends, the owed push confirms it.
 func TestSecretPushNotConfirmedIsReported(t *testing.T) {
-	saved := pushWaitLimit
-	pushWaitLimit = 50 * time.Millisecond
-	defer func() { pushWaitLimit = saved }()
-
 	store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}}
 	secrets := &fakeSecretStore{}
 	nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
@@ -387,13 +374,13 @@ func TestSecretPushNotConfirmedIsReported(t *testing.T) {
 		}
 		return nil
 	}
-	containerLoop(context.Background(), store, secrets, nodes, status, slog.Default(), fakeAgent{send: send})
+	containerLoopTicked(context.Background(), store, secrets, nodes, status, slog.Default(), fakeAgent{send: send}, containerTiming{nil, 50 * time.Millisecond, prepareLimit})
 
 	aDone := make(chan struct{})
 	go func() { store.apply("a"); close(aDone) }()
 	<-blocked
 
-	genS := secrets.apply() // waits behind the stuck push, gives up after pushWaitLimit
+	genS := secrets.apply() // waits behind the stuck push, gives up after the wait limit
 	if err := status.ResourceErrorSince("container", genS); err == nil {
 		t.Fatal("secret apply confirmed while its push never ran")
 	}

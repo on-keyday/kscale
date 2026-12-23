@@ -261,7 +261,8 @@ func protoNumber(p string) (uint8, error) {
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
 	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
 	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big",
-	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired", "in_no_pod_ip6", "drop_unrecorded"}
+	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired", "in_no_pod_ip6", "drop_unrecorded",
+	"out_egress_lapsed"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -295,6 +296,11 @@ type Datapath struct {
 	podIP6 map[[4]byte][16]byte
 	// egress holds every pod's egress allows (netdp_egress_allow).
 	egress map[egressAllowKey]uint8
+	// maxAge is how old the declarations may be for a pod's egress, in
+	// nanoseconds (netdp_egress_max_age; no entry: no limit), confirmed when the
+	// control plane last confirmed them (netdp_confirmed; BootTime, 0: never).
+	maxAge    map[[4]byte]uint64
+	confirmed uint64
 	// names are the DNS names the pods may reach (netdp_egress_names), dns the
 	// servers whose answers give their addresses (netdp_egress_dns), dnsCfg the
 	// bounds on what is learned (egress_name.go).
@@ -399,6 +405,7 @@ func blank(logger *slog.Logger) *Datapath {
 		veths:      map[string]int{},
 		vethPod:    map[uint32]vethPod{},
 		egress:     map[egressAllowKey]uint8{},
+		maxAge:     map[[4]byte]uint64{},
 		names:      map[egressNameKey]egressName{},
 		dns:        map[egressDNSKey]bool{},
 		dnsCfg:     defaultDNSCfg,
@@ -722,6 +729,9 @@ func newFence() (*ebpf.Program, error) {
 }
 
 func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
+	if err := d.withholdLimitedLocked(coll); err != nil {
+		return err
+	}
 	return errors.Join(
 		coll.Maps["netdp_config"].Put(uint32(0), d.cfg),
 		syncSet(coll.Maps["netdp_lb_srcs"], d.lbSrcs, uint8(1)),
@@ -732,6 +742,8 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		writeVIP6(coll, d.vip6),
 		syncPodIP6(coll, d.podIP6),
 		writeFlowCfg(coll, d.flow),
+		writeConfirmed(coll, d.confirmed),
+		putMaxAge(coll, d.maxAge), // before the allows it limits; coll has no others yet
 		syncEgress(coll, d.egress),
 		d.fillNames(coll),
 		writeSNATCfg(coll, d.snat),
@@ -1034,6 +1046,9 @@ func (d *Datapath) PodReady(sandboxID string, podIP netip.Addr) error {
 	if err := d.egressErr[name]; err != nil {
 		return fmt.Errorf("netdp: egress allows not installed: %w", err)
 	}
+	if _, limited := d.maxAge[ip]; limited && !hasMaxAge(d.coll) {
+		return fmt.Errorf("netdp: %w", errNoMaxAge)
+	}
 	if d.mapsErr != nil {
 		return fmt.Errorf("netdp: last datapath sync failed: %w", d.mapsErr)
 	}
@@ -1220,6 +1235,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	veths := map[string]int{}
 	owner := map[portKey]string{}
 	egress := map[egressAllowKey]uint8{}
+	maxAge := map[[4]byte]uint64{}
 	names, dns := map[egressNameKey]egressName{}, map[egressDNSKey]bool{}
 	var peers []peerClaim
 	egressErr := map[string]error{}
@@ -1264,7 +1280,16 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		for _, lp := range ep.LocalPorts {
 			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
 		}
-		err = claimEgress(egress, ep.Name, dest.PodIP, ep.Egress)
+		err = nil
+		if ep.EgressMaxAge > 0 {
+			maxAge[dest.PodIP] = uint64(ep.EgressMaxAge.Nanoseconds())
+			if d.coll != nil && !hasMaxAge(d.coll) {
+				err = fmt.Errorf("%s: %w", ep.Name, errNoMaxAge)
+			}
+		}
+		if err == nil {
+			err = claimEgress(egress, ep.Name, dest.PodIP, ep.Egress)
+		}
 		if err == nil {
 			err = claimNames(names, dns, ep.Name, dest.PodIP, ep.Egress)
 		}
@@ -1293,7 +1318,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		keepAdoptedRemote(&ps, d.adoptedRemote, peers, ipOf, podVeth)
 	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
-	d.names, d.dns, d.podIP6 = names, dns, podIP6
+	d.names, d.dns, d.podIP6, d.maxAge = names, dns, podIP6, maxAge
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
@@ -1317,6 +1342,20 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := d.pruneNamesLocked(d.coll); err != nil {
 		mapErrs = append(mapErrs, err)
 	}
+	// The limits before the allows that they limit: no allow is added without its
+	// limit, so if one is not written, the egress stays as it is until the next sync.
+	// A limit goes only after the allows it was for. Neither holds back the allows of a
+	// node on which no pod has a limit.
+	pruned := len(mapErrs) == 0
+	limitsIn := true
+	if err := putMaxAge(d.coll, d.maxAge); err != nil {
+		mapErrs = append(mapErrs, err)
+		limitsIn = false
+	} else if pruned {
+		if err := pruneMaxAge(d.coll, d.maxAge); err != nil {
+			mapErrs = append(mapErrs, err)
+		}
+	}
 	if err := syncSet(d.coll.Maps["netdp_ports_out"], d.out, uint8(1)); err != nil {
 		errs = append(errs, err)
 	}
@@ -1332,12 +1371,14 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := syncPodIP6(d.coll, d.podIP6); err != nil {
 		errs = append(errs, err)
 	}
-	if err := syncEgress(d.coll, d.egress); err != nil {
-		mapErrs = append(mapErrs, err)
-	}
-	// Not a reason to hold every pod (mapErrs): only the names are missing.
-	if err := syncNames(d.coll, d.names, d.dns, d.dnsCfg); err != nil {
-		errs = append(errs, err)
+	if limitsIn {
+		if err := syncEgress(d.coll, d.egress); err != nil {
+			mapErrs = append(mapErrs, err)
+		}
+		// Not a reason to hold every pod (mapErrs): only the names are missing.
+		if err := syncNames(d.coll, d.names, d.dns, d.dnsCfg); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if err := syncPeers(d.coll, d.peerIn, d.peerAllow); err != nil {
 		errs = append(errs, err)
@@ -1900,6 +1941,12 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 	if err != nil {
 		return netdpmetrics.NetdpMetrics{}, err
 	}
+	var confirmed uint64
+	if at, ok, err := d.Confirmed(); err != nil {
+		return netdpmetrics.NetdpMetrics{}, err
+	} else if ok {
+		confirmed = uint64(at.Unix())
+	}
 	return netdpmetrics.NetdpMetrics{
 		InSteeredTotal:         c["in_steered"],
 		InNotLbSrcTotal:        c["in_not_lb_src"],
@@ -1932,6 +1979,8 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		OutEgressExpiredTotal:  c["out_egress_expired"],
 		InNoPodIp6Total:        c["in_no_pod_ip6"],
 		DropUnrecordedTotal:    c["drop_unrecorded"],
+		OutEgressLapsedTotal:   c["out_egress_lapsed"],
+		ConfirmedTimestamp:     confirmed,
 		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }

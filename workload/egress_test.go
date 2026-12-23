@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseEgress(t *testing.T) {
@@ -157,11 +158,24 @@ func TestValidateEgressNeedsPodNetwork(t *testing.T) {
 	}
 }
 
+func TestValidateEgressMaxAge(t *testing.T) {
+	for _, c := range []struct {
+		network string
+		age     uint32
+		ok      bool
+	}{{NetworkPod, 0, true}, {NetworkPod, 59, false}, {NetworkPod, 60, true}, {NetworkPod, 604800, true}, {NetworkPod, 604801, false},
+		{NetworkHost, 0, true}, {NetworkHost, 60, false}} {
+		if err := (Spec{Name: "a", Image: "img", Network: c.network, EgressMaxAge: c.age}).Validate(); (err == nil) != c.ok {
+			t.Errorf("network %s, egress_max_age %d: %v, want ok = %v", c.network, c.age, err, c.ok)
+		}
+	}
+}
+
 // Egress is not in the spec hash: changing it must not recreate the container.
 func TestEgressNotInSpecHash(t *testing.T) {
 	a := Spec{Name: "a", Image: "img", Network: NetworkPod}
 	b := a
-	b.Egress = []string{"tcp:203.0.113.0/24:443"}
+	b.Egress, b.EgressMaxAge = []string{"tcp:203.0.113.0/24:443"}, 60
 	if specHash(a) != specHash(b) {
 		t.Fatal("egress changed the spec hash")
 	}
@@ -171,7 +185,7 @@ func TestEndpointsCarryEgress(t *testing.T) {
 	f := newFake()
 	e := NewEngine(f, nil)
 	ctx := context.Background()
-	pod := Spec{Name: "runner", Image: "a:1", Network: NetworkPod, Egress: []string{"tcp:203.0.113.0/24:443"}}
+	pod := Spec{Name: "runner", Image: "a:1", Network: NetworkPod, Egress: []string{"tcp:203.0.113.0/24:443"}, EgressMaxAge: 90}
 	if err := applySettled(ctx, e, []Spec{pod}); err != nil {
 		t.Fatal(err)
 	}
@@ -182,5 +196,8 @@ func TestEndpointsCarryEgress(t *testing.T) {
 	want := EgressRule{Proto: "tcp", Prefix: netip.MustParsePrefix("203.0.113.0/24"), Port: 443}
 	if len(eps) != 1 || len(eps[0].Egress) != 1 || eps[0].Egress[0] != want {
 		t.Fatalf("endpoints %+v, want runner with egress %v", eps, want)
+	}
+	if eps[0].EgressMaxAge != 90*time.Second {
+		t.Fatalf("EgressMaxAge %v, want 90s", eps[0].EgressMaxAge)
 	}
 }

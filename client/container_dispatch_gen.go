@@ -180,6 +180,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			dto.Dns = l
 		}
 		dto.ImagePullSecret = args["image_pull_secret"]
+		if v, ok := args["egress_max_age"]; ok {
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil {
+				return "", fmt.Errorf("arg egress_max_age: %w", err)
+			}
+			dto.EgressMaxAge = uint32(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

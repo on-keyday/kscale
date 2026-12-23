@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -215,6 +216,10 @@ func pins(t *testing.T, dir string) []string {
 // and exits without closing anything.
 const pinChildEnv = "KSCALE_NETDP_PIN_CHILD"
 
+// pinChildMaxAgeEnv, when set, is the EgressMaxAge of that agent's pod; it then confirms
+// the declarations once.
+const pinChildMaxAgeEnv = "KSCALE_NETDP_PIN_CHILD_MAX_AGE"
+
 func TestPinChild(t *testing.T) {
 	arg := os.Getenv(pinChildEnv)
 	if arg == "" {
@@ -237,16 +242,24 @@ func TestPinChild(t *testing.T) {
 	}
 	e.vethIdx = uint32(l.Attrs().Index)
 	d := loadPinned(t, e, nil)
+	if age, err := time.ParseDuration(os.Getenv(pinChildMaxAgeEnv)); err == nil {
+		ep := pinEndpoint(t)
+		ep.EgressMaxAge = age
+		if err := d.SetEndpoints([]workload.Endpoint{ep}); err != nil {
+			t.Fatal(err)
+		}
+		confirmNow(t, d)
+	}
 	fmt.Printf("snat_port=%d\n", openSession(t, d, e))
 	os.Exit(0) // as a killed agent: nothing closed, nothing unpinned
 }
 
 // runPinChild runs the first agent in a process of its own and returns the
 // SNAT port of the session it opened.
-func runPinChild(t *testing.T, e *pinEnv) uint16 {
+func runPinChild(t *testing.T, e *pinEnv, env ...string) uint16 {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestPinChild$", "-test.v")
-	cmd.Env = append(os.Environ(), pinChildEnv+"="+e.nsPath+","+e.dir)
+	cmd.Env = append(append(os.Environ(), pinChildEnv+"="+e.nsPath+","+e.dir), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("first agent: %v\n%s", err, out)

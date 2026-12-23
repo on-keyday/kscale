@@ -157,6 +157,10 @@ type Spec struct {
 	// ("" = pull without; pullauth.go). Not part of the spec hash: it decides how
 	// the image gets here, not what runs.
 	ImagePullSecret string `json:"image_pull_secret,omitempty"`
+	// EgressMaxAge is how old, in seconds, the control plane's last confirmation of the
+	// declarations may be for Egress to be in force (0 = any age; egress.go). Not part
+	// of the spec hash: the datapath follows a change without recreating the container.
+	EgressMaxAge uint32 `json:"egress_max_age,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -293,6 +297,9 @@ func (s Spec) Validate() error {
 	if err := validateUpdateDeadline(s); err != nil {
 		return err
 	}
+	if err := validateEgressMaxAge(s); err != nil {
+		return err
+	}
 	switch s.Network {
 	case "", NetworkHost:
 		if len(s.Ports) > 0 {
@@ -347,6 +354,9 @@ type Endpoint struct {
 	LocalPorts []LocalPort
 	// Egress is what the pod may start on its own (SNATed to the node).
 	Egress []EgressRule
+	// EgressMaxAge: Egress is in force only while the control plane has confirmed
+	// the declarations within this time (0: always).
+	EgressMaxAge time.Duration
 	// PeerPorts are the ports other pods of the node may reach, and from whom.
 	PeerPorts []PeerPort
 }
@@ -573,7 +583,7 @@ func (e *Engine) ApplyAt(ctx context.Context, order PushOrder, specs []Spec) err
 }
 
 func (e *Engine) applyAtLocked(ctx context.Context, order PushOrder, specs []Spec) error {
-	if order.before(e.applied) {
+	if order.Before(e.applied) {
 		return fmt.Errorf("%w: generation %d on connection %d, but generation %d on connection %d is already applied",
 			ErrStalePush, order.Gen, order.Conn, e.applied.Gen, e.applied.Conn)
 	}
@@ -1217,8 +1227,20 @@ func imageOf(c *criapi.Container, cs *criapi.ContainerStatus) (digest, id string
 // sandbox whose status read fails or that has no IP yet is skipped (the next
 // converge retries); its error is returned alongside the rest.
 func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
+	eps, _, err := e.EndpointsOf(ctx)
+	return eps, err
+}
+
+// EndpointsOf is Endpoints with the desired set, by name, that they were made from. The
+// set is not to be written to.
+func (e *Engine) EndpointsOf(ctx context.Context) ([]Endpoint, map[string]Spec, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	eps, err := e.endpointsLocked(ctx)
+	return eps, e.desired, err
+}
+
+func (e *Engine) endpointsLocked(ctx context.Context) ([]Endpoint, error) {
 	pods, _, err := e.managed(ctx)
 	if err != nil {
 		return nil, err
@@ -1262,7 +1284,8 @@ func (e *Engine) Endpoints(ctx context.Context) ([]Endpoint, error) {
 			}
 			continue
 		}
-		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, PodIP6: ip6, Ports: ports, LocalPorts: local, Egress: egress, PeerPorts: peers})
+		out = append(out, Endpoint{Name: name, SandboxID: p.Id, PodIP: ip, PodIP6: ip6, Ports: ports, LocalPorts: local, Egress: egress,
+			EgressMaxAge: time.Duration(spec.EgressMaxAge) * time.Second, PeerPorts: peers})
 	}
 	for name := range e.problems {
 		if p := e.problems[name][AreaLocalPorts]; p != nil && p.Reason == ReasonNoPodIP && !noIP[name] {
