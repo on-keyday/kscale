@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 
@@ -68,6 +69,46 @@ func standInPortFilterDropMap(spec *ebpf.CollectionSpec) bool {
 		MaxEntries: 2,
 	}
 	return true
+}
+
+// poolFlowMapName is lb.c's pool_flow_map, the established TCP flows of the port
+// routes. Only the program uses it, so it has no field in Bindings.
+const poolFlowMapName = "pool_flow_map"
+
+// pinPoolFlowMap has the flow table loaded from its pin in pinDir, or created and
+// pinned there, so that neither a restart of the agent nor a new object forgets
+// which member a flow is on. The entries are a cache, not worth refusing the object
+// for: a pinned table of another key, value or map size is replaced by an empty
+// one, and when the pin cannot be opened the object gets a table of its own and the
+// pin stays. An object that predates the table is left as it is.
+func pinPoolFlowMap(logger *slog.Logger, spec *ebpf.CollectionSpec, pinDir string) error {
+	ms, ok := spec.Maps[poolFlowMapName]
+	if !ok {
+		return nil
+	}
+	ms.Pinning = ebpf.PinByName
+	path := filepath.Join(pinDir, poolFlowMapName)
+	m, err := ebpf.LoadPinnedMap(path, nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		ms.Pinning = ebpf.PinNone
+		logger.Warn("cannot open the pinned pool flow table; this object keeps its own, which ends with it",
+			slog.String("path", path), slog.Any("error", err))
+		return nil
+	}
+	err = ms.Compatible(m)
+	m.Close()
+	if err == nil {
+		return nil
+	}
+	logger.Warn("the pinned pool flow table is not usable by this object; starting an empty one: flows a pool change had left on their member may move",
+		slog.String("path", path), slog.Any("error", err))
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the unusable pool flow table: %w", err)
+	}
+	return nil
 }
 
 const srcIPSynCountersMapName = "src_ip_syn_counters_map"
@@ -132,7 +173,7 @@ func (b *Bindings) Close() error {
 }
 
 // BindBalancer loads obj (lb.o) into the kernel against the crypto context map
-// pinned in cryptoPinDirPath.
+// and the pool flow table pinned in cryptoPinDirPath.
 func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirPath string) (*Bindings, error) {
 	spec, err := obj.balancerSpec()
 	if err != nil {
@@ -140,6 +181,9 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 	}
 
 	spec.Maps["__crypto_ctx_map"].Pinning = ebpf.PinByName
+	if err := pinPoolFlowMap(logger, spec, cryptoPinDirPath); err != nil {
+		return nil, err
+	}
 
 	var bindings Bindings
 	if standInPortFilterDropMap(spec) {

@@ -33,7 +33,9 @@ type L4RouteDesired interface {
 // is its node's reported interface address, so the set is recomputed on a tick
 // as well as on a declaration change and on l4lb (re)connect; a node only gets a
 // push when its set actually changed. A member whose node does not resolve (not
-// connected, no bound interface yet) is left out and the others carry the port;
+// connected, no bound interface yet) is left out and the others carry the port,
+// but one whose datapath runs without its agent stays for memberHold first, and
+// one that was left out settles before it is back (member_flap.go);
 // a route with no member left is left out — the port falls back to the
 // consistent hash. That is NOT recorded as the l4lb's error: the status feeds
 // node_run's start gate, and a workload node being down must not keep the l4lb
@@ -133,9 +135,14 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 			}
 			return items[i].Port < items[j].Port
 		})
+		named := map[string]bool{}
 		for _, it := range items {
+			for _, sel := range l4route.Members(it.Node, it.Nodes) {
+				named[sel] = true
+			}
 			req.Routes = append(req.Routes, l4routeRequest(it, broker, cache, ready, &unresolved, &missing, &notReady)...)
 		}
+		ready.forgetMembers(named)
 		if startup.hold(missing, logger) {
 			return // evaluated again on the next tick, change or connect
 		}

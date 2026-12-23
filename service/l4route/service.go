@@ -90,6 +90,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 // Diff reports what keeps a declared route from working, one line per problem:
 //
 //	<name> <proto:port>: node unresolved: <selector>: <why>  (no connected node / no address: that node gets no traffic)
+//	<name> <proto:port>: node unresolved, sent to for a moment more: <selector>: <why>  (its agent may only be reconnecting)
 //	<name> <proto:port>: node not ready: <selector>: <why>  (the container that declares the port there is not up: that node gets no traffic, unless a "no node is ready" line names it)
 //	<name> <proto:port>: node readiness unknown, sent to: <selector>: <why>  (its agent does not report its containers)
 //	<name> <proto:port>: no node is ready: still sent to <node>, ...  (the last pool, or every node)

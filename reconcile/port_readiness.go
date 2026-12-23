@@ -27,10 +27,10 @@ const (
 	portReadinessRPCTimeout = 5 * time.Second
 	// portReadinessSettle is how long a container that came up must stay up
 	// before its node is ready again. Leaving a pool moves only the flows of the
-	// node that left, but joining takes about 1/N of the other nodes' flows away
-	// from them (the l4lb keeps no connection table), so a container in a crash
-	// loop must not rejoin a pool with a ready node for the moments it runs
-	// (l4route.Resolve).
+	// node that left; joining moves no established TCP flow the l4lb remembers
+	// (lb.c pool_flow_map), but takes about 1/N of the UDP flows and of the new
+	// connections. So a container in a crash loop must not rejoin a pool with a
+	// ready node for the moments it runs (l4route.Resolve).
 	portReadinessSettle = 10 * time.Second
 	// portReadinessTrust is how long a node's last answer is believed without a
 	// newer one. The agent restarts an exited container (restart=always) by
@@ -85,6 +85,7 @@ type PortReadiness struct {
 	asking   map[string]bool                // nodes with a ListContainers under way
 	failing  map[string]bool                // nodes whose last ListContainers failed (logged once)
 	pools    map[workload.Port][]netip.Addr // each port's pool in the set the l4_route loop last computed to push
+	members  map[string]memberSeen          // node selector of a route -> what it resolved to (member_flap.go)
 	onChange []func()
 }
 
@@ -120,6 +121,7 @@ func NewPortReadiness(containers ContainerDesired, cache l4route.StatSource, bro
 			return resp.Containers, nil
 		},
 		nodes: map[string]nodeSeen{}, addrs: map[string]netip.Addr{}, asking: map[string]bool{}, failing: map[string]bool{},
+		members: map[string]memberSeen{},
 	}
 }
 

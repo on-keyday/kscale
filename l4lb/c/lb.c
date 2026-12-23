@@ -368,8 +368,8 @@ __always_inline uint32_t mix32(uint32_t h) {
 // pool_flow_hash identifies a flow to a port-route pool: FNV-1a over the source
 // address (16 bytes, IPv4 v4-mapped), the source port as on the wire, and the
 // routing salt (lb_config.server_id_hash_key, big-endian) — the same salt on
-// every l4lb front, so every front picks the same member for a flow without
-// sharing state. The destination (VIP, proto, port) is the pool's key, so it
+// every l4lb front, so every front picks the same member for a new flow without
+// sharing state (what a front pinned in pool_flow_map is its own). The destination (VIP, proto, port) is the pool's key, so it
 // adds nothing. Mirrored in l4lbdrv's tests (poolFlowHash).
 __always_inline uint32_t pool_flow_hash(const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be) {
   uint8_t buf[16 + 2 + 4] = {};
@@ -398,7 +398,7 @@ __always_inline uint32_t pool_flow_hash(const struct lb_config* config, const ui
 // wins, the first in array order on a tie. A member's score does not depend on
 // the other members, so removing a member moves only the flows it had won, and
 // adding one moves only the flows it now wins (each about 1/N); the rest keep
-// their node, which matters because the l4lb keeps no connection table. A
+// their node. Established TCP flows do not move even then (pick_tcp_member). A
 // one-member pool is the pinned route of before: no hashing at all.
 __always_inline struct destination_entry* pick_pool_member(struct port_route_value* v, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be) {
   uint32_t n = v->num_members;
@@ -427,12 +427,107 @@ __always_inline struct destination_entry* pick_pool_member(struct port_route_val
   return &v->members[best];
 }
 
+// pool_flow_map remembers the member each established TCP flow of a port route
+// goes to, so a flow stays there when the pool changes, as long as the member is
+// in it (pick_tcp_member). It is a cache over pick_pool_member, never needed to
+// forward: a flow it does not hold is hashed.
+//
+// The packets that fill it come from outside, so its size is fixed and the least
+// recently used entries go first. A segment with SYN or RST adds no entry: a SYN
+// flood cannot push the established flows out. A flood of other segments can
+// (mostly one with several segments per flow: entries used once go first), and
+// then those flows are hashed again, as without the table.
+//
+// One LRU list for all CPUs: a flow keeps its entry when its packets arrive on
+// another CPU, and one busy CPU can use the whole table. Lookups take no lock.
+//
+// l4lbdrv pins it (BindBalancer), so it outlives the agent and is taken over by
+// the next object. An object with another key, value or map size starts an empty
+// one; a change of meaning that keeps the sizes needs another map name.
+#define POOL_FLOW_MAP_SIZE 65536 /* go: */
+
+struct pool_flow_key {
+  struct port_route_key route;
+  uint8_t src_addr[16]; // IPv4 as ::ffff:a.b.c.d
+  uint16_t src_port;    // network byte order
+  uint16_t pad;         // always 0 (part of the hash key)
+} PACKED;
+
+_Static_assert(sizeof(struct pool_flow_key) == 40, "pool_flow_key has no padding the verifier would call uninitialized");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LRU_HASH);
+  __uint(max_entries, POOL_FLOW_MAP_SIZE);
+  __type(key, struct pool_flow_key);
+  __type(value, uint32_t); // the member's ip_address
+} pool_flow_map SEC(".maps");
+
+// pick_tcp_member chooses the member for a TCP segment. An established flow goes
+// where pool_flow_map has it, while that member is in the pool. Everything else
+// is hashed (pick_pool_member): a new connection, a flow the table does not hold,
+// and one whose member left, which then stays at its new member.
+//
+// A SYN (without ACK) opens a connection, so it is always hashed and replaces the
+// entry an earlier connection with the same source address and port left; else a
+// client that reuses its ports would never reach a new member. The entry itself is
+// added by the first segment after the SYN. If the pool changes between the two,
+// that handshake can fail; the price for a table that SYNs cannot fill.
+// The other price: nothing here can tell a forged SYN, so one with the address and
+// port of an established flow puts that flow back on its hashed member. That moves
+// it only if the pool changed since it opened, as every such flow moved without
+// the table.
+//
+// One-member routes are remembered too: their flows must stay when a second
+// member joins.
+__always_inline struct destination_entry* pick_tcp_member(struct port_route_value* v, const struct port_route_key* route, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, uint8_t tcp_flags) {
+  struct pool_flow_key key = {};
+  key.route = *route;
+  if (src_is_v6) {
+    __builtin_memcpy(key.src_addr, src_addr, 16);
+  } else {
+    key.src_addr[10] = 0xff;
+    key.src_addr[11] = 0xff;
+    __builtin_memcpy(&key.src_addr[12], src_addr, 4);
+  }
+  key.src_port = src_port_be;
+  uint32_t* pinned = bpf_map_lookup_elem(&pool_flow_map, &key);
+  if (pinned && (tcp_flags & (TH_SYN | TH_ACK)) != TH_SYN) {
+    uint32_t ip = *pinned;
+    uint32_t n = v->num_members;
+    for (uint32_t i = 0; i < PORT_ROUTE_POOL_MAX; ++i) {
+      if (i >= n) {
+        break;
+      }
+      if (v->members[i].ip_address == ip) {
+        return &v->members[i];
+      }
+    }
+  }
+  struct destination_entry* dest = pick_pool_member(v, config, src_addr, src_is_v6, src_port_be);
+  if (!dest) {
+    return NULL;
+  }
+  uint32_t ip = dest->ip_address;
+  if (pinned) {
+    // By key, not through the pointer: the table reuses an evicted entry at once,
+    // for another flow.
+    if (*pinned != ip) {
+      bpf_map_update_elem(&pool_flow_map, &key, &ip, BPF_EXIST);
+    }
+  } else if ((tcp_flags & (TH_SYN | TH_RST)) == 0) {
+    // On failure the flow stays hashed; its next segment tries again.
+    bpf_map_update_elem(&pool_flow_map, &key, &ip, BPF_ANY);
+  }
+  return dest;
+}
+
 // lookup_port_route returns the destination a port route gives this packet
 // ((vip16, proto, port_be) from the source src_addr:src_port_be), or NULL when
 // no route forwards it (the caller falls back to its normal balancing). It sets
 // *filtered (and counts the drop) when the port filter is enforced on the VIP
-// and the (VIP, proto, port) has no entry: the caller drops the packet.
-__always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16, uint16_t port_be, uint8_t proto, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, struct stat_counters* c, bool* filtered) {
+// and the (VIP, proto, port) has no entry: the caller drops the packet. tcp_flags
+// is the TCP flags byte (0 for UDP, whose flows are always hashed).
+__always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16, uint16_t port_be, uint8_t proto, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, uint8_t tcp_flags, struct stat_counters* c, bool* filtered) {
   struct port_route_key key = {};
   __builtin_memcpy(key.vip, vip16, sizeof(key.vip));
   key.port = port_be;
@@ -449,7 +544,9 @@ __always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16
   if (v->action != PORT_ROUTE_ACTION_FORWARD) {
     return NULL; // ALLOW (or an action this object does not know): balance as usual
   }
-  struct destination_entry* dest = pick_pool_member(v, config, src_addr, src_is_v6, src_port_be);
+  struct destination_entry* dest = proto == IPPROTO_TCP
+      ? pick_tcp_member(v, &key, config, src_addr, src_is_v6, src_port_be, tcp_flags)
+      : pick_pool_member(v, config, src_addr, src_is_v6, src_port_be);
   if (!dest) {
     return NULL;
   }
@@ -1484,7 +1581,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       // popcache backends. With the port filter on, an undeclared port is
       // dropped here.
       bool filtered = false;
-      *dest = lookup_port_route(vip16, tcp->dest, IPPROTO_TCP, config, src_addr, ether_type == htons(ETH_P_IPV6), tcp->source, c, &filtered);
+      *dest = lookup_port_route(vip16, tcp->dest, IPPROTO_TCP, config, src_addr, ether_type == htons(ETH_P_IPV6), tcp->source, TCP_FLAGS(tcp), c, &filtered);
       if (filtered) {
         EXIT(XDP_DROP);
       }
@@ -1514,7 +1611,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       // QUIC (it may even be empty).
       // With the port filter on, an undeclared port is dropped here.
       bool filtered = false;
-      *dest = lookup_port_route(vip16, udp->dest, IPPROTO_UDP, config, src_addr, ether_type == htons(ETH_P_IPV6), udp->source, c, &filtered);
+      *dest = lookup_port_route(vip16, udp->dest, IPPROTO_UDP, config, src_addr, ether_type == htons(ETH_P_IPV6), udp->source, 0, c, &filtered);
       if (filtered) {
         EXIT(XDP_DROP);
       }

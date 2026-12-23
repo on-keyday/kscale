@@ -986,12 +986,13 @@ resources:
     # members are node plus nodes (at most 16, no wildcards): with one member every
     # packet goes there; with more the l4lb picks a member per flow by rendezvous
     # hashing on the source address and port, so a flow keeps its node; a member
-    # leaving moves only its own flows and one joining takes about 1/N of the
-    # others (the TCP connections moved break: the l4lb keeps no connection
-    # table). At most 128 routes. Upgrade every l4lb before declaring a route with
+    # leaving moves only its own flows (the TCP connections moved break) and one
+    # joining takes about 1/N of the new ones: each l4lb remembers where its 65536
+    # most recently used TCP flows go, and hashes the others and UDP. At most 128 routes. Upgrade every l4lb before declaring a route with
     # more than one node: an older l4lb refuses the whole set. A member that does
     # not resolve (not connected, no address) is left out and the rest share the
-    # port; when none resolves the port falls back to the popcache hash. Every
+    # port (a workload or net node, whose datapath runs without its agent, after
+    # 20 s), and settles for 10 s when it is back; when none resolves the port falls back to the popcache hash. Every
     # l4lb gets the FULL route set
     # (DataplaneService.SetPortRoutes -> XDP port_route_map, keyed by (VIP, proto,
     # port) for every VIP it serves). The router ACL is still open_port's job; diff

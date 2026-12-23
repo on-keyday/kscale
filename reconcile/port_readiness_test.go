@@ -485,3 +485,135 @@ func TestPortReadinessRunHang(t *testing.T) {
 		f.want("g2 answered", prBoth)
 	})
 }
+
+// gone2 disconnects g2's workload agent as the control plane sees it: out of the
+// broker, its stats dropped.
+func (f *prFixture) gone2() {
+	f.t.Helper()
+	f.leave2()
+	for i := 0; len(f.b.List("workload")) != 1; i++ {
+		if i > 1000 {
+			f.t.Fatal("g2's workload agent never left the broker")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	delete(f.cache, prW2)
+}
+
+func (f *prFixture) back2() {
+	c := &l4Conn{done: make(chan struct{})}
+	f.leave2 = sync.OnceFunc(func() { close(c.done) })
+	f.t.Cleanup(f.leave2)
+	f.cache[prW2] = l4Batch(2)
+	f.b.Add("workload", peer.NewPeer(l4Client{c}, access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(prW2), nil))))
+}
+
+// TestMemberFlap: a member whose agent is away for less than memberHold stays in
+// the pool; one away for longer is left out, and is back only after it has
+// resolved for memberSettle, counted anew when it goes away in between.
+func TestMemberFlap(t *testing.T) {
+	f := newPRFixture(t, "workload/g1", "workload/g2")
+	f.join()
+	f.pass()
+	f.want("both", prBoth)
+
+	f.gone2()
+	f.change()
+	f.now = f.now.Add(memberHold - time.Second)
+	f.change()
+	f.want("g2 away for a moment", prBoth)
+	tg, err := l4route.Resolve(f.routes.items[0], f.b, f.cache, f.ready)
+	if notes := strings.Join(tg.NotReadyNotes("web"), "\n"); err != nil || len(tg.Unresolved) != 0 || !strings.Contains(notes, "web: node unresolved, sent to for a moment more: workload/g2: no connected node") {
+		t.Fatalf("target = %+v, %v; notes:\n%s", tg, err, notes)
+	}
+	f.back2()
+	f.want("g2 reconnected in time", prBoth)
+
+	f.gone2()
+	f.change()
+	f.now = f.now.Add(memberHold)
+	f.change()
+	f.want("g2 away for long", prBoth, prOne)
+
+	f.back2()
+	f.now = f.now.Add(memberSettle - time.Second)
+	f.change()
+	f.want("g2 back, not settled", prBoth, prOne)
+	f.gone2()
+	f.change()
+	f.want("g2 away again while settling", prBoth, prOne)
+	f.back2()
+	f.now = f.now.Add(memberSettle - time.Second)
+	f.change()
+	f.want("g2 settles anew", prBoth, prOne)
+	f.now = f.now.Add(time.Second)
+	f.change()
+	f.want("g2 settled", prBoth, prOne, prBoth)
+}
+
+// TestMemberFlapContainerDown: a member that is held is still judged by its
+// container, and one that settles joins at once when no other member is ready.
+func TestMemberFlapContainerDown(t *testing.T) {
+	f := newPRFixture(t, "workload/g1", "workload/g2")
+	f.join()
+	f.states[prW2] = "EXITED"
+	f.pass()
+	f.gone2()
+	f.change()
+	f.want("g2 down, then away", prOne)
+
+	f.now = f.now.Add(memberHold)
+	f.change()
+	f.states[prW2] = "RUNNING"
+	f.back2()
+	f.pass()
+	f.states[prW1] = "EXITED"
+	f.pass()
+	f.want("g1 exits while g2 settles", prOne, prTwo)
+}
+
+// TestMemberFlapAlone: the only node of a route joins at once when it is back, and
+// a short absence right after does not take the route away.
+func TestMemberFlapAlone(t *testing.T) {
+	f := newPRFixture(t, "workload/g2")
+	f.join()
+	f.pass()
+	f.want("g2", prTwo)
+	f.gone2()
+	f.change()
+	f.now = f.now.Add(memberHold)
+	f.change()
+	f.want("g2 gone", prTwo, []string{})
+	f.back2()
+	f.want("g2 back", prTwo, []string{}, prTwo)
+	f.gone2()
+	f.change()
+	f.want("g2 away for a moment", prTwo, []string{}, prTwo)
+}
+
+// TestMemberFlapAgentIsTheService: a popcache node is left out as soon as its
+// agent is gone, since the agent is what serves.
+func TestMemberFlapAgentIsTheService(t *testing.T) {
+	f := newPRFixture(t, "workload/g1", "popcache/p1")
+	const p1 = "p1.popcache.dp.system.kscale.local"
+	f.join()
+	f.cache[p1] = l4Batch(3)
+	f.b.Add("popcache", l4Peer(t, p1))
+	f.pass()
+	both := []string{"198.51.100.1", "198.51.100.3"}
+	f.want("both", both)
+	delete(f.cache, p1)
+	f.change()
+	f.want("p1 gone", both, prOne)
+	f.cache[p1] = l4Batch(3)
+	f.change()
+	f.want("p1 back, not settled", both, prOne)
+	f.now = f.now.Add(memberSettle)
+	f.change()
+	f.want("p1 settled", both, prOne, both)
+	f.routes.items = nil
+	f.change()
+	if len(f.ready.members) != 0 {
+		t.Errorf("members no route names are remembered: %v", f.ready.members)
+	}
+}

@@ -303,6 +303,8 @@ func (d downAt) PortState(addr netip.Addr, _ string, _ uint16) (PortState, strin
 }
 
 func (d downAt) LastPool(string, uint16) []netip.Addr { return nil }
+func (d downAt) Resolved(string, Member) string       { return "" }
+func (d downAt) Unresolved(string) (Member, bool)     { return Member{}, false }
 
 // withLast is downAt after a pool was sent.
 type withLast struct {

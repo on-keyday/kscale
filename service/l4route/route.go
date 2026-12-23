@@ -138,6 +138,12 @@ type Readiness interface {
 	// LastPool is the addresses of the pool last computed for the l4lbs for
 	// (proto, port) (nil: none yet, as after the control plane started).
 	LastPool(proto string, port uint16) []netip.Addr
+	// Resolved is told that sel names m now. settling says why m must not join a
+	// pool with a ready member yet: it was left out and came back too recently.
+	Resolved(sel string, m Member) (settling string)
+	// Unresolved is told that sel does not resolve now, and returns the member it
+	// named before while that one is to stay in the pool.
+	Unresolved(sel string) (m Member, stay bool)
 }
 
 // Member is one node of a route, resolved to the address the l4lb sends to.
@@ -155,6 +161,9 @@ type Target struct {
 	// Unresolved says, per member left out because its node or address is not
 	// known, why ("<selector>: <reason>").
 	Unresolved []string
+	// Held lists the members in Members that do not resolve now and stay for a
+	// moment at their last address, with the reason they do not.
+	Held []string
 	// NotReady says the same per member that resolves but whose receiver of the
 	// port is not up, or not for long enough. They are left out of Members,
 	// unless FailOpen keeps them.
@@ -175,6 +184,10 @@ type Target struct {
 // (listed in Unresolved) and the rest carry the port; a second selector for a
 // node already a member adds nothing (and is not listed). Resolve fails only
 // when no member resolves.
+//
+// With ready, a member that stops resolving may stay for a moment at its last
+// address (Held), and one that was left out counts as PortSettling at first when it
+// resolves again (Readiness.Resolved).
 //
 // Of the members that resolve, those whose receiver of the port is not up are
 // left out too (NotReady; ready nil: not judged). One that just came up
@@ -209,17 +222,20 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	var reasons []string
 	count := map[PortState]int{}
 	for _, sel := range Members(it.Node, it.Nodes) {
-		p, err := broker.Resolve(sel)
-		if err != nil {
+		m, err := resolveMember(sel, broker, cache)
+		held, settling := false, ""
+		if ready != nil {
+			if err == nil {
+				settling = ready.Resolved(sel, m)
+			} else if last, stay := ready.Unresolved(sel); stay {
+				m, held = last, true
+			}
+		}
+		if err != nil && !held {
 			t.Unresolved = append(t.Unresolved, fmt.Sprintf("%s: %v", sel, err))
 			continue
 		}
-		cn := p.CommonName()
-		dest, err := NodeAddr(cache.Get(cn))
-		if err != nil {
-			t.Unresolved = append(t.Unresolved, fmt.Sprintf("%s: node %s: %v", sel, cn, err))
-			continue
-		}
+		cn, dest := m.Node, m.Dest
 		if nodes[cn] {
 			continue // two selectors for one node: one member
 		}
@@ -229,11 +245,16 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 		}
 		nodes[cn] = true
 		addrs[dest.IPAddr] = cn
-		m := Member{Node: cn, Dest: dest}
+		if held {
+			t.Held = append(t.Held, fmt.Sprintf("%s: %v", sel, err))
+		}
 		t.Members = append(t.Members, m)
 		state, reason := PortReady, ""
 		if ready != nil {
 			state, reason = ready.PortState(dest.IPAddr, proto, port)
+		}
+		if settling != "" && state < PortSettling {
+			state, reason = PortSettling, settling
 		}
 		states = append(states, state)
 		reasons = append(reasons, fmt.Sprintf("%s: %s", sel, reason))
@@ -273,10 +294,27 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	return t, nil
 }
 
+// resolveMember is the one connected node sel names and its reported address.
+func resolveMember(sel string, broker *dpbroker.Broker, cache StatSource) (Member, error) {
+	p, err := broker.Resolve(sel)
+	if err != nil {
+		return Member{}, err
+	}
+	cn := p.CommonName()
+	dest, err := NodeAddr(cache.Get(cn))
+	if err != nil {
+		return Member{}, fmt.Errorf("node %s: %w", cn, err)
+	}
+	return Member{Node: cn, Dest: dest}, nil
+}
+
 // NotReadyNotes is the diff lines about members that are not ready, or not known
-// to be, each starting with prefix.
+// to be, or do not resolve and stay for a moment, each starting with prefix.
 func (t Target) NotReadyNotes(prefix string) []string {
 	var out []string
+	for _, u := range t.Held {
+		out = append(out, fmt.Sprintf("%s: node unresolved, sent to for a moment more: %s", prefix, u))
+	}
 	for _, u := range t.NotReady {
 		out = append(out, fmt.Sprintf("%s: node not ready: %s", prefix, u))
 	}

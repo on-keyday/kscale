@@ -106,6 +106,7 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceAc
 //	<service>: no connected connector: ports closed
 //	net_service/<service> <proto:port>: denied by policy | already routed by <x> | ...: not routed
 //	net_service/<service> <proto:port>: node unresolved: <selector>: <why>
+//	net_service/<service> <proto:port>: node unresolved, sent to for a moment more: <selector>: <why>
 //	net_service/<service> <proto:port>: node not ready: <selector>: <why>
 //	net_service/<service> <proto:port>: node readiness unknown, sent to: <selector>: <why>
 //	net_service/<service> <proto:port>: no node is ready: still sent to <node>, ...
