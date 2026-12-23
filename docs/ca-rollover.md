@@ -24,7 +24,11 @@ It is done in stages. Stage 0 is implemented; the later stages are a design only
 - **Client → CP.** The client sends its leaf certificate and a transcript
   signature. The CP verifies the leaf against its CA (`CA.VerifyCertificate`) and
   checks that it is the certificate its storage holds for that name (serial and hash),
-  or the one that name last renewed with, until the new one is presented.
+  or the one that name last renewed with, until the new one is presented. A CP rolled
+  back to a binary that compared the serial only cannot read what this one stored about
+  a renewal that was not completed: a node that had not saved its new certificate by
+  then is refused and has to enroll again. Nodes with their current certificate are not
+  affected.
 - **Renewal** (`update_cert`). After the handshake the CP signs a new leaf, and the
   client verifies it against its trust anchors before saving it.
 - **Bootstrap.** The client accepts the self-signed certificate the CP presents if
