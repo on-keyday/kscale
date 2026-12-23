@@ -51,10 +51,12 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActio
 		return nil, err
 	}
 	obj := &pbaccess.ResourceL4RouteActionGetResponseDTO{
-		Name:  req.Name,
-		Port:  req.Port,
-		Node:  req.Node,
-		Nodes: req.Nodes,
+		Name:         req.Name,
+		Port:         req.Port,
+		Node:         req.Node,
+		Nodes:        req.Nodes,
+		AllowSources: req.AllowSources,
+		DenySources:  req.DenySources,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -62,11 +64,13 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActio
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceL4RouteActionApplyResponseDTO{
-		Name:     req.Name,
-		Port:     req.Port,
-		Node:     req.Node,
-		Nodes:    req.Nodes,
-		Revision: obj.Revision,
+		Name:         req.Name,
+		Port:         req.Port,
+		Node:         req.Node,
+		Nodes:        req.Nodes,
+		Revision:     obj.Revision,
+		AllowSources: req.AllowSources,
+		DenySources:  req.DenySources,
 	}
 	h.mu.Unlock()
 	h.notify()

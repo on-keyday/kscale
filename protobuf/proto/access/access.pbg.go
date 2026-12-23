@@ -16554,6 +16554,8 @@ type ResourceL4RouteActionApplyArgsDTO struct {
 	Nodes          []string `json:"nodes,omitempty"`
 	ExpectRevision uint64   `json:"expect_revision,omitempty"`
 	ExpectAbsent   bool     `json:"expect_absent,omitempty"`
+	AllowSources   []string `json:"allow_sources,omitempty"`
+	DenySources    []string `json:"deny_sources,omitempty"`
 }
 
 func (p *ResourceL4RouteActionApplyArgsDTO) Read(data io.Reader) error {
@@ -16607,6 +16609,26 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 8:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -16664,6 +16686,26 @@ func (p *ResourceL4RouteActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) error
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 8:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -16718,6 +16760,26 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ExpectAbsent unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ExpectAbsent = (*val).Value != 0
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 8:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -16786,6 +16848,24 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -16844,6 +16924,24 @@ func (p *ResourceL4RouteActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error 
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -16916,6 +17014,28 @@ func (p *ResourceL4RouteActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -55701,11 +55821,13 @@ func (p *ResourceL4LbObjectActionListResponseDTO) Append(w []byte) ([]byte, erro
 }
 
 type ResourceL4RouteActionApplyResponseDTO struct {
-	Name     string   `json:"name,omitempty"`
-	Port     string   `json:"port,omitempty"`
-	Node     string   `json:"node,omitempty"`
-	Nodes    []string `json:"nodes,omitempty"`
-	Revision uint64   `json:"revision,omitempty"`
+	Name         string   `json:"name,omitempty"`
+	Port         string   `json:"port,omitempty"`
+	Node         string   `json:"node,omitempty"`
+	Nodes        []string `json:"nodes,omitempty"`
+	Revision     uint64   `json:"revision,omitempty"`
+	AllowSources []string `json:"allow_sources,omitempty"`
+	DenySources  []string `json:"deny_sources,omitempty"`
 }
 
 func (p *ResourceL4RouteActionApplyResponseDTO) Read(data io.Reader) error {
@@ -55753,6 +55875,26 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -55804,6 +55946,26 @@ func (p *ResourceL4RouteActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -55852,6 +56014,26 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -55906,6 +56088,24 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -55950,6 +56150,24 @@ func (p *ResourceL4RouteActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -56006,6 +56224,28 @@ func (p *ResourceL4RouteActionApplyResponseDTO) Append(w []byte) ([]byte, error)
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -56256,11 +56496,13 @@ func (p *ResourceL4RouteActionDiffResponseDTO) Append(w []byte) ([]byte, error) 
 }
 
 type ResourceL4RouteActionGetResponseDTO struct {
-	Name     string   `json:"name,omitempty"`
-	Port     string   `json:"port,omitempty"`
-	Node     string   `json:"node,omitempty"`
-	Nodes    []string `json:"nodes,omitempty"`
-	Revision uint64   `json:"revision,omitempty"`
+	Name         string   `json:"name,omitempty"`
+	Port         string   `json:"port,omitempty"`
+	Node         string   `json:"node,omitempty"`
+	Nodes        []string `json:"nodes,omitempty"`
+	Revision     uint64   `json:"revision,omitempty"`
+	AllowSources []string `json:"allow_sources,omitempty"`
+	DenySources  []string `json:"deny_sources,omitempty"`
 }
 
 func (p *ResourceL4RouteActionGetResponseDTO) Read(data io.Reader) error {
@@ -56308,6 +56550,26 @@ func (p *ResourceL4RouteActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -56359,6 +56621,26 @@ func (p *ResourceL4RouteActionGetResponseDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -56407,6 +56689,26 @@ func (p *ResourceL4RouteActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field AllowSources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.AllowSources = append(p.AllowSources, tmp)
+			}
+		case 7:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DenySources unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DenySources = append(p.DenySources, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -56461,6 +56763,24 @@ func (p *ResourceL4RouteActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceL4RouteActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -56505,6 +56825,24 @@ func (p *ResourceL4RouteActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) erro
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -56561,6 +56899,28 @@ func (p *ResourceL4RouteActionGetResponseDTO) Append(w []byte) ([]byte, error) {
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.AllowSources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	for _, v := range p.DenySources {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

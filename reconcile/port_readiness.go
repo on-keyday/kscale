@@ -165,12 +165,12 @@ func (r *PortReadiness) drains() *NodeDrains {
 
 // setPools records the set the l4_route loop is about to push, for LastPool. The slices are
 // not changed afterwards.
-func (r *PortReadiness) setPools(req *pb.DataplaneServiceSetPortRoutesRequest) {
+func (r *PortReadiness) setPools(routes []*pb.PortRoute) {
 	if r == nil {
 		return
 	}
 	pools := map[workload.Port][]netip.Addr{}
-	for _, rt := range req.Routes {
+	for _, rt := range routes {
 		if a, err := netip.ParseAddr(rt.Dest.IpAddr); err == nil {
 			k := workload.Port{Proto: rt.Proto, Port: uint16(rt.Port)}
 			pools[k] = append(pools[k], a)

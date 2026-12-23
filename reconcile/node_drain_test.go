@@ -330,7 +330,7 @@ func TestDrainPushFailed(t *testing.T) {
 	routes := &l4Store{items: []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: "web", Port: "tcp:8081", Nodes: []string{"workload/g1", "workload/g2"}}}}
 	var fail error
 	var last []string
-	push := func(_ context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetPortRoutesRequest) error {
+	push := func(_ context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
 		if fail == nil {
 			last = nil
 			for _, r := range req.Routes {
@@ -375,7 +375,7 @@ func TestDrainWhilePushing(t *testing.T) {
 	routes := &l4Store{items: []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: "web", Port: "tcp:8081", Nodes: []string{"workload/g1", "workload/g2", "workload/g3"}}}}
 	block := false // read and written by pushes, one at a time, and before they start
 	entered, release := make(chan string), make(chan struct{})
-	push := func(_ context.Context, p *peer.Peer, _ *pb.DataplaneServiceSetPortRoutesRequest) error {
+	push := func(_ context.Context, p *peer.Peer, _ *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
 		if block {
 			entered <- p.CommonName()
 			<-release

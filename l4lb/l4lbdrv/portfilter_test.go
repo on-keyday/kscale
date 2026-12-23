@@ -173,7 +173,7 @@ func TestL4LBPortFilter(t *testing.T) {
 	if !lb.PortFilterSupported() {
 		t.Fatal("../c/lb.o has no port_filter_drop_map")
 	}
-	if err := lb.UpdatePortRoutes([]PortRoute{{Proto: syscall.IPPROTO_TCP, Port: 8443, Dest: gpu}}); err != nil {
+	if err := lb.UpdatePortRoutes([]PortRoute{{Proto: syscall.IPPROTO_TCP, Port: 8443, Dest: gpu}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -293,7 +293,7 @@ func TestL4LBPortFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectDrop(t, "tcp 443 after removal", pkt(t, false, pfVIP4, 443))
-	if err := lb.UpdatePortRoutes(nil); err != nil {
+	if err := lb.UpdatePortRoutes(nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	expectDrop(t, "tcp 8443 after the route is removed", pkt(t, false, pfVIP4, 8443))

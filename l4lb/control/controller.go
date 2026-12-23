@@ -41,7 +41,7 @@ type Driver interface {
 	UpdateVIP(vip netip.Addr, icmpEcho bool) error
 	UpdateDestinations(dests l4lbdrv.DestinationEntries) error
 	SyncSecret(secret []byte, logger *slog.Logger) error
-	UpdatePortRoutes(routes []l4lbdrv.PortRoute) error
+	UpdatePortRoutes(routes []l4lbdrv.PortRoute, policies []l4lbdrv.SourcePolicy) error
 	UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error
 	UpdatePortFilter(f *l4lbdrv.PortFilter) error
 	Sync() error
@@ -83,6 +83,14 @@ type portFilterStatSource interface {
 }
 
 var _ portFilterStatSource = (*l4lbdrv.L4LB)(nil)
+
+// sourcePolicyStatSource is the source policies' drop count, read apart from
+// statSource like the port filter's.
+type sourcePolicyStatSource interface {
+	SourcePolicyDrops() (tcp, udp uint64, err error)
+}
+
+var _ sourcePolicyStatSource = (*l4lbdrv.L4LB)(nil)
 
 // attachReporter says what is wrong with the program's attachment to the interface
 // ("": nothing); the stub driver attaches nothing and does not have it.
@@ -345,24 +353,33 @@ func (c *Controller) UpdateDestinations(dests []stat.DestEntry) error {
 // SetPortRoutes stages (before start) or applies (after) the port routes: the
 // (proto, port)s sent to one node, or per flow to a pool of nodes (several
 // routes with the same (proto, port)), instead of the popcache backends (the
-// l4_route resource). The staged set is part of the dynamic config, so a driver
-// rebuilt by Start or SetBalancerObject programs it too.
-func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute) error {
+// l4_route resource), and with them which sources may send to a port (policies; a port
+// without one takes every source). The staged set is part of the dynamic config, so a
+// driver rebuilt by Start or SetBalancerObject programs it too. With a balancer object
+// that predates source policies the set is still staged, and the error says that the
+// routes with a policy are not forwarded.
+func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute, policies []dataplane.SourcePolicy) error {
 	out := make([]l4lbdrv.PortRoute, 0, len(routes))
 	for _, r := range routes {
-		var proto uint8
-		switch r.Proto {
-		case "tcp":
-			proto = syscall.IPPROTO_TCP
-		case "udp":
-			proto = syscall.IPPROTO_UDP
-		default:
-			return fmt.Errorf("l4lb: port route %s:%d: protocol must be tcp or udp", r.Proto, r.Port)
+		proto, err := ipProto(r.Proto)
+		if err != nil {
+			return fmt.Errorf("l4lb: port route %s:%d: %w", r.Proto, r.Port, err)
 		}
 		out = append(out, l4lbdrv.PortRoute{Proto: proto, Port: r.Port,
 			Dest: l4lbdrv.DestinationEntry{IPAddr: r.Dest.IPAddr, HardwareAddr: r.Dest.HardwareAddr}})
 	}
 	if err := l4lbdrv.ValidatePortRoutes(out); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
+	pols := make([]l4lbdrv.SourcePolicy, 0, len(policies))
+	for _, p := range policies {
+		proto, err := ipProto(p.Proto)
+		if err != nil {
+			return fmt.Errorf("l4lb: source policy %s:%d: %w", p.Proto, p.Port, err)
+		}
+		pols = append(pols, l4lbdrv.SourcePolicy{Proto: proto, Port: p.Port, Allow: p.Allow, Deny: p.Deny})
+	}
+	if err := l4lbdrv.ValidateSourcePolicies(pols); err != nil {
 		return fmt.Errorf("l4lb: %w", err)
 	}
 	c.mu.Lock()
@@ -372,11 +389,26 @@ func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute) error {
 	if err := l4lbdrv.ValidatePortTable(out, c.dyn.PortFilter); err != nil {
 		return fmt.Errorf("l4lb: %w", err)
 	}
-	c.dyn.PortRoutes = out
+	c.dyn.PortRoutes, c.dyn.SourcePolicies = out, pols
 	if c.drv == nil {
 		return nil
 	}
-	return c.drv.UpdatePortRoutes(out)
+	err := c.drv.UpdatePortRoutes(out, pols)
+	if errors.Is(err, l4lbdrv.ErrSourcePolicyUnsupported) {
+		return fmt.Errorf("l4lb: %w: %w", dataplane.ErrSourcePolicyWithheld, err)
+	}
+	return err
+}
+
+// ipProto is the IP protocol number of "tcp" or "udp".
+func ipProto(name string) (uint8, error) {
+	switch name {
+	case "tcp":
+		return syscall.IPPROTO_TCP, nil
+	case "udp":
+		return syscall.IPPROTO_UDP, nil
+	}
+	return 0, errors.New("protocol must be tcp or udp")
 }
 
 // SetSourceBlocks stages (before start) or applies (after) the source blocks:
@@ -411,14 +443,9 @@ func (c *Controller) SetPortFilter(vips []dataplane.PortFilterVIP) error {
 	for _, v := range vips {
 		fv := l4lbdrv.PortFilterVIP{VIP: v.VIP, Allow: make([]l4lbdrv.PortFilterPort, 0, len(v.Ports))}
 		for _, p := range v.Ports {
-			var proto uint8
-			switch p.Proto {
-			case "tcp":
-				proto = syscall.IPPROTO_TCP
-			case "udp":
-				proto = syscall.IPPROTO_UDP
-			default:
-				return fmt.Errorf("l4lb: port filter %s: %s:%d: protocol must be tcp or udp", v.VIP, p.Proto, p.Port)
+			proto, err := ipProto(p.Proto)
+			if err != nil {
+				return fmt.Errorf("l4lb: port filter %s: %s:%d: %w", v.VIP, p.Proto, p.Port, err)
 			}
 			fv.Allow = append(fv.Allow, l4lbdrv.PortFilterPort{Proto: proto, Port: p.Port})
 		}
@@ -661,6 +688,15 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		}
 		pfDrops = tcp + udp
 	}
+	var spDrops uint64
+	if sp, ok := c.drv.(sourcePolicyStatSource); ok {
+		tcp, udp, err := sp.SourcePolicyDrops()
+		if err != nil {
+			c.logf("get source policy drop counts", err)
+			return nil
+		}
+		spDrops = tcp + udp
+	}
 	var fnForwarded, fnDropped uint64
 	if fn, ok := c.drv.(fragNeededStatSource); ok {
 		if fnForwarded, fnDropped, err = fn.FragNeededCounts(); err != nil {
@@ -682,6 +718,7 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		XdpAttachError:                      c.attachProblemLocked(),
 		PathProbes:                          probes,
 		PathProbeError:                      probeErr,
+		SourcePolicyDropTotal:               spDrops,
 	}
 	c.promMetrics.L4lbEbpfEnabled = true
 	c.promMetrics.UpdateL4lbStat(&newStat)
@@ -985,8 +1022,8 @@ func (s *StubDriver) SyncSecret(secret []byte, _ *slog.Logger) error {
 	s.logger.Info("l4lb stub: SyncSecret", "bytes", len(secret))
 	return nil
 }
-func (s *StubDriver) UpdatePortRoutes(routes []l4lbdrv.PortRoute) error {
-	s.logger.Info("l4lb stub: UpdatePortRoutes", "routes", routes)
+func (s *StubDriver) UpdatePortRoutes(routes []l4lbdrv.PortRoute, policies []l4lbdrv.SourcePolicy) error {
+	s.logger.Info("l4lb stub: UpdatePortRoutes", "routes", routes, "source_policies", policies)
 	return nil
 }
 func (s *StubDriver) UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error {

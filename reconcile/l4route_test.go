@@ -16,6 +16,7 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
+	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	framewire "github.com/on-keyday/kscale/rpc/wire"
 	"github.com/on-keyday/kscale/service/connector"
@@ -80,7 +81,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "net/g9") {
 		t.Fatalf("unresolved = %q", unresolved)
 	}
-	full := fingerprint(&pb.DataplaneServiceSetPortRoutesRequest{Routes: routes})
+	full := fingerprint(&pb.DataplaneServiceSetFilteredPortRoutesRequest{Routes: routes})
 
 	delete(cache, "g2.net.dp.system.kscale.local") // g2 stops reporting an address
 	unresolved = nil
@@ -88,7 +89,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 	if len(routes) != 2 || routes[0].Dest.IpAddr != "198.51.100.1" || routes[1].Dest.IpAddr != "198.51.100.3" {
 		t.Fatalf("routes without g2 = %v", routes)
 	}
-	if fingerprint(&pb.DataplaneServiceSetPortRoutesRequest{Routes: routes}) == full {
+	if fingerprint(&pb.DataplaneServiceSetFilteredPortRoutesRequest{Routes: routes}) == full {
 		t.Fatal("the fingerprint did not change when a member left")
 	}
 
@@ -204,7 +205,7 @@ func l4Pushes(t *testing.T, grace time.Duration, now func() time.Time) (b *dpbro
 	store := &l4Store{items: []*pbaccess.ResourceL4RouteActionGetResponseDTO{
 		{Name: "web", Port: "tcp:8081", Nodes: []string{"net/g1", "net/g2"}},
 	}}
-	push := func(_ context.Context, p *peer.Peer, req *pb.DataplaneServiceSetPortRoutesRequest) error {
+	push := func(_ context.Context, p *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
 		var dests []string
 		for _, r := range req.Routes {
 			dests = append(dests, r.Dest.IpAddr)
@@ -290,7 +291,7 @@ func TestL4RouteOldAgent(t *testing.T) {
 	const lb = "old.l4lb.dp.system.kscale.local"
 	b, cache, status := dpbroker.New(), l4Stats{}, NewStatus()
 	store := &l4Store{}
-	push := func(context.Context, *peer.Peer, *pb.DataplaneServiceSetPortRoutesRequest) error {
+	push := func(context.Context, *peer.Peer, *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
 		return &rpc.RPCError{Status: framewire.RPCStatus_Unimplemented}
 	}
 	l4routeLoop(t.Context(), store, cache, nil, b, status, newStartupHold(time.Now(), 0, time.Now), push, time.Hour, slog.New(slog.DiscardHandler))
@@ -305,5 +306,154 @@ func TestL4RouteOldAgent(t *testing.T) {
 	store.onChange()
 	if err := status.ResourceError("l4_route"); err == nil {
 		t.Fatal("a route the old agent cannot apply was recorded as applied")
+	}
+}
+
+// routesClient answers as an l4lb agent does, with or without source policies.
+type routesClient struct {
+	old       bool
+	oldObject bool // the agent has source policies, its lb.o does not
+	pushes    int
+	got       []*pb.PortRoute        // by SetPortRoutes
+	full      []*pb.PortSourcePolicy // by SetFilteredPortRoutes
+}
+
+func (c *routesClient) SetPortRoutes(_ context.Context, req *pb.DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error) {
+	c.got = append([]*pb.PortRoute{}, req.Routes...)
+	return &wkt.Empty{}, nil
+}
+
+func (c *routesClient) SetFilteredPortRoutes(_ context.Context, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) (*pb.DataplaneServiceSetFilteredPortRoutesResponse, error) {
+	c.pushes++
+	if c.old {
+		return nil, &rpc.RPCError{Status: framewire.RPCStatus_Unimplemented}
+	}
+	c.full = req.Policies
+	resp := &pb.DataplaneServiceSetFilteredPortRoutesResponse{}
+	if c.oldObject {
+		resp.Withheld = "old lb.o"
+	}
+	return resp, nil
+}
+
+// TestPushPortRoutesSourcePolicy: an agent that does not know source policies is never
+// sent a route that has one, and the result names it; without a policy the set goes by the
+// RPC every agent has.
+func TestPushPortRoutesSourcePolicy(t *testing.T) {
+	route := func(port uint32) *pb.PortRoute {
+		return &pb.PortRoute{Proto: "tcp", Port: port, Dest: &pb.Destination{IpAddr: "198.51.100.1"}}
+	}
+	req := &pb.DataplaneServiceSetFilteredPortRoutesRequest{
+		Routes:   []*pb.PortRoute{route(22), route(8443), route(8443)},
+		Policies: []*pb.PortSourcePolicy{{Proto: "tcp", Port: 8443, Allow: []string{"203.0.113.0/24"}}},
+	}
+	c := &routesClient{}
+	if err := pushPortRoutes(t.Context(), c, req); err != nil || len(c.full) != 1 || c.got != nil {
+		t.Fatalf("new agent: %v, policies %v, SetPortRoutes %v", err, c.full, c.got)
+	}
+	c = &routesClient{old: true}
+	err := pushPortRoutes(t.Context(), c, req)
+	if w, ok := err.(*withheldRoutes); !ok || len(w.ports) != 1 || w.ports["tcp:8443"] == "" {
+		t.Fatalf("old agent: %v", err)
+	}
+	if len(c.got) != 1 || c.got[0].Port != 22 {
+		t.Fatalf("old agent was sent %v, want only the route without a policy", c.got)
+	}
+	c = &routesClient{old: true}
+	if err := pushPortRoutes(t.Context(), c, &pb.DataplaneServiceSetFilteredPortRoutesRequest{Routes: req.Routes}); err != nil || len(c.got) != 3 {
+		t.Fatalf("no policy, old agent: %v, sent %v", err, c.got)
+	}
+}
+
+// TestL4RouteSourcePolicyPushed: a policy is pushed with its route, also when no node of
+// the route resolves; changing only the policy pushes again; a policy that does not parse
+// takes its route out of the set instead of opening it.
+func TestL4RouteSourcePolicyPushed(t *testing.T) {
+	const lb, g1 = "lb1.l4lb.dp.system.kscale.local", "g1.net.dp.system.kscale.local"
+	b, cache := dpbroker.New(), l4Stats{g1: l4Batch(1)}
+	web := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "web", Port: "tcp:8081", Node: "net/g1", AllowSources: []string{"203.0.113.0/24"}}
+	store := &l4Store{items: []*pbaccess.ResourceL4RouteActionGetResponseDTO{web}}
+	var last *pb.DataplaneServiceSetFilteredPortRoutesRequest
+	pushes, withhold, status := 0, false, NewStatus()
+	push := func(_ context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
+		last, pushes = req, pushes+1
+		if withhold {
+			return &withheldRoutes{ports: map[string]string{"tcp:8081": "old"}}
+		}
+		return nil
+	}
+	l4routeLoop(t.Context(), store, cache, nil, b, status, newStartupHold(time.Now(), 0, time.Now), push, time.Hour, slog.New(slog.DiscardHandler))
+	b.Add("l4lb", l4Peer(t, lb))
+	if pushes != 1 || len(last.Routes) != 0 || len(last.Policies) != 1 || last.Policies[0].Port != 8081 {
+		t.Fatalf("no node: %d pushes, last %v", pushes, last)
+	}
+	b.Add("net", l4Peer(t, g1))
+	if pushes != 2 || len(last.Routes) != 1 || len(last.Policies) != 1 {
+		t.Fatalf("node joined: %d pushes, last %v", pushes, last)
+	}
+	store.onChange()
+	if pushes != 2 {
+		t.Fatal("an unchanged set was pushed again")
+	}
+	web.DenySources = []string{"203.0.113.9/32"}
+	store.onChange()
+	if pushes != 3 || len(last.Policies[0].Deny) != 1 {
+		t.Fatalf("policy changed: %d pushes, last %v", pushes, last)
+	}
+	// Withheld by an older agent: not an error of the node, and not pushed over and over.
+	withhold = true
+	web.DenySources = nil
+	store.onChange()
+	store.onChange()
+	if w := status.Withheld("l4_route", "tcp:8081"); pushes != 4 || len(w) != 1 || !strings.HasPrefix(w[0], lb) || status.ResourceError("l4_route") != nil {
+		t.Fatalf("withheld: %d pushes, %q, error %v", pushes, w, status.ResourceError("l4_route"))
+	}
+	withhold = false
+	web.DenySources = []string{"nonsense"}
+	store.onChange()
+	if pushes != 5 || len(last.Routes)+len(last.Policies) != 0 || len(status.Withheld("l4_route", "tcp:8081")) != 0 {
+		t.Fatalf("bad policy: %d pushes, last %v", pushes, last)
+	}
+}
+
+// TestL4RouteBalancerObjectWithoutPolicies: an l4lb whose agent has source policies and
+// whose balancer object does not is treated as an older agent is: the routes with a
+// policy are reported as withheld, the push is no error, and it is not repeated until
+// the l4lb reports another object.
+func TestL4RouteBalancerObjectWithoutPolicies(t *testing.T) {
+	const lb, g1 = "lb1.l4lb.dp.system.kscale.local", "g1.net.dp.system.kscale.local"
+	objects := func(sum string) *pbstat.StatBatch {
+		return &pbstat.StatBatch{Stats: []*pbstat.Stats{{DpObject: &pbstat.DpObjectStat{LoadedObjects: &pbstat.StringList{Items: []string{"balancer/lb=lb.o@sha256:" + sum}}}}}}
+	}
+	b, cache, status := dpbroker.New(), l4Stats{g1: l4Batch(1), lb: objects("old")}, NewStatus()
+	store := &l4Store{items: []*pbaccess.ResourceL4RouteActionGetResponseDTO{
+		{Name: "web", Port: "tcp:8081", Node: "net/g1", AllowSources: []string{"203.0.113.0/24"}},
+	}}
+	c := &routesClient{oldObject: true}
+	push := func(ctx context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
+		return pushPortRoutes(ctx, c, req)
+	}
+	b.Add("net", l4Peer(t, g1))
+	l4routeLoop(t.Context(), store, cache, nil, b, status, newStartupHold(time.Now(), 0, time.Now), push, time.Hour, slog.New(slog.DiscardHandler))
+	b.Add("l4lb", l4Peer(t, lb))
+	store.onChange()
+	store.onChange()
+	if c.pushes != 1 {
+		t.Fatalf("the unchanged set was pushed %d times", c.pushes)
+	}
+	if err := status.ResourceError("l4_route"); err != nil {
+		t.Fatalf("recorded as an error: %v", err)
+	}
+	if w := status.Withheld("l4_route", "tcp:8081"); len(w) != 1 || w[0] != lb+": old lb.o" {
+		t.Fatalf("withheld = %q", w)
+	}
+	// An object with source policies is loaded, without a reconnect: the agent programs
+	// the set by itself, and the push only learns that nothing is withheld any more.
+	c.oldObject = false
+	cache[lb] = objects("new")
+	store.onChange()
+	store.onChange()
+	if w := status.Withheld("l4_route", "tcp:8081"); c.pushes != 2 || len(w) != 0 {
+		t.Fatalf("after the object changed: %d pushes, withheld %q", c.pushes, w)
 	}
 }

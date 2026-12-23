@@ -13,20 +13,28 @@ import (
 // Source: ../c/lb.c
 
 const (
-	DESTINATIONS_SIZE         = 255   // ../c/lb.c:189
-	PORT_ROUTE_ACTION_FORWARD = 1     // ../c/lb.c:217
-	PORT_ROUTE_ACTION_ALLOW   = 2     // ../c/lb.c:218
-	PORT_ROUTE_MAP_SIZE       = 256   // ../c/lb.c:219
-	PORT_ROUTE_POOL_MAX       = 16    // ../c/lb.c:223
-	PORT_ROUTE_VALUE_SIZE     = 232   // ../c/lb.c:240
-	PORT_FILTER_DROP_TCP      = 0     // ../c/lb.c:264
-	PORT_FILTER_DROP_UDP      = 1     // ../c/lb.c:265
-	FRAG_NEEDED_FORWARDED     = 0     // ../c/lb.c:286
-	FRAG_NEEDED_DROPPED       = 1     // ../c/lb.c:287
-	SOURCE_BLOCK_MAP_SIZE     = 1024  // ../c/lb.c:319
-	POOL_FLOW_MAP_SIZE        = 65536 // ../c/lb.c:470
-	IP_KEY_FAMILY_IPV4        = 0     // ../c/lb.c:1334
-	IP_KEY_FAMILY_IPV6        = 1     // ../c/lb.c:1335
+	DESTINATIONS_SIZE            = 255    // ../c/lb.c:189
+	PORT_ROUTE_ACTION_FORWARD    = 1      // ../c/lb.c:217
+	PORT_ROUTE_ACTION_ALLOW      = 2      // ../c/lb.c:218
+	PORT_ROUTE_MAP_SIZE          = 256    // ../c/lb.c:219
+	PORT_ROUTE_POOL_MAX          = 16     // ../c/lb.c:223
+	PORT_ROUTE_VALUE_SIZE        = 232    // ../c/lb.c:240
+	PORT_FILTER_DROP_TCP         = 0      // ../c/lb.c:264
+	PORT_FILTER_DROP_UDP         = 1      // ../c/lb.c:265
+	FRAG_NEEDED_FORWARDED        = 0      // ../c/lb.c:286
+	FRAG_NEEDED_DROPPED          = 1      // ../c/lb.c:287
+	SOURCE_BLOCK_MAP_SIZE        = 1024   // ../c/lb.c:319
+	SOURCE_POLICY_MAP_SIZE       = 8192   // ../c/lb.c:402
+	SOURCE_POLICY_ALLOW          = 1      // ../c/lb.c:403
+	SOURCE_POLICY_DENY           = 2      // ../c/lb.c:404
+	SOURCE_POLICY_FAMILY_V4      = 4      // ../c/lb.c:405
+	SOURCE_POLICY_FAMILY_V6      = 6      // ../c/lb.c:406
+	SOURCE_POLICY_PORTS_MAP_SIZE = 131072 // ../c/lb.c:426
+	SOURCE_POLICY_DROP_TCP       = 0      // ../c/lb.c:437
+	SOURCE_POLICY_DROP_UDP       = 1      // ../c/lb.c:438
+	POOL_FLOW_MAP_SIZE           = 65536  // ../c/lb.c:572
+	IP_KEY_FAMILY_IPV4           = 0      // ../c/lb.c:1449
+	IP_KEY_FAMILY_IPV6           = 1      // ../c/lb.c:1450
 )
 
 type StatCounters struct { // ../c/lb.c:81
@@ -768,11 +776,11 @@ func SourceBlockValueAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type TestDecrypt struct { // ../c/lb.c:1056
+type TestDecrypt struct { // ../c/lb.c:1171
 	_               structs.HostLayout
-	ConnectionId    [20]uint8 // ../c/lb.c:1057
-	Len             uint8     // ../c/lb.c:1058
-	IsShortServerId uint8     // ../c/lb.c:1059
+	ConnectionId    [20]uint8 // ../c/lb.c:1172
+	Len             uint8     // ../c/lb.c:1173
+	IsShortServerId uint8     // ../c/lb.c:1174
 }
 
 func TestDecryptAssertLayout(s *DWARFStruct) error {
@@ -808,13 +816,13 @@ func TestDecryptAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type IpKeyT struct { // ../c/lb.c:1337
+type IpKeyT struct { // ../c/lb.c:1452
 	_          structs.HostLayout
-	Family     uint8    // ../c/lb.c:1338
-	Protocol   uint8    // ../c/lb.c:1339
-	DestPort   uint16   // ../c/lb.c:1340
-	Pad        uint32   // ../c/lb.c:1341
-	AddrPrefix [8]uint8 // ../c/lb.c:1342
+	Family     uint8    // ../c/lb.c:1453
+	Protocol   uint8    // ../c/lb.c:1454
+	DestPort   uint16   // ../c/lb.c:1455
+	Pad        uint32   // ../c/lb.c:1456
+	AddrPrefix [8]uint8 // ../c/lb.c:1457
 }
 
 func IpKeyTAssertLayout(s *DWARFStruct) error {

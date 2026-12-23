@@ -63,14 +63,17 @@ type DynamicConfig struct {
 	VIP           netip.Addr
 	VIPv6         netip.Addr // IPv6 VIP, if applicable
 	Dests         DestinationEntries
-	SharedKey     []byte        // Shared key for QUIC connection ID generation
-	MTU           uint16        // Maximum Transmission Unit
-	RoutingRandom [4]byte       // Random bytes for load balancing
-	IcmpEcho      bool          // answer VIP-destined ICMPv4 echo requests in XDP
-	PortRoutes    []PortRoute   // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
-	SourceBlocks  []SourceBlock // source prefixes whose VIP-destined packets are dropped (sourceblock.go)
-	PortFilter    *PortFilter   // per VIP, the only (proto, port)s forwarded besides routed ones; nil = not filtered (portfilter.go)
-	BFD           *BFDSession   // the BFD session with the router; nil = not known yet, a pinned one goes on (bfd.go)
+	SharedKey     []byte      // Shared key for QUIC connection ID generation
+	MTU           uint16      // Maximum Transmission Unit
+	RoutingRandom [4]byte     // Random bytes for load balancing
+	IcmpEcho      bool        // answer VIP-destined ICMPv4 echo requests in XDP
+	PortRoutes    []PortRoute // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
+	// SourcePolicies are which sources may send to a (proto, port), on every VIP,
+	// whether or not it is routed (sourcepolicy.go).
+	SourcePolicies []SourcePolicy
+	SourceBlocks   []SourceBlock // source prefixes whose VIP-destined packets are dropped (sourceblock.go)
+	PortFilter     *PortFilter   // per VIP, the only (proto, port)s forwarded besides routed ones; nil = not filtered (portfilter.go)
+	BFD            *BFDSession   // the BFD session with the router; nil = not known yet, a pinned one goes on (bfd.go)
 }
 
 type L4LB struct {
@@ -86,6 +89,8 @@ type L4LB struct {
 	// blocks is what source_block_map holds: each programmed prefix and its
 	// slot in source_block_dropped_map (sourceblock.go).
 	blocks sourceBlockSlots
+	// policies is what source_policy_map holds (sourcepolicy.go).
+	policies sourcePolicyIDs
 }
 
 func (l4lb *L4LB) SyncSecret(newSecret []byte, logger *slog.Logger) error {
@@ -151,6 +156,16 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	}
 	if err := objects.Check(); err != nil {
 		return nil, &ObjectError{Err: err}
+	}
+	// An object that cannot enforce a declared source policy is refused rather than
+	// run with the policy's routes missing: at start the embedded pair takes its
+	// place, on a replace the running one stays.
+	if len(cfg.SourcePolicies) > 0 {
+		if ok, err := objects.LB.hasSourcePolicies(); err != nil {
+			return nil, &ObjectError{Err: err}
+		} else if !ok {
+			return nil, &ObjectError{Err: fmt.Errorf("%s: %w", objects.LB.Name, ErrSourcePolicyUnsupported)}
+		}
 	}
 	initCrypto := func() error {
 		err := InitCrypto(logger, objects.Crypto, filepath.Join(fixCfg.EBPFPinDir, "__crypto_ctx_map"), fixCfg.EBPFPinDir, cfg.SharedKey)
@@ -280,13 +295,25 @@ func (lb *L4LB) UpdateDestinations(newDestIPs DestinationEntries) error {
 // VIP's routes until the config has moved. Only if the table cannot hold old and
 // new entries at once (a VIP change near its size) are the stale ones removed
 // first.
+//
+// The source policies go around all of that: a new or changed one holds before the
+// port table is written, and one that is gone ends after the port's route is deleted.
+// An lb.o that cannot enforce them gets no route of a port that has one.
 func (lb *L4LB) Sync() error {
 	vip4, err := IPToUint32(lb.cfg.VIP)
 	if err != nil {
 		return fmt.Errorf("vip: %w", err)
 	}
 
-	want := desiredPortRoutes(lb.cfg)
+	policies, err := lb.putSourcePolicies()
+	if err != nil {
+		return fmt.Errorf("Failed to sync source policies: %w", err)
+	}
+	routed := lb.cfg
+	if lb.bindings.sourcePolicyMissing {
+		routed = withoutPolicedRoutes(lb.cfg)
+	}
+	want := desiredPortRoutes(routed)
 	if err := lb.putPortRoutes(want); err != nil {
 		if derr := lb.deleteStalePortRoutes(want); derr != nil {
 			return fmt.Errorf("Failed to sync port routes: %w", errors.Join(err, derr))
@@ -321,6 +348,9 @@ func (lb *L4LB) Sync() error {
 	// Port routes are keyed by VIP, so a VIP change re-keys them here too.
 	if err := lb.deleteStalePortRoutes(want); err != nil {
 		return fmt.Errorf("Failed to sync port routes: %w", err)
+	}
+	if err := lb.deleteStaleSourcePolicies(policies); err != nil {
+		return fmt.Errorf("Failed to sync source policies: %w", err)
 	}
 	return nil
 }

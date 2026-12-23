@@ -41,6 +41,20 @@ func DispatchL4Route(ctx context.Context, c pb.L4RouteServiceClient, action stri
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		if v, ok := args["allow_sources"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg allow_sources: %w", err)
+			}
+			dto.AllowSources = l
+		}
+		if v, ok := args["deny_sources"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg deny_sources: %w", err)
+			}
+			dto.DenySources = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

@@ -92,7 +92,7 @@ func newPRFixtureDrains(t *testing.T, drained map[string]string, selectors ...st
 	f.ready.Drains = NewNodeDrains(f.nodes, f.cache)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	push := func(_ context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetPortRoutesRequest) error {
+	push := func(_ context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
 		dests := []string{}
 		for _, r := range req.Routes {
 			dests = append(dests, r.Dest.IpAddr)

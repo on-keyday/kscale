@@ -25,6 +25,7 @@ message L4lbStat {
     string xdp_attach_error = 10;
     repeated PathProbeStat path_probes = 11;
     string path_probe_error = 12;
+    uint64 source_policy_drop_total = 13;
 }
 
 message ConnectionStat {

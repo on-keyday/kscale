@@ -511,6 +511,8 @@ message ResourceL4RouteActionApplyArgsDTO {
     repeated string nodes = 4;
     uint64 expect_revision = 5;
     bool expect_absent = 6;
+    repeated string allow_sources = 7;
+    repeated string deny_sources = 8;
 }
 
 message ResourceL4RouteActionDeleteArgsDTO {
@@ -1566,6 +1568,8 @@ message ResourceL4RouteActionApplyResponseDTO {
     string node = 3;
     repeated string nodes = 4;
     uint64 revision = 5;
+    repeated string allow_sources = 6;
+    repeated string deny_sources = 7;
 }
 
 message ResourceL4RouteActionDeleteResponseDTO {
@@ -1582,6 +1586,8 @@ message ResourceL4RouteActionGetResponseDTO {
     string node = 3;
     repeated string nodes = 4;
     uint64 revision = 5;
+    repeated string allow_sources = 6;
+    repeated string deny_sources = 7;
 }
 
 message ResourceL4RouteActionListResponseDTO {

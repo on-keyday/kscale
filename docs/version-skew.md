@@ -92,6 +92,14 @@ see the package comment of `desiredstate`.
   key with the mode of any other file.
 - **A newer cli or katui.** An older control plane drops the arguments it does not know and
   answers `ALLOWED`. Update the control plane before using a new argument.
+- **An older cli or katui, and the sources of an l4_route.** `apply` replaces the whole
+  declaration. A client from before `allow_sources` and `deny_sources` does not send them, so
+  applying a route with it opens the route to every source. Apply such a route only with a
+  client that has them, and check with `l4-route get`. After a rollback of the control plane
+  or of an l4lb agent a route that has them is not routed, and an older control plane does
+  not list it: its port goes to the popcache nodes from every source, which matters for a
+  port they listen on (80, 443). The upgrade brings the route back, unless a route declared
+  meanwhile has its name or port; then the control plane drops it and logs that.
 
 ## Testing it
 

@@ -10,6 +10,9 @@
 #     datagram to VIP:7443 (not QUIC) reaches gpunode's UDP listener;
 #   - VIP:80 still goes to popcache (other ports keep the hash);
 #   - l4-route diff reports the ports open_port does not open, then is empty;
+#   - allow_sources / deny_sources: a client that is not allowed, or is denied, gets no
+#     answer over the route, and the l4lb counts the drops; an allowed one is served, and
+#     so is everybody once the policy is gone; a bad CIDR is refused;
 #   - deleting the route sends VIP:8443 back to popcache.
 #
 # Builds on phase3_dummy.sh (fresh CP, real XDP, dummy.o on veth peers, checksum
@@ -20,6 +23,7 @@ export DOCKER_HOST=unix:///var/run/docker.sock
 DC="docker compose -p kscale"
 VIP=192.0.2.10
 GPU=gpu1.net.dp.system.kscale.local
+L4LB=node1.l4lb.dp.system.kscale.local
 cli() { $DC run --rm cli cli --addr 10.5.0.2:9443 --data /data --role admin "$@" 2>&1 | grep -vE "level=INFO|Container kscale"; }
 must() { out=$(cli "$@"); echo "$out" | grep -q '^ALLOWED' || { echo "setup op failed: $*" >&2; echo "$out" >&2; exit 1; }; }
 ex() { $DC exec -T "$1" sh -c "$2"; }
@@ -27,6 +31,20 @@ fail() { echo "FAIL: $*" >&2; $DC logs --tail 30 gpunode l4lb >&2; exit 1; }
 # curl exit codes: 0 = answered, 7 = refused (an RST came back), 28 = timeout,
 # 56 = reset after the body (the nc stand-in closes without reading the request).
 get() { ex client "curl -s -m 3 http://$VIP:$1/; echo \" exit=\$?\"" || true; }
+# Packets the source policies dropped, -1 while the l4lb has not reported. Without
+# stderr: a line of it in the middle would break the JSON.
+drops() {
+	$DC run --rm cli cli --addr 10.5.0.2:9443 --data /data --role admin --resource stats --op scrape-metrics --common_name "$L4LB" 2>/dev/null |
+		python3 -c "import json,re,sys; t=sys.stdin.read(); m=json.loads(t[re.search(r'^[{]', t, re.M).start():])['metrics']; v=[l.split()[-1] for l in m.splitlines() if l.startswith('ksdk_l4lb_ebpf_source_policy_drop_total')]; print(int(float(v[0])) if v else -1)" || echo -1
+}
+# policy EXPECT ARGS...: apply gpu-tcp with these source arguments; VIP:8443 then gives
+# EXPECT ("routed-ok" or a curl exit code).
+policy() {
+	want=$1; shift
+	must --resource l4-route --op apply --name gpu-tcp --port tcp:8443 --node net/gpu1 "$@"
+	got=$(get 8443); echo "$* -> $got"
+	echo "$got" | grep -q "$want" || fail "source policy [$*]: want $want, got: $got"
+}
 
 sh ./phase3_dummy.sh
 
@@ -104,6 +122,30 @@ echo "$d1" | grep -q 'gpu-tcp tcp:8443: not opened by open_port' || fail "diff d
 must --resource open-port --op apply --acl_name e2e --ports '["tcp:8443","udp:7443"]'
 d2=$(cli --resource l4-route --op diff); echo "$d2"
 if echo "$d2" | grep -q 'gpu-'; then fail "diff still reports a route after open_port: $d2"; fi
+
+echo "=== source policies: only allowed clients get through ==="
+cip=$(ex client "ip -4 route get $VIP" | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+[ -n "$cip" ] || fail "no source address of the client"
+i=0
+until d=$(drops); [ "$d" -ge 0 ]; do
+	i=$((i+1)); [ $i -gt 10 ] && fail "no source policy drop count"
+	sleep 2
+done
+[ "$d" = 0 ] || fail "source policy drops before any policy: $d"
+policy exit=28 --allow_sources '["203.0.113.0/24"]'
+policy routed-ok --allow_sources "[\"203.0.113.0/24\",\"$cip\"]"
+policy exit=28 --allow_sources '["0.0.0.0/0"]' --deny_sources "[\"$cip\"]"
+cli --resource l4-route --op get --name gpu-tcp | grep -q "$cip" || fail "get does not show the policy"
+if cli --resource l4-route --op apply --name gpu-tcp --port tcp:8443 --node net/gpu1 --allow_sources '["203.0.113.0/33"]' | grep -q '^ALLOWED'; then
+	fail "a bad CIDR was accepted"
+fi
+policy routed-ok
+i=0
+until d=$(drops); [ "$d" -ge 2 ]; do
+	i=$((i+1)); [ $i -gt 15 ] && fail "source policy drops: $d, want the refused clients' packets"
+	sleep 2
+done
+echo "PASS: source policies let the allowed client in only ($d packets dropped)"
 
 echo "=== delete the tcp route: VIP:8443 goes back to popcache ==="
 must --resource l4-route --op delete --name gpu-tcp

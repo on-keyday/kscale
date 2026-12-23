@@ -54,6 +54,7 @@
 package desiredstate
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -89,6 +90,15 @@ const maxLoggedUnknown = 20
 type Store interface {
 	Snapshot() (json.RawMessage, error)
 	Restore(json.RawMessage) error
+}
+
+// Pruner is a Store whose Restore leaves out entries on purpose. Prune returns raw
+// without them. Load calls it just before Restore (so after the Restore of every store
+// registered earlier) and takes its result as what the file holds: what Restore leaves
+// out would otherwise count as a field this binary does not know, and be written back
+// on every save.
+type Pruner interface {
+	Prune(raw json.RawMessage) (json.RawMessage, error)
 }
 
 type entry struct {
@@ -265,12 +275,25 @@ func (m *Manager) Load() error {
 		blob[name] = c
 	}
 	restored := 0
+	pruned := false
 	registered := make(map[string]bool, len(m.entries))
 	for _, e := range m.entries {
 		registered[e.name] = true
 		raw, ok := blob[e.name]
 		if !ok {
 			continue
+		}
+		if p, ok := e.store.(Pruner); ok {
+			kept, err := p.Prune(raw)
+			if err == nil {
+				kept, err = compact(kept)
+			}
+			if err != nil {
+				return fmt.Errorf("restore %s: prune: %w", e.name, err)
+			}
+			if !bytes.Equal(kept, raw) {
+				raw, blob[e.name], pruned = kept, kept, true
+			}
 		}
 		if err := e.store.Restore(raw); err != nil {
 			return fmt.Errorf("restore %s: %w", e.name, err)
@@ -325,8 +348,9 @@ func (m *Manager) Load() error {
 	}
 	// Anchor lastHash to what save would write now (not the file bytes): an unchanged
 	// state writes nothing, even when the file's bytes differ from it (an older form a
-	// Restore converts, a file written before the format marker).
-	if cur, err := m.snapshot(); err == nil {
+	// Restore converts, a file written before the format marker). Not after a Prune: the
+	// next save must take what it left out from the file.
+	if cur, err := m.snapshot(); err == nil && !pruned {
 		m.lastHash = sha256.Sum256(cur)
 	}
 	m.logger.Info("restored desired state", "resources", restored, "path", m.path)

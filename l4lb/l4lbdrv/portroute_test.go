@@ -214,7 +214,7 @@ func TestL4LBPortRoute(t *testing.T) {
 	if err := lb.UpdatePortRoutes([]PortRoute{
 		{Proto: syscall.IPPROTO_TCP, Port: 8443, Dest: gpu},
 		{Proto: syscall.IPPROTO_UDP, Port: 9443, Dest: gpu},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("UpdatePortRoutes: %v", err)
 	}
 
@@ -331,7 +331,7 @@ func TestL4LBPortRoute(t *testing.T) {
 	}
 
 	// Removing the routes returns the port to the consistent hash.
-	if err := lb.UpdatePortRoutes(nil); err != nil {
+	if err := lb.UpdatePortRoutes(nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, "tcp after the route is removed", tcp4(t, vip4b, 8443), backend)
@@ -397,7 +397,7 @@ func TestL4LBPortRoutePool(t *testing.T) {
 		return rs
 	}
 	// Pushed in a scrambled order: the program must not care.
-	if err := lb.UpdatePortRoutes(routes(n3, n1, n2)); err != nil {
+	if err := lb.UpdatePortRoutes(routes(n3, n1, n2), nil); err != nil {
 		t.Fatalf("UpdatePortRoutes: %v", err)
 	}
 
@@ -511,7 +511,7 @@ func TestL4LBPortRoutePool(t *testing.T) {
 	}
 
 	// n2 leaves the pool: its flows spread over n1/n3, every other flow stays.
-	if err := lb.UpdatePortRoutes(routes(n1, n3)); err != nil {
+	if err := lb.UpdatePortRoutes(routes(n1, n3), nil); err != nil {
 		t.Fatal(err)
 	}
 	movedFlows := 0
@@ -535,7 +535,7 @@ func TestL4LBPortRoutePool(t *testing.T) {
 	}
 
 	// Down to one member: every flow goes there (the pinned route of before).
-	if err := lb.UpdatePortRoutes(routes(n3)); err != nil {
+	if err := lb.UpdatePortRoutes(routes(n3), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range flowsList[:8] {
@@ -544,7 +544,7 @@ func TestL4LBPortRoutePool(t *testing.T) {
 		}
 	}
 	// No route: back to the consistent hash (one backend here).
-	if err := lb.UpdatePortRoutes(nil); err != nil {
+	if err := lb.UpdatePortRoutes(nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := dest(t, pkt(t, false, flowsList[0].src, flowsList[0].port)); got != backend.IPAddr {

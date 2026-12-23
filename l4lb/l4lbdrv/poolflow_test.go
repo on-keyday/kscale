@@ -80,7 +80,7 @@ func flowRoutes(nodes ...byte) []PortRoute {
 
 func (f *flowLB) pool(nodes ...byte) {
 	f.t.Helper()
-	if err := f.lb.UpdatePortRoutes(flowRoutes(nodes...)); err != nil {
+	if err := f.lb.UpdatePortRoutes(flowRoutes(nodes...), nil); err != nil {
 		f.t.Fatal(err)
 	}
 }

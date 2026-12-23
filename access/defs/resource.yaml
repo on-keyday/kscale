@@ -1146,19 +1146,36 @@ resources:
     # shows a route whose port neither open_port nor a net_service opens, and members that do not
     # resolve. Custom reconcile (reconcile/l4route.go): the destination address
     # comes from the target node's reported stats, not from the declaration.
+    # allow_sources / deny_sources limit who may send to the port, as addresses or
+    # CIDRs, IPv4 and IPv6 ("203.0.113.0/24", "2001:db8::/48"). The
+    # l4lb's XDP checks every packet before it forwards it: a source in deny_sources is
+    # dropped, also when allow_sources names it more closely; else, with an empty
+    # allow_sources everybody is let in, and otherwise only who is in it (IPv4 entries
+    # only: no IPv6 source gets in; "::/0" does not cover IPv4). They hold on every VIP
+    # and also while none of the nodes resolves; a change applies to connections that
+    # are open. At most 2048 entries over all routes. Drops are counted per l4lb
+    # (ksdk_l4lb_ebpf_source_policy_drop_total). The source address can be forged,
+    # over UDP with effect: this does not replace authentication. The router's
+    # open_port "@<ip>" and source_block come first; neither lets in what this drops.
+    # An l4lb agent or balancer object from before this does not route the port of a
+    # route with a policy: there it goes to the popcache nodes, unfiltered, like any
+    # unrouted port. apply and diff say so. Upgrade every l4lb first
+    # (docs/version-skew.md).
     - name: l4_route
       description: Send VIP traffic for one proto:port to one node or a per-flow pool of nodes (declarative; reconciled to every l4lb's XDP port table)
       command_name: l4-route
       monitor:
-          list: "List declared L4 port routes (proto:port -> node or pool of nodes)."
+          list: "List declared L4 port routes (proto:port -> node or pool of nodes, and the sources they admit)."
           get: "Get one declared L4 port route by name."
-          diff: "Show per route which of its nodes do not resolve to an address and whether open_port opens its port."
+          diff: "Show per route which of its nodes do not resolve to an address, whether open_port opens its port, and allowed sources that a denied one covers."
       kind: resource
       rpc_service: true
       schema:
           key: name
           declarative: true
           generated_store: true
+          # allow_sources and deny_sources came after the revision fields.
+          revision_after: nodes
           verbs: [apply, get, list, delete]
           reconcile:
               custom: true
@@ -1173,6 +1190,10 @@ resources:
               # nodes: more members of the pool, besides node (either may be empty,
               # not both).
               - name: nodes
+                type: "[]string"
+              - name: allow_sources
+                type: "[]string"
+              - name: deny_sources
                 type: "[]string"
       actions:
           - name: diff

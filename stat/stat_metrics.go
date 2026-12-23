@@ -193,6 +193,8 @@ const StatLostTotal = "lost_total"
 
 const StatLastSuccess = "last_success"
 
+const StatSourcePolicyDropTotal = "source_policy_drop_total"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
@@ -206,6 +208,7 @@ var StatMetricsL4lb = []string{
 	StatXdpAttachError,
 	StatPathProbes,
 	StatPathProbeError,
+	StatSourcePolicyDropTotal,
 }
 
 var StatMetricsConnection = []string{
@@ -961,6 +964,13 @@ func AppendLastSuccessString(buf *strings.Builder, indent string, value uint64) 
 	buf.WriteString("\n")
 }
 
+func AppendSourcePolicyDropTotalString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Source Policy Drop Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
@@ -974,6 +984,7 @@ type L4lbStat struct {
 	XdpAttachError                      string                             `json:"xdp_attach_error"`
 	PathProbes                          []PathProbeStat                    `json:"path_probes"`
 	PathProbeError                      string                             `json:"path_probe_error"`
+	SourcePolicyDropTotal               uint64                             `json:"source_policy_drop_total"`
 }
 
 type ConnectionStat struct {
@@ -1206,6 +1217,9 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if s.PathProbeError != other.PathProbeError {
 		return false
 	}
+	if s.SourcePolicyDropTotal != other.SourcePolicyDropTotal {
+		return false
+	}
 	return true
 }
 
@@ -1222,6 +1236,7 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendXdpAttachErrorString(buf, indent, s.XdpAttachError)
 	AppendPathProbesString(buf, indent, s.PathProbes)
 	AppendPathProbeErrorString(buf, indent, s.PathProbeError)
+	AppendSourcePolicyDropTotalString(buf, indent, s.SourcePolicyDropTotal)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {

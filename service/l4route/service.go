@@ -38,7 +38,11 @@ type Service struct {
 	Lock *sync.Mutex
 	// PushError reports the last SetPortRoutes push failures (reconcile status).
 	PushError func() error
-	Logger    *slog.Logger
+	// Withheld returns "<l4lb>: <reason>" for each l4lb whose last push left the
+	// route of a port ("tcp:8443") out, since its agent or its balancer object cannot
+	// apply the source policy (reconcile.Status.Withheld). Optional.
+	Withheld func(port string) []string
+	Logger   *slog.Logger
 }
 
 var _ pb.L4RouteServiceServer = (*Service)(nil)
@@ -49,11 +53,15 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 	if err := Validate(req.Name, req.Port, req.Node, req.Nodes); err != nil {
 		return nil, fmt.Errorf("l4_route %q: %w", req.Name, err)
 	}
+	if _, err := ParsePolicy(req.AllowSources, req.DenySources); err != nil {
+		return nil, fmt.Errorf("l4_route %q: %w", req.Name, err)
+	}
 	if s.Lock != nil {
 		s.Lock.Lock()
 		defer s.Lock.Unlock()
 	}
-	next := []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: req.Name, Port: req.Port, Node: req.Node, Nodes: req.Nodes}}
+	next := []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: req.Name, Port: req.Port, Node: req.Node, Nodes: req.Nodes,
+		AllowSources: req.AllowSources, DenySources: req.DenySources}}
 	for _, it := range s.Handlers.Desired() {
 		if it.Name != req.Name {
 			next = append(next, it)
@@ -84,6 +92,11 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 		return resp, fmt.Errorf("l4_route %q stored and programmed to %d node(s); left out: %s (see l4-route diff)",
 			req.Name, len(t.Members), strings.Join(t.Unresolved, "; "))
 	}
+	if s.Withheld != nil {
+		if w := s.Withheld(portKey(req.Port)); len(w) > 0 {
+			return resp, fmt.Errorf("l4_route %q stored, but not in force on %d l4lb(s): %s", req.Name, len(w), strings.Join(w, "; "))
+		}
+	}
 	return resp, nil
 }
 
@@ -99,7 +112,9 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 //	<name> <proto:port>: node in maintenance, still sent to (no other node is ready): <node>
 //	<name> <proto:port>: no node resolves                 (not programmed: the port falls back to the popcache hash)
 //	<name> <proto:port>: not opened by open_port          (the router ACL drops it before the l4lb; OpenPorts may include the net_services' ports)
-//	l4lb push: <error>                                    (the last SetPortRoutes push failed)
+//	<name> <proto:port>: allowed source <cidr> is denied by <cidr>  (deny_sources goes first: it never gets in)
+//	<name> <proto:port>: withheld from <l4lb>: <why>        (it cannot apply allow_sources and deny_sources; there the port is balanced as if unrouted)
+//	l4lb push: <error>                                    (the last push of the routes failed)
 //
 // Empty means every route's every node resolves, is ready and not in maintenance, its port is open, and the l4lbs
 // took the set.
@@ -132,6 +147,16 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceL4RouteActionDif
 		entries = append(entries, t.NotReadyNotes(it.Name+" "+key)...)
 		if err != nil {
 			entries = append(entries, fmt.Sprintf("%s %s: no node resolves", it.Name, key))
+		}
+		pol, err := ParsePolicy(it.AllowSources, it.DenySources)
+		if err != nil {
+			entries = append(entries, fmt.Sprintf("%s %s: %v: not routed", it.Name, key, err))
+		}
+		entries = append(entries, pol.CoveredNotes(it.Name+" "+key)...)
+		if s.Withheld != nil {
+			for _, w := range s.Withheld(key) {
+				entries = append(entries, fmt.Sprintf("%s %s: withheld from %s", it.Name, key, w))
+			}
 		}
 		if !open[key] {
 			entries = append(entries, fmt.Sprintf("%s %s: not opened by open_port", it.Name, key))

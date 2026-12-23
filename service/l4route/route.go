@@ -90,10 +90,18 @@ const MaxRoutes = 128
 
 // ValidateSet rejects two declarations claiming the same proto:port — the XDP
 // table has one entry (one pool) per (VIP, proto, port), so a pool is declared
-// in one route, not assembled from several — and more than MaxRoutes routes.
+// in one route, not assembled from several — and more than MaxRoutes routes or
+// MaxSources source entries.
 func ValidateSet(items []*pbaccess.ResourceL4RouteActionGetResponseDTO) error {
 	if len(items) > MaxRoutes {
 		return fmt.Errorf("%d l4_routes: the l4lb takes at most %d", len(items), MaxRoutes)
+	}
+	sources := 0
+	for _, it := range items {
+		sources += len(it.AllowSources) + len(it.DenySources)
+	}
+	if sources > MaxSources {
+		return fmt.Errorf("%d allow_sources and deny_sources entries over all l4_routes: the l4lb takes at most %d", sources, MaxSources)
 	}
 	owner := map[string]string{}
 	for _, it := range items {

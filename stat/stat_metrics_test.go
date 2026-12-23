@@ -93,6 +93,8 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 	s.PathProbes = []PathProbeStat{{Dest: "198.51.100.11", State: "reachable", ProbeRTT: time.Millisecond, Loss: 0.5, SentTotal: 4, LostTotal: 2, LastSuccess: 1700000000}}
 	s.PathProbeError = "sample0"
 
+	s.SourcePolicyDropTotal = uint64(10000000)
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -554,6 +556,8 @@ func TestL4lbStatAppendString(t *testing.T) {
 	s.PathProbes = []PathProbeStat{{Dest: "198.51.100.11", State: "reachable", ProbeRTT: time.Millisecond, Loss: 0.5, SentTotal: 4, LostTotal: 2, LastSuccess: 1700000000}}
 	s.PathProbeError = "sample0"
 
+	s.SourcePolicyDropTotal = uint64(10000000)
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -592,6 +596,9 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Path Probe Error: ") {
 		t.Errorf("AppendString output missing metric Path Probe Error")
+	}
+	if !strings.Contains(output, "Source Policy Drop Total: ") {
+		t.Errorf("AppendString output missing metric Source Policy Drop Total")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

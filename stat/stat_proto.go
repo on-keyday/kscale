@@ -54,6 +54,7 @@ func (s *L4lbStat) ToProto() *pbstat.L4LbStat {
 		out.PathProbes = tmp
 	}
 	out.PathProbeError = s.PathProbeError
+	out.SourcePolicyDropTotal = s.SourcePolicyDropTotal
 	return out
 }
 
@@ -95,6 +96,7 @@ func (s *L4lbStat) FromProto(in *pbstat.L4LbStat) {
 		s.PathProbes = tmp
 	}
 	s.PathProbeError = in.PathProbeError
+	s.SourcePolicyDropTotal = in.SourcePolicyDropTotal
 }
 
 func (s *ConnectionStat) ToProto() *pbstat.ConnectionStat {

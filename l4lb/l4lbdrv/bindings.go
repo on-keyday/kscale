@@ -47,6 +47,9 @@ type Bindings struct {
 	// portFilterMissing: the object has no port_filter_drop_map, so it predates
 	// the port filter and ignores it (PortFilterSupported).
 	portFilterMissing bool
+	// sourcePolicyMissing: the object has no source_policy_map, so it predates the
+	// source policies; no route with one is programmed (sourcepolicy.go).
+	sourcePolicyMissing bool
 	// quicLongUnreadable: QUICLongCounters is a stand-in (the object predates
 	// quic_long_counters_map) or has another key layout; it is not read.
 	quicLongUnreadable bool
@@ -172,6 +175,12 @@ type coreBindings struct {
 	// FragNeeded is lb.c's frag_needed_map; an object that predates it gets an
 	// unused stand-in, like PortFilterDrop.
 	FragNeeded *ebpf.Map `ebpf:"frag_needed_map"`
+	// SourcePolicy, SourcePolicyPorts and SourcePolicyDrop are lb.c's source_policy_map,
+	// source_policy_ports_map and source_policy_drop_map (sourcepolicy.go); an object
+	// that predates them gets unused stand-ins, like PortFilterDrop.
+	SourcePolicy      *ebpf.Map `ebpf:"source_policy_map"`
+	SourcePolicyPorts *ebpf.Map `ebpf:"source_policy_ports_map"`
+	SourcePolicyDrop  *ebpf.Map `ebpf:"source_policy_drop_map"`
 	// BFDConfig and BFDState are lb.c's bfd_config_map and bfd_state_map (bfd.go); an
 	// object that predates them gets unused stand-ins, like PortFilterDrop.
 	BFDConfig *ebpf.Map `ebpf:"bfd_config_map"`
@@ -198,6 +207,9 @@ func (b *Bindings) Close() error {
 		b.PortFilterDrop.Close(),
 		b.QUICLongCounters.Close(),
 		b.FragNeeded.Close(),
+		b.SourcePolicy.Close(),
+		b.SourcePolicyPorts.Close(),
+		b.SourcePolicyDrop.Close(),
 		b.BFDConfig.Close(),
 		b.BFDState.Close(),
 		b.SrcIPSynCounters.Close(),
@@ -238,6 +250,11 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 	if standInFragNeededMap(spec) {
 		logger.Warn("balancer object does not pass ICMP Fragmentation Needed on to the destinations; path MTU discovery of the connections behind the VIP depends on TCP MTU probing there",
 			slog.String("map", fragNeededMapName))
+	}
+	if standInSourcePolicyMaps(spec) {
+		bindings.sourcePolicyMissing = true
+		logger.Warn("balancer object has no source policies; a port route that has one is not forwarded by it",
+			slog.String("map", sourcePolicyMapName))
 	}
 	if standInBFDMaps(spec) {
 		bindings.bfdMissing = true

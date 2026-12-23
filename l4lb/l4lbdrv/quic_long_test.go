@@ -373,12 +373,12 @@ func TestL4LBQUICLongCounters(t *testing.T) {
 
 	// What the program does next does not matter. A port route sends the port
 	// to another node, skipping the QUIC parse of handle_transport: counted.
-	if err := lb.UpdatePortRoutes([]PortRoute{{Proto: syscall.IPPROTO_UDP, Port: 443, Dest: other}}); err != nil {
+	if err := lb.UpdatePortRoutes([]PortRoute{{Proto: syscall.IPPROTO_UDP, Port: 443, Dest: other}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	run(t, "port-routed", udp4(t, client, vip4.String(), 443, long(0xc0, 1, 8, 5, 1200)), XDP_TX)
 	want[v1]++
-	if err := lb.UpdatePortRoutes(nil); err != nil {
+	if err := lb.UpdatePortRoutes(nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The port filter drops an undeclared port: counted.

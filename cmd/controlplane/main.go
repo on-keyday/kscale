@@ -764,6 +764,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			return netservice.Claims(netServiceStore.Desired())
 		},
 		PushError: func() error { return reconcileStatus.ResourceError("l4_route") }, Logger: logger,
+		Withheld: func(port string) []string { return reconcileStatus.Withheld("l4_route", port) },
 	})
 	// source_block: source prefixes every l4lb drops (VIP-destined) until an expiry.
 	// The Service wrapper adds the apply-time bounds (width, non-global and

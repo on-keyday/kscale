@@ -105,12 +105,16 @@ type AppliedConfig struct {
 	MTU       *uint16 `json:"mtu,omitempty"`
 	// Secret is the pre-config-ID form (one key, config 0); readCheckpoint moves
 	// it into Secrets, and it is never written.
-	Secret     *[]byte         `json:"secret,omitempty"`
-	Secrets    []AppliedSecret `json:"secrets,omitempty"` // in push order, one entry per config ID, the active one last
-	Vips       []AppliedVip    `json:"vips,omitempty"`    // in push order, one entry per VIP, latest push last
-	Dests      *[]AppliedDest  `json:"dests,omitempty"`
-	Remotes    *[]AppliedDest  `json:"remotes,omitempty"`
-	PortRoutes *[]AppliedRoute `json:"port_routes,omitempty"`
+	Secret  *[]byte         `json:"secret,omitempty"`
+	Secrets []AppliedSecret `json:"secrets,omitempty"` // in push order, one entry per config ID, the active one last
+	Vips    []AppliedVip    `json:"vips,omitempty"`    // in push order, one entry per VIP, latest push last
+	Dests   *[]AppliedDest  `json:"dests,omitempty"`
+	Remotes *[]AppliedDest  `json:"remotes,omitempty"`
+	// PortRoutes are the routes of ports without a source policy, FilteredRoutes the
+	// others with the policies: an agent from before source policies ignores the
+	// second and restores no route it would leave open to every source.
+	PortRoutes     *[]AppliedRoute        `json:"port_routes,omitempty"`
+	FilteredRoutes *AppliedFilteredRoutes `json:"filtered_port_routes,omitempty"`
 	// SourceBlocks carry wall-clock expiries, so a replay after a reboot drops
 	// only until the declared time as the node's clock reads it (an expired one
 	// is not programmed).
@@ -156,6 +160,37 @@ type AppliedRoute struct {
 	Proto string      `json:"proto"`
 	Port  uint16      `json:"port"`
 	Dest  AppliedDest `json:"dest"`
+}
+
+// AppliedFilteredRoutes are the source policies and the routes of their ports.
+type AppliedFilteredRoutes struct {
+	Routes   []AppliedRoute `json:"routes"`
+	Policies []SourcePolicy `json:"policies"`
+}
+
+// setPortRoutes records a SetPortRoutes or SetFilteredPortRoutes push.
+func (c *AppliedConfig) setPortRoutes(routes []PortRoute, policies []SourcePolicy) {
+	type port struct {
+		proto string
+		port  uint16
+	}
+	filtered := map[port]bool{}
+	for _, p := range policies {
+		filtered[port{p.Proto, p.Port}] = true
+	}
+	open, rest := []AppliedRoute{}, []AppliedRoute{}
+	for _, r := range routes {
+		a := AppliedRoute{Proto: r.Proto, Port: r.Port, Dest: (*toApplied([]stat.DestEntry{r.Dest}))[0]}
+		if filtered[port{r.Proto, r.Port}] {
+			rest = append(rest, a)
+		} else {
+			open = append(open, a)
+		}
+	}
+	c.PortRoutes, c.FilteredRoutes = &open, nil
+	if len(policies) > 0 {
+		c.FilteredRoutes = &AppliedFilteredRoutes{Routes: rest, Policies: policies}
+	}
 }
 
 // AppliedSourceBlock is one SourceBlock.
@@ -241,7 +276,7 @@ func (dst *AppliedConfig) copyField(src *AppliedConfig, f field) {
 	case fieldRemotes:
 		dst.Remotes = src.Remotes
 	case fieldPortRoutes:
-		dst.PortRoutes = src.PortRoutes
+		dst.PortRoutes, dst.FilteredRoutes = src.PortRoutes, src.FilteredRoutes
 	case fieldSourceBlocks:
 		dst.SourceBlocks = src.SourceBlocks
 	case fieldPortFilter:
@@ -311,7 +346,7 @@ func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 // empty reports whether nothing is recorded.
 func (c *AppliedConfig) empty() bool {
 	return c.Interface == nil && c.MTU == nil && len(c.Secrets) == 0 && len(c.Vips) == 0 && c.Dests == nil &&
-		c.Remotes == nil && c.PortRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && len(c.Objects) == 0 && c.BgpSpeaker == nil && len(c.Services) == 0 && c.Run == ""
+		c.Remotes == nil && c.PortRoutes == nil && c.FilteredRoutes == nil && c.SourceBlocks == nil && c.PortFilter == nil && c.BalancerObject == nil && len(c.Objects) == 0 && c.BgpSpeaker == nil && len(c.Services) == 0 && c.Run == ""
 }
 
 // body is the content without SavedAt: what "changed" is compared on.
@@ -761,16 +796,24 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, objects *Obj
 			return fmt.Errorf("restore remotes: %w", err)
 		}
 	}
-	if ac.PortRoutes != nil {
+	if ac.PortRoutes != nil || ac.FilteredRoutes != nil {
 		setter, ok := hooks.(portRouteSetter)
 		if !ok {
 			return fmt.Errorf("restore port routes: this node does not support port routes")
 		}
-		routes := make([]PortRoute, len(*ac.PortRoutes))
-		for i, r := range *ac.PortRoutes {
+		var applied []AppliedRoute
+		var policies []SourcePolicy
+		if ac.PortRoutes != nil {
+			applied = append(applied, *ac.PortRoutes...)
+		}
+		if f := ac.FilteredRoutes; f != nil {
+			applied, policies = append(applied, f.Routes...), f.Policies
+		}
+		routes := make([]PortRoute, len(applied))
+		for i, r := range applied {
 			routes[i] = PortRoute{Proto: r.Proto, Port: r.Port, Dest: fromApplied([]AppliedDest{r.Dest})[0]}
 		}
-		if err := setter.SetPortRoutes(routes); err != nil {
+		if err := setter.SetPortRoutes(routes, policies); err != nil {
 			return fmt.Errorf("restore port routes: %w", err)
 		}
 	}

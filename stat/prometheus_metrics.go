@@ -73,6 +73,7 @@ type PromMetrics struct {
 	L4lbEbpfEnabled                         bool
 	SourceIPSynCount                        l4lbdrv.SrcIPCounts
 	PortFilterDropTotal                     uint64
+	SourcePolicyDropTotal                   uint64
 	QUICLongHeaderCount                     l4lbdrv.QUICLongCounts
 	FragNeededForwardTotal                  uint64
 	FragNeededDropTotal                     uint64
@@ -237,6 +238,7 @@ func (s *PromMetrics) UpdateL4lbStat(stat *L4lbStat) {
 	/*set by user*/
 	s.SourceIPSynCount = stat.SourceIPSynCount
 	s.PortFilterDropTotal = stat.PortFilterDropTotal
+	s.SourcePolicyDropTotal = stat.SourcePolicyDropTotal
 	s.QUICLongHeaderCount = stat.QUICLongHeaderCount
 	s.FragNeededForwardTotal = stat.FragNeededForwardTotal
 	s.FragNeededDropTotal = stat.FragNeededDropTotal
@@ -567,6 +569,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_port_filter_drop_total", "Number of VIP-destined TCP/UDP packets the l4lb port filter dropped (their VIP proto:port is neither allowed nor routed; port_filter_drop_map, both protocols).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PortFilterDropTotal), s.CommonName)
+	}
+	if s.L4lbEbpfEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_source_policy_drop_total", "Number of VIP-destined TCP/UDP packets dropped because the port's source policy (allow_sources / deny_sources of an l4_route) does not admit their source address (source_policy_drop_map, both protocols).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.SourcePolicyDropTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
 		for _, e := range s.QUICLongHeaderCount.Series() {

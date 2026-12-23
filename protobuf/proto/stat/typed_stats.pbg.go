@@ -149,6 +149,7 @@ type L4LbStat struct {
 	XdpAttachError           string           `json:"xdp_attach_error,omitempty"`
 	PathProbes               []*PathProbeStat `json:"path_probes,omitempty"`
 	PathProbeError           string           `json:"path_probe_error,omitempty"`
+	SourcePolicyDropTotal    uint64           `json:"source_policy_drop_total,omitempty"`
 }
 
 func (p *L4LbStat) Read(data io.Reader) error {
@@ -241,6 +242,12 @@ func (p *L4LbStat) Read(data io.Reader) error {
 				return fmt.Errorf("field PathProbeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PathProbeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SourcePolicyDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SourcePolicyDropTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -337,6 +344,12 @@ func (p *L4LbStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field PathProbeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PathProbeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SourcePolicyDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SourcePolicyDropTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -430,6 +443,12 @@ func (p *L4LbStat) Decode(data []byte) error {
 				return fmt.Errorf("field PathProbeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.PathProbeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SourcePolicyDropTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SourcePolicyDropTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -553,6 +572,14 @@ func (p *L4LbStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(13)
+	if p.SourcePolicyDropTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SourcePolicyDropTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -666,6 +693,14 @@ func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.PathProbeError))})
 		field.SetValueData([]byte(p.PathProbeError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.SourcePolicyDropTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SourcePolicyDropTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -805,6 +840,16 @@ func (p *L4LbStat) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.PathProbeError))})
 		field.SetValueData([]byte(p.PathProbeError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if p.SourcePolicyDropTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SourcePolicyDropTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

@@ -124,13 +124,13 @@ func TestPortTableLimitRefusedBeforeStored(t *testing.T) {
 		if err := c.SetPortFilter([]dataplane.PortFilterVIP{{VIP: vip4, Ports: ports(60, 5000)}}); err != nil {
 			t.Fatalf("%s: filter: %v", stage, err)
 		}
-		if err := c.SetPortRoutes(routes(half-60+1, 1000)); err == nil {
+		if err := c.SetPortRoutes(routes(half-60+1, 1000), nil); err == nil {
 			t.Fatalf("%s: routes overflowing the table with the filter accepted", stage)
 		}
 		if n := len(c.dyn.PortRoutes); n > half-60 {
 			t.Fatalf("%s: the refused routes were stored (%d)", stage, n)
 		}
-		if err := c.SetPortRoutes(routes(half-60, 1000)); err != nil {
+		if err := c.SetPortRoutes(routes(half-60, 1000), nil); err != nil {
 			t.Fatalf("%s: routes filling the table: %v", stage, err)
 		}
 		if err := c.SetPortFilter([]dataplane.PortFilterVIP{{VIP: vip4, Ports: ports(61, 5000)}}); err == nil {
@@ -139,7 +139,7 @@ func TestPortTableLimitRefusedBeforeStored(t *testing.T) {
 		if f := c.dyn.PortFilter; f == nil || len(f.VIPs[0].Allow) != 60 {
 			t.Fatalf("%s: the refused filter was stored: %v", stage, f)
 		}
-		if err := c.SetPortRoutes(nil); err != nil {
+		if err := c.SetPortRoutes(nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

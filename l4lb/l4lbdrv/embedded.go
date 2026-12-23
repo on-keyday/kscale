@@ -204,7 +204,8 @@ var writtenMaps = map[string]mapShape{
 // balancerSpec parses lb.o. The maps the bindings stand in for when an older
 // object lacks them (BindBalancer) are not required.
 func (o Object) balancerSpec() (*ebpf.CollectionSpec, error) {
-	spec, err := o.spec(reflect.TypeFor[coreBindings](), portFilterDropMapName, quicLongCountersMapName, fragNeededMapName, bfdConfigMapName, bfdStateMapName)
+	spec, err := o.spec(reflect.TypeFor[coreBindings](), portFilterDropMapName, quicLongCountersMapName, fragNeededMapName, bfdConfigMapName, bfdStateMapName,
+		sourcePolicyMapName, sourcePolicyPortsMapName, sourcePolicyDropMapName)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +215,14 @@ func (o Object) balancerSpec() (*ebpf.CollectionSpec, error) {
 			return nil, fmt.Errorf("%s: map %s has key %d, value %d bytes and %d entries; this binary writes %d, %d and up to %d",
 				o.Name, name, m.KeySize, m.ValueSize, m.MaxEntries, want.key, want.value, want.entries)
 		}
+	}
+	if m := spec.Maps[sourcePolicyMapName]; m != nil && (m.KeySize != sourcePolicyKeySize || m.ValueSize != 4 || m.MaxEntries < SOURCE_POLICY_MAP_SIZE) {
+		return nil, fmt.Errorf("%s: map %s has key %d, value %d bytes and %d entries; this binary writes %d, 4 and up to %d",
+			o.Name, sourcePolicyMapName, m.KeySize, m.ValueSize, m.MaxEntries, sourcePolicyKeySize, SOURCE_POLICY_MAP_SIZE)
+	}
+	if m := spec.Maps[sourcePolicyPortsMapName]; m != nil && (m.KeySize != 4 || m.ValueSize != 4 || m.MaxEntries != SOURCE_POLICY_PORTS_MAP_SIZE) {
+		return nil, fmt.Errorf("%s: map %s has key %d, value %d bytes and %d entries; this binary writes 4, 4 and %d",
+			o.Name, sourcePolicyPortsMapName, m.KeySize, m.ValueSize, m.MaxEntries, SOURCE_POLICY_PORTS_MAP_SIZE)
 	}
 	return spec, nil
 }

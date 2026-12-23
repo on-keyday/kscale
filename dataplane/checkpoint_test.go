@@ -25,6 +25,7 @@ type restoreHooks struct {
 	calls    []string
 	fail     string
 	failOnce bool
+	noPolicy bool // SetPortRoutes withholds the routes with a source policy
 }
 
 func (h *restoreHooks) RestoresAppliedConfig() {}
@@ -56,12 +57,21 @@ func (h *restoreHooks) UpdateDestinations(d []stat.DestEntry) error {
 func (h *restoreHooks) UpdateRemote(d []stat.DestEntry) error {
 	return h.call("UpdateRemote", destStrings(d))
 }
-func (h *restoreHooks) SetPortRoutes(rs []PortRoute) error {
+func (h *restoreHooks) SetPortRoutes(rs []PortRoute, ps []SourcePolicy) error {
 	var s []string
 	for _, r := range rs {
 		s = append(s, fmt.Sprintf("%s/%d->%s", r.Proto, r.Port, r.Dest.IPAddr))
 	}
-	return h.call("SetPortRoutes", s)
+	for _, p := range ps {
+		s = append(s, fmt.Sprintf("%s/%d allow%v deny%v", p.Proto, p.Port, p.Allow, p.Deny))
+	}
+	if err := h.call("SetPortRoutes", s); err != nil {
+		return err
+	}
+	if h.noPolicy && len(ps) > 0 {
+		return fmt.Errorf("old lb.o: %w", ErrSourcePolicyWithheld)
+	}
+	return nil
 }
 func (h *restoreHooks) SetSourceBlocks(bs []SourceBlock) error {
 	var s []string
@@ -267,6 +277,79 @@ func (f *cpFixture) restore(cp *checkpoint, hooks Hooks) bool {
 	return cp.waitAndRestore(bg, fired(), fired, week, func(ac *AppliedConfig) error {
 		return restoreOrder(bg, hooks, f.dir, nil, nil, ac)
 	})
+}
+
+// TestCheckpointFilteredRoutes: a route with a source policy is restored with it. An
+// agent from before source policies reads port_routes alone, so that has only the
+// routes without one. A later push without policies leaves no old one behind. A set of
+// which the balancer withholds a part succeeds, says so to the control plane, and is recorded: the
+// set before it has the port open.
+func TestCheckpointFilteredRoutes(t *testing.T) {
+	f := newCPFixture(t)
+	hooks := &restoreHooks{}
+	cp, s := f.process(hooks)
+	gen := cp.markConnected()
+	pushAll(t, s)
+	dest := func(ip string) *pb.Destination {
+		return &pb.Destination{IpAddr: ip, HardwareAddr: []byte{2, 0, 0, 0, 0, 9}}
+	}
+	req := &pb.DataplaneServiceSetFilteredPortRoutesRequest{
+		Routes: []*pb.PortRoute{{Proto: "tcp", Port: 22, Dest: dest("198.51.100.9")}, {Proto: "tcp", Port: 8443, Dest: dest("198.51.100.10")}},
+		Policies: []*pb.PortSourcePolicy{
+			{Proto: "tcp", Port: 8443, Allow: []string{"203.0.113.0/24"}, Deny: []string{"203.0.113.9/32", "2001:db8::/48"}},
+			{Proto: "udp", Port: 9443, Deny: []string{"198.51.100.0/24"}}, // no node of its route resolved
+		},
+	}
+	if resp, err := s.SetFilteredPortRoutes(bg, req); err != nil || resp.Withheld != "" {
+		t.Fatalf("%+v, %v", resp, err)
+	}
+	cp.settle(gen)
+	got := f.read(t)
+	if len(*got.PortRoutes) != 1 || (*got.PortRoutes)[0].Port != 22 {
+		t.Fatalf("port_routes = %+v, want the open route only", *got.PortRoutes)
+	}
+	replay := func() string {
+		t.Helper()
+		h := &restoreHooks{}
+		cp, _ := f.process(h)
+		if !f.restore(cp, h) {
+			t.Fatal("not restored")
+		}
+		for _, c := range h.calls {
+			if strings.HasPrefix(c, "SetPortRoutes") {
+				return c
+			}
+		}
+		return ""
+	}
+	want := "SetPortRoutes [tcp/22->198.51.100.9 tcp/8443->198.51.100.10" +
+		" tcp/8443 allow[203.0.113.0/24] deny[203.0.113.9/32 2001:db8::/48] udp/9443 allow[] deny[198.51.100.0/24]]"
+	if got := replay(); got != want {
+		t.Fatalf("replayed %q\nwant %q", got, want)
+	}
+
+	for _, bad := range []*pb.PortSourcePolicy{
+		{Proto: "tcp", Port: 0, Allow: []string{"203.0.113.0/24"}},
+		{Proto: "tcp", Port: 22, Allow: []string{"203.0.113.0"}},
+		{Proto: "tcp", Port: 22, Deny: []string{""}},
+	} {
+		if _, err := s.SetFilteredPortRoutes(bg, &pb.DataplaneServiceSetFilteredPortRoutesRequest{Policies: []*pb.PortSourcePolicy{bad}}); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if _, err := s.SetPortRoutes(bg, &pb.DataplaneServiceSetPortRoutesRequest{Routes: req.Routes}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t); got.FilteredRoutes != nil || len(*got.PortRoutes) != 2 {
+		t.Fatalf("after a push without policies: %+v, %+v", got.PortRoutes, got.FilteredRoutes)
+	}
+	hooks.noPolicy = true
+	if resp, err := s.SetFilteredPortRoutes(bg, req); err != nil || !strings.Contains(resp.Withheld, "old lb.o") {
+		t.Fatalf("withheld: %+v, %v; want a success that says so", resp, err)
+	}
+	if got := replay(); got != want {
+		t.Fatalf("after a withheld push: replayed %q\nwant %q", got, want)
+	}
 }
 
 func TestCheckpointRecordsEveryHandlerAndRoundTrips(t *testing.T) {

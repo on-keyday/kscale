@@ -325,6 +325,32 @@ message DataplaneServiceSetPortRoutesRequest {
     repeated PortRoute routes = 1;
 }
 
+// PortSourcePolicy says which source addresses may send to one (proto, port) of the
+// VIPs (an l4_route's allow_sources / deny_sources; XDP source_policy_map). A source in
+// deny is dropped; else, with an empty allow every source is let in, and otherwise only
+// those in allow.
+message PortSourcePolicy {
+    string proto = 1; // "tcp" | "udp"
+    uint32 port = 2;
+    repeated string allow = 3; // "203.0.113.0/24", "2001:db8::/48"; "::/0" does not cover IPv4
+    repeated string deny = 4;
+}
+
+// SetFilteredPortRoutes carries an l4lb node's FULL port-route set and the source
+// policies of its ports, applied together. A policy holds for its port even while no
+// route has the port.
+message DataplaneServiceSetFilteredPortRoutesRequest {
+    repeated PortRoute routes = 1;
+    repeated PortSourcePolicy policies = 2;
+}
+
+// withheld is empty when the whole set is in force. Otherwise the set is stored, but the
+// routes of the ports in policies are not programmed, and withheld says why: the
+// balancer object predates source policies.
+message DataplaneServiceSetFilteredPortRoutesResponse {
+    string withheld = 1;
+}
+
 // SourceBlock drops VIP-destined packets from one source prefix until
 // expires_unix (source_block resource; XDP source_block_map). Packets to the
 // node's own address are not affected.
@@ -437,6 +463,15 @@ service DataplaneService {
     // SetPortRoutes replaces an l4lb node's port routes (l4_route resource). Errors
     // on non-l4lb nodes.
     rpc SetPortRoutes(DataplaneServiceSetPortRoutesRequest) returns (google.protobuf.Empty);
+    // SetFilteredPortRoutes is SetPortRoutes for a set in which some port has a source
+    // policy; without one the control plane calls SetPortRoutes. An RPC of its own, not
+    // a field there: an older agent would skip the field and open the port to every
+    // source. It answers this Unimplemented, and the control plane then sends it the
+    // routes without a policy and withholds the others: their ports are balanced over the
+    // popcache nodes there, as if unrouted. An l4lb whose balancer object predates source
+    // policies leaves those ports unrouted by itself and says so in the response; that is
+    // no error either. Errors on non-l4lb nodes.
+    rpc SetFilteredPortRoutes(DataplaneServiceSetFilteredPortRoutesRequest) returns (DataplaneServiceSetFilteredPortRoutesResponse);
     // SetSourceBlocks replaces an l4lb node's source blocks (source_block
     // resource). Errors on non-l4lb nodes.
     rpc SetSourceBlocks(DataplaneServiceSetSourceBlocksRequest) returns (google.protobuf.Empty);

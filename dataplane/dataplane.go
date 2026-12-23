@@ -17,6 +17,7 @@ package dataplane
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -784,19 +785,79 @@ type PortRoute struct {
 	Dest  stat.DestEntry
 }
 
-// portRouteSetter is the optional l4lb capability behind SetPortRoutes.
-type portRouteSetter interface {
-	SetPortRoutes(routes []PortRoute) error
+// SourcePolicy says which sources may send to one (proto, port) of the VIPs: none in
+// Deny, and only those in Allow unless it is empty.
+type SourcePolicy struct {
+	Proto string         `json:"proto"` // "tcp" | "udp"
+	Port  uint16         `json:"port"`
+	Allow []netip.Prefix `json:"allow,omitempty"`
+	Deny  []netip.Prefix `json:"deny,omitempty"`
 }
 
-// SetPortRoutes replaces this l4lb node's port routes with the pushed full set.
+// ErrSourcePolicyWithheld: SetPortRoutes took the set, but the routes of the ports with
+// a source policy are not programmed, for the balancer cannot enforce it.
+var ErrSourcePolicyWithheld = errors.New("the routes with a source policy are withheld")
+
+// portRouteSetter is the optional l4lb capability behind SetPortRoutes and
+// SetFilteredPortRoutes.
+type portRouteSetter interface {
+	SetPortRoutes(routes []PortRoute, policies []SourcePolicy) error
+}
+
+// SetPortRoutes replaces this l4lb node's port routes with the pushed full set, which
+// has no source policy.
 func (s *dpService) SetPortRoutes(ctx context.Context, req *pb.DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error) {
+	// Without a policy nothing can be withheld.
+	if _, err := s.setPortRoutes(req.Routes, nil); err != nil {
+		return nil, err
+	}
+	return &wkt.Empty{}, nil
+}
+
+// SetFilteredPortRoutes is SetPortRoutes with the source policies of the ports. Routes
+// that the balancer withholds (ErrSourcePolicyWithheld) are named in the response, not an
+// error: the set is stored, and pushing it again changes nothing.
+func (s *dpService) SetFilteredPortRoutes(ctx context.Context, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) (*pb.DataplaneServiceSetFilteredPortRoutesResponse, error) {
+	policies := make([]SourcePolicy, 0, len(req.Policies))
+	for _, p := range req.Policies {
+		if p.Port == 0 || p.Port > 65535 {
+			return nil, fmt.Errorf("dataplane: source policy %s:%d: bad port", p.Proto, p.Port)
+		}
+		sp := SourcePolicy{Proto: p.Proto, Port: uint16(p.Port)}
+		for _, l := range []struct {
+			in  []string
+			out *[]netip.Prefix
+		}{{p.Allow, &sp.Allow}, {p.Deny, &sp.Deny}} {
+			for _, x := range l.in {
+				prefix, err := netip.ParsePrefix(x)
+				if err != nil {
+					return nil, fmt.Errorf("dataplane: source policy %s:%d: %w", p.Proto, p.Port, err)
+				}
+				*l.out = append(*l.out, prefix)
+			}
+		}
+		policies = append(policies, sp)
+	}
+	withheld, err := s.setPortRoutes(req.Routes, policies)
+	if err != nil {
+		return nil, err
+	}
+	resp := &pb.DataplaneServiceSetFilteredPortRoutesResponse{}
+	if withheld != nil {
+		resp.Withheld = withheld.Error()
+	}
+	return resp, nil
+}
+
+// setPortRoutes applies and records the set. withheld (an ErrSourcePolicyWithheld) says
+// that the routes with a policy are not programmed.
+func (s *dpService) setPortRoutes(pushed []*pb.PortRoute, policies []SourcePolicy) (withheld, err error) {
 	setter, ok := s.hooks.(portRouteSetter)
 	if !ok {
 		return nil, fmt.Errorf("this node does not support port routes")
 	}
-	routes := make([]PortRoute, 0, len(req.Routes))
-	for _, r := range req.Routes {
+	routes := make([]PortRoute, 0, len(pushed))
+	for _, r := range pushed {
 		if r.Dest == nil {
 			return nil, fmt.Errorf("dataplane: port route %s:%d has no destination", r.Proto, r.Port)
 		}
@@ -813,17 +874,18 @@ func (s *dpService) SetPortRoutes(ctx context.Context, req *pb.DataplaneServiceS
 			Dest:  stat.DestEntry{IPAddr: ip, HardwareAddr: net.HardwareAddr(r.Dest.HardwareAddr)},
 		})
 	}
-	err := s.apply(fieldPortRoutes, func() error { return setter.SetPortRoutes(routes) }, func(c *AppliedConfig) {
-		out := make([]AppliedRoute, len(routes))
-		for i, r := range routes {
-			out[i] = AppliedRoute{Proto: r.Proto, Port: r.Port, Dest: (*toApplied([]stat.DestEntry{r.Dest}))[0]}
+	// Withheld routes are a set in force like any other: the checkpoint must have it, or
+	// a restart would restore the set before it, with the port open.
+	err = s.apply(fieldPortRoutes, func() error {
+		err := setter.SetPortRoutes(routes, policies)
+		if errors.Is(err, ErrSourcePolicyWithheld) {
+			withheld, err = err, nil
 		}
-		c.PortRoutes = &out
+		return err
+	}, func(c *AppliedConfig) {
+		c.setPortRoutes(routes, policies)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &wkt.Empty{}, nil
+	return withheld, err
 }
 
 // SourceBlock is one source prefix whose VIP-destined packets the l4lb drops

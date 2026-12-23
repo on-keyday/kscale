@@ -1,7 +1,8 @@
 # L4lb stat fields added after the first four, in the order they were added:
 # per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map), the port
 # filter's drop count, per-source QUIC long header counts, the ICMP Fragmentation
-# Needed counts, what is wrong with the XDP attachment, the path probes.
+# Needed counts, what is wrong with the XDP attachment, the path probes, the source
+# policies' drop count.
 #
 # Kept in its own file, sorted after stat_metrics.json, because L4lbStat proto
 # field numbers follow the order metrics are loaded (files in name order):
@@ -196,6 +197,11 @@ metrics:
         display_name: Last Success
         type: uint64
         category: path_probe
+    -
+        name: source_policy_drop_total
+        display_name: Source Policy Drop Total
+        type: uint64
+        category: l4lb
 
 prometheus:
     - 
@@ -229,6 +235,16 @@ prometheus:
         help: Number of VIP-destined TCP/UDP packets the l4lb port filter dropped (their VIP proto:port is neither allowed nor routed; port_filter_drop_map, both protocols).
         value_type: counter
         source_metric: port_filter_drop_total
+        labels:
+            -
+                name: instance
+        optional: true
+        optional_condtition: $self.L4lbEbpfEnabled
+    -
+        metric_name: ksdk_l4lb_ebpf_source_policy_drop_total
+        help: Number of VIP-destined TCP/UDP packets dropped because the port's source policy (allow_sources / deny_sources of an l4_route) does not admit their source address (source_policy_drop_map, both protocols).
+        value_type: counter
+        source_metric: source_policy_drop_total
         labels:
             -
                 name: instance

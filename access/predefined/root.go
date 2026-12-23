@@ -671,7 +671,7 @@ const ResourceContainerActionDropsArgNode = "node"
 
 const ResourceL4Route = "l4_route"
 
-var ResourceL4RouteActionApply = access.NewAction("apply", []string{"name", "port", "node", "nodes", "expect_revision", "expect_absent"})
+var ResourceL4RouteActionApply = access.NewAction("apply", []string{"name", "port", "node", "nodes", "expect_revision", "expect_absent", "allow_sources", "deny_sources"})
 
 const ResourceL4RouteActionApplyArgName = "name"
 const ResourceL4RouteActionApplyArgPort = "port"
@@ -679,6 +679,8 @@ const ResourceL4RouteActionApplyArgNode = "node"
 const ResourceL4RouteActionApplyArgNodes = "nodes"
 const ResourceL4RouteActionApplyArgExpectRevision = "expect_revision"
 const ResourceL4RouteActionApplyArgExpectAbsent = "expect_absent"
+const ResourceL4RouteActionApplyArgAllowSources = "allow_sources"
+const ResourceL4RouteActionApplyArgDenySources = "deny_sources"
 
 var ResourceL4RouteActionGet = access.NewAction("get", []string{"name"})
 

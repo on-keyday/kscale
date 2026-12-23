@@ -376,6 +376,108 @@ __always_inline bool source_blocked(const uint8_t* src_addr, bool src_is_v6, str
   return true;
 }
 
+// source_policy_map holds the source policies (the allow_sources / deny_sources of an
+// l4_route): which source addresses may send to a (proto, port) of the VIPs. A
+// longest-prefix match on (policy id, family, source address); the value is the
+// verdict. l4lbdrv compiles each policy so that the longest match alone gives it (an
+// allowed prefix inside a denied one is left out), and always writes the two /0
+// entries, the verdict for the rest of each family. So an address that matches nothing
+// belongs to a policy that is being removed, and is dropped.
+//
+// The family is part of the key instead of storing IPv4 v4-mapped as source_block_map
+// does: here ::/0 can be declared, and must not cover IPv4.
+//
+// source_policy_ports_map has the id of each (proto, port)'s policy, 0 for none. It is
+// an array over all ports, not a field of port_route_map's values: a hash map reuses
+// the memory of a replaced entry for the next update without waiting for the programs
+// that still read it, so a packet could get another port's policy, or miss the entry.
+// That sends a packet to a wrong node; here it would let a denied source in.
+//
+// A changed policy gets a new id: l4lbdrv writes its entries, then the port's id, then
+// deletes the old id's entries, shortest prefix first. A packet that still has the old
+// id then may be dropped, but is not let in unless the old policy lets it in.
+//
+// The source address is what the packet says. Over UDP anybody can forge an allowed
+// one; this is no substitute for authentication.
+#define SOURCE_POLICY_MAP_SIZE 8192 /* go: */
+#define SOURCE_POLICY_ALLOW 1 /* go: */
+#define SOURCE_POLICY_DENY 2 /* go: */
+#define SOURCE_POLICY_FAMILY_V4 4 /* go: */
+#define SOURCE_POLICY_FAMILY_V6 6 /* go: */
+
+// Not a go: struct, for the reason given at quic_long_key; l4lbdrv mirrors it by hand
+// (sourcePolicyKey).
+struct source_policy_key {
+  uint32_t prefixlen; // host order: 32 (scope, always matched whole) + the prefix length
+  uint32_t scope;     // policy id << 8 | SOURCE_POLICY_FAMILY_*
+  uint8_t addr[16];   // network order; IPv4 in the first 4 bytes, the rest 0
+};
+
+_Static_assert(sizeof(struct source_policy_key) == 24, "source_policy_key is mirrored in l4lbdrv");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LPM_TRIE);
+  __uint(max_entries, SOURCE_POLICY_MAP_SIZE);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+  __type(key, struct source_policy_key);
+  __type(value, uint32_t);
+} source_policy_map SEC(".maps");
+
+#define SOURCE_POLICY_PORTS_MAP_SIZE 131072 /* go: */
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, SOURCE_POLICY_PORTS_MAP_SIZE); // the port, + 65536 for UDP
+  __type(key, uint32_t);
+  __type(value, uint32_t);
+} source_policy_ports_map SEC(".maps");
+
+// source_policy_drop_map counts the packets a source policy dropped: slot
+// SOURCE_POLICY_DROP_TCP / SOURCE_POLICY_DROP_UDP (per CPU). A map of its own for
+// the same reason as port_filter_drop_map.
+#define SOURCE_POLICY_DROP_TCP 0 /* go: */
+#define SOURCE_POLICY_DROP_UDP 1 /* go: */
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 2);
+  __type(key, uint32_t);
+  __type(value, __u64);
+} source_policy_drop_map SEC(".maps");
+
+__always_inline void count_source_policy_drop(uint8_t proto) {
+  uint32_t slot = proto == IPPROTO_UDP ? SOURCE_POLICY_DROP_UDP : SOURCE_POLICY_DROP_TCP;
+  __u64* n = bpf_map_lookup_elem(&source_policy_drop_map, &slot);
+  if (n) {
+    *n += 1; // per-CPU slot
+  }
+}
+
+// source_policy_of returns the id of the port's source policy, 0 for none.
+__always_inline uint32_t source_policy_of(uint8_t proto, uint16_t port_be) {
+  uint32_t slot = ntohs(port_be) + (proto == IPPROTO_UDP ? 65536 : 0);
+  uint32_t* id = bpf_map_lookup_elem(&source_policy_ports_map, &slot);
+  return id ? *(volatile uint32_t*)id : 0;
+}
+
+// source_admitted reports whether the policy lets the source address in (always,
+// without a policy).
+__always_inline bool source_admitted(uint32_t policy, const uint8_t* src_addr, bool src_is_v6) {
+  if (policy == 0) {
+    return true;
+  }
+  struct source_policy_key key = {};
+  if (src_is_v6) {
+    key.prefixlen = 32 + 128;
+    key.scope = (policy << 8) | SOURCE_POLICY_FAMILY_V6;
+    __builtin_memcpy(key.addr, src_addr, 16);
+  } else {
+    key.prefixlen = 32 + 32;
+    key.scope = (policy << 8) | SOURCE_POLICY_FAMILY_V4;
+    __builtin_memcpy(key.addr, src_addr, 4);
+  }
+  uint32_t* verdict = bpf_map_lookup_elem(&source_policy_map, &key);
+  return verdict && *verdict == SOURCE_POLICY_ALLOW;
+}
+
 // mix32 is the MurmurHash3 32-bit finalizer: a bijection with full avalanche,
 // so mix32(flow ^ key) for different keys behaves like independent hashes.
 // Mirrored in l4lbdrv (mix32).
@@ -563,14 +665,27 @@ __always_inline struct destination_entry* pick_tcp_member(struct port_route_valu
 // ((vip16, proto, port_be) from the source src_addr:src_port_be), or NULL when
 // no route forwards it (the caller falls back to its normal balancing). It sets
 // *filtered (and counts the drop) when the port filter is enforced on the VIP
-// and the (VIP, proto, port) has no entry: the caller drops the packet. tcp_flags
+// and the (VIP, proto, port) has no entry, or when the port's source policy does not
+// let src_addr in, routed or not: the caller drops the packet. The policy is asked for
+// every packet, so it also ends the connections of a source it no longer admits. Its id
+// is read before the route and after it: l4lbdrv writes a policy before the route it
+// comes with and clears it after deleting the route, so a packet that finds the route
+// has seen the policy in one of the two. tcp_flags
 // is the TCP flags byte (0 for UDP, whose flows are always hashed).
 __always_inline struct destination_entry* lookup_port_route(const uint8_t* vip16, uint16_t port_be, uint8_t proto, const struct lb_config* config, const uint8_t* src_addr, bool src_is_v6, uint16_t src_port_be, uint8_t tcp_flags, struct stat_counters* c, bool* filtered) {
   struct port_route_key key = {};
   __builtin_memcpy(key.vip, vip16, sizeof(key.vip));
   key.port = port_be;
   key.proto = proto;
+  uint32_t policy = source_policy_of(proto, port_be);
   struct port_route_value* v = bpf_map_lookup_elem(&port_route_map, &key);
+  uint32_t policy_now = source_policy_of(proto, port_be);
+  if (!source_admitted(policy, src_addr, src_is_v6) ||
+      (policy_now != policy && !source_admitted(policy_now, src_addr, src_is_v6))) {
+    *filtered = true;
+    count_source_policy_drop(proto);
+    return NULL;
+  }
   *filtered = false;
   if (!v) {
     if (port_filter_enforced(config, src_is_v6)) {
@@ -1688,7 +1803,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       // A port route sends this (VIP, tcp, port) to its node (or a node of its
       // pool, per flow); otherwise spread by the consistent hash over the
       // popcache backends. With the port filter on, an undeclared port is
-      // dropped here.
+      // dropped here, and so is a source the port's policy does not admit.
       bool filtered = false;
       *dest = lookup_port_route(vip16, tcp->dest, IPPROTO_TCP, config, src_addr, ether_type == htons(ETH_P_IPV6), tcp->source, TCP_FLAGS(tcp), c, &filtered);
       if (filtered) {
@@ -1718,7 +1833,8 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       // A port route sends this (VIP, udp, port) to its node (or a node of its
       // pool, per 5-tuple) and skips QUIC-LB entirely: the payload need not be
       // QUIC (it may even be empty).
-      // With the port filter on, an undeclared port is dropped here.
+      // With the port filter on, an undeclared port is dropped here, and so is a
+      // source the port's policy does not admit.
       bool filtered = false;
       *dest = lookup_port_route(vip16, udp->dest, IPPROTO_UDP, config, src_addr, ether_type == htons(ETH_P_IPV6), udp->source, 0, c, &filtered);
       if (filtered) {
@@ -1873,7 +1989,9 @@ __always_inline bool is_pure_syn(void* data, void* data_end, uint8_t protocol) {
 //     leaves the field zero. The lower bound for what is believed is the
 //     kernel's that has the socket (net.ipv4.route.min_pmtu), and so is the check
 //     that the quoted sequence number is in flight (RFC 5927);
-//   - an error about a port the port filter does not let in;
+//   - an error about a port the port filter does not let in, or about a client the
+//     port's source policy does not (its connection has been cut). The policy is not
+//     asked about the error's own source: that is a router;
 //   - an error that would not fit the MTU once encapsulated: an ICMP error is not
 //     answered with another (RFC 1122 3.2.2).
 // UDP is dropped too: a QUIC connection is found by its connection ID, which the
@@ -1909,6 +2027,9 @@ __always_inline struct destination_entry* frag_needed_dest(const struct iphdr* i
   route.proto = IPPROTO_TCP;
   struct port_route_value* v = bpf_map_lookup_elem(&port_route_map, &route);
   if (!v && port_filter_enforced(config, false)) {
+    return NULL;
+  }
+  if (!source_admitted(source_policy_of(IPPROTO_TCP, route.port), client, false)) {
     return NULL;
   }
   if (v && v->action == PORT_ROUTE_ACTION_FORWARD) {
