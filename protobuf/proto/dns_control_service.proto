@@ -53,6 +53,17 @@ message DnsControlServiceCleanupAcmeChallengeRequest {
     string token = 2;
 }
 
+// SetVips carries the desired VIPs (the vip resource, IPv4 and IPv6) and the deleted
+// ones, which are withdrawn from the zone. A VIP in neither list is left as it is:
+// a control plane may miss one because it lost its state. DataplaneService.UpdateVip
+// only adds, so this is how the dns agent learns that a VIP was deleted. A request
+// with an invalid address is refused whole; after any other error it is stored, but
+// not published yet.
+message DnsControlServiceSetVipsRequest {
+    repeated string vips = 1;
+    repeated string withdrawn = 2;
+}
+
 service DnsControlService {
     rpc SetDnsPort(DnsControlServiceSetDnsPortRequest) returns (google.protobuf.Empty);
     rpc SetDnsDomain(DnsControlServiceSetDnsDomainRequest) returns (google.protobuf.Empty);
@@ -63,4 +74,5 @@ service DnsControlService {
     rpc SetupAcmeChallenge(DnsControlServiceSetupAcmeChallengeRequest) returns (google.protobuf.Empty);
     rpc CleanupAcmeChallenge(DnsControlServiceCleanupAcmeChallengeRequest) returns (google.protobuf.Empty);
     rpc ApplyConfig(DnsControlServiceApplyConfigRequest) returns (google.protobuf.Empty);
+    rpc SetVips(DnsControlServiceSetVipsRequest) returns (google.protobuf.Empty);
 }

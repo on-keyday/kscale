@@ -43,7 +43,7 @@ func freePort(t *testing.T) uint32 {
 	return uint32(c.LocalAddr().(*net.UDPAddr).Port)
 }
 
-// lookup asks for name's A record and returns the answer's text.
+// lookup asks for name's A records and returns the answers' text.
 func lookup(port uint32, name string) (string, error) {
 	q := &dns.Msg{}
 	q.ID = 7
@@ -72,7 +72,11 @@ func lookup(port uint32, name string) (string, error) {
 	if len(r.Answer) == 0 {
 		return "", fmt.Errorf("no answer")
 	}
-	return r.Answer[0].String(), nil
+	var all []string
+	for _, rr := range r.Answer {
+		all = append(all, rr.String())
+	}
+	return strings.Join(all, "\n"), nil
 }
 
 func waitAnswer(t *testing.T, port uint32, name, want string) {
@@ -173,4 +177,64 @@ func TestPortPushAfterARestoreWithoutZone(t *testing.T) {
 	e, err = svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: next, Domain: "new.example"})
 	ok(t, e, err)
 	waitAnswer(t, next, "new.example", "192.0.2.1")
+}
+
+// The record holds a deleted VIP as an addition too; the full set is what counts.
+func TestADeletedVipIsNotRestored(t *testing.T) {
+	dir, ctx := t.TempDir(), t.Context()
+	port := freePort(t)
+	a, svc, stop := startAgent(t, dir, time.Hour)
+	a.Connect()
+	e, err := svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: port, Domain: "zone.example"})
+	ok(t, e, err)
+	for _, vip := range []string{"192.0.2.1", "192.0.2.2"} {
+		e, err = a.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: vip})
+		ok(t, e, err)
+	}
+	e, err = svc.SetVips(ctx, &pb.DnsControlServiceSetVipsRequest{Vips: []string{"192.0.2.2"}, Withdrawn: []string{"192.0.2.1"}})
+	ok(t, e, err)
+	e, err = a.StartDataplane(ctx, &wkt.Empty{})
+	ok(t, e, err)
+	stop()
+
+	startAgent(t, dir, 50*time.Millisecond)
+	waitAnswer(t, port, "zone.example", "192.0.2.2")
+	if got, err := lookup(port, "zone.example"); err != nil || strings.Contains(got, "192.0.2.1") {
+		t.Fatalf("answer = %q, %v; want 192.0.2.2 alone", got, err)
+	}
+}
+
+// A control plane that lost its VIPs pushes none and withdraws none: the agent goes on
+// answering, and a connection that did not last leaves the record as it was.
+func TestVipsOutliveAControlPlaneThatLostThem(t *testing.T) {
+	dir, ctx := t.TempDir(), t.Context()
+	port := freePort(t)
+	a, svc, stop := startAgent(t, dir, time.Hour)
+	a.Connect()
+	e, err := svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: port, Domain: "zone.example"})
+	ok(t, e, err)
+	e, err = a.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: "192.0.2.1"})
+	ok(t, e, err)
+	e, err = svc.SetVips(ctx, &pb.DnsControlServiceSetVipsRequest{Vips: []string{"192.0.2.1"}})
+	ok(t, e, err)
+	e, err = a.StartDataplane(ctx, &wkt.Empty{})
+	ok(t, e, err)
+	_, disconnect := a.Connect()
+	svc.c.ControlPlaneConnected(ctx)
+	e, err = svc.SetVips(ctx, &pb.DnsControlServiceSetVipsRequest{})
+	ok(t, e, err)
+	disconnect()
+	waitAnswer(t, port, "zone.example", "192.0.2.1")
+	stop()
+
+	// Again, to an agent that has only the record.
+	b, svc, stop := startAgent(t, dir, time.Hour)
+	_, disconnect = b.Connect()
+	e, err = svc.SetVips(ctx, &pb.DnsControlServiceSetVipsRequest{})
+	ok(t, e, err)
+	disconnect()
+	stop()
+
+	startAgent(t, dir, 50*time.Millisecond)
+	waitAnswer(t, port, "zone.example", "192.0.2.1")
 }

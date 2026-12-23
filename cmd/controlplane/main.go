@@ -731,8 +731,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	vipStore := stores.vip
 	vipObserver := reconcile.NewVipObserver(statCache, broker)
 	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, ConfirmPush: func(gen uint64) error {
-		// port_filter is pushed by reconcile.PortFilter, not with UpdateVip.
-		return errors.Join(reconcileStatus.ResourceErrorSince("vip", gen), reconcileStatus.ResourceErrorSince(reconcile.PortFilterResource, gen))
+		// port_filter is pushed by reconcile.PortFilter, not with UpdateVip, and the
+		// dns nodes publish the set reconcile.DnsVips pushes.
+		return errors.Join(reconcileStatus.ResourceErrorSince("vip", gen), reconcileStatus.ResourceErrorSince(reconcile.PortFilterResource, gen),
+			reconcileStatus.ResourceErrorSince(reconcile.DnsVipsResource, gen))
 	}})
 	secretStore := stores.secret
 	service.RegisterSecret(mgr, gd, &secret.Handlers{Store: secretStore, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("secret", gen) }})
@@ -992,6 +994,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Push every l4lb its BGP session (or none) and the desired VIP set
 	// (DataplaneService.SetBgpSpeaker).
 	reconcile.BgpSpeakers(ctx, bgpSpeakerStore, vipStore, nodeDrains, broker, reconcileStatus, l4RouteStartupGrace, logger, 10*time.Second)
+	// Push every dns node the desired VIPs and the deleted ones
+	// (DnsControlService.SetVips), from which it keeps the domain's A records.
+	reconcile.DnsVips(ctx, vipStore, broker, reconcileStatus, logger, 30*time.Second)
 	reconcile.WorkloadNetdpObject(ctx, netdpObjectStore, broker, reconcileStatus, logger)
 	// Push every workload node its pod subnet, or "" with none declared
 	// (WorkloadService.SetPodSubnet).

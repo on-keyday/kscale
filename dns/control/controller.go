@@ -13,6 +13,7 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 
@@ -33,12 +34,13 @@ type Controller struct {
 	dns         dnsmetrics.DNSMetricsWithLock
 	zones       stat.DnsSpecStat
 	promMetrics *stat.PromMetrics
-	// appliedVips is the VIP set UpdateVip applied, reported at CdnAppRealtime.Vip
-	// so the CP's vip.applied_on shows this node (same as the other dataplanes).
 	mu          sync.Mutex
-	appliedVips map[string]struct{}
-	runCtx      context.Context // Start's: the listener's lifetime
-	restored    bool            // see MarkRestored
+	// vips and withdrawn are what the control plane sent on the current connection
+	// (IPv4, sorted), conn that connection's number.
+	vips, withdrawn []netip.Addr
+	conn            int
+	runCtx          context.Context // Start's: the listener's lifetime
+	restored        bool            // see MarkRestored
 	// lc tracks the authoritative app lifecycle, reported as the first Stats entry.
 	lc *stat.AppLifecycle
 }
@@ -47,7 +49,7 @@ type Controller struct {
 // hooks the server's request counters into this controller's metrics so Stats()
 // can report them.
 func New(logger *slog.Logger, srv server.Server) *Controller {
-	c := &Controller{srv: srv, logger: logger, promMetrics: &stat.PromMetrics{DnsEnabled: true}, appliedVips: map[string]struct{}{}, lc: stat.NewAppLifecycle()}
+	c := &Controller{srv: srv, logger: logger, promMetrics: &stat.PromMetrics{DnsEnabled: true}, lc: stat.NewAppLifecycle()}
 	srv.SetMetricsCounter(&c.dns)
 	return c
 }
@@ -59,13 +61,15 @@ func (c *Controller) Server() server.Server { return c.srv }
 func (c *Controller) DpType() string { return "dns" }
 
 // Start brings up the DNS listener (built-in server); Cloudflare's Start reconciles
-// records via the API. Idempotent: a Start while running is a no-op (it used to
+// records via the API. An error with the server running (Cloudflare refused, and
+// the server retries) leaves the lifecycle at Running: a Stop must still reach it. Idempotent: a Start while running is a no-op (it used to
 // fail "already running" AND flip the lifecycle to Error on a healthy server).
 func (c *Controller) Start(ctx context.Context) error {
 	if c.lc.Status() == consts.AppStatusRunning {
 		return nil
 	}
-	if err := c.srv.Start(ctx); err != nil {
+	err := c.srv.Start(ctx)
+	if err != nil && !c.srv.IsRunning() {
 		c.lc.SetError()
 		return err
 	}
@@ -73,7 +77,7 @@ func (c *Controller) Start(ctx context.Context) error {
 	c.runCtx = ctx
 	c.mu.Unlock()
 	c.lc.SetRunning()
-	return nil
+	return err
 }
 
 // RestoresAppliedConfig opts dns into dataplane.Restorable: the VIP arrives through
@@ -112,16 +116,81 @@ func (c *Controller) Stop() error {
 	return err
 }
 
-// UpdateVip sets the A-record VIP (IPv4 only, as in ksdk's dnsAgent update-vip)
-// and records it for the CdnAppRealtime.Vip status report.
+// UpdateVip adds one VIP to those the domain resolves to (IPv4 only: an IPv6
+// one is left out, which vip.applied_on shows). It does not wait for an external
+// DNS: SetVips, which follows it, does and reports the outcome.
+//
+// One that SetVips withdrew on this connection is a push that started before the VIP
+// was deleted: ignored. If it was applied again, the next SetVips has it.
 func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb-only
-	if err := c.srv.SetV4VIP([]netip.Addr{vip}); err != nil {
-		return err
+	vip = vip.Unmap()
+	if !vip.Is4() {
+		c.logger.Info("dns: only IPv4 VIPs are published; leaving this one out", "vip", vip)
+		return nil
 	}
 	c.mu.Lock()
-	c.appliedVips[vip.String()] = struct{}{}
+	defer c.mu.Unlock()
+	if slices.Contains(c.withdrawn, vip) {
+		return nil
+	}
+	return c.setVipsLocked(v4Set(append(slices.Clone(c.vips), vip)), c.withdrawn)
+}
+
+// SetVips takes the control plane's desired VIPs and the deleted ones, and waits
+// until that is published. After an error it is kept, and an external DNS retries.
+func (c *Controller) SetVips(ctx context.Context, vips, withdrawn []netip.Addr) error {
+	c.mu.Lock()
+	if err := ctx.Err(); err != nil { // of a connection that is over: it must not resume the writes
+		c.mu.Unlock()
+		return err
+	}
+	next := v4Set(vips)
+	gone := slices.DeleteFunc(v4Set(withdrawn), func(a netip.Addr) bool { return slices.Contains(next, a) })
+	err := c.setVipsLocked(next, gone)
 	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return c.srv.SyncVIPs(ctx)
+}
+
+// v4Set returns the IPv4 addresses of vips, sorted, each once.
+func v4Set(vips []netip.Addr) []netip.Addr {
+	var out []netip.Addr
+	for _, v := range vips {
+		if v = v.Unmap(); v.Is4() {
+			out = append(out, v)
+		}
+	}
+	slices.SortFunc(out, netip.Addr.Compare)
+	return slices.Compact(out)
+}
+
+func (c *Controller) setVipsLocked(vips, withdrawn []netip.Addr) error {
+	if err := c.srv.SetV4VIPs(vips, withdrawn); err != nil {
+		return err
+	}
+	c.vips, c.withdrawn = vips, withdrawn
 	return nil
+}
+
+// ControlPlaneConnected is called for each new connection, before its pushes, with a
+// context that ends with it. Until the connection's first VIP push, and after its
+// end, an external DNS is not written to.
+func (c *Controller) ControlPlaneConnected(conn context.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.conn++
+	n := c.conn
+	c.vips, c.withdrawn = nil, nil
+	c.srv.PauseWrites()
+	context.AfterFunc(conn, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.conn == n { // else a newer one is there
+			c.srv.PauseWrites()
+		}
+	})
 }
 
 // SyncSecret / BindInterface / UpdateMtu are l4lb-specific and have no meaning for
@@ -151,19 +220,17 @@ func (c *Controller) Stats() []*pbstat.Stats {
 
 	c.promMetrics.UpdateDnsStat(&ps)
 	entries := []*pbstat.Stats{{Dns: ps.ToProto()}, {DnsSpec: zones.ToProto()}}
-	// Report the applied VIP set (vip.applied_on source) every snapshot, like the
+	// Report the published VIP set (vip.applied_on source) every snapshot, like the
 	// other dataplanes — the CP's VipObserver reads the latest batch, so this entry
-	// must not be delta-gated.
-	c.mu.Lock()
-	if len(c.appliedVips) > 0 {
-		vips := make([]string, 0, len(c.appliedVips))
-		for v := range c.appliedVips {
-			vips = append(vips, v)
+	// must not be delta-gated. It is what the server publishes, not what was pushed.
+	if published := c.srv.PublishedVIPs(); len(published) > 0 {
+		vips := make([]string, 0, len(published))
+		for _, v := range published {
+			vips = append(vips, v.String())
 		}
 		sort.Strings(vips)
 		entries = append(entries, &pbstat.Stats{CdnAppRealtime: &pbstat.CdnAppRealtimeStat{Vip: &pbstat.StringList{Items: vips}}})
 	}
-	c.mu.Unlock()
 	return append([]*pbstat.Stats{c.lc.Stat()}, entries...)
 }
 

@@ -8,6 +8,8 @@ package vip
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -26,10 +28,13 @@ type Store struct {
 	vips       map[string]bool // vip -> icmp_echo
 	portFilter map[string]bool // vips with port_filter on (persisted apart: PortFilterPersist)
 	notify     []func()
-	gen        uint64 // desired-state generation, bumped under mu with every change
+	gen        uint64          // desired-state generation, bumped under mu with every change
+	deleted    map[string]bool // see Deleted
 }
 
-func NewStore() *Store { return &Store{vips: map[string]bool{}, portFilter: map[string]bool{}} }
+func NewStore() *Store {
+	return &Store{vips: map[string]bool{}, portFilter: map[string]bool{}, deleted: map[string]bool{}}
+}
 
 // OnChange registers a reconcile trigger, invoked after any mutation. Several
 // loops follow the VIP set (the UpdateVip push, the bgp_speaker push); register
@@ -95,6 +100,7 @@ func (s *Store) flags(vip string) (icmpEcho, portFilter bool) {
 func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 	s.mu.Lock()
 	s.vips[vip] = icmpEcho
+	delete(s.deleted, vip)
 	if portFilter {
 		s.portFilter[vip] = true
 	} else {
@@ -107,8 +113,20 @@ func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 	return gen
 }
 
+// Deleted returns the VIPs deleted in this process and not applied again (sorted).
+// That a VIP is not in Desired does not say that it was deleted: the desired state
+// may have been lost. Not persisted: a restart forgets it.
+func (s *Store) Deleted() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.deleted))
+}
+
 func (s *Store) delete(vip string) uint64 {
 	s.mu.Lock()
+	if _, ok := s.vips[vip]; ok {
+		s.deleted[vip] = true
+	}
 	delete(s.vips, vip)
 	delete(s.portFilter, vip)
 	s.gen = desiredstate.NextGeneration(s.gen)

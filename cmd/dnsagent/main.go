@@ -13,6 +13,9 @@
 // (--backend builtin) and the Cloudflare API backend (--backend cloudflare,
 // the ksdk default). The Cloudflare path reconciles records via the API and needs
 // an API token + zone ID configured (northbound, via DnsControlService).
+// It owns only the A records named exactly the domain that carry the comment
+// "Created via kscale", and leaves them in place when it is stopped: to withdraw
+// the name, delete the VIP while the agent runs. See docs/dns-cloudflare.md.
 package main
 
 import (
@@ -60,7 +63,7 @@ func main() {
 	case "builtin":
 		srv = server.NewServer(logger)
 	case "cloudflare", "":
-		srv = server.NewCloudflareDNS()
+		srv = server.NewCloudflareDNS(logger)
 		// Cloudflare answers whether or not this agent runs, and starting writes
 		// the VIP to the zone: a restored one could undo a newer change. So
 		// nothing is recorded, the API token included.
@@ -91,7 +94,9 @@ func main() {
 		}
 		if err := ctrl.Start(ctx); err != nil {
 			logger.Error("auto-start", "error", err)
-			os.Exit(1)
+			if !srv.IsRunning() { // else it retries
+				os.Exit(1)
+			}
 		}
 		logger.Info("dns server started", "backend", *backend, "domain", *dnsDomain)
 	}
@@ -112,6 +117,7 @@ func main() {
 		RegisterExtra: func(mgr *rpc.RPCManager) {
 			pb.RegisterDnsControlServiceServer(mgr, svc)
 		},
+		OnConnect: ctrl.ControlPlaneConnected,
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("dnsagent exited", "error", err)
 		os.Exit(1)

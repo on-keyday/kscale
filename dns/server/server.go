@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ type server struct {
 }
 
 type Server interface {
+	// Start: an external DNS that could not be brought up to date returns an error
+	// and runs all the same (IsRunning), trying again.
 	Start(ctx context.Context) error
 	Stop() error
 	IsRunning() bool
@@ -35,7 +38,21 @@ type Server interface {
 	SetAcmeToken(domain string, token string) error
 	ClearAcmeToken(domain string, token string) error
 	ResetAcmeToken(domain string) error
-	SetV4VIP(vip []netip.Addr) error
+	// SetV4VIPs has the domain resolve to vips, and no longer to those of withdrawn
+	// that are not in vips. A VIP in neither that the domain resolves to stays: its
+	// absence does not say that it was deleted.
+	SetV4VIPs(vips, withdrawn []netip.Addr) error
+	// PauseWrites keeps an external DNS from being written to until the next
+	// SetV4VIPs: without a control plane, what this server was told may be out of
+	// date, and another agent of the same name may have published something newer.
+	PauseWrites()
+	// SyncVIPs waits until a running server publishes the set, and returns why it
+	// does not. An external DNS keeps trying after an error.
+	SyncVIPs(ctx context.Context) error
+	// PublishedVIPs is, for an external DNS, the VIPs its zone was last seen to
+	// name, not what was asked for; for the built-in server, the set it answers from
+	// (running or not).
+	PublishedVIPs() []netip.Addr
 	AddSubdomain(subdomain string, addr []netip.Addr) error
 	RemoveSubdomain(subdomain string, addr []netip.Addr) error
 	SetDomain(domain string) error
@@ -134,16 +151,35 @@ func (s *server) ResetAcmeToken(domain string) error {
 	return nil
 }
 
-func (s *server) SetV4VIP(vip []netip.Addr) error {
-	for _, addr := range vip {
+// PauseWrites: the built-in server writes nowhere.
+func (s *server) PauseWrites() {}
+
+func (s *server) SetV4VIPs(vips, withdrawn []netip.Addr) error {
+	for _, addr := range vips {
 		if !addr.Is4() {
 			return fmt.Errorf("dns server: only IPv4 addresses are supported as VIP")
 		}
 	}
 	s.confLock.Lock()
 	defer s.confLock.Unlock()
-	s.currentV4VIP = vip
+	next := slices.Clone(vips)
+	for _, addr := range s.currentV4VIP {
+		if !slices.Contains(next, addr) && !slices.Contains(withdrawn, addr) {
+			next = append(next, addr)
+		}
+	}
+	slices.SortFunc(next, netip.Addr.Compare)
+	s.currentV4VIP = next
 	return nil
+}
+
+// SyncVIPs: the built-in server answers from the set itself.
+func (s *server) SyncVIPs(context.Context) error { return nil }
+
+func (s *server) PublishedVIPs() []netip.Addr {
+	s.confLock.RLock()
+	defer s.confLock.RUnlock()
+	return slices.Clone(s.currentV4VIP)
 }
 
 func (s *server) SetDomain(domain string) error {

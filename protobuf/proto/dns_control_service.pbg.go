@@ -1321,6 +1321,192 @@ func (p *DnsControlServiceCleanupAcmeChallengeRequest) Append(w []byte) ([]byte,
 	return w, nil
 }
 
+type DnsControlServiceSetVipsRequest struct {
+	Vips      []string `json:"vips,omitempty"`
+	Withdrawn []string `json:"withdrawn,omitempty"`
+}
+
+func (p *DnsControlServiceSetVipsRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Withdrawn unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Withdrawn = append(p.Withdrawn, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DnsControlServiceSetVipsRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Withdrawn unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Withdrawn = append(p.Withdrawn, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DnsControlServiceSetVipsRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Withdrawn unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Withdrawn = append(p.Withdrawn, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DnsControlServiceSetVipsRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Withdrawn {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DnsControlServiceSetVipsRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Withdrawn {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DnsControlServiceSetVipsRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Withdrawn {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type DnsControlServiceServer interface {
 	SetDnsPort(context.Context, *DnsControlServiceSetDnsPortRequest) (*wkt.Empty, error)
 	SetDnsDomain(context.Context, *DnsControlServiceSetDnsDomainRequest) (*wkt.Empty, error)
@@ -1331,6 +1517,7 @@ type DnsControlServiceServer interface {
 	SetupAcmeChallenge(context.Context, *DnsControlServiceSetupAcmeChallengeRequest) (*wkt.Empty, error)
 	CleanupAcmeChallenge(context.Context, *DnsControlServiceCleanupAcmeChallengeRequest) (*wkt.Empty, error)
 	ApplyConfig(context.Context, *DnsControlServiceApplyConfigRequest) (*wkt.Empty, error)
+	SetVips(context.Context, *DnsControlServiceSetVipsRequest) (*wkt.Empty, error)
 }
 
 type UnimplementedDnsControlServiceServer struct {
@@ -1372,6 +1559,10 @@ func (s *UnimplementedDnsControlServiceServer) ApplyConfig(context.Context, *Dns
 	return nil, errors.New("method ksdk.rpc.DnsControlService.ApplyConfig not implemented")
 }
 
+func (s *UnimplementedDnsControlServiceServer) SetVips(context.Context, *DnsControlServiceSetVipsRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.DnsControlService.SetVips not implemented")
+}
+
 type DnsControlServiceClient interface {
 	SetDnsPort(context.Context, *DnsControlServiceSetDnsPortRequest) (*wkt.Empty, error)
 	SetDnsDomain(context.Context, *DnsControlServiceSetDnsDomainRequest) (*wkt.Empty, error)
@@ -1382,6 +1573,7 @@ type DnsControlServiceClient interface {
 	SetupAcmeChallenge(context.Context, *DnsControlServiceSetupAcmeChallengeRequest) (*wkt.Empty, error)
 	CleanupAcmeChallenge(context.Context, *DnsControlServiceCleanupAcmeChallengeRequest) (*wkt.Empty, error)
 	ApplyConfig(context.Context, *DnsControlServiceApplyConfigRequest) (*wkt.Empty, error)
+	SetVips(context.Context, *DnsControlServiceSetVipsRequest) (*wkt.Empty, error)
 }
 
 type DefaultDnsControlServiceClient struct {
@@ -1422,6 +1614,10 @@ func (c *DefaultDnsControlServiceClient) CleanupAcmeChallenge(arg0 context.Conte
 
 func (c *DefaultDnsControlServiceClient) ApplyConfig(arg0 context.Context, arg1 *DnsControlServiceApplyConfigRequest) (*wkt.Empty, error) {
 	return wire.NewCall[DnsControlServiceApplyConfigRequest, wkt.Empty](arg0, "ksdk.rpc.DnsControlService", "ApplyConfig", c.stream, arg1)
+}
+
+func (c *DefaultDnsControlServiceClient) SetVips(arg0 context.Context, arg1 *DnsControlServiceSetVipsRequest) (*wkt.Empty, error) {
+	return wire.NewCall[DnsControlServiceSetVipsRequest, wkt.Empty](arg0, "ksdk.rpc.DnsControlService", "SetVips", c.stream, arg1)
 }
 
 func NewDnsControlServiceClient(stream *wire.StreamSource) DnsControlServiceClient {
@@ -1532,6 +1728,18 @@ func RegisterDnsControlServiceServer(reg rpc.Registry, impl DnsControlServiceSer
 				return nil, err
 			}
 			resp, err := impl.ApplyConfig(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DnsControlService", "SetVips",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &DnsControlServiceSetVipsRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SetVips(ctx, req)
 			if err != nil {
 				return nil, err
 			}

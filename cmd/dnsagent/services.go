@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/netip"
+	"slices"
 
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/dns/control"
@@ -20,6 +22,13 @@ type dnsControl struct {
 	c      *control.Controller
 	record *dataplane.ServiceRecord
 	zone   *dataplane.Section[appliedZone]
+	vips   *dataplane.Section[appliedVips]
+}
+
+// appliedVips is what SetVips adds to the VIPs in the Hooks' part of the record, which
+// only grows by UpdateVip: the deleted ones.
+type appliedVips struct {
+	Withdrawn []string `json:"withdrawn,omitempty"`
 }
 
 // appliedZone is what an agent that starts without the control plane answers
@@ -36,10 +45,11 @@ func newDnsControl(c *control.Controller) *dnsControl {
 	s := &dnsControl{c: c}
 	s.record = dataplane.NewServiceRecord(s.replay)
 	s.zone = dataplane.NewSection[appliedZone](s.record, "dns_zone")
+	s.vips = dataplane.NewSection[appliedVips](s.record, "dns_vips")
 	return s
 }
 
-func (s *dnsControl) replay(_ context.Context, ac *dataplane.AppliedConfig) error {
+func (s *dnsControl) replay(ctx context.Context, ac *dataplane.AppliedConfig) error {
 	z, ok, err := s.zone.Applied(ac)
 	if err != nil {
 		return err
@@ -47,6 +57,20 @@ func (s *dnsControl) replay(_ context.Context, ac *dataplane.AppliedConfig) erro
 	if ok { // else the zone came from flags
 		if err := s.apply(&pb.DnsControlServiceApplyConfigRequest{Port: uint32(z.Port), Domain: z.Domain, Mail: z.Mail}); err != nil {
 			return fmt.Errorf("dns zone: %w", err)
+		}
+	}
+	v, ok, err := s.vips.Applied(ac)
+	if err != nil {
+		return err
+	}
+	if ok { // the Hooks' VIPs are in place
+		withdrawn, err := parseVips(v.Withdrawn)
+		if err == nil {
+			vips := slices.DeleteFunc(s.c.Server().PublishedVIPs(), func(a netip.Addr) bool { return slices.Contains(withdrawn, a) })
+			err = s.c.SetVips(ctx, vips, withdrawn)
+		}
+		if err != nil {
+			return fmt.Errorf("dns vips: %w", err)
 		}
 	}
 	s.c.MarkRestored()
@@ -114,6 +138,32 @@ func (s *dnsControl) apply(req *pb.DnsControlServiceApplyConfigRequest) error {
 	}
 	return nil
 }
+
+// SetVips takes the desired VIPs and the deleted ones.
+func (s *dnsControl) SetVips(ctx context.Context, req *pb.DnsControlServiceSetVipsRequest) (*wkt.Empty, error) {
+	vips, err := parseVips(req.Vips)
+	if err != nil {
+		return nil, err
+	}
+	withdrawn, err := parseVips(req.Withdrawn)
+	if err != nil {
+		return nil, err
+	}
+	return empty(s.vips.Record(func() error { return s.c.SetVips(ctx, vips, withdrawn) }, func(v *appliedVips) { v.Withdrawn = req.Withdrawn }))
+}
+
+func parseVips(vips []string) ([]netip.Addr, error) {
+	addrs := make([]netip.Addr, 0, len(vips))
+	for _, v := range vips {
+		a, err := netip.ParseAddr(v)
+		if err != nil {
+			return nil, fmt.Errorf("invalid vip %q: %w", v, err)
+		}
+		addrs = append(addrs, a)
+	}
+	return addrs, nil
+}
+
 func (s *dnsControl) ResetDnsAcme(ctx context.Context, req *pb.DnsControlServiceResetDnsAcmeRequest) (*wkt.Empty, error) {
 	return empty(s.c.ResetAcmeToken(req.Domain))
 }
