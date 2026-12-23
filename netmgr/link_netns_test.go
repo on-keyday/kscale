@@ -6,9 +6,14 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netns"
+	"golang.org/x/sys/unix"
 )
 
 // TestUpdateRemoteAcrossRestart drives the real VIPManager.UpdateRemote against
@@ -202,3 +207,144 @@ func mustLink(t *testing.T, name string) netlink.Link {
 }
 
 func linkIndex(t *testing.T, name string) int { return mustLink(t, name).Attrs().Index }
+
+// TestVIPFamilies: a node holds an IPv4 and an IPv6 VIP, each replaced only by one
+// of its own family; the sit tunnels appear with the IPv6 VIP, follow the fronts and
+// leave the IPIP ones alone. Run like TestUpdateRemoteAcrossRestart (needs the sit
+// module too).
+func TestVIPFamilies(t *testing.T) {
+	if os.Getenv("KSCALE_NETNS_TEST") != "1" {
+		t.Skip("set KSCALE_NETNS_TEST=1 under `unshare -rn` (needs CAP_NET_ADMIN + ipip + sit)")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	home, err := netns.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer home.Close()
+	ns, err := netns.New() // and enters it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ns.Close()
+	defer func() { _ = netns.Set(home) }()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile("/proc/sys/net/ipv6/conf/lo/disable_ipv6", []byte("0"), 0o644))
+	must(netlink.LinkSetUp(mustLink(t, "lo")))
+	la := netlink.NewLinkAttrs()
+	la.Name = "kphys"
+	must(netlink.LinkAdd(&netlink.Dummy{LinkAttrs: la}))
+	addr, _ := netlink.ParseAddr(testLocal.String() + "/24")
+	must(netlink.AddrAdd(mustLink(t, "kphys"), addr))
+	must(netlink.LinkSetUp(mustLink(t, "kphys")))
+
+	vips := func() string {
+		t.Helper()
+		addrs, err := netlink.AddrList(mustLink(t, "lo"), netlink.FAMILY_ALL)
+		must(err)
+		var out []string
+		for _, a := range addrs {
+			if !a.IP.IsLoopback() {
+				out = append(out, a.IP.String())
+			}
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+	sits := func() (out []netlink.Link) {
+		t.Helper()
+		links, err := netlink.LinkList()
+		must(err)
+		for _, l := range links {
+			if l.Type() == "sit" && l.Attrs().Group == TunnelGroup {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	set := func(m *VIPManager, vip string) {
+		t.Helper()
+		a := netip.MustParseAddr(vip)
+		must(m.UpdateVIP(netip.PrefixFrom(a, a.BitLen()), discard()))
+	}
+	manager := func() *VIPManager {
+		t.Helper()
+		m, err := NewVIPManager()
+		must(err)
+		must(m.BindToDevice("kphys", discard()))
+		return m
+	}
+
+	m := manager()
+	set(m, "192.0.2.10")
+	must(m.UpdateRemote([]RemoteInfo{r1, r2}, discard()))
+	if got := sits(); len(got) != 0 || len(markedTunnels(t)) != 2 {
+		t.Fatalf("without an IPv6 VIP: %d sit tunnels, %d IPIP; want 0 and 2", len(got), len(markedTunnels(t)))
+	}
+	must(os.WriteFile("/proc/sys/net/ipv6/conf/default/disable_ipv6", []byte("1"), 0o644))
+	set(m, "2001:db8::10")
+	set(m, "192.0.2.11")
+	set(m, "2001:db8::11")
+	if got := vips(); got != "192.0.2.11 2001:db8::11" {
+		t.Fatalf("VIPs on lo: %s", got)
+	}
+	if got := sits(); len(got) != 2 || len(markedTunnels(t)) != 2 {
+		t.Fatalf("with an IPv6 VIP: %d sit tunnels, %d IPIP; want 2 and 2", len(got), len(markedTunnels(t)))
+	}
+	index := linkIndex(t, sitPrefix+tunnelName(macR1))
+
+	// A restarted agent, told of one front fewer, and of the VIP only later.
+	m = manager()
+	must(m.UpdateRemote([]RemoteInfo{r1}, discard()))
+	got := sits()
+	if len(got) != 1 || got[0].Attrs().Index != index {
+		t.Fatalf("before the VIP is known: sit tunnels %v, want only the one with index %d", got, index)
+	}
+	set(m, "2001:db8::11")
+	got = sits()
+	if len(got) != 1 || got[0].Attrs().Index != index {
+		t.Fatalf("after a restart: sit tunnels %v, want only the one with index %d", got, index)
+	}
+	if got[0].Attrs().Flags&net.FlagUp == 0 {
+		t.Fatal("the sit tunnel is not up")
+	}
+	if p := got[0].(*netlink.Sittun).Proto; p != 41 {
+		t.Fatalf("the sit tunnel takes protocol %d, want 41 only", p)
+	}
+	off, err := os.ReadFile("/proc/sys/net/ipv6/conf/" + got[0].Attrs().Name + "/disable_ipv6")
+	must(err)
+	if strings.TrimSpace(string(off)) != "0" {
+		t.Fatal("IPv6 is off on the sit tunnel")
+	}
+	ra, err := os.ReadFile("/proc/sys/net/ipv6/conf/" + got[0].Attrs().Name + "/accept_ra")
+	must(err)
+	if strings.TrimSpace(string(ra)) != "0" {
+		t.Fatalf("accept_ra = %s on the sit tunnel", ra)
+	}
+
+	// Sit tunnels that cannot be made keep the IPv6 VIP out of what is applied, and
+	// fail its push, but not the push of the fronts (the IPv4 VIP's are in place).
+	if got := m.AppliedVIPs(); len(got) != 1 || got[0].String() != "2001:db8::11" {
+		t.Fatalf("applied VIPs %v", got)
+	}
+	m.sit = noSit{m.sit}
+	must(m.UpdateRemote([]RemoteInfo{r1, r2}, discard()))
+	if got := m.AppliedVIPs(); len(got) != 0 {
+		t.Fatalf("applied VIPs %v without the tunnels of the IPv6 one", got)
+	}
+	a := netip.MustParseAddr("2001:db8::11")
+	if err := m.UpdateVIP(netip.PrefixFrom(a, 128), discard()); err == nil {
+		t.Fatal("UpdateVIP says nothing of the missing tunnel")
+	}
+}
+
+// noSit is a kernel without the sit module.
+type noSit struct{ tunnelOps }
+
+func (noSit) add(string, netip.Addr, netip.Addr, int) error { return unix.EOPNOTSUPP }

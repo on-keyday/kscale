@@ -1,6 +1,7 @@
 // Command netagent is the node's network agent (dp_type "net"): the one owner, per
 // node, of the kernel state that lets l4lb-forwarded VIP traffic arrive — the VIP
-// on lo, an IPIP decap tunnel to each l4lb front, and rp_filter on those devices.
+// on lo (an IPv4 and an IPv6 one), a decap tunnel to each l4lb front (IPIP, and sit
+// for the IPv6 VIP), and rp_filter on those devices.
 //
 // It exists so the processes that face the internet hold no CAP_NET_ADMIN:
 // popcache serves the decapped traffic but no longer configures the network, and
@@ -52,7 +53,6 @@ type netHooks struct {
 
 	mu      sync.Mutex
 	iface   string // the device the tunnels are bound to ("" until BindInterface succeeds)
-	vip     netip.Addr
 	remotes []netmgr.RemoteInfo
 }
 
@@ -104,7 +104,6 @@ func (h *netHooks) UpdateVip(v netip.Addr, _ bool) error { // icmpEcho: l4lb-onl
 	if err := h.mgr.UpdateVIP(netip.PrefixFrom(v, v.BitLen()), h.logger); err != nil {
 		return fmt.Errorf("net: VIP %s on lo: %w", v, err)
 	}
-	h.vip = v
 	return nil
 }
 
@@ -130,7 +129,7 @@ func (h *netHooks) BindInterface(iface string) error {
 	return nil
 }
 
-// UpdateRemote keeps one IPIP tunnel per l4lb front (peering l4lb -> net):
+// UpdateRemote keeps one tunnel per l4lb front and VIP family (peering l4lb -> net):
 // applied at once when bound, else remembered for BindInterface.
 func (h *netHooks) UpdateRemote(remotes []stat.DestEntry) error {
 	infos := make([]netmgr.RemoteInfo, 0, len(remotes))
@@ -154,8 +153,8 @@ func (h *netHooks) UpdateRemote(remotes []stat.DestEntry) error {
 
 // Stats reports, in the lifecycle entry (readers take the first CdnAppRealtime),
 // the bound interface — so the interface resource's applied_on shows this node
-// and an l4_route can resolve to its address — and the VIP actually on lo, for
-// the vip resource's applied_on.
+// and an l4_route can resolve to its address — and the VIPs whose packets the
+// node takes (netmgr.AppliedVIPs), for the vip resource's applied_on.
 func (h *netHooks) Stats() []*pbstat.Stats {
 	life := h.lc.Stat()
 	h.mu.Lock()
@@ -163,8 +162,12 @@ func (h *netHooks) Stats() []*pbstat.Stats {
 	if h.iface != "" {
 		life.CdnAppRealtime.BoundIfaces = &pbstat.StringList{Items: []string{h.iface}}
 	}
-	if h.vip.IsValid() {
-		life.CdnAppRealtime.Vip = &pbstat.StringList{Items: []string{h.vip.String()}}
+	var vips []string
+	for _, v := range h.mgr.AppliedVIPs() {
+		vips = append(vips, v.String())
+	}
+	if vips != nil {
+		life.CdnAppRealtime.Vip = &pbstat.StringList{Items: vips}
 	}
 	return []*pbstat.Stats{life}
 }

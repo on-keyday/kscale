@@ -16,9 +16,9 @@
 //
 // Parse: Ethernet -> IPv4 / IPv6. An IPv4 or IPv6 packet carrying IP (protocol 4
 // or 41) is matched on the inner header: l4lb sends to popcache / workload in
-// IPIP, so the outer source is l4lb. l4lb wraps an inner IPv6 packet in IPv4
-// with protocol 4 as well, so the inner version is read from its version
-// nibble, not from the protocol number. IPv6 extension headers are not walked.
+// IPIP, so the outer source is l4lb. An older l4lb object wraps an inner IPv6
+// packet in IPv4 with protocol 4 as well, so the inner version is read from its
+// version nibble, not from the protocol number. IPv6 extension headers are not walked.
 // If the inner header is not there (a later fragment, a truncated packet), the
 // outer header is matched.
 //

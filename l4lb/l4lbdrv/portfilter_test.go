@@ -217,7 +217,7 @@ func TestL4LBPortFilter(t *testing.T) {
 		tc.SetNetworkLayerForChecksum(ip)
 		return ser(t, eth(et), ip, tc)
 	}
-	// run returns the verdict and, for XDP_TX, the outer IPIP destination.
+	// run returns the verdict and, for XDP_TX, the outer destination.
 	run := func(t *testing.T, p []byte) (uint32, netip.Addr) {
 		t.Helper()
 		ret, out, err := lb.bindings.LBMain.Test(p)
@@ -228,8 +228,8 @@ func TestL4LBPortFilter(t *testing.T) {
 			return ret, netip.Addr{}
 		}
 		outer, _ := gopacket.NewPacket(out, layers.LayerTypeEthernet, gopacket.Default).Layer(layers.LayerTypeIPv4).(*layers.IPv4)
-		if outer == nil || outer.Protocol != layers.IPProtocolIPv4 {
-			t.Fatal("XDP_TX output is not IPIP")
+		if outer == nil || !encapsulated(p, out) {
+			t.Fatal("XDP_TX output is not the packet encapsulated")
 		}
 		d, _ := netip.AddrFromSlice(outer.DstIP)
 		return ret, d

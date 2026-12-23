@@ -6,6 +6,7 @@
 #include <linux/errno.h>
 #include <linux/if_ether.h>
 #include <linux/in.h>
+#include <linux/icmpv6.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <linux/tcp.h>
@@ -1223,6 +1224,73 @@ __always_inline void send_mtu_exceeded(struct xdp_md* md,const struct lb_config*
     debugk("DEBUG: MTU exceeded response size adjusted from %d to %d", current_size, new_size);
 }
 
+#define IPV6_LEAST_MTU 1280 // RFC 8200 5
+// How much of the packet a Packet Too Big quotes: as much as fits in the least
+// MTU of IPv6 (RFC 4443 2.4 (c)).
+#define TOO_BIG_QUOTE (IPV6_LEAST_MTU - sizeof(struct ipv6hdr) - sizeof(struct icmp6hdr))
+#define TOO_BIG_FRAME (sizeof(struct ethhdr) + IPV6_LEAST_MTU)
+
+// send_packet_too_big is send_mtu_exceeded for an IPv6 packet: it turns the packet
+// into an ICMPv6 Packet Too Big from the VIP to the packet's source, for XDP_TX. The
+// quoted packet stays where it is; the new headers go in front of it. It returns
+// false when the packet is to be dropped instead: an MTU that leaves less than 1280
+// for the inner packet cannot carry IPv6, and no source would go below that.
+__always_inline bool send_packet_too_big(struct xdp_md* md, const struct lb_config* config) {
+    uint32_t mtu = config->mtu;
+    if (mtu < IPV6_LEAST_MTU + sizeof(struct iphdr)) {
+        return false;
+    }
+    void* data = (void*)(uint64_t)md->data;
+    void* data_end = (void*)(uint64_t)md->data_end;
+    if (data + sizeof(struct ethhdr) + TOO_BIG_QUOTE > data_end) {
+        return false;
+    }
+    struct ethhdr old_eth;
+    __builtin_memcpy(&old_eth, data, sizeof(old_eth));
+    int excess = (int)(data_end - data) - (int)(sizeof(struct ethhdr) + TOO_BIG_QUOTE);
+    if (bpf_xdp_adjust_tail(md, -excess) ||
+        bpf_xdp_adjust_head(md, -(int)(sizeof(struct ipv6hdr) + sizeof(struct icmp6hdr)))) {
+        return false;
+    }
+    data = (void*)(uint64_t)md->data;
+    data_end = (void*)(uint64_t)md->data_end;
+    if (data + TOO_BIG_FRAME > data_end) {
+        return false;
+    }
+    struct ethhdr* eth = data;
+    __builtin_memcpy(eth->h_dest, old_eth.h_source, ETH_ALEN);
+    __builtin_memcpy(eth->h_source, old_eth.h_dest, ETH_ALEN);
+    eth->h_proto = htons(ETH_P_IPV6);
+    struct ipv6hdr* ip = (struct ipv6hdr*)(eth + 1);
+    struct icmp6hdr* icmp = (struct icmp6hdr*)(ip + 1);
+    struct ipv6hdr* quote = (struct ipv6hdr*)(icmp + 1);
+    *(uint32_t*)ip = htonl(6U << 28); // version; no traffic class or flow label
+    ip->payload_len = htons(IPV6_LEAST_MTU - sizeof(struct ipv6hdr));
+    ip->nexthdr = IPPROTO_ICMPV6;
+    ip->hop_limit = 64;
+    __builtin_memcpy(&ip->saddr, config->vipv6_address, sizeof(ip->saddr));
+    __builtin_memcpy(&ip->daddr, &quote->saddr, sizeof(ip->daddr));
+    icmp->icmp6_type = ICMPV6_PKT_TOOBIG;
+    icmp->icmp6_code = 0;
+    icmp->icmp6_cksum = 0;
+    icmp->icmp6_mtu = htonl(mtu - sizeof(struct iphdr));
+
+    // The checksum covers the pseudo-header (RFC 8200 8.1) and the whole message;
+    // bpf_csum_diff takes at most 512 bytes at a time.
+    uint32_t pseudo[2] = {htonl(IPV6_LEAST_MTU - sizeof(struct ipv6hdr)), htonl(IPPROTO_ICMPV6)};
+    _Static_assert(IPV6_LEAST_MTU - sizeof(struct ipv6hdr) == 512 + 512 + 216, "the message is summed in these parts");
+    int64_t sum = bpf_csum_diff(NULL, 0, (__be32*)&ip->saddr, 32, 0);
+    sum = bpf_csum_diff(NULL, 0, pseudo, sizeof(pseudo), sum);
+    sum = bpf_csum_diff(NULL, 0, (__be32*)icmp, 512, sum);
+    sum = bpf_csum_diff(NULL, 0, (__be32*)((void*)icmp + 512), 512, sum);
+    sum = bpf_csum_diff(NULL, 0, (__be32*)((void*)icmp + 1024), 216, sum);
+    uint32_t folded = (uint32_t)sum;
+    folded = (folded >> 16) + (folded & 0xffff);
+    folded = (folded >> 16) + (folded & 0xffff);
+    icmp->icmp6_cksum = (uint16_t)~folded;
+    return true;
+}
+
 // send_icmp_echo_reply turns a VIP-destined ICMPv4 echo request in place into an
 // echo reply and leaves it for XDP_TX: swap the L2 addresses, swap the L3
 // addresses (source becomes the VIP), flip the ICMP type 8->0. Same size in and
@@ -1914,6 +1982,9 @@ int lb_main(struct xdp_md* ctx) {
 
   uint16_t total_len;
 
+  // What the packet is encapsulated as: the outer header is IPv4 either way.
+  bool inner_v6 = false;
+
   if(eth->h_proto == htons(ETH_P_IP)) {
       // Check if the packet is long enough to contain the headers we need.
       if (data + sizeof(struct ethhdr) + sizeof(struct iphdr) >
@@ -2055,6 +2126,7 @@ int lb_main(struct xdp_md* ctx) {
         return err; // if not XDP_TX, we should not continue
       }
       total_len = ntohs(ipv6->payload_len) + sizeof(struct ipv6hdr);
+      inner_v6 = true;
   }
   else if(eth->h_proto == htons(ETH_P_ARP)) {
       // ARP packet, just pass
@@ -2089,9 +2161,15 @@ encap:
   }
   debugk("encap_size=%d", encap_size);
   if(encap_size > config->mtu) {
-    debugk("encap_size %d > mtu %d, sending ICMP MTU exceeded", encap_size, config->mtu);
-    send_mtu_exceeded(ctx,config);
+    debugk("encap_size %d > mtu %d, sending ICMP too big", encap_size, config->mtu);
     ++c->mtu_exceeded_total;
+    if (inner_v6) {
+      if (!send_packet_too_big(ctx, config)) {
+        EXIT(XDP_DROP);
+      }
+      EXIT(XDP_TX);
+    }
+    send_mtu_exceeded(ctx,config);
     EXIT(XDP_TX);
   }
 
@@ -2128,7 +2206,9 @@ encap:
   ip2->id = 0; // zeroed
   ip2->frag_off = htons(IP_DF);
   ip2->ttl = 64;
-  ip2->protocol = IPPROTO_IPIP;
+  // IPv4 in IPv4 is protocol 4 (RFC 2003), IPv6 in IPv4 is 41 (RFC 4213 3.5): the
+  // receiver reads the inner header by it, not by the version nibble.
+  ip2->protocol = inner_v6 ? IPPROTO_IPV6 : IPPROTO_IPIP;
   ip2->check = 0;
   ip2->saddr = src_entry->ip_address;
   ip2->daddr = dest->ip_address;

@@ -184,7 +184,7 @@ func TestPoolSelection(t *testing.T) {
 }
 
 // TestL4LBPortRoute runs the real XDP program (BPF_PROG_RUN): a routed
-// (VIP, proto, port) is IPIP-encapsulated to the route's node, everything else
+// (VIP, proto, port) is encapsulated to the route's node, everything else
 // keeps the consistent hash / QUIC-LB path. Gated like TestL4LB.
 func TestL4LBPortRoute(t *testing.T) {
 	if os.Getenv("KSCALE_BPF_TEST") != "1" {
@@ -250,7 +250,7 @@ func TestL4LBPortRoute(t *testing.T) {
 		tcp.SetNetworkLayerForChecksum(ip)
 		return ser(t, eth(layers.EthernetTypeIPv6), ip, tcp)
 	}
-	// run returns the verdict and, for XDP_TX, the outer IPIP destination.
+	// run returns the verdict and, for XDP_TX, the outer destination.
 	run := func(t *testing.T, pkt []byte) (uint32, netip.Addr, net.HardwareAddr) {
 		t.Helper()
 		ret, out, err := lb.bindings.LBMain.Test(pkt)
@@ -263,8 +263,8 @@ func TestL4LBPortRoute(t *testing.T) {
 		p := gopacket.NewPacket(out, layers.LayerTypeEthernet, gopacket.Default)
 		e, _ := p.Layer(layers.LayerTypeEthernet).(*layers.Ethernet)
 		outer, _ := p.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
-		if e == nil || outer == nil || outer.Protocol != layers.IPProtocolIPv4 {
-			t.Fatalf("XDP_TX output is not IPIP: %v", p)
+		if e == nil || outer == nil || !encapsulated(pkt, out) {
+			t.Fatalf("XDP_TX output is not the packet encapsulated: %v", p)
 		}
 		// The encapsulated frame must hold exactly the outer IP packet: a frame
 		// trimmed short (or left padded) is dropped by the receiver as invalid.
@@ -436,7 +436,7 @@ func TestL4LBPortRoutePool(t *testing.T) {
 		tc.SetNetworkLayerForChecksum(ip)
 		return ser(t, e, ip, tc)
 	}
-	// dest runs the program and returns the outer IPIP destination.
+	// dest runs the program and returns the outer destination.
 	dest := func(t *testing.T, p []byte) netip.Addr {
 		t.Helper()
 		ret, out, err := lb.bindings.LBMain.Test(p)
@@ -447,8 +447,8 @@ func TestL4LBPortRoutePool(t *testing.T) {
 			t.Fatalf("verdict %s, want XDP_TX", XdpRetValToString(ret))
 		}
 		outer, _ := gopacket.NewPacket(out, layers.LayerTypeEthernet, gopacket.Default).Layer(layers.LayerTypeIPv4).(*layers.IPv4)
-		if outer == nil || outer.Protocol != layers.IPProtocolIPv4 {
-			t.Fatal("XDP_TX output is not IPIP")
+		if outer == nil || !encapsulated(p, out) {
+			t.Fatal("XDP_TX output is not the packet encapsulated")
 		}
 		d, _ := netip.AddrFromSlice(outer.DstIP)
 		return d

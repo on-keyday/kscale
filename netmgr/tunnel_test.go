@@ -182,7 +182,7 @@ func (f *fakeOps) setUp(name string) error {
 	f.calls = append(f.calls, "up "+name)
 	return nil
 }
-func (f *fakeOps) disableRPFilter(name string) error {
+func (f *fakeOps) sysctls(name string) error {
 	f.calls = append(f.calls, "rpf "+name)
 	return nil
 }
@@ -192,7 +192,7 @@ func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, ni
 func TestReconcileTunnelsListFailureChangesNothing(t *testing.T) {
 	listErr := errors.New("netlink dump interrupted")
 	f := &fakeOps{listErr: listErr}
-	m := &VIPManager{ops: f, LocalAddr: testLocal, PhyDev: 1}
+	m := &VIPManager{ops: f, sit: &fakeOps{}, LocalAddr: testLocal, PhyDev: 1}
 	err := m.UpdateRemote([]RemoteInfo{r1}, discard())
 	if !errors.Is(err, listErr) {
 		t.Fatalf("UpdateRemote error = %v, want the list error", err)
@@ -258,7 +258,7 @@ func TestReconcileTunnelsDeleteFailureIsReported(t *testing.T) {
 
 func TestUpdateRemoteUnbound(t *testing.T) {
 	f := &fakeOps{}
-	m := &VIPManager{ops: f}
+	m := &VIPManager{ops: f, sit: &fakeOps{}}
 	if err := m.UpdateRemote([]RemoteInfo{r1}, discard()); err == nil {
 		t.Fatal("UpdateRemote on an unbound manager succeeded")
 	}

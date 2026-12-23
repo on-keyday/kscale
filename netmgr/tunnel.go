@@ -8,14 +8,17 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 )
 
-// TunnelGroup is the link group (IFLA_GROUP) the IPIP decap tunnels this
+// TunnelGroup is the link group (IFLA_GROUP) the decap tunnels this
 // package creates are put in: the mark that says "netagent owns this link".
 // The tunnels outlive the agent, so a restarted agent finds its own ones in
 // the kernel by this mark (and the name form, see owned) and reconciles them
@@ -25,7 +28,7 @@ import (
 // exists unmarked even if the agent dies mid-create.
 const TunnelGroup uint32 = 107
 
-// tunnel is an IPIP link as read from the kernel.
+// tunnel is an IPIP (or, from sitOps, a sit) link as read from the kernel.
 type tunnel struct {
 	Name   string
 	Index  int
@@ -137,19 +140,20 @@ func planTunnels(actual []tunnel, desired []RemoteInfo, local netip.Addr) tunnel
 	return p
 }
 
-// tunnelOps is the kernel side of reconcileTunnels; netlinkOps in production,
-// a fake in the unit tests.
+// tunnelOps is the kernel side of reconcileTunnels for one kind of link;
+// netlinkOps (IPIP) and sitOps in production, a fake in the unit tests.
 type tunnelOps interface {
-	// list returns every non-flow-based IPIP link in the network namespace.
+	// list returns every link of the kind (IPIP: non-flow-based) in the network
+	// namespace.
 	list() ([]tunnel, error)
 	add(name string, local, remote netip.Addr, parent int) error
 	del(t tunnel) error
 	setGroup(t tunnel) error
 	setUp(name string) error
-	disableRPFilter(name string) error
+	sysctls(name string) error // the device settings its decap needs
 }
 
-// reconcileTunnels converges the kernel's owned IPIP tunnels on desired. It is
+// reconcileTunnels converges the kernel's owned tunnels of one kind on desired. It is
 // level-triggered: it reads the kernel's tunnels every time rather than
 // trusting what an earlier call (or an earlier process) did, and keeps a
 // tunnel that already matches without touching its ifindex, so a front's
@@ -160,7 +164,7 @@ type tunnelOps interface {
 func reconcileTunnels(ops tunnelOps, desired []RemoteInfo, local netip.Addr, parent int, logger *slog.Logger) error {
 	actual, err := ops.list()
 	if err != nil {
-		return fmt.Errorf("list ipip links: %w", err)
+		return fmt.Errorf("list tunnel links: %w", err)
 	}
 	p := planTunnels(actual, desired, local)
 	for _, r := range p.Dropped {
@@ -182,14 +186,14 @@ func reconcileTunnels(ops tunnelOps, desired []RemoteInfo, local netip.Addr, par
 			}
 			logger.Info("Adopted iptun link", "link", t.Name, "remote", t.Remote)
 		}
-		// Re-asserted each time: someone may have set the link down or
-		// rp_filter back since.
+		// Re-asserted each time: someone may have set the link down or a
+		// sysctl back since.
 		if err := ops.setUp(t.Name); err != nil {
 			errs = append(errs, fmt.Errorf("set up iptun %s: %w", t.Name, err))
 			continue
 		}
-		if err := ops.disableRPFilter(t.Name); err != nil {
-			errs = append(errs, fmt.Errorf("disable rp_filter on %s: %w", t.Name, err))
+		if err := ops.sysctls(t.Name); err != nil {
+			errs = append(errs, fmt.Errorf("sysctls of %s: %w", t.Name, err))
 		}
 	}
 	for _, r := range p.Add {
@@ -205,8 +209,8 @@ func reconcileTunnels(ops tunnelOps, desired []RemoteInfo, local netip.Addr, par
 			continue
 		}
 		time.Sleep(100 * time.Millisecond) // Give some time for the link to be up
-		if err := ops.disableRPFilter(name); err != nil {
-			errs = append(errs, fmt.Errorf("disable rp_filter on %s: %w", name, err))
+		if err := ops.sysctls(name); err != nil {
+			errs = append(errs, fmt.Errorf("sysctls of %s: %w", name, err))
 			continue
 		}
 		logger.Info("Created iptun link", "link", name, "remote", r.Address, "local", local)
@@ -283,4 +287,66 @@ func (netlinkOps) setUp(name string) error {
 	return netlink.LinkSetUp(l)
 }
 
-func (netlinkOps) disableRPFilter(name string) error { return DisableRPFilter(name) }
+func (netlinkOps) sysctls(name string) error { return DisableRPFilter(name) }
+
+// sitOps is tunnelOps over the IPv6-in-IPv4 (sit) links of the current network
+// namespace: l4lb sends the packets of the IPv6 VIP as protocol 41, which an IPIP
+// link does not take. The links are named sitPrefix + tunnelName, so that a front can
+// have one of each kind; list and the others speak of them without the prefix.
+//
+// The kernel offers a protocol 4 packet to the IPIP links first, and to the sit links
+// only when none matches: a sit link beside a front's IPIP link leaves IPv4 alone.
+type sitOps struct{ netlinkOps }
+
+const sitPrefix = "6"
+
+func (sitOps) list() ([]tunnel, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, err
+	}
+	var out []tunnel
+	for _, l := range links {
+		t, ok := l.(*netlink.Sittun)
+		if !ok {
+			continue
+		}
+		name, ok := strings.CutPrefix(t.Name, sitPrefix)
+		if !ok {
+			continue
+		}
+		out = append(out, tunnel{
+			Name:   name,
+			Index:  t.Index,
+			Local:  addrFromIP(t.Local),
+			Remote: addrFromIP(t.Remote),
+			Group:  t.Group,
+		})
+	}
+	return out, nil
+}
+
+func (o sitOps) add(name string, local, remote netip.Addr, _ int) error {
+	if err := netlink.LinkAdd(&netlink.Sittun{
+		LinkAttrs: netlink.LinkAttrs{Name: sitPrefix + name, Group: TunnelGroup},
+		Local:     local.AsSlice(),
+		Remote:    remote.AsSlice(),
+		Proto:     unix.IPPROTO_IPV6,
+	}); err != nil {
+		return err
+	}
+	return o.sysctls(name) // before the link is up
+}
+
+func (o sitOps) setUp(name string) error { return o.netlinkOps.setUp(sitPrefix + name) }
+
+// sysctls turns router advertisements off (the link only receives, and must neither
+// solicit routers nor take routes from what arrives on it) and IPv6 on, whatever the
+// default for new links is: without it the link drops what it decapsulates. IPv6 has
+// no rp_filter.
+func (sitOps) sysctls(name string) error {
+	conf := "/proc/sys/net/ipv6/conf/" + sitPrefix + name + "/"
+	return errors.Join(
+		os.WriteFile(conf+"accept_ra", []byte("0"), 0o644),
+		os.WriteFile(conf+"disable_ipv6", []byte("0"), 0o644))
+}

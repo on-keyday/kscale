@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/vishvananda/netlink"
@@ -21,11 +22,16 @@ type VIPManager struct {
 	mgrLock                   sync.Mutex
 	VIPDevice                 string
 	vipDeviceRPFilterDisabled bool
-	VIP                       netip.Prefix
+	VIP                       netip.Prefix // IPv4
+	VIPv6                     netip.Prefix
 	LocalAddr                 netip.Addr
 	PhyDev                    int
 
-	ops tunnelOps
+	ops tunnelOps // the IPIP tunnels, for the IPv4 VIP
+	// sit is for the IPv6 VIP; its tunnels are only made once the node has one,
+	// so a node without needs neither the sit module nor IPv6.
+	sit       tunnelOps
+	sitFailed bool // the last reconcile of the sit tunnels failed
 	// desired is the last remote list UpdateRemote was given (nil until the
 	// first call), re-applied when BindToDevice changes the local address.
 	desired []RemoteInfo
@@ -36,7 +42,7 @@ func DisableRPFilter(ifName string) error {
 }
 
 func NewVIPManager() (*VIPManager, error) {
-	return &VIPManager{VIPDevice: "lo", ops: netlinkOps{}}, nil
+	return &VIPManager{VIPDevice: "lo", ops: netlinkOps{}, sit: sitOps{}}, nil
 }
 
 // BindToDevice makes dev's first IPv4 address the local end of the tunnels.
@@ -49,7 +55,7 @@ func (m *VIPManager) BindToDevice(dev string, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("failed to find device %s: %w", dev, err)
 	}
-	// IPv4 only: an IPIP tunnel's local end is an IPv4 address.
+	// IPv4 only: a tunnel's local end is an IPv4 address.
 	addresses, err := netlink.AddrList(link, netlink.FAMILY_V4)
 	if err != nil {
 		return fmt.Errorf("failed to list addresses on device %s: %w", dev, err)
@@ -71,18 +77,68 @@ func (m *VIPManager) BindToDevice(dev string, logger *slog.Logger) error {
 	m.PhyDev = link.Attrs().Index
 	logger.Info("Bound VIP manager to device", "device", dev, "index", m.PhyDev, "address", m.LocalAddr)
 	if m.desired != nil {
-		if err := reconcileTunnels(m.ops, m.desired, m.LocalAddr, m.PhyDev, logger); err != nil {
+		if err := m.reconcile(logger); err != nil {
 			return fmt.Errorf("failed to reconcile tunnels on %s: %w", dev, err)
 		}
 	}
 	return nil
 }
 
-// UpdateRemote makes the kernel hold exactly one IPIP decap tunnel per front
-// in remotes among the tunnels this package owns (see TunnelGroup): it reads
-// the tunnels from the kernel, so tunnels a previous run of the agent left for
-// fronts no longer listed are deleted, and a tunnel that already matches is
-// kept (same ifindex, no decap gap). Links it does not own are never touched.
+// reconcile converges the IPIP tunnels on the desired fronts and returns their
+// error. It does the same for the sit tunnels, whose failure is only logged and
+// takes the IPv6 VIP out of AppliedVIPs: what the IPv4 VIP needs is then in place,
+// and must be recorded as such.
+func (m *VIPManager) reconcile(logger *slog.Logger) error {
+	err := reconcileTunnels(m.ops, m.desired, m.LocalAddr, m.PhyDev, logger.With("kind", "ipip"))
+	if serr := m.reconcileSit(logger); serr != nil {
+		logger.Error("Failed to reconcile the tunnels of the IPv6 VIP", "error", serr)
+	}
+	return err
+}
+
+// reconcileSit converges the sit tunnels on the desired fronts. While the node has
+// no IPv6 VIP it creates none, but keeps those a previous run left to current fronts
+// (a restarted agent may be told of the VIP after the fronts) and deletes the others.
+func (m *VIPManager) reconcileSit(logger *slog.Logger) error {
+	desired := m.desired
+	if !m.VIPv6.IsValid() {
+		have, err := m.sit.list()
+		if err != nil {
+			return fmt.Errorf("list tunnel links: %w", err)
+		}
+		desired = nil
+		for _, r := range m.desired {
+			if slices.ContainsFunc(have, func(t tunnel) bool { return t.Name == tunnelName(r.MacAddress) }) {
+				desired = append(desired, r)
+			}
+		}
+	}
+	err := reconcileTunnels(m.sit, desired, m.LocalAddr, m.PhyDev, logger.With("kind", "sit"))
+	m.sitFailed = err != nil
+	return err
+}
+
+// AppliedVIPs returns the VIPs the node takes packets for: those put on the VIP
+// device, the IPv6 one only if the last reconcile of its tunnels succeeded.
+func (m *VIPManager) AppliedVIPs() []netip.Addr {
+	m.mgrLock.Lock()
+	defer m.mgrLock.Unlock()
+	var out []netip.Addr
+	if m.VIP.IsValid() {
+		out = append(out, m.VIP.Addr())
+	}
+	if m.VIPv6.IsValid() && !m.sitFailed {
+		out = append(out, m.VIPv6.Addr())
+	}
+	return out
+}
+
+// UpdateRemote makes the kernel hold exactly one IPIP decap tunnel per front in
+// remotes (and one sit tunnel, when the node has an IPv6 VIP) among the tunnels
+// this package owns (see TunnelGroup): it reads the tunnels from the kernel, so
+// tunnels a previous run of the agent left for fronts no longer listed are
+// deleted, and a tunnel that already matches is kept (same ifindex, no decap
+// gap). Links it does not own are never touched.
 // The manager must be bound (BindToDevice) first.
 func (m *VIPManager) UpdateRemote(remotes []RemoteInfo, logger *slog.Logger) error {
 	m.mgrLock.Lock()
@@ -91,9 +147,13 @@ func (m *VIPManager) UpdateRemote(remotes []RemoteInfo, logger *slog.Logger) err
 		return errors.New("VIP manager is not bound to a device")
 	}
 	m.desired = append([]RemoteInfo{}, remotes...)
-	return reconcileTunnels(m.ops, m.desired, m.LocalAddr, m.PhyDev, logger)
+	return m.reconcile(logger)
 }
 
+// UpdateVIP puts vip on the VIP device in place of the other addresses of its
+// family there: a node has one IPv4 and one IPv6 VIP, and setting one leaves the
+// other. The first IPv6 VIP also makes the tunnels its packets arrive by, if the
+// fronts are known already.
 func (m *VIPManager) UpdateVIP(vip netip.Prefix, logger *slog.Logger) error {
 	m.mgrLock.Lock()
 	defer m.mgrLock.Unlock()
@@ -107,7 +167,11 @@ func (m *VIPManager) UpdateVIP(vip netip.Prefix, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	addrs, err := netlink.AddrList(link, netlink.FAMILY_ALL)
+	family := netlink.FAMILY_V4
+	if vip.Addr().Is6() {
+		family = netlink.FAMILY_V6
+	}
+	addrs, err := netlink.AddrList(link, family)
 	if err != nil {
 		return err
 	}
@@ -131,17 +195,24 @@ func (m *VIPManager) UpdateVIP(vip netip.Prefix, logger *slog.Logger) error {
 			logger.Error("Failed to remove addr", "addr", addr, "dev", m.VIPDevice, "error", err)
 		}
 	}
-	if alreadySet {
+	if !alreadySet {
+		if err := netlink.AddrAdd(link, &netlink.Addr{IPNet: &net.IPNet{
+			IP:   vip.Addr().AsSlice(),
+			Mask: net.CIDRMask(vip.Bits(), vip.Addr().BitLen()),
+		}}); err != nil {
+			return fmt.Errorf("failed to add VIP %s to device %s: %w", vip, m.VIPDevice, err)
+		}
+		logger.Info("VIP updated", "vip", vip, "dev", m.VIPDevice)
+	}
+	if vip.Addr().Is4() {
+		m.VIP = vip
 		return nil
 	}
-	if err := netlink.AddrAdd(link, &netlink.Addr{IPNet: &net.IPNet{
-		IP:   vip.Addr().AsSlice(),
-		Mask: net.CIDRMask(vip.Bits(), vip.Addr().BitLen()),
-	}}); err != nil {
-		return fmt.Errorf("failed to add VIP %s to device %s: %w", vip, m.VIPDevice, err)
+	m.VIPv6 = vip
+	if m.LocalAddr.IsValid() && m.desired != nil {
+		if err := m.reconcileSit(logger); err != nil {
+			return fmt.Errorf("tunnels of the IPv6 VIP: %w", err)
+		}
 	}
-
-	m.VIP = vip
-	logger.Info("VIP updated", "vip", vip, "dev", m.VIPDevice)
 	return nil
 }

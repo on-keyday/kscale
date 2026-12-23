@@ -120,8 +120,9 @@ func frame(src, dst netip.Addr) []byte {
 	return eth(ethertype6, ipv6(src, dst, 6, syn()))
 }
 
-// ipip is what l4lb sends on: an outer IPv4 (protocol 4, also for an inner
-// IPv6 packet) from lb4 to node4 around the client's SYN.
+// ipip is what l4lb sends on: an outer IPv4 (protocol 4; for an inner IPv6 packet
+// that is what an older object does, a newer one says 41) from lb4 to node4 around
+// the client's SYN.
 func ipip(outerSrc, client, dst netip.Addr) []byte {
 	return eth(ethertype4, ipv4(outerSrc, node4, 4, 0, ip(client, dst, 6, syn())))
 }
@@ -222,6 +223,7 @@ func TestMatch(t *testing.T) {
 		{"ipip inner ipv4 watched", ipip(lb4, in4, node4), MatchedSrc, MatchedSrc, watched4},
 		{"ipip inner ipv6 watched (protocol 4)", ipip(lb4, in6, node6), MatchedSrc, MatchedSrc, watched6},
 		{"ipv6 in ipv6 (next header 41)", eth(ethertype6, ipv6(out6, node6, 41, ipv6(in6, node6, 6, syn()))), MatchedSrc, MatchedSrc, watched6},
+		{"ipv6 in ipv4 watched (protocol 41)", eth(ethertype4, ipv4(lb4, node4, 41, 0, ip(in6, node6, 6, syn()))), MatchedSrc, MatchedSrc, watched6},
 		{"ipip outer watched, inner not", ipip(in4, out4, node4), 0, 0, netip.Prefix{}},
 		{"ipip later fragment: outer", frag, MatchedSrc, MatchedSrc, watched4},
 		{"ipv4 watched destination", frame(node4, in4), 0, MatchedDst, watched4},

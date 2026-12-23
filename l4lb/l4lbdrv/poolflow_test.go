@@ -127,10 +127,20 @@ func (f *flowLB) send(src netip.AddrPort, udp bool, flags byte) netip.Addr {
 	if err != nil {
 		f.t.Fatalf("Test: %v", err)
 	}
-	if ret != XDP_TX || len(out) < 34 || binary.BigEndian.Uint16(out[12:14]) != 0x0800 || out[23] != 4 {
-		f.t.Fatalf("%v: verdict %s, want an IPIP packet", src, XdpRetValToString(ret))
+	if ret != XDP_TX || !encapsulated(buf.Bytes(), out) {
+		f.t.Fatalf("%v: verdict %s, want an encapsulated packet", src, XdpRetValToString(ret))
 	}
 	return netip.AddrFrom4([4]byte(out[30:34]))
+}
+
+// encapsulated reports whether out is the frame in behind an outer IPv4 header with
+// the protocol number of what in carries: 4 for IPv4, 41 for IPv6.
+func encapsulated(in, out []byte) bool {
+	proto := byte(syscall.IPPROTO_IPIP)
+	if binary.BigEndian.Uint16(in[12:14]) == 0x86dd {
+		proto = syscall.IPPROTO_IPV6
+	}
+	return len(out) >= 34 && binary.BigEndian.Uint16(out[12:14]) == 0x0800 && out[23] == proto
 }
 
 func (f *flowLB) want(what string, src netip.AddrPort, flags byte, want netip.Addr) {
