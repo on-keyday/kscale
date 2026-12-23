@@ -308,15 +308,17 @@ func TestL4LBPoolFlowsFull(t *testing.T) {
 	on := f.establish(flows, 1, 2, 3)
 	f.pool(1, 2, 3, 4)
 	// Two segments per flow: the table evicts entries used only once first.
-	flood := func(flags byte) {
+	// Which entries go is the kernel's choice and differs from run to run: twice the table
+	// leaves no run in which all the established flows stay.
+	flood := func(flags byte, n int) {
 		t.Helper()
-		for i := range POOL_FLOW_MAP_SIZE + POOL_FLOW_MAP_SIZE/8 {
+		for i := range n {
 			s := netip.AddrPortFrom(netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)}), uint16(1024+i>>16))
 			f.want("flood", s, flags, f.hashed(s, 1, 2, 3, 4))
 			f.want("flood", s, flags, f.hashed(s, 1, 2, 3, 4))
 		}
 	}
-	flood(tfSYN)
+	flood(tfSYN, POOL_FLOW_MAP_SIZE+POOL_FLOW_MAP_SIZE/8)
 	f.want("RST of no flow", netip.MustParseAddrPort("203.0.113.250:1"), tfRST, f.hashed(netip.MustParseAddrPort("203.0.113.250:1"), 1, 2, 3, 4))
 	if n := f.entries(); n != len(flows) {
 		t.Fatalf("%d entries after a SYN flood, want the %d established flows", n, len(flows))
@@ -325,7 +327,7 @@ func TestL4LBPoolFlowsFull(t *testing.T) {
 		f.want("after a SYN flood", s, tfACK, on[s])
 	}
 
-	flood(tfACK)
+	flood(tfACK, 2*POOL_FLOW_MAP_SIZE)
 	if n := f.entries(); n > POOL_FLOW_MAP_SIZE || n < POOL_FLOW_MAP_SIZE/2 {
 		t.Fatalf("%d entries after an ACK flood, want a full table of %d", n, POOL_FLOW_MAP_SIZE)
 	}
