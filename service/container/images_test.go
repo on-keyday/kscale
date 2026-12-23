@@ -81,6 +81,35 @@ func TestImageLines(t *testing.T) {
 	}
 }
 
+// The nodes connect in any order, and a node that reconnects comes back as another
+// entry of the list the answer is built from. So the images of one unchanged fleet must
+// not depend on that order: a monitor, cli --dump and a script compare each answer of
+// get and list with the one before, and lines that only moved read as a change.
+func TestImageLinesOrderIsByNodeName(t *testing.T) {
+	unasked := ran("n3", "", "", "")
+	unasked.err = errors.New("E")
+	states := []nodeState{
+		ran("n2", "r/web:1", "r/web@sha256:b", "sha256:2"), unasked,
+		ran("n1", "r/web:1", "r/web@sha256:a", "sha256:1"),
+	}
+	reconnected := slices.Clone(states)
+	slices.Reverse(reconnected)
+	want := []string{"n1: r/web@sha256:a", "n2: r/web@sha256:b", "n3: ERROR E"}
+	for _, order := range [][]nodeState{states, reconnected} {
+		if got := imageLines("web", order); !slices.Equal(got, want) {
+			t.Fatalf("asked in the order %v:\ngot:\n%s\nwant:\n%s", nodeNames(order), strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+func nodeNames(states []nodeState) []string {
+	out := make([]string, len(states))
+	for i, st := range states {
+		out[i] = st.node
+	}
+	return out
+}
+
 // An image declared by digest is stored and sent to the nodes as it is.
 func TestApplyImageByDigest(t *testing.T) {
 	digest := "registry.example/web@sha256:" + strings.Repeat("a", 64)

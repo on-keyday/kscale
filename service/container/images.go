@@ -21,6 +21,10 @@ func (st *nodeState) statusOf(name string) *pb.WorkloadServiceContainerStatus {
 
 // imageLines is the images field of a container: "<node>: <image>" for each node
 // it is declared on and has a container, or could not be asked.
+//
+// The lines come in the order of the node name each one starts with, not the order
+// the nodes connected: the same fleet answers get and list the same way every time,
+// so what is listed can be compared with the answer before.
 func imageLines(name string, states []nodeState) []string {
 	var lines []string
 	for i := range states {
@@ -43,6 +47,7 @@ func imageLines(name string, states []nodeState) []string {
 		}
 		lines = append(lines, line)
 	}
+	slices.Sort(lines)
 	return lines
 }
 

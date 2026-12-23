@@ -29,6 +29,9 @@ differ:
   this platform's image unchanged) is reported with one of them, unless the digest is declared.
 - `get` and `list` wait up to 5 s for a connected node that does not answer. It then has
   an `ERROR` line.
+- The lines are in the order of the node names, whatever order the nodes connected: one
+  unchanged fleet answers the same way every time, so an answer can be compared with the
+  one before.
 - Only nodes that are connected are asked. What the registry has now is not looked at:
   no line means that the nodes agree, not that they are up to date.
 
