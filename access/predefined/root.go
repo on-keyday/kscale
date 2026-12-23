@@ -126,6 +126,7 @@ func Resources() []access.ResourceTemplate {
 			ResourceSourceBlockActionList,
 			ResourceSourceBlockActionDelete,
 			ResourceSourceBlockActionDiff,
+			ResourceSourceBlockActionVerdicts,
 		}),
 		access.NewResourceTemplate("net_service", nil, []access.Attribute{}, []access.Action{
 			ResourceNetServiceActionApply,
@@ -446,7 +447,7 @@ const ResourceAcmeActionDeleteAccountArgCaDirUrl = "ca_dir_url"
 
 const ResourceWasmModule = "wasm_module"
 
-var ResourceWasmModuleActionApply = access.NewAction("apply", []string{"module_id", "file_path", "method", "path", "match_type", "allowed_hosts", "compute_budget_ms", "answers", "expect_revision", "expect_absent"})
+var ResourceWasmModuleActionApply = access.NewAction("apply", []string{"module_id", "file_path", "method", "path", "match_type", "allowed_hosts", "compute_budget_ms", "answers", "expect_revision", "expect_absent", "can_block_sources"})
 
 const ResourceWasmModuleActionApplyArgModuleId = "module_id"
 const ResourceWasmModuleActionApplyArgFilePath = "file_path"
@@ -458,6 +459,7 @@ const ResourceWasmModuleActionApplyArgComputeBudgetMs = "compute_budget_ms"
 const ResourceWasmModuleActionApplyArgAnswers = "answers"
 const ResourceWasmModuleActionApplyArgExpectRevision = "expect_revision"
 const ResourceWasmModuleActionApplyArgExpectAbsent = "expect_absent"
+const ResourceWasmModuleActionApplyArgCanBlockSources = "can_block_sources"
 
 var ResourceWasmModuleActionList = access.NewAction("list", []string{})
 var ResourceWasmModuleActionDelete = access.NewAction("delete", []string{"module_id", "expect_revision"})
@@ -690,6 +692,7 @@ const ResourceSourceBlockActionDeleteArgPrefix = "prefix"
 const ResourceSourceBlockActionDeleteArgExpectRevision = "expect_revision"
 
 var ResourceSourceBlockActionDiff = access.NewAction("diff", []string{})
+var ResourceSourceBlockActionVerdicts = access.NewAction("verdicts", []string{})
 
 const ResourceNetService = "net_service"
 
@@ -2179,6 +2182,7 @@ var PolicySourceBlockManager = policy.NewAndPolicy("SourceBlockManager",
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
 		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+		policy.MustParsePolicy("ActionIsVerdicts", "$action.name == `verdicts`"),
 	),
 	policy.NewOrPolicy("SourceBlockManager",
 		policy.NewAndPolicy("CanManageSourceBlocks",
@@ -2194,6 +2198,7 @@ var PolicySourceBlockMonitor = policy.NewAndPolicy("SourceBlockMonitor",
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
 		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
+		policy.MustParsePolicy("ActionIsVerdicts", "$action.name == `verdicts`"),
 	),
 	policy.NewOrPolicy("SourceBlockMonitor",
 		policy.NewAndPolicy("CanSourceBlockMonitor",
@@ -3417,6 +3422,13 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"diff": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicySourceBlockManager,
+				PolicySourceBlockMonitor,
+			},
+		},
+		"verdicts": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicySourceBlockManager,

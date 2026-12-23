@@ -123,6 +123,7 @@ service SourceBlockService {
     rpc List(ksdk.access.ResourceSourceBlockActionListArgsDTO) returns (ksdk.access.ResourceSourceBlockActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceSourceBlockActionDeleteArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceSourceBlockActionDiffArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDiffResponseDTO);
+    rpc Verdicts(ksdk.access.ResourceSourceBlockActionVerdictsArgsDTO) returns (ksdk.access.ResourceSourceBlockActionVerdictsResponseDTO);
 }
 
 service NetServiceService {

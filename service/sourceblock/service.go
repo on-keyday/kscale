@@ -23,6 +23,8 @@ type Service struct {
 	// Protected are ranges no block may overlap (--source-block-protect): the
 	// router, the administrators' addresses, the out-of-band path.
 	Protected []netip.Prefix
+	// FromNodes are the blocks the popcache nodes asked for; nil = none.
+	FromNodes *Verdicts
 	// PushError reports the last SetSourceBlocks push failures (reconcile status).
 	PushError func() error
 	Logger    *slog.Logger
@@ -113,7 +115,24 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceSourceBlockA
 	if p, err := ParsePrefix(req.Prefix); err == nil {
 		r.Prefix = p.String()
 	}
-	return s.Handlers.Delete(ctx, &r)
+	resp, err := s.Handlers.Delete(ctx, &r)
+	if err != nil {
+		return resp, err
+	}
+	// "Let this address through" also when what blocks it is a verdict.
+	if p, err := ParsePrefix(r.Prefix); err == nil {
+		s.FromNodes.Release(p, s.now())
+	}
+	return resp, nil
+}
+
+// Verdicts lists the addresses blocked on a popcache wasm verdict, and the
+// verdicts that are not applied and why.
+func (s *Service) Verdicts(context.Context, *pbaccess.ResourceSourceBlockActionVerdictsArgsDTO) (*pbaccess.ResourceSourceBlockActionVerdictsResponseDTO, error) {
+	now := s.now()
+	declared, _ := Pushable(s.Handlers.Desired(), now, s.Protected)
+	entries, refused := s.FromNodes.describe(s.FromNodes.AddTo(declared, now), now)
+	return &pbaccess.ResourceSourceBlockActionVerdictsResponseDTO{Entries: entries, Refused: refused}, nil
 }
 
 // Diff reports what keeps the declared blocks from being exactly what the l4lbs

@@ -735,6 +735,9 @@ message ResourceSourceBlockActionGetArgsDTO {
 message ResourceSourceBlockActionListArgsDTO {
 }
 
+message ResourceSourceBlockActionVerdictsArgsDTO {
+}
+
 message ResourceStatsActionGetArgsDTO {
     string common_name = 1;
 }
@@ -802,6 +805,7 @@ message ResourceWasmModuleActionApplyArgsDTO {
     bool answers = 8;
     uint64 expect_revision = 9;
     bool expect_absent = 10;
+    bool can_block_sources = 11;
 }
 
 message ResourceWasmModuleActionDeleteArgsDTO {
@@ -1665,6 +1669,11 @@ message ResourceSourceBlockActionListResponseDTO {
     repeated ResourceSourceBlockActionGetResponseDTO items = 1;
 }
 
+message ResourceSourceBlockActionVerdictsResponseDTO {
+    repeated string entries = 1;
+    repeated string refused = 2;
+}
+
 message ResourceStatsActionScrapeMetricsResponseDTO {
     string metrics = 1;
 }
@@ -1733,6 +1742,7 @@ message ResourceWasmModuleActionApplyResponseDTO {
     uint32 compute_budget_ms = 7;
     bool answers = 8;
     uint64 revision = 9;
+    bool can_block_sources = 10;
 }
 
 message ResourceWasmModuleActionDeleteResponseDTO {
@@ -1753,6 +1763,7 @@ message ResourceWasmModuleActionGetResponseDTO {
     uint32 compute_budget_ms = 7;
     bool answers = 8;
     uint64 revision = 9;
+    bool can_block_sources = 10;
 }
 
 message ResourceWasmModuleActionListResponseDTO {

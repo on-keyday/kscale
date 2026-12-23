@@ -84,6 +84,9 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceWasmModuleAction
 				if d.ComputeBudgetMs != a.ComputeBudgetMs {
 					notes = append(notes, fmt.Sprintf("compute_budget_ms desired=%d actual=%d", d.ComputeBudgetMs, a.ComputeBudgetMs))
 				}
+				if d.CanBlockSources != a.CanBlockSources {
+					notes = append(notes, fmt.Sprintf("can_block_sources desired=%t actual=%t", d.CanBlockSources, a.CanBlockSources))
+				}
 				if len(notes) > 0 {
 					entries = append(entries, fmt.Sprintf("%s module %d: %s", node, id, strings.Join(notes, " ")))
 				}

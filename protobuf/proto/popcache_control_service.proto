@@ -70,6 +70,19 @@ message PopcacheControlServiceSetSitesResponse {
     repeated EdgeSiteFailure failures = 1;
 }
 
+// SourceVerdict: a wasm module asked that the address which sent it a request be
+// blocked until expires_unix.
+message SourceVerdict {
+    string address = 1;      // "203.0.113.7", "2001:db8::7"
+    int64 expires_unix = 2;  // wall clock, seconds since the Unix epoch
+    uint32 module_id = 3;    // the wasm_module that asked
+    string reason = 4;       // the module's words
+}
+// The full set the node holds: an address not in it is no longer asked for.
+message PopcacheControlServiceSourceVerdictsResponse {
+    repeated SourceVerdict verdicts = 1;
+}
+
 service PopcacheControlService {
     rpc ApplyConfig(PopcacheControlServiceApplyConfigRequest) returns (google.protobuf.Empty);
     rpc SetCertPath(PopcacheControlServiceSetCertPathRequest) returns (google.protobuf.Empty);
@@ -81,4 +94,7 @@ service PopcacheControlService {
     rpc SetQlogEnabled(PopcacheControlServiceSetQlogEnabledRequest) returns (google.protobuf.Empty);
     rpc ReloadTlsCert(google.protobuf.Empty) returns (google.protobuf.Empty);
     rpc SetSites(PopcacheControlServiceSetSitesRequest) returns (PopcacheControlServiceSetSitesResponse);
+    // SourceVerdicts is read by the control plane, which decides what becomes a
+    // block on the l4lbs (service/sourceblock).
+    rpc SourceVerdicts(google.protobuf.Empty) returns (PopcacheControlServiceSourceVerdictsResponse);
 }

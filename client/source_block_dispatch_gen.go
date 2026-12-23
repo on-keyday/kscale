@@ -96,6 +96,17 @@ func DispatchSourceBlock(ctx context.Context, c pb.SourceBlockServiceClient, act
 			return "", err
 		}
 		return string(b), nil
+	case "verdicts":
+		dto := &pbaccess.ResourceSourceBlockActionVerdictsArgsDTO{}
+		resp, err := c.Verdicts(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

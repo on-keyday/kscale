@@ -8,7 +8,8 @@
         "get",
         "list",
         "delete",
-        "diff"
+        "diff",
+        "verdicts"
     ],
     "or": [
         {

@@ -46,6 +46,8 @@ type EdgeComputer interface {
 	// SweepState removes what expired of the modules' state (state.go) and
 	// returns its use; to be called regularly.
 	SweepState() StateStats
+	// SourceVerdicts returns the addresses the modules asked to block (verdict.go).
+	SourceVerdicts() []SourceVerdict
 
 	ModifyRequest(ctx context.Context, reqID uint64, modify func(d []DiffData) error, shouldClear bool) error
 	ModifyResponse(ctx context.Context, reqID uint64, modify func(d []DiffData) error, shouldClear bool) error
@@ -615,13 +617,16 @@ type ModuleSpec struct {
 	// gives no such answer, fails, or cannot start, the host drops the
 	// connection instead of falling through to the origin.
 	Answers bool
+	// CanBlockSources lets the module use the block_source host call (verdict.go).
+	CanBlockSources bool
 }
 
 func (s *ModuleSpec) equal(o *ModuleSpec) bool {
 	return s.ID == o.ID && s.Method == o.Method && s.Path == o.Path &&
 		s.MatchType == o.MatchType && s.FilePath == o.FilePath &&
 		slices.Equal(s.AllowedHosts, o.AllowedHosts) &&
-		s.ComputeBudget == o.ComputeBudget && s.Answers == o.Answers
+		s.ComputeBudget == o.ComputeBudget && s.Answers == o.Answers &&
+		s.CanBlockSources == o.CanBlockSources
 }
 
 // ErrAnswersModuleFailed: StartRequest could not start a module that answers
@@ -670,6 +675,8 @@ type edgeComputing struct {
 	computingTimeout time.Duration
 
 	routing *RoutingRegistry
+
+	verdicts *sourceVerdicts
 
 	geo GeoLocator
 	cfg PopcacheConfigProvider
@@ -731,6 +738,10 @@ func NewEdgeComputing(rt wazero.Runtime, timeout time.Duration, logger *slog.Log
 		fetchTransport:   http.DefaultTransport,
 		logger:           logger,
 	}
+	c.verdicts = newSourceVerdicts(func(id uint32) bool {
+		m, ok := c.routing.Current(id)
+		return ok && m.CanBlockSources
+	})
 	if err := c.initRequestHandler(); err != nil {
 		return nil, fmt.Errorf("failed to initialize request handler: %w", err)
 	}
@@ -930,6 +941,7 @@ func (r *edgeComputing) initRequestHandler() error {
 	kscale.NewFunctionBuilder().WithFunc(r.getFetchResponse).Export("get_fetch_response")
 	kscale.NewFunctionBuilder().WithFunc(r.getFetchBody).Export("get_fetch_body")
 	kscale.NewFunctionBuilder().WithFunc(r.hostState).Export("state")
+	kscale.NewFunctionBuilder().WithFunc(r.hostBlockSource).Export("block_source")
 	_, err = kscale.Instantiate(context.Background())
 	if err != nil {
 		return fmt.Errorf("failed to instantiate kscale module: %w", err)
@@ -1231,6 +1243,9 @@ func (r *edgeComputing) Register(ctx context.Context, spec ModuleSpec, binary []
 		mod.Close(ctx)
 		return fmt.Errorf("failed to register edge function %s %s with ID %d: %w", spec.Method, spec.Path, spec.ID, err)
 	}
+	if !spec.CanBlockSources {
+		r.verdicts.dropModule(spec.ID)
+	}
 	return nil
 }
 
@@ -1238,6 +1253,7 @@ func (r *edgeComputing) Unregister(id uint32) error {
 	if err := r.routing.Unregister(id); err != nil {
 		return fmt.Errorf("failed to unregister edge function with ID %d: %w", id, err)
 	}
+	r.verdicts.dropModule(id)
 	return nil
 }
 

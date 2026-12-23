@@ -21,9 +21,9 @@ is"), so its restored value stays until the agent restarts.
 - Certificates and wasm binaries are read from the file store as they are at the
   restore. If popcache's default certificate or a wasm module is missing, the node does not
   start; the restore is tried again every `--restore-after`.
-- Not restored: the HTTP cache, the wasm modules' state, and dnsagent with the
-  Cloudflare backend (Cloudflare keeps answering; starting would write a possibly
-  outdated VIP to the zone).
+- Not restored: the HTTP cache, the wasm modules' state, the addresses they asked to
+  block (`block_source`), and dnsagent with the Cloudflare backend (Cloudflare keeps
+  answering; starting would write a possibly outdated VIP to the zone).
 - A record is refused when a connected control plane last confirmed it longer ago
   than `--restore-max-age` (default 7 days, 0 = no limit), when it is damaged or of another
   version, or when others can read it. The log says why.

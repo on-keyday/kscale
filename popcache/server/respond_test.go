@@ -40,6 +40,7 @@ func (f *fakeEdge) ProcessStream(context.Context, uint64) (edge.StreamStep, erro
 func (f *fakeEdge) FinishRequest(context.Context, uint64) error { return nil }
 func (f *fakeEdge) Answers(uint64) bool                         { return false }
 func (f *fakeEdge) SweepState() edge.StateStats                 { return edge.StateStats{} }
+func (f *fakeEdge) SourceVerdicts() []edge.SourceVerdict        { return nil }
 func (f *fakeEdge) ModifyRequest(_ context.Context, _ uint64, modify func([]edge.DiffData) error, _ bool) error {
 	return modify(f.reqDiffs)
 }

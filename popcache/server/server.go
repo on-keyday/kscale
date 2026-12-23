@@ -224,6 +224,8 @@ func (s *wasmService) Register(ctx context.Context, args *pb.WasmServiceRegister
 		AllowedHosts:  args.AllowedHosts,
 		ComputeBudget: time.Duration(args.ComputeBudgetMs) * time.Millisecond,
 		Answers:       args.Answers,
+
+		CanBlockSources: args.CanBlockSources,
 	}, wasmData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to register wasm binary: %w", err)
@@ -253,6 +255,7 @@ func (s *wasmService) ListAttached(ctx context.Context, _ *wkt.Empty) (*pb.WasmS
 			AllowedHosts:    info.AllowedHosts,
 			ComputeBudgetMs: uint32(info.ComputeBudget / time.Millisecond),
 			Answers:         info.Answers,
+			CanBlockSources: info.CanBlockSources,
 		})
 	}
 	return &resp, nil
@@ -261,6 +264,9 @@ func (s *wasmService) ListAttached(ctx context.Context, _ *wkt.Empty) (*pb.WasmS
 // WasmService returns the WasmServiceServer implementation backed by this
 // Server's edge computer, for the owning agent to register on its RPC manager.
 func (s *Server) WasmService() pb.WasmServiceServer { return &wasmService{ec: s} }
+
+// SourceVerdicts returns the addresses the wasm modules asked to block.
+func (s *Server) SourceVerdicts() []edge.SourceVerdict { return s.ec.SourceVerdicts() }
 
 // updateProm applies f to the Server's prometheus metrics under the lock.
 func (s *Server) updateProm(f func(*stat.PromMetrics)) {

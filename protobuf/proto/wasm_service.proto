@@ -26,6 +26,8 @@ message WasmInfo {
     // answers: the module answers every request itself; on failure the node
     // drops the connection instead of using the origin.
     bool answers = 9;
+    // can_block_sources: the module may use the block_source host call.
+    bool can_block_sources = 10;
 }
 
 // 個別 peer のレスポンスをラップする per-peer エントリ。集約レスポンス内で並ぶ。
@@ -55,6 +57,8 @@ message WasmServiceRegisterRequest {
     uint32 compute_budget_ms = 7;
     // answers: see WasmInfo.answers.
     bool answers = 8;
+    // can_block_sources: see WasmInfo.can_block_sources.
+    bool can_block_sources = 9;
 }
 
 message WasmServiceUnregisterRequest {

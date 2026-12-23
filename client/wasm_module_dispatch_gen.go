@@ -61,6 +61,11 @@ func DispatchWasmModule(ctx context.Context, c pb.WasmModuleServiceClient, actio
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
+		if v, ok := args["can_block_sources"]; ok {
+			if err := json.Unmarshal([]byte(v), &dto.CanBlockSources); err != nil {
+				return "", fmt.Errorf("arg can_block_sources: %w", err)
+			}
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

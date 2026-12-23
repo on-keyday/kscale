@@ -467,6 +467,17 @@ resources:
               # drops the connection rather than falling through to the origin.
               - name: answers
                 type: bool
+              # can_block_sources lets the module have the address that sent it a
+              # request blocked at the l4lbs, for at most an hour (host function
+              # block_source; source_block verdicts lists what is blocked). The
+              # block covers everything behind the VIP, not just the module's path.
+              # Default false: the call does nothing, and the control plane refuses
+              # verdicts in the module's name. Taking the permission or the module
+              # away also ends the blocks it asked for. Set --source-block-protect
+              # first (docs/source-block-verdicts.md).
+              - name: can_block_sources
+                type: bool
+          revision_after: answers
           # southbound reconcile: register each desired module on every popcache
           # node via WasmService.Register (multi-field: the desired object's fields
           # map to the request's). Replaces the old imperative
@@ -484,6 +495,7 @@ resources:
                   - {from: allowed_hosts, to: allowed_hosts}
                   - {from: compute_budget_ms, to: compute_budget_ms}
                   - {from: answers, to: answers}
+                  - {from: can_block_sources, to: can_block_sources}
               # converge on deletion too: list what's attached on the node and
               # unregister any module no longer in the desired set.
               prune:
@@ -1089,12 +1101,21 @@ resources:
     # administrators, the out-of-band path), and more than 1024 blocks.
     # Every l4lb gets the FULL set (DataplaneService.SetSourceBlocks ->
     # source_block_map). Custom reconcile (reconcile/sourceblock.go).
+    # verdicts lists what is dropped besides the declared blocks: single addresses
+    # the popcache nodes' wasm modules asked to stop (host function block_source).
+    # The control plane reads them from every popcache node and pushes them with the
+    # declared blocks, for at most an hour each (service/sourceblock/verdict.go). They
+    # are not stored: list, get and diff show declared blocks only. delete of a
+    # single address also drops its verdict and ignores new ones for an hour (or
+    # until the control plane restarts); what must never be blocked belongs in
+    # --source-block-protect.
     - name: source_block
       description: Drop VIP-destined packets from a source prefix in every l4lb's XDP until an expiry (declarative; reconciled to every l4lb's source_block_map)
       command_name: source-block
       monitor:
           list: "List declared source blocks (prefix, expiry, reason)."
           get: "Get one declared source block by prefix."
+          verdicts: "List the addresses blocked because a popcache wasm module asked for it (address, expiry, node, module, reason), and the requests the control plane refused and why."
           diff: "Show source blocks that are expired but not yet removed, and the last failed push to the l4lbs."
       kind: resource
       rpc_service: true
@@ -1120,6 +1141,16 @@ resources:
             response:
                 fields:
                     - name: entries
+                      type: "[]string"
+          # entries: one line per address dropped on a verdict. refused: one line per
+          # verdict a node holds that is not applied, and why.
+          - name: verdicts
+            command_name: verdicts
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
+                    - name: refused
                       type: "[]string"
     # net_service: one thing published on the VIP — its name, the router ACL it is
     # opened in (acl_name) and its ports ("tcp:8443", "udp:9443"; the open_port

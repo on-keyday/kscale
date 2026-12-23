@@ -131,6 +131,7 @@ var readOnlyActions = map[string]bool{
 	"control_plane.version": true,
 	"stats.transfer_state":  true,
 	"stats.scrape_metrics":  true,
+	"source_block.verdicts": true,
 }
 
 // recordsChange reports whether the generated gate writes a change record for a.

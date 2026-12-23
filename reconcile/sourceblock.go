@@ -17,9 +17,14 @@ import (
 	"github.com/on-keyday/kscale/service/sourceblock"
 )
 
+// sourceBlockPushTimeout bounds one l4lb's push: the loop pushes to one after the
+// other, and the reading of verdicts waits for it.
+const sourceBlockPushTimeout = 10 * time.Second
+
 // SourceBlocks pushes every l4lb node its FULL set of live source blocks
 // (DataplaneService.SetSourceBlocks; sourceblock.Pushable, which re-checks
-// protected) on a declaration change, on l4lb (re)connect and on a tick; a node
+// protected, and the popcache nodes' verdicts, which SourceVerdicts reads) on a
+// change of either, on l4lb (re)connect and on a tick; a node
 // gets a push only when its set changed. The tick also deletes expired
 // declarations from the store. The l4lb does not need that to stop dropping
 // (its XDP compares each entry's deadline), so an l4lb the control plane cannot
@@ -28,7 +33,7 @@ import (
 // A failed push is recorded as the l4lb's "source_block" status, which the
 // apply of a declaration returns (ConfirmPush). The whole loop runs under one
 // lock, so its pushes never overlap.
-func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, protected []netip.Prefix, broker *dpbroker.Broker, status *Status, logger *slog.Logger, now func() time.Time, tick time.Duration) {
+func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected []netip.Prefix, broker *dpbroker.Broker, status *Status, logger *slog.Logger, now func() time.Time, tick time.Duration) {
 	if now == nil {
 		now = time.Now
 	}
@@ -39,7 +44,7 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, protected []
 		mu.Lock()
 		defer mu.Unlock()
 		gen := store.Generation() // before Desired(): the set sent includes every change up to gen
-		req := sourceBlockRequest(store, protected, now())
+		req := sourceBlockRequest(store, verdicts, protected, now())
 		fp := sourceBlockFingerprint(req)
 		for _, p := range broker.List("l4lb") {
 			cn := p.CommonName()
@@ -47,7 +52,9 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, protected []
 				continue
 			}
 			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
-			_, err := c.SetSourceBlocks(ctx, req)
+			pctx, cancel := context.WithTimeout(ctx, sourceBlockPushTimeout)
+			_, err := c.SetSourceBlocks(pctx, req)
+			cancel()
 			status.Record("source_block", cn, gen, time.Now(), err)
 			if err != nil {
 				delete(pushed, cn) // retried on the next tick
@@ -60,6 +67,9 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, protected []
 	}
 
 	store.OnChange(reconcile)
+	if verdicts != nil {
+		verdicts.OnChange(reconcile)
+	}
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpType != "l4lb" {
 			return
@@ -91,9 +101,11 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, protected []
 	})
 }
 
-// sourceBlockRequest is the push: the blocks live and pushable at now.
-func sourceBlockRequest(store *sourceblock.Handlers, protected []netip.Prefix, now time.Time) *pb.DataplaneServiceSetSourceBlocksRequest {
+// sourceBlockRequest is the push: the declared blocks live and pushable at now, and
+// the verdicts (nil = none) beside them.
+func sourceBlockRequest(store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected []netip.Prefix, now time.Time) *pb.DataplaneServiceSetSourceBlocksRequest {
 	live, _ := sourceblock.Pushable(store.Desired(), now, protected)
+	live = verdicts.AddTo(live, now)
 	req := &pb.DataplaneServiceSetSourceBlocksRequest{}
 	for _, b := range live {
 		req.Blocks = append(req.Blocks, &pb.SourceBlock{Prefix: b.Prefix.String(), ExpiresUnix: b.Expires.Unix()})

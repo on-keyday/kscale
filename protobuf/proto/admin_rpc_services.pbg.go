@@ -1700,6 +1700,7 @@ type SourceBlockServiceServer interface {
 	List(context.Context, *access.ResourceSourceBlockActionListArgsDTO) (*access.ResourceSourceBlockActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceSourceBlockActionDeleteArgsDTO) (*access.ResourceSourceBlockActionDeleteResponseDTO, error)
 	Diff(context.Context, *access.ResourceSourceBlockActionDiffArgsDTO) (*access.ResourceSourceBlockActionDiffResponseDTO, error)
+	Verdicts(context.Context, *access.ResourceSourceBlockActionVerdictsArgsDTO) (*access.ResourceSourceBlockActionVerdictsResponseDTO, error)
 }
 
 type UnimplementedSourceBlockServiceServer struct {
@@ -1725,12 +1726,17 @@ func (s *UnimplementedSourceBlockServiceServer) Diff(context.Context, *access.Re
 	return nil, errors.New("method ksdk.rpc.SourceBlockService.Diff not implemented")
 }
 
+func (s *UnimplementedSourceBlockServiceServer) Verdicts(context.Context, *access.ResourceSourceBlockActionVerdictsArgsDTO) (*access.ResourceSourceBlockActionVerdictsResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.SourceBlockService.Verdicts not implemented")
+}
+
 type SourceBlockServiceClient interface {
 	Apply(context.Context, *access.ResourceSourceBlockActionApplyArgsDTO) (*access.ResourceSourceBlockActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceSourceBlockActionGetArgsDTO) (*access.ResourceSourceBlockActionGetResponseDTO, error)
 	List(context.Context, *access.ResourceSourceBlockActionListArgsDTO) (*access.ResourceSourceBlockActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceSourceBlockActionDeleteArgsDTO) (*access.ResourceSourceBlockActionDeleteResponseDTO, error)
 	Diff(context.Context, *access.ResourceSourceBlockActionDiffArgsDTO) (*access.ResourceSourceBlockActionDiffResponseDTO, error)
+	Verdicts(context.Context, *access.ResourceSourceBlockActionVerdictsArgsDTO) (*access.ResourceSourceBlockActionVerdictsResponseDTO, error)
 }
 
 type DefaultSourceBlockServiceClient struct {
@@ -1755,6 +1761,10 @@ func (c *DefaultSourceBlockServiceClient) Delete(arg0 context.Context, arg1 *acc
 
 func (c *DefaultSourceBlockServiceClient) Diff(arg0 context.Context, arg1 *access.ResourceSourceBlockActionDiffArgsDTO) (*access.ResourceSourceBlockActionDiffResponseDTO, error) {
 	return wire.NewCall[access.ResourceSourceBlockActionDiffArgsDTO, access.ResourceSourceBlockActionDiffResponseDTO](arg0, "ksdk.rpc.SourceBlockService", "Diff", c.stream, arg1)
+}
+
+func (c *DefaultSourceBlockServiceClient) Verdicts(arg0 context.Context, arg1 *access.ResourceSourceBlockActionVerdictsArgsDTO) (*access.ResourceSourceBlockActionVerdictsResponseDTO, error) {
+	return wire.NewCall[access.ResourceSourceBlockActionVerdictsArgsDTO, access.ResourceSourceBlockActionVerdictsResponseDTO](arg0, "ksdk.rpc.SourceBlockService", "Verdicts", c.stream, arg1)
 }
 
 func NewSourceBlockServiceClient(stream *wire.StreamSource) SourceBlockServiceClient {
@@ -1817,6 +1827,18 @@ func RegisterSourceBlockServiceServer(reg rpc.Registry, impl SourceBlockServiceS
 				return nil, err
 			}
 			resp, err := impl.Diff(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.SourceBlockService", "Verdicts",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceSourceBlockActionVerdictsArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Verdicts(ctx, req)
 			if err != nil {
 				return nil, err
 			}

@@ -45,6 +45,11 @@ extern "C" {
     // 0 = nothing was done). See the state_* functions below.
     #[link_name = "state"]
     fn host_state(req_ptr: *const u8, req_size: u32, out_ptr: *mut u8, out_size: u32) -> u32;
+
+    // block_source(ttl_ms, reason_ptr, reason_size) -> 1 = the node holds the
+    // verdict, 0 = it does not. See block_source below.
+    #[link_name = "block_source"]
+    fn host_block_source(ttl_ms: u32, reason_ptr: *const u8, reason_size: u32) -> u32;
 }
 
 // 1. 独自のロガー構造体を定義
@@ -682,6 +687,28 @@ pub fn state_add(key: &[u8], delta: i64, ttl: StateTtl) -> Result<i64, StateErro
 /// Delete a value; false if the key had none.
 pub fn state_delete(key: &[u8], cond: StateIf) -> Result<bool, StateError> {
     Ok(state_call(&state_request(edge::StateOp::delete, key, cond, StateTtl::Ms(0))?)?.is_some())
+}
+
+/// Ask that the address this request came from be blocked: within seconds the load
+/// balancers drop the TCP and UDP it sends to the VIP, on every port, before it
+/// reaches any popcache.
+///
+/// - ttl_ms: how long; 0 = 10 minutes, at most 1 hour. Asking again extends it.
+/// - reason: for the operator who reads the list; cut to 128 bytes.
+/// - The module does not choose the address. It is the connection's peer address.
+/// - Only a module declared with can_block_sources may; for others it does nothing.
+/// - Returns whether the node holds the verdict. A node holds a limited number, and
+///   the control plane may still refuse it (a protected or private address).
+/// - It does not answer this request: also route it to deny or respond.
+///
+/// An address can be many people (NAT, a proxy), and a web page can make its
+/// visitor's browser send a request. Block on what only an attacker does, or on a
+/// count (state_add), not on one odd request.
+///
+/// A module that uses it does not start on a popcache that lacks the host function:
+/// update popcache first.
+pub fn block_source(ttl_ms: u32, reason: &str) -> bool {
+    unsafe { host_block_source(ttl_ms, reason.as_ptr(), reason.len() as u32) == 1 }
 }
 
 pub struct ChangeSet<'a> {

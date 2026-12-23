@@ -59,6 +59,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceWasmModuleAc
 		AllowedHosts:    req.AllowedHosts,
 		ComputeBudgetMs: req.ComputeBudgetMs,
 		Answers:         req.Answers,
+		CanBlockSources: req.CanBlockSources,
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -75,6 +76,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceWasmModuleAc
 		ComputeBudgetMs: req.ComputeBudgetMs,
 		Answers:         req.Answers,
 		Revision:        obj.Revision,
+		CanBlockSources: req.CanBlockSources,
 	}
 	h.mu.Unlock()
 	h.notify()

@@ -112,7 +112,7 @@ func TestSourceBlocksReconcile(t *testing.T) {
 	status := NewStatus()
 	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("source_block", gen) }
 	svc := &sourceblock.Service{Handlers: store, Now: clock, Protected: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}
-	SourceBlocks(ctx, store, svc.Protected, b, status, slog.New(slog.NewTextHandler(io.Discard, nil)), clock, 20*time.Millisecond)
+	SourceBlocks(ctx, store, nil, svc.Protected, b, status, slog.New(slog.NewTextHandler(io.Discard, nil)), clock, 20*time.Millisecond)
 
 	apply := func(prefix, expires string) error {
 		_, err := svc.Apply(ctx, &pbaccess.ResourceSourceBlockActionApplyArgsDTO{Prefix: prefix, ExpiresAt: expires, Reason: "test"})
@@ -175,7 +175,7 @@ func TestSourceBlocksPushErrorReachesApply(t *testing.T) {
 	status := NewStatus()
 	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("source_block", gen) }
 	svc := &sourceblock.Service{Handlers: store}
-	SourceBlocks(ctx, store, svc.Protected, b, status, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, time.Hour)
+	SourceBlocks(ctx, store, nil, svc.Protected, b, status, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, time.Hour)
 	_, err := svc.Apply(ctx, &pbaccess.ResourceSourceBlockActionApplyArgsDTO{Prefix: "203.0.113.7", ExpiresAt: "1h", Reason: "test"})
 	if err == nil {
 		t.Fatal("apply succeeded although the l4lb refused the push")

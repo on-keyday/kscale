@@ -1,12 +1,13 @@
 {
     "name": "SourceBlockMonitor",
     "policy": "Allow",
-    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: declared source blocks (list/get) and what keeps them from taking effect (diff, a read-only query); apply/delete stay admin-only in SourceBlockManager.",
+    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: declared source blocks (list/get) and what keeps them from taking effect (diff, a read-only query), and the addresses blocked on a popcache wasm verdict (verdicts); apply/delete stay admin-only in SourceBlockManager.",
     "resource": "source_block",
     "action": [
         "list",
         "get",
-        "diff"
+        "diff",
+        "verdicts"
     ],
     "or": [
         {

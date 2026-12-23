@@ -239,6 +239,17 @@ func (s *popcacheControl) ReloadTlsCert(ctx context.Context, _ *wkt.Empty) (*wkt
 	return &wkt.Empty{}, s.c.ReloadTlsCert()
 }
 
+// SourceVerdicts returns the addresses this node's wasm modules asked to block.
+func (s *popcacheControl) SourceVerdicts(context.Context, *wkt.Empty) (*pb.PopcacheControlServiceSourceVerdictsResponse, error) {
+	resp := &pb.PopcacheControlServiceSourceVerdictsResponse{}
+	for _, v := range s.c.Server().SourceVerdicts() {
+		resp.Verdicts = append(resp.Verdicts, &pb.SourceVerdict{
+			Address: v.Addr.String(), ExpiresUnix: v.Expires.Unix(), ModuleId: v.ModuleID, Reason: v.Reason,
+		})
+	}
+	return resp, nil
+}
+
 func (s *popcacheControl) setPort(raw string, set func(uint16), record func(*pb.PopcacheControlServiceApplyConfigRequest, uint32)) (*wkt.Empty, error) {
 	n, err := strconv.ParseUint(raw, 10, 16)
 	if err != nil {

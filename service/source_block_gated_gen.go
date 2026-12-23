@@ -97,3 +97,10 @@ func (s *SourceBlockGated) Diff(ctx context.Context, req *pbaccess.ResourceSourc
 	}
 	return s.Inner.Diff(ctx, req)
 }
+
+func (s *SourceBlockGated) Verdicts(ctx context.Context, req *pbaccess.ResourceSourceBlockActionVerdictsArgsDTO) (*pbaccess.ResourceSourceBlockActionVerdictsResponseDTO, error) {
+	if err := s.authorize(ctx, "verdicts", nil); err != nil {
+		return nil, err
+	}
+	return s.Inner.Verdicts(ctx, req)
+}

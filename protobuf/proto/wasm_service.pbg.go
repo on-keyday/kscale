@@ -24,6 +24,7 @@ type WasmInfo struct {
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
 	Answers         bool     `json:"answers,omitempty"`
+	CanBlockSources bool     `json:"can_block_sources,omitempty"`
 }
 
 func (p *WasmInfo) Read(data io.Reader) error {
@@ -95,6 +96,12 @@ func (p *WasmInfo) Read(data io.Reader) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CanBlockSources unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CanBlockSources = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -170,6 +177,12 @@ func (p *WasmInfo) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CanBlockSources unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CanBlockSources = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -242,6 +255,12 @@ func (p *WasmInfo) Decode(data []byte) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CanBlockSources unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CanBlockSources = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -335,6 +354,20 @@ func (p *WasmInfo) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(10)
+	if p.CanBlockSources {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.CanBlockSources {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WasmInfo) EncodeBuffer(w *bytes.Buffer) error {
@@ -414,6 +447,20 @@ func (p *WasmInfo) EncodeBuffer(w *bytes.Buffer) error {
 		{
 			bVal := uint64(0)
 			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CanBlockSources {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.CanBlockSources {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
@@ -517,6 +564,22 @@ func (p *WasmInfo) Append(w []byte) ([]byte, error) {
 		{
 			bVal := uint64(0)
 			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.CanBlockSources {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.CanBlockSources {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
@@ -929,6 +992,7 @@ type WasmServiceRegisterRequest struct {
 	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
 	ComputeBudgetMs uint32   `json:"compute_budget_ms,omitempty"`
 	Answers         bool     `json:"answers,omitempty"`
+	CanBlockSources bool     `json:"can_block_sources,omitempty"`
 }
 
 func (p *WasmServiceRegisterRequest) Read(data io.Reader) error {
@@ -994,6 +1058,12 @@ func (p *WasmServiceRegisterRequest) Read(data io.Reader) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CanBlockSources unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CanBlockSources = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -1063,6 +1133,12 @@ func (p *WasmServiceRegisterRequest) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CanBlockSources unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CanBlockSources = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -1129,6 +1205,12 @@ func (p *WasmServiceRegisterRequest) Decode(data []byte) error {
 				return fmt.Errorf("field Answers unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Answers = (*val).Value != 0
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field CanBlockSources unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.CanBlockSources = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -1214,6 +1296,20 @@ func (p *WasmServiceRegisterRequest) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if p.CanBlockSources {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.CanBlockSources {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WasmServiceRegisterRequest) EncodeBuffer(w *bytes.Buffer) error {
@@ -1285,6 +1381,20 @@ func (p *WasmServiceRegisterRequest) EncodeBuffer(w *bytes.Buffer) error {
 		{
 			bVal := uint64(0)
 			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.CanBlockSources {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.CanBlockSources {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
@@ -1378,6 +1488,22 @@ func (p *WasmServiceRegisterRequest) Append(w []byte) ([]byte, error) {
 		{
 			bVal := uint64(0)
 			if p.Answers {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.CanBlockSources {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.CanBlockSources {
 				bVal = 1
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})

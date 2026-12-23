@@ -1999,6 +1999,417 @@ func (p *PopcacheControlServiceSetSitesResponse) Append(w []byte) ([]byte, error
 	return w, nil
 }
 
+type SourceVerdict struct {
+	Address     string `json:"address,omitempty"`
+	ExpiresUnix int64  `json:"expires_unix,omitempty"`
+	ModuleId    uint32 `json:"module_id,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+func (p *SourceVerdict) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Address unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Address = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpiresUnix unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpiresUnix = int64((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ModuleId unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ModuleId = uint32((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *SourceVerdict) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Address unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Address = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpiresUnix unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpiresUnix = int64((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ModuleId unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ModuleId = uint32((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *SourceVerdict) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Address unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Address = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpiresUnix unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpiresUnix = int64((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ModuleId unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ModuleId = uint32((*val).Value)
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Reason unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Reason = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *SourceVerdict) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Address) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Address))})
+		field.SetValueData([]byte(p.Address))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpiresUnix != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpiresUnix)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ModuleId != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ModuleId)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Reason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Reason))})
+		field.SetValueData([]byte(p.Reason))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *SourceVerdict) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Address) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Address))})
+		field.SetValueData([]byte(p.Address))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpiresUnix != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpiresUnix)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ModuleId != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ModuleId)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Reason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Reason))})
+		field.SetValueData([]byte(p.Reason))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *SourceVerdict) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Address) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Address))})
+		field.SetValueData([]byte(p.Address))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpiresUnix != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpiresUnix)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ModuleId != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ModuleId)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Reason) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Reason))})
+		field.SetValueData([]byte(p.Reason))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type PopcacheControlServiceSourceVerdictsResponse struct {
+	Verdicts []*SourceVerdict `json:"verdicts,omitempty"`
+}
+
+func (p *PopcacheControlServiceSourceVerdictsResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Verdicts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *SourceVerdict
+				tmp = new(SourceVerdict)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Verdicts = append(p.Verdicts, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PopcacheControlServiceSourceVerdictsResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Verdicts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *SourceVerdict
+				tmp = new(SourceVerdict)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Verdicts = append(p.Verdicts, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PopcacheControlServiceSourceVerdictsResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Verdicts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *SourceVerdict
+				tmp = new(SourceVerdict)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Verdicts = append(p.Verdicts, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *PopcacheControlServiceSourceVerdictsResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Verdicts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PopcacheControlServiceSourceVerdictsResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Verdicts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PopcacheControlServiceSourceVerdictsResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Verdicts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type PopcacheControlServiceServer interface {
 	ApplyConfig(context.Context, *PopcacheControlServiceApplyConfigRequest) (*wkt.Empty, error)
 	SetCertPath(context.Context, *PopcacheControlServiceSetCertPathRequest) (*wkt.Empty, error)
@@ -2010,6 +2421,7 @@ type PopcacheControlServiceServer interface {
 	SetQlogEnabled(context.Context, *PopcacheControlServiceSetQlogEnabledRequest) (*wkt.Empty, error)
 	ReloadTlsCert(context.Context, *wkt.Empty) (*wkt.Empty, error)
 	SetSites(context.Context, *PopcacheControlServiceSetSitesRequest) (*PopcacheControlServiceSetSitesResponse, error)
+	SourceVerdicts(context.Context, *wkt.Empty) (*PopcacheControlServiceSourceVerdictsResponse, error)
 }
 
 type UnimplementedPopcacheControlServiceServer struct {
@@ -2055,6 +2467,10 @@ func (s *UnimplementedPopcacheControlServiceServer) SetSites(context.Context, *P
 	return nil, errors.New("method ksdk.rpc.PopcacheControlService.SetSites not implemented")
 }
 
+func (s *UnimplementedPopcacheControlServiceServer) SourceVerdicts(context.Context, *wkt.Empty) (*PopcacheControlServiceSourceVerdictsResponse, error) {
+	return nil, errors.New("method ksdk.rpc.PopcacheControlService.SourceVerdicts not implemented")
+}
+
 type PopcacheControlServiceClient interface {
 	ApplyConfig(context.Context, *PopcacheControlServiceApplyConfigRequest) (*wkt.Empty, error)
 	SetCertPath(context.Context, *PopcacheControlServiceSetCertPathRequest) (*wkt.Empty, error)
@@ -2066,6 +2482,7 @@ type PopcacheControlServiceClient interface {
 	SetQlogEnabled(context.Context, *PopcacheControlServiceSetQlogEnabledRequest) (*wkt.Empty, error)
 	ReloadTlsCert(context.Context, *wkt.Empty) (*wkt.Empty, error)
 	SetSites(context.Context, *PopcacheControlServiceSetSitesRequest) (*PopcacheControlServiceSetSitesResponse, error)
+	SourceVerdicts(context.Context, *wkt.Empty) (*PopcacheControlServiceSourceVerdictsResponse, error)
 }
 
 type DefaultPopcacheControlServiceClient struct {
@@ -2110,6 +2527,10 @@ func (c *DefaultPopcacheControlServiceClient) ReloadTlsCert(arg0 context.Context
 
 func (c *DefaultPopcacheControlServiceClient) SetSites(arg0 context.Context, arg1 *PopcacheControlServiceSetSitesRequest) (*PopcacheControlServiceSetSitesResponse, error) {
 	return wire.NewCall[PopcacheControlServiceSetSitesRequest, PopcacheControlServiceSetSitesResponse](arg0, "ksdk.rpc.PopcacheControlService", "SetSites", c.stream, arg1)
+}
+
+func (c *DefaultPopcacheControlServiceClient) SourceVerdicts(arg0 context.Context, arg1 *wkt.Empty) (*PopcacheControlServiceSourceVerdictsResponse, error) {
+	return wire.NewCall[wkt.Empty, PopcacheControlServiceSourceVerdictsResponse](arg0, "ksdk.rpc.PopcacheControlService", "SourceVerdicts", c.stream, arg1)
 }
 
 func NewPopcacheControlServiceClient(stream *wire.StreamSource) PopcacheControlServiceClient {
@@ -2232,6 +2653,18 @@ func RegisterPopcacheControlServiceServer(reg rpc.Registry, impl PopcacheControl
 				return nil, err
 			}
 			resp, err := impl.SetSites(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.PopcacheControlService", "SourceVerdicts",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &wkt.Empty{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.SourceVerdicts(ctx, req)
 			if err != nil {
 				return nil, err
 			}

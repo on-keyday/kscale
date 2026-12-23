@@ -331,7 +331,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	expiredRenewWindow := fs.Duration("expired-renew-window", 0, "how long after its expiry a machine (system.*) or monitor certificate may still RENEW (update_cert only; nothing else accepts an expired certificate), as long as it is not revoked and its name was not enrolled again. Lets the fleet renew by itself after a control-plane outage longer than the certificate lifetime. The CA storage keeps an expired certificate's record this long. 0 (default) disables it. A node taken out of service must then be revoked, not left to expire.")
 	auditTrace := fs.Bool("audit", false, "print the full ABAC policy evaluation (resolved attribute values + per-condition results + decision) to stderr — use to see why a request is allowed/denied")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain: the authority-tree root + cert CommonName suffix. MUST match every client and dataplane agent's --ca-domain.")
-	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected.")
+	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Set it before declaring a wasm_module with can_block_sources (docs/source-block-verdicts.md). Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected.")
 	cplaneFileMaxBytes := fs.Int64("cplane-file-max-bytes", cplanefile.DefaultMaxFileBytes, "largest file one cplane-file upload may carry, in bytes")
 	cplaneFileMaxTotalBytes := fs.Int64("cplane-file-max-total-bytes", cplanefile.DefaultMaxTotalBytes, "most bytes the cplane-file store may hold, counting each distinct content once (previous versions included); an upload that would exceed it is refused")
 	backupRecipientsFile := fs.String("backup-recipients", "", "file of age recipients (public keys, one per line) that `cli --backup` archives are encrypted to. Keep the matching identity off this host. Empty (default): the backup op is refused.")
@@ -687,9 +687,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// source_block: source prefixes every l4lb drops (VIP-destined) until an expiry.
 	// The Service wrapper adds the apply-time bounds (width, non-global and
 	// --source-block-protect ranges, overlap, count) and Diff.
+	// The popcache nodes' wasm modules add single addresses for a short time
+	// (reconcile.SourceVerdicts); those are kept in memory only.
 	sourceBlockStore := stores.sourceBlock
+	sourceVerdicts := sourceblock.NewVerdicts(sourceBlockProtected, stores.wasm.SourceBlockers)
 	service.RegisterSourceBlock(mgr, gd, &sourceblock.Service{
-		Handlers: sourceBlockStore, Protected: sourceBlockProtected,
+		Handlers: sourceBlockStore, Protected: sourceBlockProtected, FromNodes: sourceVerdicts,
 		PushError: func() error { return reconcileStatus.ResourceError("source_block") }, Logger: logger,
 	})
 	// bgp_speaker: the BGP session each l4lb node announces its VIP/32 routes over.
@@ -985,8 +988,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	portReadiness.Run(ctx, routeSource)
 	reconcile.L4Route(ctx, routeSource, statCache, portReadiness, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
-	// and delete expired declarations.
-	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
+	// plus the popcache nodes' verdicts, and delete expired declarations.
+	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceVerdicts, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
+	reconcile.SourceVerdicts(ctx, sourceVerdicts, sourceBlockStore, broker, logger, nil, 5*time.Second)
 	// Push every l4lb its port filter (DataplaneService.SetPortFilter, B7): for each
 	// VIP with port_filter on, the TCP/UDP ports the router ACL declarations
 	// (open_port + net_service, the same aclSource the open_port loop pushes) open.
