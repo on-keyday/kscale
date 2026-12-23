@@ -815,7 +815,7 @@ resources:
     # port) to the node (notes/ai/2026_11_27_netdp_udp.md). local_ports ("tcp:H:C",
     # network "pod" only) publish a container port on the node's 127.0.0.1:H alone,
     # via the agent's relay. A pod starts nothing on its own unless egress
-    # ("proto:<IPv4 CIDR>[:port]", network "pod" only) allows the destination; the
+    # ("proto:<IPv4 CIDR or DNS name>[:port]", network "pod" only) allows the destination; the
     # datapath then SNATs it to the node's address. Another pod of the node reaches
     # this one only on peer_ports ("proto:port:<container>", network "pod" only),
     # at the pods' gateway address. volumes ("name:/containerPath[:ro]") are
@@ -922,6 +922,10 @@ resources:
               # range (10/8, 100.64/10, 172.16/12, 192.168/16) only through a rule
               # at least as specific as that range. Without it the pod starts
               # nothing (the default). Changing it does not recreate the container.
+              # In place of the address, a DNS name ("tcp:api.example.com:443") or
+              # "*." and a name (every name below it): the addresses that a server
+              # declared as "dns:<IPv4 address>" answers the pod with, each until
+              # its TTL passes, private ranges never (docs/egress-by-name.md).
               - name: egress
                 type: "[]string"
               # peer_ports: "tcp|udp:<port>:<container name>" — that container

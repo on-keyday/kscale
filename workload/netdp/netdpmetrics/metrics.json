@@ -130,6 +130,26 @@
             "name": "in_vip_icmp_stale_total",
             "type": "uint64",
             "help": "ICMP Fragmentation Needed from an l4lb front quoting a pod's VIP port, but a client with no live flow (left to the kernel)."
+        },
+        {
+            "name": "dns_learned_total",
+            "type": "uint64",
+            "help": "Temporary egress allows added for an address in a trusted DNS answer about a name a pod declares (one per address, proto and port)."
+        },
+        {
+            "name": "dns_refused_total",
+            "type": "uint64",
+            "help": "Addresses in such an answer that are never opened by name: private or special ranges, the node, its pods, an l4lb front."
+        },
+        {
+            "name": "dns_full_total",
+            "type": "uint64",
+            "help": "Temporary egress allows not added because the pod's quota or the table is full."
+        },
+        {
+            "name": "out_egress_expired_total",
+            "type": "uint64",
+            "help": "New egress sessions to an address whose DNS TTL has passed and that the pod did not look up again (dropped)."
         }
     ]
 }

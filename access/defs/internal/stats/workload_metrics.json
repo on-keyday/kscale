@@ -415,6 +415,70 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_dns_learned_total",
+            "help": "Temporary egress allows added for an address in a trusted DNS answer about a name a pod declares (one per address, proto and port).",
+            "long_name": "WorkloadNetdpDnsLearnedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.DnsLearnedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_dns_refused_total",
+            "help": "Addresses in such an answer that are never opened by name: private or special ranges, the node, its pods, an l4lb front.",
+            "long_name": "WorkloadNetdpDnsRefusedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.DnsRefusedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_dns_full_total",
+            "help": "Temporary egress allows not added because the pod's quota or the table is full.",
+            "long_name": "WorkloadNetdpDnsFullTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.DnsFullTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_out_egress_expired_total",
+            "help": "New egress sessions to an address whose DNS TTL has passed and that the pod did not look up again (dropped).",
+            "long_name": "WorkloadNetdpOutEgressExpiredTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.OutEgressExpiredTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

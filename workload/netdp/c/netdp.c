@@ -71,11 +71,18 @@
 //          drawn from the agent's range (netdp_snat_cfg) and reserved in
 //          netdp_snat_rev. SNAT pod IP:port -> node IP:port,
 //          bpf_redirect_neigh out of the bound NIC.
+//       -> also allowed to an address learned for a declared DNS name
+//          (netdp_egress_learned), which no except range contains. Once the
+//          address has expired, only sessions that exist go on.
 //
 //   netdp_ingress, non-IPIP TCP/UDP to the SNAT address and a port in the SNAT
 //   range whose netdp_snat_rev entry points at a live session that is still
 //   allowed
-//     -> DNAT back to pod IP:port, bpf_redirect_peer into the pod.
+//     -> DNAT back to pod IP:port, bpf_redirect_peer into the pod. If it is a DNS
+//        answer from a server the pod's declaration trusts (netdp_egress_dns)
+//        about a name it allows (netdp_egress_names), the addresses in it are
+//        put into netdp_egress_learned first (dns_learn), so the pod never
+//        knows an address before it may dial it.
 //   netdp_ingress, an ICMP error (Destination Unreachable, Time Exceeded,
 //   Parameter Problem) to the SNAT address whose quoted packet is one of those
 //   sessions' (by the same checks as a reply; the error's own source may be any
@@ -208,6 +215,10 @@ enum counter {
   C_XPEER_TOO_BIG,  // a peer packet that would not fit the link once encapsulated (answered to the pod with Fragmentation Needed)
   C_IN_VIP_ICMP,    // a Fragmentation Needed about a reply from the VIP, decapped, rewritten + redirected into the pod
   C_IN_VIP_ICMP_STALE,  // a Fragmentation Needed quoting a pod's VIP port, but no live flow (left alone)
+  C_DNS_LEARNED,    // an allow added for an address in a DNS answer (one per address, proto and port)
+  C_DNS_REFUSED,    // an address in a DNS answer that is never opened by name (an except range, the node, a pod, an l4lb)
+  C_DNS_FULL,       // an allow not added: the pod's quota or the table is full
+  C_OUT_EGRESS_EXPIRED,  // a new session to a learned address whose TTL has passed (dropped)
   C_MAX,
 };
 
@@ -463,6 +474,136 @@ struct {
   __type(key, __u32);  // pod IPv4, network order
   __type(value, __u8);
 } netdp_snat_over SEC(".maps");
+
+// ---- egress by DNS name ----
+
+// A name a pod's declaration allows, kept by the agent. name is in wire format
+// (RFC 1035 section 3.1: length-prefixed labels and the root's 0), lower case,
+// padded with zeros; wildcard: it stands for every name below it, not for
+// itself. Whole names are compared, not a hash of them: a pod could search for
+// a name of its own that collides.
+#define DNS_NAME_WORDS 32  // 256 bytes; a name has at most 255
+struct egress_name_key {
+  __u32 pod_ip;  // network order
+  __u32 wildcard;
+  __u64 name[DNS_NAME_WORDS];
+};
+
+// What the name is allowed on: r[0..n-1], those of the wildcards above it
+// included (the most specific entry decides alone). owner identifies the entry to
+// the agent, which removes what was learned through it with it.
+#define DNS_RULES 8  // workload.MaxEgressRulesPerName
+struct egress_name_rule {
+  __u16 port;  // network order; 0 = every port
+  __u8 proto;
+  __u8 pad;
+};
+
+struct egress_name {
+  __u64 owner;
+  __u32 n;
+  __u32 pad;
+  struct egress_name_rule r[DNS_RULES];
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 4096);
+  __type(key, struct egress_name_key);
+  __type(value, struct egress_name);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+} netdp_egress_names SEC(".maps");
+
+// The DNS servers whose answers a pod's declaration trusts, kept by the agent.
+struct egress_dns_key {
+  __u32 pod_ip;     // network order
+  __u32 server_ip;  // network order
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 4096);
+  __type(key, struct egress_dns_key);
+  __type(value, __u8);
+} netdp_egress_dns SEC(".maps");
+
+// An address a pod learned for a declared name. Apart from netdp_egress_allow,
+// which the agent makes equal to the declarations at every sync and which all
+// pods share: learned entries cannot use it up. A plain hash, like the session
+// tables: no pod pushes out another's. The agent's sweep removes an entry once
+// it has expired and no session uses it. The agent hands this map and
+// netdp_egress_learned_n to the next object like the flow tables: change a
+// layout -> rename the map.
+struct learned_key {
+  __u32 pod_ip;  // network order
+  __u32 dst;     // network order
+  __u16 port;    // network order; 0 = every port
+  __u8 proto;
+  __u8 pad;
+};
+
+struct learned {
+  __u64 expires;  // bpf_ktime_get_coarse_ns
+  __u64 owner;    // egress_name.owner of the entry it was learned through
+  __u32 server_ip;  // the DNS server that said so, network order
+  __u32 pad;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 32768);
+  __type(key, struct learned_key);
+  __type(value, struct learned);
+} netdp_egress_learned SEC(".maps");
+
+// How many entries of netdp_egress_learned each pod holds: counted up here,
+// recounted by the agent's sweep.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // pod IPv4, network order
+  __type(value, __u32);
+} netdp_egress_learned_n SEC(".maps");
+
+// Bounds on what is learned, set by the agent. All zero: nothing (fail closed).
+struct dns_cfg {
+  __u64 min_ttl_ns;
+  __u64 max_ttl_ns;
+  __u32 pod_max;  // entries of netdp_egress_learned per pod
+  __u32 pad;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct dns_cfg);
+} netdp_dns_cfg SEC(".maps");
+
+// Working memory of dns_learn, too large for the stack. A tc program is not
+// interrupted by another one on its CPU.
+struct dns_scratch {
+  struct egress_name_key key;
+  struct egress_name rules;  // of the name the answer is about
+  __u64 now;
+  __u64 min_ttl_ns;
+  __u64 max_ttl_ns;
+  __u32 pod_max;
+  __u32 pod_ip;  // network order
+  __u32 off;     // where the walk is in the frame
+  __u32 end;     // where the IPv4 packet ends
+  __u32 q_end;   // where the question's name ends (0: not found)
+  __u32 left;    // answer records not read yet
+  __u32 ttl;     // the lowest TTL read so far, seconds
+  __u32 server_ip;  // network order
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct dns_scratch);
+} netdp_dns_scratch SEC(".maps");
 
 // How many random ports a new session tries before it is dropped.
 #define SNAT_TRIES 8
@@ -742,8 +883,33 @@ static __always_inline __u64 session_timeout(struct snat_val *v, __u8 proto, str
   return state == SNAT_REPLIED ? established : udp_unreplied;
 }
 
+// What egress_allowed finds.
+#define EGRESS_DENIED 0
+#define EGRESS_ALLOWED 1
+#define EGRESS_EXPIRED 2  // learned from DNS, its TTL passed: only a session that exists goes on
+
+// learned_allowed looks for an address learned from DNS: for this port, then
+// for every port.
+static __always_inline int learned_allowed(__u32 pod_ip, __u8 proto, __u16 port, __u32 dst) {
+  struct learned_key k = {.pod_ip = pod_ip, .dst = dst, .port = port, .proto = proto};
+  __u64 now = bpf_ktime_get_coarse_ns();
+  int found = EGRESS_DENIED;
+  struct learned *l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
+  if (l) {
+    if ((__s64)(l->expires - now) > 0) return EGRESS_ALLOWED;
+    found = EGRESS_EXPIRED;
+  }
+  k.port = 0;
+  l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
+  if (l) {
+    if ((__s64)(l->expires - now) > 0) return EGRESS_ALLOWED;
+    found = EGRESS_EXPIRED;
+  }
+  return found;
+}
+
 // egress_allowed decides whether the pod may send proto to dst:port (network
-// order) through the egress SNAT. Never to the node itself, another pod of the
+// order) through the egress SNAT (EGRESS_*; 0 = no). Never to the node itself, another pod of the
 // node or an l4lb front: those are reached by other paths (local_ports, the
 // VIP), and the SNAT would hand them a packet from the node's own address.
 static __always_inline int egress_allowed(__u32 pod_ip, __u8 proto, __u16 port, __u32 dst) {
@@ -758,13 +924,15 @@ static __always_inline int egress_allowed(__u32 pod_ip, __u8 proto, __u16 port, 
   ak.port = 0;
   b = bpf_map_lookup_elem(&netdp_egress_allow, &ak);
   if (b && (int)*b > bits) bits = *b;
-  if (bits < 0) return 0;
   // The longest except range decides (the agent marks a range inside a hard
   // one hard too).
   struct egress_except_key ek = {.prefixlen = 32, .dst = dst};
   struct egress_except *ex = bpf_map_lookup_elem(&netdp_egress_except, &ek);
-  if (ex && (ex->hard || (int)ex->bits > bits)) return 0;
-  return 1;
+  if (bits >= 0 && !(ex && (ex->hard || (int)ex->bits > bits))) return EGRESS_ALLOWED;
+  // An address learned from DNS opens no except range, whatever its kind: who
+  // runs the name chooses the address.
+  if (ex) return EGRESS_DENIED;
+  return learned_allowed(pod_ip, proto, port, dst);
 }
 
 // snat_alloc reserves a SNAT port for a new session in netdp_snat_rev: rk is the
@@ -810,7 +978,8 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
   if (!sc || sc->snat_ip == 0 || !cfg || cfg->nic_ifindex == 0) goto deny;
   __u32 pod_ip = ip->saddr, dst = ip->daddr;
   __u16 pod_port = l4->source, dport = l4->dest;
-  if (!egress_allowed(pod_ip, proto, dport, dst)) goto deny;
+  int allowed = egress_allowed(pod_ip, proto, dport, dst);
+  if (allowed == EGRESS_DENIED) goto deny;
   int pure_syn = 0, closing = 0;
   if (proto == IPPROTO_TCP) {
     // Checked again where the flags are read (see the local_out path).
@@ -834,14 +1003,19 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
   struct snat_rev_key rk = {.remote_ip = dst, .snat_ip = snat_ip, .remote_port = dport, .proto = proto};
   __u16 snat_port = 0;  // network order; never 0 once chosen (port_lo >= 1)
   struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
-  if (fv && fresh(fv->seen, now, session_timeout(fv, proto, sc))) {
+  // Past its TTL, a learned address keeps the sessions it has, but a SYN on the
+  // 4-tuple of one that was answered or closed is a new connection.
+  int reopen = allowed == EGRESS_EXPIRED && pure_syn;
+  if (fv && fresh(fv->seen, now, session_timeout(fv, proto, sc)) && !(reopen && fv->state != SNAT_NEW)) {
     rk.snat_port = fv->snat_port;
     struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, &rk);
     // The port is still this session's (a taken-over reservation, or a pod
     // made again on another veth, gets a new session).
     if (rv && rv->pod_ip == pod_ip && rv->pod_port == pod_port && rv->ifindex == skb->ifindex) {
       snat_port = fv->snat_port;
-      if (now - fv->seen > FLOW_REFRESH_NS) fv->seen = now;
+      // Past the TTL, a session nobody has answered runs out: kept alive, it
+      // would be a new connection held in reserve.
+      if (now - fv->seen > FLOW_REFRESH_NS && !(allowed == EGRESS_EXPIRED && fv->state == SNAT_NEW)) fv->seen = now;
       // A pure SYN on a closing session is a new connection on the same
       // 4-tuple: it waits for its own reply again.
       if (pure_syn && fv->state == SNAT_CLOSING) fv->state = SNAT_NEW;
@@ -852,6 +1026,10 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
     // TCP opens a session only with the handshake's first segment: a stray
     // segment (after its session expired) reserves no port.
     if (proto == IPPROTO_TCP && !pure_syn) goto deny;
+    if (allowed == EGRESS_EXPIRED) {
+      count(C_OUT_EGRESS_EXPIRED);
+      return TC_ACT_SHOT;
+    }
     if (bpf_map_lookup_elem(&netdp_snat_over, &pod_ip)) {
       count(C_OUT_EGRESS_FULL);
       return TC_ACT_SHOT;
@@ -888,11 +1066,231 @@ deny:
   return TC_ACT_SHOT;
 }
 
+// The DNS message layout (RFC 1035 section 4.1).
+struct dns_head {
+  __u16 id;
+  __u8 flags1;  // QR, opcode, AA, TC, RD
+  __u8 flags2;  // RA, Z, AD, CD, RCODE
+  __u16 qdcount;
+  __u16 ancount;
+  __u16 nscount;
+  __u16 arcount;
+};
+
+struct dns_rr {  // what follows a record's name
+  __u16 type;
+  __u16 class;
+  __u32 ttl;
+  __u16 rdlen;
+} __attribute__((packed));
+
+#define DNS_PORT bpf_htons(53)
+#define DNS_TYPE_A bpf_htons(1)
+#define DNS_CLASS_IN bpf_htons(1)
+// How far the walks go. A question's name has at most 127 labels. Of those, the
+// first 32 are looked at for a declared name, which has no more
+// (workload.maxEgressNameLabels). One step of the answer walk is one record, or
+// one label of a record name that is not compressed.
+#define DNS_NAME_STEPS 128
+#define DNS_LABELS 33  // the name itself, then what is below each label
+#define DNS_ANSWER_STEPS 256
+
+struct dns_ctx {
+  struct __sk_buff *skb;
+  struct dns_scratch *s;
+};
+
+// dns_name_end is a bpf_loop step over the question's name: it ends with q_end
+// set after the root label, or 0 when the name is cut short or compressed.
+static long dns_name_end(__u32 i, struct dns_ctx *c) {
+  struct dns_scratch *s = c->s;
+  __u32 off = s->off;
+  __u8 len;
+  if (off >= s->end || bpf_skb_load_bytes(c->skb, off, &len, sizeof(len))) return 1;
+  if (len == 0) {
+    s->q_end = off + 1;
+    return 1;
+  }
+  if (len > 63) return 1;
+  s->off = off + 1 + len;
+  return 0;
+}
+
+// dns_lower turns the ASCII capitals in 8 bytes into small letters. The length
+// bytes of a name in wire format are below 'A'.
+static __always_inline __u64 dns_lower(__u64 w) {
+  __u64 low = w & 0x7f7f7f7f7f7f7f7fULL;
+  __u64 ge_a = low + 0x3f3f3f3f3f3f3f3fULL;  // bit 7 set: >= 'A'
+  __u64 gt_z = low + 0x2525252525252525ULL;  // bit 7 set: > 'Z'
+  return w | ((ge_a & ~gt_z & ~w & 0x8080808080808080ULL) >> 2);
+}
+
+// dns_match is a bpf_loop step that looks for a declared name in the question's
+// name: the name itself, then as a wildcard what is left after each label. The
+// first found is the most specific; its rules go to s->rules.
+static long dns_match(__u32 i, struct dns_ctx *c) {
+  struct dns_scratch *s = c->s;
+  __u32 off = s->off;
+  __u64 len = s->q_end - off;
+  opaque64(len);
+  if (len < 2 || len > 255) return 1;  // only the root is left
+  __builtin_memset(s->key.name, 0, sizeof(s->key.name));
+  if (bpf_skb_load_bytes(c->skb, off, s->key.name, len)) return 1;
+#pragma unroll
+  for (int w = 0; w < DNS_NAME_WORDS; w++) {
+    s->key.name[w] = dns_lower(s->key.name[w]);
+    asm volatile("" ::: "memory");  // one word at a time: all at once would not fit the stack
+  }
+  s->key.wildcard = i != 0;
+  struct egress_name *n = bpf_map_lookup_elem(&netdp_egress_names, &s->key);
+  if (n) {
+    s->rules = *n;
+    return 1;
+  }
+  s->off = off + 1 + *(__u8 *)s->key.name;
+  return 0;
+}
+
+// learn_addr allows the pod dst on what one rule of the name says, until
+// expires. An entry that is there already keeps the later of the two times.
+static __always_inline void learn_addr(struct dns_scratch *s, struct egress_name_rule *r, __u32 dst, __u64 expires) {
+  struct learned_key k = {.pod_ip = s->pod_ip, .dst = dst, .port = r->port, .proto = r->proto};
+  struct learned v = {.expires = expires, .owner = s->rules.owner, .server_ip = s->server_ip};
+  struct learned *l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
+  if (l) {
+    if ((__s64)(expires - l->expires) > 0) {
+      l->owner = v.owner;
+      l->server_ip = v.server_ip;
+      l->expires = expires;
+    }
+    return;
+  }
+  __u32 pod = s->pod_ip, none = 0;
+  __u32 *n = bpf_map_lookup_elem(&netdp_egress_learned_n, &pod);
+  if (!n) {
+    bpf_map_update_elem(&netdp_egress_learned_n, &pod, &none, BPF_NOEXIST);
+    n = bpf_map_lookup_elem(&netdp_egress_learned_n, &pod);
+  }
+  // A pod that cannot be counted learns nothing.
+  if (!n || *n >= s->pod_max || bpf_map_update_elem(&netdp_egress_learned, &k, &v, BPF_NOEXIST)) {
+    count(C_DNS_FULL);
+    return;
+  }
+  __sync_fetch_and_add(n, 1);
+  count(C_DNS_LEARNED);
+}
+
+// dns_answer is a bpf_loop step over the answer section: past one label of a
+// record's name, or past the rest of a record, whose address is learned if it
+// is an A record. It is allowed for the lowest TTL seen up to it, so an address
+// at the end of a CNAME chain lasts no longer than the chain.
+static long dns_answer(__u32 i, struct dns_ctx *c) {
+  struct dns_scratch *s = c->s;
+  __u32 off = s->off;
+  __u8 b;
+  if (s->left == 0 || off >= s->end || bpf_skb_load_bytes(c->skb, off, &b, sizeof(b))) return 1;
+  if (b != 0 && b < 64) {
+    s->off = off + 1 + b;
+    return 0;
+  }
+  if (b == 0)
+    off += 1;
+  else if (b >= 0xc0)
+    off += 2;  // a pointer ends the name
+  else
+    return 1;
+  struct dns_rr rr;
+  if (bpf_skb_load_bytes(c->skb, off, &rr, sizeof(rr))) return 1;
+  off += sizeof(rr);
+  __u32 next = off + bpf_ntohs(rr.rdlen);
+  if (next > s->end) return 1;
+  __u32 ttl = bpf_ntohl(rr.ttl);
+  if (ttl >> 31) ttl = 0;  // RFC 2181 section 8
+  if (ttl < s->ttl) s->ttl = ttl;
+  s->off = next;
+  s->left--;
+  if (rr.type != DNS_TYPE_A || rr.class != DNS_CLASS_IN || rr.rdlen != bpf_htons(4)) return 0;
+  __u32 dst;
+  if (bpf_skb_load_bytes(c->skb, off, &dst, sizeof(dst))) return 1;
+  // egress_allowed refuses these on every packet; not learned either, so they
+  // use up no quota.
+  struct egress_except_key ek = {.prefixlen = 32, .dst = dst};
+  if (bpf_map_lookup_elem(&netdp_egress_except, &ek) || bpf_map_lookup_elem(&netdp_local_addrs, &dst) ||
+      bpf_map_lookup_elem(&netdp_pod_veth, &dst) || bpf_map_lookup_elem(&netdp_lb_srcs, &dst)) {
+    count(C_DNS_REFUSED);
+    return 0;
+  }
+  __u64 life = s->ttl * 1000000000ULL;
+  if (life < s->min_ttl_ns) life = s->min_ttl_ns;
+  if (life > s->max_ttl_ns) life = s->max_ttl_ns;
+  __u64 expires = s->now + life;
+#pragma unroll
+  for (int r = 0; r < DNS_RULES; r++) {
+    if (r >= s->rules.n) break;
+    learn_addr(s, &s->rules.r[r], dst, expires);
+  }
+  return 0;
+}
+
+// dns_learn reads a DNS answer on its way to the pod (UDP from server_ip:53, on a
+// session the pod opened) and, when the pod's declaration trusts the server and
+// allows the name in the question, allows the pod the addresses in it. The
+// packet itself is passed whatever is found here.
+// The records' own names are not compared with the question's: the server is
+// trusted to answer what it was asked, and the answer to an alias carries the
+// names of the chain. TCP answers are not read.
+// The server is known by its address alone, so this relies on the network not to
+// carry packets that forge it. Whoever can forge them may be helped by the pod,
+// which holds as many sessions to the server as it likes, so that few ports are
+// left to guess. The query's ID and name are not compared for that reason: the
+// pod could tell them, too.
+// Not inlined: dns_ctx holds pointers, and a caller's variable that reused its
+// place on the stack would be refused without CAP_PERFMON (see the Makefile).
+static __noinline void dns_learn(struct __sk_buff *skb, __u32 pod_ip, __u32 server_ip, __u32 ip_end) {
+  struct egress_dns_key dk = {.pod_ip = pod_ip, .server_ip = server_ip};
+  if (!bpf_map_lookup_elem(&netdp_egress_dns, &dk)) return;
+  __u32 zero = 0;
+  struct dns_cfg *cfg = bpf_map_lookup_elem(&netdp_dns_cfg, &zero);
+  if (!cfg) return;
+  struct dns_scratch *s = bpf_map_lookup_elem(&netdp_dns_scratch, &zero);
+  if (!s) return;
+  __u32 start = L4_OFF + sizeof(struct udphdr);
+  struct dns_head h;
+  if (bpf_skb_load_bytes(skb, start, &h, sizeof(h))) return;
+  // A response to a standard query, without an error, with one question.
+  if ((h.flags1 & 0xf8) != 0x80 || (h.flags2 & 0x0f) != 0 || h.qdcount != bpf_htons(1) || h.ancount == 0) return;
+  __u32 q = start + sizeof(h);
+  s->now = bpf_ktime_get_coarse_ns();
+  s->min_ttl_ns = cfg->min_ttl_ns;
+  s->max_ttl_ns = cfg->max_ttl_ns;
+  s->pod_max = cfg->pod_max;
+  s->pod_ip = pod_ip;
+  s->server_ip = server_ip;
+  s->key.pod_ip = pod_ip;
+  s->end = ip_end;
+  s->off = q;
+  s->q_end = 0;
+  s->rules.n = 0;
+  s->left = bpf_ntohs(h.ancount);
+  s->ttl = 0x7fffffff;
+  struct dns_ctx c = {.skb = skb, .s = s};
+  bpf_loop(DNS_NAME_STEPS, dns_name_end, &c, 0);
+  if (s->q_end == 0) return;
+  __u16 qtype[2];  // and class
+  if (bpf_skb_load_bytes(skb, s->q_end, qtype, sizeof(qtype))) return;
+  if (qtype[0] != DNS_TYPE_A || qtype[1] != DNS_CLASS_IN) return;
+  s->off = q;
+  bpf_loop(DNS_LABELS, dns_match, &c, 0);
+  if (s->rules.n == 0) return;
+  s->off = s->q_end + sizeof(qtype);
+  bpf_loop(DNS_ANSWER_STEPS, dns_answer, &c, 0);
+}
+
 // ingress_snat_reply returns a reply to an egress session to its pod: TCP/UDP
 // to the SNAT address and a port of the SNAT range that netdp_snat_rev reserves
 // for this remote endpoint, while the session is live and the pod's declaration
 // still allows the remote. Anything else is the node's own traffic (TC_ACT_OK).
-static __always_inline int ingress_snat_reply(struct __sk_buff *skb, struct iphdr *ip, void *data_end) {
+static __noinline int ingress_snat_reply(struct __sk_buff *skb, struct iphdr *ip, void *data_end) {
   __u8 proto = ip->protocol;
   struct l4_csum l4c;
   struct l4_ports *l4 = l4_header(ip + 1, data_end, proto, &l4c);
@@ -933,6 +1331,8 @@ static __always_inline int ingress_snat_reply(struct __sk_buff *skb, struct iphd
   __u8 macs[2 * ETH_ALEN];
   __builtin_memcpy(macs, rv->pod_mac, ETH_ALEN);
   __builtin_memcpy(macs + ETH_ALEN, rv->host_mac, ETH_ALEN);
+  if (proto == IPPROTO_UDP && l4->source == DNS_PORT)
+    dns_learn(skb, pod_ip, ip->saddr, IP_OFF + bpf_ntohs(ip->tot_len));
 
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, snat_ip, pod_ip, sizeof(pod_ip))) goto err;
   if (bpf_l4_csum_replace(skb, l4c.off, snat_ip, pod_ip, l4c.flags)) goto err;
@@ -1017,7 +1417,7 @@ static __always_inline int icmp_error_to_pod(struct __sk_buff *skb, __u32 from_i
 // Neither the session's time nor its state changes (RFC 7857 §7.1: an ICMP
 // error does not keep a mapping alive). Anything else is the node's own
 // (TC_ACT_OK).
-static __always_inline int ingress_snat_icmp(struct __sk_buff *skb, __u32 daddr, __u32 saddr, __u64 ip_end) {
+static __noinline int ingress_snat_icmp(struct __sk_buff *skb, __u32 daddr, __u32 saddr, __u64 ip_end) {
   __u32 zero = 0;
   struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
   if (!sc || sc->snat_ip == 0 || daddr != sc->snat_ip) return TC_ACT_OK;
@@ -1288,7 +1688,11 @@ static __always_inline int ipip_decap(struct __sk_buff *skb) {
 // mapping alive). Only this error, only about TCP: the l4lb sends no other.
 // Anything else is left to the kernel's decap (TC_ACT_OK): the port may be of a
 // listener on the node, and without one the kernel ignores the error.
-static __always_inline int ingress_vip_icmp(struct __sk_buff *skb, __u32 vip, __u64 ip_end) {
+// Not inlined, like the other three paths of the ingress (ingress_snat_reply,
+// ingress_snat_icmp, xpeer_ingress): each then has a stack frame of its own. In
+// one frame they would leave no room for dns_learn's callbacks (a program and
+// what it calls share 512 bytes).
+static __noinline int ingress_vip_icmp(struct __sk_buff *skb, __u32 vip, __u64 ip_end) {
   __u32 icmp_off = ICMP_OFF + sizeof(struct iphdr);  // behind the outer header too
   struct icmp_head icmp;
   if (bpf_skb_load_bytes(skb, icmp_off, &icmp, sizeof(icmp))) return TC_ACT_OK;
@@ -1600,14 +2004,14 @@ static __always_inline int xpeer_unwrap(struct __sk_buff *skb, int wg) {
 // Anything else is dropped: from an undeclared node, a source its node does
 // not run, to a port the destination did not declare for the source.
 //
-// outer is NULL for a packet from the WireGuard device (netdp_wg_ingress): the
+// outer_src is the outer source, network order. wg: the packet came from the
+// WireGuard device (netdp_wg_ingress) and has no outer header: the
 // bare inner packet, whose source WireGuard has checked against the key it was
 // decrypted with. That key's AllowedIPs are the pods netdp_xpeer_pods places on
 // the key's node, so the map alone then names the node. When encryption is
 // required, IPIP is refused: its outer source proves nothing.
-static __always_inline int xpeer_ingress(struct __sk_buff *skb, struct iphdr *outer, struct iphdr *inner,
-                                         void *data_end) {
-  int wg = outer == NULL;
+static __noinline int xpeer_ingress(struct __sk_buff *skb, int wg, __u32 outer_src, struct iphdr *inner,
+                                    void *data_end) {
   __u32 zero = 0;
   struct xpeer_cfg *xc = bpf_map_lookup_elem(&netdp_xpeer_cfg, &zero);
   if (!xc || (!wg && xc->required)) goto deny;
@@ -1617,7 +2021,7 @@ static __always_inline int xpeer_ingress(struct __sk_buff *skb, struct iphdr *ou
   struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
   if (!l4) goto deny;
   // Kept across helper calls: 64-bit, so their spills stay 64-bit (see egress_snat).
-  __u64 node_ip = wg ? 0 : outer->saddr, src_ip = inner->saddr, dst_ip = inner->daddr;
+  __u64 node_ip = outer_src, src_ip = inner->saddr, dst_ip = inner->daddr;
   opaque64(src_ip);
   opaque64(dst_ip);
   __u32 src = src_ip;
@@ -1758,7 +2162,7 @@ int netdp_ingress(struct __sk_buff *skb) {
     // connection from another node: delivered or dropped, never left to the
     // kernel (whose IPIP decap and forwarding would pass it unchecked).
     __u32 idst = inner->daddr;
-    if (bpf_map_lookup_elem(&netdp_pod_veth, &idst)) return xpeer_ingress(skb, outer, inner, data_end);
+    if (bpf_map_lookup_elem(&netdp_pod_veth, &idst)) return xpeer_ingress(skb, 0, outer->saddr, inner, data_end);
     if (!lb) count(C_IN_NOT_LB_SRC);
     return TC_ACT_OK;
   }
@@ -1844,7 +2248,7 @@ int netdp_wg_ingress(struct __sk_buff *skb) {
   // A pod of this node, as on the NIC: an answer or a peer port needs one.
   __u32 dst = ip->daddr;
   if (!bpf_map_lookup_elem(&netdp_pod_veth, &dst)) goto deny;
-  return xpeer_ingress(skb, NULL, ip, data_end);
+  return xpeer_ingress(skb, 1, 0, ip, data_end);
 deny:
   count(C_XPEER_IN_DENIED);
   return TC_ACT_SHOT;

@@ -187,6 +187,10 @@ message WorkloadStat {
     uint64 xpeer_too_big_total = 24;
     uint64 in_vip_icmp_total = 25;
     uint64 in_vip_icmp_stale_total = 26;
+    uint64 dns_learned_total = 27;
+    uint64 dns_refused_total = 28;
+    uint64 dns_full_total = 29;
+    uint64 out_egress_expired_total = 30;
 }
 
 message DpObjectStat {

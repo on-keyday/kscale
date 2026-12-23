@@ -37,7 +37,7 @@ func TestParseEgressRejects(t *testing.T) {
 		"tcp:203.0.113.0/24:443:1", // too many parts
 		"tcp:2001:db8::/32",        // IPv6 (also splits wrong)
 		"tcp:[2001:db8::1]:443",    // IPv6
-		"tcp:example.com:443",      // names are not resolved
+		"tcp:example.com:443",      // a name without a dns: server
 		"tcp:203.0.113.1/24:443",   // host bits
 		"tcp:203.0.113.0/24:0",     // port 0
 		"tcp:203.0.113.0/24:65536", // port range
@@ -56,6 +56,89 @@ func TestParseEgressRejects(t *testing.T) {
 	}
 	if _, err := ParseEgress(many); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Errorf("%d rules: %v, want a limit error", len(many), err)
+	}
+}
+
+func TestParseEgressNames(t *testing.T) {
+	got, err := ParseEgress([]string{"dns:198.51.100.53", "tcp:API.Example.com:443", "udp:*.example.com", "dns:192.168.10.1", "tcp:_x.a-b.example:80"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[dns:198.51.100.53 tcp:api.example.com:443 udp:*.example.com dns:192.168.10.1 tcp:_x.a-b.example:80]"
+	if fmt.Sprint(got) != want {
+		t.Fatalf("got %v, want %s", got, want)
+	}
+	if got[0].Port != 53 || got[0].Prefix != netip.MustParsePrefix("198.51.100.53/32") || got[1].Name != "api.example.com" || got[1].Prefix.IsValid() {
+		t.Fatalf("got %+v", got)
+	}
+	// Reparsing what String gives must give the same rules.
+	var again []string
+	for _, r := range got {
+		again = append(again, r.String())
+	}
+	if g2, err := ParseEgress(again); err != nil || fmt.Sprint(g2) != want {
+		t.Fatalf("round trip: %v, %v", g2, err)
+	}
+}
+
+func TestParseEgressNamesRejects(t *testing.T) {
+	long := strings.Repeat("a", 63)
+	for _, s := range []string{
+		"tcp:*:443", "tcp:*.com:443", "tcp:com:443", // as wide as 0.0.0.0/0, or no full name
+		"tcp:a.*.example.com:443", "tcp:x*.example.com:443", "tcp:*.*.example.com:443",
+		"tcp:example.com.:443", "tcp:.example.com:443", "tcp:a..example.com:443", "tcp::443",
+		"tcp:-a.example.com:443", "tcp:a-.example.com:443", "tcp:a b.example.com:443", "tcp:\u00e9.example.com:443",
+		"tcp:" + long + "a.example.com:443",
+		"tcp:" + strings.Join([]string{long, long, long, long}, ".") + ":443", // 255 characters
+		"tcp:" + strings.Repeat("a.", maxEgressNameLabels-1) + "example.com:443",
+		"tcp:256.1.1.1:443", "tcp:1.2.3:443", // mistyped addresses
+		"tcp:localhost:443", "tcp:db.localhost:443", "tcp:*.localhost:443", // the loopback
+		"tcp:example.com/24:443", "tcp:example.com:0",
+		"icmp:example.com",
+		"dns:127.0.0.53", "dns:169.254.1.1", // hard ranges
+		"dns:198.51.100.0/24", "dns:0.0.0.0/0", "dns:198.51.100.53:53", "dns:ns.example.com",
+	} {
+		if got, err := ParseEgress([]string{"dns:198.51.100.53", s}); err == nil {
+			t.Errorf("%q: accepted as %v", s, got)
+		}
+	}
+	if _, err := ParseEgress([]string{"udp:198.51.100.53:53", "tcp:api.example.com:443"}); err == nil || !strings.Contains(err.Error(), "dns:") {
+		t.Errorf("a name with no dns: server: %v, want an error that says to declare one", err)
+	}
+	many := []string{"dns:198.51.100.53", "tcp:api.example.com:443"}
+	for i := range MaxEgressRulesPerName {
+		many = append(many, fmt.Sprintf("tcp:*.example.com:%d", 8000+i))
+	}
+	if _, err := ParseEgress(many); err == nil || !strings.Contains(err.Error(), "at most 8") {
+		t.Errorf("%d ports on one name: %v, want a limit error", len(many)-1, err)
+	}
+	if _, err := ParseEgress(many[:len(many)-1]); err != nil {
+		t.Errorf("%d ports on one name: %v", len(many)-2, err)
+	}
+}
+
+// The most specific name's entry holds the rules of the wildcards above it.
+func TestEgressNameRules(t *testing.T) {
+	rules, err := ParseEgress([]string{"dns:198.51.100.53", "tcp:api.example.com:443", "tcp:*.example.com:443", "udp:*.example.com:443",
+		"tcp:*.b.example.com:80", "tcp:example.com:22", "tcp:notexample.com:23"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"api.example.com": "[tcp:api.example.com:443 udp:*.example.com:443]",
+		"*.example.com":   "[tcp:*.example.com:443 udp:*.example.com:443]",
+		"*.b.example.com": "[tcp:*.example.com:443 udp:*.example.com:443 tcp:*.b.example.com:80]",
+		"example.com":     "[tcp:example.com:22]",
+		"notexample.com":  "[tcp:notexample.com:23]",
+	}
+	got := EgressNameRules(rules)
+	if len(got) != len(want) {
+		t.Errorf("got %v", got)
+	}
+	for n, w := range want {
+		if fmt.Sprint(got[n]) != w {
+			t.Errorf("%s: %v, want %s", n, got[n], w)
+		}
 	}
 }
 

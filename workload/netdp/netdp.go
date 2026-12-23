@@ -261,7 +261,7 @@ func protoNumber(p string) (uint8, error) {
 var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err", "out_snat", "out_err", "out_local", "out_denied", "out_no_flow",
 	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
 	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big",
-	"in_vip_icmp", "in_vip_icmp_stale"}
+	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -285,6 +285,14 @@ type Datapath struct {
 	veths   map[string]int // host veth name -> ifindex
 	// egress holds every pod's egress allows (netdp_egress_allow).
 	egress map[egressAllowKey]uint8
+	// names are the DNS names the pods may reach (netdp_egress_names), dns the
+	// servers whose answers give their addresses (netdp_egress_dns), dnsCfg the
+	// bounds on what is learned (egress_name.go).
+	names  map[egressNameKey]egressName
+	dns    map[egressDNSKey]bool
+	dnsCfg dnsCfg
+	// absent: since when a pod that had learned addresses has had no binding.
+	absent map[[4]byte]time.Time
 	// peerIn is who owns each peer port (netdp_peer_ports), peerAllow who may
 	// reach it (netdp_peer_allow).
 	peerIn    map[portKey]podDest
@@ -379,6 +387,9 @@ func blank(logger *slog.Logger) *Datapath {
 		podVeth:    map[[4]byte]uint32{},
 		veths:      map[string]int{},
 		egress:     map[egressAllowKey]uint8{},
+		names:      map[egressNameKey]egressName{},
+		dns:        map[egressDNSKey]bool{},
+		dnsCfg:     defaultDNSCfg,
 		peerIn:     map[portKey]podDest{},
 		peerAllow:  map[peerAllowKey]bool{},
 		xpeerIn:    map[portKey][4]byte{},
@@ -505,10 +516,11 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 }
 
 // flowTables are the maps the programs fill as traffic arrives: the VIP flows
-// (ingress), the egress SNAT sessions and the peer connections (both).
+// (ingress), the egress SNAT sessions, the addresses learned from DNS answers
+// (ingress) and the peer connections (both).
 // Carrying them keeps the pods' connections alive across a swap.
 var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn",
-	"netdp_xpeer_flows", "netdp_xpeer_flows_syn"}
+	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", mapLearned, mapLearnedN}
 
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
@@ -704,6 +716,7 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncPodVeth(coll, d.podVeth),
 		writeFlowCfg(coll, d.flow),
 		syncEgress(coll, d.egress),
+		d.fillNames(coll),
 		writeSNATCfg(coll, d.snat),
 		syncPeers(coll, d.peerIn, d.peerAllow),
 		syncXPeerCfg(coll, d.xcfg),
@@ -1150,6 +1163,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	veths := map[string]int{}
 	owner := map[portKey]string{}
 	egress := map[egressAllowKey]uint8{}
+	names, dns := map[egressNameKey]egressName{}, map[egressDNSKey]bool{}
 	var peers []peerClaim
 	egressErr := map[string]error{}
 	ipOf := map[string][4]byte{} // endpoint name -> its pod IP, for the peer allows
@@ -1184,7 +1198,11 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		for _, lp := range ep.LocalPorts {
 			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
 		}
-		if err := claimEgress(egress, ep.Name, dest.PodIP, ep.Egress); err != nil {
+		err = claimEgress(egress, ep.Name, dest.PodIP, ep.Egress)
+		if err == nil {
+			err = claimNames(names, dns, ep.Name, dest.PodIP, ep.Egress)
+		}
+		if err != nil {
 			egressErr[name] = err
 			errs = append(errs, err)
 		}
@@ -1209,6 +1227,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		keepAdoptedRemote(&ps, d.adoptedRemote, peers, ipOf, podVeth)
 	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
+	d.names, d.dns = names, dns
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
@@ -1229,6 +1248,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	if err := pruneAllows(d.coll, d.egress, d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods); err != nil {
 		mapErrs = append(mapErrs, err)
 	}
+	if err := d.pruneNamesLocked(d.coll); err != nil {
+		mapErrs = append(mapErrs, err)
+	}
 	if err := syncSet(d.coll.Maps["netdp_ports_out"], d.out, uint8(1)); err != nil {
 		errs = append(errs, err)
 	}
@@ -1243,6 +1265,10 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	}
 	if err := syncEgress(d.coll, d.egress); err != nil {
 		mapErrs = append(mapErrs, err)
+	}
+	// Not a reason to hold every pod (mapErrs): only the names are missing.
+	if err := syncNames(d.coll, d.names, d.dns, d.dnsCfg); err != nil {
+		errs = append(errs, err)
 	}
 	if err := syncPeers(d.coll, d.peerIn, d.peerAllow); err != nil {
 		errs = append(errs, err)
@@ -1630,23 +1656,34 @@ func checkRemote(ipOf map[string][4]byte, remote []workload.RemoteEndpoint) ([]w
 }
 
 // claimEgress adds one endpoint's egress allows to the desired map: all of
-// them, or, when they would overflow netdp_egress_allow, none (reported).
+// them, or, when they would overflow netdp_egress_allow, none (reported). A
+// "dns" rule is UDP and TCP port 53 of its server. Rules with a DNS name are
+// claimNames's.
 func claimEgress(egress map[egressAllowKey]uint8, name string, podIP [4]byte, rules []workload.EgressRule) error {
 	add := map[egressAllowKey]uint8{}
 	for _, r := range rules {
-		proto, err := protoNumber(r.Proto)
-		if err != nil {
-			return fmt.Errorf("%s: egress %v: %w", name, r, err)
+		if r.Name != "" {
+			continue
+		}
+		protos := []uint8{ipprotoUDP, ipprotoTCP}
+		if r.Proto != workload.EgressDNS {
+			proto, err := protoNumber(r.Proto)
+			if err != nil {
+				return fmt.Errorf("%s: egress %v: %w", name, r, err)
+			}
+			protos = []uint8{proto}
 		}
 		p := r.Prefix.Masked()
 		if !p.Addr().Is4() {
 			return fmt.Errorf("%s: egress %v: only IPv4", name, r)
 		}
-		k := egressAllowKey{
-			Prefixlen: egressAllowFixedBits + uint32(p.Bits()),
-			PodIP:     podIP, Proto: proto, Port: be16(r.Port), Dst: p.Addr().As4(),
+		for _, proto := range protos {
+			k := egressAllowKey{
+				Prefixlen: egressAllowFixedBits + uint32(p.Bits()),
+				PodIP:     podIP, Proto: proto, Port: be16(r.Port), Dst: p.Addr().As4(),
+			}
+			add[k] = uint8(p.Bits())
 		}
-		add[k] = uint8(p.Bits())
 	}
 	if len(egress)+len(add) > egressAllowMax {
 		return fmt.Errorf("%s: %d egress rules do not fit (netdp_egress_allow holds %d, %d in use)", name, len(add), egressAllowMax, len(egress))
@@ -1820,6 +1857,10 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		XpeerTooBigTotal:       c["xpeer_too_big"],
 		InVipIcmpTotal:         c["in_vip_icmp"],
 		InVipIcmpStaleTotal:    c["in_vip_icmp_stale"],
+		DnsLearnedTotal:        c["dns_learned"],
+		DnsRefusedTotal:        c["dns_refused"],
+		DnsFullTotal:           c["dns_full"],
+		OutEgressExpiredTotal:  c["out_egress_expired"],
 		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }

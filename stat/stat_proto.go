@@ -498,6 +498,10 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.XpeerTooBigTotal = s.NetdpStats.XpeerTooBigTotal
 	out.InVipIcmpTotal = s.NetdpStats.InVipIcmpTotal
 	out.InVipIcmpStaleTotal = s.NetdpStats.InVipIcmpStaleTotal
+	out.DnsLearnedTotal = s.NetdpStats.DnsLearnedTotal
+	out.DnsRefusedTotal = s.NetdpStats.DnsRefusedTotal
+	out.DnsFullTotal = s.NetdpStats.DnsFullTotal
+	out.OutEgressExpiredTotal = s.NetdpStats.OutEgressExpiredTotal
 	return out
 }
 
@@ -531,6 +535,10 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.XpeerTooBigTotal = in.XpeerTooBigTotal
 	s.NetdpStats.InVipIcmpTotal = in.InVipIcmpTotal
 	s.NetdpStats.InVipIcmpStaleTotal = in.InVipIcmpStaleTotal
+	s.NetdpStats.DnsLearnedTotal = in.DnsLearnedTotal
+	s.NetdpStats.DnsRefusedTotal = in.DnsRefusedTotal
+	s.NetdpStats.DnsFullTotal = in.DnsFullTotal
+	s.NetdpStats.OutEgressExpiredTotal = in.OutEgressExpiredTotal
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

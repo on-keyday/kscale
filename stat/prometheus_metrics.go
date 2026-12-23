@@ -149,6 +149,10 @@ type PromMetrics struct {
 	WorkloadNetdpXpeerTooBigTotal           uint64
 	WorkloadNetdpInVipIcmpTotal             uint64
 	WorkloadNetdpInVipIcmpStaleTotal        uint64
+	WorkloadNetdpDnsLearnedTotal            uint64
+	WorkloadNetdpDnsRefusedTotal            uint64
+	WorkloadNetdpDnsFullTotal               uint64
+	WorkloadNetdpOutEgressExpiredTotal      uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -326,6 +330,10 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpXpeerTooBigTotal = uint64(stat.NetdpStats.XpeerTooBigTotal)
 	s.WorkloadNetdpInVipIcmpTotal = uint64(stat.NetdpStats.InVipIcmpTotal)
 	s.WorkloadNetdpInVipIcmpStaleTotal = uint64(stat.NetdpStats.InVipIcmpStaleTotal)
+	s.WorkloadNetdpDnsLearnedTotal = uint64(stat.NetdpStats.DnsLearnedTotal)
+	s.WorkloadNetdpDnsRefusedTotal = uint64(stat.NetdpStats.DnsRefusedTotal)
+	s.WorkloadNetdpDnsFullTotal = uint64(stat.NetdpStats.DnsFullTotal)
+	s.WorkloadNetdpOutEgressExpiredTotal = uint64(stat.NetdpStats.OutEgressExpiredTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -818,6 +826,18 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_vip_icmp_stale_total", "ICMP Fragmentation Needed from an l4lb front quoting a pod's VIP port, but a client with no live flow (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInVipIcmpStaleTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_dns_learned_total", "Temporary egress allows added for an address in a trusted DNS answer about a name a pod declares (one per address, proto and port).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpDnsLearnedTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_dns_refused_total", "Addresses in such an answer that are never opened by name: private or special ranges, the node, its pods, an l4lb front.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpDnsRefusedTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_dns_full_total", "Temporary egress allows not added because the pod's quota or the table is full.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpDnsFullTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_expired_total", "New egress sessions to an address whose DNS TTL has passed and that the pod did not look up again (dropped).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressExpiredTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

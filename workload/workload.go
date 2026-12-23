@@ -90,7 +90,8 @@ type Spec struct {
 	// published on the node's 127.0.0.1:<host port> only, relayed by the agent
 	// (workload/localport). Only for Network "pod". Not part of the spec hash.
 	LocalPorts []string `json:"local_ports,omitempty"`
-	// Egress are "proto:<IPv4 CIDR>[:port]": what the container may start on
+	// Egress are "proto:<IPv4 CIDR or DNS name>[:port]" and, for the names,
+	// "dns:<IPv4 address>": what the container may start on
 	// its own, SNATed to the node's address by the datapath (egress.go). Only
 	// for Network "pod"; without it the pod starts nothing. Not part of the
 	// spec hash: the datapath follows a change without recreating the container.

@@ -580,6 +580,8 @@ func (s *endpointSync) run(ctx context.Context) {
 		s.logger.Warn("netdp: egress session sweep", "error", err)
 	} else if st.OverQuota > 0 {
 		s.logger.Warn("netdp: pods over their egress session quota open no new session", "pods", st.OverQuota, "sessions", st.Live)
+	} else if st.LearnFull > 0 {
+		s.logger.Warn("netdp: pods hold as many addresses learned from DNS as they may; new ones are not reachable by name", "pods", st.LearnFull, "learned", st.Learned)
 	}
 	// After the datapath sync, so the egress fence is attached before any host
 	// route or relay exists (LocalReady checks it per pod).

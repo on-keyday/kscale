@@ -7084,6 +7084,10 @@ type WorkloadStat struct {
 	XpeerTooBigTotal       uint64 `json:"xpeer_too_big_total,omitempty"`
 	InVipIcmpTotal         uint64 `json:"in_vip_icmp_total,omitempty"`
 	InVipIcmpStaleTotal    uint64 `json:"in_vip_icmp_stale_total,omitempty"`
+	DnsLearnedTotal        uint64 `json:"dns_learned_total,omitempty"`
+	DnsRefusedTotal        uint64 `json:"dns_refused_total,omitempty"`
+	DnsFullTotal           uint64 `json:"dns_full_total,omitempty"`
+	OutEgressExpiredTotal  uint64 `json:"out_egress_expired_total,omitempty"`
 }
 
 func (p *WorkloadStat) Read(data io.Reader) error {
@@ -7253,6 +7257,30 @@ func (p *WorkloadStat) Read(data io.Reader) error {
 				return fmt.Errorf("field InVipIcmpStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InVipIcmpStaleTotal = uint64((*val).Value)
+		case 27:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsLearnedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsLearnedTotal = uint64((*val).Value)
+		case 28:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsRefusedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsRefusedTotal = uint64((*val).Value)
+		case 29:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsFullTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsFullTotal = uint64((*val).Value)
+		case 30:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field OutEgressExpiredTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.OutEgressExpiredTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -7426,6 +7454,30 @@ func (p *WorkloadStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field InVipIcmpStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InVipIcmpStaleTotal = uint64((*val).Value)
+		case 27:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsLearnedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsLearnedTotal = uint64((*val).Value)
+		case 28:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsRefusedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsRefusedTotal = uint64((*val).Value)
+		case 29:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsFullTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsFullTotal = uint64((*val).Value)
+		case 30:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field OutEgressExpiredTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.OutEgressExpiredTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -7596,6 +7648,30 @@ func (p *WorkloadStat) Decode(data []byte) error {
 				return fmt.Errorf("field InVipIcmpStaleTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.InVipIcmpStaleTotal = uint64((*val).Value)
+		case 27:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsLearnedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsLearnedTotal = uint64((*val).Value)
+		case 28:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsRefusedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsRefusedTotal = uint64((*val).Value)
+		case 29:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsFullTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsFullTotal = uint64((*val).Value)
+		case 30:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field OutEgressExpiredTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.OutEgressExpiredTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -7814,6 +7890,38 @@ func (p *WorkloadStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(27)
+	if p.DnsLearnedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsLearnedTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(28)
+	if p.DnsRefusedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsRefusedTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(29)
+	if p.DnsFullTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsFullTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(30)
+	if p.OutEgressExpiredTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.OutEgressExpiredTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -8022,6 +8130,38 @@ func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.InVipIcmpStaleTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.InVipIcmpStaleTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(27)
+	if p.DnsLearnedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsLearnedTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(28)
+	if p.DnsRefusedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsRefusedTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(29)
+	if p.DnsFullTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsFullTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(30)
+	if p.OutEgressExpiredTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.OutEgressExpiredTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -8284,6 +8424,46 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 	if p.InVipIcmpStaleTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.InVipIcmpStaleTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(27)
+	if p.DnsLearnedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsLearnedTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(28)
+	if p.DnsRefusedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsRefusedTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(29)
+	if p.DnsFullTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsFullTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(30)
+	if p.OutEgressExpiredTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.OutEgressExpiredTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

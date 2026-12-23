@@ -14,6 +14,9 @@ type SweepStats struct {
 	Expired    int // sessions removed
 	Orphans    int // reservations removed (no session, or the session moved to another port)
 	OverQuota  int // pods that may open no new session until the next sweep
+	Learned    int // addresses learned from DNS answers still held
+	Forgotten  int // those removed: expired, and no session uses them
+	LearnFull  int // pods that hold as many as they may
 	SNATLoaded bool
 }
 
@@ -22,6 +25,9 @@ type SweepStats struct {
 // tables are plain hashes (an entry is never pushed out by others' traffic), so
 // this sweep is what frees them; the datapath itself only takes over an expired
 // port it happens to draw. It runs after every endpoint sync.
+//
+// It also removes the addresses learned from DNS answers that have expired and
+// that no session uses (sweepLearned).
 //
 // An entry is checked again right before it is deleted: the datapath may have
 // refreshed a session, or recorded the session of a reservation it had just
@@ -53,6 +59,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	}
 	perPod := map[[4]byte]int{}
 	perEndpoint := map[endpoint]int{}
+	live := map[sessionEnd]bool{}
 	var stale []snatKey
 	var k snatKey
 	var v snatVal
@@ -65,10 +72,15 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		st.Live++
 		perPod[k.PodIP]++
 		perEndpoint[endpoint{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}]++
+		live[sessionEnd{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}] = true
+		live[sessionEnd{k.PodIP, k.RemoteIP, [2]byte{}, k.Proto}] = true
 	}
 	var errs []error
 	if err := it.Err(); err != nil {
 		errs = append(errs, fmt.Errorf("scan netdp_snat: %w", err))
+	} else if st.Learned, st.Forgotten, st.LearnFull, err = sweepLearned(d.coll, now, d.dnsCfg.PodMax, live); err != nil {
+		// Only after a whole scan: a session it missed would lose its address.
+		errs = append(errs, fmt.Errorf("sweep netdp_egress_learned: %w", err))
 	}
 	for _, k := range stale {
 		if err := fwd.Lookup(k, &v); err != nil || !expired(k, v) {

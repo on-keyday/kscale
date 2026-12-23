@@ -36,6 +36,10 @@ type NetdpMetrics struct {
     XpeerTooBigTotal uint64
     InVipIcmpTotal uint64
     InVipIcmpStaleTotal uint64
+    DnsLearnedTotal uint64
+    DnsRefusedTotal uint64
+    DnsFullTotal uint64
+    OutEgressExpiredTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -553,6 +557,86 @@ func (p *NetdpMetricsWithLock) IncrementInVipIcmpStaleTotal() {
     p.metrics.IncrementInVipIcmpStaleTotal()
 }
 
+func (p *NetdpMetrics) AddDnsLearnedTotal(v uint64) {
+    atomic.AddUint64(&p.DnsLearnedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementDnsLearnedTotal() {
+    p.AddDnsLearnedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddDnsLearnedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddDnsLearnedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementDnsLearnedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementDnsLearnedTotal()
+}
+
+func (p *NetdpMetrics) AddDnsRefusedTotal(v uint64) {
+    atomic.AddUint64(&p.DnsRefusedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementDnsRefusedTotal() {
+    p.AddDnsRefusedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddDnsRefusedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddDnsRefusedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementDnsRefusedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementDnsRefusedTotal()
+}
+
+func (p *NetdpMetrics) AddDnsFullTotal(v uint64) {
+    atomic.AddUint64(&p.DnsFullTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementDnsFullTotal() {
+    p.AddDnsFullTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddDnsFullTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddDnsFullTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementDnsFullTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementDnsFullTotal()
+}
+
+func (p *NetdpMetrics) AddOutEgressExpiredTotal(v uint64) {
+    atomic.AddUint64(&p.OutEgressExpiredTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementOutEgressExpiredTotal() {
+    p.AddOutEgressExpiredTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddOutEgressExpiredTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddOutEgressExpiredTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementOutEgressExpiredTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementOutEgressExpiredTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -605,6 +689,14 @@ type NetdpMetricsMetricsInterface interface {
     IncrementInVipIcmpTotal()
     AddInVipIcmpStaleTotal(v uint64)
     IncrementInVipIcmpStaleTotal()
+    AddDnsLearnedTotal(v uint64)
+    IncrementDnsLearnedTotal()
+    AddDnsRefusedTotal(v uint64)
+    IncrementDnsRefusedTotal()
+    AddDnsFullTotal(v uint64)
+    IncrementDnsFullTotal()
+    AddOutEgressExpiredTotal(v uint64)
+    IncrementOutEgressExpiredTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -713,6 +805,22 @@ func (p *NetdpMetrics) String() string {
  if p.InVipIcmpStaleTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("InVipIcmpStaleTotal: %v", p.InVipIcmpStaleTotal))
+ }
+ if p.DnsLearnedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("DnsLearnedTotal: %v", p.DnsLearnedTotal))
+ }
+ if p.DnsRefusedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("DnsRefusedTotal: %v", p.DnsRefusedTotal))
+ }
+ if p.DnsFullTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("DnsFullTotal: %v", p.DnsFullTotal))
+ }
+ if p.OutEgressExpiredTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("OutEgressExpiredTotal: %v", p.OutEgressExpiredTotal))
  }
     buf.WriteString("}")
     return buf.String()
