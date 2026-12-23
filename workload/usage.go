@@ -239,15 +239,43 @@ func (c *UsageCollector) sample(ctx context.Context) ([]containerUsage, map[stri
 			}
 		}
 	}
-	for i := range out {
-		u := &out[i]
-		if statsErr != nil {
-			note(u, usagePartUsage, statsErr)
-		} else {
-			note(u, usagePartUsage, u.readStats(stats[u.id]))
+	// forget says nothing about a container that turns out not to run: nothing of it was
+	// a read that failed.
+	forget := func(u *containerUsage) {
+		for _, part := range []string{usagePartLimits, usagePartEvents, usagePartUsage} {
+			delete(failed, u.name+" "+part)
 		}
 	}
-	return out, failed
+	kept := out[:0]
+	for i := range out {
+		u := &out[i]
+		usageErr := statsErr
+		if usageErr == nil {
+			usageErr = u.readStats(stats[u.id])
+			// The walk of the stats takes time: a container can stop during it, and then
+			// the runtime has no stats of it left. That is the same container that stopped
+			// before its status was read, not one whose usage failed to be measured, so
+			// for those alone the status is read a second time to tell them apart. The
+			// runtime is not asked again when the stats call itself failed, or was never
+			// asked for: that is a failure of every container's usage, running or not.
+			if usageErr != nil && c.stoppedSince(ctx, u) {
+				forget(u)
+				continue
+			}
+		}
+		note(u, usagePartUsage, usageErr)
+		kept = append(kept, *u)
+	}
+	return kept, failed
+}
+
+// stoppedSince is whether the runtime no longer has the container, which its missing
+// stats can mean in either of the two ways. The values read are put in `again`, a sample
+// of its own: one that is kept keeps what the sample measured, not what this says.
+func (c *UsageCollector) stoppedSince(ctx context.Context, u *containerUsage) bool {
+	again := containerUsage{name: u.name, id: u.id, measured: map[string]bool{}}
+	limits, _ := c.readStatus(ctx, &again, u.id)
+	return errors.Is(limits, errNotRunning)
 }
 
 func number(v float64) *float64 { return &v }

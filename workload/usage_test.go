@@ -22,8 +22,9 @@ type usageFake struct {
 	*fakeRuntime
 	stats      map[string]*criapi.ContainerStats // by container id
 	statsErr   error
-	statsHang  bool // if set, ListContainerStats does not answer before ctx ends
-	statsCalls int  // how often ListContainerStats was asked for
+	statsHang  bool   // if set, ListContainerStats does not answer before ctx ends
+	statsCalls int    // how often ListContainerStats was asked for
+	statsHook  func() // if set, runs while ListContainerStats answers: a container exits during the walk it takes
 	listErr    error
 	pids       map[string]int // by container id
 	verbose    error          // if set, ContainerStatus fails with it
@@ -39,6 +40,9 @@ func (f *usageFake) ListContainers(ctx context.Context, r *criapi.ListContainers
 
 func (f *usageFake) ListContainerStats(ctx context.Context, r *criapi.ListContainerStatsRequest) (*criapi.ListContainerStatsResponse, error) {
 	f.statsCalls++
+	if f.statsHook != nil {
+		f.statsHook()
+	}
 	if f.statsHang {
 		<-ctx.Done()
 		return nil, fmt.Errorf("runtime did not answer: %w", ctx.Err())
@@ -228,6 +232,41 @@ func TestUsageOfContainerStoppingMeanwhile(t *testing.T) {
 	b.c.Sample(context.Background())
 	b.want("db")
 	b.wantSampled(1)
+}
+
+// A container that stops while the runtime walks the stats of every container has no
+// stats of its own left, and it is the one that stopped before its status was read by
+// another name: it leaves no series and no "not measured" warning, not even the values
+// of the sample before it. What is missing of a container that runs and has no stats is
+// still said to be missing.
+func TestUsageOfContainerStoppingDuringStats(t *testing.T) {
+	b := newUsageBed(t, "web", "db")
+	var log bytes.Buffer
+	b.c.logger = slog.New(slog.NewTextHandler(&log, nil))
+	web, db := b.id("web"), b.id("db")
+	b.c.Sample(context.Background())
+	b.want("web", samples(usageSamples, limitSamples, cgroupSamples)...)
+
+	delete(b.f.stats, db) // it runs: the stats the runtime gives simply do not have it
+	b.f.statsHook = func() {
+		// A copy: the sample has the container as it was when it was listed running.
+		c := *b.f.ctrs[web]
+		c.State = criapi.ContainerState_CONTAINER_EXITED
+		b.f.ctrs[web] = &c
+		delete(b.f.stats, web) // the runtime's stats of it go with its cgroup
+	}
+	b.c.Sample(context.Background())
+	b.want("web")
+	b.want("db", samples([]string{"usage_measured/usage=0"}, limitSamples, cgroupSamples)...)
+	b.wantSampled(1)
+	for _, part := range []string{usagePartLimits, usagePartEvents, usagePartUsage} {
+		if s := log.String(); strings.Contains(s, "web "+part) {
+			t.Errorf("the dropped container warned about %s: %s", part, s)
+		}
+	}
+	if s := log.String(); !strings.Contains(s, "db "+usagePartUsage) {
+		t.Errorf("a running container with no stats of its own did not say so: %s", s)
+	}
 }
 
 // What could not be read is absent and said to be, never 0; the other
