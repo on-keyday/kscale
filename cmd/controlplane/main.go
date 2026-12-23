@@ -45,6 +45,7 @@ import (
 	"github.com/on-keyday/kscale/internal/buildinfo"
 	"github.com/on-keyday/kscale/internal/demo"
 	"github.com/on-keyday/kscale/internal/epclean"
+	"github.com/on-keyday/kscale/internal/httpserver"
 	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
@@ -335,11 +336,16 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	cplaneFileMaxBytes := fs.Int64("cplane-file-max-bytes", cplanefile.DefaultMaxFileBytes, "largest file one cplane-file upload may carry, in bytes")
 	cplaneFileMaxTotalBytes := fs.Int64("cplane-file-max-total-bytes", cplanefile.DefaultMaxTotalBytes, "most bytes the cplane-file store may hold, counting each distinct content once (previous versions included); an upload that would exceed it is refused")
 	backupRecipientsFile := fs.String("backup-recipients", "", "file of age recipients (public keys, one per line) that `cli --backup` archives are encrypted to. Keep the matching identity off this host. Empty (default): the backup op is refused.")
+	maxUnauth := fs.Int("max-unauthenticated", peer.DefaultMaxUnauthenticated, "most connections that may be waiting for authentication at once. At the limit a new one replaces the one silent longest, if that is a few seconds, and is refused otherwise")
+	maxUnauthPerSource := fs.Int("max-unauthenticated-per-source", peer.DefaultMaxUnauthenticatedPerSource, "the same limit for one source: an IPv4 address or an IPv6 /64. Clients behind one NAT or one SSH forward are one source")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag // configure the shared CA domain before it's used below
 
 	if *expiredRenewWindow < 0 {
 		return fmt.Errorf("--expired-renew-window must not be negative")
+	}
+	if *maxUnauth <= 0 || *maxUnauthPerSource <= 0 {
+		return fmt.Errorf("--max-unauthenticated and --max-unauthenticated-per-source must be positive")
 	}
 	sourceBlockProtected, err := sourceblock.ParseProtected(*sourceBlockProtect)
 	if err != nil {
@@ -498,7 +504,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		wsAddr := fmt.Sprintf(":%d", *wsPort)
 		safe.Go(logger, "ws-transport", func() {
 			logger.Info("websocket transport serving", "addr", wsAddr, "path", demo.WebSocketPath)
-			if err := http.ListenAndServe(wsAddr, mux); err != nil && err != http.ErrServerClosed {
+			if err := httpserver.New(wsAddr, mux).ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				logger.Error("websocket transport serve failed", "addr", wsAddr, "error", err)
 			}
 		})
@@ -1074,6 +1080,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	dpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dp_object", gen) }
 
 	srv := peer.NewServer(ep, demo.PingInterval, access.NewContextCollector())
+	srv.SetAdmissionLimits(peer.AdmissionLimits{Total: *maxUnauth, PerSource: *maxUnauthPerSource}, logger)
+	cpMetrics.MustRegister(newAdmissionCollector(srv.AdmissionStats))
 	// Dataplane peers (app = a dp type) are registered in the broker for the
 	// reconcile loop to drive; admin peers fall through to the normal serving.
 	srv.SetOnPeer(func(p *peer.Peer, user access.UserContext) bool {

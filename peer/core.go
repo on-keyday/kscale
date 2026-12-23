@@ -2,6 +2,7 @@ package peer
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync/atomic"
@@ -174,6 +175,7 @@ type Server struct {
 	onStream     StreamHandler
 	authenticate Authenticator
 	onPeer       func(*Peer, access.UserContext) bool
+	admission    *admission
 }
 
 func NewServer(endpoint objproto.Endpoint, pingInterval time.Duration, policy *access.ContextCollector) *Server {
@@ -181,8 +183,18 @@ func NewServer(endpoint objproto.Endpoint, pingInterval time.Duration, policy *a
 		endpoint:     endpoint,
 		policy:       policy,
 		pingInterval: pingInterval,
+		admission:    newAdmission(AdmissionLimits{}, slog.Default()),
 	}
 }
+
+// SetAdmissionLimits sets how many connections may be waiting for authentication at once
+// (admission.go); without it the defaults apply. Call before Serve.
+func (s *Server) SetAdmissionLimits(l AdmissionLimits, logger *slog.Logger) {
+	s.admission = newAdmission(l, logger)
+}
+
+// AdmissionStats reports on the connections waiting for authentication and those refused.
+func (s *Server) AdmissionStats() AdmissionStats { return s.admission.snapshot() }
 
 // SetOnStream installs the accepted-stream handler. Call it BEFORE Serve so no
 // inbound stream races an unset handler (hook-before-Serve ordering).
@@ -311,11 +323,23 @@ func (s *Server) Serve(ctx context.Context, logger *slog.Logger) error {
 			}
 			conn = c
 		}
+		var slot *waiting
+		if s.authenticate != nil {
+			if slot = s.admission.admit(conn); slot == nil {
+				continue // refused, and closed by the admission control
+			}
+		}
 		go func(conn objproto.Connection) {
 			connPolicy := s.policy
 			var user access.UserContext
 			if s.authenticate != nil {
-				u, proceed, err := s.authenticate(ctx, conn)
+				u, proceed, err := func() (access.UserContext, bool, error) {
+					defer slot.release()
+					return s.authenticate(ctx, waitingConn{Connection: conn, w: slot})
+				}()
+				if errors.Is(err, errEvicted) {
+					return // closed, counted and logged by the admission control
+				}
 				if err != nil {
 					logger.Error("authentication failed", "error", err)
 					conn.Close()

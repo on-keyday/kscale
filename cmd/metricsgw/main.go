@@ -29,6 +29,7 @@ import (
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/edgecat"
 	"github.com/on-keyday/kscale/internal/demo"
+	"github.com/on-keyday/kscale/internal/httpserver"
 	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/peer"
 	"github.com/on-keyday/kscale/popcache/reqlog"
@@ -127,10 +128,8 @@ func main() {
 		}
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/metrics", gw.handleMetrics)
 	logger.Info("metrics gateway serving", "listen", *listen, "cp", *addr)
-	if err := http.ListenAndServe(*listen, mux); err != nil {
+	if err := gw.httpServer(*listen).ListenAndServe(); err != nil {
 		logger.Error("listen", "error", err)
 		os.Exit(1)
 	}
@@ -232,6 +231,12 @@ func (g *gateway) reset() {
 	}
 	g.p, g.stats, g.nodes, g.openPorts = nil, nil, nil, nil
 	g.mu.Unlock()
+}
+
+func (g *gateway) httpServer(addr string) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", g.handleMetrics)
+	return httpserver.New(addr, mux)
 }
 
 func (g *gateway) handleMetrics(w http.ResponseWriter, r *http.Request) {
