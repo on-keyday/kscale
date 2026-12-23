@@ -1443,7 +1443,7 @@ resources:
       actions:
           - name: issue
             command_name: issue
-            audit_key: domain
+            audit_key: [domain, appName]
             args:
                 - name: duration
                   type: time.Duration
@@ -2064,7 +2064,7 @@ resources:
                       type: "[]string"
           - name: send
             command_name: send
-            audit_key: [common_name, save_as]
+            audit_key: [common_name, save_as, cplane_file]
             args:
                 - name: common_name
                   type: string

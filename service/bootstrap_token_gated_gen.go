@@ -51,7 +51,7 @@ func (s *BootstrapTokenGated) authorize(ctx context.Context, action string, args
 }
 
 func (s *BootstrapTokenGated) Issue(ctx context.Context, req *pbaccess.ResourceBootstrapTokenActionIssueArgsDTO) (resp *pbaccess.ResourceBootstrapTokenActionIssueResponseDTO, err error) {
-	change := audit.ChangeRecord{Resource: "bootstrap_token", Action: "issue", Key: req.Domain, Outcome: audit.ChangeDenied}
+	change := audit.ChangeRecord{Resource: "bootstrap_token", Action: "issue", Key: req.Domain + "/" + req.AppName, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "issue", []access.Attribute{access.NewAttribute("duration", req.Duration), access.NewAttribute("appName", req.AppName), access.NewAttribute("domain", req.Domain), access.NewAttribute("expires_period", req.ExpiresPeriod)}); err != nil {
 		return nil, err

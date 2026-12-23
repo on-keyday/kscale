@@ -58,7 +58,7 @@ func (s *DpFileGated) List(ctx context.Context, req *pbaccess.ResourceDpFileActi
 }
 
 func (s *DpFileGated) Send(ctx context.Context, req *pbaccess.ResourceDpFileActionSendArgsDTO) (resp *pbaccess.ResourceDpFileActionSendResponseDTO, err error) {
-	change := audit.ChangeRecord{Resource: "dp_file", Action: "send", Key: req.CommonName + "/" + req.SaveAs, Outcome: audit.ChangeDenied}
+	change := audit.ChangeRecord{Resource: "dp_file", Action: "send", Key: req.CommonName + "/" + req.SaveAs + "/" + req.CplaneFile, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()
 	if err := s.authorize(ctx, "send", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("cplane_file", req.CplaneFile), access.NewAttribute("save_as", req.SaveAs)}); err != nil {
 		return nil, err
