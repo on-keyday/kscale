@@ -260,8 +260,12 @@ func PlanConfig(ctx context.Context, src *wire.StreamSource, set string, data []
 			} else {
 				it.Op, it.Revision = PlanDelete, itemRevision(obj)
 				it.Key = ck
-				if res == expectedNodeResource {
+				switch res {
+				case expectedNodeResource:
 					it.Note = "the node's certificate stays valid; `expected-node --op retire` revokes it"
+				case imagePolicyResource:
+					// Not the last one, as planned: the document has another, or is refused below.
+					it.Note = "container apply then refuses the images that only it allows; the policies in the document stay in force"
 				}
 			}
 		}
@@ -270,10 +274,16 @@ func PlanConfig(ctx context.Context, src *wire.StreamSource, set string, data []
 	// The same for the node inventory: a --dump whose list of it failed has only a
 	// comment there. Without any declaration, nothing tells a retired node, or a
 	// mistyped name, from a node in service.
-	inDocument := func(it PlanItem) bool { return it.args != nil && it.Resource == expectedNodeResource }
-	dropped := func(it PlanItem) bool { return it.Op == PlanDelete && it.Resource == expectedNodeResource }
-	if slices.ContainsFunc(gone, dropped) && !slices.ContainsFunc(p.Items, inDocument) {
-		return nil, fmt.Errorf("the document has no %s entry left: refusing to delete every node declaration of set %q (if that is meant, delete them with `--resource %s --op delete` first)", expectedNodeResource, set, expectedNodeResource)
+	// And for the image policies: without any, every image is allowed.
+	for _, g := range []struct{ res, what string }{
+		{expectedNodeResource, "every node declaration of set %q"},
+		{imagePolicyResource, "every image policy of set %q, as containers may be declared with every image once no policy is left"},
+	} {
+		inDocument := func(it PlanItem) bool { return it.args != nil && it.Resource == g.res }
+		dropped := func(it PlanItem) bool { return it.Op == PlanDelete && it.Resource == g.res }
+		if slices.ContainsFunc(gone, dropped) && !slices.ContainsFunc(p.Items, inDocument) {
+			return nil, fmt.Errorf("the document has no %s entry left: refusing to delete "+g.what+" (if that is meant, delete them with `--resource %s --op delete` first)", g.res, set, g.res)
+		}
 	}
 	order := map[string]int{}
 	for i, r := range ResourceSpecs {

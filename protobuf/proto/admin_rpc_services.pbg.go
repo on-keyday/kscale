@@ -1412,6 +1412,114 @@ func RegisterWorkloadSecretServiceServer(reg rpc.Registry, impl WorkloadSecretSe
 		})
 }
 
+type ImagePolicyServiceServer interface {
+	Apply(context.Context, *access.ResourceImagePolicyActionApplyArgsDTO) (*access.ResourceImagePolicyActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceImagePolicyActionGetArgsDTO) (*access.ResourceImagePolicyActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceImagePolicyActionListArgsDTO) (*access.ResourceImagePolicyActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceImagePolicyActionDeleteArgsDTO) (*access.ResourceImagePolicyActionDeleteResponseDTO, error)
+}
+
+type UnimplementedImagePolicyServiceServer struct {
+}
+
+func (s *UnimplementedImagePolicyServiceServer) Apply(context.Context, *access.ResourceImagePolicyActionApplyArgsDTO) (*access.ResourceImagePolicyActionApplyResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ImagePolicyService.Apply not implemented")
+}
+
+func (s *UnimplementedImagePolicyServiceServer) Get(context.Context, *access.ResourceImagePolicyActionGetArgsDTO) (*access.ResourceImagePolicyActionGetResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ImagePolicyService.Get not implemented")
+}
+
+func (s *UnimplementedImagePolicyServiceServer) List(context.Context, *access.ResourceImagePolicyActionListArgsDTO) (*access.ResourceImagePolicyActionListResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ImagePolicyService.List not implemented")
+}
+
+func (s *UnimplementedImagePolicyServiceServer) Delete(context.Context, *access.ResourceImagePolicyActionDeleteArgsDTO) (*access.ResourceImagePolicyActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ImagePolicyService.Delete not implemented")
+}
+
+type ImagePolicyServiceClient interface {
+	Apply(context.Context, *access.ResourceImagePolicyActionApplyArgsDTO) (*access.ResourceImagePolicyActionApplyResponseDTO, error)
+	Get(context.Context, *access.ResourceImagePolicyActionGetArgsDTO) (*access.ResourceImagePolicyActionGetResponseDTO, error)
+	List(context.Context, *access.ResourceImagePolicyActionListArgsDTO) (*access.ResourceImagePolicyActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceImagePolicyActionDeleteArgsDTO) (*access.ResourceImagePolicyActionDeleteResponseDTO, error)
+}
+
+type DefaultImagePolicyServiceClient struct {
+	stream *wire.StreamSource
+}
+
+func (c *DefaultImagePolicyServiceClient) Apply(arg0 context.Context, arg1 *access.ResourceImagePolicyActionApplyArgsDTO) (*access.ResourceImagePolicyActionApplyResponseDTO, error) {
+	return wire.NewCall[access.ResourceImagePolicyActionApplyArgsDTO, access.ResourceImagePolicyActionApplyResponseDTO](arg0, "ksdk.rpc.ImagePolicyService", "Apply", c.stream, arg1)
+}
+
+func (c *DefaultImagePolicyServiceClient) Get(arg0 context.Context, arg1 *access.ResourceImagePolicyActionGetArgsDTO) (*access.ResourceImagePolicyActionGetResponseDTO, error) {
+	return wire.NewCall[access.ResourceImagePolicyActionGetArgsDTO, access.ResourceImagePolicyActionGetResponseDTO](arg0, "ksdk.rpc.ImagePolicyService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultImagePolicyServiceClient) List(arg0 context.Context, arg1 *access.ResourceImagePolicyActionListArgsDTO) (*access.ResourceImagePolicyActionListResponseDTO, error) {
+	return wire.NewCall[access.ResourceImagePolicyActionListArgsDTO, access.ResourceImagePolicyActionListResponseDTO](arg0, "ksdk.rpc.ImagePolicyService", "List", c.stream, arg1)
+}
+
+func (c *DefaultImagePolicyServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceImagePolicyActionDeleteArgsDTO) (*access.ResourceImagePolicyActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceImagePolicyActionDeleteArgsDTO, access.ResourceImagePolicyActionDeleteResponseDTO](arg0, "ksdk.rpc.ImagePolicyService", "Delete", c.stream, arg1)
+}
+
+func NewImagePolicyServiceClient(stream *wire.StreamSource) ImagePolicyServiceClient {
+	return &DefaultImagePolicyServiceClient{stream: stream}
+}
+
+func RegisterImagePolicyServiceServer(reg rpc.Registry, impl ImagePolicyServiceServer) {
+	reg.RegisterMethod("ksdk.rpc.ImagePolicyService", "Apply",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceImagePolicyActionApplyArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Apply(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ImagePolicyService", "Get",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceImagePolicyActionGetArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ImagePolicyService", "List",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceImagePolicyActionListArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ImagePolicyService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceImagePolicyActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+}
+
 type ContainerServiceServer interface {
 	Apply(context.Context, *access.ResourceContainerActionApplyArgsDTO) (*access.ResourceContainerActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceContainerActionGetArgsDTO) (*access.ResourceContainerActionGetResponseDTO, error)

@@ -123,6 +123,9 @@ func stringifyArg(a ArgSpec, v any) string {
 // expectedNodeResource is the declared node inventory's command name.
 const expectedNodeResource = "expected-node"
 
+// imagePolicyResource is the command name of the policies that limit the containers' images.
+const imagePolicyResource = "image-policy"
+
 // dumpOrder is ResourceSpecs with the declared node inventory first: an apply
 // that names a node checks it against the declared nodes (container refuses a
 // node no declared or connected workload node matches), so on a control plane

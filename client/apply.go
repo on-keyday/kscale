@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/goccy/go-yaml"
 	"github.com/on-keyday/kscale/protobuf/wire"
@@ -53,6 +54,31 @@ func (r ApplyResult) CapacityNotes() []string {
 		return nil
 	}
 	return resp.CapacityNotes
+}
+
+// OutsideContainers returns the declared containers that a successful image-policy apply
+// found no policy to allow (outside); empty for another resource.
+func (r ApplyResult) OutsideContainers() []string {
+	var resp struct {
+		Outside []string `json:"outside"`
+	}
+	if r.Err != nil || r.Resource != imagePolicyResource || json.Unmarshal([]byte(r.Output), &resp) != nil {
+		return nil
+	}
+	return resp.Outside
+}
+
+// DeleteNote returns what a successful delete of an image policy said besides its name
+// (note): that no policy is left. Empty for another resource. Resource is a set's member,
+// "<resource>/<key>".
+func (r ApplyResult) DeleteNote() string {
+	var resp struct {
+		Note string `json:"note"`
+	}
+	if r.Err != nil || !strings.HasPrefix(r.Resource, imagePolicyResource+"/") || json.Unmarshal([]byte(r.Output), &resp) != nil {
+		return ""
+	}
+	return resp.Note
 }
 
 func deliveryResource(command string) bool {

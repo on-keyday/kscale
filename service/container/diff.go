@@ -44,6 +44,9 @@ type Service struct {
 	// into pushed and pending (reconcile.Status.Delivery for "container"), and
 	// marks the pending ones in the reconcile status. nil = no report.
 	Reached func(gen uint64, targets []string) (pushed, pending []string)
+	// CheckImage returns why no image_policy allows an image, nil if one does or there is
+	// none (imagepolicy.Handlers.Check). nil = no check.
+	CheckImage func(image string) error
 	// HostSpec returns what a node last reported of its hardware, nil when it has
 	// reported nothing (stats.Cache.HostSpec), and Reserved what of it is declared as
 	// not for containers (expectednode.Handlers.Reserved). nil HostSpec = no
@@ -74,6 +77,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: ... (Container/CreateFailed: M; failed 3 times in 1m0s)   (on any of the above, or alone: a part of the declaration that is not in force, as the agent reports it)
 //	<node> <name>: withheld (the node's workload agent does not support F, ...; update the agent)   (not sent: the agent would drop fields the spec uses)
 //	<name>: image I is not the same on all nodes: R@sha256:A on <node>, <node>; R@sha256:B on <node>   (one line for all nodes: the tag led to another image; imageDiff)
+//	<name> image_policy: image I is not allowed by any image_policy; ...   (one line for all nodes, connected or not: most often declared before the policy; policyDiff)
 //
 // The limits line catches every way a declared limit is not in force: an agent
 // that predates limits (it reports none), a runtime that refused the in-place
@@ -100,7 +104,7 @@ func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerAction
 	ctx, cancel := context.WithTimeout(ctx, getDriftTimeout)
 	defer cancel()
 	states := s.askNodes(ctx, req.Name, false)
-	got.Drift = diffLines(states)
+	got.Drift = append(diffLines(states), s.policyDiff(req.Name)...)
 	got.Images = imageLines(req.Name, states)
 	return &got, nil
 }
@@ -127,7 +131,28 @@ func (s *Service) List(ctx context.Context, req *pbaccess.ResourceContainerActio
 // diff is Diff's lines, for the container only (and the nodes it is declared on)
 // unless that is "".
 func (s *Service) diff(ctx context.Context, only string) []string {
-	return diffLines(s.askNodes(ctx, only, only == ""))
+	return append(diffLines(s.askNodes(ctx, only, only == "")), s.policyDiff(only)...)
+}
+
+// policyDiff is one line for each declared container (with only set, for that one alone)
+// whose image no image_policy allows: it was declared before the policies became what they
+// are, or at the same moment. It runs on, and is made again when it exits or on another node; only its next apply
+// is refused.
+func (s *Service) policyDiff(only string) []string {
+	if s.CheckImage == nil {
+		return nil
+	}
+	var lines []string
+	for _, item := range s.Handlers.Desired() {
+		if only != "" && item.Name != only {
+			continue
+		}
+		if err := s.CheckImage(item.Image); err != nil {
+			lines = append(lines, fmt.Sprintf("%s image_policy: %v; it stays as declared, but its next apply is refused", item.Name, err))
+		}
+	}
+	slices.Sort(lines)
+	return lines
 }
 
 // diffLines is each node's own lines, then those about the nodes together.

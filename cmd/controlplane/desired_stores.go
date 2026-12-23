@@ -15,6 +15,7 @@ import (
 	"github.com/on-keyday/kscale/service/edgesite"
 	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/iface"
+	"github.com/on-keyday/kscale/service/imagepolicy"
 	"github.com/on-keyday/kscale/service/l4lbobject"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/mtu"
@@ -52,6 +53,7 @@ type desiredStores struct {
 	expectedNode    *expectednode.Handlers
 	nodeFile        *nodefile.Handlers
 	container       *container.Handlers
+	imagePolicy     *imagepolicy.Handlers
 	workloadSecret  *workloadsecret.Store
 	l4lbObject      *l4lbobject.Handlers
 	l4Route         *l4route.Handlers
@@ -86,6 +88,7 @@ func newDesiredStores() *desiredStores {
 		expectedNode:    expectednode.New(),
 		nodeFile:        nodefile.New(),
 		container:       container.New(),
+		imagePolicy:     imagepolicy.New(),
 		workloadSecret:  workloadsecret.New(),
 		l4lbObject:      l4lbobject.New(),
 		l4Route:         l4route.New(),
@@ -120,6 +123,7 @@ func (s *desiredStores) register(m *desiredstate.Manager) {
 	m.Register("expected_node", s.expectedNode)
 	m.Register("node_file", s.nodeFile)
 	m.Register("container", s.container)
+	m.Register("image_policy", s.imagePolicy)
 	m.Register("workload_secret", s.workloadSecret)
 	m.Register("l4lb_object", s.l4lbObject)
 	m.Register("l4_route", l4route.OpenPersist{Handlers: s.l4Route})

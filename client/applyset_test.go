@@ -16,6 +16,7 @@ import (
 	"github.com/on-keyday/kscale/service/agentmemory"
 	"github.com/on-keyday/kscale/service/applyset"
 	"github.com/on-keyday/kscale/service/expectednode"
+	"github.com/on-keyday/kscale/service/imagepolicy"
 	"github.com/on-keyday/kscale/service/mtu"
 	"github.com/on-keyday/kscale/service/podsubnet"
 	"github.com/on-keyday/kscale/service/routerconfig"
@@ -29,6 +30,7 @@ type setStores struct {
 	sets    *applyset.Handlers
 	subnets *podsubnet.Service
 	nodes   *expectednode.Service
+	images  *imagepolicy.Service
 	revoked *atomic.Int32 // certificates revoked through nodes
 }
 
@@ -39,7 +41,7 @@ func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
 	logger := slog.New(slog.DiscardHandler)
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
 	mock.BackgroundIO(t, clientT, serverT)
-	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}, revoked: new(atomic.Int32)}
+	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}, images: &imagepolicy.Service{Handlers: imagepolicy.New()}, revoked: new(atomic.Int32)}
 	st.nodes = &expectednode.Service{Handlers: expectednode.New(), Domain: "kscale.local", Logger: logger,
 		RevokeCertificate: func(string) error { st.revoked.Add(1); return nil },
 		Connected:         func(string) bool { return false }}
@@ -50,6 +52,8 @@ func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
 	pb.RegisterApplySetServiceServer(mgr, st.sets)
 	pb.RegisterPodSubnetServiceServer(mgr, st.subnets)
 	pb.RegisterExpectedNodeServiceServer(mgr, st.nodes)
+	pb.RegisterImagePolicyServiceServer(mgr, st.images)
+	pb.RegisterContainerServiceServer(mgr, &listedContainers{})
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	go func() {
@@ -584,5 +588,55 @@ func TestApplySetKeepsTheNodeInventory(t *testing.T) {
 	}
 	if n, mtu := len(st.nodes.Desired()), mtuNodes(st)["l4lb-1"]; n != 2 || mtu != "1500" {
 		t.Errorf("after the refusal: %d nodes, mtu %s", n, mtu)
+	}
+}
+
+// A document without any image policy does not lift the limit on images: neither the plan
+// nor the apply goes on, and nothing changes. One that keeps a policy deletes the others.
+func TestApplySetKeepsAnImagePolicy(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	policy := func(name string) string {
+		return ApplyEntryYAML("image-policy", map[string]string{"name": name, "allow": `["registry.example/` + name + `"]`})
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(policy("p")+policy("q")+mtuDoc("l4lb-1", "1500"))); err != nil {
+		t.Fatal(err)
+	}
+	refused := func() {
+		t.Helper()
+		without := []byte(mtuDoc("l4lb-1", "1400"))
+		_, planErr := PlanConfig(ctx, src, "a", without)
+		_, applyErr := ApplySetConfig(ctx, src, "a", without)
+		for _, err := range []error{planErr, applyErr} {
+			if err == nil || !strings.Contains(err.Error(), "refusing to delete every image policy") || !strings.Contains(err.Error(), "every image once") {
+				t.Errorf("a document without image policies: %v", err)
+			}
+		}
+		if st.images.Check("someone/app") == nil || mtuNodes(st)["l4lb-1"] != "1500" {
+			t.Error("the refused document changed something")
+		}
+	}
+	refused()
+
+	next := []byte(policy("p") + mtuDoc("l4lb-1", "1500"))
+	plan, err := PlanConfig(ctx, src, "a", next)
+	if err != nil || planOps(plan)["image-policy/q"] != PlanDelete || strings.Count(plan.String(), "images that only it allows") != 1 {
+		t.Fatalf("plan: %v\n%v", err, plan)
+	}
+	res, err := ApplySetConfig(ctx, src, "a", next)
+	if err != nil || len(res.Deleted) != 1 || res.Deleted[0].DeleteNote() != "" {
+		t.Fatalf("pruning apply: %+v, %v", res, err)
+	}
+	if st.images.Check("registry.example/p") != nil || st.images.Check("registry.example/q") == nil {
+		t.Error("the wrong policy was deleted")
+	}
+	refused() // with one policy left too
+
+	// On purpose: by itself, which says what it does. The document is accepted then.
+	out, err := DispatchResource(ctx, src, "image-policy", "delete", map[string]string{"name": "p"})
+	if r := (ApplyResult{Resource: "image-policy/p", Output: out, Err: err}); err != nil || !strings.Contains(r.DeleteNote(), "every image") {
+		t.Fatalf("delete of the last policy: %q, %v", out, err)
+	}
+	if _, err := ApplySetConfig(ctx, src, "a", []byte(mtuDoc("l4lb-1", "1400"))); err != nil || mtuNodes(st)["l4lb-1"] != "1400" {
+		t.Fatalf("after the policies were deleted: %v", err)
 	}
 }

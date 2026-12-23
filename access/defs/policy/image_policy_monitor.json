@@ -1,0 +1,25 @@
+{
+    "name": "ImagePolicyMonitor",
+    "policy": "Allow",
+    "description": "Read-only monitoring access for the nodewatch agent's `monitor` role: which images containers may be declared with; apply/delete stay admin-only in ImagePolicyManager.",
+    "resource": "image_policy",
+    "action": [
+        "list",
+        "get"
+    ],
+    "or": [
+        {
+            "name": "CanImagePolicyMonitor",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasMonitorRole",
+                    "condition": "$user.roles list_contains `monitor`"
+                }
+            ]
+        }
+    ]
+}

@@ -804,6 +804,46 @@ resources:
               - name: updated_at
                 type: string
                 readonly: true
+    # image_policy: which images a container may be declared with. As long as there is
+    # one, container apply refuses an image that no entry of any image_policy allows;
+    # with none, every image is allowed. CP-only: the refused declaration is not stored,
+    # so no node gets it. What is declared already is not touched: container diff names it,
+    # and so does outside. A resource of its own, not a field of container, so that the
+    # permission to write it can be given separately. Declared before container, so that a
+    # dump has the policies first; a document written by hand is applied in its own order.
+    # Names and digests only; nothing checks a signature. docs/image-policy.md.
+    - name: image_policy
+      description: Which images (registries, repositories, digests) containers may be declared with
+      command_name: image-policy
+      monitor:
+          list: "List the image policies: the images container apply accepts. None = every image."
+          get: "Get one image policy by name. outside is always empty here: container diff names the containers that no policy allows."
+      kind: resource
+      rpc_service: true
+      schema:
+          key: name
+          declarative: true
+          generated_store: true
+          verbs: [apply, get, list, delete]
+          fields:
+              - name: name
+                type: string
+              # allow: "<registry>/<repository>" (any tag or digest of it),
+              # "<registry>/<repository>@sha256:..." (that content only), or a prefix that
+              # ends in "/*" ("registry.example/team/*", every repository below it).
+              # Written in full: "docker.io/library/nginx", not "nginx".
+              - name: allow
+                type: "[]string"
+              # outside: the declared containers whose image no image_policy allows, now
+              # that this one is applied. They run on as they are. Set in apply's response
+              # only (never stored).
+              - name: outside
+                type: "[]string"
+                readonly: true
+          delete_response:
+              # note: set when no image_policy is left, so that every image is allowed.
+              - name: note
+                type: string
     # container: a container workload to run on a node, reconciled to the node's
     # container runtime (containerd) over CRI by the workload dp_type agent. Flat
     # model — one entry is one container (the agent wraps it in an implicit pod
@@ -864,6 +904,8 @@ resources:
                 policy_verbatim: the store's key, looked up byte for byte
               - name: node
                 type: string
+              # image: refused by apply if an image_policy exists and none allows it
+              # (docs/image-policy.md).
               - name: image
                 type: string
               - name: command
@@ -1062,8 +1104,9 @@ resources:
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for
       # missing (+), unmanaged-extra (-), non-running state, image mismatch, and a tag
-      # that is not the same image on all nodes. Empty =
-      # every workload node is in sync. Read-only (query only); hand-written handler
+      # that is not the same image on all nodes, plus the containers whose image no
+      # image_policy allows. Empty = every workload node is in sync, and no such
+      # container. Read-only (query only); hand-written handler
       # (service/container/diff.go) since it queries the southbound workload service.
       # Exposed to the monitor role too (read-only actual-state visibility).
       actions:

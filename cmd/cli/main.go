@@ -378,4 +378,10 @@ func printOutcome(verb string, r client.ApplyResult) {
 	for _, n := range r.CapacityNotes() {
 		fmt.Printf("  capacity: %s\n", n)
 	}
+	if n := r.DeleteNote(); n != "" {
+		fmt.Printf("  %s\n", n)
+	}
+	if out := r.OutsideContainers(); len(out) > 0 {
+		fmt.Printf("  allowed by no image policy, but left running: %s\n", strings.Join(out, ", "))
+	}
 }

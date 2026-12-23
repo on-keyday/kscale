@@ -117,6 +117,29 @@ func checkImages(ctx context.Context, t *testing.T, containers pb.ContainerServi
 	}
 }
 
+// checkImagePolicy: an image_policy decides what container apply accepts, names what is
+// declared outside of it, and is no limit any more once it is deleted.
+func checkImagePolicy(ctx context.Context, t *testing.T, policies pb.ImagePolicyServiceClient, containers pb.ContainerServiceClient, nodeCN string) {
+	t.Helper()
+	apply := func() error {
+		_, err := containers.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "plain", Node: nodeCN, Image: "img:1"})
+		return err
+	}
+	resp, err := policies.Apply(ctx, &pbaccess.ResourceImagePolicyActionApplyArgsDTO{Name: "p", Allow: []string{"registry.example/*"}})
+	if err != nil || !slices.Equal(resp.Outside, []string{"api", "plain", "web"}) {
+		t.Fatalf("image policy apply: %+v, %v", resp, err)
+	}
+	if err := apply(); err == nil || !strings.Contains(err.Error(), "not allowed by any image_policy") {
+		t.Fatalf("container apply outside the image policy: %v", err)
+	}
+	if deleted, err := policies.Delete(ctx, &pbaccess.ResourceImagePolicyActionDeleteArgsDTO{Name: "p"}); err != nil || deleted.Note == "" {
+		t.Fatalf("image policy delete: %+v, %v", deleted, err)
+	}
+	if err := apply(); err != nil {
+		t.Fatalf("container apply without an image policy: %v", err)
+	}
+}
+
 func (s *identityNodeStub) serve(p *peer.Peer, logger *slog.Logger) {
 	mgr := rpc.NewRPCManager()
 	pb.RegisterWorkloadServiceServer(mgr, s)
@@ -241,6 +264,7 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 
 	checkNodeCapacity(ctx, t, admin, nodeCN, waitUntil)
 	checkImages(ctx, t, containers, nodeCN)
+	checkImagePolicy(ctx, t, pb.NewImagePolicyServiceClient(admin), containers, nodeCN)
 
 	web := stub.boot("web")
 	leaf, err := x509.ParseCertificate(web.SelfCert)

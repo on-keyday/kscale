@@ -75,6 +75,7 @@ import (
 	"github.com/on-keyday/kscale/service/edgesite"
 	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/iface"
+	"github.com/on-keyday/kscale/service/imagepolicy"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/logs"
 	"github.com/on-keyday/kscale/service/monitorchat"
@@ -738,8 +739,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Nodes and Reached are set below, with the store's Delivery hook.
 	containerSvc := &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
 		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) },
-		HostSpec: statCache.HostSpec, Reserved: stores.expectedNode.Reserved}
+		HostSpec: statCache.HostSpec, Reserved: stores.expectedNode.Reserved, CheckImage: stores.imagePolicy.Check}
 	service.RegisterContainer(mgr, gd, containerSvc)
+	// image_policy: which images container apply accepts (CP-only).
+	service.RegisterImagePolicy(mgr, gd, &imagepolicy.Service{Handlers: stores.imagePolicy, Containers: containerStore.Desired})
 	// workload_secret: values containers receive by name (secret_env,
 	// secret_files). Write-only northbound; the container reconcile sends each node only the ones its own
 	// containers reference.

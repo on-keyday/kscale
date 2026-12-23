@@ -100,6 +100,13 @@ service WorkloadSecretService {
     rpc Delete(ksdk.access.ResourceWorkloadSecretActionDeleteArgsDTO) returns (ksdk.access.ResourceWorkloadSecretActionDeleteResponseDTO);
 }
 
+service ImagePolicyService {
+    rpc Apply(ksdk.access.ResourceImagePolicyActionApplyArgsDTO) returns (ksdk.access.ResourceImagePolicyActionApplyResponseDTO);
+    rpc Get(ksdk.access.ResourceImagePolicyActionGetArgsDTO) returns (ksdk.access.ResourceImagePolicyActionGetResponseDTO);
+    rpc List(ksdk.access.ResourceImagePolicyActionListArgsDTO) returns (ksdk.access.ResourceImagePolicyActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceImagePolicyActionDeleteArgsDTO) returns (ksdk.access.ResourceImagePolicyActionDeleteResponseDTO);
+}
+
 service ContainerService {
     rpc Apply(ksdk.access.ResourceContainerActionApplyArgsDTO) returns (ksdk.access.ResourceContainerActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceContainerActionGetArgsDTO) returns (ksdk.access.ResourceContainerActionGetResponseDTO);

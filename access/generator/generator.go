@@ -264,6 +264,9 @@ type ResourceSchema struct {
 	// ApplyAuditKey is the AuditKey of the synthesized apply, for a resource whose
 	// key alone does not say what an apply changed. Default: the key.
 	ApplyAuditKey StringOrArray `json:"apply_audit_key,omitempty"`
+	// DeleteResponse are fields the synthesized delete answers with besides the key. The
+	// generated store leaves them empty; the resource's hand-written Service sets them.
+	DeleteResponse []ActionArg `json:"delete_response,omitempty"`
 }
 
 // deliveryFields are the apply response fields schema.delivery adds.
@@ -408,7 +411,7 @@ func (d *Definition) ExpandResourceSchemas() {
 // synthesizeCRUD builds the standard create/get/list/delete actions for a
 // resource schema. The full object is the schema's fields; create takes only the
 // settable (non-readonly) fields but returns the object; get takes the key and
-// returns the object; delete takes and echoes the key; list returns the objects
+// returns the object; delete takes and echoes the key (plus DeleteResponse); list returns the objects
 // as `repeated <GetResponseDTO>` (the get response IS the object, reused as the
 // list element — see the []obj: convention in goTypeToProtoType).
 func synthesizeCRUD(resourceName string, s *ResourceSchema) []Action {
@@ -470,7 +473,7 @@ func buildVerb(resourceName string, s *ResourceSchema, verb string) Action {
 		if s.hasRevision() {
 			args = append(args, expectRevisionArg)
 		}
-		return Action{Name: "delete", CommandName: StringOrArray{"delete"}, Args: args, Response: &ActionResponse{Fields: []ActionArg{key}}}
+		return Action{Name: "delete", CommandName: StringOrArray{"delete"}, Args: args, Response: &ActionResponse{Fields: append([]ActionArg{key}, s.DeleteResponse...)}}
 	case "list":
 		objectDTO := fmt.Sprintf("Resource%sActionGetResponseDTO", toCamelCase(resourceName))
 		return Action{Name: "list", CommandName: StringOrArray{"list"}, Response: &ActionResponse{Fields: []ActionArg{{Name: "items", Type: "[]obj:" + objectDTO}}}}

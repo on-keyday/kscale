@@ -150,6 +150,17 @@ func RegisterWorkloadSecret(mgr *rpc.RPCManager, gd GateDeps, inner pb.WorkloadS
 	})
 }
 
+// RegisterImagePolicy wraps inner in ImagePolicyGated (authz + audit) and registers it.
+func RegisterImagePolicy(mgr *rpc.RPCManager, gd GateDeps, inner pb.ImagePolicyServiceServer) {
+	pb.RegisterImagePolicyServiceServer(mgr, &ImagePolicyGated{
+		Inner:      inner,
+		Controller: gd.Controller,
+		Resource:   gd.Resources[predefined.ResourceImagePolicy],
+		Root:       gd.Root,
+		Audit:      gd.Audit,
+	})
+}
+
 // RegisterContainer wraps inner in ContainerGated (authz + audit) and registers it.
 func RegisterContainer(mgr *rpc.RPCManager, gd GateDeps, inner pb.ContainerServiceServer) {
 	pb.RegisterContainerServiceServer(mgr, &ContainerGated{

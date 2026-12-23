@@ -1,0 +1,27 @@
+{
+    "name": "ImagePolicyManager",
+    "policy": "Allow",
+    "description": "Set which images containers may be declared with. Admin only, like container apply; a permission of its own, so that a role which only declares containers does not get it.",
+    "resource": "image_policy",
+    "action": [
+        "apply",
+        "get",
+        "list",
+        "delete"
+    ],
+    "or": [
+        {
+            "name": "CanManageImagePolicies",
+            "and": [
+                {
+                    "name": "UserAuthorityIsManager",
+                    "condition": "$user.authority.full_name suffix $env.authority.admin.ca.manager."
+                },
+                {
+                    "name": "UserHasAdminRole",
+                    "condition": "$user.roles list_contains `admin`"
+                }
+            ]
+        }
+    ]
+}

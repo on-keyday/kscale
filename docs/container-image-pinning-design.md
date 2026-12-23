@@ -131,6 +131,7 @@ Without credentials (public images) none of this is needed, so it can come last.
 
 Not covered: signatures (who built the image). A digest says that the nodes run the
 same image, not that it is the right one.
+Which registries, repositories and digests may be used at all: [image-policy.md](image-policy.md).
 
 ## References
 

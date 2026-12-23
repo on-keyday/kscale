@@ -117,6 +117,32 @@ func TestDumpOrderIsStableAcrossCalls(t *testing.T) {
 	}
 }
 
+type listedContainers struct {
+	pb.UnimplementedContainerServiceServer
+}
+
+func (*listedContainers) List(context.Context, *pbaccess.ResourceContainerActionListArgsDTO) (*pbaccess.ResourceContainerActionListResponseDTO, error) {
+	return &pbaccess.ResourceContainerActionListResponseDTO{Items: []*pbaccess.ResourceContainerActionGetResponseDTO{{Name: "a", Node: "*", Image: "registry.example/a"}}}, nil
+}
+
+// A dump has the image policies before the containers. Applied in that order, the
+// containers are checked against them; the other way round a container that they
+// do not allow would be declared.
+func TestDumpHasImagePoliciesBeforeContainers(t *testing.T) {
+	ctx, src, st := startSetCP(t)
+	if _, err := st.images.Apply(ctx, &pbaccess.ResourceImagePolicyActionApplyArgsDTO{Name: "z", Allow: []string{"registry.example/*"}}); err != nil {
+		t.Fatal(err)
+	}
+	dump, err := DumpDesired(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, container := strings.Index(dump, "- resource: image-policy\n"), strings.Index(dump, "- resource: container\n")
+	if policy < 0 || container < 0 || policy > container {
+		t.Errorf("image-policy at %d, container at %d:\n%s", policy, container, dump)
+	}
+}
+
 // dumpKeys is one resource's key values in the order the dump lists its entries.
 func dumpKeys(t *testing.T, dump, resource, key string) []string {
 	t.Helper()

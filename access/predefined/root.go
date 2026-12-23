@@ -105,6 +105,12 @@ func Resources() []access.ResourceTemplate {
 			ResourceWorkloadSecretActionList,
 			ResourceWorkloadSecretActionDelete,
 		}),
+		access.NewResourceTemplate("image_policy", nil, []access.Attribute{}, []access.Action{
+			ResourceImagePolicyActionApply,
+			ResourceImagePolicyActionGet,
+			ResourceImagePolicyActionList,
+			ResourceImagePolicyActionDelete,
+		}),
 		access.NewResourceTemplate("container", nil, []access.Attribute{}, []access.Action{
 			ResourceContainerActionApply,
 			ResourceContainerActionGet,
@@ -610,6 +616,25 @@ var ResourceWorkloadSecretActionList = access.NewAction("list", []string{})
 var ResourceWorkloadSecretActionDelete = access.NewAction("delete", []string{"name"})
 
 const ResourceWorkloadSecretActionDeleteArgName = "name"
+
+const ResourceImagePolicy = "image_policy"
+
+var ResourceImagePolicyActionApply = access.NewAction("apply", []string{"name", "allow", "expect_revision", "expect_absent"})
+
+const ResourceImagePolicyActionApplyArgName = "name"
+const ResourceImagePolicyActionApplyArgAllow = "allow"
+const ResourceImagePolicyActionApplyArgExpectRevision = "expect_revision"
+const ResourceImagePolicyActionApplyArgExpectAbsent = "expect_absent"
+
+var ResourceImagePolicyActionGet = access.NewAction("get", []string{"name"})
+
+const ResourceImagePolicyActionGetArgName = "name"
+
+var ResourceImagePolicyActionList = access.NewAction("list", []string{})
+var ResourceImagePolicyActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
+
+const ResourceImagePolicyActionDeleteArgName = "name"
+const ResourceImagePolicyActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceContainer = "container"
 
@@ -1828,6 +1853,36 @@ var PolicyExpectedNodeMonitor = policy.NewAndPolicy("ExpectedNodeMonitor",
 	),
 )
 
+var PolicyImagePolicyManager = policy.NewAndPolicy("ImagePolicyManager",
+	policy.MustParsePolicy("ResourceIsImagePolicy", "$resource.name == `image_policy`"),
+	policy.NewOrPolicy("ImagePolicyManagerActions",
+		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+	),
+	policy.NewOrPolicy("ImagePolicyManager",
+		policy.NewAndPolicy("CanManageImagePolicies",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasAdminRole", "$user.roles list_contains `admin`"),
+		),
+	),
+)
+
+var PolicyImagePolicyMonitor = policy.NewAndPolicy("ImagePolicyMonitor",
+	policy.MustParsePolicy("ResourceIsImagePolicy", "$resource.name == `image_policy`"),
+	policy.NewOrPolicy("ImagePolicyMonitorActions",
+		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
+		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+	),
+	policy.NewOrPolicy("ImagePolicyMonitor",
+		policy.NewAndPolicy("CanImagePolicyMonitor",
+			policy.MustParsePolicy("UserAuthorityIsManager", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
+			policy.MustParsePolicy("UserHasMonitorRole", "$user.roles list_contains `monitor`"),
+		),
+	),
+)
+
 var PolicyInterfaceManager = policy.NewAndPolicy("InterfaceManager",
 	policy.MustParsePolicy("ResourceIsInterface", "$resource.name == `interface`"),
 	policy.NewOrPolicy("InterfaceManagerActions",
@@ -2533,6 +2588,8 @@ func AllowPolicies() []access.Policy {
 		PolicyEdgeSiteMonitor,
 		PolicyExpectedNodeManager,
 		PolicyExpectedNodeMonitor,
+		PolicyImagePolicyManager,
+		PolicyImagePolicyMonitor,
 		PolicyInterfaceManager,
 		PolicyInterfaceMonitor,
 		PolicyL4RouteManager,
@@ -3268,6 +3325,34 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyExpectedNodeManager,
+			},
+		},
+	},
+	"image_policy": map[string]*access.PolicyList{
+		"apply": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyImagePolicyManager,
+			},
+		},
+		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyImagePolicyManager,
+				PolicyImagePolicyMonitor,
+			},
+		},
+		"list": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyImagePolicyManager,
+				PolicyImagePolicyMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyImagePolicyManager,
 			},
 		},
 	},

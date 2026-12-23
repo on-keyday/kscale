@@ -477,6 +477,25 @@ message ResourceHttpProxyActionRequestViaProxyArgsDTO {
     repeated string headers = 6;
 }
 
+message ResourceImagePolicyActionApplyArgsDTO {
+    string name = 1;
+    repeated string allow = 2;
+    uint64 expect_revision = 3;
+    bool expect_absent = 4;
+}
+
+message ResourceImagePolicyActionDeleteArgsDTO {
+    string name = 1;
+    uint64 expect_revision = 2;
+}
+
+message ResourceImagePolicyActionGetArgsDTO {
+    string name = 1;
+}
+
+message ResourceImagePolicyActionListArgsDTO {
+}
+
 message ResourceInterfaceActionApplyArgsDTO {
     string node = 1;
     string interface = 2;
@@ -1534,6 +1553,29 @@ message ResourceExpectedNodeActionListResponseDTO {
 message ResourceExpectedNodeActionRetireResponseDTO {
     string common_name = 1;
     bool certificate_revoked = 2;
+}
+
+message ResourceImagePolicyActionApplyResponseDTO {
+    string name = 1;
+    repeated string allow = 2;
+    repeated string outside = 3;
+    uint64 revision = 4;
+}
+
+message ResourceImagePolicyActionDeleteResponseDTO {
+    string name = 1;
+    string note = 2;
+}
+
+message ResourceImagePolicyActionGetResponseDTO {
+    string name = 1;
+    repeated string allow = 2;
+    repeated string outside = 3;
+    uint64 revision = 4;
+}
+
+message ResourceImagePolicyActionListResponseDTO {
+    repeated ResourceImagePolicyActionGetResponseDTO items = 1;
 }
 
 message ResourceInterfaceActionApplyResponseDTO {

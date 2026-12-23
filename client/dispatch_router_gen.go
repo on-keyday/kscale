@@ -38,6 +38,8 @@ func DispatchResource(ctx context.Context, src *wire.StreamSource, resource, act
 		return DispatchNodeFile(ctx, pb.NewNodeFileServiceClient(src), action, args)
 	case "workload-secret":
 		return DispatchWorkloadSecret(ctx, pb.NewWorkloadSecretServiceClient(src), action, args)
+	case "image-policy":
+		return DispatchImagePolicy(ctx, pb.NewImagePolicyServiceClient(src), action, args)
 	case "container":
 		return DispatchContainer(ctx, pb.NewContainerServiceClient(src), action, args)
 	case "l4-route":

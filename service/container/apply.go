@@ -14,10 +14,12 @@ import (
 // allowlist, malformed env file or secret references, CPU / memory limits below
 // their floors, an update deadline out of range, an unknown seccomp or
 // user namespace mode, a user that is not a uid), a DNS server that the container's
-// egress does not let it ask, and a node selector that picks no declared or connected
+// egress does not let it ask, an image that no image_policy allows (while there is one),
+// and a node selector that picks no declared or connected
 // workload node (checkNode), before it is stored, so the caller gets
 // the error instead of a desired entry that silently never converges. The agent
-// validates again on its side: this is feedback, not the enforcement point.
+// validates again on its side: this is feedback, not the enforcement point. For the image
+// policy it is the enforcement point: the agent does not know the policies.
 //
 // Limits that add up to more than a node has are not refused but noted in the
 // response (capacityNotes).
@@ -37,6 +39,14 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	}
 	if err := spec.CheckDNSReachable(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
+	// Also if the image is the one already declared: another change to the declaration
+	// makes a new container from it. A policy applied between this check and the store
+	// does not refuse this declaration; policyDiff then reports it like an older one.
+	if s.CheckImage != nil {
+		if err := s.CheckImage(req.Image); err != nil {
+			return nil, fmt.Errorf("container %q: %w", req.Name, err)
+		}
 	}
 	if err := s.peerPortConflict(req); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
