@@ -90,6 +90,9 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 
 	s.XdpAttachError = "sample0"
 
+	s.PathProbes = []PathProbeStat{{Dest: "198.51.100.11", State: "reachable", ProbeRTT: time.Millisecond, Loss: 0.5, SentTotal: 4, LostTotal: 2, LastSuccess: 1700000000}}
+	s.PathProbeError = "sample0"
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -451,6 +454,32 @@ func TestBgpStatProtoRoundTrip(t *testing.T) {
 		t.Errorf("FromProto did not round-trip")
 	}
 }
+func TestPathProbeStatProtoRoundTrip(t *testing.T) {
+	s := &PathProbeStat{}
+	s.Dest = "sample0"
+
+	s.State = "sample0"
+
+	s.ProbeRTT = time.Duration(10000000)
+
+	s.Loss = float64(math.Pi + 0)
+
+	s.SentTotal = uint64(10000000)
+
+	s.LostTotal = uint64(10000000)
+
+	s.LastSuccess = uint64(10000000)
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &PathProbeStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
 func TestL4lbStatAppendString(t *testing.T) {
 	s := &L4lbStat{}
 	s.SourceIPPacketCount = l4lbdrv.SrcIPCounts{
@@ -522,6 +551,9 @@ func TestL4lbStatAppendString(t *testing.T) {
 
 	s.XdpAttachError = "sample0"
 
+	s.PathProbes = []PathProbeStat{{Dest: "198.51.100.11", State: "reachable", ProbeRTT: time.Millisecond, Loss: 0.5, SentTotal: 4, LostTotal: 2, LastSuccess: 1700000000}}
+	s.PathProbeError = "sample0"
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -554,6 +586,12 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "XDP Attach Error: ") {
 		t.Errorf("AppendString output missing metric XDP Attach Error")
+	}
+	if !strings.Contains(output, "Path Probes: ") {
+		t.Errorf("AppendString output missing metric Path Probes")
+	}
+	if !strings.Contains(output, "Path Probe Error: ") {
+		t.Errorf("AppendString output missing metric Path Probe Error")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }
@@ -1014,6 +1052,48 @@ func TestBgpStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "BGP Left Out: ") {
 		t.Errorf("AppendString output missing metric BGP Left Out")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestPathProbeStatAppendString(t *testing.T) {
+	s := &PathProbeStat{}
+	s.Dest = "sample0"
+
+	s.State = "sample0"
+
+	s.ProbeRTT = time.Duration(10000000)
+
+	s.Loss = float64(math.Pi + 0)
+
+	s.SentTotal = uint64(10000000)
+
+	s.LostTotal = uint64(10000000)
+
+	s.LastSuccess = uint64(10000000)
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Destination: ") {
+		t.Errorf("AppendString output missing metric Destination")
+	}
+	if !strings.Contains(output, "State: ") {
+		t.Errorf("AppendString output missing metric State")
+	}
+	if !strings.Contains(output, "RTT: ") {
+		t.Errorf("AppendString output missing metric RTT")
+	}
+	if !strings.Contains(output, "Loss: ") {
+		t.Errorf("AppendString output missing metric Loss")
+	}
+	if !strings.Contains(output, "Sent Total: ") {
+		t.Errorf("AppendString output missing metric Sent Total")
+	}
+	if !strings.Contains(output, "Lost Total: ") {
+		t.Errorf("AppendString output missing metric Lost Total")
+	}
+	if !strings.Contains(output, "Last Success: ") {
+		t.Errorf("AppendString output missing metric Last Success")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

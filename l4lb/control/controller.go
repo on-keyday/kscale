@@ -30,6 +30,7 @@ import (
 	"github.com/on-keyday/kscale/dataplane"
 
 	"github.com/on-keyday/kscale/l4lb/l4lbdrv"
+	"github.com/on-keyday/kscale/l4lb/pathprobe"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/stat"
 )
@@ -221,6 +222,9 @@ type Controller struct {
 	bgpDrainWait   time.Duration
 	bgpDrainSettle time.Duration
 	bgpForwarding  *xdpForwarding
+
+	// probes measures the paths to the destinations (pathprobe.go).
+	probes *pathprobe.Prober
 }
 
 // objectIdentity is what a driver was built from: the object paths and pin dir,
@@ -471,6 +475,10 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 		bgpDrainSettle: time.Second,
 	}
 	c.bgpForwarding = &xdpForwarding{c: c}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	c.probes = pathprobe.New(c.probeTargets, logger)
 	return c
 }
 
@@ -660,6 +668,7 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 			return nil
 		}
 	}
+	probes, probeErr := c.probes.Stat()
 	newStat := stat.L4lbStat{
 		EbpfStats:                           *counters,
 		SourceIPPacketCount:                 *ips,
@@ -671,6 +680,8 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		FragNeededForwardTotal:              fnForwarded,
 		FragNeededDropTotal:                 fnDropped,
 		XdpAttachError:                      c.attachProblemLocked(),
+		PathProbes:                          probes,
+		PathProbeError:                      probeErr,
 	}
 	c.promMetrics.L4lbEbpfEnabled = true
 	c.promMetrics.UpdateL4lbStat(&newStat)

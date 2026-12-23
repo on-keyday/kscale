@@ -2,7 +2,8 @@
     "appended_categories": ["workload", "dp_object", "build", "bgp", "process"],
     "nested_categories": [
         "interface_spec",
-        "pressure"
+        "pressure",
+        "path_probe"
     ],
     "imports": [
         "net/netip",

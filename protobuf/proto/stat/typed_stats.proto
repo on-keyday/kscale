@@ -23,6 +23,8 @@ message L4lbStat {
     uint64 frag_needed_forward_total = 8;
     uint64 frag_needed_drop_total = 9;
     string xdp_attach_error = 10;
+    repeated PathProbeStat path_probes = 11;
+    string path_probe_error = 12;
 }
 
 message ConnectionStat {
@@ -231,6 +233,16 @@ message BgpStat {
     string bgp_last_error = 3;
     StringList bgp_announced = 4;
     StringList bgp_left_out = 5;
+}
+
+message PathProbeStat {
+    string dest = 1;
+    string state = 2;
+    int64 probe_rtt = 3;
+    double loss = 4;
+    uint64 sent_total = 5;
+    uint64 lost_total = 6;
+    uint64 last_success = 7;
 }
 
 // Stats is the wire envelope for the `stats` admin response.

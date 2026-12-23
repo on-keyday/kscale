@@ -244,6 +244,10 @@ def prometheus_support_methods(statMetrics :dict,categories :dict) -> str:
     prometheus = statMetrics.get("prometheus", [])
     metrics = statMetrics.get("metrics", [])
     prom_converts = statMetrics.get("prometheus_converts", [])
+    names = [m["name"] for m in metrics]
+    duplicates = {n for n in names if names.count(n) > 1}
+    if duplicates: # source_metric names a metric by it alone, whatever the category
+        raise ValueError(f"metric names defined more than once: {sorted(duplicates)}")
     metrics = {m["name"]:m for m in metrics}
     prom_converts = {p["name"]:p for p in prom_converts}
     mergedInfo = {}

@@ -1,7 +1,7 @@
 # L4lb stat fields added after the first four, in the order they were added:
 # per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map), the port
 # filter's drop count, per-source QUIC long header counts, the ICMP Fragmentation
-# Needed counts, what is wrong with the XDP attachment.
+# Needed counts, what is wrong with the XDP attachment, the path probes.
 #
 # Kept in its own file, sorted after stat_metrics.json, because L4lbStat proto
 # field numbers follow the order metrics are loaded (files in name order):
@@ -134,6 +134,68 @@ metrics:
         display_name: XDP Attach Error
         type: string
         category: l4lb
+    # Whether packets encapsulated as the balancer does it arrive at each
+    # destination, measured from this front (l4lb/pathprobe): an entry per
+    # destination. path_probe_error: why none is measured, or the last error in
+    # sending; empty: nothing. /metrics has them from pathprobe.Prober itself.
+    -
+        name: path_probes
+        display_name: Path Probes
+        type: '[]PathProbeStat'
+        proto_type: repeated PathProbeStat
+        category: l4lb
+        to_proto: '{ tmp := make([]*pbstat.PathProbeStat, len($src)); for i := range $src { tmp[i] = $src[i].ToProto() }; $dst = tmp }'
+        from_proto: '{ tmp := make([]PathProbeStat, len($src)); for i := range $src { if $src[i] != nil { tmp[i].FromProto($src[i]) } }; $dst = tmp }'
+        sample_value:
+            - '[]PathProbeStat{{Dest: "198.51.100.11", State: "reachable", ProbeRTT: time.Millisecond, Loss: 0.5, SentTotal: 4, LostTotal: 2, LastSuccess: 1700000000}}'
+            - '[]PathProbeStat{{Dest: "198.51.100.12", State: "unreachable", Loss: 1, SentTotal: 4, LostTotal: 4}}'
+    -
+        name: path_probe_error
+        display_name: Path Probe Error
+        type: string
+        category: l4lb
+    -
+        name: dest
+        display_name: Destination
+        type: string
+        category: path_probe
+    # unknown (too few probes yet), reachable, or unreachable (the last ones in a
+    # row were all lost).
+    -
+        name: state
+        display_name: State
+        type: string
+        category: path_probe
+    # The mean over the answered ones of the last minute's probes; 0: none.
+    -
+        name: probe_rtt
+        display_name: RTT
+        long_name: ProbeRTT
+        type: time.Duration
+        category: path_probe
+    # The lost part of the last minute's probes, 0 to 1.
+    -
+        name: loss
+        display_name: Loss
+        type: float64
+        category: path_probe
+        string_format: fmt.Sprintf("%.1f%%", $src*100)
+    -
+        name: sent_total
+        display_name: Sent Total
+        type: uint64
+        category: path_probe
+    -
+        name: lost_total
+        display_name: Lost Total
+        type: uint64
+        category: path_probe
+    # Unix time in seconds; 0: never since the agent started to probe it.
+    -
+        name: last_success
+        display_name: Last Success
+        type: uint64
+        category: path_probe
 
 prometheus:
     - 

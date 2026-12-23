@@ -175,6 +175,24 @@ const StatFragNeededDropTotal = "frag_needed_drop_total"
 
 const StatXdpAttachError = "xdp_attach_error"
 
+const StatPathProbes = "path_probes"
+
+const StatPathProbeError = "path_probe_error"
+
+const StatDest = "dest"
+
+const StatState = "state"
+
+const StatProbeRTT = "probe_rtt"
+
+const StatLoss = "loss"
+
+const StatSentTotal = "sent_total"
+
+const StatLostTotal = "lost_total"
+
+const StatLastSuccess = "last_success"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
@@ -186,6 +204,8 @@ var StatMetricsL4lb = []string{
 	StatFragNeededForwardTotal,
 	StatFragNeededDropTotal,
 	StatXdpAttachError,
+	StatPathProbes,
+	StatPathProbeError,
 }
 
 var StatMetricsConnection = []string{
@@ -311,6 +331,16 @@ var StatMetricsBgp = []string{
 	StatBgpLastError,
 	StatBgpAnnounced,
 	StatBgpLeftOut,
+}
+
+var StatMetricsPathProbe = []string{
+	StatDest,
+	StatState,
+	StatProbeRTT,
+	StatLoss,
+	StatSentTotal,
+	StatLostTotal,
+	StatLastSuccess,
 }
 
 func AppendSourceIPPacketCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
@@ -868,6 +898,69 @@ func AppendXdpAttachErrorString(buf *strings.Builder, indent string, value strin
 	buf.WriteString("\n")
 }
 
+func AppendPathProbesString(buf *strings.Builder, indent string, value []PathProbeStat) {
+	buf.WriteString(indent)
+	buf.WriteString("Path Probes: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendPathProbeErrorString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Path Probe Error: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendDestString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Destination: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendStateString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("State: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendProbeRTTString(buf *strings.Builder, indent string, value time.Duration) {
+	buf.WriteString(indent)
+	buf.WriteString("RTT: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendLossString(buf *strings.Builder, indent string, value float64) {
+	buf.WriteString(indent)
+	buf.WriteString("Loss: ")
+	buf.WriteString(fmt.Sprintf("%.1f%%", value*100))
+	buf.WriteString("\n")
+}
+
+func AppendSentTotalString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Sent Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendLostTotalString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Lost Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendLastSuccessString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Last Success: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
@@ -879,6 +972,8 @@ type L4lbStat struct {
 	FragNeededForwardTotal              uint64                             `json:"frag_needed_forward_total"`
 	FragNeededDropTotal                 uint64                             `json:"frag_needed_drop_total"`
 	XdpAttachError                      string                             `json:"xdp_attach_error"`
+	PathProbes                          []PathProbeStat                    `json:"path_probes"`
+	PathProbeError                      string                             `json:"path_probe_error"`
 }
 
 type ConnectionStat struct {
@@ -1006,6 +1101,16 @@ type BgpStat struct {
 	BgpLeftOut   []string `json:"bgp_left_out"`
 }
 
+type PathProbeStat struct {
+	Dest        string        `json:"dest"`
+	State       string        `json:"state"`
+	ProbeRTT    time.Duration `json:"probe_rtt"`
+	Loss        float64       `json:"loss"`
+	SentTotal   uint64        `json:"sent_total"`
+	LostTotal   uint64        `json:"lost_total"`
+	LastSuccess uint64        `json:"last_success"`
+}
+
 func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if other == nil {
 		return false
@@ -1095,6 +1200,12 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if s.XdpAttachError != other.XdpAttachError {
 		return false
 	}
+	if !slices.Equal(s.PathProbes, other.PathProbes) {
+		return false
+	}
+	if s.PathProbeError != other.PathProbeError {
+		return false
+	}
 	return true
 }
 
@@ -1109,6 +1220,8 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendFragNeededForwardTotalString(buf, indent, s.FragNeededForwardTotal)
 	AppendFragNeededDropTotalString(buf, indent, s.FragNeededDropTotal)
 	AppendXdpAttachErrorString(buf, indent, s.XdpAttachError)
+	AppendPathProbesString(buf, indent, s.PathProbes)
+	AppendPathProbeErrorString(buf, indent, s.PathProbeError)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {
@@ -1571,4 +1684,42 @@ func (s *BgpStat) AppendString(buf *strings.Builder, indent string) {
 	AppendBgpLastErrorString(buf, indent, s.BgpLastError)
 	AppendBgpAnnouncedString(buf, indent, s.BgpAnnounced)
 	AppendBgpLeftOutString(buf, indent, s.BgpLeftOut)
+}
+
+func (s *PathProbeStat) Equal(other *PathProbeStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.Dest != other.Dest {
+		return false
+	}
+	if s.State != other.State {
+		return false
+	}
+	if s.ProbeRTT != other.ProbeRTT {
+		return false
+	}
+	if s.Loss != other.Loss {
+		return false
+	}
+	if s.SentTotal != other.SentTotal {
+		return false
+	}
+	if s.LostTotal != other.LostTotal {
+		return false
+	}
+	if s.LastSuccess != other.LastSuccess {
+		return false
+	}
+	return true
+}
+
+func (s *PathProbeStat) AppendString(buf *strings.Builder, indent string) {
+	AppendDestString(buf, indent, s.Dest)
+	AppendStateString(buf, indent, s.State)
+	AppendProbeRTTString(buf, indent, s.ProbeRTT)
+	AppendLossString(buf, indent, s.Loss)
+	AppendSentTotalString(buf, indent, s.SentTotal)
+	AppendLostTotalString(buf, indent, s.LostTotal)
+	AppendLastSuccessString(buf, indent, s.LastSuccess)
 }

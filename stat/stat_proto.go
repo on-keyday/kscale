@@ -46,6 +46,14 @@ func (s *L4lbStat) ToProto() *pbstat.L4LbStat {
 	out.FragNeededForwardTotal = s.FragNeededForwardTotal
 	out.FragNeededDropTotal = s.FragNeededDropTotal
 	out.XdpAttachError = s.XdpAttachError
+	{
+		tmp := make([]*pbstat.PathProbeStat, len(s.PathProbes))
+		for i := range s.PathProbes {
+			tmp[i] = s.PathProbes[i].ToProto()
+		}
+		out.PathProbes = tmp
+	}
+	out.PathProbeError = s.PathProbeError
 	return out
 }
 
@@ -77,6 +85,16 @@ func (s *L4lbStat) FromProto(in *pbstat.L4LbStat) {
 	s.FragNeededForwardTotal = in.FragNeededForwardTotal
 	s.FragNeededDropTotal = in.FragNeededDropTotal
 	s.XdpAttachError = in.XdpAttachError
+	{
+		tmp := make([]PathProbeStat, len(in.PathProbes))
+		for i := range in.PathProbes {
+			if in.PathProbes[i] != nil {
+				tmp[i].FromProto(in.PathProbes[i])
+			}
+		}
+		s.PathProbes = tmp
+	}
+	s.PathProbeError = in.PathProbeError
 }
 
 func (s *ConnectionStat) ToProto() *pbstat.ConnectionStat {
@@ -668,4 +686,29 @@ func (s *BgpStat) FromProto(in *pbstat.BgpStat) {
 	if in.BgpLeftOut != nil {
 		s.BgpLeftOut = append([]string(nil), in.BgpLeftOut.Items...)
 	}
+}
+
+func (s *PathProbeStat) ToProto() *pbstat.PathProbeStat {
+	out := &pbstat.PathProbeStat{}
+	out.Dest = s.Dest
+	out.State = s.State
+	out.ProbeRtt = int64(s.ProbeRTT)
+	out.Loss = s.Loss
+	out.SentTotal = s.SentTotal
+	out.LostTotal = s.LostTotal
+	out.LastSuccess = s.LastSuccess
+	return out
+}
+
+func (s *PathProbeStat) FromProto(in *pbstat.PathProbeStat) {
+	if in == nil {
+		return
+	}
+	s.Dest = in.Dest
+	s.State = in.State
+	s.ProbeRTT = time.Duration(in.ProbeRtt)
+	s.Loss = in.Loss
+	s.SentTotal = in.SentTotal
+	s.LostTotal = in.LostTotal
+	s.LastSuccess = in.LastSuccess
 }

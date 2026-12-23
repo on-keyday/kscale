@@ -1,0 +1,51 @@
+config.go.package = "wire"
+
+# The frames of the l4lb's path probe (l4lb/pathprobe): what a front sends to a
+# destination, and what that node's kernel answers. The outer headers are those
+# lb_main in l4lb/c/lb.c puts on what it forwards.
+
+# RFC 791 3.1, without options.
+format IPv4Header:
+    version         :u4
+    ihl             :u4
+    tos             :u8
+    total_length    :u16
+    identification  :u16
+    reserved        :u1
+    dont_fragment   :u1
+    more_fragments  :u1
+    fragment_offset :u13
+    ttl             :u8
+    protocol        :u8
+    checksum        :u16
+    source          :[4]u8
+    destination     :[4]u8
+
+format EthernetHeader:
+    destination :[6]u8
+    source      :[6]u8
+    ether_type  :u16
+
+# ICMP echo request / reply (RFC 792). The data is a random challenge, which the
+# reply repeats, and zeros up to the size to be probed.
+format Echo:
+    type       :u8
+    code       :u8
+    checksum   :u16
+    identifier :u16
+    sequence   :u16
+    challenge  :[16]u8
+    padding    :[..]u8
+
+# IPv4 in IPv4 (RFC 2003).
+format Request:
+    ethernet :EthernetHeader
+    outer    :IPv4Header
+    inner    :IPv4Header
+    echo     :Echo
+
+# The reply is not encapsulated: it leaves the node as a reply to a client does.
+format Reply:
+    ethernet :EthernetHeader
+    ip       :IPv4Header
+    echo     :Echo

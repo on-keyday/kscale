@@ -137,16 +137,18 @@ func (p *StringList) Append(w []byte) ([]byte, error) {
 }
 
 type L4LbStat struct {
-	SrcIps                   []byte `json:"src_ips,omitempty"`
-	PacketSizes              []byte `json:"packet_sizes,omitempty"`
-	IsnLeastSignificantBytes []byte `json:"isn_least_significant_bytes,omitempty"`
-	EbpfStats                []byte `json:"ebpf_stats,omitempty"`
-	SrcSynIps                []byte `json:"src_syn_ips,omitempty"`
-	PortFilterDropTotal      uint64 `json:"port_filter_drop_total,omitempty"`
-	QuicLongHeaders          []byte `json:"quic_long_headers,omitempty"`
-	FragNeededForwardTotal   uint64 `json:"frag_needed_forward_total,omitempty"`
-	FragNeededDropTotal      uint64 `json:"frag_needed_drop_total,omitempty"`
-	XdpAttachError           string `json:"xdp_attach_error,omitempty"`
+	SrcIps                   []byte           `json:"src_ips,omitempty"`
+	PacketSizes              []byte           `json:"packet_sizes,omitempty"`
+	IsnLeastSignificantBytes []byte           `json:"isn_least_significant_bytes,omitempty"`
+	EbpfStats                []byte           `json:"ebpf_stats,omitempty"`
+	SrcSynIps                []byte           `json:"src_syn_ips,omitempty"`
+	PortFilterDropTotal      uint64           `json:"port_filter_drop_total,omitempty"`
+	QuicLongHeaders          []byte           `json:"quic_long_headers,omitempty"`
+	FragNeededForwardTotal   uint64           `json:"frag_needed_forward_total,omitempty"`
+	FragNeededDropTotal      uint64           `json:"frag_needed_drop_total,omitempty"`
+	XdpAttachError           string           `json:"xdp_attach_error,omitempty"`
+	PathProbes               []*PathProbeStat `json:"path_probes,omitempty"`
+	PathProbeError           string           `json:"path_probe_error,omitempty"`
 }
 
 func (p *L4LbStat) Read(data io.Reader) error {
@@ -220,6 +222,25 @@ func (p *L4LbStat) Read(data io.Reader) error {
 				return fmt.Errorf("field XdpAttachError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.XdpAttachError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PathProbes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PathProbeStat
+				tmp = new(PathProbeStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.PathProbes = append(p.PathProbes, tmp)
+			}
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PathProbeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PathProbeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -297,6 +318,25 @@ func (p *L4LbStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field XdpAttachError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.XdpAttachError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PathProbes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PathProbeStat
+				tmp = new(PathProbeStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.PathProbes = append(p.PathProbes, tmp)
+			}
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PathProbeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PathProbeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -371,6 +411,25 @@ func (p *L4LbStat) Decode(data []byte) error {
 				return fmt.Errorf("field XdpAttachError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.XdpAttachError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 11:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PathProbes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *PathProbeStat
+				tmp = new(PathProbeStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.PathProbes = append(p.PathProbes, tmp)
+			}
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PathProbeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PathProbeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -468,6 +527,32 @@ func (p *L4LbStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(11)
+	for _, v := range p.PathProbes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.PathProbeError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PathProbeError))})
+		field.SetValueData([]byte(p.PathProbeError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -555,6 +640,32 @@ func (p *L4LbStat) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.XdpAttachError))})
 		field.SetValueData([]byte(p.XdpAttachError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	for _, v := range p.PathProbes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.PathProbeError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PathProbeError))})
+		field.SetValueData([]byte(p.PathProbeError))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -664,6 +775,36 @@ func (p *L4LbStat) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.XdpAttachError))})
 		field.SetValueData([]byte(p.XdpAttachError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	for _, v := range p.PathProbes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.PathProbeError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PathProbeError))})
+		field.SetValueData([]byte(p.PathProbeError))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -10192,6 +10333,393 @@ func (p *BgpStat) Append(w []byte) ([]byte, error) {
 			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
 			field.SetValueData(mBuf)
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type PathProbeStat struct {
+	Dest        string  `json:"dest,omitempty"`
+	State       string  `json:"state,omitempty"`
+	ProbeRtt    int64   `json:"probe_rtt,omitempty"`
+	Loss        float64 `json:"loss,omitempty"`
+	SentTotal   uint64  `json:"sent_total,omitempty"`
+	LostTotal   uint64  `json:"lost_total,omitempty"`
+	LastSuccess uint64  `json:"last_success,omitempty"`
+}
+
+func (p *PathProbeStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Dest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Dest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field State unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.State = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ProbeRtt unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ProbeRtt = int64((*val).Value)
+		case 4:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Loss unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Loss = math.Float64frombits((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SentTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SentTotal = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LostTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LostTotal = uint64((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastSuccess unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastSuccess = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PathProbeStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Dest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Dest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field State unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.State = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ProbeRtt unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ProbeRtt = int64((*val).Value)
+		case 4:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Loss unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Loss = math.Float64frombits((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SentTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SentTotal = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LostTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LostTotal = uint64((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastSuccess unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastSuccess = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *PathProbeStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Dest unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Dest = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field State unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.State = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ProbeRtt unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ProbeRtt = int64((*val).Value)
+		case 4:
+			val := field.Value64()
+			if val == nil {
+				return fmt.Errorf("field Loss unexpected wire type. expect Fixed64 but got %s", field.Tag.Type())
+			}
+			p.Loss = math.Float64frombits((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field SentTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.SentTotal = uint64((*val).Value)
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LostTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LostTotal = uint64((*val).Value)
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastSuccess unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastSuccess = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *PathProbeStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Dest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Dest))})
+		field.SetValueData([]byte(p.Dest))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.State) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.State))})
+		field.SetValueData([]byte(p.State))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ProbeRtt != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ProbeRtt)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Loss != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Loss)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.SentTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SentTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.LostTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LostTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.LastSuccess != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastSuccess)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PathProbeStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Dest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Dest))})
+		field.SetValueData([]byte(p.Dest))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.State) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.State))})
+		field.SetValueData([]byte(p.State))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ProbeRtt != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ProbeRtt)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Loss != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Loss)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.SentTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SentTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.LostTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LostTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.LastSuccess != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastSuccess)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *PathProbeStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Dest) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Dest))})
+		field.SetValueData([]byte(p.Dest))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.State) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.State))})
+		field.SetValueData([]byte(p.State))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.ProbeRtt != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ProbeRtt)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.Loss != 0 {
+		field.Tag.SetType(wire.WireType_Fixed64)
+		field.SetValue64(wire.Fixed64{Value: math.Float64bits(p.Loss)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.SentTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.SentTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.LostTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LostTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.LastSuccess != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastSuccess)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

@@ -28,6 +28,7 @@ import (
 
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
+	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/l4lb/control"
 	"github.com/on-keyday/kscale/l4lb/l4lbdrv"
@@ -102,6 +103,12 @@ func main() {
 	// time. With nothing attached it sends Cease, and the router drops the
 	// routes at once instead of at hold expiry (control.Controller.CloseBGP).
 	defer ctrl.CloseBGP()
+	if *driverKind == "l4lb" {
+		go func() {
+			defer safe.Recover(logger, "path probes")
+			ctrl.RunPathProbes(ctx)
+		}()
+	}
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,
 		DataDir:      *dataDir,
