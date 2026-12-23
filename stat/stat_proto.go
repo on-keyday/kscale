@@ -314,6 +314,8 @@ func (s *PopcacheStat) ToProto() *pbstat.PopcacheStat {
 	out.WasmStateBytes = s.PopcacheStats.WasmStateBytes
 	out.WasmStateEvictionsTotal = s.PopcacheStats.WasmStateEvictionsTotal
 	out.WasmStateTooLargeTotal = s.PopcacheStats.WasmStateTooLargeTotal
+	out.GeolocAsnBuildTimestamp = s.PopcacheStats.GeolocAsnBuildTimestamp
+	out.GeolocCityBuildTimestamp = s.PopcacheStats.GeolocCityBuildTimestamp
 	return out
 }
 
@@ -357,6 +359,8 @@ func (s *PopcacheStat) FromProto(in *pbstat.PopcacheStat) {
 	s.PopcacheStats.WasmStateBytes = in.WasmStateBytes
 	s.PopcacheStats.WasmStateEvictionsTotal = in.WasmStateEvictionsTotal
 	s.PopcacheStats.WasmStateTooLargeTotal = in.WasmStateTooLargeTotal
+	s.PopcacheStats.GeolocAsnBuildTimestamp = in.GeolocAsnBuildTimestamp
+	s.PopcacheStats.GeolocCityBuildTimestamp = in.GeolocCityBuildTimestamp
 }
 
 func (s *DnsStat) ToProto() *pbstat.DnsStat {

@@ -115,6 +115,8 @@ message PopcacheStat {
     uint64 wasm_state_bytes = 34;
     uint64 wasm_state_evictions_total = 35;
     uint64 wasm_state_too_large_total = 36;
+    uint64 geoloc_asn_build_timestamp = 37;
+    uint64 geoloc_city_build_timestamp = 38;
 }
 
 message DnsStat {

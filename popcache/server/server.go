@@ -119,7 +119,7 @@ type Server struct {
 	requestLog     reqlog.Sink
 	requestLogNode string
 	connTracker    *reqlog.ConnTracker
-	geo            edge.GeoLocator
+	geo            *geoLocator
 	// debugPrefix, if set before Start, is the secret path under which the
 	// debug endpoints answer (<prefix>/statusz ...); empty = they don't exist.
 	debugPrefix string
@@ -306,6 +306,14 @@ func (s *Server) syncStateMetrics() {
 	s.stateSynced = st
 }
 
+// FileReceived is called after name was written to the file store (Config.FileDir).
+func (s *Server) FileReceived(name string) { s.geo.fileReceived(name) }
+
+func (s *Server) syncGeolocMetrics() {
+	s.connStat.SetGeolocAsnBuildTimestamp(s.geo.asn.buildEpoch())
+	s.connStat.SetGeolocCityBuildTimestamp(s.geo.city.buildEpoch())
+}
+
 func (s *Server) sendMetrics(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -326,6 +334,7 @@ func (s *Server) sendMetrics(ctx context.Context) {
 			}
 			s.syncCacheMetrics()
 			s.syncStateMetrics()
+			s.syncGeolocMetrics()
 			metricsCopy := s.connStat.GetMetrics()
 			originURL := s.originURL.Load()
 			ps := stat.PopcacheStat{
@@ -373,10 +382,9 @@ func NewServer(config Config, logger *slog.Logger) (*Server, error) {
 	c := cache.NewCacheWithLimits(config.CacheLimits)
 	conf := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
 	rt := wazero.NewRuntimeWithConfig(context.Background(), conf)
-	// Load the geoip databases from the node-local file store, if present, and
-	// hand the edge computer a GeoLocator for the module-facing geoloc_lookup.
-	// Absent databases -> nil -> geoloc_lookup reports "not found".
-	geo := loadGeoLocator(config.FileDir, logger.With("component", "geoloc"))
+	// The geoip databases in the node-local file store, for geoloc_lookup and the
+	// request log. FileReceived loads those that arrive later.
+	geo := newGeoLocator(config.FileDir, logger.With("component", "geoloc"))
 	ec, err := edge.NewEdgeComputing(rt, 100*time.Millisecond, logger.With("component", "edge_computer"), geo)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create edge computing instance: %w", err)

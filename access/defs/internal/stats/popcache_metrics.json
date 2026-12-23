@@ -327,6 +327,38 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_popcache_geoloc_asn_build_timestamp",
+            "help": "Popcache metric geoloc_asn_build_timestamp",
+            "long_name": "PopcacheGeolocAsnBuildTimestamp",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.GeolocAsnBuildTimestamp)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_popcache_geoloc_city_build_timestamp",
+            "help": "Popcache metric geoloc_city_build_timestamp",
+            "long_name": "PopcacheGeolocCityBuildTimestamp",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "popcache_stats",
+            "optional": true,
+            "optional_condtition": "$self.PopcacheEnabled",
+            "to_prometheus": "$dst = uint64($src.GeolocCityBuildTimestamp)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

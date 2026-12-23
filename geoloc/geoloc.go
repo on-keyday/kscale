@@ -1,337 +1,116 @@
+// Package geoloc reads the geoip databases (MaxMind DB format) popcache looks
+// source addresses up in. It does not obtain them: docs/geoloc.md.
 package geoloc
 
 import (
-	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"errors"
 	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
 	"net/netip"
-	"os"
-	"path/filepath"
-	"runtime"
-	"slices"
 	"time"
 
-	"github.com/google/go-github/github"
 	"github.com/oschwald/geoip2-golang/v2"
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
-type GeoLocation struct {
-	ASN  *geoip2.ASN  `json:"asn,omitempty"`
-	City *geoip2.City `json:"city,omitempty"`
+// Location is what the databases say about an address. A field is nil when its
+// database gave no answer.
+type Location struct {
+	ASN  *geoip2.ASN
+	City *geoip2.City
 }
 
-type FetchInfo struct {
-	Name      string `json:"name"`
-	Url       string `json:"url"`
-	SavedPath string `json:"saved_path,omitempty"`
+// Digest identifies a database's content.
+type Digest [sha256.Size]byte
+
+// Database is one opened database whose records are of type T. It lives in
+// memory only and needs no Close: a lookup still running on a database that was
+// replaced keeps it alive, and the garbage collector takes it afterwards.
+type Database[T any] struct {
+	reader *geoip2.Reader
+	lookup func(*geoip2.Reader, netip.Addr) (*T, error)
+	digest Digest
 }
 
-type GeoLocationInfo struct {
-	asn  *geoip2.Reader
-	city *geoip2.Reader
-
-	originalInfo []*FetchInfo
+// OpenASN opens an ASN database, OpenCity a City one. Both read the whole
+// database first and refuse one with a record a lookup could not decode, so a
+// damaged file is found here and not by requests. data must not change afterwards.
+func OpenASN(data []byte) (*Database[geoip2.ASN], error) {
+	return open(data, (*geoip2.Reader).ASN)
 }
 
-func (g *GeoLocationInfo) GeoLocation(ip netip.Addr) (*GeoLocation, error) {
-	asn, err := g.ASN(ip)
+func OpenCity(data []byte) (*Database[geoip2.City], error) {
+	return open(data, (*geoip2.Reader).City)
+}
+
+func open[T any](data []byte, lookup func(*geoip2.Reader, netip.Addr) (*T, error)) (db *Database[T], err error) {
+	// The file comes from outside: a panic it causes in the parser becomes an error.
+	// (Not running out of memory: a record can declare a huge array.)
+	defer func() {
+		if r := recover(); r != nil {
+			db, err = nil, fmt.Errorf("reading the database panicked: %v", r)
+		}
+	}()
+	reader, err := geoip2.OpenBytes(data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to lookup ASN for %s: %w", ip, err)
+		return nil, err
 	}
+	// Refuses a database of another type (a City file under the ASN file's name).
+	if _, err := lookup(reader, netip.IPv4Unspecified()); err != nil {
+		return nil, err
+	}
+	if err := checkRecords[T](data); err != nil {
+		return nil, err
+	}
+	return &Database[T]{reader: reader, lookup: lookup, digest: sha256.Sum256(data)}, nil
+}
 
-	city, err := g.City(ip)
+// checkRecords decodes every record the search tree leads to, each one once
+// (many networks share a record). maxminddb's Verify is not used: it is documented
+// to refuse some databases that lookups can read.
+//
+// The walk follows paths, not nodes, so a small file whose nodes share subtrees could
+// keep it busy forever. It is therefore bounded, and it asks for every leaf, also
+// the empty and aliased ones, because the walk would pass over those without
+// returning here. A tree of n nodes has n+1 leaves; the usual three aliases of the
+// IPv4 subtree make that at most four times as many.
+func checkRecords[T any](data []byte) error {
+	r, err := maxminddb.OpenBytes(data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to lookup City for %s: %w", ip, err)
+		return err
 	}
-
-	return &GeoLocation{
-		ASN:  asn,
-		City: city,
-	}, nil
-}
-
-func (g *GeoLocationInfo) ASN(ip netip.Addr) (*geoip2.ASN, error) {
-	if g.asn == nil {
-		return nil, fmt.Errorf("ASN database not loaded")
-	}
-	record, err := g.asn.ASN(ip)
-	if err != nil {
-		return nil, fmt.Errorf("failed to lookup ASN for %s: %w", ip, err)
-	}
-	return record, nil
-}
-
-func (g *GeoLocationInfo) City(ip netip.Addr) (*geoip2.City, error) {
-	if g.city == nil {
-		return nil, fmt.Errorf("City database not loaded")
-	}
-	record, err := g.city.City(ip)
-	if err != nil {
-		return nil, fmt.Errorf("failed to lookup City for %s: %w", ip, err)
-	}
-	return record, nil
-}
-
-func (g *GeoLocationInfo) Close() {
-	if g.asn != nil {
-		g.asn.Close()
-	}
-	if g.city != nil {
-		g.city.Close()
-	}
-}
-
-// LoadGeoLocation builds a GeoLocationInfo from already-fetched mmdb bytes,
-// with no network access — the load half of FetchGeoLocation, for callers that
-// obtain the databases through a separate channel (e.g. a distributed file).
-// Both ASN and City databases are required.
-func LoadGeoLocation(asnMMDB, cityMMDB []byte) (*GeoLocationInfo, error) {
-	dbs := &GeoLocationInfo{}
-	if len(asnMMDB) > 0 {
-		r, err := geoip2.OpenBytes(asnMMDB)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open ASN mmdb: %w", err)
+	seen := map[uintptr]struct{}{}
+	leaves, maxLeaves := uint(0), 8*(r.Metadata.NodeCount+1)
+	for res := range r.Networks(maxminddb.IncludeAliasedNetworks(), maxminddb.IncludeNetworksWithoutData()) {
+		if leaves++; leaves > maxLeaves {
+			return fmt.Errorf("search tree: more than %d networks in %d nodes", maxLeaves, r.Metadata.NodeCount)
 		}
-		dbs.asn = r
-	}
-	if len(cityMMDB) > 0 {
-		r, err := geoip2.OpenBytes(cityMMDB)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open City mmdb: %w", err)
+		if err := res.Err(); err != nil {
+			return fmt.Errorf("search tree: %w", err)
 		}
-		dbs.city = r
-	}
-	if dbs.asn == nil || dbs.city == nil {
-		return nil, fmt.Errorf("both ASN and City databases are required (asn=%v city=%v)", dbs.asn != nil, dbs.city != nil)
-	}
-	// Same reader-pointer cleanup as FetchGeoLocation (see the note there on why
-	// the cleanup captures the readers, not dbs).
-	runtime.AddCleanup(dbs, func(readers [2]*geoip2.Reader) {
-		for _, r := range readers {
-			if r != nil {
-				r.Close()
-			}
-		}
-	}, [2]*geoip2.Reader{dbs.asn, dbs.city})
-	return dbs, nil
-}
-
-// TODO: 定期更新するようにする
-func FetchGeoLocation(dir *os.Root, tmpDirPath, fetchInfoPath string) (*GeoLocationInfo, error) {
-	var oldFetchInfo []*FetchInfo
-	if fetchInfoPath != "" {
-		fetchInfoRaw, err := dir.ReadFile(fetchInfoPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				slog.Warn("Fetch info file not found, skipping", slog.String("path", fetchInfoPath))
-				goto SKIPPED
-			}
-			return nil, fmt.Errorf("failed to read fetch info file: %w", err)
-		}
-		var fetchInfo []*FetchInfo
-		if err := json.Unmarshal(fetchInfoRaw, &fetchInfo); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal fetch info: %w", err)
-		}
-		slog.Info("Loaded fetch info from file", slog.String("path", fetchInfoPath), slog.Int("count", len(fetchInfo)))
-		oldFetchInfo = fetchInfo
-	}
-SKIPPED:
-
-	// GitHub クライアントの初期化
-	ctx := context.Background()
-	var httpClient *http.Client
-	/*
-		cloned := http.DefaultTransport.(*http.Transport).Clone()
-		defaultDialContext := cloned.DialContext
-		dialer := &net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-			Resolver: &net.Resolver{
-				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-					return defaultDialContext(ctx, network, "1.1.1.1:53")
-				},
-			},
-		}
-		cloned.DialContext = dialer.DialContext
-	*/
-	//httpClient = &http.Client{}
-	client := github.NewClient(httpClient)
-
-	release, _, err := client.Repositories.ListReleases(ctx, "P3TERX", "GeoLite.mmdb", &github.ListOptions{
-		Page:    1,
-		PerPage: 1,
-	})
-	var useCandidates []*FetchInfo
-	var removeOldInfo []*FetchInfo
-	if err != nil {
-		slog.Error("Failed to fetch releases from GitHub", slog.String("error", err.Error()))
-		if len(oldFetchInfo) == 0 {
-			return nil, fmt.Errorf("failed to fetch releases from GitHub: %w", err)
-		}
-		slog.Info("Using old fetch info", slog.Int("count", len(oldFetchInfo)))
-		useCandidates = oldFetchInfo
-	} else {
-
-		var fetchCandidate = []string{"GeoLite2-ASN.mmdb", "GeoLite2-City.mmdb"}
-
-		var fetchCandidates []*FetchInfo
-
-		for _, rel := range release {
-			for _, asset := range rel.Assets {
-				if slices.Contains(fetchCandidate, asset.GetName()) {
-					fetchCandidates = append(fetchCandidates, &FetchInfo{
-						Name: asset.GetName(),
-						Url:  asset.GetBrowserDownloadURL(),
-					})
-				}
-			}
-		}
-
-		if len(oldFetchInfo) > 0 {
-			var newFetchCandidates []*FetchInfo
-		OUTER:
-			for _, c := range fetchCandidates {
-				for _, old := range oldFetchInfo {
-					if old.Url == c.Url { // if the URL matches, we assume it's the same file
-						slog.Info("Found existing fetch info, reusing", slog.String("name", old.Name), slog.String("url", old.Url))
-						useCandidates = append(useCandidates, old)
-						continue OUTER
-					} else if old.Name == c.Name { // if the name matches but the URL does not, we consider it old
-						removeOldInfo = append(removeOldInfo, old) // if the URL does not match, we consider it old
-					}
-				}
-				newFetchCandidates = append(newFetchCandidates, c)
-			}
-			fetchCandidates = newFetchCandidates
-		}
-
-		err := dir.MkdirAll(tmpDirPath, 0700)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create temporary directory: %w", err)
-		}
-
-		tmpPrefix := time.Now().Format("2006-01-02-150405") + "_"
-
-		for _, c := range fetchCandidates {
-			slog.Info("Downloading GeoLite.mmdb from GitHub", slog.String("url", c.Url), slog.String("name", c.Name))
-
-			// http.DefaultClient.Timeout = 10 * 60 // 10 minutes
-			resp, err := http.Get(c.Url)
-			if err != nil {
-				return nil, fmt.Errorf("failed to download GeoLite.mmdb: %w", err)
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				return nil, fmt.Errorf("failed to download GeoLite.mmdb: %s", resp.Status)
-			}
-
-			// save into temporary file
-			tmpFile, err := dir.Create(filepath.Join(tmpDirPath, tmpPrefix+c.Name))
-			if err != nil {
-				return nil, fmt.Errorf("failed to create temporary file: %w", err)
-			}
-			// defer os.Remove(tmpFile.Name())
-
-			_, err = io.Copy(tmpFile, resp.Body)
-			if err != nil {
-				return nil, fmt.Errorf("failed to save GeoLite.mmdb: %w", err)
-			}
-
-			slog.Info("downloaded successfully", slog.String("file", tmpFile.Name()))
-			c.SavedPath = filepath.Join(tmpDirPath, tmpPrefix+c.Name)
-
-			tmpFile.Close()
-
-			useCandidates = append(useCandidates, c)
-		}
-	}
-
-	dbs := &GeoLocationInfo{}
-
-	for _, c := range useCandidates {
-		slog.Info("Loading GeoLite.mmdb", slog.String("file", c.SavedPath))
-		data, err := dir.ReadFile(c.SavedPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read GeoLite.mmdb file: %w", err)
-		}
-
-		db, err := geoip2.OpenBytes(data)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open GeoLite.mmdb: %w", err)
-		}
-
-		slog.Info("db loaded successfully", slog.String("file", c.SavedPath))
-
-		switch c.Name {
-		case "GeoLite2-ASN.mmdb":
-			if dbs.asn != nil {
-				slog.Warn("ASN database already loaded, skipping", slog.String("file", c.SavedPath))
-				continue
-			}
-			dbs.asn = db
-			slog.Info("ASN database loaded", slog.String("file", c.SavedPath))
-		case "GeoLite2-City.mmdb":
-			if dbs.city != nil {
-				slog.Warn("City database already loaded, skipping", slog.String("file", c.SavedPath))
-				continue
-			}
-			dbs.city = db
-			slog.Info("City database loaded", slog.String("file", c.SavedPath))
-		default:
-			slog.Warn("Unknown GeoLite.mmdb file", slog.String("file", c.Name))
+		if !res.Found() {
 			continue
 		}
-		dbs.originalInfo = append(dbs.originalInfo, c)
-	}
-	if dbs.asn == nil || dbs.city == nil {
-		return nil, fmt.Errorf("failed to load all GeoLite.mmdb files: ASN=%v, City=%v", dbs.asn != nil, dbs.city != nil)
-	}
-
-	// Pass the readers as the cleanup arg rather than closing over dbs.
-	// runtime.AddCleanup panics ("cleanup function closes over ptr,
-	// cleanup will never run") if the cleanup func references the very
-	// object it's attached to — that keeps dbs reachable forever and the
-	// cleanup would never fire. The reader pointers are independent heap
-	// objects, so capturing them is safe.
-	runtime.AddCleanup(dbs, func(readers [2]*geoip2.Reader) {
-		for _, r := range readers {
-			if r != nil {
-				r.Close()
-			}
+		if _, ok := seen[res.Offset()]; ok {
+			continue
 		}
-	}, [2]*geoip2.Reader{dbs.asn, dbs.city})
-
-	if len(removeOldInfo) > 0 {
-		slog.Info("Removing old fetch info files", slog.Int("count", len(removeOldInfo)))
-		for _, old := range removeOldInfo {
-			if old.SavedPath != "" {
-				if err := dir.Remove(old.SavedPath); err != nil {
-					slog.Error("Failed to remove old fetch info file", slog.String("file", old.SavedPath), slog.String("error", err.Error()))
-				} else {
-					slog.Info("Removed old fetch info file", slog.String("file", old.SavedPath))
-				}
-			}
+		seen[res.Offset()] = struct{}{}
+		var rec T
+		if err := res.Decode(&rec); err != nil {
+			return fmt.Errorf("record of %s: %w", res.Prefix(), err)
 		}
 	}
-
-	if fetchInfoPath != "" && (len(oldFetchInfo) == 0 || len(removeOldInfo) > 0) {
-		slog.Info("Saving fetch info to file", slog.String("path", fetchInfoPath))
-		fetchInfoRaw, err := json.MarshalIndent(useCandidates, "", "  ")
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal fetch info: %w", err)
-		}
-		if err := dir.WriteFile(fetchInfoPath, fetchInfoRaw, 0644); err != nil {
-			return nil, fmt.Errorf("failed to write fetch info file: %w", err)
-		}
-		slog.Info("Fetch info saved successfully")
-	} else {
-		slog.Info("No fetch info file specified or no old info to remove, skipping save")
+	if len(seen) == 0 {
+		return errors.New("the database has no records")
 	}
-
-	runtime.KeepAlive(dbs)
-
-	return dbs, nil
+	return nil
 }
+
+// Lookup returns the record of ip, an empty one if the database has none.
+func (d *Database[T]) Lookup(ip netip.Addr) (*T, error) { return d.lookup(d.reader, ip) }
+
+// Digest is the SHA-256 of the file the database was opened from.
+func (d *Database[T]) Digest() Digest { return d.digest }
+
+// BuildTime is when the publisher built the database.
+func (d *Database[T]) BuildTime() time.Time { return d.reader.Metadata().BuildTime() }

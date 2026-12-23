@@ -164,8 +164,12 @@ func (c *Controller) ConfigPushed() {
 	c.reopenRestored()
 }
 
-// OnFileReceived (dataplane.FileReceiver) opens the listeners ConfigPushed could not.
-func (c *Controller) OnFileReceived(string) { c.reopenRestored() }
+// OnFileReceived (dataplane.FileReceiver) opens the listeners ConfigPushed could
+// not, and loads a geoip database that arrived.
+func (c *Controller) OnFileReceived(name string) {
+	c.reopenRestored()
+	c.srv.FileReceived(name)
+}
 
 func (c *Controller) reopenRestored() {
 	c.opMu.Lock()

@@ -46,6 +46,8 @@ type PoPMetrics struct {
     WasmStateBytes uint64
     WasmStateEvictionsTotal uint64
     WasmStateTooLargeTotal uint64
+    GeolocAsnBuildTimestamp uint64
+    GeolocCityBuildTimestamp uint64
 }
 
 type PoPMetricsWithLock struct {
@@ -703,6 +705,26 @@ func (p *PoPMetricsWithLock) IncrementWasmStateTooLargeTotal() {
     p.metrics.IncrementWasmStateTooLargeTotal()
 }
 
+func (p *PoPMetrics) SetGeolocAsnBuildTimestamp(v uint64) {
+    atomic.StoreUint64(&p.GeolocAsnBuildTimestamp, uint64(v))
+}
+
+func (p *PoPMetricsWithLock) SetGeolocAsnBuildTimestamp(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetGeolocAsnBuildTimestamp(v)
+}
+
+func (p *PoPMetrics) SetGeolocCityBuildTimestamp(v uint64) {
+    atomic.StoreUint64(&p.GeolocCityBuildTimestamp, uint64(v))
+}
+
+func (p *PoPMetricsWithLock) SetGeolocCityBuildTimestamp(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetGeolocCityBuildTimestamp(v)
+}
+
 type PoPMetricsMetricsInterface interface {
     AddRequestsTotal(v uint64)
     IncrementRequestsTotal()
@@ -769,6 +791,8 @@ type PoPMetricsMetricsInterface interface {
     IncrementWasmStateEvictionsTotal()
     AddWasmStateTooLargeTotal(v uint64)
     IncrementWasmStateTooLargeTotal()
+    SetGeolocAsnBuildTimestamp(v uint64)
+    SetGeolocCityBuildTimestamp(v uint64)
 }
 
 func (p *PoPMetrics) String() string {
@@ -917,6 +941,14 @@ func (p *PoPMetrics) String() string {
  if p.WasmStateTooLargeTotal != 0 {
     if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("WasmStateTooLargeTotal: %v", p.WasmStateTooLargeTotal))
+ }
+ if p.GeolocAsnBuildTimestamp != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("GeolocAsnBuildTimestamp: %v", p.GeolocAsnBuildTimestamp))
+ }
+ if p.GeolocCityBuildTimestamp != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("GeolocCityBuildTimestamp: %v", p.GeolocCityBuildTimestamp))
  }
     buf.WriteString("}")
     return buf.String()

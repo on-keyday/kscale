@@ -167,6 +167,16 @@
         {
             "name": "wasm_state_too_large_total",
             "type": "uint64"
+        },
+        {
+            "name": "geoloc_asn_build_timestamp",
+            "type": "uint64",
+            "kind": "gauge"
+        },
+        {
+            "name": "geoloc_city_build_timestamp",
+            "type": "uint64",
+            "kind": "gauge"
         }
     ]
 }

@@ -3542,6 +3542,8 @@ type PopcacheStat struct {
 	WasmStateBytes              uint64 `json:"wasm_state_bytes,omitempty"`
 	WasmStateEvictionsTotal     uint64 `json:"wasm_state_evictions_total,omitempty"`
 	WasmStateTooLargeTotal      uint64 `json:"wasm_state_too_large_total,omitempty"`
+	GeolocAsnBuildTimestamp     uint64 `json:"geoloc_asn_build_timestamp,omitempty"`
+	GeolocCityBuildTimestamp    uint64 `json:"geoloc_city_build_timestamp,omitempty"`
 }
 
 func (p *PopcacheStat) Read(data io.Reader) error {
@@ -3771,6 +3773,18 @@ func (p *PopcacheStat) Read(data io.Reader) error {
 				return fmt.Errorf("field WasmStateTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.WasmStateTooLargeTotal = uint64((*val).Value)
+		case 37:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GeolocAsnBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GeolocAsnBuildTimestamp = uint64((*val).Value)
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GeolocCityBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GeolocCityBuildTimestamp = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4004,6 +4018,18 @@ func (p *PopcacheStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field WasmStateTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.WasmStateTooLargeTotal = uint64((*val).Value)
+		case 37:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GeolocAsnBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GeolocAsnBuildTimestamp = uint64((*val).Value)
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GeolocCityBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GeolocCityBuildTimestamp = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4234,6 +4260,18 @@ func (p *PopcacheStat) Decode(data []byte) error {
 				return fmt.Errorf("field WasmStateTooLargeTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.WasmStateTooLargeTotal = uint64((*val).Value)
+		case 37:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GeolocAsnBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GeolocAsnBuildTimestamp = uint64((*val).Value)
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GeolocCityBuildTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GeolocCityBuildTimestamp = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4532,6 +4570,22 @@ func (p *PopcacheStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(37)
+	if p.GeolocAsnBuildTimestamp != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocAsnBuildTimestamp)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.GeolocCityBuildTimestamp != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocCityBuildTimestamp)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -4820,6 +4874,22 @@ func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.WasmStateTooLargeTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateTooLargeTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(37)
+	if p.GeolocAsnBuildTimestamp != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocAsnBuildTimestamp)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.GeolocCityBuildTimestamp != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocCityBuildTimestamp)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -5182,6 +5252,26 @@ func (p *PopcacheStat) Append(w []byte) ([]byte, error) {
 	if p.WasmStateTooLargeTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.WasmStateTooLargeTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(37)
+	if p.GeolocAsnBuildTimestamp != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocAsnBuildTimestamp)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.GeolocCityBuildTimestamp != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GeolocCityBuildTimestamp)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

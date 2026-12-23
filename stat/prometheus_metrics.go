@@ -94,6 +94,8 @@ type PromMetrics struct {
 	PopcacheWasmStateBytes                  uint64
 	PopcacheWasmStateEvictionsTotal         uint64
 	PopcacheWasmStateTooLargeTotal          uint64
+	PopcacheGeolocAsnBuildTimestamp         uint64
+	PopcacheGeolocCityBuildTimestamp        uint64
 	PopcacheEnabled                         bool
 	CpuUsages                               []float64
 	MemoryUsage                             uint64
@@ -235,6 +237,8 @@ func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
 	s.PopcacheWasmStateBytes = uint64(stat.PopcacheStats.WasmStateBytes)
 	s.PopcacheWasmStateEvictionsTotal = uint64(stat.PopcacheStats.WasmStateEvictionsTotal)
 	s.PopcacheWasmStateTooLargeTotal = uint64(stat.PopcacheStats.WasmStateTooLargeTotal)
+	s.PopcacheGeolocAsnBuildTimestamp = uint64(stat.PopcacheStats.GeolocAsnBuildTimestamp)
+	s.PopcacheGeolocCityBuildTimestamp = uint64(stat.PopcacheStats.GeolocCityBuildTimestamp)
 	/*set by user*/
 }
 
@@ -631,6 +635,12 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_wasm_state_too_large_total", "Popcache metric wasm_state_too_large_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheWasmStateTooLargeTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_geoloc_asn_build_timestamp", "Popcache metric geoloc_asn_build_timestamp", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.PopcacheGeolocAsnBuildTimestamp), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_geoloc_city_build_timestamp", "Popcache metric geoloc_city_build_timestamp", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.PopcacheGeolocCityBuildTimestamp), s.CommonName)
 	}
 	for i, v := range s.CpuUsages {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_cpu_usage_percentage", "CPU usage percentage", []string{"instance", "core"}, nil), prometheus.GaugeValue, v, s.CommonName, fmt.Sprintf("cpu%d", i))
