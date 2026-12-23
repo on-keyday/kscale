@@ -124,6 +124,7 @@ message PopcacheStat {
     uint64 conns_timeout_header_total = 43;
     uint64 conns_timeout_idle_total = 44;
     uint64 request_body_timeouts_total = 45;
+    uint64 quic_retries_total = 46;
 }
 
 message DnsStat {

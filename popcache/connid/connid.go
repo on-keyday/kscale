@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"fmt"
 	"os"
@@ -249,6 +251,19 @@ func (g *QUICLBConnIDGenerator) SetConfig(id uint8, key []byte) (changed bool, e
 	g.rawKey = append([]byte(nil), key...)
 	g.configID = id
 	return true, nil
+}
+
+// DeriveKey derives a key of n bytes from the active config's key, for the use that
+// info names: every server with the same config derives the same one. ok is false
+// before SetConfig.
+func (g *QUICLBConnIDGenerator) DeriveKey(info string, n int) (key []byte, ok bool, err error) {
+	g.rw.RLock()
+	defer g.rw.RUnlock()
+	if g.sharedKey == nil {
+		return nil, false, nil
+	}
+	key, err = hkdf.Key(sha256.New, g.rawKey, nil, info, n)
+	return key, err == nil, err
 }
 
 var _ quic.ConnectionIDGenerator = &QUICLBConnIDGenerator{}

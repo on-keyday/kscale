@@ -48,6 +48,9 @@ type QUICInitial struct {
 	// Err says what could not be read, and why: the Initial did not decrypt, the
 	// ClientHello did not complete, the parameters were malformed at some byte.
 	Err string `json:"err,omitempty"`
+	// Retry: the server asked the client to prove its address first (a Retry
+	// packet). What follows it is counted here too, not as another attempt.
+	Retry bool `json:"retry,omitempty"`
 	// Connection: whether the QUIC stack made a connection of it. false = it was
 	// refused before (version negotiation, too short, ...), and this is its only
 	// record.
@@ -114,6 +117,7 @@ type quicAttempt struct {
 	info     QUICInitial
 	last     time.Time
 	opener   *initialOpener // nil: not a version whose Initial can be read
+	retried  *initialOpener // the Initials after a Retry have keys of their own
 	read     int            // Initials decrypted
 	crypto   []cryptoSegment
 	helloOK  bool // the ClientHello was complete and parsed
@@ -184,17 +188,28 @@ func (t *ConnTracker) QUICDatagram(remote net.Addr, b []byte) {
 		// stay those of its first one, so one that opens is the same attempt.
 		for _, a := range attempts {
 			a.mu.Lock()
-			o := a.opener
+			openers := []*initialOpener{a.opener, a.retried}
 			sameVersion := a.info.Version == h.Version
 			a.mu.Unlock()
-			if o == nil || !sameVersion {
+			if !sameVersion {
 				continue
 			}
-			if p, ok := o.open(b, rest); ok {
-				match, plain = a, p
+			for _, o := range openers {
+				if o == nil {
+					continue
+				}
+				if p, ok := o.open(b, rest); ok {
+					match, plain = a, p
+					break
+				}
+			}
+			if match != nil {
 				break
 			}
 		}
+	}
+	if match == nil && initial {
+		match, plain = afterRetry(attempts, &h, b, rest)
 	}
 	if match != nil {
 		match.mu.Lock()
@@ -211,6 +226,54 @@ func (t *ConnTracker) QUICDatagram(remote net.Addr, b []byte) {
 		DatagramLen: len(b), Packets: 1,
 	}
 	t.newQUICAttempt(key, remote, now, info, initial, b, rest)
+}
+
+// QUICRetry: the server answers the Initial just received from remote with a Retry.
+func (t *ConnTracker) QUICRetry(remote net.Addr) {
+	if t == nil {
+		return
+	}
+	t.quicMu.Lock()
+	defer t.quicMu.Unlock()
+	for _, a := range t.quic[addrKey(remote)] {
+		a.mu.Lock()
+		if !a.attached && !a.closed {
+			a.info.Retry = true
+		}
+		a.mu.Unlock()
+	}
+}
+
+// afterRetry finds the attempt that an Initial continues after a Retry, and
+// decrypts it: it brings a token, and the client kept its connection ID but
+// addresses the one the Retry gave it, which its keys now come from (RFC 9000
+// section 17.2.5.2, RFC 9001 section 5.2).
+func afterRetry(attempts []*quicAttempt, h *quicwire.LongHeader, b, rest []byte) (*quicAttempt, []byte) {
+	var f quicwire.InitialFields
+	if _, err := f.Decode(rest); err != nil || f.TokenLen.Value() == 0 {
+		return nil, nil
+	}
+	for _, a := range attempts {
+		a.mu.Lock()
+		same := a.info.Retry && a.retried == nil && a.info.Version == h.Version && bytes.Equal(a.info.SCID, h.Scid)
+		a.mu.Unlock()
+		if !same {
+			continue
+		}
+		o, ok := newInitialOpener(h.Version, h.Dcid)
+		if !ok {
+			return nil, nil
+		}
+		plain, ok := o.open(b, rest)
+		if !ok {
+			return nil, nil
+		}
+		a.mu.Lock()
+		a.retried = o
+		a.mu.Unlock()
+		return a, plain
+	}
+	return nil, nil
 }
 
 const errHeaderCut = "long header cut short"
@@ -286,21 +349,33 @@ func (t *ConnTracker) expireQUICAttempt(a *quicAttempt) {
 
 // attachQUIC gives the connection record e its client's Initial facts: the
 // attempt from e's address whose first destination connection ID is odcid (the
-// one quic-go traces the connection by).
+// one quic-go traces the connection by). If there is none, the client's first
+// Initial was not kept (the table was full) and the one after a Retry may have
+// been: that one brings a token and is addressed to the Retry's connection ID.
 func (t *ConnTracker) attachQUIC(e *connEntry, odcid []byte) {
 	var found *quicAttempt
+	take := func(afterRetry bool) {
+		for _, a := range t.quic[addrKey(e.remote)] {
+			a.mu.Lock()
+			is := bytes.Equal(a.info.DCID, odcid)
+			if afterRetry {
+				is = a.info.TokenLen != nil && *a.info.TokenLen > 0
+			}
+			if is && !a.attached && !a.closed {
+				a.attached = true
+				a.info.Retry = a.info.Retry || afterRetry
+				found = a
+			}
+			a.mu.Unlock()
+			if found != nil {
+				t.quicOpen--
+				return
+			}
+		}
+	}
 	t.quicMu.Lock()
-	for _, a := range t.quic[addrKey(e.remote)] {
-		a.mu.Lock()
-		if !a.attached && !a.closed && bytes.Equal(a.info.DCID, odcid) {
-			a.attached = true
-			found = a
-		}
-		a.mu.Unlock()
-		if found != nil {
-			t.quicOpen--
-			break
-		}
+	if take(false); found == nil {
+		take(true)
 	}
 	t.quicMu.Unlock()
 	if found != nil {
@@ -380,6 +455,8 @@ func refusedWhy(q *QUICInitial) string {
 		return fmt.Sprintf("Initial datagram of %d bytes, under %d", q.DatagramLen, quicMinInitialDatagram)
 	case len(q.DCID) < quicMinDCID:
 		return fmt.Sprintf("destination connection ID of %d bytes, under %d", len(q.DCID), quicMinDCID)
+	case q.Retry:
+		return "Retry sent, the client did not come back with its token"
 	case q.Err != "":
 		return q.Err
 	}

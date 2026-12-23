@@ -35,13 +35,25 @@ type plainPacketConn struct{ net.PacketConn }
 // quicObservedServer is quicServer with the datagrams passed to QUICDatagram.
 func quicObservedServer(t *testing.T) (addr string, sink *memSink, stop func()) {
 	t.Helper()
+	return quicObservedServerRetry(t, nil)
+}
+
+// quicObservedServerRetry: with onRetry, it answers every client without a token with
+// a Retry, and calls onRetry first.
+func quicObservedServerRetry(t *testing.T, onRetry func(*ConnTracker, net.Addr)) (addr string, sink *memSink, stop func()) {
+	t.Helper()
 	sink = &memSink{}
 	tr := NewConnTracker("s1", sink, slog.New(slog.DiscardHandler))
 	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	qt := &quic.Transport{Conn: plainPacketConn{observedUDP{udp, tr}}}
+	qt := &quic.Transport{Conn: plainPacketConn{observedUDP{udp, tr}}, VerifySourceAddress: func(a net.Addr) bool {
+		if onRetry != nil {
+			onRetry(tr, a)
+		}
+		return onRetry != nil
+	}}
 	tlsConf := &tls.Config{Certificates: []tls.Certificate{selfSigned(t)}, GetConfigForClient: tr.ClientHello}
 	ln, err := qt.Listen(http3.ConfigureTLSConfig(tlsConf), &quic.Config{
 		Tracer: tr.QUICTracer, Versions: []quic.Version{quic.Version1, quic.Version2},
@@ -109,6 +121,96 @@ func TestQUICInitialOnConnRecord(t *testing.T) {
 				t.Fatalf("want 1 conn record after the wait, got %+v", rs)
 			}
 		})
+	}
+}
+
+// A client that was sent a Retry is one record, not also a refused attempt, with
+// what its first Initial said; one that does not come back is recorded as that.
+func TestQUICInitialRetry(t *testing.T) {
+	shortAttemptWait(t)
+	addr, sink, stop := quicObservedServerRetry(t, (*ConnTracker).QUICRetry)
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := quic.DialAddr(ctx, addr, &tls.Config{InsecureSkipVerify: true, ServerName: "edge.test", NextProtos: []string{"h3"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.CloseWithError(0, "")
+	waitRecords(sink, func(rs []Record) bool { return len(byKind(rs, KindConn)) >= 1 })
+	time.Sleep(3 * quicAttemptWait)
+	conns := byKind(sink.all(), KindConn)
+	if len(conns) != 1 {
+		t.Fatalf("want 1 conn record, got %+v", conns)
+	}
+	q := conns[0].Conn.QUIC
+	if q == nil || !q.Retry || !q.Connection || q.Err != "" || q.Packets < 2 || q.TPFingerprint == "" || q.TokenLen == nil || *q.TokenLen != 0 {
+		t.Fatalf("quic %+v", q)
+	}
+
+	// The first Initial alone, as from a made-up address: no Retry reaches the client.
+	var first []byte
+	catch, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catch.Close()
+	dctx, dcancel := context.WithCancel(ctx)
+	defer dcancel()
+	go quic.DialAddr(dctx, catch.LocalAddr().String(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h3"}}, nil)
+	b := make([]byte, 2048)
+	catch.SetReadDeadline(time.Now().Add(5 * time.Second))
+	n, _, err := catch.ReadFromUDP(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first = b[:n]
+	raddr, err := net.ResolveUDPAddr("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catch.WriteToUDP(first, raddr); err != nil {
+		t.Fatal(err)
+	}
+	waitRecords(sink, func(rs []Record) bool { return len(byKind(rs, KindConn)) == 2 })
+	conns = byKind(sink.all(), KindConn)
+	if len(conns) != 2 || conns[1].Conn.QUIC.Connection || !strings.Contains(conns[1].Conn.HandshakeErr, "Retry sent") {
+		t.Fatalf("records %+v", conns)
+	}
+}
+
+// Under a flood the client's first Initial may find the table full and the one after
+// the Retry not: still one record, with what the second one said.
+func TestQUICInitialRetryFirstNotKept(t *testing.T) {
+	shortAttemptWait(t)
+	addr, sink, stop := quicObservedServerRetry(t, func(tr *ConnTracker, a net.Addr) {
+		tr.quicMu.Lock()
+		for _, at := range tr.quic[addrKey(a)] {
+			at.mu.Lock()
+			at.closed = true // its timer writes nothing
+			at.mu.Unlock()
+			tr.quicOpen--
+		}
+		delete(tr.quic, addrKey(a))
+		tr.quicMu.Unlock()
+		tr.QUICRetry(a)
+	})
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := quic.DialAddr(ctx, addr, &tls.Config{InsecureSkipVerify: true, ServerName: "edge.test", NextProtos: []string{"h3"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.CloseWithError(0, "")
+	waitRecords(sink, func(rs []Record) bool { return len(byKind(rs, KindConn)) >= 1 })
+	time.Sleep(3 * quicAttemptWait)
+	conns := byKind(sink.all(), KindConn)
+	if len(conns) != 1 {
+		t.Fatalf("want 1 conn record, got %+v", conns)
+	}
+	if q := conns[0].Conn.QUIC; q == nil || !q.Retry || !q.Connection || q.TPFingerprint == "" {
+		t.Fatalf("quic %+v", q)
 	}
 }
 

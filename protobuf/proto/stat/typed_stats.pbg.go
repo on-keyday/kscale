@@ -3551,6 +3551,7 @@ type PopcacheStat struct {
 	ConnsTimeoutHeaderTotal     uint64 `json:"conns_timeout_header_total,omitempty"`
 	ConnsTimeoutIdleTotal       uint64 `json:"conns_timeout_idle_total,omitempty"`
 	RequestBodyTimeoutsTotal    uint64 `json:"request_body_timeouts_total,omitempty"`
+	QuicRetriesTotal            uint64 `json:"quic_retries_total,omitempty"`
 }
 
 func (p *PopcacheStat) Read(data io.Reader) error {
@@ -3834,6 +3835,12 @@ func (p *PopcacheStat) Read(data io.Reader) error {
 				return fmt.Errorf("field RequestBodyTimeoutsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RequestBodyTimeoutsTotal = uint64((*val).Value)
+		case 46:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field QuicRetriesTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.QuicRetriesTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4121,6 +4128,12 @@ func (p *PopcacheStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field RequestBodyTimeoutsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RequestBodyTimeoutsTotal = uint64((*val).Value)
+		case 46:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field QuicRetriesTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.QuicRetriesTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4405,6 +4418,12 @@ func (p *PopcacheStat) Decode(data []byte) error {
 				return fmt.Errorf("field RequestBodyTimeoutsTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.RequestBodyTimeoutsTotal = uint64((*val).Value)
+		case 46:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field QuicRetriesTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.QuicRetriesTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -4775,6 +4794,14 @@ func (p *PopcacheStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(46)
+	if p.QuicRetriesTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.QuicRetriesTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -5135,6 +5162,14 @@ func (p *PopcacheStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.RequestBodyTimeoutsTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RequestBodyTimeoutsTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(46)
+	if p.QuicRetriesTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.QuicRetriesTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -5587,6 +5622,16 @@ func (p *PopcacheStat) Append(w []byte) ([]byte, error) {
 	if p.RequestBodyTimeoutsTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.RequestBodyTimeoutsTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(46)
+	if p.QuicRetriesTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.QuicRetriesTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

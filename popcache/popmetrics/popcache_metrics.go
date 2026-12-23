@@ -55,6 +55,7 @@ type PoPMetrics struct {
     ConnsTimeoutHeaderTotal uint64
     ConnsTimeoutIdleTotal uint64
     RequestBodyTimeoutsTotal uint64
+    QuicRetriesTotal uint64
 }
 
 type PoPMetricsWithLock struct {
@@ -862,6 +863,26 @@ func (p *PoPMetricsWithLock) IncrementRequestBodyTimeoutsTotal() {
     p.metrics.IncrementRequestBodyTimeoutsTotal()
 }
 
+func (p *PoPMetrics) AddQuicRetriesTotal(v uint64) {
+    atomic.AddUint64(&p.QuicRetriesTotal, uint64(v))
+}
+
+func (p *PoPMetrics) IncrementQuicRetriesTotal() {
+    p.AddQuicRetriesTotal(1)
+}
+
+func (p *PoPMetricsWithLock) AddQuicRetriesTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddQuicRetriesTotal(v)
+}
+
+func (p *PoPMetricsWithLock) IncrementQuicRetriesTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementQuicRetriesTotal()
+}
+
 type PoPMetricsMetricsInterface interface {
     AddRequestsTotal(v uint64)
     IncrementRequestsTotal()
@@ -943,6 +964,8 @@ type PoPMetricsMetricsInterface interface {
     IncrementConnsTimeoutIdleTotal()
     AddRequestBodyTimeoutsTotal(v uint64)
     IncrementRequestBodyTimeoutsTotal()
+    AddQuicRetriesTotal(v uint64)
+    IncrementQuicRetriesTotal()
 }
 
 func (p *PoPMetrics) String() string {
@@ -1127,6 +1150,10 @@ func (p *PoPMetrics) String() string {
  if p.RequestBodyTimeoutsTotal != 0 {
     if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("RequestBodyTimeoutsTotal: %v", p.RequestBodyTimeoutsTotal))
+ }
+ if p.QuicRetriesTotal != 0 {
+    if buf.Len() > len("PoPMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("QuicRetriesTotal: %v", p.QuicRetriesTotal))
  }
     buf.WriteString("}")
     return buf.String()

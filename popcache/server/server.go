@@ -137,6 +137,10 @@ type Server struct {
 	connLimits   connLimits
 	bodyLimits   bodyLimits
 	openConns    clientCounter
+
+	// The HTTP/3 listener's keys and its limit on unvalidated clients (quickeys.go).
+	nodeKey         *NodeKey
+	quicRetryLimits quicRetryLimits // zero = the default
 }
 
 // SetDebugPrefix puts the debug endpoints (/statusz, /latencyz, /streamz, /ipz —
@@ -1115,6 +1119,14 @@ func ListenObservedPacketConn(network, address string, logger *slog.Logger) (*Ob
 }
 
 func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *errgroup.Group, tlsConf *tls.Config, cancel context.CancelFunc) error {
+	resetKey, err := s.statelessResetKey()
+	if err != nil {
+		return fmt.Errorf("stateless reset key: %w", err)
+	}
+	tokenKey, tokenKeyFrom, err := s.addressTokenKey()
+	if err != nil {
+		return fmt.Errorf("address token key: %w", err)
+	}
 	srv := &http3.Server{
 		Addr:    s.HTTP3ListenAddr,
 		Handler: mux,
@@ -1124,7 +1136,6 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		srv.ConnContext = s.connTracker.QUICConnContext
 	}
 	var pkt net.PacketConn
-	var err error
 	if s.customPacketListener != nil {
 		pkt, err = s.customPacketListener("udp", s.HTTP3ListenAddr, s.logger)
 	} else {
@@ -1141,6 +1152,9 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		Conn:                  pkt,
 		ConnectionIDLength:    17,
 		ConnectionIDGenerator: s.sharedSecret,
+		StatelessResetKey:     resetKey,
+		TokenGeneratorKey:     tokenKey,
+		VerifySourceAddress:   s.verifySourceAddress(),
 	}
 	var conf *quic.Config
 	conf = &quic.Config{}
@@ -1172,7 +1186,7 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		return err
 	}
 
-	s.logger.Info("Starting HTTP/3 server", "address", s.HTTP3ListenAddr)
+	s.logger.Info("Starting HTTP/3 server", "address", s.HTTP3ListenAddr, "stateless_reset", resetKey != nil, "token_key", tokenKeyFrom)
 
 	gr.Go(func() error {
 		defer cancel()

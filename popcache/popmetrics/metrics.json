@@ -206,6 +206,10 @@
         {
             "name": "request_body_timeouts_total",
             "type": "uint64"
+        },
+        {
+            "name": "quic_retries_total",
+            "type": "uint64"
         }
     ]
 }

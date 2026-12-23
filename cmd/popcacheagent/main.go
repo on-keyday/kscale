@@ -26,6 +26,7 @@ import (
 	"github.com/on-keyday/kscale/popcache/cache"
 	"github.com/on-keyday/kscale/popcache/control"
 	"github.com/on-keyday/kscale/popcache/reqlog"
+	"github.com/on-keyday/kscale/popcache/server"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	"github.com/on-keyday/kscale/rpc"
 )
@@ -78,6 +79,13 @@ func main() {
 		logger.Error("controller", "error", err)
 		os.Exit(1)
 	}
+	// What lets clients of the previous process learn at once that their QUIC
+	// connections are gone (stateless reset).
+	nodeKey, err := server.LoadNodeKey(filepath.Join(*dataDir, "quic.popcache.key"))
+	if err != nil {
+		logger.Error("QUIC node key", "error", err)
+	}
+	ctrl.Server().SetNodeKey(nodeKey)
 	// Debug endpoints only under a secret prefix (from a file): they probe how the
 	// edge behaves from the internet, and must not be found by the internet.
 	if *debugPrefixFile != "" {

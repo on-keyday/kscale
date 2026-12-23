@@ -103,6 +103,7 @@ type PromMetrics struct {
 	PopcacheConnsTimeoutHeaderTotal         uint64
 	PopcacheConnsTimeoutIdleTotal           uint64
 	PopcacheRequestBodyTimeoutsTotal        uint64
+	PopcacheQuicRetriesTotal                uint64
 	PopcacheEnabled                         bool
 	CpuUsages                               []float64
 	MemoryUsage                             uint64
@@ -253,6 +254,7 @@ func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
 	s.PopcacheConnsTimeoutHeaderTotal = uint64(stat.PopcacheStats.ConnsTimeoutHeaderTotal)
 	s.PopcacheConnsTimeoutIdleTotal = uint64(stat.PopcacheStats.ConnsTimeoutIdleTotal)
 	s.PopcacheRequestBodyTimeoutsTotal = uint64(stat.PopcacheStats.RequestBodyTimeoutsTotal)
+	s.PopcacheQuicRetriesTotal = uint64(stat.PopcacheStats.QuicRetriesTotal)
 	/*set by user*/
 }
 
@@ -676,6 +678,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_request_body_timeouts_total", "Popcache metric request_body_timeouts_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheRequestBodyTimeoutsTotal), s.CommonName)
+	}
+	if s.PopcacheEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_quic_retries_total", "Popcache metric quic_retries_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheQuicRetriesTotal), s.CommonName)
 	}
 	for i, v := range s.CpuUsages {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_cpu_usage_percentage", "CPU usage percentage", []string{"instance", "core"}, nil), prometheus.GaugeValue, v, s.CommonName, fmt.Sprintf("cpu%d", i))

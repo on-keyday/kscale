@@ -323,6 +323,7 @@ func (s *PopcacheStat) ToProto() *pbstat.PopcacheStat {
 	out.ConnsTimeoutHeaderTotal = s.PopcacheStats.ConnsTimeoutHeaderTotal
 	out.ConnsTimeoutIdleTotal = s.PopcacheStats.ConnsTimeoutIdleTotal
 	out.RequestBodyTimeoutsTotal = s.PopcacheStats.RequestBodyTimeoutsTotal
+	out.QuicRetriesTotal = s.PopcacheStats.QuicRetriesTotal
 	return out
 }
 
@@ -375,6 +376,7 @@ func (s *PopcacheStat) FromProto(in *pbstat.PopcacheStat) {
 	s.PopcacheStats.ConnsTimeoutHeaderTotal = in.ConnsTimeoutHeaderTotal
 	s.PopcacheStats.ConnsTimeoutIdleTotal = in.ConnsTimeoutIdleTotal
 	s.PopcacheStats.RequestBodyTimeoutsTotal = in.RequestBodyTimeoutsTotal
+	s.PopcacheStats.QuicRetriesTotal = in.QuicRetriesTotal
 }
 
 func (s *DnsStat) ToProto() *pbstat.DnsStat {
