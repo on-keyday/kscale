@@ -108,9 +108,11 @@ Not done yet:
 - **Contexts on the transcript signatures.** Moving the CP leaf's transcript
   signature to Ed25519ctx needs a capability that the client announces, because
   older clients verify pure Ed25519. The node side still signs unframed
-  concatenations with pure Ed25519: `transcript || app` in the handshake,
+  concatenations with pure Ed25519, or with ECDSA when its key is P-256
+  ([node-key.md](node-key.md)): `transcript || app` in the handshake,
   `concatBootStrap` and `concatUpdateCert`. Those need a context and length
-  prefixes, and the same negotiation.
+  prefixes, and the same negotiation. ECDSA has no context parameter, so there the
+  context has to be in the signed bytes.
 - **Splitting the bootstrap response.** The bootstrap response could carry the CA and
   the CP leaf in separate fields. The CA key would then sign only certificates.
 - **CP leaf status.** The CP leaf has no metric, and `certificate ca` does not show it.

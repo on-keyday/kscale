@@ -227,7 +227,11 @@ func renewSaved(ctx context.Context, ep objproto.Endpoint, cid objproto.Connecti
 	}
 	defer unlock()
 	cur := boot
-	if saved := loadSaved(savePath); saved != nil && certNotAfter(saved).After(certNotAfter(boot)) {
+	saved, err := savedUnlessKeyElsewhere(savePath, keysOf(boot))
+	if err != nil {
+		return nil, false, fmt.Errorf("cert renewal: saved certificate %s: %w", savePath, err)
+	}
+	if saved != nil && certNotAfter(saved).After(certNotAfter(boot)) {
 		cur = saved
 		if due == nil {
 			return cur, false, nil
@@ -315,33 +319,54 @@ func checkSavable(savePath string) error {
 // A later NotAfter means a renewal by another holder of the file saved it since boot was
 // read (as in renewSaved).
 func newerSaved(savePath string, boot *ca.BootstrapInfo) *ca.BootstrapInfo {
-	if saved := loadSaved(savePath); saved != nil && certNotAfter(saved).After(certNotAfter(boot)) {
+	if saved := loadSaved(savePath, keysOf(boot)); saved != nil && certNotAfter(saved).After(certNotAfter(boot)) {
 		return saved
 	}
 	return boot
 }
 
 // CachedCert reads the certificate cached at savePath (ClientCertPath); nil when there is
-// none or it does not load. For a client that holds one enrollment across reconnects and
-// shares the file with other commands: one of them may have renewed it since (Enroll), and
-// the control plane then refuses the certificate read before.
-func CachedCert(savePath string) *ca.BootstrapInfo { return loadSaved(savePath) }
+// none or it does not load, as one whose private key is not in the file does not. For a
+// client that holds one enrollment across reconnects and shares the file with other
+// commands: one of them may have renewed it since (Enroll), and the control plane then
+// refuses the certificate read before.
+func CachedCert(savePath string) *ca.BootstrapInfo { return loadSaved(savePath, nil) }
 
-// loadSaved reads the certificate saved at savePath; nil when there is none or it does not
-// load.
-func loadSaved(savePath string) *ca.BootstrapInfo {
-	if savePath == "" {
+// keysOf is the store of boot's private key; nil when it is the file.
+func keysOf(boot *ca.BootstrapInfo) ca.KeyStore {
+	if boot == nil {
 		return nil
+	}
+	return boot.Keys
+}
+
+// loadSaved reads the certificate saved at savePath, whose private key is in keys (nil: in
+// the file); nil when there is none or it does not load.
+func loadSaved(savePath string, keys ca.KeyStore) *ca.BootstrapInfo {
+	boot, _ := savedUnlessKeyElsewhere(savePath, keys)
+	return boot
+}
+
+// savedUnlessKeyElsewhere is loadSaved for a caller that is about to replace the file. It
+// fails when the file's key is in a store and does not load (ca.ErrKeyNotLoaded): another
+// process may use it from there, and what replaces it could be a key in the file. A file that
+// is missing or broken is nil without an error, and is replaced.
+func savedUnlessKeyElsewhere(savePath string, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
+	if savePath == "" {
+		return nil, nil
 	}
 	data, err := os.ReadFile(savePath)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	boot, err := ca.LoadCertInfo(data)
+	boot, err := ca.LoadCertInfoWithKeys(data, keys)
+	if errors.Is(err, ca.ErrKeyNotLoaded) {
+		return nil, err
+	}
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return boot
+	return boot, nil
 }
 
 // certNotAfter is boot's certificate's NotAfter; the zero time when it does not parse.

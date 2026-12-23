@@ -49,12 +49,21 @@ import (
 // An enrollment is returned only once it is saved at savePath ("" = do not save), and
 // processes that share savePath enroll one at a time: the others return what the first saved.
 func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy) (*ca.BootstrapInfo, error) {
+	return EnrollWithKeys(ctx, ep, cid, commonName, token, app, savePath, pin, nil)
+}
+
+// EnrollWithKeys is Enroll with the certificate's private key in keys, which is nil (the key
+// is in the file at savePath) or a store such as ca/tpmkey's. Renewals of the result make
+// their keys there too. A cached cert whose key is still in the file is used, and gets a key
+// from keys when it is renewed. One whose key keys cannot load is an error, and is neither
+// replaced nor enrolled over: docs/node-key.md says what to do.
+func EnrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
 	var renewErr error
 	if savePath != "" {
 		if data, err := os.ReadFile(savePath); err == nil {
-			cached, err := ca.LoadCertInfo(data)
+			cached, err := ca.LoadCertInfoWithKeys(data, keys)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("cached certificate %s: %w", savePath, err)
 			}
 			if !certExpired(cached, time.Now()) {
 				got, renewed, err := RenewIfDue(ctx, ep, cid, commonName, app, savePath, cached)
@@ -104,7 +113,11 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 			return nil, fmt.Errorf("enroll: lock: %w", err)
 		}
 		defer unlock()
-		if saved := loadSaved(savePath); saved != nil && !certExpired(saved, time.Now()) {
+		saved, err := savedUnlessKeyElsewhere(savePath, keys)
+		if err != nil {
+			return nil, fmt.Errorf("enroll: saved certificate %s: %w", savePath, err)
+		}
+		if saved != nil && !certExpired(saved, time.Now()) {
 			slog.Info("using the certificate another process enrolled or renewed meanwhile", "common_name", commonName, "path", savePath)
 			return saved, nil
 		}
@@ -112,7 +125,7 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 			return nil, fmt.Errorf("enroll: the certificate could not be saved, so none is requested: %w", err)
 		}
 	}
-	boot, err := ca.BootstrapProtocol(ctx, cid, ep, "ed25519", commonName, token, app, pin)
+	boot, err := ca.BootstrapProtocolWithKeys(ctx, cid, ep, keys, commonName, token, app, pin)
 	if err != nil {
 		err = fmt.Errorf("bootstrap enroll: %w", err)
 		if renewErr != nil {

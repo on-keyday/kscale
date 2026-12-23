@@ -1004,17 +1004,14 @@ func (ca *CA) bootStrapHandshake(
 	}
 	transcript := active.GetTranscript()
 	signed := concatBootStrap(pubKeyBytes, commonName, token, usage, transcript)
-	var pubKey any
-	switch pkeyKind {
-	case "ed25519":
-		pubKey = ed25519.PublicKey(pubKeyBytes)
-		if !ed25519.Verify(pubKey.(ed25519.PublicKey), signed, sign) {
-			slog.Error("failed to verify bootstrap signature")
-			return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify bootstrap signature"))
-		}
-	default:
-		logger.Error("unsupported pubkey_kind in bootstrap object", "kind", pkeyKind)
-		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("unsupported pubkey_kind in bootstrap object: %s", pkeyKind))
+	pubKey, err := decodeClientKey(pkeyKind, pubKeyBytes)
+	if err != nil {
+		logger.Error("invalid public key in bootstrap object", "kind", pkeyKind, "error", err)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid public key in bootstrap object: %w", err))
+	}
+	if err := verifyClientSignature(pubKey, signed, sign); err != nil {
+		logger.Error("failed to verify bootstrap signature", "error", err)
+		return "", refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify bootstrap signature: %w", err))
 	}
 	if err := validateCommonName(commonName); err != nil {
 		logger.Error("common name validation failed", "error", err)
@@ -1067,18 +1064,14 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 	}
 	transcript := active.GetTranscript()
 	signed := concatUpdateCert(oldCertBytes, pubKeyBytes, commonName, app, transcript)
-	var pubKey any
-	switch pubKeyKind {
-	case "ed25519":
-		pky := ed25519.PublicKey(pubKeyBytes)
-		if !ed25519.Verify(pky, signed, sig) {
-			logger.Error("failed to verify updated certificate signature")
-			return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify updated certificate signature"))
-		}
-		pubKey = pky
-	default:
-		logger.Error("unsupported pubkey_kind in updated certificate message", "kind", pubKeyKind)
-		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("unsupported pubkey_kind in updated certificate message: %s", pubKeyKind))
+	pubKey, err := decodeClientKey(pubKeyKind, pubKeyBytes)
+	if err != nil {
+		logger.Error("invalid public key in updated certificate message", "kind", pubKeyKind, "error", err)
+		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid public key in updated certificate message: %w", err))
+	}
+	if err := verifyClientSignature(pubKey, signed, sig); err != nil {
+		logger.Error("failed to verify updated certificate signature", "error", err)
+		return refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify updated certificate signature: %w", err))
 	}
 	// Renewal used to ALWAYS carry the old certificate's period forward, which froze the
 	// issued lifetime at enrollment time: raising it meant re-enrolling every node (discard
@@ -1213,7 +1206,7 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		logger.Error("failed to verify peer certificate", "error", err)
 		if rejectCodeOf(err) == pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT {
 			// What the index says about a certificate is told only to the holder of its key.
-			if c, perr := x509.ParseCertificate(peerCert); perr != nil || c.CheckSignature(c.SignatureAlgorithm, slices.Concat(active.GetTranscript(), []byte(app)), req.Sig) != nil {
+			if c, perr := x509.ParseCertificate(peerCert); perr != nil || verifyClientSignature(c.PublicKey, slices.Concat(active.GetTranscript(), []byte(app)), req.Sig) != nil {
 				err = refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, err)
 			}
 		}
@@ -1226,7 +1219,7 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 	}
 	transcript := active.GetTranscript()
 	slog.Debug("handshake transcript", "data", fmt.Sprintf("%x", transcript))
-	err = cert.CheckSignature(cert.SignatureAlgorithm, append(transcript, app...), sig)
+	err = verifyClientSignature(cert.PublicKey, append(transcript, app...), sig)
 	if err != nil {
 		logger.Error("failed to verify peer signature", "error", err)
 		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify peer signature: %w", err))

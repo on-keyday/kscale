@@ -18,6 +18,12 @@ message HandshakeRequest {
     bytes sig = 3;          // 署名 (transcript + 役割固有データに対して)
 
     // bootstrap path only
+    // The kind decides the encoding of pubkey and how sig is made over the signed bytes
+    // (ca/client_key.go). A control plane that does not know the kind refuses with
+    // REJECT_BAD_REQUEST.
+    //   "ed25519":    pubkey is the 32-byte key, sig is Ed25519.
+    //   "ecdsa-p256": pubkey is the 65-byte uncompressed point, sig is ECDSA over their
+    //                 SHA-256, in ASN.1 DER.
     string pubkey_kind = 4;
     bytes pubkey = 5;
     string common_name = 6;
@@ -70,7 +76,7 @@ message HandshakeReject {
 
 // update_cert flow で client が新公開鍵を CA に登録する際のリクエスト。
 message UpdateCertRequest {
-    string pubkey_kind = 1;
+    string pubkey_kind = 1; // as in HandshakeRequest
     bytes pubkey = 2;
     bytes sig = 3;
 }

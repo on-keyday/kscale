@@ -5,8 +5,6 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdh"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/subtle"
 	"crypto/x509"
 	"fmt"
@@ -67,6 +65,9 @@ type BootstrapInfo struct {
 	PeerCert     []byte
 	SelfCert     []byte
 	PrivateKey   crypto.Signer
+	// Keys is where a renewal makes the next private key; nil is an Ed25519 key in the
+	// file, as FileKeys(KeyKindEd25519). It is not saved: LoadCertInfoWithKeys takes it.
+	Keys KeyStore
 }
 
 // bootInfoBundleMagic is the magic of bootwire.BootInfoBundle.
@@ -137,7 +138,7 @@ func (info *BootstrapInfo) dumpBootInfo() ([]byte, error) {
 	if !boot.SelfCert.Cert.SetCertificate(info.SelfCert) {
 		return nil, fmt.Errorf("failed to set self certificate")
 	}
-	privBytes, err := x509.MarshalPKCS8PrivateKey(info.PrivateKey)
+	privBytes, err := marshalPrivateKey(info.PrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal private key: %w", err)
 	}
@@ -147,13 +148,22 @@ func (info *BootstrapInfo) dumpBootInfo() ([]byte, error) {
 	return boot.Encode()
 }
 
+// LoadCertInfo is LoadCertInfoWithKeys for a private key in the file itself.
 func LoadCertInfo(data []byte) (*BootstrapInfo, error) {
+	return LoadCertInfoWithKeys(data, nil)
+}
+
+// LoadCertInfoWithKeys reads what DumpResult wrote. keys (nil: the file) is the store the
+// private key was saved from, and becomes the result's Keys. A key in the file loads with
+// any store, and moves to it at the next renewal; one that is in a TPM needs its store
+// (ErrKeyElsewhere).
+func LoadCertInfoWithKeys(data []byte, keys KeyStore) (*BootstrapInfo, error) {
 	if len(data) >= len(bootInfoBundleMagic) && bytes.Equal(data[:len(bootInfoBundleMagic)], bootInfoBundleMagic[:]) {
 		bundle := bootwire.BootInfoBundle{}
 		if err := bundle.DecodeExact(data); err != nil {
 			return nil, fmt.Errorf("failed to decode bootstrap info bundle: %w", err)
 		}
-		result, err := loadBootInfo(bundle.Boot)
+		result, err := loadBootInfo(bundle.Boot, keys)
 		if err != nil {
 			return nil, err
 		}
@@ -162,26 +172,34 @@ func LoadCertInfo(data []byte) (*BootstrapInfo, error) {
 		}
 		return result, nil
 	}
-	return loadBootInfo(data)
+	return loadBootInfo(data, keys)
 }
 
-func loadBootInfo(data []byte) (*BootstrapInfo, error) {
+func loadBootInfo(data []byte, keys KeyStore) (*BootstrapInfo, error) {
 	boot := index.BootInfo{}
 	if err := boot.DecodeExact(data); err != nil {
 		return nil, fmt.Errorf("failed to decode bootstrap info: %w", err)
 	}
-	privKey, err := x509.ParsePKCS8PrivateKey(boot.SelfCert.PrivateKey)
+	signer, err := loadPrivateKey(boot.SelfCert.PrivateKey, keys)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse private key: %w", err)
+		return nil, fmt.Errorf("load the private key of the saved certificate: %w", err)
 	}
-	signer, ok := privKey.(crypto.Signer)
-	if !ok {
-		return nil, fmt.Errorf("private key is not a crypto.Signer")
+	if _, ok := signer.(SavedKey); ok {
+		// What is saved for such a key only refers to it, so that it can sign does not show
+		// that it is this certificate's.
+		cert, err := x509.ParseCertificate(boot.SelfCert.Cert.Certificate)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse the saved certificate: %w", err)
+		}
+		if pub, ok := cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool }); !ok || !pub.Equal(signer.Public()) {
+			return nil, fmt.Errorf("the saved private key is not the one of the saved certificate")
+		}
 	}
 	result := &BootstrapInfo{
 		PeerCert:   boot.PeerCert.Certificate,
 		SelfCert:   boot.SelfCert.Cert.Certificate,
 		PrivateKey: signer,
+		Keys:       keys,
 	}
 	if ca := boot.CaCert(); ca != nil {
 		result.CACert = ca.Certificate
@@ -191,15 +209,30 @@ func loadBootInfo(data []byte) (*BootstrapInfo, error) {
 	return result, nil
 }
 
-// BootstrapProtocol enrolls commonName with bootToken and returns the issued
+// BootstrapProtocol is BootstrapProtocolWithKeys with a key of pubKeyKind in the file.
+func BootstrapProtocol(ctx context.Context, peer objproto.ConnectionID, sess objproto.Endpoint, pubKeyKind string, commonName string, bootToken []byte, usage string, pin CAPinPolicy) (*BootstrapInfo, error) {
+	keys, err := FileKeys(pubKeyKind)
+	if err != nil {
+		return nil, err
+	}
+	return BootstrapProtocolWithKeys(ctx, peer, sess, keys, commonName, bootToken, usage, pin)
+}
+
+// BootstrapProtocolWithKeys enrolls commonName with bootToken and returns the issued
 // certificate and the CA to trust from then on. pin decides whether that CA is the
 // one the caller expects: a CA no pin names fails the bootstrap before anything is
 // returned (the peer has seen the token either way). With no pins the presented
 // CA is trusted on first use and a warning is logged, unless pin.Require is set,
-// in which case the bootstrap fails before connecting.
-func BootstrapProtocol(ctx context.Context, peer objproto.ConnectionID, sess objproto.Endpoint, pubKeyKind string, commonName string, bootToken []byte, usage string, pin CAPinPolicy) (*BootstrapInfo, error) {
+// in which case the bootstrap fails before connecting. The private key is made in keys (nil:
+// an Ed25519 key in the file), also before connecting: a store that cannot make one costs
+// no attempt with the token.
+func BootstrapProtocolWithKeys(ctx context.Context, peer objproto.ConnectionID, sess objproto.Endpoint, keys KeyStore, commonName string, bootToken []byte, usage string, pin CAPinPolicy) (*BootstrapInfo, error) {
 	if err := pin.checkBeforeConnect(); err != nil {
 		return nil, err
+	}
+	priv, err := keyStoreOrDefault(keys).NewKey()
+	if err != nil {
+		return nil, fmt.Errorf("failed to make a private key: %w", err)
 	}
 	conn, err := objproto.DoECDHHandshake(ctx, sess, peer, ecdh.P521(), packet.CommonKeyKind_Aes128Gcm)
 	if err != nil {
@@ -207,12 +240,12 @@ func BootstrapProtocol(ctx context.Context, peer objproto.ConnectionID, sess obj
 	}
 	defer conn.Close()
 	slog.Debug("handshake transcript", "data", fmt.Sprintf("%x", conn.GetTranscript()))
-	switch pubKeyKind {
-	case "ed25519":
-		return bootstrapEd25519(ctx, conn, commonName, bootToken, usage, pin)
-	default:
-		return nil, fmt.Errorf("unsupported public key kind: %s", pubKeyKind)
+	info, err := bootstrapWithKey(ctx, conn, priv, commonName, bootToken, usage, pin)
+	if err != nil {
+		return nil, err
 	}
+	info.Keys = keys
+	return info, nil
 }
 
 func concatBootStrap(pubKey []byte, commonName string, bootToken []byte, app string, transcript []byte) []byte {
@@ -225,13 +258,13 @@ func concatBootStrap(pubKey []byte, commonName string, bootToken []byte, app str
 	return signed
 }
 
-func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName string, bootToken []byte, app string, pin CAPinPolicy) (*BootstrapInfo, error) {
-	ed25519Pub, priv, err := ed25519.GenerateKey(nil)
+func bootstrapWithKey(ctx context.Context, conn objproto.Connection, priv crypto.Signer, commonName string, bootToken []byte, app string, pin CAPinPolicy) (*BootstrapInfo, error) {
+	kind, pub, err := encodeClientKey(priv.Public())
 	if err != nil {
-		return nil, fmt.Errorf("failed to generate ed25519 key: %w", err)
+		return nil, err
 	}
-	signed := concatBootStrap([]byte(ed25519Pub), commonName, bootToken, app, conn.GetTranscript())
-	signature, err := crypto.SignMessage(priv, rand.Reader, signed, crypto.Hash(0))
+	signed := concatBootStrap(pub, commonName, bootToken, app, conn.GetTranscript())
+	signature, err := signAsClient(priv, signed)
 	if err != nil {
 		return nil, fmt.Errorf("failed to sign bootstrap transcript: %w", err)
 	}
@@ -239,8 +272,8 @@ func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName 
 		Role:       "bootstrap",
 		App:        app,
 		Sig:        signature,
-		PubkeyKind: "ed25519",
-		Pubkey:     []byte(ed25519Pub),
+		PubkeyKind: kind,
+		Pubkey:     pub,
 		CommonName: commonName,
 		Token:      bootToken,
 	}
@@ -261,7 +294,7 @@ func bootstrapEd25519(ctx context.Context, conn objproto.Connection, commonName 
 		return nil, err
 	}
 	if resp.Reject != nil {
-		return nil, fmt.Errorf("bootstrap: %w", bootstrapRejectedError(resp.Reject, conn.GetTranscript(), pin))
+		return nil, fmt.Errorf("bootstrap: %w", keyKindHint(kind, bootstrapRejectedError(resp.Reject, conn.GetTranscript(), pin)))
 	}
 	if !resp.SelfSigned {
 		return nil, fmt.Errorf("invalid bootstrap response: self_signed not set")
@@ -325,7 +358,7 @@ func HandshakeProtocolEx(ctx context.Context, sess objproto.Connection, role str
 		return err
 	}
 	transcript := sess.GetTranscript()
-	sign, err := crypto.SignMessage(bootStrap.PrivateKey, rand.Reader, append(transcript, app...), crypto.Hash(0))
+	sign, err := signAsClient(bootStrap.PrivateKey, append(transcript, app...))
 	if err != nil {
 		return fmt.Errorf("failed to sign handshake transcript: %w", err)
 	}
@@ -347,7 +380,11 @@ func HandshakeProtocolEx(ctx context.Context, sess objproto.Connection, role str
 		return err
 	}
 	if resp.Reject != nil {
-		return rejectedError(resp.Reject, transcript, roots)
+		err := rejectedError(resp.Reject, transcript, roots)
+		if kind, _, kindErr := encodeClientKey(bootStrap.PrivateKey.Public()); kindErr == nil {
+			err = keyKindHint(kind, err)
+		}
+		return err
 	}
 	if len(resp.X509) == 0 {
 		return fmt.Errorf("invalid x509 in peer message")
@@ -374,33 +411,46 @@ func concatUpdateCert(oldCert, pubKey []byte, commonName string, app string, tra
 }
 
 func UpdateCertProtocol(ctx context.Context, sess objproto.Endpoint, cid objproto.ConnectionID, commonName string, app string, bootStrap *BootstrapInfo) (*BootstrapInfo, error) {
+	// Before connecting: when no key can be made, the control plane is not left waiting.
+	newPriv, err := keyStoreOrDefault(bootStrap.Keys).NewKey()
+	if err != nil {
+		return nil, fmt.Errorf("failed to make a new private key: %w", err)
+	}
 	conn, err := objproto.DoECDHHandshake(ctx, sess, cid, ecdh.P521(), packet.CommonKeyKind_Aes128Gcm)
 	if err != nil {
 		return nil, fmt.Errorf("failed to perform ECDH handshake: %w", err)
 	}
 	defer conn.Close()
 	slog.Debug("handshake transcript", "data", fmt.Sprintf("%x", conn.GetTranscript()))
-	return UpdateCertProtocolEx(ctx, conn, commonName, app, bootStrap)
+	return updateCertWithKey(ctx, conn, newPriv, commonName, app, bootStrap)
 }
 
 func UpdateCertProtocolEx(ctx context.Context, conn objproto.Connection, commonName string, app string, bootStrap *BootstrapInfo) (*BootstrapInfo, error) {
-	err := HandshakeProtocolEx(ctx, conn, "update_cert", app, bootStrap)
+	newPriv, err := keyStoreOrDefault(bootStrap.Keys).NewKey()
+	if err != nil {
+		return nil, fmt.Errorf("failed to make a new private key: %w", err)
+	}
+	return updateCertWithKey(ctx, conn, newPriv, commonName, app, bootStrap)
+}
+
+func updateCertWithKey(ctx context.Context, conn objproto.Connection, newPriv crypto.Signer, commonName string, app string, bootStrap *BootstrapInfo) (*BootstrapInfo, error) {
+	kind, newPub, err := encodeClientKey(newPriv.Public())
+	if err != nil {
+		return nil, err
+	}
+	err = HandshakeProtocolEx(ctx, conn, "update_cert", app, bootStrap)
 	if err != nil {
 		return nil, fmt.Errorf("failed to perform update certificate handshake: %w", err)
 	}
 	// update certificate
-	newPub, newPriv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate new ed25519 key: %w", err)
-	}
 	signed := concatUpdateCert(bootStrap.SelfCert, newPub, commonName, app, conn.GetTranscript())
-	signature, err := crypto.SignMessage(newPriv, rand.Reader, signed, crypto.Hash(0))
+	signature, err := signAsClient(newPriv, signed)
 	if err != nil {
 		return nil, fmt.Errorf("failed to sign update certificate transcript: %w", err)
 	}
 	req := &pbca.UpdateCertRequest{
-		PubkeyKind: "ed25519",
-		Pubkey:     []byte(newPub),
+		PubkeyKind: kind,
+		Pubkey:     newPub,
 		Sig:        signature,
 	}
 	if _, _, err := conn.SendMessage(mustEncodeProto(req)); err != nil {
@@ -419,7 +469,7 @@ func UpdateCertProtocolEx(ctx context.Context, conn objproto.Connection, commonN
 		return nil, err
 	}
 	if cert.Reject != nil {
-		return nil, fmt.Errorf("update certificate: %w", rejectedError(cert.Reject, conn.GetTranscript(), roots))
+		return nil, fmt.Errorf("update certificate: %w", keyKindHint(kind, rejectedError(cert.Reject, conn.GetTranscript(), roots)))
 	}
 	newSelfCertRaw := cert.X509
 	if len(newSelfCertRaw) == 0 {
@@ -443,6 +493,7 @@ func UpdateCertProtocolEx(ctx context.Context, conn objproto.Connection, commonN
 		PeerCert:     bootStrap.PeerCert,
 		SelfCert:     newSelfCertRaw,
 		PrivateKey:   newPriv,
+		Keys:         bootStrap.Keys,
 	}
 	return result, nil
 }

@@ -43,6 +43,9 @@ func LoadOrBootstrapAndSave(ctx context.Context, sess objproto.Endpoint, dst obj
 	}
 	// ファイルが存在する場合はブートストラップ情報をロード
 	bootInfo, err := LoadCertInfo(data)
+	if errors.Is(err, ErrKeyElsewhere) {
+		return nil, false, err // not a file to enroll over: the key would leave the TPM's protection
+	}
 	if err != nil {
 		return tryBootstrap(err)
 	}
