@@ -8,6 +8,7 @@ package bgpspeaker
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/on-keyday/kscale/bgp/speaker"
@@ -26,9 +27,15 @@ var _ pb.BgpSpeakerServiceServer = (*Service)(nil)
 // Check refuses a declaration the l4lb could not run: no node selector (or one
 // that can only match another dataplane type, or has spaces), a peer
 // that is not an IPv4 address (with an optional port), an AS outside the
-// 2-octet range, a hold time of 1 or 2, BFD timers out of range. It returns the
-// peer in canonical form (address:port).
-func Check(req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO) (string, error) {
+// 2-octet range, a hold time of 1 or 2, BFD timers out of range, a
+// session protection the speaker does not know. It returns the peer in canonical
+// form (address:port).
+//
+// hasKey says whether the store holds a TCP key for the entry: an empty key in the
+// request then keeps that one, as in a re-applied dump. Without one tcp_auth is
+// refused, so an entry never becomes a session that is only thought to be
+// authenticated.
+func Check(req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO, hasKey bool) (string, error) {
 	switch n := req.Node; {
 	case n == "":
 		return "", fmt.Errorf("bgp_speaker: node is required (a node, \"l4lb/*\" or \"*\")")
@@ -47,12 +54,25 @@ func Check(req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO) (string, error) {
 	if err := speaker.CheckBFD(req.BfdInterval, req.BfdDetectMult); err != nil {
 		return "", fmt.Errorf("bgp_speaker %s: %w", req.Node, err)
 	}
+	key := speaker.Key(req.TcpAuthKey)
+	if key == "" && req.TcpAuth == speaker.TCPAuthMD5 {
+		if !hasKey {
+			return "", fmt.Errorf("bgp_speaker %s: tcp_auth %q needs tcp_auth_key: no key is stored for this entry", req.Node, req.TcpAuth)
+		}
+		key = "stored" // checked when it was stored
+	}
+	if _, err := speaker.ParseProtection(req.GtsmHops, req.TcpAuth, key); err != nil {
+		return "", fmt.Errorf("bgp_speaker %s: %w", req.Node, err)
+	}
 	return peer.String(), nil
 }
 
 // Apply checks the declaration and stores it with the peer in canonical form.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO) (*pbaccess.ResourceBgpSpeakerActionApplyResponseDTO, error) {
-	peer, err := Check(req)
+	hasKey := slices.ContainsFunc(s.Handlers.Desired(), func(e *pbaccess.ResourceBgpSpeakerActionGetResponseDTO) bool {
+		return e.Node == req.Node && e.TcpAuthKey != ""
+	})
+	peer, err := Check(req, hasKey)
 	if err != nil {
 		return nil, err
 	}

@@ -164,15 +164,22 @@ func bgpSpeakerRequest(items []*pbaccess.ResourceBgpSpeakerActionGetResponseDTO,
 	if best != nil {
 		req.Speaker = &pb.BgpSpeaker{Peer: best.Peer, LocalAs: best.LocalAs, PeerAs: best.PeerAs,
 			HoldTime: best.HoldTime, Med: best.Med, Drain: best.Drain,
-			BfdInterval: best.BfdInterval, BfdDetectMult: best.BfdDetectMult}
+			BfdInterval: best.BfdInterval, BfdDetectMult: best.BfdDetectMult,
+			GtsmHops: best.GtsmHops, TcpAuth: best.TcpAuth}
+		if best.TcpAuth != "" { // a key left from when it was on is not sent
+			req.Speaker.TcpAuthKey = best.TcpAuthKey
+		}
 	}
 	return req
 }
 
+// bgpSpeakerFingerprint tells two requests apart. It holds the TCP key: keep it out of
+// logs.
 func bgpSpeakerFingerprint(req *pb.DataplaneServiceSetBgpSpeakerRequest) string {
 	var b strings.Builder
 	if s := req.Speaker; s != nil {
-		fmt.Fprintf(&b, "%s/%d/%d/%d/%d/%v/%d/%d", s.Peer, s.LocalAs, s.PeerAs, s.HoldTime, s.Med, s.Drain, s.BfdInterval, s.BfdDetectMult)
+		fmt.Fprintf(&b, "%s/%d/%d/%d/%d/%v/%d/%d/%d/%q/%q", s.Peer, s.LocalAs, s.PeerAs, s.HoldTime, s.Med, s.Drain, s.BfdInterval, s.BfdDetectMult,
+			s.GtsmHops, s.TcpAuth, s.TcpAuthKey)
 	}
 	b.WriteString("|")
 	b.WriteString(strings.Join(req.Vips, ","))

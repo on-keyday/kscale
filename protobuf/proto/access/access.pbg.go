@@ -2489,6 +2489,9 @@ type ResourceBgpSpeakerActionApplyArgsDTO struct {
 	ExpectAbsent   bool   `json:"expect_absent,omitempty"`
 	BfdInterval    uint32 `json:"bfd_interval,omitempty"`
 	BfdDetectMult  uint32 `json:"bfd_detect_mult,omitempty"`
+	GtsmHops       uint32 `json:"gtsm_hops,omitempty"`
+	TcpAuth        string `json:"tcp_auth,omitempty"`
+	TcpAuthKey     string `json:"tcp_auth_key,omitempty"`
 }
 
 func (p *ResourceBgpSpeakerActionApplyArgsDTO) Read(data io.Reader) error {
@@ -2568,6 +2571,24 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -2651,6 +2672,24 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) er
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -2731,6 +2770,24 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 12:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -2843,6 +2900,32 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(12)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBgpSpeakerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -2945,6 +3028,32 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) err
 	if p.BfdDetectMult != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -3071,6 +3180,38 @@ func (p *ResourceBgpSpeakerActionApplyArgsDTO) Append(w []byte) ([]byte, error) 
 	if p.BfdDetectMult != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -31909,6 +32050,9 @@ type ResourceBgpSpeakerActionApplyResponseDTO struct {
 	Revision      uint64 `json:"revision,omitempty"`
 	BfdInterval   uint32 `json:"bfd_interval,omitempty"`
 	BfdDetectMult uint32 `json:"bfd_detect_mult,omitempty"`
+	GtsmHops      uint32 `json:"gtsm_hops,omitempty"`
+	TcpAuth       string `json:"tcp_auth,omitempty"`
+	TcpAuthKey    string `json:"tcp_auth_key,omitempty"`
 }
 
 func (p *ResourceBgpSpeakerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -31982,6 +32126,24 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -32059,6 +32221,24 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -32133,6 +32313,24 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -32231,6 +32429,32 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(11)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBgpSpeakerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -32319,6 +32543,32 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer)
 	if p.BfdDetectMult != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -32429,6 +32679,38 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Append(w []byte) ([]byte, err
 	if p.BfdDetectMult != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -32563,6 +32845,9 @@ type ResourceBgpSpeakerActionGetResponseDTO struct {
 	Revision      uint64 `json:"revision,omitempty"`
 	BfdInterval   uint32 `json:"bfd_interval,omitempty"`
 	BfdDetectMult uint32 `json:"bfd_detect_mult,omitempty"`
+	GtsmHops      uint32 `json:"gtsm_hops,omitempty"`
+	TcpAuth       string `json:"tcp_auth,omitempty"`
+	TcpAuthKey    string `json:"tcp_auth_key,omitempty"`
 }
 
 func (p *ResourceBgpSpeakerActionGetResponseDTO) Read(data io.Reader) error {
@@ -32636,6 +32921,24 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -32713,6 +33016,24 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) 
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -32787,6 +33108,24 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field BfdDetectMult unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.BfdDetectMult = uint32((*val).Value)
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field GtsmHops unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.GtsmHops = uint32((*val).Value)
+		case 12:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuth unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuth = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 13:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -32885,6 +33224,32 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(11)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBgpSpeakerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -32973,6 +33338,32 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) e
 	if p.BfdDetectMult != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -33083,6 +33474,38 @@ func (p *ResourceBgpSpeakerActionGetResponseDTO) Append(w []byte) ([]byte, error
 	if p.BfdDetectMult != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.BfdDetectMult)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.GtsmHops != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.GtsmHops)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(12)
+	if len(p.TcpAuth) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuth))})
+		field.SetValueData([]byte(p.TcpAuth))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(13)
+	if len(p.TcpAuthKey) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
+		field.SetValueData([]byte(p.TcpAuthKey))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

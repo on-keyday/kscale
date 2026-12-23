@@ -36,6 +36,10 @@ import (
 //     only the IPv6 VIPs are left out.
 // With no session declared no goroutine runs and nothing is dialed.
 //
+// With gtsm_hops or tcp_auth declared the session is protected (speaker.Protection). A
+// change of that alone closes the session as for a restart, so the router keeps the
+// routes while it is given the same setting.
+//
 // With bfd_interval declared the router also runs BFD with this node (bfd.go).
 //
 // Restarts and stops. The balancer's XDP program stays attached, with its
@@ -91,6 +95,10 @@ func (c *Controller) portFilterOnLocked(vip netip.Addr) bool {
 // picks up what the controller is not told about (an address on the interface,
 // the driver's port filter) and refreshes the reported state.
 const bgpPoll = 5 * time.Second
+
+// bgpProtectionRetryMax is the longest wait before a redial after the session's
+// protection was changed.
+const bgpProtectionRetryMax = 10 * time.Second
 
 // interfaceIPv4 is the first global unicast IPv4 address on the interface.
 func interfaceIPv4(name string) (netip.Addr, error) {
@@ -283,7 +291,15 @@ func checkSpeaker(d *dataplane.BgpSpeakerConfig) error {
 	if err := speaker.CheckBFD(d.BFDInterval, uint32(d.BFDDetectMult)); err != nil {
 		return fmt.Errorf("l4lb: %w", err)
 	}
+	if err := protection(d).Check(); err != nil {
+		return fmt.Errorf("l4lb: %w", err)
+	}
 	return nil
+}
+
+// protection is the session protection the declaration asks for.
+func protection(d *dataplane.BgpSpeakerConfig) speaker.Protection {
+	return speaker.Protection{GTSMHops: d.GTSMHops, MD5Key: d.TCPMD5Key}
 }
 
 // speakerConfig is the speaker's configuration for the declared session, with
@@ -299,6 +315,7 @@ func (c *Controller) speakerConfig(d *dataplane.BgpSpeakerConfig, routerID netip
 			RestartTime: uint16(min(c.bgpRestartTime/time.Second, 4095)),
 			Forwarding:  c.bgpForwarding,
 		},
+		Protection: protection(d),
 	}, nil
 }
 
@@ -402,11 +419,26 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 			// Without an address (the interface is changing) the session stays as it is.
 			c.setBFD(bfdSession(set.Speaker, nextHop))
 		}
+		protectionChange := false
 		if notReady != "" || want != spCfg {
-			stop(nil)
+			var cause error
+			same := want
+			same.Protection = spCfg.Protection
+			if notReady == "" && same == spCfg && c.forwardingOn(iface) {
+				// Only the protection changed, and the router has to follow: it keeps
+				// the routes as stale until the new session is up, for at most the
+				// restart time.
+				cause, protectionChange = speaker.ErrRestart, true
+			}
+			stop(cause)
 		}
 		if notReady == "" && sp == nil {
-			sp, spCfg = speaker.New(want), want
+			spCfg = want
+			if protectionChange {
+				// Notice soon that the router has followed: the restart time is running.
+				want.RetryMax = bgpProtectionRetryMax
+			}
+			sp = speaker.New(want)
 			sctx, cancel := context.WithCancelCause(context.Background())
 			done := make(chan struct{})
 			spCancel, spDone = cancel, done
@@ -537,6 +569,9 @@ func (c *Controller) bgpStatLocked() *pbstat.Stats {
 		}
 		if st.UpdatesDiscarded > 0 {
 			b.BgpSession += fmt.Sprintf("; %d unreadable UPDATEs from the peer discarded (last: %s)", st.UpdatesDiscarded, st.LastDiscard)
+		}
+		if p := protection(c.bgpSet.Speaker).String(); p != "" {
+			b.BgpSession += "; protected by " + p
 		}
 		b.BgpSession += c.bfdStatLocked()
 		b.BgpLastError = st.LastError

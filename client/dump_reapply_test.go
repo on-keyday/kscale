@@ -10,6 +10,7 @@ import (
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/kscale/service/bgpspeaker"
 	"github.com/on-keyday/kscale/service/dnsconfig"
 	"github.com/on-keyday/kscale/service/routerconfig"
 	"github.com/on-keyday/objtrsf/trsf/mock"
@@ -17,7 +18,7 @@ import (
 
 // A `--dump` carries sensitive fields blank (it is built from list). Applying that
 // dump back must leave the stored secrets as they were: the router password and the
-// dns api_token, which reconcile pushes to the nodes from Desired().
+// dns api_token and the BGP key, which reconcile pushes to the nodes from Desired().
 func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
@@ -25,9 +26,11 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 
 	routers := routerconfig.New()
 	dns := dnsconfig.New()
+	speakers := bgpspeaker.New()
 	mgr := rpc.NewRPCManager()
 	pb.RegisterRouterConfigServiceServer(mgr, routers)
 	pb.RegisterDnsConfigServiceServer(mgr, dns)
+	pb.RegisterBgpSpeakerServiceServer(mgr, &bgpspeaker.Service{Handlers: speakers})
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	go func() {
@@ -48,10 +51,11 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	}()
 	src := rpc.NewTrsfStreamSource(clientT, logger)
 
-	const password, token = "p:w@ss", "cf-token-0123"
+	const password, token, bgpKey = "p:w@ss", "cf-token-0123", "bgp-k3y"
 	if _, err := ApplyConfig(ctx, src, []byte(
 		ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin", "password": password})+
-			ApplyEntryYAML("dns-config", map[string]string{"name": "default", "port": "53", "domain": "example.com", "nameservers": "ns1.example.com=192.0.2.53,ns.example.net", "api_token": token}))); err != nil {
+			ApplyEntryYAML("dns-config", map[string]string{"name": "default", "port": "53", "domain": "example.com", "nameservers": "ns1.example.com=192.0.2.53,ns.example.net", "api_token": token})+
+			ApplyEntryYAML("bgp-speaker", map[string]string{"node": "l4lb/*", "peer": "198.51.100.1", "local_as": "64497", "peer_as": "64496", "tcp_auth": "md5", "tcp_auth_key": bgpKey}))); err != nil {
 		t.Fatalf("initial apply: %v", err)
 	}
 
@@ -59,10 +63,10 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dump: %v", err)
 	}
-	if strings.Contains(dump, password) || strings.Contains(dump, token) {
+	if strings.Contains(dump, password) || strings.Contains(dump, token) || strings.Contains(dump, bgpKey) {
 		t.Fatalf("the dump exposes a secret:\n%s", dump)
 	}
-	if !strings.Contains(dump, "resource: router-config") || !strings.Contains(dump, "resource: dns-config") {
+	if !strings.Contains(dump, "resource: router-config") || !strings.Contains(dump, "resource: dns-config") || !strings.Contains(dump, "resource: bgp-speaker") {
 		t.Fatalf("the dump lacks the applied entries:\n%s", dump)
 	}
 	if _, err := ApplyConfig(ctx, src, []byte(dump)); err != nil {
@@ -75,6 +79,9 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	if got := desiredOne(t, dns.Desired()); got.ApiToken != token || got.Domain != "example.com" || got.Port != 53 ||
 		!slices.Equal(got.Nameservers, []string{"ns1.example.com=192.0.2.53", "ns.example.net"}) {
 		t.Fatalf("dns_config after the dump round trip: %+v", got)
+	}
+	if got := desiredOne(t, speakers.Desired()); got.TcpAuthKey != bgpKey || got.TcpAuth != "md5" {
+		t.Fatalf("bgp_speaker after the dump round trip: %+v", got)
 	}
 
 	// A non-empty value still replaces the stored one.

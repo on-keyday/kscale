@@ -1344,9 +1344,9 @@ resources:
     # session stays up. An l4lb with no matching entry runs no speaker. A
     # VIP is announced only while the l4lb's port filter covers it (vip
     # port_filter on, and an lb.o that enforces it): a VIP route sends
-    # every port to the node. The session is not
-    # authenticated: the router must accept only the VIP /32s and /128s from each node,
-    # with a maximum-prefix. The port filter admits routed (l4_route) ports and
+    # every port to the node. The router must accept only the VIP /32s and /128s from
+    # each node, with a maximum-prefix; by default nothing else guards the session
+    # (see gtsm_hops and tcp_auth below). The port filter admits routed (l4_route) ports and
     # source-limited open_port ports from any source, so the router keeps its
     # inbound ACL on the VIP traffic as a filter. bfd_interval (milliseconds,
     # 100..10000; 0 = no BFD) and bfd_detect_mult (0 = 3): the router notices within
@@ -1359,7 +1359,25 @@ resources:
     # same (FRR does). Turn BFD on here before at the router, and off at the router
     # before here: a router that has it on for a neighbor without it may keep BGP down
     # (FRR does). Turning it off resets BGP once; drain the node first. BFD is not
-    # authenticated: a host on the router's segment can forge a Down. Session state,
+    # authenticated: a host on the router's segment can forge a Down. gtsm_hops (0 =
+    # off, 1..254; 1 for a router on the node's segment): GTSM (RFC 5082), which sends
+    # with TTL 255 and drops what the router sends with a TTL under 256 - gtsm_hops, so
+    # a host further away cannot forge packets of the session. tcp_auth: "" or md5, the TCP
+    # MD5 signature option (RFC 2385) with tcp_auth_key (1..80 printable ASCII
+    # characters without a space; a router may allow fewer), which also stops a host
+    # on the segment. The key is
+    # write-only: get, list and --dump leave it blank, and an apply with it blank keeps
+    # the stored one (also over tcp_auth "" and md5 again; delete the entry to forget
+    # it), or is refused if there is none. Both ends need the same setting. If
+    # only the node has it, or the keys differ, the session does not come up, and
+    # bgp_last_error names the possible mismatch after a timeout. If only the router has
+    # it, the node cannot tell: it sees a timeout or a session that ends early. To turn
+    # either on or off or to change the key, change the node first and the router within
+    # 90 s: the node closes the session as for an agent restart, and a router that helps
+    # graceful restart keeps the routes for the restart time (120 s); else drain the
+    # node first. An entry for "l4lb/*" or "*" changes every node at once: go node by
+    # node with per-node entries. An agent that predates these fields
+    # ignores them: the node's stats name the protection a session runs with. Session state,
     # the routes announced and why a VIP is not are in the node's stats (bgp). Custom
     # reconcile (reconcile/bgpspeaker.go): every l4lb gets its entry and the desired VIP
     # set via DataplaneService.SetBgpSpeaker.
@@ -1401,6 +1419,13 @@ resources:
                 type: uint32
               - name: bfd_detect_mult
                 type: uint32
+              - name: gtsm_hops
+                type: uint32
+              - name: tcp_auth
+                type: string
+              - name: tcp_auth_key
+                type: string
+                sensitive: true
     # l4lb_object: which eBPF objects an l4lb node loads (by file name in the node's file
     # store, put there via node_file). Generated per-node reconcile pushes object/crypto/
     # pin to the node via DataplaneService.SetBalancerObject, which (re)loads the driver.

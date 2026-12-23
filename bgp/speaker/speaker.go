@@ -25,12 +25,15 @@ type Config struct {
 	RouterID netip.Addr
 	HoldTime uint16 // proposed hold time in seconds; 0 means 90
 	// RetryMin is the first wait before redialing after a session ends; it
-	// doubles up to one minute. 0 means 5s.
+	// doubles up to RetryMax. 0 means 5s.
 	RetryMin time.Duration
+	RetryMax time.Duration // 0 means one minute
 	Logger   *slog.Logger
 	// GracefulRestart, with a RestartTime, has the speaker advertise the
 	// Graceful Restart capability (RFC 4724) for every family it carries.
 	GracefulRestart GracefulRestart
+	// Protection guards the TCP session (GTSM, TCP MD5). The zero value: nothing.
+	Protection Protection
 }
 
 // GracefulRestart configures the speaker's side of RFC 4724.
@@ -90,6 +93,9 @@ type Speaker struct {
 	pathDown chan string
 	pathUp   chan struct{} // PathUp, for the wait before a redial
 	status   Status        // under mu
+	// dialTimeout bounds one attempt to connect, and under GTSM the wait for the
+	// peer's OPEN after it.
+	dialTimeout time.Duration
 	// restarted: no session of this Speaker has reached Established yet (the
 	// R bit). Only the Run goroutine touches it.
 	restarted bool
@@ -148,12 +154,15 @@ func New(cfg Config) *Speaker {
 	if cfg.RetryMin == 0 {
 		cfg.RetryMin = 5 * time.Second
 	}
+	if cfg.RetryMax == 0 {
+		cfg.RetryMax = time.Minute
+	}
 	log := cfg.Logger
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, pending: setOf(Families...),
-		changed: make(chan struct{}, 1), pathDown: make(chan string, 1), pathUp: make(chan struct{}, 1), restarted: true}
+		changed: make(chan struct{}, 1), pathDown: make(chan string, 1), pathUp: make(chan struct{}, 1), dialTimeout: 10 * time.Second, restarted: true}
 }
 
 // PathDown tells the speaker that the path to the peer has failed (BFD, RFC 5882 10.2).
@@ -248,7 +257,7 @@ func (c *Config) validate() error {
 	if c.GracefulRestart.RestartTime > 4095 {
 		return fmt.Errorf("bgp: restart time %d: at most 4095 seconds (RFC 4724 3)", c.GracefulRestart.RestartTime)
 	}
-	return nil
+	return c.Protection.Check()
 }
 
 // Run keeps a session up until ctx is done, reconnecting with backoff. When ctx
@@ -287,7 +296,7 @@ func (s *Speaker) Run(ctx context.Context) error {
 			continue
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, 60*time.Second)
+		backoff = min(backoff*2, s.cfg.RetryMax)
 	}
 }
 
@@ -520,16 +529,16 @@ func holdTimer(hold uint16) (expired, keepalive <-chan time.Time, reset func(), 
 }
 
 func (s *Speaker) session(ctx context.Context, established *bool) error {
-	d := net.Dialer{Timeout: 10 * time.Second}
+	d := net.Dialer{Timeout: s.dialTimeout, Control: s.cfg.Protection.control}
 	nc, err := d.DialContext(ctx, "tcp", s.cfg.Peer)
 	if err != nil {
-		return err
+		return s.cfg.Protection.explain(err)
 	}
 	defer nc.Close()
 	done := make(chan struct{})
 	defer close(done) // before nc.Close (defers run last-in first-out)
 	c := &conn{c: nc, log: s.log}
-	s.log.Info("bgp connected", "peer", s.cfg.Peer, "local", nc.LocalAddr())
+	s.log.Info("bgp connected", "peer", s.cfg.Peer, "local", nc.LocalAddr(), "protection", s.cfg.Protection.String())
 	msgs := readLoop(nc, done)
 
 	// OpenSent
@@ -542,9 +551,15 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	if err := c.send(encodeOpen(s.cfg.LocalAS, s.cfg.HoldTime, s.cfg.RouterID, Families, gr)); err != nil {
 		return err
 	}
-	p, err := c.next(ctx, msgs, 4*time.Minute)
+	openWait := 4 * time.Minute
+	if s.cfg.Protection.GTSMHops != 0 {
+		// A router may answer the SYN with TTL 255 whatever its configuration and use
+		// its own TTL only after that (FRR): the mismatch shows here, not in the dial.
+		openWait = s.dialTimeout
+	}
+	p, err := c.next(ctx, msgs, openWait)
 	if err != nil {
-		return c.notify(err)
+		return s.cfg.Protection.explainNoOpen(c.notify(err))
 	}
 	if p.Header.Type != wire.BGPType_Open {
 		return c.notify(&NotificationError{Code: 5}) // FSM error

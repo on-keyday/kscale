@@ -80,6 +80,15 @@ func DispatchBgpSpeaker(ctx context.Context, c pb.BgpSpeakerServiceClient, actio
 			}
 			dto.BfdDetectMult = uint32(n)
 		}
+		if v, ok := args["gtsm_hops"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg gtsm_hops: %w", err)
+			}
+			dto.GtsmHops = uint32(n)
+		}
+		dto.TcpAuth = args["tcp_auth"]
+		dto.TcpAuthKey = args["tcp_auth_key"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

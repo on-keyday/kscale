@@ -36,6 +36,29 @@ func New() *Handlers {
 	return &Handlers{store: map[string]*pbaccess.ResourceBgpSpeakerActionGetResponseDTO{}}
 }
 
+// redacted returns a copy with sensitive fields blanked — what northbound callers
+// see. The sensitive values are write-only: pushed to the node by reconcile (which
+// reads the full Desired()), never returned.
+func redacted(c *pbaccess.ResourceBgpSpeakerActionGetResponseDTO) *pbaccess.ResourceBgpSpeakerActionGetResponseDTO {
+	if c == nil {
+		return nil
+	}
+	return &pbaccess.ResourceBgpSpeakerActionGetResponseDTO{
+		Node:          c.Node,
+		Peer:          c.Peer,
+		LocalAs:       c.LocalAs,
+		PeerAs:        c.PeerAs,
+		HoldTime:      c.HoldTime,
+		Med:           c.Med,
+		Drain:         c.Drain,
+		BfdInterval:   c.BfdInterval,
+		BfdDetectMult: c.BfdDetectMult,
+		GtsmHops:      c.GtsmHops,
+		TcpAuth:       c.TcpAuth,
+		Revision:      c.Revision,
+	}
+}
+
 // Apply upserts one bgp_speaker by Node. With expect_revision or expect_absent set, the
 // write happens only if the entry is still at that revision (or still absent);
 // otherwise nothing changes and a *desiredstate.ConflictError is returned.
@@ -60,6 +83,16 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerAc
 		Drain:         req.Drain,
 		BfdInterval:   req.BfdInterval,
 		BfdDetectMult: req.BfdDetectMult,
+		GtsmHops:      req.GtsmHops,
+		TcpAuth:       req.TcpAuth,
+		TcpAuthKey:    req.TcpAuthKey,
+	}
+	// An empty sensitive field keeps the stored value: get/list never return it,
+	// so a `--dump` carries it blank, and re-applying the dump must not erase it.
+	if prev != nil {
+		if obj.TcpAuthKey == "" {
+			obj.TcpAuthKey = prev.TcpAuthKey
+		}
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -74,9 +107,11 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerAc
 		HoldTime:      req.HoldTime,
 		Med:           req.Med,
 		Drain:         req.Drain,
-		Revision:      obj.Revision,
 		BfdInterval:   req.BfdInterval,
 		BfdDetectMult: req.BfdDetectMult,
+		GtsmHops:      req.GtsmHops,
+		TcpAuth:       req.TcpAuth,
+		Revision:      obj.Revision,
 	}
 	h.mu.Unlock()
 	h.notify()
@@ -94,7 +129,7 @@ func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceBgpSpeakerActi
 	if !ok {
 		return nil, fmt.Errorf("bgp_speaker %q not found", req.Node)
 	}
-	return obj, nil
+	return redacted(obj), nil
 }
 
 // List returns every bgp_speaker (sorted by key for determinism).
@@ -108,7 +143,7 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceBgpSpeakerActio
 	sort.Strings(keys)
 	items := make([]*pbaccess.ResourceBgpSpeakerActionGetResponseDTO, 0, len(keys))
 	for _, k := range keys {
-		items = append(items, h.store[k])
+		items = append(items, redacted(h.store[k]))
 	}
 	return &pbaccess.ResourceBgpSpeakerActionListResponseDTO{Items: items}, nil
 }

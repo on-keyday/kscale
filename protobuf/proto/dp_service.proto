@@ -318,7 +318,8 @@ message DataplaneServiceSetPortFilterRequest {
 // BgpSpeaker is the BGP session an l4lb node announces its VIP routes over
 // (bgp_speaker resource). peer is an IPv4 address or address:port (179 when
 // none); ASes are 2-octet; hold_time 0 means 90 s. bfd_interval is in milliseconds, 0
-// means no BFD; bfd_detect_mult 0 means 3.
+// means no BFD; bfd_detect_mult 0 means 3. gtsm_hops 0 means no GTSM; tcp_auth is ""
+// (none) or "md5", which signs with tcp_auth_key (a secret: never logged).
 message BgpSpeaker {
     string peer = 1;
     uint32 local_as = 2;
@@ -328,6 +329,9 @@ message BgpSpeaker {
     bool drain = 6;
     uint32 bfd_interval = 7;
     uint32 bfd_detect_mult = 8;
+    uint32 gtsm_hops = 9;
+    string tcp_auth = 10;
+    string tcp_auth_key = 11;
 }
 
 // SetBgpSpeaker carries an l4lb node's BGP session and the desired VIP set (the

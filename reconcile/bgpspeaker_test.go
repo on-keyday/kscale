@@ -23,6 +23,17 @@ type bgpL4lb struct {
 	pb.UnimplementedDataplaneServiceServer
 	mu     sync.Mutex
 	pushes []string
+	keys   []string
+}
+
+// key is the TCP key of the last push.
+func (f *bgpL4lb) key() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.keys) == 0 {
+		return ""
+	}
+	return f.keys[len(f.keys)-1]
 }
 
 func (f *bgpL4lb) SetBgpSpeaker(_ context.Context, req *pb.DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
@@ -31,6 +42,9 @@ func (f *bgpL4lb) SetBgpSpeaker(_ context.Context, req *pb.DataplaneServiceSetBg
 		s = fmt.Sprintf("%s %d->%d med=%d drain=%v", sp.Peer, sp.LocalAs, sp.PeerAs, sp.Med, sp.Drain)
 	}
 	f.mu.Lock()
+	if req.Speaker != nil {
+		f.keys = append(f.keys, req.Speaker.TcpAuthKey)
+	}
 	f.pushes = append(f.pushes, s+" vips="+strings.Join(req.Vips, ","))
 	f.mu.Unlock()
 	return &wkt.Empty{}, nil
@@ -145,6 +159,10 @@ func TestBgpSpeakerApplyRefuses(t *testing.T) {
 		"no peer AS":     {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497},
 		"hold 1":         {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, HoldTime: 1},
 		"bfd 20 ms":      {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, BfdInterval: 20},
+		"gtsm 255 hops":  {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, GtsmHops: 255},
+		"md5, no key":    {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, TcpAuth: "md5"},
+		"key, no auth":   {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, TcpAuthKey: "k"},
+		"unknown auth":   {Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, TcpAuth: "tcp-ao", TcpAuthKey: "k"},
 		"other dp type":  {Node: "popcache/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496},
 		"spaces":         {Node: " s2", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496},
 	} {
@@ -171,6 +189,81 @@ func TestBgpSpeakerRequestBFD(t *testing.T) {
 	}
 	if len(seen) != 4 {
 		t.Errorf("4 declarations have %d fingerprints: %v", len(seen), seen)
+	}
+}
+
+// TestBgpSpeakerRequestProtection: the protection reaches the node, a change of any part
+// of it is pushed, and a key that is stored with tcp_auth off is not.
+func TestBgpSpeakerRequestProtection(t *testing.T) {
+	seen := map[string]bool{}
+	for _, it := range []pbaccess.ResourceBgpSpeakerActionGetResponseDTO{
+		{}, {GtsmHops: 1}, {TcpAuth: "md5", TcpAuthKey: "a"}, {TcpAuth: "md5", TcpAuthKey: "b"}, {TcpAuthKey: "b"},
+	} {
+		it.Node = "s2"
+		sp := bgpSpeakerRequest([]*pbaccess.ResourceBgpSpeakerActionGetResponseDTO{&it}, nil, func(string) int { return 3 }).Speaker
+		wantKey := it.TcpAuthKey
+		if it.TcpAuth == "" {
+			wantKey = ""
+		}
+		if sp.GtsmHops != it.GtsmHops || sp.TcpAuth != it.TcpAuth || sp.TcpAuthKey != wantKey {
+			t.Errorf("%+v: request %+v", it, sp)
+		}
+		seen[bgpSpeakerFingerprint(&pb.DataplaneServiceSetBgpSpeakerRequest{Speaker: sp})] = true
+	}
+	if len(seen) != 4 { // the first and the last are the same to the node
+		t.Errorf("%d fingerprints, want 4", len(seen))
+	}
+}
+
+// TestBgpSpeakersKeyNotShown: the key is pushed to the node and is in no response, log
+// record or node status, whether the push works or not.
+func TestBgpSpeakersKeyNotShown(t *testing.T) {
+	const key = "s3cret-Key"
+	ctx := t.Context()
+	b := dpbroker.New()
+	node := &bgpL4lb{}
+	serveL4lb(t, b, "s1.l4lb.dp.system.kscale.local", node)
+	serveL4lb(t, b, "s2.l4lb.dp.system.kscale.local", &pb.UnimplementedDataplaneServiceServer{}) // its push fails
+	store := bgpspeaker.New()
+	svc := &bgpspeaker.Service{Handlers: store}
+	status := NewStatus()
+	var log strings.Builder // written under the loop's lock, inside apply
+	BgpSpeakers(ctx, store, vip.NewStore(), nil, b, status, 0, slog.New(slog.NewJSONHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})), time.Hour)
+
+	args := pbaccess.ResourceBgpSpeakerActionApplyArgsDTO{Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496, GtsmHops: 1, TcpAuth: "md5", TcpAuthKey: key}
+	applied, err := svc.Apply(ctx, &args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := node.key(); got != key {
+		t.Fatalf("the node got the key %q", got)
+	}
+	// Blank keeps the stored key.
+	args.TcpAuthKey, args.Med = "", 10
+	if _, err := svc.Apply(ctx, &args); err != nil {
+		t.Fatal(err)
+	}
+	if got := node.key(); got != key {
+		t.Fatalf("after an apply with a blank key the node got %q", got)
+	}
+	got, err := svc.Get(ctx, &pbaccess.ResourceBgpSpeakerActionGetArgsDTO{Node: "l4lb/*"})
+	if err != nil || got.TcpAuth != "md5" || got.GtsmHops != 1 {
+		t.Fatalf("get: %+v, %v", got, err)
+	}
+	list, err := svc.List(ctx, &pbaccess.ResourceBgpSpeakerActionListArgsDTO{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := status.ResourceErrorSince("bgp_speaker", 0)
+	if failed == nil {
+		t.Fatal("the push to s2 did not fail")
+	}
+	if shown := fmt.Sprintf("%+v %+v %+v %v %s", applied, got, list.Items[0], failed, log.String()); strings.Contains(shown, key) {
+		t.Errorf("the key is shown: %s", shown)
+	}
+	args.TcpAuthKey = key + "\n"
+	if _, err := svc.Apply(ctx, &args); err == nil || strings.Contains(err.Error(), key) {
+		t.Errorf("a key with a newline: %v", err)
 	}
 }
 
