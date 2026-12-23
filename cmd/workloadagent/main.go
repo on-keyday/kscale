@@ -73,6 +73,11 @@ func main() {
 	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use), and load the pod network's datapath as the control plane last declared it (its dp_object, interface, VIP and l4lb sources, kept in <data>/applied.workload.json) if no connection to the control plane has stayed up by then. The pods' egress is what those containers declare. Peer ports across nodes stay closed until the control plane connects. 0 disables and deletes both files, and with them <data>/"+rolloutFile+" (the last healthy declaration of each container, secret values included): an update_deadline then has nothing to roll back to after an agent restart")
 	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a container set or datapath the control plane last confirmed longer ago than this (0 = no limit)")
 	usageInterval := fs.Duration("usage-interval", 15*time.Second, "how often the containers' CPU and memory use, throttling, OOM kills and OOM score are measured for /metrics (docs/container-usage.md); 0 = never")
+	gcPolicy := workload.DefaultImageGCPolicy
+	fs.DurationVar(&gcPolicy.Interval, "image-gc-interval", gcPolicy.Interval, "how often to look whether the filesystem of the container images is nearly full, and then remove images that nothing uses or declares (docs/container-image-gc.md); 0 = never")
+	fs.IntVar(&gcPolicy.HighPercent, "image-gc-high-percent", gcPolicy.HighPercent, "remove unused images once this much of that filesystem is in use")
+	fs.IntVar(&gcPolicy.LowPercent, "image-gc-low-percent", gcPolicy.LowPercent, "and go on until no more than this much is")
+	fs.DurationVar(&gcPolicy.MinUnused, "image-gc-min-unused", gcPolicy.MinUnused, "do not remove an image that was in use, or came to the node, less than this long ago (as seen every --image-gc-interval, and counted anew when the agent starts)")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 
@@ -210,9 +215,22 @@ func main() {
 		safe.Go(logger, "workload-usage", func() { usage.Run(ctx) })
 	}
 
+	// Likewise. A removal holds up the converge, so it does not get the default timeout.
+	var imageGC *workload.ImageGC
+	if gcPolicy.Interval != 0 {
+		if err := gcPolicy.Validate(); err != nil {
+			logger.Error("workloadagent: --image-gc flags", "error", err)
+			os.Exit(1)
+		}
+		gcClient := cri.NewClient(*criSocket, logger)
+		gcClient.SetReceiveTimeout(time.Minute)
+		imageGC = workload.NewImageGC(engine, gcClient, gcPolicy, logger)
+		safe.Go(logger, "workload-image-gc", func() { imageGC.Run(ctx) })
+	}
+
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, imageGC: imageGC}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -851,6 +869,8 @@ type workloadHooks struct {
 	lc *stat.AppLifecycle
 	// usage measures the containers (nil = --usage-interval 0).
 	usage *workload.UsageCollector
+	// imageGC removes unused images (nil = --image-gc-interval 0).
+	imageGC *workload.ImageGC
 }
 
 func (h *workloadHooks) DpType() string                            { return "workload" }
@@ -909,10 +929,14 @@ func (h *workloadHooks) PromMetrics() *stat.PromMetrics { return h.promMetrics }
 
 // MetricsCollectors implements dataplane.MetricsCollector.
 func (h *workloadHooks) MetricsCollectors() []prometheus.Collector {
-	if h.usage == nil {
-		return nil
+	var out []prometheus.Collector
+	if h.usage != nil {
+		out = append(out, h.usage)
 	}
-	return []prometheus.Collector{h.usage}
+	if h.imageGC != nil {
+		out = append(out, h.imageGC)
+	}
+	return out
 }
 
 var _ dataplane.MetricsCollector = (*workloadHooks)(nil)

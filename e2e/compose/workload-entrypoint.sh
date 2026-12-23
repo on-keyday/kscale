@@ -112,7 +112,8 @@ stopping=0
 agent=
 trap 'stopping=1; [ -n "$agent" ] && kill -TERM "$agent" 2>/dev/null' TERM INT
 while :; do
-	workloadagent --cri-socket /run/containerd/containerd.sock "$@" &
+	# Unquoted: it is a list of flags.
+	workloadagent --cri-socket /run/containerd/containerd.sock "$@" $E2E_WORKLOAD_FLAGS &
 	agent=$!
 	# A TERM that came before $agent was set was not passed on.
 	[ "$stopping" = 1 ] && kill -TERM "$agent" 2>/dev/null
