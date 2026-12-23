@@ -17,7 +17,19 @@ revision (default HEAD) and reports:
          rename: wire-compatible, but JSON/CLI names change)
   WARN   a field/value was removed (reserve its number so it is never reused)
 
-New fields and new files are fine. Exit 1 on any ERROR.
+New fields are fine. Only the change since the base is seen: a number freed
+earlier is protected by its `reserved` line alone. It also compares the RPCs:
+
+  ERROR  an existing RPC takes or returns another message, or changed streaming
+  ERROR  a new RPC in a hand-written .proto whose comment does not say what
+         happens with a peer that lacks it. The control plane and the agents run
+         mixed versions during every rollout (docs/version-skew.md), and an older
+         peer answers Unimplemented. The comment has to have the word "older" or
+         "predates".
+  WARN   an RPC was removed (or renamed): an older peer that calls it now gets
+         Unimplemented
+
+Exit 1 on any ERROR.
 
   script/check_proto_compat.py [--base REV] [FILE.proto ...]
   PROTO_COMPAT_BASE=REV  same as --base
@@ -30,6 +42,8 @@ import sys
 
 FIELD = re.compile(r"^\s*(?:optional\s+|repeated\s+)?(map<[^>]+>|[\w.]+)\s+(\w+)\s*=\s*(\d+)\s*[;\[]")
 ENUM_VALUE = re.compile(r"^\s*(\w+)\s*=\s*(-?\d+)\s*[;\[]")
+RPC = re.compile(r"^\s*rpc\s+(\w+)\s*\(\s*(stream\s+)?([\w.]+)\s*\)\s*returns\s*\(\s*(stream\s+)?([\w.]+)\s*\)")
+SKEW_COMMENT = re.compile(r"\b(older|predates?)\b", re.I)
 BLOCK = re.compile(r"^\s*(message|enum|oneof|extend|service)\s+([\w.]+)\s*\{")
 
 
@@ -65,6 +79,44 @@ def parse(text):
             if stack:
                 stack.pop()
     return out
+
+
+def parse_rpcs(text):
+    """-> {(service, rpc): (signature, comment)}: the comment is the // lines right
+    above the rpc and the one after it on its line."""
+    out = {}
+    service, above = "", []
+    for raw in text.splitlines():
+        code, slashes, comment = raw.partition("//")
+        if not code.strip():
+            above = above + [comment] if slashes else []
+            continue
+        m = BLOCK.match(code)
+        if m and m.group(1) == "service":
+            service = m.group(2)
+        r = RPC.match(code)
+        if r:
+            name, sreq, req, sresp, resp = r.groups()
+            sig = f"({'stream ' if sreq else ''}{req}) returns ({'stream ' if sresp else ''}{resp})"
+            out[(service, name)] = (sig, " ".join(above + [comment]))
+        elif re.match(r"\s*rpc\b", code):
+            sys.exit(f"proto compat: cannot read {code.strip()!r}: write an rpc on one line")
+        above = []
+    return out
+
+
+def compare_rpcs(path, old, new, generated):
+    errors, warns = [], []
+    for (service, name), (sig, _) in old.items():
+        if (service, name) not in new:
+            warns.append(f"{path}: {service}.{name} removed: an older peer that calls it gets Unimplemented")
+        elif new[(service, name)][0] != sig:
+            errors.append(f"{path}: {service}.{name} was {sig}, now {new[(service, name)][0]}")
+    for (service, name), (_, comment) in new.items():
+        if (service, name) not in old and not generated and not SKEW_COMMENT.search(comment):
+            errors.append(f"{path}: {service}.{name} is new: say in its comment what happens with an older "
+                          "peer, which answers Unimplemented (docs/version-skew.md)")
+    return errors, warns
 
 
 def base_text(rev, path):
@@ -116,19 +168,21 @@ def main(argv):
         ["git", "ls-files", "*.proto"], check=True, capture_output=True, text=True).stdout.split()
     errors, warns = [], []
     for path in paths:
-        old = base_text(base, path)
-        if old is None or not os.path.exists(path):
+        if not os.path.exists(path):
             continue
+        old = base_text(base, path) or ""  # new file: only its RPCs' comments are checked
         with open(path) as f:
-            e, w = compare(path, parse(old), parse(f.read()))
-        errors += e
-        warns += w
+            text = f.read()
+        e, w = compare(path, parse(old), parse(text))
+        re_, rw = compare_rpcs(path, parse_rpcs(old), parse_rpcs(text), "Code generated" in text[:200])
+        errors += e + re_
+        warns += w + rw
     for w in warns:
         print("WARN  " + w)
     for e in errors:
         print("ERROR " + e)
     if errors:
-        print(f"proto compat: {len(errors)} wire-breaking change(s) vs {base}. Append new fields with new "
+        print(f"proto compat: {len(errors)} error(s) vs {base}. Append new fields with new "
               "numbers instead (for generated stat categories: appended_categories). "
               "PROTO_COMPAT_SKIP=1 only for a deliberate, fleet-wide coordinated break.")
         return 1

@@ -55,6 +55,9 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *so
 			pctx, cancel := context.WithTimeout(ctx, sourceBlockPushTimeout)
 			_, err := c.SetSourceBlocks(pctx, req)
 			cancel()
+			if len(req.Blocks) == 0 && isUnimplemented(err) {
+				err = nil // an agent without source blocks: nothing is blocked, as asked
+			}
 			status.Record("source_block", cn, gen, time.Now(), err)
 			if err != nil {
 				delete(pushed, cn) // retried on the next tick

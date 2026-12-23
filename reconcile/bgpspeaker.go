@@ -2,7 +2,6 @@ package reconcile
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/rpc"
-	rpcwire "github.com/on-keyday/kscale/rpc/wire"
 )
 
 // BgpSpeakerDesired is the bgp_speaker store the loop reads.
@@ -87,8 +85,7 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 			pctx, cancel := context.WithTimeout(ctx, bgpSpeakerPushTimeout)
 			_, err := c.SetBgpSpeaker(pctx, req)
 			cancel()
-			var rerr *rpc.RPCError
-			if err != nil && req.Speaker == nil && errors.As(err, &rerr) && rerr.Status == rpcwire.RPCStatus_Unimplemented {
+			if req.Speaker == nil && isUnimplemented(err) {
 				// An agent older than this control plane, and nothing to run on
 				// it: not an error (it runs no speaker either way).
 				err = nil

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -179,5 +180,36 @@ func TestSourceBlocksPushErrorReachesApply(t *testing.T) {
 	_, err := svc.Apply(ctx, &pbaccess.ResourceSourceBlockActionApplyArgsDTO{Prefix: "203.0.113.7", ExpiresAt: "1h", Reason: "test"})
 	if err == nil {
 		t.Fatal("apply succeeded although the l4lb refused the push")
+	}
+}
+
+// An l4lb agent that predates SetSourceBlocks blocks nothing: right while nothing is
+// declared (the error would keep node_run from starting it), an error once something is.
+func TestSourceBlocksOldAgent(t *testing.T) {
+	ctx := t.Context()
+	b := dpbroker.New()
+	const cn = "old.l4lb.dp.system.kscale.local"
+	servePeer(t, b, "l4lb", cn, func(*rpc.RPCManager) {}) // no method registered: Unimplemented
+	store := sourceblock.New()
+	status := NewStatus()
+	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("source_block", gen) }
+	svc := &sourceblock.Service{Handlers: store}
+	SourceBlocks(ctx, store, nil, svc.Protected, b, status, slog.New(slog.DiscardHandler), nil, 10*time.Millisecond)
+	recorded := func() bool {
+		status.mu.Lock()
+		defer status.mu.Unlock()
+		_, ok := status.m[statusKey{"source_block", cn}]
+		return ok
+	}
+	for deadline := time.Now().Add(5 * time.Second); !recorded(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the empty set was never pushed")
+		}
+	}
+	if err := status.ResourceError("source_block"); err != nil {
+		t.Fatalf("nothing blocked, old agent: %v", err)
+	}
+	if _, err := svc.Apply(ctx, &pbaccess.ResourceSourceBlockActionApplyArgsDTO{Prefix: "203.0.113.7", ExpiresAt: "1h", Reason: "test"}); err == nil || !strings.Contains(err.Error(), "Unimplemented") {
+		t.Fatalf("a block the old agent cannot enforce: got %v, want its Unimplemented", err)
 	}
 }

@@ -58,7 +58,8 @@ spec uses from its encoding (`proto.PresentFields`).
 5. Update the field counts in the tests that pin them (`fieldset_test.go`,
    `reconcile/container_test.go`, `cmd/workloadagent/features_test.go`).
 
-Deploy agents before the control plane. When the order is broken, nothing that
+Deploy agents before the control plane ([docs/version-skew.md](../../docs/version-skew.md)
+has the rules for all agents). When the order is broken, nothing that
 runs stops until a container is declared with the new field. That container is
 then not created on a node whose agent is not yet updated. If it was running
 there in an earlier form, it is removed there. It does not run without the

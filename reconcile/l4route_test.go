@@ -16,6 +16,8 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
+	"github.com/on-keyday/kscale/rpc"
+	framewire "github.com/on-keyday/kscale/rpc/wire"
 	"github.com/on-keyday/kscale/service/connector"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/netservice"
@@ -276,5 +278,29 @@ func TestL4RouteStartupHoldEnds(t *testing.T) {
 	change()
 	if want := [][]string{nil, {"198.51.100.1"}}; !reflect.DeepEqual(pushes[lb], want) {
 		t.Fatalf("no grace: pushes = %v, want %v", pushes[lb], want)
+	}
+}
+
+// An l4lb agent that predates SetPortRoutes routes nothing by port: right while there is
+// no route to send, an error once there is one.
+func TestL4RouteOldAgent(t *testing.T) {
+	const lb = "old.l4lb.dp.system.kscale.local"
+	b, cache, status := dpbroker.New(), l4Stats{}, NewStatus()
+	store := &l4Store{}
+	push := func(context.Context, *peer.Peer, *pb.DataplaneServiceSetPortRoutesRequest) error {
+		return &rpc.RPCError{Status: framewire.RPCStatus_Unimplemented}
+	}
+	l4routeLoop(t.Context(), store, cache, nil, b, status, newStartupHold(time.Now(), 0, time.Now), push, time.Hour, slog.New(slog.DiscardHandler))
+	b.Add("l4lb", l4Peer(t, lb))
+	if e, ok := status.m[statusKey{"l4_route", lb}]; !ok || !e.OK {
+		t.Fatalf("no route, old agent: status %+v (recorded %v)", e, ok)
+	}
+	const g1 = "g1.net.dp.system.kscale.local"
+	b.Add("net", l4Peer(t, g1))
+	cache[g1] = l4Batch(1)
+	store.items = []*pbaccess.ResourceL4RouteActionGetResponseDTO{{Name: "web", Port: "tcp:8081", Nodes: []string{"net/g1"}}}
+	store.onChange()
+	if err := status.ResourceError("l4_route"); err == nil {
+		t.Fatal("a route the old agent cannot apply was recorded as applied")
 	}
 }

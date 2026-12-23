@@ -1,0 +1,110 @@
+# Mixed versions of the control plane and the agents
+
+A rollout replaces one process at a time, so for a while the control plane and the agents
+are different versions, and a rollback makes the same mix again. This is what a change to
+kscale has to keep working in that time, and how to test it.
+
+## What is supported
+
+- **A release** is the commit a deployment runs. kscale has no version numbers.
+- **Both directions, one release apart.** The control plane of a release works with the
+  agents of the release before it, and the agents of a release with the control plane of
+  the release before it. Agents of one release also work beside agents of the other.
+- **"Works" means:** what was declared before the rollout keeps running, and nodes connect,
+  report, restart and take pushes. A feature that only one side has does not work yet. It
+  must then be refused or reported, not half applied.
+- **More than one release apart** is not supported. Often it works, because nothing removes
+  old handling on a schedule, but nobody has tested it.
+
+Both directions, unlike Kubernetes and Istio, where a node or proxy may not be newer than
+the control plane: with one direction only, either the rollout or its rollback would be
+unsupported.
+
+## Order of a rollout
+
+Agents first, then the control plane, then its other clients (nodewatch, metricsgw, katui,
+the cli). An agent that is ahead gets no request it does not know. A control plane that is
+ahead accepts declarations that its agents cannot apply yet, and a cli or katui that is
+ahead has [a problem of its own](#known-exceptions).
+
+A feature may need another order. Its document says so:
+[dns on Cloudflare](dns-cloudflare.md) wants the control plane first.
+
+To see what runs: `cli --resource cplane --op version` and
+`cli --resource node --op list` show the commit of each process.
+
+## Rules for a change
+
+The control plane calls the dataplane agents (and nodewatch, for its chat). nodewatch,
+metricsgw, katui and the cli call the control plane. "Peer" is the other side in either case.
+
+**Numbers.** Never renumber or reuse a field or enum number, and never change the type of a
+field or the messages of an RPC. `./generate.sh` checks the change since the last commit
+(`script/check_proto_compat.py`; `--base REF` checks since a release). When you remove a
+field, reserve its number: nothing else stops a later change from using it again.
+
+**A new RPC.** An older peer answers `Unimplemented`. Decide what that means, and write it
+in the RPC's comment (the same check asks for it):
+
+| What the call asks for | What the caller does on `Unimplemented` |
+|---|---|
+| Nothing: an empty set, a feature that is off | Success. The older agent already does that. An error here would keep `node_run` from starting the agent. |
+| Something the agent cannot do | An error in the node's reconcile status, or the item withheld with the reason. Never success. |
+| A question whose answer decides what to send | Assume only what every older agent does (`Features`), or send nothing (`ObjectTrials`). |
+
+`isUnimplemented` in `reconcile/` finds the existing cases. Any other error is not a sign of
+an older peer: do not guess from it.
+
+**A new field.** An older peer skips it without an error, and a field that an older peer
+does not send reads as zero. So:
+
+- Zero must mean what happened before the field existed.
+- If the receiver may ignore the field without harm, nothing more is needed.
+- If ignoring it runs something other than what was declared, the sender must know that the
+  receiver has it. Ask first, as [ContainerSpec](../protobuf/proto/workload_service.md)
+  does, or put it in a new RPC, which an older agent refuses.
+
+**Security.** A field that restricts, authenticates or protects is always of that last kind:
+without it the receiver must not get the request. Do not make a check lenient because an
+older peer lacks something ("no signature: accept"), since anybody can claim to be older.
+If an older peer cannot pass a new check, add the check in two releases: one in which both
+sides send what it needs, and the next that requires it.
+
+**Removing.** Remove an RPC or field, or the handling of peers without one, only when the
+release before no longer needs it. That takes two releases too.
+
+**Stored state.** A rollback also reads what the newer version wrote. For the control plane
+see the package comment of `desiredstate`.
+
+## Known exceptions
+
+- **BGP session protection.** `gtsm_hops`, `tcp_auth` and `tcp_auth_key` of `bgp_speaker` go
+  to the agent as plain fields. An l4lb agent from before them runs the session without
+  protection, and the push counts as successful. Update the l4lb agents before setting them,
+  and check that `bgp_session` in the node's stats says `protected by`.
+- **BFD.** `bfd_interval` and `bfd_detect_mult` are the same: an l4lb agent that has
+  `bgp_speaker` but not BFD runs the session without it, and `bgp_session` then does not
+  mention BFD.
+- **VIPs in DNS.** A dns agent from before `SetVips` publishes one VIP, and only when it
+  starts. The control plane records success and logs a warning, so a deleted VIP can stay in
+  the zone.
+- **Private files.** `SendFile.private` is a plain field too: an older agent writes a private
+  key with the mode of any other file.
+- **A newer cli or katui.** An older control plane drops the arguments it does not know and
+  answers `ALLOWED`. Update the control plane before using a new argument.
+
+## Testing it
+
+The compose e2e builds one side from another commit:
+
+```sh
+cd e2e/compose
+E2E_CP_REF=main sh ./phase6_workload_pod.sh      # main's control plane, this tree's agents
+E2E_AGENTS_REF=main sh ./phase6_workload_pod.sh  # the other way round
+```
+
+The ref to use is the release that the deployment runs. The usual phases run everything from
+one build and cannot find these errors, so run both directions before a rollout, and for a
+change to an RPC, to the stats or to what the control plane pushes. Run a phase that covers
+the change, and `phase7_cp_restart.sh`, in which the agents connect twice. A phase that tests
+a feature newer than the ref fails for that reason alone. `build.sh` has the details.

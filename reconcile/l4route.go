@@ -177,6 +177,9 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 		for _, p := range todo {
 			cn := p.CommonName()
 			err := push(ctx, p, req)
+			if len(req.Routes) == 0 && isUnimplemented(err) {
+				err = nil // an agent without port routes: nothing is routed, as asked
+			}
 			status.Record("l4_route", cn, gen, time.Now(), err)
 			if err != nil {
 				delete(pushed, cn) // retried on the next tick
