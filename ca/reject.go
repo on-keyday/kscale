@@ -172,7 +172,7 @@ func (ca *CA) chainRefusal(cert *x509.Certificate, now time.Time, err error) err
 		return refuse(pbca.HandshakeRejectCode_REJECT_CA_EXPIRED, err)
 	case now.After(cert.NotAfter):
 		return refuse(pbca.HandshakeRejectCode_REJECT_CERT_EXPIRED, err)
-	case now.Before(cert.NotBefore):
+	case now.Before(cert.NotBefore) && cert.CheckSignatureFrom(ca.caCert) == nil:
 		return err // this host's clock is behind: not the client's doing
 	default:
 		return refuse(pbca.HandshakeRejectCode_REJECT_CERT_UNTRUSTED, err)

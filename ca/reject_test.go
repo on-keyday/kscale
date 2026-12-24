@@ -3,9 +3,12 @@ package ca
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"log/slog"
+	"math/big"
 	"testing"
 	"time"
 
@@ -269,6 +272,39 @@ func TestRejectFitsDatagram(t *testing.T) {
 	t.Logf("%d bytes", n)
 	if n > 1100 {
 		t.Fatalf("a bootstrap refusal takes %d bytes", n)
+	}
+}
+
+// A certificate that is not valid yet is this host's fault only if the CA issued it: anyone
+// can make another one, and must not be able to have a fault counted (outcome.go).
+func TestRejectNotYetValid(t *testing.T) {
+	e := newExpiredEnv(t, 24*time.Hour, 0)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := e.ca.IssueCertificate("nyv1.grace.test", pub, "app", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	behind := time.Now().Add(-CertBackdate - time.Hour)
+	e.ca.now = func() time.Time { return behind }
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	foreign, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		der  []byte
+		want pbca.HandshakeRejectCode
+	}{
+		{"the CA's own", own, pbca.HandshakeRejectCode_REJECT_INTERNAL},
+		{"another one", foreign, pbca.HandshakeRejectCode_REJECT_CERT_UNTRUSTED},
+	} {
+		if _, err := e.ca.VerifyCertificate(c.der, "app", EqualAppName); err == nil || rejectCodeOf(err) != c.want {
+			t.Errorf("%s: %v (code %v), want %v", c.name, err, rejectCodeOf(err), c.want)
+		}
 	}
 }
 
