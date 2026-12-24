@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -382,6 +383,14 @@ func mergeResources(rec, r *criapi.LinuxContainerResources) {
 	}
 	if r.MemorySwapLimitInBytes != 0 {
 		rec.MemorySwapLimitInBytes = r.MemorySwapLimitInBytes
+	}
+	if len(r.Unified) > 0 {
+		merged := maps.Clone(rec.Unified)
+		if merged == nil {
+			merged = map[string]string{}
+		}
+		maps.Copy(merged, r.Unified)
+		rec.Unified = merged
 	}
 }
 

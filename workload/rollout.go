@@ -481,7 +481,7 @@ func rollbackSpec(good *Spec, desired Spec) (Spec, error) {
 	s.LocalPorts, s.Egress, s.PeerPorts = desired.LocalPorts, desired.Egress, desired.PeerPorts
 	s.PeerGroupPorts, s.PeerGroupMembers = desired.PeerGroupPorts, desired.PeerGroupMembers
 	s.EgressMaxAge = desired.EgressMaxAge
-	s.CPULimitMillicores, s.MemoryLimitBytes = desired.CPULimitMillicores, desired.MemoryLimitBytes
+	s.CPULimitMillicores, s.MemoryLimitBytes, s.PidsLimit = desired.CPULimitMillicores, desired.MemoryLimitBytes, desired.PidsLimit
 	s.UpdateDeadline, s.Revision = desired.UpdateDeadline, desired.Revision
 	// The login for a repository is the current one too. About another repository, which
 	// may take another login at the same registry, the current declaration says

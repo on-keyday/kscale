@@ -1122,6 +1122,14 @@ resources:
               - name: peer_groups
                 type: "[]string"
                 policy_verbatim: apply refuses every spelling but a lowercase DNS label, compared byte for byte
+              # pids_limit: how many processes and threads the container may have at
+              # once (64-4194303; 0 = none declared, the default: what the node's
+              # runtime sets, if anything). At the limit a fork or a new thread in the
+              # container fails with EAGAIN; nothing is killed. Changing it is applied
+              # to the running container in place, as the other limits.
+              # docs/container-pids-limit.md.
+              - name: pids_limit
+                type: uint32
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

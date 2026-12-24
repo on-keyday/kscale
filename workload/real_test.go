@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -404,4 +405,118 @@ func TestRealPodNetwork(t *testing.T) {
 		t.Errorf("pod %v has IPv6 address %v, want %v", eps[0].PodIP, eps[0].PodIP6, want)
 	}
 	t.Logf("pod addresses: %v, %v", eps[0].PodIP, eps[0].PodIP6)
+}
+
+// TestRealPidsLimit has a container start more processes than its pids_limit: they
+// fail at the limit, in the container only. Then the limit is raised and lifted with
+// the same process running. Same requirements as TestRealUserNamespace. The runtime's
+// cgroup driver decides what CRI_CGROUP_PARENT has to be: a slice for systemd's, not
+// set for cgroupfs. With a slice it also runs systemctl daemon-reload.
+func TestRealPidsLimit(t *testing.T) {
+	socket := os.Getenv("CRI_SOCKET")
+	if socket == "" {
+		t.Skip("set CRI_SOCKET to run against a real containerd")
+	}
+	root := t.TempDir()
+	client := cri.NewClient(socket, nil)
+	parent := os.Getenv("CRI_CGROUP_PARENT")
+	e := workload.NewEngine(client, nil, workload.WithVolumeRoot(root), workload.WithCgroupParent(parent))
+	defer e.Close()
+	ctx := context.Background()
+	defer func() {
+		if err := e.Apply(context.Background(), nil); err != nil {
+			t.Logf("cleanup: %v", err)
+		}
+	}()
+	// The first process starts 300 more when told to, and otherwise only reports, with
+	// builtins: it cannot fork either. A shell ends at a fork that fails, so the forks
+	// are another one's, whose children stay.
+	const script = `read -r boot < /proc/sys/kernel/random/uuid; mkfifo /tick; exec 3<>/tick; n=1
+while :; do
+	if [ -e /out/go$n ]; then n=$((n+1)); { i=0; while [ $i -lt 300 ]; do i=$((i+1)); sleep 3600 & done; } 2>/dev/null & fi
+	read -r max < /sys/fs/cgroup/pids.max; read -r cur < /sys/fs/cgroup/pids.current; read -r _ hits < /sys/fs/cgroup/pids.events
+	echo "$boot $max $cur $hits" > /out/seen
+	read -r -t 1 _ <&3
+done`
+	spec := workload.Spec{
+		Name: "kscale-pids-selftest", Image: "docker.io/library/busybox:latest", Restart: "always",
+		Volumes: []string{"out:/out"}, Command: []string{"sh", "-c", script},
+	}
+	type seen struct {
+		boot, max string
+		cur, hits int
+	}
+	// wait applies the spec with a limit and waits until the container's report fits.
+	wait := func(limit uint32, what string, fits func(seen) bool) seen {
+		t.Helper()
+		spec.PidsLimit = limit
+		if err := e.Apply(ctx, []workload.Spec{spec}); err != nil {
+			t.Fatalf("%s: Apply: %v", what, err)
+		}
+		var s seen
+		var b []byte
+		for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+			if err := e.Converge(ctx); err != nil {
+				t.Fatalf("%s: Converge: %v", what, err)
+			}
+			b, _ = os.ReadFile(filepath.Join(root, "out", "seen"))
+			s = seen{}
+			if n, _ := fmt.Sscan(string(b), &s.boot, &s.max, &s.cur, &s.hits); n == 4 && fits(s) {
+				list, err := e.List(ctx)
+				if err != nil || len(list) != 1 || list[0].Limits.Pids != int64(limit) || list[0].LimitsError != "" {
+					t.Fatalf("%s: List = %+v, %v", what, list, err)
+				}
+				t.Logf("%s: pids.max %s, pids.current %d, refused %d", what, s.max, s.cur, s.hits)
+				return s
+			}
+		}
+		t.Fatalf("%s: the container last saw %q", what, b)
+		return s
+	}
+	start := func(n int) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "out", fmt.Sprintf("go%d", n)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := wait(64, "created", func(s seen) bool { return s.max == "64" })
+	start(1)
+	full := wait(64, "at the limit", func(s seen) bool { return s.hits > 0 })
+	if full.cur > 64 {
+		t.Errorf("%d processes with a limit of 64", full.cur)
+	}
+	if err := exec.Command("true").Run(); err != nil {
+		t.Errorf("the node cannot start a process: %v", err)
+	}
+	// Raised first: told at the limit, the first process would fail to fork, and end.
+	wait(128, "raised", func(s seen) bool { return s.max == "128" })
+	start(2)
+	raised := wait(128, "at the raised limit", func(s seen) bool { return s.max == "128" && s.cur > 64 && s.hits > full.hits })
+	if raised.cur > 128 {
+		t.Errorf("%d processes with a limit of 128", raised.cur)
+	}
+	wait(64, "lowered below what runs", func(s seen) bool { return s.max == "64" && s.cur > 64 })
+	wait(0, "lifted", func(s seen) bool { return s.max == "4194304" })
+	start(3)
+	lifted := wait(0, "past every limit it had", func(s seen) bool { return s.cur > 300 })
+	if lifted.boot != first.boot {
+		t.Error("a change of the limit replaced the container")
+	}
+
+	if strings.HasSuffix(parent, ".slice") { // systemd's side of it: what a daemon-reload puts back
+		wait(100, "before the reload", func(s seen) bool { return s.max == "100" })
+		if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
+			t.Fatalf("daemon-reload: %v: %s", err, out)
+		}
+		list, err := e.List(ctx)
+		if err != nil || len(list) != 1 {
+			t.Fatal(list, err)
+		}
+		out, err := exec.Command("systemctl", "show", "-p", "TasksMax", "--value", "cri-containerd-"+list[0].ContainerID+".scope").Output()
+		if err != nil || strings.TrimSpace(string(out)) != "100" {
+			t.Errorf("TasksMax of the scope = %q, %v, want 100", out, err)
+		}
+		wait(100, "after the reload", func(s seen) bool { return s.max == "100" })
+	}
 }

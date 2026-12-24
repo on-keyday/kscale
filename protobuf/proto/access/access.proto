@@ -221,6 +221,7 @@ message ResourceContainerActionApplyArgsDTO {
     string image_pull_secret = 33;
     uint32 egress_max_age = 34;
     repeated string peer_groups = 35;
+    uint32 pids_limit = 36;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1209,6 +1210,7 @@ message ResourceContainerActionApplyResponseDTO {
     string image_pull_secret = 37;
     uint32 egress_max_age = 38;
     repeated string peer_groups = 39;
+    uint32 pids_limit = 40;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1265,6 +1267,7 @@ message ResourceContainerActionGetResponseDTO {
     string image_pull_secret = 35;
     uint32 egress_max_age = 36;
     repeated string peer_groups = 37;
+    uint32 pids_limit = 38;
 }
 
 message ResourceContainerActionListResponseDTO {

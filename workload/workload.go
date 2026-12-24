@@ -167,6 +167,9 @@ type Spec struct {
 	// declarations may be for Egress to be in force (0 = any age; egress.go). Not part
 	// of the spec hash: the datapath follows a change without recreating the container.
 	EgressMaxAge uint32 `json:"egress_max_age,omitempty"`
+	// PidsLimit is how many processes and threads the container may have at once (0 =
+	// none declared; limits.go). Not part of the spec hash: a change is applied in place.
+	PidsLimit uint32 `json:"pids_limit,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -297,7 +300,7 @@ func (s Spec) Validate() error {
 	if err := validateImagePullSecret(s.ImagePullSecret); err != nil {
 		return err
 	}
-	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes); err != nil {
+	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes, s.PidsLimit); err != nil {
 		return err
 	}
 	if err := validateUpdateDeadline(s); err != nil {
@@ -401,8 +404,9 @@ type Status struct {
 	State        string // CRI state (stateString); "" = no container yet
 	PodSandboxID string
 	Pull         PullInfo // zero = no pull pending
-	// Limits are what the runtime reports in force; LimitsError says why they
-	// could not be read or the last in-place update failed ("" = neither).
+	// Limits are what the runtime reports in force, but for a declared pids limit,
+	// which is what the kernel has. LimitsError says why they could not be read or
+	// the last in-place update failed ("" = neither).
 	Limits      Limits
 	LimitsError string
 	// Restarts is how many times the agent recreated this container after it
@@ -459,6 +463,9 @@ type Engine struct {
 	// limitErrs is the last failure to read or apply a container's limits, by
 	// name (guarded by mu; cleared on success).
 	limitErrs map[string]string
+	// procRoot and cgroupRoot are where the kernel's /proc and cgroup v2 tree are
+	// (pidsInForce). Set at construction.
+	procRoot, cgroupRoot string
 	// pending is the lineage of a restart torn down but not yet recreated, by
 	// name (restart.go; guarded by mu).
 	pending map[string]pendingLineage
@@ -558,6 +565,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		pulls: map[pullKey]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 		identityKeys: map[string]ed25519.PrivateKey{}, volumeUses: map[string]volumeUse{}, removals: map[string]string{},
 		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
+		procRoot: defaultProcRoot, cgroupRoot: defaultCgroupRoot,
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -1166,6 +1174,11 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 			st.LimitsError = err.Error()
 		} else {
 			st.Limits = limitsOf(cs)
+			if desired && c.State == criapi.ContainerState_CONTAINER_RUNNING {
+				if st.Limits, err = e.limitsInForce(ctx, c.Id, st.Limits, spec.Limits()); err != nil {
+					st.LimitsError = err.Error()
+				}
+			}
 			if c.State == criapi.ContainerState_CONTAINER_EXITED {
 				st.LastExit = exitOf(cs)
 				if desired && spec.Restart == "always" && c.Labels[labelSpecHash] == specHash(spec) {
@@ -1445,7 +1458,7 @@ func specHash(s Spec) string {
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
 	// not how it runs. LocalPorts too: the relay lives outside the container (and
 	// Egress and PeerPorts: the datapath outside it enforces them). The
-	// CPU and memory limits too: they are changed in place (limits.go), and
+	// CPU, memory and pids limits too: they are changed in place (limits.go), and
 	// leaving them out keeps every container's hash from before they existed.
 	// ImagePullSecret and its tag say how the image gets to the node: a rotated
 	// registry password restarts nothing.

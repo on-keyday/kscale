@@ -735,6 +735,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		EgressMaxAge:       c.EgressMaxAge,
 		PeerGroupPorts:     c.PeerGroupPorts,
 		PeerGroupMembers:   c.PeerGroupMembers,
+		PidsLimit:          c.PidsLimit,
 	}
 }
 
@@ -810,6 +811,7 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 			CpuQuota:         st.Limits.CPUQuota,
 			CpuPeriod:        st.Limits.CPUPeriod,
 			MemoryLimitBytes: st.Limits.Memory,
+			PidsLimit:        st.Limits.Pids,
 			LimitsError:      st.LimitsError,
 
 			RestartCount: uint32(st.Restarts),

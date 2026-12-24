@@ -75,4 +75,5 @@ shows which ones those are. A restart after an exit gives a container the score,
 does a change of its `image` or `env`, or to delete it and apply it again. A change of
 its limits, `egress`, `peer_ports` or `local_ports` does not: those are applied without recreating it.
 
-What the containers really use is in [container-usage.md](container-usage.md).
+What the containers really use is in [container-usage.md](container-usage.md). The number of
+processes is not compared with the node's either: [container-pids-limit.md](container-pids-limit.md).

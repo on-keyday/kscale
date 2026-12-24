@@ -3,7 +3,10 @@ package workload
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -283,9 +286,9 @@ func TestLimitsString(t *testing.T) {
 		want string
 	}{
 		{Limits{}, "none"},
-		{LimitsOf(500, 0), "cpu=500m memory=none"},
-		{LimitsOf(0, 64*mib), "cpu=none memory=67108864"},
-		{LimitsOf(2000, 64*mib), "cpu=2000m memory=67108864"},
+		{LimitsOf(500, 0, 0), "cpu=500m memory=none pids=none"},
+		{LimitsOf(0, 64*mib, 0), "cpu=none memory=67108864 pids=none"},
+		{LimitsOf(2000, 64*mib, 512), "cpu=2000m memory=67108864 pids=512"},
 	} {
 		if got := c.l.String(); got != c.want {
 			t.Errorf("%+v = %q, want %q", c.l, got, c.want)
@@ -351,5 +354,205 @@ func TestRuntimeWithoutResourcesInStatus(t *testing.T) {
 		if u.ContainerId != f.byName("lim").Id {
 			t.Fatalf("update sent to the unlimited container: %+v", u)
 		}
+	}
+}
+
+// pidsFake is fakeRuntime with the kernel's side of the pids limit: the files of each
+// container's cgroup and of its first process.
+type pidsFake struct {
+	*fakeRuntime
+	t          *testing.T
+	proc, root string
+	ignores    bool // if set, the runtime records a pids limit and does not set it
+	noPid      bool // if set, the runtime does not say which the first process is
+}
+
+func newPidsEngine(t *testing.T) (*pidsFake, *Engine) {
+	f := &pidsFake{fakeRuntime: newFake(), t: t, proc: t.TempDir(), root: t.TempDir()}
+	e := NewEngine(f, nil, WithVolumeRoot(t.TempDir()))
+	e.procRoot, e.cgroupRoot = f.proc, f.root
+	t.Cleanup(e.Close)
+	return f, e
+}
+
+func (f *pidsFake) pidsMax(id string) string { return filepath.Join(f.root, "kscale", id, "pids.max") }
+
+// set is what the kernel has for container id.
+func (f *pidsFake) set(id, limit string) {
+	f.t.Helper()
+	for file, content := range map[string]string{f.pidsMax(id): limit + "\n", filepath.Join(f.proc, "100", "cgroup"): "0::/kscale/" + id + "\n"} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+func (f *pidsFake) get(id string) string {
+	b, err := os.ReadFile(f.pidsMax(id))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (f *pidsFake) CreateContainer(ctx context.Context, r *criapi.CreateContainerRequest) (*criapi.CreateContainerResponse, error) {
+	resp, err := f.fakeRuntime.CreateContainer(ctx, r)
+	if err == nil {
+		f.set(resp.ContainerId, "9000") // systemd's default, say
+		if v := r.Config.Linux.Resources.Unified["pids.max"]; v != "" && !f.ignores {
+			f.set(resp.ContainerId, v)
+		}
+	}
+	return resp, err
+}
+
+func (f *pidsFake) UpdateContainerResources(ctx context.Context, r *criapi.UpdateContainerResourcesRequest) (*criapi.UpdateContainerResourcesResponse, error) {
+	resp, err := f.fakeRuntime.UpdateContainerResources(ctx, r)
+	if v := r.Linux.Unified["pids.max"]; err == nil && v != "" && !f.ignores {
+		f.set(r.ContainerId, v)
+	}
+	return resp, err
+}
+
+func (f *pidsFake) ContainerStatus(ctx context.Context, r *criapi.ContainerStatusRequest) (*criapi.ContainerStatusResponse, error) {
+	resp, err := f.fakeRuntime.ContainerStatus(ctx, r)
+	if err == nil {
+		resp.Status.State = f.ctrs[r.ContainerId].State
+		if r.Verbose && !f.noPid {
+			resp.Info = map[string]string{"info": fmt.Sprintf(`{"pid":%d}`, 100)}
+		}
+	}
+	return resp, err
+}
+
+func pidsLimited(n uint32) Spec {
+	s := nginx()
+	s.PidsLimit = n
+	return s
+}
+
+func TestValidatePidsLimit(t *testing.T) {
+	for n, ok := range map[uint32]bool{0: true, 1: false, 63: false, 64: true, 4<<20 - 1: true, 4 << 20: false, math.MaxUint32: false} {
+		if err := pidsLimited(n).Validate(); (err == nil) != ok {
+			t.Errorf("pids_limit %d: %v", n, err)
+		}
+	}
+}
+
+// The limit goes along when the container is created, a change of it and lifting it
+// go to the running one, and nothing is sent while it is in force.
+func TestPidsLimitInPlace(t *testing.T) {
+	f, e := newPidsEngine(t)
+	ctx := context.Background()
+	if err := applySettled(ctx, e, []Spec{pidsLimited(512)}); err != nil {
+		t.Fatal(err)
+	}
+	id := f.byName("web").Id
+	if got := f.linux[id].Resources.Unified; !reflect.DeepEqual(got, map[string]string{"pids.max": "512"}) {
+		t.Fatalf("created with unified %v", got)
+	}
+	for i, c := range []struct {
+		limit   uint32
+		kernel  string
+		updates int
+	}{{512, "512", 0}, {1024, "1024", 1}, {100, "100", 2}, {0, "4194304", 3}, {0, "4194304", 3}, {64, "64", 4}} {
+		if err := applySettled(ctx, e, []Spec{pidsLimited(c.limit)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Converge(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f.byName("web").Id != id || f.creates != 1 {
+			t.Fatalf("step %d: recreated", i)
+		}
+		if got := f.get(id); got != c.kernel || len(f.updates) != c.updates {
+			t.Fatalf("step %d: pids.max %s after %d updates, want %s after %d", i, got, len(f.updates), c.kernel, c.updates)
+		}
+		st, err := e.List(ctx)
+		if err != nil || st[0].Limits != (Limits{Pids: int64(c.limit)}) || st[0].LimitsError != "" {
+			t.Fatalf("step %d: List = %+v, %v", i, st, err)
+		}
+	}
+	if specHash(nginx()) != specHash(pidsLimited(512)) {
+		t.Fatal("the pids limit must not be part of the spec hash")
+	}
+}
+
+// Another limit's change leaves the node's default for the pids of a container that
+// declares none, and does not lose a declared one.
+func TestPidsLimitWithOtherLimits(t *testing.T) {
+	f, e := newPidsEngine(t)
+	ctx := context.Background()
+	for i, c := range []struct {
+		pids, cpu uint32
+		kernel    string
+	}{{0, 0, "9000"}, {0, 500, "9000"}, {512, 500, "512"}, {512, 0, "512"}} {
+		s := pidsLimited(c.pids)
+		s.CPULimitMillicores = c.cpu
+		if err := applySettled(ctx, e, []Spec{s}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.get(f.byName("web").Id); got != c.kernel || f.creates != 1 {
+			t.Fatalf("step %d: pids.max %s, %d creates, want %s in the first container", i, got, f.creates, c.kernel)
+		}
+	}
+}
+
+// A runtime that takes the limit and does not set it is found, and the container
+// runs on; once the limit is in force the error goes.
+func TestPidsLimitIgnoredByRuntime(t *testing.T) {
+	f, e := newPidsEngine(t)
+	ctx := context.Background()
+	f.ignores = true
+	if err := applySettled(ctx, e, []Spec{pidsLimited(512)}); err != nil {
+		t.Fatal(err)
+	}
+	id := f.byName("web").Id
+	if err := e.Converge(ctx); err == nil || !strings.Contains(err.Error(), "the kernel has cpu=none memory=none pids=9000") {
+		t.Fatalf("Converge = %v", err)
+	}
+	st, err := e.List(ctx)
+	if err != nil || st[0].Limits.Pids != 9000 || !strings.Contains(st[0].LimitsError, "pids=9000") || st[0].State != "RUNNING" {
+		t.Fatalf("List = %+v, %v", st, err)
+	}
+	f.ignores = false
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Changed behind the runtime's back: put back.
+	f.set(id, "max")
+	if st, _ := e.List(ctx); st[0].Limits.Pids != 0 {
+		t.Fatalf("List = %+v, want what the kernel has", st)
+	}
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := e.List(ctx); st[0].Limits.Pids != 512 || st[0].LimitsError != "" || f.byName("web").Id != id {
+		t.Fatalf("List = %+v", st)
+	}
+}
+
+// A limit that cannot be read back is reported as that, and is not sent again and
+// again. A container that has exited meanwhile has none to read.
+func TestPidsLimitNotReadable(t *testing.T) {
+	f, e := newPidsEngine(t)
+	ctx := context.Background()
+	if err := applySettled(ctx, e, []Spec{pidsLimited(512)}); err != nil {
+		t.Fatal(err)
+	}
+	f.noPid = true
+	if err := e.Converge(ctx); err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("Converge = %v", err)
+	}
+	if st, _ := e.List(ctx); st[0].Limits.Pids != 512 || !strings.Contains(st[0].LimitsError, "could not be read") || len(f.updates) != 0 {
+		t.Fatalf("List = %+v after %d updates", st, len(f.updates))
+	}
+	c := f.byName("web")
+	c.State = criapi.ContainerState_CONTAINER_EXITED
+	if _, running, err := e.pidsInForce(ctx, c.Id); running || err != nil {
+		t.Fatalf("exited container: running %v, %v", running, err)
 	}
 }

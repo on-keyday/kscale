@@ -1,6 +1,6 @@
 #!/bin/sh
-# Phase 11: container capabilities, env_files, stop_timeout and CPU / memory
-# limits end to end.
+# Phase 11: container capabilities, env_files, stop_timeout and CPU / memory /
+# process limits end to end.
 #   container apply -> CP reconcile -> workloadagent -> CRI (add_capabilities,
 #   envs read from a volume file, StopContainer timeout) -> containerd.
 #
@@ -18,6 +18,9 @@
 #   - changing a limit is applied in place: the same process keeps running and
 #     sees the new memory.max; lifting the limits sets memory.max back to "max"; its
 #     oom_score_adj stays 1000;
+#   - a pids_limit below the floor is refused at apply; one of 64 stops a container
+#     that starts 300 processes at 64, while the node still starts its own; the refused
+#     ones are in the node's /metrics; raised and lifted in place;
 #   - container diff is clean while the declared limits are in force;
 #   - what a container uses is in the node's /metrics, read through the control
 #     plane: a working set above 0 and within the declared limit, CPU time, the
@@ -154,6 +157,50 @@ wait_lim '^max max '
 [ "$(ex workloadnode 'cat /volumes/limout/boot')" = "$boot" ] || fail "lifting the limits recreated the container"
 [ "$(ex workloadnode 'cat /volumes/limout/score')" = 1000 ] || fail "oom_score_adj is not 1000 after the limits changed in place"
 must --resource container --op delete --name lim-sim
+
+echo "=== pids_limit: refused below the floor ==="
+out=$(cli --resource container --op apply --name bad --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --pids_limit 10)
+echo "$out" | grep -q 'pids_limit 10: want 64' || { echo "$out" >&2; fail "a pids_limit of 10 was not refused"; }
+echo "refused as expected"
+
+# pid-sim starts 300 processes, from a child shell that ends at the first fork that
+# fails, and reports with builtins only: "<boot token> <pids.max> <pids.current> <refused>".
+PID_CMD='["sh","-c","read -r boot < /proc/sys/kernel/random/uuid; mkfifo /tick; exec 3<>/tick; { i=0; while [ $i -lt 300 ]; do i=$((i+1)); sleep 3600 & done; } & while :; do read -r max < /sys/fs/cgroup/pids.max; read -r cur < /sys/fs/cgroup/pids.current; read -r _ hits < /sys/fs/cgroup/pids.events; echo $boot $max $cur $hits > /out/pids; read -r -t 1 _ <&3; done"]'
+pid_apply() {
+	must --resource container --op apply --name pid-sim --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always \
+		--volumes '["pidout:/out"]' --command "$PID_CMD" "$@"
+}
+# wait_pids <grep -E pattern of what follows the boot token>
+wait_pids() {
+	i=0
+	until pid_line=$(ex workloadnode "grep -E '^[^ ]+ $1\$' /volumes/pidout/pids 2>/dev/null"); do
+		i=$((i+1)); [ $i -gt 40 ] && fail "pid-sim never reported /$1/ (last: $(ex workloadnode 'cat /volumes/pidout/pids' 2>&1))"
+		sleep 3
+	done
+	echo "in-container: $pid_line"
+}
+echo "=== pids_limit 64: 300 processes stop at it ==="
+pid_apply --pids_limit 64
+wait_pids '64 (6[0-4]|[1-5]?[0-9]) [1-9][0-9]*'
+ex workloadnode true || fail "the node cannot start a process"
+boot=${pid_line%% *}
+diff_out=$(cli --resource container --op diff)
+echo "$diff_out" | grep -q '^ALLOWED' || { echo "$diff_out" >&2; fail "container diff did not run"; }
+if echo "$diff_out" | grep -qE 'pid-sim|ERROR'; then echo "$diff_out" >&2; fail "diff reports pid-sim (or an error) while its limit is in force"; fi
+i=0
+until cli --resource stats --op scrape-metrics --common_name "$WL" | grep -qE 'ksdk_workload_container_pids_limit_hits_total\{[^}]*pid-sim[^}]*\} [1-9]'; do
+	i=$((i+1)); [ $i -gt 20 ] && fail "the refused processes of pid-sim are not in /metrics"
+	sleep 3
+done
+echo "=== pids_limit: raised, then lifted, in place ==="
+pid_apply --pids_limit 128
+wait_pids '128 [0-9]+ [0-9]+'
+pid_apply
+wait_pids '4194304 [0-9]+ [0-9]+'
+[ "${pid_line%% *}" = "$boot" ] || fail "changing pids_limit recreated the container"
+must --resource container --op delete --name pid-sim
 
 echo "=== usage: a busy loop at 100m, and a child that outgrows 64 MiB ==="
 must --resource container --op apply --name use-sim --node workload/node1 \
@@ -382,4 +429,4 @@ wait_runas rorout "0:0 ro 0"
 must --resource container --op delete --name ra-sim
 
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place, oom_score_adj 1000 throughout), usage (working set, CPU, throttling, a child's OOM kill in /metrics), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place, oom_score_adj 1000 throughout), pids_limit (300 processes stop at 64, raised and lifted in place), usage (working set, CPU, throttling, a child's OOM kill in /metrics), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"

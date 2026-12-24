@@ -194,6 +194,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.PeerGroups = l
 		}
+		if v, ok := args["pids_limit"]; ok {
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil {
+				return "", fmt.Errorf("arg pids_limit: %w", err)
+			}
+			dto.PidsLimit = uint32(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

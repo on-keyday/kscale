@@ -37,13 +37,18 @@ func TestLimitsNotes(t *testing.T) {
 	// An agent that predates limits reports none.
 	old := &pb.WorkloadServiceContainerStatus{State: "RUNNING"}
 	got := strings.Join(limitsNotes(desired, old), " ")
-	if got != "limits desired=cpu=500m memory=67108864 actual=none" {
+	if got != "limits desired=cpu=500m memory=67108864 pids=none actual=none" {
 		t.Fatalf("old-agent note = %q", got)
 	}
 	refused := &pb.WorkloadServiceContainerStatus{State: "RUNNING", LimitsError: "update limits: not supported"}
 	got = strings.Join(limitsNotes(desired, refused), " ")
 	if !strings.HasSuffix(got, "(limits: update limits: not supported)") {
 		t.Fatalf("refused note = %q", got)
+	}
+	// The agent reports what the kernel has, not what the runtime was asked for.
+	got = strings.Join(limitsNotes(&pbaccess.ResourceContainerActionGetResponseDTO{PidsLimit: 512}, &pb.WorkloadServiceContainerStatus{State: "RUNNING", PidsLimit: 9000}), " ")
+	if got != "limits desired=cpu=none memory=none pids=512 actual=cpu=none memory=none pids=9000" {
+		t.Fatalf("pids note = %q", got)
 	}
 	// No limits declared, none in force: nothing to report.
 	if got := limitsNotes(&pbaccess.ResourceContainerActionGetResponseDTO{}, old); len(got) != 0 {
@@ -98,7 +103,7 @@ func TestNodeDiffShowsWithheld(t *testing.T) {
 
 	got = nodeDiff("n", desired, running, reconcile.AllContainerSpecFields())
 	want = []string{
-		"n limited: limits desired=cpu=none memory=67108864 actual=none",
+		"n limited: limits desired=cpu=none memory=67108864 pids=none actual=none",
 		"n secret: +missing (desired, not present)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

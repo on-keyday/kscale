@@ -72,7 +72,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: +missing (desired, not present[; pulling X | ; pull of X failed: E, retry in Ns])
 //	<node> <name>: -extra   (kscale-managed but not desired — pending removal)
 //	<node> <name>: state=EXITED [(exit 3 Error, restarts=N, restart in Ns)] [image desired=X actual=Y] [(pulling X)]   (present but not RUNNING / image drift / its replacement image still pulling)
-//	<node> <name>: limits desired=cpu=500m memory=N actual=none [(limits: E)]   (running without the declared CPU / memory limits)
+//	<node> <name>: limits desired=cpu=500m memory=N pids=N actual=none [(limits: E)]   (running without the declared CPU / memory / process limits)
 //	<node> <name>: [image desired=X actual=Y] (update rolled back to the last healthy declaration: R)   (update_deadline passed; also "update not healthy yet, fails in Ns" and "update failed: R")
 //	<node> <name>: ... (Container/CreateFailed: M; failed 3 times in 1m0s)   (on any of the above, or alone: a part of the declaration that is not in force, as the agent reports it)
 //	<node> <name>: withheld (the node's workload agent does not support F, ...; update the agent)   (not sent: the agent would drop fields the spec uses)
@@ -81,7 +81,8 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //
 // The limits line catches every way a declared limit is not in force: an agent
 // that predates limits (it reports none), a runtime that refused the in-place
-// update (the agent reports why), or one not yet converged.
+// update (the agent reports why), one that took a pids limit and did not set it (the
+// agent reads that one from the kernel), or one not yet converged.
 //
 // An empty result means every workload node is in sync with the desired state. Read-only:
 // it only queries (ListContainers, Features), never applies — the converge loop is what reconciles.
@@ -341,10 +342,10 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 // node reports in force. Only running containers: the agent applies limits to
 // those, and a stopped one is already reported by its state.
 func limitsNotes(d *pbaccess.ResourceContainerActionGetResponseDTO, a *pb.WorkloadServiceContainerStatus) []string {
-	want := workload.LimitsOf(d.CpuLimitMillicores, d.MemoryLimitBytes)
+	want := workload.LimitsOf(d.CpuLimitMillicores, d.MemoryLimitBytes, d.PidsLimit)
 	// The agent reports limits normalized (no limit = 0); one that predates
 	// limits reports all 0.
-	have := workload.Limits{CPUQuota: a.CpuQuota, CPUPeriod: a.CpuPeriod, Memory: a.MemoryLimitBytes}
+	have := workload.Limits{CPUQuota: a.CpuQuota, CPUPeriod: a.CpuPeriod, Memory: a.MemoryLimitBytes, Pids: a.PidsLimit}
 	var notes []string
 	if want != have {
 		notes = append(notes, fmt.Sprintf("limits desired=%s actual=%s", want, have))

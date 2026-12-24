@@ -48,6 +48,7 @@ type WorkloadServiceContainerSpec struct {
 	EgressMaxAge       uint32   `json:"egress_max_age,omitempty"`
 	PeerGroupPorts     []string `json:"peer_group_ports,omitempty"`
 	PeerGroupMembers   []string `json:"peer_group_members,omitempty"`
+	PidsLimit          uint32   `json:"pids_limit,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -333,6 +334,12 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
 			}
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PidsLimit = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -622,6 +629,12 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
 			}
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PidsLimit = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -908,6 +921,12 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
 			}
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PidsLimit = uint32((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -1223,6 +1242,14 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(35)
+	if p.PidsLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1528,6 +1555,14 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(35)
+	if p.PidsLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1903,6 +1938,16 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(35)
+	if p.PidsLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -2744,6 +2789,7 @@ type WorkloadServiceContainerStatus struct {
 	Problems             []*WorkloadServiceContainerProblem `json:"problems,omitempty"`
 	ImageDigest          string                             `json:"image_digest,omitempty"`
 	ImageId              string                             `json:"image_id,omitempty"`
+	PidsLimit            int64                              `json:"pids_limit,omitempty"`
 }
 
 func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
@@ -2908,6 +2954,12 @@ func (p *WorkloadServiceContainerStatus) Read(data io.Reader) error {
 				return fmt.Errorf("field ImageId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImageId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 25:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PidsLimit = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3076,6 +3128,12 @@ func (p *WorkloadServiceContainerStatus) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field ImageId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImageId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 25:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PidsLimit = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3241,6 +3299,12 @@ func (p *WorkloadServiceContainerStatus) Decode(data []byte) error {
 				return fmt.Errorf("field ImageId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ImageId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 25:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PidsLimit = int64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -3466,6 +3530,14 @@ func (p *WorkloadServiceContainerStatus) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(25)
+	if p.PidsLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
@@ -3681,6 +3753,14 @@ func (p *WorkloadServiceContainerStatus) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImageId))})
 		field.SetValueData([]byte(p.ImageId))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(25)
+	if p.PidsLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -3946,6 +4026,16 @@ func (p *WorkloadServiceContainerStatus) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ImageId))})
 		field.SetValueData([]byte(p.ImageId))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(25)
+	if p.PidsLimit != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

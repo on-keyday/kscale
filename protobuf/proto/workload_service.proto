@@ -88,6 +88,9 @@ message WorkloadServiceContainerSpec {
     repeated string peer_group_ports = 33;
     // Who is in the groups of peer_group_ports: "<group>:<container name>", sorted.
     repeated string peer_group_members = 34;
+    // Processes and threads the container may have at once (pids.max of its cgroup);
+    // 0 = none declared: what the node's runtime sets.
+    uint32 pids_limit = 35;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is
@@ -189,6 +192,10 @@ message WorkloadServiceContainerStatus {
     // there is no container yet, or if the agent predates the field.
     string image_digest = 23;
     string image_id = 24;
+    // Of a container that declares pids_limit and runs: pids.max of its cgroup, read
+    // from the kernel (from the runtime's record if limits_error says that it could not
+    // be read). Else what the runtime has recorded. 0 = no limit.
+    int64 pids_limit = 25;
 }
 
 message WorkloadServiceListContainersResponse {

@@ -268,6 +268,7 @@ func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
 		"EgressMaxAge":       {uint32(60), uint32(90)},
 		"PeerGroupPorts":     {[]string{"tcp:85:group:workers"}, []string{"tcp:86:group:workers"}},
 		"PeerGroupMembers":   {[]string{"workers:a"}, []string{"workers:b"}},
+		"PidsLimit":          {uint32(64), uint32(128)},
 	}
 	// Fields in the hash for which the "x" below is not a value.
 	hashed := map[string]any{"RunAs": "1000", "NoNewPrivs": NoNewPrivsOn, "ReadonlyRootfs": true}
