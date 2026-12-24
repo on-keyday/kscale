@@ -366,6 +366,39 @@ func TestEmbeddedStandsInForARefusedObject(t *testing.T) {
 	}
 }
 
+// While the embedded object stands in, the error of every push whose object does not load
+// ends with the words that release tooling looks for (standInError): of both sources, of a
+// repeated push, and of one that fails for another reason than the object. While a selected
+// object runs, it does not.
+func TestEveryRefusalSaysWhatStandsIn(t *testing.T) {
+	const ending = "(the object embedded in the agent runs instead)"
+	f := newSlotFixture(t)
+	f.dp.embedded, f.dp.failOn = "own", "old"
+	f.nodeFile(t, "netdp.o", "old")
+	slot := func() error { return f.mgr.Sync(netdpSet("netdp.o", "old")) }
+	legacy := func() error { return f.objects.set("netdp.o") }
+	for i, push := range []func() error{legacy, legacy, slot, slot, legacy} {
+		if err := push(); err == nil || !strings.HasSuffix(err.Error(), ending) {
+			t.Fatalf("push %d: %v", i, err)
+		}
+	}
+	f.dp.failErr = errors.New("no memory")
+	for i, push := range []func() error{legacy, slot} {
+		if err := push(); err == nil || !strings.HasSuffix(err.Error(), ending) || !strings.Contains(err.Error(), "no memory") {
+			t.Fatalf("passing failure %d: %v", i, err)
+		}
+	}
+
+	f = newSlotFixture(t) // a selected object runs on
+	f.dp.embedded, f.dp.failOn = "own", "old"
+	if err := f.mgr.Sync(netdpSet("netdp.o", "good")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.mgr.Sync(netdpSet("netdp.o", "old")); err == nil || strings.Contains(err.Error(), "runs instead") {
+		t.Fatalf("while a selected object runs: %v", err)
+	}
+}
+
 // The embedded object does not outlive the declaration it stands in for.
 func TestStandInIsUnloadedWithTheSlot(t *testing.T) {
 	f := newSlotFixture(t)

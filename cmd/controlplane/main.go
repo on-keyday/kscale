@@ -1071,7 +1071,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	alertEval.Clock, alertEval.ClockOffset = clocks.Get, *alertClockOffset
 	safe.Go(logger, "alert-evaluator", func() { alertEval.Run(ctx, 30*time.Second) })
 	service.RegisterAlert(mgr, gd, &alertsvc.Handlers{Eval: alertEval})
-	service.RegisterCplaneFile(mgr, gd, &cplanefile.Handlers{Store: cplaneFiles, InUse: func(name string) []string {
+	service.RegisterCplaneFile(mgr, gd, &cplanefile.Handlers{Store: cplaneFiles, Logger: logger, InUse: func(name string) []string {
 		var users []string
 		for _, ref := range reconcile.DpObjectReferences(dpObjectStore.Desired(), name) {
 			users = append(users, "dp_object "+ref)

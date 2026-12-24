@@ -62,6 +62,19 @@ func DispatchCplaneFile(ctx context.Context, c pb.CplaneFileServiceClient, actio
 			return "", err
 		}
 		return string(b), nil
+	case "download":
+		dto := &pbaccess.ResourceCplaneFileActionDownloadArgsDTO{}
+		dto.FileName = args["file_name"]
+		dto.Sha256 = args["sha256"]
+		resp, err := c.Download(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	case "restore":
 		dto := &pbaccess.ResourceCplaneFileActionRestoreArgsDTO{}
 		dto.FileName = args["file_name"]

@@ -411,6 +411,7 @@ service CplaneFileService {
     // Unimplemented and writes nothing; by Upload one that lacks the field would skip it and write.
     rpc UploadIf(ksdk.access.ResourceCplaneFileActionUploadArgsDTO) returns (ksdk.access.ResourceCplaneFileActionUploadResponseDTO);
     rpc Get(ksdk.access.ResourceCplaneFileActionGetArgsDTO) returns (ksdk.access.ResourceCplaneFileActionGetResponseDTO);
+    rpc Download(ksdk.access.ResourceCplaneFileActionDownloadArgsDTO) returns (ksdk.access.ResourceCplaneFileActionDownloadResponseDTO);
     rpc Restore(ksdk.access.ResourceCplaneFileActionRestoreArgsDTO) returns (ksdk.access.ResourceCplaneFileActionRestoreResponseDTO);
     // Restore with a precondition (expect_*). An older control plane without this RPC answers
     // Unimplemented and writes nothing; by Restore one that lacks the field would skip it and write.

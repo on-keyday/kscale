@@ -260,6 +260,7 @@ func Resources() []access.ResourceTemplate {
 		access.NewResourceTemplate("cplane_file", nil, []access.Attribute{}, []access.Action{
 			ResourceCplaneFileActionUpload,
 			ResourceCplaneFileActionGet,
+			ResourceCplaneFileActionDownload,
 			ResourceCplaneFileActionRestore,
 			ResourceCplaneFileActionList,
 			ResourceCplaneFileActionDelete,
@@ -1163,6 +1164,11 @@ var ResourceCplaneFileActionGet = access.NewAction("get", []string{"file_name"})
 
 const ResourceCplaneFileActionGetArgFileName = "file_name"
 
+var ResourceCplaneFileActionDownload = access.NewAction("download", []string{"file_name", "sha256"})
+
+const ResourceCplaneFileActionDownloadArgFileName = "file_name"
+const ResourceCplaneFileActionDownloadArgSha256 = "sha256"
+
 var ResourceCplaneFileActionRestore = access.NewAction("restore", []string{"file_name", "sha256", "expect_digest"})
 
 const ResourceCplaneFileActionRestoreArgFileName = "file_name"
@@ -1571,6 +1577,7 @@ var PolicyCplaneFileManager = policy.NewAndPolicy("CplaneFileManager",
 	policy.NewOrPolicy("CplaneFileManagerActions",
 		policy.MustParsePolicy("ActionIsUpload", "$action.name == `upload`"),
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDownload", "$action.name == `download`"),
 		policy.MustParsePolicy("ActionIsRestore", "$action.name == `restore`"),
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
@@ -2988,6 +2995,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"get": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyCplaneFileManager,
+			},
+		},
+		"download": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyCplaneFileManager,

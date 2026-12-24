@@ -1,6 +1,6 @@
 // Package cplanefile holds the hand-written business behind CplaneFileService —
 // the control plane's local file store. Files are staged here (upload), listed,
-// described (get), restored to a previous version, and deleted; DpFile.send,
+// described (get), read back (download), restored to a previous version, and deleted; DpFile.send,
 // node_file and dp_object push a staged file to dataplane nodes. Content is
 // stored by its sha256 and every write is committed atomically (store.go). A file
 // name is reduced to its last path element.
@@ -9,6 +9,7 @@ package cplanefile
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ type Handlers struct {
 	// file (dp_object entries). Delete refuses while it returns any, and so does an
 	// upload or restore that would change the file's content. Optional.
 	InUse func(name string) []string
+	// Logger tells who downloaded what: the gate records changes only. Optional.
+	Logger *slog.Logger
 }
 
 var _ pb.CplaneFileServiceServer = (*Handlers)(nil)
@@ -84,6 +87,21 @@ func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceCplaneFileActi
 		UploadedBy: e.Current.UploadedBy,
 		History:    history,
 	}, nil
+}
+
+func (h *Handlers) Download(ctx context.Context, req *pbaccess.ResourceCplaneFileActionDownloadArgsDTO) (*pbaccess.ResourceCplaneFileActionDownloadResponseDTO, error) {
+	name, err := CleanName(req.FileName)
+	if err != nil {
+		return nil, err
+	}
+	content, d, err := h.Store.ReadVersion(name, req.Sha256)
+	if err != nil {
+		return nil, err
+	}
+	if h.Logger != nil {
+		h.Logger.Info("cplane file downloaded", "common_name", caller(ctx), "file", name, "digest", d.Digest)
+	}
+	return &pbaccess.ResourceCplaneFileActionDownloadResponseDTO{FileName: name, Sha256: d.Digest, Size: uint64(d.Size), Content: content}, nil
 }
 
 func (h *Handlers) Restore(ctx context.Context, req *pbaccess.ResourceCplaneFileActionRestoreArgsDTO) (*pbaccess.ResourceCplaneFileActionRestoreResponseDTO, error) {

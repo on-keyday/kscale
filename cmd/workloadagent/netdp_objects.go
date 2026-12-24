@@ -136,6 +136,13 @@ func (o *netdpObjects) runEmbedded(err error) error {
 	return o.standInError(err)
 }
 
+// standInError is what a push returns whose object was tried and did not load, while the
+// embedded one stands in. Release tooling reads it in `node list`'s reconcile_errors: an
+// error that ends with "(the object embedded in the agent runs instead)" is of a node that
+// drives a datapath in spite of it, and that replaced none with a limit it does not know. Do
+// not reword the ending, nor put anything after it. It does not say that the datapath is
+// attached everywhere (that is in the agent's log), and an error from before the load, such
+// as a file that could not be stored, lacks it.
 func (o *netdpObjects) standInError(err error) error {
 	return fmt.Errorf("%w (the object embedded in the agent runs instead%s)", err, o.lostNote())
 }

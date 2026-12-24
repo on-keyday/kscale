@@ -139,6 +139,45 @@ func TestUploadKeepsThePreviousVersionsAndRestores(t *testing.T) {
 	}
 }
 
+// download gives out the current content or, by its digest, a version the name holds or
+// held, and nothing else. A declaration that uses the file does not matter to it.
+func TestDownload(t *testing.T) {
+	h := newTestHandlers(t, nil)
+	if _, err := upload(h, "lb.o", "LB2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upload(h, "other.o", "other"); err != nil {
+		t.Fatal(err)
+	}
+	h.InUse = usedBy("lb.o", "dp_object lb")
+	for _, c := range []struct{ name, sha, want string }{
+		{"lb.o", "", "LB2"},
+		{"dir/lb.o", "", "LB2"}, // reduced to its last element, as upload does
+		{"lb.o", Digest([]byte("LB2")), "LB2"},
+		{"lb.o", Digest([]byte("LB")), "LB"},
+		{"lb.o", Digest([]byte("other")), ""}, // another name's
+		{"lb.o", Digest([]byte("LB"))[:len(DigestPrefix)+12], ""},
+		{"none.o", "", ""},
+		{"none.o", Digest([]byte("LB")), ""},
+		{"..", "", ""},
+	} {
+		resp, err := h.Download(context.Background(), &pbaccess.ResourceCplaneFileActionDownloadArgsDTO{FileName: c.name, Sha256: c.sha})
+		if c.want == "" {
+			if err == nil {
+				t.Errorf("download %q %q = %q, want an error", c.name, c.sha, resp.Content)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("download %q %q: %v", c.name, c.sha, err)
+			continue
+		}
+		if string(resp.Content) != c.want || resp.Sha256 != Digest([]byte(c.want)) || resp.Size != uint64(len(c.want)) || resp.FileName != "lb.o" {
+			t.Errorf("download %q %q = %+v, want %q", c.name, c.sha, resp, c.want)
+		}
+	}
+}
+
 func TestRestoreRefusesAFileInUse(t *testing.T) {
 	h := newTestHandlers(t, nil)
 	if _, err := upload(h, "lb.o", "LB2"); err != nil {

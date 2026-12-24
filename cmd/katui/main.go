@@ -564,6 +564,13 @@ func (m model) run(args map[string]string) (model, tea.Cmd) {
 		m.stage = stgResult
 		return m, nil
 	}
+	if m.curRes.Command == "cplane-file" && m.curAct.Command == "download" {
+		m.streamResult = false
+		m.result = stErr.Render("use `cli --resource cplane-file --op download --file-name NAME --output FILE` to save a file's content")
+		m.setResult()
+		m.stage = stgResult
+		return m, nil
+	}
 	if m.curAct.Stream {
 		return m.startStream(args)
 	}

@@ -264,6 +264,30 @@ func (s *Store) ReadCurrent(name string) ([]byte, Descriptor, error) {
 	return b, d, nil
 }
 
+// ReadVersion is ReadCurrent for the version of name with digest, current or previous
+// ("" = the current one).
+func (s *Store) ReadVersion(name, digest string) ([]byte, Descriptor, error) {
+	if digest == "" {
+		return s.ReadCurrent(name)
+	}
+	if !validDigest(digest) {
+		return nil, Descriptor{}, fmt.Errorf("cplane_file %q: %q is not a full digest (%s<64 lowercase hex>)", name, digest, DigestPrefix)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.idx.Files[name]
+	if !ok {
+		return nil, Descriptor{}, fmt.Errorf("cplane_file %q: %w", name, fs.ErrNotExist)
+	}
+	for _, d := range append([]Descriptor{e.Current}, e.History...) {
+		if d.Digest == digest {
+			b, err := s.readBlob(d)
+			return b, d, err
+		}
+	}
+	return nil, Descriptor{}, fmt.Errorf("cplane_file %q: %s is neither its current content (%s) nor in its history", name, digest, e.Current.Digest)
+}
+
 // Current returns the descriptor of name's current content (name reduced as Read
 // does) without reading the content.
 func (s *Store) Current(name string) (Descriptor, error) {

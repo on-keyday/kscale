@@ -5128,6 +5128,7 @@ type CplaneFileServiceServer interface {
 	Upload(context.Context, *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error)
 	UploadIf(context.Context, *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error)
 	Get(context.Context, *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error)
+	Download(context.Context, *access.ResourceCplaneFileActionDownloadArgsDTO) (*access.ResourceCplaneFileActionDownloadResponseDTO, error)
 	Restore(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error)
 	RestoreIf(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error)
 	List(context.Context, *access.ResourceCplaneFileActionListArgsDTO) (*access.ResourceCplaneFileActionListResponseDTO, error)
@@ -5147,6 +5148,10 @@ func (s *UnimplementedCplaneFileServiceServer) UploadIf(context.Context, *access
 
 func (s *UnimplementedCplaneFileServiceServer) Get(context.Context, *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error) {
 	return nil, errors.New("method ksdk.rpc.CplaneFileService.Get not implemented")
+}
+
+func (s *UnimplementedCplaneFileServiceServer) Download(context.Context, *access.ResourceCplaneFileActionDownloadArgsDTO) (*access.ResourceCplaneFileActionDownloadResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.CplaneFileService.Download not implemented")
 }
 
 func (s *UnimplementedCplaneFileServiceServer) Restore(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error) {
@@ -5169,6 +5174,7 @@ type CplaneFileServiceClient interface {
 	Upload(context.Context, *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error)
 	UploadIf(context.Context, *access.ResourceCplaneFileActionUploadArgsDTO) (*access.ResourceCplaneFileActionUploadResponseDTO, error)
 	Get(context.Context, *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error)
+	Download(context.Context, *access.ResourceCplaneFileActionDownloadArgsDTO) (*access.ResourceCplaneFileActionDownloadResponseDTO, error)
 	Restore(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error)
 	RestoreIf(context.Context, *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error)
 	List(context.Context, *access.ResourceCplaneFileActionListArgsDTO) (*access.ResourceCplaneFileActionListResponseDTO, error)
@@ -5189,6 +5195,10 @@ func (c *DefaultCplaneFileServiceClient) UploadIf(arg0 context.Context, arg1 *ac
 
 func (c *DefaultCplaneFileServiceClient) Get(arg0 context.Context, arg1 *access.ResourceCplaneFileActionGetArgsDTO) (*access.ResourceCplaneFileActionGetResponseDTO, error) {
 	return wire.NewCall[access.ResourceCplaneFileActionGetArgsDTO, access.ResourceCplaneFileActionGetResponseDTO](arg0, "ksdk.rpc.CplaneFileService", "Get", c.stream, arg1)
+}
+
+func (c *DefaultCplaneFileServiceClient) Download(arg0 context.Context, arg1 *access.ResourceCplaneFileActionDownloadArgsDTO) (*access.ResourceCplaneFileActionDownloadResponseDTO, error) {
+	return wire.NewCall[access.ResourceCplaneFileActionDownloadArgsDTO, access.ResourceCplaneFileActionDownloadResponseDTO](arg0, "ksdk.rpc.CplaneFileService", "Download", c.stream, arg1)
 }
 
 func (c *DefaultCplaneFileServiceClient) Restore(arg0 context.Context, arg1 *access.ResourceCplaneFileActionRestoreArgsDTO) (*access.ResourceCplaneFileActionRestoreResponseDTO, error) {
@@ -5243,6 +5253,18 @@ func RegisterCplaneFileServiceServer(reg rpc.Registry, impl CplaneFileServiceSer
 				return nil, err
 			}
 			resp, err := impl.Get(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.CplaneFileService", "Download",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceCplaneFileActionDownloadArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Download(ctx, req)
 			if err != nil {
 				return nil, err
 			}

@@ -2649,8 +2649,8 @@ resources:
     # cplane_file: the control plane's local file store (carved from
     # dp_management's upload-file/list-files/delete-file). Files are staged here,
     # then pushed to a node via DpFile.send. Operations (not CRUD) so list returns
-    # only names, never content. upload's `content` is []byte bound from a local
-    # path on the client (--arg content=/path), exercising []byte arg support.
+    # only names; only download returns content. upload's `content` is []byte bound
+    # from a local path on the client (--arg content=/path), exercising []byte arg support.
     # The store (service/cplanefile/store.go) keeps content by its sha256 and
     # commits each write atomically; every name keeps its last few previous
     # versions. A name a dp_object references keeps its content: upload the new
@@ -2712,6 +2712,26 @@ resources:
                       type: string
                     - name: history
                       type: "[]string"
+          # download: a version's content: the current one, or with sha256 (a full digest)
+          # that one, current or previous. Apart from get, which stays small and may be
+          # allowed to more callers. `cli --output FILE` saves it to a file.
+          - name: download
+            command_name: download
+            args:
+                - name: file_name
+                  type: string
+                - name: sha256
+                  type: string
+            response:
+                fields:
+                    - name: file_name
+                      type: string
+                    - name: sha256
+                      type: string
+                    - name: size
+                      type: uint64
+                    - name: content
+                      type: "[]byte"
           # restore: make a previous version (a digest from get's history) current
           # again, as uploading that content would: the same refusals apply, and the
           # content it replaces goes to the history.

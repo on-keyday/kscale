@@ -14,7 +14,7 @@ import (
 var cliGlobalFlags = map[string]bool{
 	"addr": true, "data": true, "role": true, "apply": true, "apply-schema": true,
 	"dump": true, "validate": true, "resource": true, "op": true, "arg": true,
-	"ca-domain": true, "enroll-cn": true,
+	"ca-domain": true, "enroll-cn": true, "output": true,
 }
 
 // TestNoResourceArgShadowsGlobalFlag: every resource arg must keep its typed
@@ -31,6 +31,23 @@ func TestNoResourceArgShadowsGlobalFlag(t *testing.T) {
 					t.Errorf("%s %s: arg %q collides with the cli's global --%s flag", r.Command, act.Command, a.Name, kebab)
 				}
 			}
+		}
+	}
+}
+
+func TestCheckOutput(t *testing.T) {
+	for _, c := range []struct {
+		resource, op, output string
+		ok                   bool
+	}{
+		{"cplane-file", "download", "f", true},
+		{"cplane-file", "download", "", false},
+		{"cplane-file", "get", "f", false},
+		{"wasm", "download", "f", false},
+		{"cplane-file", "get", "", true},
+	} {
+		if err := checkOutput(c.resource, c.op, c.output); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
 		}
 	}
 }

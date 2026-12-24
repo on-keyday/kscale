@@ -79,6 +79,13 @@ func (s *CplaneFileGated) Get(ctx context.Context, req *pbaccess.ResourceCplaneF
 	return s.Inner.Get(ctx, req)
 }
 
+func (s *CplaneFileGated) Download(ctx context.Context, req *pbaccess.ResourceCplaneFileActionDownloadArgsDTO) (*pbaccess.ResourceCplaneFileActionDownloadResponseDTO, error) {
+	if err := s.authorize(ctx, "download", []access.Attribute{access.NewAttribute("file_name", req.FileName), access.NewAttribute("sha256", req.Sha256)}); err != nil {
+		return nil, err
+	}
+	return s.Inner.Download(ctx, req)
+}
+
 func (s *CplaneFileGated) Restore(ctx context.Context, req *pbaccess.ResourceCplaneFileActionRestoreArgsDTO) (resp *pbaccess.ResourceCplaneFileActionRestoreResponseDTO, err error) {
 	change := audit.ChangeRecord{Resource: "cplane_file", Action: "restore", Key: req.FileName, Outcome: audit.ChangeDenied}
 	defer func() { recordChange(ctx, s.Audit, &change, err) }()

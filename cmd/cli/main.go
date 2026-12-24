@@ -59,6 +59,19 @@ func exitCode(err error) int {
 	return 1
 }
 
+// checkOutput: cplane-file download answers with a file's content, which goes to --output
+// and not to the screen; no other operation has one.
+func checkOutput(resource, op, output string) error {
+	download := resource == "cplane-file" && op == "download"
+	if download && output == "" {
+		return errors.New("cplane-file download needs --output FILE, a new file to save the content to")
+	}
+	if !download && output != "" {
+		return errors.New("--output is only for --resource cplane-file --op download")
+	}
+	return nil
+}
+
 // reportBackup prints what was saved.
 func reportBackup(w io.Writer, path string, b client.SavedBackup) error {
 	fmt.Fprintf(w, "%s  %s\n%d bytes\n", b.SHA256, path, b.Size)
@@ -86,6 +99,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	applySchema := fs.Bool("apply-schema", false, "print a yaml-apply config skeleton for the declarative resources, then exit (no connection)")
 	dump := fs.Bool("dump", false, "dump the live desired state of every declarative resource as a yaml-apply config (re-appliable with --apply); sensitive fields are blanked; re-applying keeps the values the CP already stores")
 	backupFile := fs.String("backup", "", "save an encrypted backup of the control plane's state (CA, desired state, cplane files) to this new file; only `controlplane restore` with the key for the control plane's --backup-recipients reads it")
+	outputFile := fs.String("output", "", "with --resource cplane-file --op download: save the content to this new file")
 	validateFile := fs.String("validate", "", "validate a yaml-apply config offline (no connection) and report problems, then exit")
 	fs.String("resource", "authority", "resource command_name (see the list below)")
 	fs.String("op", "list", "action command_name (see the list below)")
@@ -142,6 +156,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 
 	if resourceName == "cplane" && op == "backup" {
 		return fmt.Errorf("use --backup FILE to take a backup of the control plane")
+	}
+	if err := checkOutput(resourceName, op, *outputFile); err != nil {
+		return err
 	}
 	if *setName != "" && *applyFile == "" && *planFile == "" {
 		return fmt.Errorf("--set names the set of an --apply or --plan document")
@@ -259,6 +276,17 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			printOutcome("apply", r)
 		}
 		return applyErr
+	}
+
+	// cplane-file download: like --backup, a refusal is an error, or a script would go on
+	// without the file.
+	if *outputFile != "" {
+		saved, err := client.SaveCplaneFile(ctx, src, reqArgs["file_name"], reqArgs["sha256"], *outputFile)
+		if err != nil {
+			return fmt.Errorf("cplane-file download: %w", err)
+		}
+		fmt.Printf("%s  %s\n%d bytes\n", saved.Digest, *outputFile, saved.Size)
+		return nil
 	}
 
 	// The resource router (generated from resource.yaml) builds the right typed

@@ -176,7 +176,8 @@ loads it (`workload/netdp/object.go`):
   agent pinned), the object embedded in it runs instead. The push still fails, and every
   further push tries the selected object again.
 
-`workloadagent --check-object <file>` makes the same check without loading anything.
+`workloadagent --check-object <file>` makes the same check without loading anything
+([ebpf-object-versions.md](ebpf-object-versions.md) has how to get the file that is selected).
 `--check-object embedded` checks the embedded one, which is there if
 `make -C workload/netdp/c embed` ran before `go build`, and also fails if that one was built
 from older source and lacks a map, a program or a member. The kernel's verifier has the last

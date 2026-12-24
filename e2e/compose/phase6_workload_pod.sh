@@ -17,6 +17,8 @@
 #     delete the cplane-file the running entry references;
 #   - with an object selected that the agent cannot run, the one embedded in the
 #     agent runs until a usable one is selected (status.workload.json);
+#   - cplane-file download gives an admin (not a viewer) the stored object, and
+#     workloadagent --check-object tells from it whether the agent can drive it;
 #   - a workload-netdp-object (deprecated) declared beside it is ignored;
 #   - deleting the dp_object fences the pods (fail closed): VIP:8080 stops, the
 #     pod's veth runs the built-in fence instead of the object's programs, and
@@ -103,6 +105,23 @@ must --resource cplane-file --op upload --file-name netdp.o --content /objs/netd
 must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp.o
 waitlog "netdp: object loaded.*dp_objects-workload/[0-9a-f]{16}-netdp\.o.*replaced=$replaced" "the dp_object to load"
 echo "ok: loaded from dp_object"
+
+if [ -z "${E2E_CP_REF:-}${E2E_AGENTS_REF:-}" ]; then # either side of another commit may not know its part
+	echo "=== the selected objects, downloaded from the CP, answer whether this agent can drive them ==="
+	$DC run --rm cli sh -ec '
+		get() { cli --addr 10.5.0.2:9443 --data /data --resource cplane-file --op download "$@"; }
+		d=$(mktemp -d)
+		get --role admin --file-name netdp.o --output $d/netdp.o
+		cmp $d/netdp.o /objs/netdp.o
+		workloadagent --check-object $d/netdp.o
+		get --role admin --file-name bad.o --output $d/bad.o
+		if workloadagent --check-object $d/bad.o; then exit 1; fi
+		if said=$(get --role viewer --file-name netdp.o --output $d/viewer.o 2>&1); then exit 1; fi
+		echo "$said" | grep "permission denied"
+		if test -e $d/viewer.o; then exit 1; fi
+	' || { echo "FAIL: cplane-file download" >&2; exit 1; }
+	echo "ok: downloaded, checked, and refused to a viewer"
+fi
 
 echo "=== workload-netdp-object (deprecated) beside the dp_object is ignored ==="
 # Its file is delivered too, so without the precedence the agent would load it.

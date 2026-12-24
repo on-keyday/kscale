@@ -142,6 +142,7 @@ var readOnlyActions = map[string]bool{
 	"container.egress_owner": true,
 	"container.volumes":      true,
 	"control_plane.version":  true,
+	"cplane_file.download":   true,
 	"stats.transfer_state":   true,
 	"stats.scrape_metrics":   true,
 	"source_block.verdicts":  true,

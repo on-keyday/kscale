@@ -12,7 +12,13 @@ This is `<slot>/<role>=<file>@sha256:<first 12 digits>`. The l4lb's are `balance
 agent took over from an earlier one, `pinned:<dir>`, has no digest.
 
 `cli --resource cplane-file --op get --file_name <file>` has the digest of an uploaded file,
-to compare with.
+to compare with. `--op download` has the content (admin, like the rest of `cplane-file`):
+
+    cli --resource cplane-file --op download --file-name <file> --output <new file>
+
+It saves the current content, or with `--sha256 sha256:<64 digits>` that version, current or
+previous. The new file is there only if all of the content arrived and matches its digest;
+otherwise, and when it is refused, `cli` exits 1.
 
 If a node could not run the selected object, `loaded_objects` goes on to say what runs. The
 refused one, by file, reason and digest, is
@@ -21,6 +27,22 @@ refused one, by file, reason and digest, is
 - for a workload node, in the error of its `dp_object` or `workload_netdp_object` in
   `reconcile_errors` of `node list`. An object of the deprecated `workload_netdp_object`
   that is refused when its file arrives is only in the agent's log until the next push.
+
+## Before an agent is replaced
+
+An agent refuses an object of a layout it does not know. To learn that beforehand, download
+the object that the nodes have selected and ask the new binary, on any machine:
+
+    workloadagent --check-object <netdp.o>
+    dpagent --check-object <lb.o> --crypto-bin <init_crypto.o>
+
+It exits 0 if it can drive the objects and 1 with the reason if it cannot. It loads nothing,
+so the kernel's verifier may still refuse them on the node.
+
+The file to download is the one that the `files` of the node's `dp_object`
+(`<role>=<cplane_file>`) or the `cplane_file` of its `node_file` names. A name that a
+`dp_object` uses keeps its content. Under any other name it can change after the download:
+compare the digest that `cli` printed with `--op get` again right before the rollout.
 
 ## Alerts
 
