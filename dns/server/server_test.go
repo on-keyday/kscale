@@ -451,6 +451,72 @@ func TestTCPConnections(t *testing.T) {
 	}
 }
 
+// The limit for all the connections together holds as well as the one for a single host:
+// MaxTCPConns of them, from as many hosts as each is allowed to have, are all served, and
+// one more, from a host the server has never been asked from, is not.
+func TestTCPConnectionsInAll(t *testing.T) {
+	_, addr := startIdle(t, time.Minute) // no connection may be closed while they are counted
+	q := packed(t, query("example.test.", dns.TypeA))
+	framed := append([]byte{0, byte(len(q))}, q...)
+
+	// The sources are all in 127.0.0.0/8, which every loopback has, so a dial that fails
+	// here is not something to skip over.
+	dial := func(host string) net.Conn {
+		t.Helper()
+		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(host)}}
+		c, err := d.DialContext(t.Context(), "tcp", addr)
+		if err != nil {
+			t.Fatalf("dial from %s: %v; the test needs to bind the loopback beyond 127.0.0.1", host, err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	read := func(c net.Conn) error {
+		c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		m := &dns.Msg{Data: make([]byte, 512)}
+		if _, err := m.ReadFrom(c); err != nil {
+			return err
+		}
+		if err := m.Unpack(); err != nil {
+			return err
+		}
+		if len(m.Answer) != 2 {
+			return fmt.Errorf("answer %v", m)
+		}
+		return nil
+	}
+
+	var held []net.Conn
+	host := 2
+	for len(held) < server.MaxTCPConns {
+		src := fmt.Sprintf("127.0.0.%d", host)
+		for range server.MaxTCPConnsPerHost {
+			if len(held) == server.MaxTCPConns {
+				break
+			}
+			c := dial(src)
+			if _, err := c.Write(framed); err != nil {
+				t.Fatalf("%s: write: %v", src, err)
+			}
+			held = append(held, c)
+		}
+		host++
+	}
+	for _, c := range held {
+		if err := read(c); err != nil {
+			t.Fatalf("one of the %d connections the server allows: %v", server.MaxTCPConns, err)
+		}
+	}
+
+	// The server has MaxTCPConns open already: this one is over the limit.
+	next := fmt.Sprintf("127.0.0.%d", host)
+	c := dial(next)
+	c.Write(framed) // the server may have closed the connection already
+	if err := read(c); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("served a connection from %s on top of the %d it allows", next, server.MaxTCPConns)
+	}
+}
+
 func FuzzRespond(f *testing.F) {
 	q := query("example.test.", dns.TypeA)
 	q.UDPSize = 1232

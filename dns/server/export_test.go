@@ -15,7 +15,10 @@ func NewCloudflareDNSWithTimes(retryMin, resync time.Duration, logger *slog.Logg
 	return c
 }
 
-const MaxTCPConnsPerHost = maxTCPConnsPerHost
+const (
+	MaxTCPConns        = maxTCPConns
+	MaxTCPConnsPerHost = maxTCPConnsPerHost
+)
 
 // NewServerWithIdle is NewServer with another idle timeout for TCP.
 func NewServerWithIdle(idle time.Duration, logger *slog.Logger) Server {
