@@ -37,6 +37,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		RunAs: req.RunAs, NoNewPrivs: req.NoNewPrivs, ReadonlyRootfs: req.ReadonlyRootfs, IdentityDir: req.IdentityDir,
 		DNS: req.Dns, ImagePullSecret: req.ImagePullSecret, EgressMaxAge: req.EgressMaxAge,
 		PidsLimit: req.PidsLimit, RuntimeHandler: req.RuntimeHandler, ApparmorProfile: req.ApparmorProfile, DiskLimitBytes: req.DiskLimitBytes,
+		DiskLimitAction: req.DiskLimitAction,
 	}
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)

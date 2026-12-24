@@ -10,7 +10,9 @@
 # containerd pulls its pause image for the sandbox. SYSTEM docker only.
 #
 # Also: a container that writes 64 MiB to its root filesystem and 8 MiB to a volume is
-# over its disk_limit_bytes in container diff, runs on, and is within a raised one. And
+# over its disk_limit_bytes in container diff, runs on, and is within a raised one. With
+# disk_limit_action stop one that goes on writing is stopped, until its volume is emptied or,
+# for its root filesystem, until it is applied again, also after the agent was killed. And
 # files of deleted volumes: an agent that starts goes on with them.
 set -e
 export E2E_WORKLOAD_FLAGS="${E2E_WORKLOAD_FLAGS:-} --disk-interval 5s"
@@ -125,8 +127,54 @@ until cli --resource container --op delete-volume --volume diskvol --node worklo
 	sleep 3
 done
 
-echo "=== the volume: listed, kept while web is declared, orphaned after, deleted when told to ==="
+echo "=== disk_limit_action stop: what goes on writing is stopped, and stays so ==="
 fail() { echo "FAIL: $1" >&2; echo "$out" >&2; exit 1; }
+wait_for() { # what is wrong otherwise, the pattern, then the cli's arguments
+	what=$1 pattern=$2; shift 2
+	i=0
+	until out=$(cli "$@") && echo "$out" | grep -q "$pattern"; do
+		i=$((i+1)); [ $i -gt 30 ] && fail "$what"
+		sleep 3
+	done
+}
+hog_apply() { # the file it writes to, then more arguments
+	f=$1; shift
+	must --resource container --op apply --name hog --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --volumes '["hogvol:/v"]' --stop_timeout 1 \
+		--command '["sh","-c","echo start >> /v/starts; while :; do head -c 1048576 /dev/urandom >> '$f'; sleep 0.2; done"]' "$@"
+}
+hog_apply /v/log --disk_limit_bytes 16777216 --disk_limit_action stop
+wait_for "hog is not stopped for its volume" ' hog disk: Disk/StoppedForDisk: .*volume hogvol .*its volumes are within the limit' --resource container --op diff
+echo "$out" | grep ' hog'
+size=$(ex workloadnode 'stat -c %s /volumes/hogvol/log')
+sleep 45 # longer than any backoff it could have, and several passes and converges
+[ "$(ex workloadnode 'stat -c %s /volumes/hogvol/log')" -eq "$size" ] || fail "hog still writes"
+[ "$(ex workloadnode 'wc -l < /volumes/hogvol/starts')" -eq 1 ] || fail "hog was started again over its limit"
+ex workloadnode 'rm /volumes/hogvol/log'
+i=0
+until [ "$(ex workloadnode 'wc -l < /volumes/hogvol/starts')" -ge 2 ]; do
+	i=$((i+1)); [ $i -gt 30 ] && fail "hog does not start again with its volume emptied"
+	sleep 2
+done
+ex workloadnode 'rm -f /volumes/hogvol/*'
+hog_apply /fill --disk_limit_bytes 16777216 --disk_limit_action stop
+wait_for "hog is not stopped for its writable layer" ' hog disk: Disk/StoppedForDisk: .*(writable layer .*apply it again' --resource container --op diff
+echo "$out" | grep ' hog'
+n=$(ex workloadnode 'wc -l < /volumes/hogvol/starts')
+ex workloadnode 'touch /run/e2e-agent-hold; pkill -9 -x workloadagent; sleep 2; rm /run/e2e-agent-hold'
+sleep 45
+wait_for "hog is not held by the next agent" ' hog disk: Disk/StoppedForDisk: .*apply it again' --resource container --op diff
+[ "$(ex workloadnode 'wc -l < /volumes/hogvol/starts')" -eq "$n" ] || fail "the next agent started hog again"
+hog_apply /fill --disk_limit_bytes 1073741824 --disk_limit_action stop
+i=0
+until [ "$(ex workloadnode 'wc -l < /volumes/hogvol/starts')" -gt "$n" ]; do
+	i=$((i+1)); [ $i -gt 30 ] && fail "hog does not start again when it is applied"
+	sleep 2
+done
+must --resource container --op delete --name hog
+wait_for "hogvol not deleted" 'volume hogvol deleted' --resource container --op delete-volume --volume hogvol --node workload/node1
+
+echo "=== the volume: listed, kept while web is declared, orphaned after, deleted when told to ==="
 out=$(cli --resource container --op volumes)
 echo "$out" | grep -q "$WL www: declared by web given to web at " || fail "www is not listed as web's"
 out=$(cli --resource container --op delete-volume --volume www --node workload/node1)
@@ -150,14 +198,6 @@ echo "=== files of deleted volumes: a new agent removes them, and what it cannot
 rest=.deleted-old.AAAAAAAAAAAAAAAAAAAAAAAAAA # as the agent names them
 stuck=.deleted-old.BBBBBBBBBBBBBBBBBBBBBBBBBB
 ex workloadnode "touch /run/e2e-agent-hold; pkill -9 -x workloadagent; mkdir -p /volumes/$rest/sub /volumes/$stuck/disk && mount -t tmpfs none /volumes/$stuck/disk && touch /volumes/$stuck/disk/keep && rm /run/e2e-agent-hold"
-wait_for() { # what is wrong otherwise, the pattern, then the cli's arguments
-	what=$1 pattern=$2; shift 2
-	i=0
-	until out=$(cli "$@") && echo "$out" | grep -q "$pattern"; do
-		i=$((i+1)); [ $i -gt 30 ] && fail "$what"
-		sleep 3
-	done
-}
 wait_for "no reason for what is left" "deleted, but files are left in /volumes/$stuck: a filesystem is mounted at" --resource container --op volumes
 wait_for "no alert for what is left" "volume_files_left" --resource alert --op list
 ex workloadnode "! test -e /volumes/$rest && test -e /volumes/$stuck/disk/keep" || fail "the new agent did not remove $rest, or emptied a mounted filesystem"

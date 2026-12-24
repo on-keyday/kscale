@@ -13,6 +13,9 @@ import (
 // noDiskLimit is what an agent that predates disk_limit_bytes cannot do.
 const noDiskLimit = "the node's workload agent does not measure disk use; update the agent"
 
+// noDiskAction is what an agent that predates disk_limit_action cannot do.
+const noDiskAction = "the node's workload agent only reports it; update the agent"
+
 // diskEntries are Diff's lines about the disk of a container declared as d, of which the
 // node reports a (nil = nothing).
 func diskEntries(node string, d *pbaccess.ResourceContainerActionGetResponseDTO, a *pb.WorkloadServiceContainerStatus, known reconcile.ContainerSpecFields) []string {
@@ -31,6 +34,8 @@ func diskEntries(node string, d *pbaccess.ResourceContainerActionGetResponseDTO,
 	// It was sent the container without the limit (reconcile.ContainerWithheld).
 	if d.DiskLimitBytes != 0 && !known.ChecksDiskLimit() && a.State == "RUNNING" {
 		add(workload.ReasonDiskUseUnknown, fmt.Sprintf("disk_limit_bytes %d is not checked: %s", d.DiskLimitBytes, noDiskLimit))
+	} else if d.DiskLimitAction == workload.DiskActionStop && !known.StopsAtDiskLimit() && a.State == "RUNNING" {
+		add(workload.ReasonDiskUseUnknown, "disk_limit_action stop is not in force: "+noDiskAction)
 	}
 	return out
 }
@@ -102,6 +107,9 @@ func diskLines(name string, states []nodeState) []string {
 		}
 		if limit := st.desired[name].DiskLimitBytes; limit != 0 {
 			line += fmt.Sprintf("; limit %d", limit)
+			if st.desired[name].DiskLimitAction == workload.DiskActionStop {
+				line += " (stop)"
+			}
 		}
 		if at != 0 {
 			line += "; measured " + dropTime(at)

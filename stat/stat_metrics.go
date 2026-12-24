@@ -187,6 +187,10 @@ const StatLeftoverBytes = "leftover_bytes"
 
 const StatLeftoverExample = "leftover_example"
 
+const StatDiskUsers = "disk_users"
+
+const StatDiskUserBytes = "disk_user_bytes"
+
 const StatSourceIPSynCount = "src_syn_ips"
 
 const StatPortFilterDropTotal = "port_filter_drop_total"
@@ -379,6 +383,11 @@ var StatMetricsDeletedVolumes = []string{
 	StatLeftoverCount,
 	StatLeftoverBytes,
 	StatLeftoverExample,
+}
+
+var StatMetricsDiskUse = []string{
+	StatDiskUsers,
+	StatDiskUserBytes,
 }
 
 var StatMetricsPathProbe = []string{
@@ -988,6 +997,20 @@ func AppendLeftoverExampleString(buf *strings.Builder, indent string, value stri
 	buf.WriteString("\n")
 }
 
+func AppendDiskUsersString(buf *strings.Builder, indent string, value []string) {
+	buf.WriteString(indent)
+	buf.WriteString("Largest Users Of The Disk: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendDiskUserBytesString(buf *strings.Builder, indent string, value []uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Disk Used By Each: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendSourceIPSynCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
 	buf.WriteString(indent)
 	buf.WriteString("Src IP Pure SYN Count: ")
@@ -1260,6 +1283,11 @@ type DeletedVolumesStat struct {
 	LeftoverCount   uint64 `json:"leftover_count"`
 	LeftoverBytes   uint64 `json:"leftover_bytes"`
 	LeftoverExample string `json:"leftover_example"`
+}
+
+type DiskUseStat struct {
+	DiskUsers     []string `json:"disk_users"`
+	DiskUserBytes []uint64 `json:"disk_user_bytes"`
 }
 
 type PathProbeStat struct {
@@ -1927,6 +1955,24 @@ func (s *DeletedVolumesStat) AppendString(buf *strings.Builder, indent string) {
 	AppendLeftoverCountString(buf, indent, s.LeftoverCount)
 	AppendLeftoverBytesString(buf, indent, s.LeftoverBytes)
 	AppendLeftoverExampleString(buf, indent, s.LeftoverExample)
+}
+
+func (s *DiskUseStat) Equal(other *DiskUseStat) bool {
+	if other == nil {
+		return false
+	}
+	if !slices.Equal(s.DiskUsers, other.DiskUsers) {
+		return false
+	}
+	if !slices.Equal(s.DiskUserBytes, other.DiskUserBytes) {
+		return false
+	}
+	return true
+}
+
+func (s *DiskUseStat) AppendString(buf *strings.Builder, indent string) {
+	AppendDiskUsersString(buf, indent, s.DiskUsers)
+	AppendDiskUserBytesString(buf, indent, s.DiskUserBytes)
 }
 
 func (s *PathProbeStat) Equal(other *PathProbeStat) bool {

@@ -11662,6 +11662,252 @@ func (p *DeletedVolumesStat) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type DiskUseStat struct {
+	DiskUsers     []string `json:"disk_users,omitempty"`
+	DiskUserBytes []uint64 `json:"disk_user_bytes,omitempty"`
+}
+
+func (p *DiskUseStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsers = append(p.DiskUsers, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUserBytes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				packedData := *val
+				for len(packedData) > 0 {
+					var subVal wire.Varint
+					pRem, err := subVal.Decode(packedData)
+					if err != nil {
+						return err
+					}
+					var tmp uint64
+					tmp = uint64(subVal.Value)
+					p.DiskUserBytes = append(p.DiskUserBytes, tmp)
+					packedData = pRem
+				}
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DiskUseStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsers = append(p.DiskUsers, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUserBytes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				packedData := *val
+				for len(packedData) > 0 {
+					var subVal wire.Varint
+					pRem, err := subVal.Decode(packedData)
+					if err != nil {
+						return err
+					}
+					var tmp uint64
+					tmp = uint64(subVal.Value)
+					p.DiskUserBytes = append(p.DiskUserBytes, tmp)
+					packedData = pRem
+				}
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DiskUseStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsers = append(p.DiskUsers, tmp)
+			}
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUserBytes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				packedData := *val
+				for len(packedData) > 0 {
+					var subVal wire.Varint
+					pRem, err := subVal.Decode(packedData)
+					if err != nil {
+						return err
+					}
+					var tmp uint64
+					tmp = uint64(subVal.Value)
+					p.DiskUserBytes = append(p.DiskUserBytes, tmp)
+					packedData = pRem
+				}
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DiskUseStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.DiskUsers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.DiskUserBytes) > 0 {
+		buf := make([]byte, 0)
+		for _, v := range p.DiskUserBytes {
+			{
+				tmp := wire.Varint{Value: v}
+				if appendTmp, err := tmp.Append(buf); err != nil {
+					return err
+				} else {
+					buf = appendTmp
+				}
+			}
+		}
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(buf))})
+		field.SetValueData(buf)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DiskUseStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.DiskUsers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.DiskUserBytes) > 0 {
+		buf := make([]byte, 0)
+		for _, v := range p.DiskUserBytes {
+			{
+				tmp := wire.Varint{Value: v}
+				if appendTmp, err := tmp.Append(buf); err != nil {
+					return err
+				} else {
+					buf = appendTmp
+				}
+			}
+		}
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(buf))})
+		field.SetValueData(buf)
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DiskUseStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.DiskUsers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.DiskUserBytes) > 0 {
+		buf := make([]byte, 0)
+		for _, v := range p.DiskUserBytes {
+			{
+				tmp := wire.Varint{Value: v}
+				if appendTmp, err := tmp.Append(buf); err != nil {
+					return nil, err
+				} else {
+					buf = appendTmp
+				}
+			}
+		}
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(buf))})
+		field.SetValueData(buf)
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type PathProbeStat struct {
 	Dest        string  `json:"dest,omitempty"`
 	State       string  `json:"state,omitempty"`
@@ -12072,6 +12318,7 @@ type Stats struct {
 	Process          *ProcessStat          `json:"process,omitempty"`
 	ContainerRuntime *ContainerRuntimeStat `json:"container_runtime,omitempty"`
 	DeletedVolumes   *DeletedVolumesStat   `json:"deleted_volumes,omitempty"`
+	DiskUse          *DiskUseStat          `json:"disk_use,omitempty"`
 }
 
 func (p *Stats) Read(data io.Reader) error {
@@ -12275,6 +12522,15 @@ func (p *Stats) Read(data io.Reader) error {
 			}
 			p.DeletedVolumes = new(DeletedVolumesStat)
 			if err := p.DeletedVolumes.Decode((*val)); err != nil {
+				return err
+			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUse unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DiskUse = new(DiskUseStat)
+			if err := p.DiskUse.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -12486,6 +12742,15 @@ func (p *Stats) ReadBuffer(data *bytes.Reader) error {
 			if err := p.DeletedVolumes.Decode((*val)); err != nil {
 				return err
 			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUse unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DiskUse = new(DiskUseStat)
+			if err := p.DiskUse.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -12690,6 +12955,15 @@ func (p *Stats) Decode(data []byte) error {
 			}
 			p.DeletedVolumes = new(DeletedVolumesStat)
 			if err := p.DeletedVolumes.Decode((*val)); err != nil {
+				return err
+			}
+		case 23:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUse unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DiskUse = new(DiskUseStat)
+			if err := p.DiskUse.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -13060,6 +13334,23 @@ func (p *Stats) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(23)
+	if p.DiskUse != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.DiskUse.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
@@ -13411,6 +13702,23 @@ func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.DeletedVolumes.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(23)
+	if p.DiskUse != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.DiskUse.Append(mBuf); err != nil {
 				return err
 			} else {
 				mBuf = appendTmp
@@ -13815,6 +14123,25 @@ func (p *Stats) Append(w []byte) ([]byte, error) {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.DeletedVolumes.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(23)
+	if p.DiskUse != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.DiskUse.Append(mBuf); err != nil {
 				return nil, err
 			} else {
 				mBuf = appendTmp

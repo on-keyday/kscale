@@ -1,5 +1,5 @@
 {
-    "appended_categories": ["workload", "dp_object", "build", "bgp", "process", "container_runtime", "deleted_volumes"],
+    "appended_categories": ["workload", "dp_object", "build", "bgp", "process", "container_runtime", "deleted_volumes", "disk_use"],
     "nested_categories": [
         "interface_spec",
         "pressure",
@@ -675,6 +675,20 @@
             "long_name": "LeftoverExample",
             "type": "string",
             "category": "deleted_volumes"
+        },
+        {
+            "name": "disk_users",
+            "display_name": "Largest Users Of The Disk",
+            "long_name": "DiskUsers",
+            "type": "[]string",
+            "category": "disk_use"
+        },
+        {
+            "name": "disk_user_bytes",
+            "display_name": "Disk Used By Each",
+            "long_name": "DiskUserBytes",
+            "type": "[]uint64",
+            "category": "disk_use"
         }
     ],
     "prometheus": [

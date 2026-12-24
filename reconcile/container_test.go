@@ -333,7 +333,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 38 {
+	if len(all) != 39 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {
@@ -532,5 +532,32 @@ func TestDiskLimitIsLeftOutForAnOlderAgent(t *testing.T) {
 	}
 	if spec.DiskLimitBytes != 1<<30 {
 		t.Fatal("ContainerWithheld changed the spec")
+	}
+}
+
+// Likewise disk_limit_action, with the revision that is sent for it alone.
+func TestDiskLimitActionIsLeftOutForAnOlderAgent(t *testing.T) {
+	if name := containerSpecFieldNames()[diskActionSpecField]; name != "disk_limit_action" {
+		t.Fatalf("field %d is %q", diskActionSpecField, name)
+	}
+	all := func(*pbaccess.ResourceContainerActionGetResponseDTO) bool { return true }
+	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Node: "*", Image: "img", DiskLimitBytes: 1 << 30, DiskLimitAction: workload.DiskActionStop, Revision: 7}
+	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{item}
+	for _, last := range []uint64{legacyContainerSpecFields, diskLimitSpecField - 1, diskLimitSpecField, diskActionSpecField} {
+		req, withheld := containerRequest(desired, all, nil, fieldsUpTo(last))
+		if len(withheld) != 0 || len(req.Containers) != 1 {
+			t.Fatalf("fields up to %d: withheld %q", last, withheld)
+		}
+		c := req.Containers[0]
+		if knows := last >= diskLimitSpecField; (c.DiskLimitBytes != 0) != knows {
+			t.Errorf("fields up to %d: disk_limit_bytes %d", last, c.DiskLimitBytes)
+		}
+		if knows := last >= diskActionSpecField; (c.DiskLimitAction != "") != knows || (c.Revision != 0) != knows {
+			t.Errorf("fields up to %d: disk_limit_action %q, revision %d", last, c.DiskLimitAction, c.Revision)
+		}
+	}
+	item.UpdateDeadline = 60 // needs the revision itself
+	if req, _ := containerRequest(desired, all, nil, fieldsUpTo(diskLimitSpecField)); req.Containers[0].Revision != 7 {
+		t.Error("the revision of update_deadline was left out")
 	}
 }

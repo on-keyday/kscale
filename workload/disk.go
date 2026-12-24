@@ -19,15 +19,29 @@ import (
 )
 
 // How much disk the containers and the volumes use, and whether that is more than
-// Spec.DiskLimitBytes (docs/container-disk.md). It is measured and compared, never
-// enforced: to stop a container frees nothing of its volumes, and to recreate it throws
-// away what it wrote to its root filesystem.
+// Spec.DiskLimitBytes (docs/container-disk.md). Here it is measured and compared; what is
+// done about it, if that is declared, is in diskhold.go.
 
 // MinDiskLimitBytes is the smallest disk limit. An empty volume and an empty writable
 // layer take some blocks already; a limit below this is a typo for a larger unit.
 const MinDiskLimitBytes = 1 << 20
 
-func validateDiskLimit(bytes uint64) error {
+// Spec.DiskLimitAction values; "" is DiskActionReport.
+const (
+	DiskActionReport = "report"
+	DiskActionStop   = "stop"
+)
+
+func validateDiskLimit(bytes uint64, action string) error {
+	switch action {
+	case "", DiskActionReport:
+	case DiskActionStop:
+		if bytes == 0 {
+			return errors.New(`disk_limit_action "stop" needs disk_limit_bytes`)
+		}
+	default:
+		return fmt.Errorf("unknown disk_limit_action %q (want report or stop)", action)
+	}
 	if bytes != 0 && bytes < MinDiskLimitBytes {
 		return fmt.Errorf("disk_limit_bytes %d: below the %d byte (1 MiB) floor", bytes, MinDiskLimitBytes)
 	}
@@ -92,6 +106,7 @@ func settle(prev, cur DiskReading) DiskReading {
 type VolumeUse struct {
 	Name     string
 	ReadOnly bool // the container cannot write to it, so its limit does not count it
+	missing  bool // there is no such volume on the node
 	DiskReading
 }
 
@@ -127,6 +142,13 @@ type DiskMeter struct {
 	interval time.Duration
 	logger   *slog.Logger
 	failing  map[string]bool // what was logged as failing (Measure only)
+
+	// Of the last pass, for wait: how long it took, and what was free when it began
+	// (freeKnown: that could be read). free is freeDisk but in tests.
+	took      time.Duration
+	freeAt    uint64
+	freeKnown bool
+	free      func(dir string) (uint64, error)
 }
 
 // NewDiskMeter measures for engine over rt every interval once Run is called. rt should
@@ -138,19 +160,13 @@ func NewDiskMeter(engine *Engine, rt DiskRuntime, interval time.Duration, logger
 	engine.diskMu.Lock()
 	engine.diskMeasured = true
 	engine.diskMu.Unlock()
-	return &DiskMeter{engine: engine, rt: rt, interval: interval, logger: logger, failing: map[string]bool{}}
+	return &DiskMeter{engine: engine, rt: rt, interval: interval, logger: logger, failing: map[string]bool{}, free: freeDisk}
 }
 
 // Run measures until ctx ends.
 func (m *DiskMeter) Run(ctx context.Context) {
-	for {
-		t := time.NewTimer(m.Measure(ctx))
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return
-		case <-t.C:
-		}
+	for ctx.Err() == nil {
+		m.wait(ctx, m.Measure(ctx), diskWatchEvery)
 	}
 }
 
@@ -160,12 +176,13 @@ func (m *DiskMeter) Measure(ctx context.Context) (rest time.Duration) {
 	m.engine.diskMu.Lock()
 	prev := m.engine.disk
 	m.engine.diskMu.Unlock()
+	free, err := m.free(m.engine.volumeRoot)
+	m.freeAt, m.freeKnown = free, err == nil
 	if prev == nil {
 		prev = &diskSample{}
 	}
 	s := &diskSample{at: m.engine.now(), volumes: map[string]DiskReading{}, read: map[string]DiskReading{}}
 	failed := map[string]string{}
-	var err error
 	if s.layers, err = m.layers(ctx, s.at); err != nil {
 		failed["container list"] = err.Error()
 		s.noLayers = settle(prev.noLayers, DiskReading{Error: oneLine(err.Error())})
@@ -207,7 +224,8 @@ func (m *DiskMeter) Measure(ctx context.Context) (rest time.Duration) {
 		s.read[ent.Name()] = r
 		s.volumes[ent.Name()] = settle(prev.volumes[ent.Name()], r)
 	}
-	rest = max(m.interval, diskRest*time.Since(began))
+	m.took = time.Since(began)
+	rest = max(m.interval, diskRest*m.took)
 	if ctx.Err() != nil {
 		return rest // the agent is stopping: this pass was cut short
 	}
@@ -215,7 +233,11 @@ func (m *DiskMeter) Measure(ctx context.Context) (rest time.Duration) {
 	s.until = m.engine.now().Add(rest + time.Duration(len(s.volumes)+2)*volumeScanLimit)
 	m.engine.diskMu.Lock()
 	m.engine.disk = s
+	watched := m.engine.diskWatched
 	m.engine.diskMu.Unlock()
+	if watched {
+		m.engine.kick() // a container may have to be stopped, or can start again
+	}
 
 	failing := make(map[string]bool, len(failed))
 	for what, why := range failed {
@@ -508,7 +530,7 @@ func (e *Engine) volumesUse(spec Spec, made bool) []VolumeUse {
 				r.Failed = diskFailures
 			}
 		}
-		out = append(out, VolumeUse{Name: v.Name, ReadOnly: v.ReadOnly, DiskReading: r})
+		out = append(out, VolumeUse{Name: v.Name, ReadOnly: v.ReadOnly, missing: !found, DiskReading: r})
 	}
 	return out
 }
@@ -637,4 +659,15 @@ type diskState struct {
 	diskMu       sync.Mutex  // taken after mu, never before it
 	diskMeasured bool        // there is a DiskMeter
 	disk         *diskSample // its last pass (nil = none yet); replaced, never changed
+	// diskWatched: a desired container has DiskActionStop. diskHeadroom is the least that
+	// one of those that run can still write before it is over its limit (diskhold.go).
+	diskWatched  bool
+	diskHeadroom uint64
+
+	// diskHolds are the containers that do not run because of their disk use, by name,
+	// kept in the file diskHoldRecord ("" = none); diskHoldsDirty: the file is behind.
+	// Guarded by mu, not diskMu.
+	diskHolds      map[string]*diskHold
+	diskHoldsDirty bool
+	diskHoldRecord string
 }

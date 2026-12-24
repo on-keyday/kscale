@@ -485,7 +485,7 @@ func takeUnhashed(s *Spec, from Spec) {
 	s.PeerGroupPorts, s.PeerGroupMembers = from.PeerGroupPorts, from.PeerGroupMembers
 	s.EgressMaxAge = from.EgressMaxAge
 	s.CPULimitMillicores, s.MemoryLimitBytes, s.PidsLimit = from.CPULimitMillicores, from.MemoryLimitBytes, from.PidsLimit
-	s.DiskLimitBytes = from.DiskLimitBytes
+	s.DiskLimitBytes, s.DiskLimitAction = from.DiskLimitBytes, from.DiskLimitAction
 	s.UpdateDeadline, s.Revision = from.UpdateDeadline, from.Revision
 }
 

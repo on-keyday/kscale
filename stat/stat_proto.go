@@ -781,6 +781,21 @@ func (s *DeletedVolumesStat) FromProto(in *pbstat.DeletedVolumesStat) {
 	s.LeftoverExample = in.LeftoverExample
 }
 
+func (s *DiskUseStat) ToProto() *pbstat.DiskUseStat {
+	out := &pbstat.DiskUseStat{}
+	out.DiskUsers = append([]string(nil), s.DiskUsers...)
+	out.DiskUserBytes = append([]uint64(nil), s.DiskUserBytes...)
+	return out
+}
+
+func (s *DiskUseStat) FromProto(in *pbstat.DiskUseStat) {
+	if in == nil {
+		return
+	}
+	s.DiskUsers = append([]string(nil), in.DiskUsers...)
+	s.DiskUserBytes = append([]uint64(nil), in.DiskUserBytes...)
+}
+
 func (s *PathProbeStat) ToProto() *pbstat.PathProbeStat {
 	out := &pbstat.PathProbeStat{}
 	out.Dest = s.Dest

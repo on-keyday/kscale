@@ -225,6 +225,7 @@ message ResourceContainerActionApplyArgsDTO {
     string runtime_handler = 37;
     string apparmor_profile = 38;
     uint64 disk_limit_bytes = 39;
+    string disk_limit_action = 40;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1226,6 +1227,7 @@ message ResourceContainerActionApplyResponseDTO {
     string apparmor_profile = 42;
     uint64 disk_limit_bytes = 43;
     repeated string disk_usage = 44;
+    string disk_limit_action = 45;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1291,6 +1293,7 @@ message ResourceContainerActionGetResponseDTO {
     string apparmor_profile = 40;
     uint64 disk_limit_bytes = 41;
     repeated string disk_usage = 42;
+    string disk_limit_action = 43;
 }
 
 message ResourceContainerActionListResponseDTO {

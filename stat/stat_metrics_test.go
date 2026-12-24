@@ -515,6 +515,22 @@ func TestDeletedVolumesStatProtoRoundTrip(t *testing.T) {
 		t.Errorf("FromProto did not round-trip")
 	}
 }
+func TestDiskUseStatProtoRoundTrip(t *testing.T) {
+	s := &DiskUseStat{}
+	s.DiskUsers = []string{"sample0"}
+
+	s.DiskUserBytes = []uint64{uint64(10000000)}
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &DiskUseStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
 func TestPathProbeStatProtoRoundTrip(t *testing.T) {
 	s := &PathProbeStat{}
 	s.Dest = "sample0"
@@ -1198,6 +1214,23 @@ func TestDeletedVolumesStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Files Of A Deleted Volume: ") {
 		t.Errorf("AppendString output missing metric Files Of A Deleted Volume")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestDiskUseStatAppendString(t *testing.T) {
+	s := &DiskUseStat{}
+	s.DiskUsers = []string{"sample0"}
+
+	s.DiskUserBytes = []uint64{uint64(10000000)}
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Largest Users Of The Disk: ") {
+		t.Errorf("AppendString output missing metric Largest Users Of The Disk")
+	}
+	if !strings.Contains(output, "Disk Used By Each: ") {
+		t.Errorf("AppendString output missing metric Disk Used By Each")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

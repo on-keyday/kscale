@@ -52,6 +52,7 @@ type WorkloadServiceContainerSpec struct {
 	RuntimeHandler     string   `json:"runtime_handler,omitempty"`
 	ApparmorProfile    string   `json:"apparmor_profile,omitempty"`
 	DiskLimitBytes     uint64   `json:"disk_limit_bytes,omitempty"`
+	DiskLimitAction    string   `json:"disk_limit_action,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -361,6 +362,12 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.DiskLimitBytes = uint64((*val).Value)
+		case 39:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitAction unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DiskLimitAction = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -674,6 +681,12 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.DiskLimitBytes = uint64((*val).Value)
+		case 39:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitAction unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DiskLimitAction = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -984,6 +997,12 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.DiskLimitBytes = uint64((*val).Value)
+		case 39:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitAction unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DiskLimitAction = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1333,6 +1352,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(39)
+	if len(p.DiskLimitAction) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.DiskLimitAction))})
+		field.SetValueData([]byte(p.DiskLimitAction))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1672,6 +1700,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 	if p.DiskLimitBytes != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(39)
+	if len(p.DiskLimitAction) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.DiskLimitAction))})
+		field.SetValueData([]byte(p.DiskLimitAction))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -2089,6 +2126,17 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 	if p.DiskLimitBytes != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(39)
+	if len(p.DiskLimitAction) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.DiskLimitAction))})
+		field.SetValueData([]byte(p.DiskLimitAction))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

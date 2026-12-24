@@ -271,6 +271,7 @@ func unhashedValues() map[string][2]any {
 		"PeerGroupMembers":   {[]string{"workers:a"}, []string{"workers:b"}},
 		"PidsLimit":          {uint32(64), uint32(128)},
 		"DiskLimitBytes":     {uint64(1 << 20), uint64(2 << 20)},
+		"DiskLimitAction":    {DiskActionReport, DiskActionStop},
 	}
 }
 
@@ -280,7 +281,7 @@ func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
 	values := unhashedValues()
 	// Fields in the hash for which the "x" below is not a value.
 	hashed := map[string]any{"RunAs": "1000", "NoNewPrivs": NoNewPrivsOn, "ReadonlyRootfs": true}
-	base := Spec{Name: "web", Image: "web:1", Restart: "always", Network: NetworkPod}
+	base := Spec{Name: "web", Image: "web:1", Restart: "always", Network: NetworkPod, DiskLimitBytes: mib} // disk_limit_action needs one
 	with := func(image string, field int, v any) Spec {
 		s := base
 		s.Image = image

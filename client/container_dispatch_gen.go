@@ -210,6 +210,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.DiskLimitBytes = uint64(n)
 		}
+		dto.DiskLimitAction = args["disk_limit_action"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

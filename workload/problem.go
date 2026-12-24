@@ -60,6 +60,7 @@ const (
 	ReasonSandboxFailed         = "SandboxFailed"
 	ReasonCreateFailed          = "CreateFailed"
 	ReasonStartFailed           = "StartFailed"
+	ReasonStopFailed            = "StopFailed"     // disk_limit_action
 	ReasonConvergeFailed        = "ConvergeFailed" // any other step
 
 	// AreaPodNetwork.
@@ -74,6 +75,7 @@ const (
 
 	// AreaDisk.
 	ReasonQuotaExceeded  = "QuotaExceeded"  // more than disk_limit_bytes
+	ReasonStoppedForDisk = "StoppedForDisk" // it does not run because of that (diskhold.go)
 	ReasonDiskUseUnknown = "DiskUseUnknown" // it could not be measured, or not all of it
 )
 

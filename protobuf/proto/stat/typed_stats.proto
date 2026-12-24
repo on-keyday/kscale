@@ -267,6 +267,11 @@ message DeletedVolumesStat {
     string leftover_example = 3;
 }
 
+message DiskUseStat {
+    repeated string disk_users = 1;
+    repeated uint64 disk_user_bytes = 2;
+}
+
 message PathProbeStat {
     string dest = 1;
     string state = 2;
@@ -307,5 +312,6 @@ message Stats {
     ProcessStat process = 20;
     ContainerRuntimeStat container_runtime = 21;
     DeletedVolumesStat deleted_volumes = 22;
+    DiskUseStat disk_use = 23;
 }
 

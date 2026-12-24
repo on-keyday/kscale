@@ -99,8 +99,12 @@ message WorkloadServiceContainerSpec {
     string apparmor_profile = 37;
     // Bytes of disk that the container's writable layer and the volumes it can write to
     // may use; 0 = no limit declared. The agent compares and reports it (a problem of
-    // area "Disk"), and stops nothing.
+    // area "Disk"); disk_limit_action says what else it does.
     uint64 disk_limit_bytes = 38;
+    // What the agent does with a container that uses more than disk_limit_bytes: "" or
+    // "report" = nothing, "stop" = it stops it, and starts none while that is so. revision
+    // is sent with "stop": a new one starts it again with an empty writable layer.
+    string disk_limit_action = 39;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

@@ -1159,8 +1159,9 @@ resources:
               # in full for each. The node measures this once a minute unless set
               # otherwise, and less often the more volumes and files it has. container
               # diff names a container that uses more, or that could not be measured, or
-              # whose node's agent does not know the field. Nothing is stopped and no
-              # write is refused. Changing it does not touch the container.
+              # whose node's agent does not know the field. No write is refused, and
+              # nothing is stopped unless disk_limit_action says so. Changing it does not
+              # touch a container that is within it.
               # docs/container-disk.md.
               - name: disk_limit_bytes
                 type: uint64
@@ -1171,6 +1172,15 @@ resources:
               - name: disk_usage
                 type: "[]string"
                 readonly: true
+              # disk_limit_action: what the node does with a container that uses more than
+              # disk_limit_bytes. "" and "report": nothing, container diff names it.
+              # "stop": the container is stopped and stays there, stopped, so that it
+              # writes no more. It starts again once its volumes are small enough, or, if
+              # its writable layer was the reason, with an empty one when it is applied
+              # again. Needs disk_limit_bytes. Changing it does not touch a container that
+              # is within its limit. docs/container-disk.md.
+              - name: disk_limit_action
+                type: string
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

@@ -68,7 +68,8 @@ effect on that node.
 
 ## Limits
 
-- **Every new field is must-understand, but for `disk_limit_bytes`.** If an agent lacks
+- **Every new field is must-understand, but for `disk_limit_bytes` and
+  `disk_limit_action`.** If an agent lacks
   any other field that a spec sets, the container is withheld.
   The enforced limits, `secret_env` and `secret_files` change what runs. Without
   `user_namespace` the container's root is the node's root, and without `run_as`,
@@ -76,7 +77,7 @@ effect on that node.
   `runtime_handler`, under the node's default runtime, and without `apparmor_profile`, under the
   runtime's default profile. `egress`, `peer_ports`,
   `local_ports` and `dns` leave a container that cannot do what it declares, and nothing
-  shows why. Without `image_pull_secret` the pull fails as if no login had been declared. Without `update_deadline` (and `revision`, sent only with it) a
+  shows why. Without `image_pull_secret` the pull fails as if no login had been declared. Without `update_deadline` (and `revision`, sent only with it or `disk_limit_action: stop`) a
   broken update stays, although its declaration says that it is rolled back. Without
   `egress_max_age` the egress would go on past its limit. `peer_group_ports` is sent
   also while the group is empty: were it not, a container joining the group would have
@@ -87,7 +88,8 @@ effect on that node.
 - **`disk_limit_bytes` is left out for an agent that lacks it**
   (`reconcile.containerRequest`). It is only compared with what the container uses,
   and to remove a running container for that would do more harm than the missing
-  comparison. `container diff` says that the limit is not checked there. Another field
+  comparison. `container diff` says that the limit is not checked there. The same goes for
+  `disk_limit_action`: without it a container over its limit is only reported. Another field
   that changes nothing in what runs needs both parts too: leaving it out, and saying so.
   This is the ext4 compat / incompat split.
 - **Only top-level fields are checked.** A field added inside a nested message

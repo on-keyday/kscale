@@ -157,7 +157,7 @@ func main() {
 		logger.Error("workloadagent: data dir", "error", err)
 		os.Exit(1)
 	}
-	engineOpts := []workload.Option{workload.WithHostsRoot(hostsRoot), workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithVolumeRecord(filepath.Join(*dataDir, volumesFile)), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
+	engineOpts := []workload.Option{workload.WithHostsRoot(hostsRoot), workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithVolumeRecord(filepath.Join(*dataDir, volumesFile)), workload.WithDiskHoldRecord(filepath.Join(*dataDir, diskHoldsFile)), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
 		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles)}
 	if *restoreAfter > 0 {
 		engineOpts = append(engineOpts, workload.WithRecord(recordPath), workload.WithRolloutRecord(rolloutPath))
@@ -262,7 +262,7 @@ func main() {
 
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, disk: disk, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo, leftovers: engine.Leftovers, local: local}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, disk: disk, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo, leftovers: engine.Leftovers, diskUse: engine.LargestDiskUsers, local: local}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -324,6 +324,10 @@ const recordFile = "applied.workload.containers.json"
 
 // volumesFile is the volume record's name in the data dir (workload/volumeadmin.go).
 const volumesFile = "volumes.workload.json"
+
+// diskHoldsFile is the name in the data dir of the record of the containers stopped for
+// their disk use (workload/diskhold.go).
+const diskHoldsFile = "disk_holds.workload.json"
 
 // hostsDir is where the pods' /etc/hosts files are in the data dir (workload/podfiles.go).
 const hostsDir = "pod_hosts"
@@ -793,6 +797,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		RuntimeHandler:     c.RuntimeHandler,
 		ApparmorProfile:    c.ApparmorProfile,
 		DiskLimitBytes:     c.DiskLimitBytes,
+		DiskLimitAction:    c.DiskLimitAction,
 	}
 }
 
@@ -1053,6 +1058,8 @@ type workloadHooks struct {
 	runtimeInfo *workload.RuntimeInfo
 	// leftovers is what is left of deleted volumes (nil = nothing).
 	leftovers func() *pbstat.DeletedVolumesStat
+	// diskUse is what uses the most disk (nil = not known).
+	diskUse func() *pbstat.DiskUseStat
 }
 
 func (h *workloadHooks) DpType() string                            { return "workload" }
@@ -1158,6 +1165,11 @@ func (h *workloadHooks) Stats() []*pbstat.Stats {
 	if h.leftovers != nil {
 		if st := h.leftovers(); st != nil {
 			entries = append(entries, &pbstat.Stats{DeletedVolumes: st})
+		}
+	}
+	if h.diskUse != nil {
+		if st := h.diskUse(); st != nil {
+			entries = append(entries, &pbstat.Stats{DiskUse: st})
 		}
 	}
 	loaded, _ := h.dp.Loaded()

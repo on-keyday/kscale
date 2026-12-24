@@ -171,3 +171,25 @@ func TestReconcileErrorPerResource(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", g, want)
 	}
 }
+
+// Each agent of a machine says what uses its disk, also those that do not know it themselves.
+func TestDiskLowNamesTheLargestUsers(t *testing.T) {
+	e := resourceEnv(t, "s1.l4lb.dp", "s1.workload.dp", "s2.l4lb.dp")
+	spec, hr := disk(100*gib, 4*gib)
+	for _, cn := range []string{"s1.l4lb.dp", "s2.l4lb.dp"} {
+		e.report(cn, spec, hr)
+	}
+	e.Stat.Set("s1.workload.dp", &pbstat.StatBatch{Stats: []*pbstat.Stats{{CommonName: "s1.workload.dp", HostSpec: spec, HostRealtime: hr},
+		{DiskUse: &pbstat.DiskUseStat{DiskUsers: []string{"volume data", "container web"}, DiskUserBytes: []uint64{60 * gib, 3 * gib / 2}}}}})
+	got := e.evaluate(time.Now())
+	const base = "disk /: 4.0 GiB of 100.0 GiB available (4.0%)"
+	for cn, want := range map[string]string{
+		"s1.l4lb.dp":     base + "; largest: volume data 60.0 GiB, container web 1.5 GiB",
+		"s1.workload.dp": base + "; largest: volume data 60.0 GiB, container web 1.5 GiB",
+		"s2.l4lb.dp":     base,
+	} {
+		if a := got[key(KindDiskLow, cn)]; a.Message != want {
+			t.Errorf("%s: %q, want %q", cn, a.Message, want)
+		}
+	}
+}

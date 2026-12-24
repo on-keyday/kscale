@@ -179,9 +179,12 @@ type Spec struct {
 	// in place of the runtime's default ("" = that default; apparmor.go).
 	ApparmorProfile string `json:"apparmor_profile,omitempty"`
 	// DiskLimitBytes is how much disk the container's writable layer and the volumes it
-	// can write to may use (0 = no limit declared; disk.go). It is compared, not
-	// enforced. Not part of the spec hash: the runtime is not told.
+	// can write to may use (0 = no limit declared; disk.go). Not part of the spec hash:
+	// the runtime is not told.
 	DiskLimitBytes uint64 `json:"disk_limit_bytes,omitempty"`
+	// DiskLimitAction is what happens to a container that uses more: "" / "report"
+	// (nothing) or "stop" (diskhold.go). Not part of the spec hash either.
+	DiskLimitAction string `json:"disk_limit_action,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -357,7 +360,7 @@ func (s Spec) Validate() error {
 	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes, s.PidsLimit); err != nil {
 		return err
 	}
-	if err := validateDiskLimit(s.DiskLimitBytes); err != nil {
+	if err := validateDiskLimit(s.DiskLimitBytes, s.DiskLimitAction); err != nil {
 		return err
 	}
 	if err := validateUpdateDeadline(s); err != nil {
@@ -633,7 +636,8 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		pulls: map[pullKey]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 		identityKeys: map[string]ed25519.PrivateKey{}, volumeUses: map[string]volumeUse{}, removals: map[string]string{}, volumePermits: map[string]volumePermit{},
 		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
-		procRoot: defaultProcRoot, cgroupRoot: defaultCgroupRoot, sysRoot: defaultSysRoot,
+		diskState: diskState{diskHolds: map[string]*diskHold{}},
+		procRoot:  defaultProcRoot, cgroupRoot: defaultCgroupRoot, sysRoot: defaultSysRoot,
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -797,7 +801,10 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 		if stepErr != nil {
 			errs = append(errs, fmt.Errorf("update %q: %w", name, stepErr))
 		}
-		err := e.ensure(ctx, run, pods[name], ctrs[name])
+		held, err := e.holdForDisk(ctx, run, ctrs[name])
+		if !held {
+			err = e.ensure(ctx, run, pods[name], ctrs[name])
+		}
 		e.noteEnsure(run, err)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("ensure %q: %w", name, err))
@@ -811,6 +818,7 @@ func (e *Engine) convergeLocked(ctx context.Context) error {
 	}
 	e.pruneRollouts()
 	e.saveVolumeUses()
+	e.finishDiskHolds(ctrs)
 	e.prunePulls()
 	// The logs of what is no longer desired go; those of the rest are rotated.
 	for name := range e.desired {
@@ -1087,6 +1095,10 @@ func (e *Engine) StartReady(ctx context.Context) error {
 		// By its sandbox, not only its spec: a container kept until its
 		// replacement can be created may have the other network mode.
 		p := pods[name]
+		if held && e.diskHolds[name].holds(c) {
+			e.clearProblem(name, AreaPodNetwork)
+			continue
+		}
 		runs := e.gated(spec) && c.State == criapi.ContainerState_CONTAINER_RUNNING &&
 			p != nil && p.Id == c.PodSandboxId && p.Labels[labelNetwork] == NetworkPod
 		if !held && !runs {
@@ -1278,7 +1290,10 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		st.Layer = e.layerUse(c.Id)
 		if desired {
 			st.Volumes = e.volumesUse(spec, c.Labels[labelSpecHash] == specHash(spec))
-			if p := diskProblem(spec.DiskLimitBytes, c.State == criapi.ContainerState_CONTAINER_RUNNING, st.Layer, st.Volumes, e.now()); p != nil {
+			if p := e.diskHoldProblem(spec, c); p != nil {
+				st.RestartAt = time.Time{} // not by the time alone
+				st.Problems = append(st.Problems, *p)
+			} else if p := diskProblem(spec.DiskLimitBytes, c.State == criapi.ContainerState_CONTAINER_RUNNING, st.Layer, st.Volumes, e.now()); p != nil {
 				st.Problems = append(st.Problems, *p)
 			}
 		}
@@ -1295,7 +1310,9 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		problems := e.problemsOf(name, false, false)
 		// A full disk can be why there is no container: its volumes are there still.
 		vols := e.volumesUse(spec, false)
-		if p := diskProblem(spec.DiskLimitBytes, false, DiskReading{}, vols, e.now()); p != nil {
+		if p := e.diskHoldProblem(spec, nil); p != nil {
+			problems = append(problems, *p)
+		} else if p := diskProblem(spec.DiskLimitBytes, false, DiskReading{}, vols, e.now()); p != nil {
 			problems = append(problems, *p)
 		}
 		if pi := e.pullInfo(spec); pi.State != "" || up.State != "" || len(problems) > 0 {
@@ -1561,7 +1578,7 @@ func specHash(s Spec) string {
 	// leaving them out keeps every container's hash from before they existed.
 	// ImagePullSecret and its tag say how the image gets to the node: a rotated
 	// registry password restarts nothing.
-	// DiskLimitBytes is only compared with what is used.
+	// DiskLimitBytes and DiskLimitAction decide whether it runs, not how.
 	// UpdateDeadline and Revision say how the update is judged, not what runs.
 	// Unfiltered is absent as well: it is not the declaration's.
 	// The log file (logs.go) is the agent's setting, not the spec's.

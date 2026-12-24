@@ -97,6 +97,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		RuntimeHandler:     req.RuntimeHandler,
 		ApparmorProfile:    req.ApparmorProfile,
 		DiskLimitBytes:     req.DiskLimitBytes,
+		DiskLimitAction:    req.DiskLimitAction,
 	}
 	if prev != nil {
 		obj.Drift = prev.Drift
@@ -152,6 +153,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		ApparmorProfile:    req.ApparmorProfile,
 		DiskLimitBytes:     req.DiskLimitBytes,
 		DiskUsage:          obj.DiskUsage,
+		DiskLimitAction:    req.DiskLimitAction,
 	}
 	h.mu.Unlock()
 	h.notify()

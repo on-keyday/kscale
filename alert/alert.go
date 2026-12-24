@@ -303,6 +303,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 	}
 
+	diskUse := e.diskUse(now)
 	last := e.hosts
 	e.hosts = map[string]hostState{}
 	for _, n := range e.Broker.Nodes() {
@@ -359,7 +360,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		// 3 & 4: app state + host resource, from the stat cache.
 		sb, spec := e.Stat.Get(cn), e.Stat.HostSpec(cn)
 		// low judges what is left of a total. No total: not reported, not judged.
-		low := func(kind, what string, avail, total uint64, pct float64, bytes uint64) {
+		low := func(kind, what, more string, avail, total uint64, pct float64, bytes uint64) {
 			if total == 0 {
 				return
 			}
@@ -381,8 +382,8 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 			if float64(avail) < critical {
 				sev = SevCritical
 			}
-			add(kind, sev, cn, fmt.Sprintf("%s: %.1f GiB of %.1f GiB available (%.1f%%)", what,
-				float64(avail)/(1<<30), float64(total)/(1<<30), 100*float64(avail)/float64(total)))
+			add(kind, sev, cn, fmt.Sprintf("%s: %.1f GiB of %.1f GiB available (%.1f%%)%s", what,
+				float64(avail)/(1<<30), float64(total)/(1<<30), 100*float64(avail)/float64(total), more))
 		}
 		// Readings that are old or missing say nothing about now: they neither start nor end
 		// an alert.
@@ -429,7 +430,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				// is back, and good, ends it. One unreadable reading does not stop the other
 				// from being judged.
 				if hr := st.HostRealtime; spec != nil && spec.DiskTotal > 0 && hr.DiskUsage > 0 {
-					low(KindDiskLow, "disk /", hr.DiskAvailable, spec.DiskTotal, e.DiskLowPct, e.DiskLowBytes)
+					low(KindDiskLow, "disk /", diskUse[machineOf(cn)], hr.DiskAvailable, spec.DiskTotal, e.DiskLowPct, e.DiskLowBytes)
 				} else {
 					keep(KindDiskLow)
 				}
@@ -437,7 +438,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				// cache is not in it. A usage over the total is a reading that does not make
 				// sense, so it is as unread as none.
 				if hr := st.HostRealtime; spec != nil && spec.MemoryTotal > 0 && hr.MemoryUsage > 0 && hr.MemoryUsage <= spec.MemoryTotal {
-					low(KindMemoryLow, "memory", spec.MemoryTotal-hr.MemoryUsage, spec.MemoryTotal, e.MemoryLowPct, e.MemoryLowBytes)
+					low(KindMemoryLow, "memory", "", spec.MemoryTotal-hr.MemoryUsage, spec.MemoryTotal, e.MemoryLowPct, e.MemoryLowBytes)
 				} else {
 					keep(KindMemoryLow)
 				}
@@ -449,6 +450,40 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 						add(KindResourceHigh, SevWarning, cn, why)
 					}
 				}
+			}
+		}
+	}
+	return out
+}
+
+// machineOf is the part of a common name that the agents of one machine share: nodewatch
+// takes their alerts about it as one by the same rule.
+func machineOf(cn string) string {
+	host, _, _ := strings.Cut(cn, ".")
+	return host
+}
+
+// diskUse is what uses the most disk on each machine, as the end of the message of its
+// disk_low. Only the workload agent knows it, but each agent of the machine reports the
+// disk, and any of them may be the one that nodewatch tells of.
+func (e *Evaluator) diskUse(now time.Time) map[string]string {
+	out := map[string]string{}
+	for _, n := range e.Broker.Nodes() {
+		if now.Sub(e.Stat.ReceivedAt(n.CommonName)) > statMaxAge {
+			continue
+		}
+		for _, st := range e.Stat.Get(n.CommonName).Stats {
+			if st == nil || st.DiskUse == nil {
+				continue
+			}
+			var most []string
+			for i, name := range st.DiskUse.DiskUsers {
+				if i < len(st.DiskUse.DiskUserBytes) {
+					most = append(most, fmt.Sprintf("%s %.1f GiB", name, float64(st.DiskUse.DiskUserBytes[i])/(1<<30)))
+				}
+			}
+			if len(most) > 0 {
+				out[machineOf(n.CommonName)] = "; largest: " + strings.Join(most, ", ")
 			}
 		}
 	}

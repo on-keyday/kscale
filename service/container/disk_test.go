@@ -93,3 +93,23 @@ func TestDiffShowsDiskLimitThatAnOlderAgentDoesNotCheck(t *testing.T) {
 		t.Errorf("diff = %q, want %q", got, want)
 	}
 }
+
+func TestDiffShowsDiskActionThatAnOlderAgentDoesNotKnow(t *testing.T) {
+	st := ran("n1", "r/web:1", "", "")
+	st.known = reconcile.AllContainerSpecFields()
+	st.desired["web"].DiskLimitBytes, st.desired["web"].DiskLimitAction = 1<<20, "stop"
+	if got := diffLines([]nodeState{st}); len(got) != 0 {
+		t.Errorf("current agent: %q", got)
+	}
+	delete(st.known, 39)
+	want := []string{"n1 web disk: Disk/DiskUseUnknown: disk_limit_action stop is not in force: the node's workload agent only reports it; update the agent"}
+	if got := diffLines([]nodeState{st}); !slices.Equal(got, want) {
+		t.Errorf("diff = %q, want %q", got, want)
+	}
+	if got := diffLines([]nodeState{older(st)}); len(got) != 1 || !strings.Contains(got[0], "disk_limit_bytes 1048576 is not checked") {
+		t.Errorf("an agent that knows neither: %q", got)
+	}
+	if got := diskLines("web", []nodeState{st}); len(got) != 1 || !strings.Contains(got[0], "; limit 1048576 (stop)") {
+		t.Errorf("disk_usage = %q", got)
+	}
+}

@@ -567,7 +567,7 @@ func TestDiskLimitDeclaration(t *testing.T) {
 	}
 	s := Spec{Name: "web", Image: "web:1"}
 	with := s
-	with.DiskLimitBytes = mib
+	with.DiskLimitBytes, with.DiskLimitAction = mib, DiskActionStop
 	if specHash(s) != specHash(with) {
 		t.Error("disk_limit_bytes is in the spec hash")
 	}
@@ -585,5 +585,18 @@ func TestDiskPassCutShort(t *testing.T) {
 	b.m.Measure(ctx)
 	if st := b.status(); st.Layer.Bytes != 5 || st.Layer.Error != "" {
 		t.Errorf("layer = %+v", st.Layer)
+	}
+}
+
+func TestDiskLimitActionDeclaration(t *testing.T) {
+	for _, c := range []struct {
+		action string
+		limit  uint64
+		ok     bool
+	}{{"", 0, true}, {DiskActionReport, 0, true}, {DiskActionReport, mib, true}, {DiskActionStop, mib, true}, {DiskActionStop, 0, false}, {"kill", mib, false}} {
+		s := Spec{Name: "web", Image: "web:1", DiskLimitBytes: c.limit, DiskLimitAction: c.action}
+		if err := s.Validate(); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
 	}
 }
