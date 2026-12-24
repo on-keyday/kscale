@@ -207,7 +207,7 @@ func TestRuntimeInfoHandlers(t *testing.T) {
 		got = append(got, strings.Join([]string{o.OciHandler, o.OciName, o.OciVersion, o.OciError}, "|"))
 	}
 	want := []string{"b|runc|1.2.8|", "a|runc|1.3.3|", "c|crun|1.20|",
-		"d|||old has no `features` command (runc does from 1.1)",
+		"d|||old has no `features` command (runc does from 1.1), or could not be run",
 		"e|||not run by runc's shim but by io.containerd.other.v1",
 		"f|runc|1.3.3|", "g|runc|1.3.3|",
 		"h|||silent does not tell its version (runc and crun do, youki does not)"}

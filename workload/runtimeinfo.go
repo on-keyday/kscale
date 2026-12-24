@@ -270,7 +270,7 @@ func (r *RuntimeInfo) ociVersion(ctx context.Context, shim, binary string) (name
 		}
 	}
 	if info.Features == nil {
-		return "", "", fmt.Errorf("%s has no `features` command (runc does from 1.1)", command)
+		return "", "", fmt.Errorf("%s has no `features` command (runc does from 1.1), or could not be run", command)
 	}
 	var features struct {
 		Annotations map[string]string `json:"annotations"`
