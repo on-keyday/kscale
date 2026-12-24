@@ -225,7 +225,7 @@ enum counter {
   C_OUT_ERR,
   C_OUT_LOCAL,      // local_ports reply passed to the node's relay
   C_OUT_DENIED,     // anything else the pod sent (dropped)
-  C_OUT_NO_FLOW,    // from a VIP port, but to no client steered in recently (dropped)
+  C_OUT_NO_FLOW,    // from a VIP or peer port, but to no client or dialler heard of recently (dropped)
   C_OUT_EGRESS,     // a pod's own outbound packet, SNATed to the node + redirected out
   C_OUT_EGRESS_FULL,  // allowed, but no free SNAT port or no room for a new session (dropped)
   C_IN_EGRESS,      // a reply to an egress session, DNATed + redirected into the pod
@@ -1186,8 +1186,37 @@ static __always_inline void record_flow(void *flows, void *half_open, void *fk, 
   }
 }
 
-_Static_assert(__builtin_offsetof(struct peer_flow, seen) == 0, "live_flow reads seen at the start");
-_Static_assert(__builtin_offsetof(struct xpeer_flow, seen) == 0, "live_flow reads seen at the start");
+// What the values of the peer tables start with: when the dialler last sent,
+// and where from (its host veth in struct peer_flow, its node in struct
+// xpeer_flow).
+struct peer_flow_head {
+  __u64 seen;
+  __u32 from;
+};
+
+_Static_assert(__builtin_offsetof(struct peer_flow, seen) == __builtin_offsetof(struct peer_flow_head, seen) &&
+                   __builtin_offsetof(struct peer_flow, ifindex) == __builtin_offsetof(struct peer_flow_head, from),
+               "live_peer_flow reads the start of peer_flow");
+_Static_assert(__builtin_offsetof(struct xpeer_flow, seen) == __builtin_offsetof(struct peer_flow_head, seen) &&
+                   __builtin_offsetof(struct xpeer_flow, node_ip) == __builtin_offsetof(struct peer_flow_head, from),
+               "live_peer_flow reads the start of xpeer_flow");
+
+// live_peer_flow is live_entry for the peer tables, whose entries are valid only
+// while the dialler is where it sent from: at, the veth or node that has its pod
+// IP now. An entry from elsewhere is of an earlier pod with that IP and counts
+// as absent, like an expired one: the new pod's SYN writes only half_open, and
+// the old entry must not hide that. Test the result for NULL as for live_entry;
+// at is 64-bit so that its spill stays 64-bit (see egress_snat).
+static __always_inline void *live_peer_flow(void *flows, void *half_open, struct flow_key *fk, __u64 at) {
+  __u64 now = bpf_ktime_get_coarse_ns();
+  __u64 timeout = flow_timeout(fk->proto);
+  struct peer_flow_head *f = bpf_map_lookup_elem(flows, fk);
+  if (f && f->from == (__u32)at && fresh(f->seen, now, timeout)) return f;
+  if (fk->proto != IPPROTO_TCP) return NULL;
+  f = bpf_map_lookup_elem(half_open, fk);
+  if (f && f->from == (__u32)at && fresh(f->seen, now, timeout)) return f;
+  return NULL;
+}
 
 // session_timeout is how long the session v of proto stays valid after the
 // pod's last packet, by its state. Every candidate is loaded, then one is
@@ -2289,16 +2318,16 @@ static __always_inline int peer_reply(struct __sk_buff *skb, struct iphdr *ip, s
   }
   struct flow_key fk = {
       .client_ip = peer_ip, .pod_ip = own_ip, .client_port = l4->dest, .port = l4->source, .proto = proto};
-  struct peer_flow *pf = live_flow(&netdp_peer_flows, &netdp_peer_flows_syn, &fk);
+  // Only to the pod that dialled: the one bound to the veth it dialled from.
+  __u32 dialler = peer_ip;
+  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &dialler);
+  if (!veth) goto deny;
+  __u64 ifindex = *veth;
+  opaque64(ifindex);
+  struct peer_flow *pf = live_peer_flow(&netdp_peer_flows, &netdp_peer_flows_syn, &fk, ifindex);
   if (!pf) {
     return DROP(C_OUT_NO_FLOW);
   }
-  // The dialler is still the pod bound to the veth it dialled from.
-  __u32 dialler = peer_ip;
-  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &dialler);
-  if (!veth || *veth != pf->ifindex) goto deny;
-  __u64 ifindex = pf->ifindex;
-  opaque64(ifindex);
   __u8 macs[2 * ETH_ALEN];
   __builtin_memcpy(macs, pf->pod_mac, ETH_ALEN);
   __builtin_memcpy(macs + ETH_ALEN, pf->host_mac, ETH_ALEN);
@@ -2342,15 +2371,14 @@ static __always_inline int xpeer_reply(struct __sk_buff *skb, struct iphdr *ip, 
   }
   struct flow_key fk = {
       .client_ip = peer_ip, .pod_ip = own_ip, .client_port = l4->dest, .port = l4->source, .proto = proto};
-  struct xpeer_flow *xf = live_flow(&netdp_xpeer_flows, &netdp_xpeer_flows_syn, &fk);
-  if (!xf) {
-    return DROP(C_OUT_NO_FLOW);
-  }
   __u32 dialler = peer_ip;
   __u32 *node = bpf_map_lookup_elem(&netdp_xpeer_pods, &dialler);
-  if (!node || *node != xf->node_ip) goto deny;
+  if (!node) goto deny;
   __u64 node_ip = *node, out_ip, nic, wg;
   opaque64(node_ip);
+  if (!live_peer_flow(&netdp_xpeer_flows, &netdp_xpeer_flows_syn, &fk, node_ip)) {
+    return DROP(C_OUT_NO_FLOW);
+  }
   if (!xpeer_out(&out_ip, &nic, &wg)) goto deny;
   opaque64(out_ip);
   opaque64(nic);
@@ -2442,13 +2470,13 @@ static __noinline int xpeer_ingress(struct __sk_buff *skb, int wg, __u32 outer_s
     struct peer_allow_key ak = {.src_ip = dst_ip, .dst_ip = src_ip, .proto = proto, .port = sport};
     __u32 dialler = dst_ip;
     __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &dialler);
+    ifindex = veth ? *veth : 0;
+    opaque64(ifindex);
     struct peer_flow *pf;
     // The flow last, so that no helper call comes before its NULL test (see
-    // live_flow).
+    // live_entry).
     if (veth && bpf_map_lookup_elem(&netdp_peer_allow, &ak) &&
-        (pf = live_flow(&netdp_peer_flows, &netdp_peer_flows_syn, &fk)) && *veth == pf->ifindex) {
-      ifindex = pf->ifindex;
-      opaque64(ifindex);
+        (pf = live_peer_flow(&netdp_peer_flows, &netdp_peer_flows_syn, &fk, ifindex))) {
       __builtin_memcpy(macs, pf->pod_mac, ETH_ALEN);
       __builtin_memcpy(macs + ETH_ALEN, pf->host_mac, ETH_ALEN);
       if (xpeer_unwrap(skb, wg)) goto err;

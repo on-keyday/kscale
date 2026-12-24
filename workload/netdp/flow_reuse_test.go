@@ -2,6 +2,8 @@ package netdp
 
 import (
 	"encoding/binary"
+	"net"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -105,6 +107,165 @@ func TestExpiredFlowDoesNotHideNewHandshake(t *testing.T) {
 				t.Fatal(err)
 			}
 			expect("data on the new connection", tc.answerProg, tc.answer(ack), tcActRedirect)
+		})
+	}
+}
+
+// A dialler made again under the same pod IP, on another veth or another node,
+// connects from a source port its predecessor used: the predecessor's entry,
+// still within its timeout, does not hide the half-open one the new SYN makes.
+// Until that SYN, and for UDP until the new pod sends, the predecessor's
+// connection passes nothing to it. The same on each of the three lookups that
+// compare where the dialler is.
+func TestMovedDiallerIsNotHiddenByItsPredecessor(t *testing.T) {
+	const syn, ack, synAck = 0x02, 0x10, 0x12
+	oldMAC := net.HardwareAddr{0x02, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c}
+	for _, tc := range []struct {
+		name string
+		load func(*testing.T) *Datapath
+		// remote: the dialler is a pod of another node (R, to B here), which
+		// moves to otherNode. Else it is A, which moves to the loopback from
+		// another device.
+		remote     bool
+		owner      netip.Addr
+		tcp, udp   uint16 // the owner's peer ports
+		answerProg string
+		answer     func(proto byte, port uint16, flags byte) []byte
+	}{
+		{
+			name: "pod to a pod of the node", load: loadPeerForTest,
+			owner: podB, tcp: 8080, udp: 5353,
+			answerProg: "netdp_egress",
+			answer:     func(p byte, port uint16, f byte) []byte { return podSend(podB, podA, p, port, 40001, f, false) },
+		},
+		{
+			name: "pod of another node to a pod here", load: loadXPeerForTest, remote: true,
+			owner: podB, tcp: 8080, udp: 5353,
+			answerProg: "netdp_egress",
+			answer:     func(p byte, port uint16, f byte) []byte { return podSend(podB, podR, p, port, 40001, f, false) },
+		},
+		{
+			name: "pod here to a pod of another node", load: loadXPeerForTest,
+			owner: podR, tcp: 7000, udp: 7001,
+			answerProg: "netdp_ingress",
+			answer: func(p byte, port uint16, f byte) []byte {
+				return fromNode(remoteNode, podSend(podR, podA, p, port, 40001, f, false))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := tc.load(t)
+			oldVeth := uint32(0)
+			if !tc.remote {
+				oldVeth = otherIfindex(t)
+			}
+			// place puts the dialler where the predecessor was, or where it is now.
+			place := func(moved bool) {
+				t.Helper()
+				if tc.remote {
+					rs := remoteEndpoints(t)
+					if moved {
+						rs[0].Node = otherNode
+					}
+					if err := d.SetRemoteEndpoints(rs); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				d.podVeth[podA.As4()] = oldVeth
+				if moved {
+					d.podVeth[podA.As4()] = loIfindex
+				}
+				if err := syncPodVeth(d.coll, d.podVeth); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dial := func(what string, moved bool, proto byte, port uint16, flags byte) {
+				t.Helper()
+				prog, ifindex, in := "netdp_egress", uint32(loIfindex), []byte(nil)
+				switch {
+				case tc.remote && moved:
+					prog, in = "netdp_ingress", fromNode(otherNode, podSend(podR, tc.owner, proto, 40001, port, flags, false))
+				case tc.remote:
+					prog, in = "netdp_ingress", fromNode(remoteNode, podSend(podR, tc.owner, proto, 40001, port, flags, false))
+				default:
+					in = toPeer(podA, proto, 40001, port, flags, false)
+					if !moved {
+						ifindex = oldVeth
+						copy(in[6:12], oldMAC)
+					}
+				}
+				if ret := runOn(t, d.coll.Programs[prog], ifindex, in); ret != tcActRedirect {
+					t.Fatalf("%s: verdict %d, want TC_ACT_REDIRECT", what, ret)
+				}
+			}
+			// answer runs what the owner sends and, when it passes, checks that it
+			// goes to where the dialler is.
+			answer := func(what string, moved bool, proto byte, port uint16, flags byte, want uint32) {
+				t.Helper()
+				in := tc.answer(proto, port, flags)
+				ret, out := run(t, d.coll.Programs[tc.answerProg], in)
+				if ret != want {
+					t.Fatalf("%s: verdict %d, want %d", what, ret, want)
+				}
+				if ret != tcActRedirect {
+					return
+				}
+				if tc.remote {
+					node := remoteNode
+					if moved {
+						node = otherNode
+					}
+					verifyEncap(t, what, out, in, node)
+					return
+				}
+				mac := oldMAC
+				if moved {
+					mac = podMAC
+				}
+				if got := net.HardwareAddr(out[0:6]); got.String() != mac.String() {
+					t.Errorf("%s: eth dst = %v, want %v", what, got, mac)
+				}
+			}
+
+			place(false)
+			dial("SYN", false, 6, tc.tcp, syn)
+			answer("SYN-ACK", false, 6, tc.tcp, synAck, tcActRedirect)
+			dial("ACK", false, 6, tc.tcp, ack)
+			answer("data", false, 6, tc.tcp, ack, tcActRedirect)
+			dial("udp query", false, 17, tc.udp, 0)
+			answer("udp answer", false, 17, tc.udp, 0, tcActRedirect)
+
+			place(true)
+			answer("data of the predecessor's connection", true, 6, tc.tcp, ack, tcActShot)
+			answer("SYN-ACK, no new SYN", true, 6, tc.tcp, synAck, tcActShot)
+			answer("udp answer to the predecessor", true, 17, tc.udp, 0, tcActShot)
+			reason := "out_no_flow"
+			if tc.answerProg == "netdp_ingress" {
+				reason = "xpeer_in_denied"
+			}
+			if n := counter(t, d, reason); n != 3 {
+				t.Errorf("%s = %d, want 3", reason, n)
+			}
+
+			dial("new SYN", true, 6, tc.tcp, syn)
+			answer("SYN-ACK to the new SYN", true, 6, tc.tcp, synAck, tcActRedirect)
+			dial("new ACK", true, 6, tc.tcp, ack)
+			// The ACK replaced the predecessor's main entry: the connection no
+			// longer needs the half-open one, which a SYN flood may evict.
+			table, dialler := "netdp_peer_flows_syn", podA
+			if tc.remote {
+				table, dialler = "netdp_xpeer_flows_syn", podR
+			}
+			k := flowKey{ClientIP: dialler.As4(), PodIP: tc.owner.As4(), ClientPort: be16(40001), Port: be16(tc.tcp), Proto: ipprotoTCP}
+			if err := d.coll.Maps[table].Delete(k); err != nil {
+				t.Fatal(err)
+			}
+			answer("data on the new connection", true, 6, tc.tcp, ack, tcActRedirect)
+			dial("udp query of the new pod", true, 17, tc.udp, 0)
+			answer("udp answer to the new pod", true, 17, tc.udp, 0, tcActRedirect)
 		})
 	}
 }

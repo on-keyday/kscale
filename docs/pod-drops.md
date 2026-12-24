@@ -24,7 +24,7 @@ metrics, as `ksdk_workload_netdp_<reason>_total`.
 | reason | what it means | what to look at |
 |---|---|---|
 | `out_denied` | the container may not send this | `flags=SYN` or udp to an address it should reach: a missing `egress` entry ([egress-by-name.md](egress-by-name.md) for names). To 169.254.1.1: the other container's `peer_ports`. A source that is not the pod's: the container forges it. TCP without `SYN`: a connection whose session is over |
-| `out_no_flow` | an answer from one of its `ports` or `peer_ports` to a client that has not been heard of lately | normal now and then, after a client went away |
+| `out_no_flow` | an answer from one of its `ports` or `peer_ports` to a client that has not been heard of lately, or to a container made again since then under the same address | normal now and then, after a client went away |
 | `out_egress_expired` | a new connection to an address of a declared name whose DNS TTL has passed | the container keeps an old address: it must look the name up again |
 | `out_egress_lapsed` | allowed, but the control plane last confirmed the declarations longer ago than the container's `egress_max_age` | whether the node is connected, and its last push ([egress-max-age.md](egress-max-age.md)) |
 | `out_egress_full` | allowed, but there is no room for another session of the container, or no port is free | what opens so many connections, here or in the node's other containers ([egress-sessions.md](egress-sessions.md)) |
