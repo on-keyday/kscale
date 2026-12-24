@@ -28,13 +28,13 @@ In `cli --resource alert --op list`, in the control plane's log, and told by nod
 
 | kind | what it means | what to do |
 |---|---|---|
-| `object_outdated` | an l4lb runs another content of the file that its `l4lb_object` selects than `node_file` has. It loads the new one at the next push of `l4lb_object`, which every reconnect makes, or when it starts | apply `l4lb_object` again to load it now, or upload the content that is meant to run |
-| `object_mismatch` | nodes run different contents under one name, and `node_file` does not say which is right. For an embedded object: their agents are of different builds | bring the nodes to one version |
-| `reconcile_error` | with `l4lb_object:`, the selected object was refused | see the reason in the message |
+| `object_outdated` | a node runs another content of the selected file than is declared for it: the `cplane_file` that its `node_file` or `dp_object` names. An l4lb loads the new one at the next push of `l4lb_object`, which every reconnect makes, or when it starts. A workload node loads it when it arrives, so there it did not load | l4lb: apply `l4lb_object` again to load it now, or upload the content that is meant to run. Workload node: see why in the log of its agent |
+| `object_mismatch` | nodes run different contents under one name, and none is declared. For an embedded object: their agents are of different builds | bring the nodes to one version |
+| `reconcile_error` | with `l4lb_object:`, `dp_object:` or `workload_netdp_object:`, the selected object was refused. The node then has neither of the other two for it | see the reason in the message |
 
 nodewatch tells of the first two only when they have lasted for 15 minutes: nodes are
 updated one after the other, and `l4lb_object` is applied after its file was sent.
 
-l4lbs that `node_file` gives different contents of a file, to try a new one on some of them,
-are each compared with their own. Nodes that run files of different names are not compared,
-nor is a node that is not connected.
+Nodes that are declared different contents of a file, to try a new one on some of them, are
+each compared with their own. Nodes that run files of different names are not compared, nor
+is a node that is not connected.

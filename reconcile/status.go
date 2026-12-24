@@ -1,7 +1,9 @@
 package reconcile
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -50,6 +52,26 @@ type Entry struct {
 	// (the push failed, or was not confirmed), so the node still lacks the
 	// change. ClearNode turns it back into Pending instead of dropping it.
 	undelivered bool
+	// failedItems are the items of the push that failed, if it told (ItemsError): the
+	// others were delivered.
+	failedItems []string
+}
+
+// ItemsError is a push's error that is about some of its items only.
+type ItemsError struct {
+	Msg   string
+	Items []string
+}
+
+func (e *ItemsError) Error() string { return e.Msg }
+
+// ItemFailed reports whether the last push of resource to node failed for item, or may
+// have: an error that does not name its items counts for each.
+func (s *Status) ItemFailed(resource, node, item string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.m[statusKey{resource, node}]
+	return ok && !e.OK && !e.Pending && (e.failedItems == nil || slices.Contains(e.failedItems, item))
 }
 
 func NewStatus() *Status {
@@ -103,6 +125,10 @@ func (s *Status) Record(resource, node string, gen uint64, now time.Time, err er
 	e := Entry{OK: err == nil, Time: now, Generation: gen}
 	if err != nil {
 		e.Message = err.Error()
+		var items *ItemsError
+		if errors.As(err, &items) {
+			e.failedItems = items.Items
+		}
 	}
 	k := statusKey{resource, node}
 	s.mu.Lock()

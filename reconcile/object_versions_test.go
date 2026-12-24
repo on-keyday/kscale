@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"time"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
@@ -49,21 +50,18 @@ func TestObjectMismatches(t *testing.T) {
 	}
 }
 
-func TestOutdatedObjects(t *testing.T) {
-	files := map[string]string{"lb.o": "sha256:" + sumB + "0123", "crypto.o": "sha256:" + sumA + "0123"}
-	crypto := LoadedObject{"balancer/crypto", "crypto.o", sumA}
+func TestOutdated(t *testing.T) {
+	const declared = "sha256:" + sumB + "0123"
 	for name, c := range map[string]struct {
-		objects []LoadedObject
-		want    string
-		rest    int
+		o    LoadedObject
+		want string
 	}{
-		"current":       {[]LoadedObject{crypto, {"balancer/lb", "lb.o", sumB}}, "", 0},
-		"undeclared":    {[]LoadedObject{{"balancer/lb", "embedded", sumA}}, "", 1},
-		"another slot":  {[]LoadedObject{{"netdp/main", "lb.o", sumA}}, "", 1},
-		"an older file": {[]LoadedObject{crypto, {"balancer/lb", "lb.o", sumA}}, "balancer/lb runs lb.o@sha256:" + sumA + ", node_file has sha256:" + sumB + ": loaded at the next l4lb_object push (apply, reconnect) or start", 0},
+		"current":  {LoadedObject{"balancer/lb", "lb.o", sumB}, ""},
+		"l4lb":     {LoadedObject{"balancer/lb", "lb.o", sumA}, "balancer/lb runs lb.o@sha256:" + sumA + ", declared is sha256:" + sumB + ": loaded at the next l4lb_object push (apply, reconnect) or start"},
+		"workload": {LoadedObject{"netdp/main", "netdp.o", sumA}, "netdp/main runs netdp.o@sha256:" + sumA + ", declared is sha256:" + sumB + ": the log of the node's agent says why it did not load that"},
 	} {
-		if got, rest := OutdatedObjects(c.objects, files); got != c.want || len(rest) != c.rest {
-			t.Errorf("%s: got %q and %v, want %q and %d", name, got, rest, c.want, c.rest)
+		if got := c.o.Outdated(declared); got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
 		}
 	}
 }
@@ -98,37 +96,78 @@ func (s balancerObjects) Desired() []*pbaccess.ResourceL4LbObjectActionGetRespon
 func (balancerObjects) OnChange(func())                                               {}
 func (balancerObjects) Generation() uint64                                            { return 1 }
 
-// The node's own entries count, and of its files those that its l4lb_object selects; what
-// cannot be delivered is not compared.
-func TestBalancerFileDigests(t *testing.T) {
-	store := digestNodeFiles{
-		{Name: "all", Node: "l4lb/*", CplaneFile: "lb-v1.o", SaveAs: "lb.o"},
-		{Name: "canary", Node: "n1", CplaneFile: "lb-v2.o", SaveAs: "dir/lb.o"},
-		{Name: "gone", Node: "*", CplaneFile: "gone.o", SaveAs: "gone.o"},
-		{Name: "tie1", Node: "*", CplaneFile: "lb-v1.o", SaveAs: "tie.o"},
-		{Name: "tie2", Node: "*", CplaneFile: "lb-v2.o", SaveAs: "tie.o"},
+type netdpSelections []*pbaccess.ResourceWorkloadNetdpObjectActionGetResponseDTO
+
+func (s netdpSelections) Desired() []*pbaccess.ResourceWorkloadNetdpObjectActionGetResponseDTO {
+	return s
+}
+func (netdpSelections) OnChange(func())    {}
+func (netdpSelections) Generation() uint64 { return 1 }
+
+type slotObjects []*pbaccess.ResourceDpObjectActionGetResponseDTO
+
+func (s slotObjects) Desired() []*pbaccess.ResourceDpObjectActionGetResponseDTO { return s }
+func (slotObjects) OnChange(func())                                             {}
+func (slotObjects) Generation() uint64                                          { return 1 }
+
+// The node's own entries count, and of its files those that are selected to run. "" is a
+// content that cannot be told.
+func TestObjectDeclarations(t *testing.T) {
+	d := ObjectDeclarations{
+		NodeFiles: digestNodeFiles{
+			{Name: "all", Node: "*", CplaneFile: "v1.o", SaveAs: "x.o"},
+			{Name: "canary1", Node: "l1", CplaneFile: "v2.o", SaveAs: "dir/x.o"},
+			{Name: "canary2", Node: "w1", CplaneFile: "v2.o", SaveAs: "x.o"},
+			{Name: "gone", Node: "*", CplaneFile: "gone.o", SaveAs: "gone.o"},
+			{Name: "tie1", Node: "*", CplaneFile: "v1.o", SaveAs: "tie.o"},
+			{Name: "tie2", Node: "*", CplaneFile: "v2.o", SaveAs: "tie.o"},
+		},
+		Balancer: balancerObjects{
+			{Node: "l4lb/*", Object: "x.o", CryptoObject: "gone.o"},
+			{Node: "l3", Object: "tie.o", CryptoObject: "undelivered.o"},
+			{Node: "l4"}, // the embedded pair
+		},
+		Netdp:     netdpSelections{{Node: "*", Object: "x.o"}},
+		DpObjects: slotObjects{{Name: "slot", Node: "w3", Slot: "netdp", Files: []string{"main=v2.o"}}},
+		Certs:     noCertificates{},
+		Files:     digestFiles{"v1.o": "sha256:1", "v2.o": "sha256:2"},
 	}
-	objects := balancerObjects{
-		{Node: "l4lb/*", Object: "lb.o", CryptoObject: "gone.o"},
-		{Node: "n3", Object: "tie.o"},
-		{Node: "n4"}, // the embedded pair
-	}
-	files := digestFiles{"lb-v1.o": "sha256:1", "lb-v2.o": "sha256:2"}
 	for _, c := range []struct {
 		dpType, cn string
 		want       map[string]string
 	}{
-		{"l4lb", "n1", map[string]string{"lb.o": "sha256:2"}},
-		{"l4lb", "n2", map[string]string{"lb.o": "sha256:1"}},
-		{"l4lb", "n3", nil},
-		{"l4lb", "n4", nil},
-		{"workload", "n5", nil},
+		{"l4lb", "l1", map[string]string{"balancer/lb=x.o": "sha256:2", "balancer/crypto=gone.o": ""}},
+		{"l4lb", "l2", map[string]string{"balancer/lb=x.o": "sha256:1", "balancer/crypto=gone.o": ""}},
+		{"l4lb", "l3", map[string]string{"balancer/lb=tie.o": ""}},
+		{"l4lb", "l4", nil},
+		{"workload", "w1", map[string]string{"netdp/main=x.o": "sha256:2"}},
+		{"workload", "w2", map[string]string{"netdp/main=x.o": "sha256:1"}},
+		{"workload", "w3", map[string]string{"netdp/main=v2.o": "sha256:2"}},
+		{"dns", "d1", nil},
 	} {
-		if got := BalancerFileDigests(objects, store, noCertificates{}, files, c.dpType, c.cn); !maps.Equal(got, c.want) {
+		if got := d.For(c.dpType, c.cn); !maps.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.cn, got, c.want)
 		}
 	}
-	if got := BalancerFileDigests(balancerObjects{}, store, noCertificates{}, files, "l4lb", "n1"); len(got) != 0 {
-		t.Errorf("no l4lb_object: %v", got)
+}
+
+// A push that failed for some files says for which, also beyond those its message names.
+func TestItemFailed(t *testing.T) {
+	s := NewStatus()
+	if s.ItemFailed("node_file", "n", "a") {
+		t.Error("failed before any push")
+	}
+	fails := []string{"1: x", "2: x", "3: x", "4: x", "5: x", "dir/z: x"}
+	s.Record("node_file", "n", 1, time.Now(), pushFailures(fails, []string{"1", "2", "3", "4", "5", "z"}))
+	if !s.ItemFailed("node_file", "n", "z") || s.ItemFailed("node_file", "n", "a") || s.ItemFailed("node_file", "other", "z") {
+		t.Error("want z failed on n alone")
+	}
+	s.Record("node_file", "n", 2, time.Now(), errors.New("no items named"))
+	if !s.ItemFailed("node_file", "n", "a") {
+		t.Error("an error that names no items is about any")
+	}
+	s.Record("node_file", "n", 3, time.Now(), pushFailures(nil, nil))
+	if s.ItemFailed("node_file", "n", "z") {
+		t.Error("failed after a push that succeeded")
 	}
 }

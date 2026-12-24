@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -67,7 +68,7 @@ const (
 	// Nodes run different contents of one eBPF object, and none is declared (an embedded
 	// object, for one). Node names the object: "<slot>/<role>=<file>".
 	KindObjectMismatch = "object_mismatch"
-	// An l4lb runs another content of its l4lb_object than node_file has for that file.
+	// A node runs another content of an eBPF object than is declared for it.
 	KindObjectOutdated = "object_outdated"
 
 	SevWarning  = "warning"
@@ -143,9 +144,9 @@ type Evaluator struct {
 	// UndeclaredNodes returns the nodes that hold a certificate without being in the
 	// declared inventory (nil: not checked).
 	UndeclaredNodes func() ([]string, error)
-	// BalancerFiles returns the declared digest ("sha256:<hex>") of each file that a node's
-	// l4lb_object selects, by file name (nil: not checked).
-	BalancerFiles func(dpType, commonName string) map[string]string
+	// DeclaredObjects returns the declared digest of each eBPF object of a node
+	// (reconcile.ObjectDeclarations.For; nil: none is declared).
+	DeclaredObjects func(dpType, commonName string) map[string]string
 	// Clock returns the latest measurement of a node's clock (nil: not checked).
 	Clock func(commonName string) (nodeclock.Reading, bool)
 
@@ -312,7 +313,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 	}
 
-	e.judgeObjects(now, add, out)
+	e.judgeObjects(now, add)
 
 	diskUse := e.diskUse(now)
 	last := e.hosts
@@ -467,46 +468,60 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 	return out
 }
 
-// judgeObjects adds the alerts about the contents of the eBPF objects that the nodes run.
-// Old stats neither start one nor end one.
-func (e *Evaluator) judgeObjects(now time.Time, add func(kind, sev, node, msg string), out map[string]Alert) {
-	undeclared := map[string][]reconcile.LoadedObject{}
-	stale := false
+// judgeObjects adds the alerts about the contents of the eBPF objects that the nodes run:
+// an object with a declared content is compared with that, any other with the same one on
+// the other nodes. What a node last said before its stats stopped coming does not start an
+// alert, but goes on with one for as long as it still gives a reason for it.
+func (e *Evaluator) judgeObjects(now time.Time, add func(kind, sev, node, msg string)) {
+	undeclared := map[string][]reconcile.LoadedObject{} // on every node
+	fresh := map[string][]reconcile.LoadedObject{}      // on those with fresh stats
+	firing := func(kind, node string) bool { return e.active[key(kind, node)].Kind != "" }
 	for _, n := range e.Broker.Nodes() {
 		cn := n.CommonName
-		if now.Sub(e.Stat.ReceivedAt(cn)) > statMaxAge {
-			stale = true
-			if k := key(KindObjectOutdated, cn); e.active[k].Kind != "" {
-				out[k] = e.active[k]
-			}
-			continue
-		}
 		batch := e.Stat.Get(cn)
-		var files map[string]string
-		if e.BalancerFiles != nil {
-			files = e.BalancerFiles(n.DpType, cn)
-		}
-		msg, rest := reconcile.OutdatedObjects(reconcile.LoadedObjects(batch), files)
-		undeclared[cn] = rest
-		if msg == "" {
+		objects := reconcile.LoadedObjects(batch)
+		if len(objects) == 0 {
 			continue
 		}
-		// The object was refused, or its file did not get there: a reconcile_error, which
-		// says why.
+		isFresh := now.Sub(e.Stat.ReceivedAt(cn)) <= statMaxAge
 		errs := reconcile.WithRefusedObjects(e.Reconcile.ErrorsForNode(cn), batch)
-		if !reconcile.HasErrorOf(errs, reconcile.L4LbObjectResource) && !reconcile.HasErrorOf(errs, "node_file") {
-			add(KindObjectOutdated, SevWarning, cn, msg)
+		var declared map[string]string
+		if e.DeclaredObjects != nil {
+			declared = e.DeclaredObjects(n.DpType, cn)
 		}
-	}
-	if stale {
-		for k, a := range e.active {
-			if a.Kind == KindObjectMismatch {
-				out[k] = a
+		var outdated []string
+		for _, o := range objects {
+			// It was refused, or what is to run cannot be told: a reconcile_error, which
+			// says why.
+			if slices.ContainsFunc(o.Selectors(), func(r string) bool { return reconcile.HasErrorOf(errs, r) }) {
+				continue
+			}
+			digest, ok := declared[o.Name()]
+			if !ok {
+				undeclared[cn] = append(undeclared[cn], o)
+				if isFresh {
+					fresh[cn] = append(fresh[cn], o)
+				}
+				continue
+			}
+			// "" and a file that did not get there are a reconcile_error too.
+			if digest == "" || e.Reconcile.ItemFailed("node_file", cn, o.File) {
+				continue
+			}
+			if msg := o.Outdated(digest); msg != "" {
+				outdated = append(outdated, msg)
 			}
 		}
+		if len(outdated) > 0 && (isFresh || firing(KindObjectOutdated, cn)) {
+			slices.Sort(outdated)
+			add(KindObjectOutdated, SevWarning, cn, strings.Join(outdated, "; "))
+		}
 	}
+	started := reconcile.ObjectMismatches(fresh)
 	for object, msg := range reconcile.ObjectMismatches(undeclared) {
-		add(KindObjectMismatch, SevWarning, object, msg)
+		if started[object] != "" || firing(KindObjectMismatch, object) {
+			add(KindObjectMismatch, SevWarning, object, msg)
+		}
 	}
 }
 

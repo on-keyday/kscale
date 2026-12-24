@@ -2,15 +2,21 @@ package alert
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
+	"github.com/on-keyday/kscale/reconcile"
 )
 
 func (e *Evaluator) runs(cn, sum string, refused ...string) {
-	st := &pbstat.DpObjectStat{LoadedObjects: &pbstat.StringList{Items: []string{"balancer/lb=lb.o@sha256:" + sum}}}
+	e.runsObject(cn, "balancer/lb=lb.o@sha256:"+sum, refused...)
+}
+
+func (e *Evaluator) runsObject(cn, object string, refused ...string) {
+	st := &pbstat.DpObjectStat{LoadedObjects: &pbstat.StringList{Items: []string{object}}}
 	if len(refused) > 0 {
 		st.RefusedObjects = &pbstat.StringList{Items: refused}
 	}
@@ -40,8 +46,8 @@ func TestObjectMismatchOfDeclaredFiles(t *testing.T) {
 	const a, b = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
 	e := resourceEnv(t, "n1", "n2")
 	declared := map[string]string{"n1": a, "n2": b}
-	e.BalancerFiles = func(_, cn string) map[string]string {
-		return map[string]string{"lb.o": "sha256:" + declared[cn] + "0000"}
+	e.DeclaredObjects = func(_, cn string) map[string]string {
+		return map[string]string{"balancer/lb=lb.o": "sha256:" + declared[cn] + "0000"}
 	}
 	e.runs("n1", a)
 	e.runs("n2", b)
@@ -60,7 +66,9 @@ func TestObjectAlertsOfStaleStats(t *testing.T) {
 	for _, declared := range []bool{false, true} {
 		e := resourceEnv(t, "n1", "n2")
 		if declared {
-			e.BalancerFiles = func(string, string) map[string]string { return map[string]string{"lb.o": "sha256:" + a + "0000"} }
+			e.DeclaredObjects = func(string, string) map[string]string {
+				return map[string]string{"balancer/lb=lb.o": "sha256:" + a + "0000"}
+			}
 		}
 		count := func() (n int) {
 			for _, al := range e.Active() {
@@ -88,11 +96,11 @@ func TestObjectAlertsOfStaleStats(t *testing.T) {
 func TestObjectOutdated(t *testing.T) {
 	const a, b = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
 	e := resourceEnv(t, "n1")
-	e.BalancerFiles = func(dpType, cn string) map[string]string {
+	e.DeclaredObjects = func(dpType, cn string) map[string]string {
 		if dpType != "l4lb" || cn != "n1" {
 			t.Errorf("asked for %s %s", dpType, cn)
 		}
-		return map[string]string{"lb.o": "sha256:" + b + "0000"}
+		return map[string]string{"balancer/lb=lb.o": "sha256:" + b + "0000"}
 	}
 	e.runs("n1", b)
 	if got := e.evaluate(time.Now()); len(got) != 0 {
@@ -115,8 +123,80 @@ func TestObjectOutdated(t *testing.T) {
 		t.Fatalf("the push failed: %+v", got)
 	}
 	e.Reconcile.Record("l4lb_object", "n1", 2, time.Now(), nil)
-	e.Reconcile.Record("node_file", "n1", 1, time.Now(), errors.New("disk full"))
+	e.Reconcile.Record("node_file", "n1", 1, time.Now(), &reconcile.ItemsError{Msg: "motd: disk full", Items: []string{"motd"}})
+	if got := e.evaluate(time.Now()); len(got) != 2 || got[key(KindObjectOutdated, "n1")].Message == "" {
+		t.Fatalf("another file did not get there: %+v", got)
+	}
+	e.Reconcile.Record("node_file", "n1", 1, time.Now(), &reconcile.ItemsError{Msg: "lb.o: disk full", Items: []string{"lb.o"}})
 	if got := e.evaluate(time.Now()); len(got) != 1 || got[reconcileKey("n1", "node_file")].Message == "" {
 		t.Fatalf("the file did not get there: %+v", got)
+	}
+	e.Reconcile.Record("node_file", "n1", 1, time.Now(), errors.New("not confirmed"))
+	if got := e.evaluate(time.Now()); len(got) != 1 || got[reconcileKey("n1", "node_file")].Message == "" {
+		t.Fatalf("the file may not have got there: %+v", got)
+	}
+}
+
+// One node tries a new object under the same name, as it is declared to: no alert. The one
+// that does not run what it is declared is named.
+func TestWorkloadObjectsAreJudgedByTheirDeclaration(t *testing.T) {
+	const a, b, object = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "netdp/main=netdp.o"
+	e := resourceEnv(t, "w1", "w2")
+	declared := map[string]string{"w1": a, "w2": b}
+	e.DeclaredObjects = func(_, cn string) map[string]string {
+		return map[string]string{object: "sha256:" + declared[cn] + "0000"}
+	}
+	e.runsObject("w1", object+"@sha256:"+a)
+	e.runsObject("w2", object+"@sha256:"+b)
+	if got := e.evaluate(time.Now()); len(got) != 0 {
+		t.Fatalf("each runs its own: %+v", got)
+	}
+	declared["w1"] = b
+	if got := e.evaluate(time.Now()); len(got) != 1 || got[key(KindObjectOutdated, "w1")].Message == "" {
+		t.Fatalf("w1 did not load the new one: %+v", got)
+	}
+}
+
+// A mismatch ends when the nodes are alike again, whatever other node's stats are old:
+// one without objects, or one that last said the same as they do.
+func TestObjectMismatchEndsWithAStaleNode(t *testing.T) {
+	const a, b = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+	e := resourceEnv(t, "n1", "n2", "dns", "n3")
+	e.Stat.Set("dns", &pbstat.StatBatch{Stats: []*pbstat.Stats{{}}})
+	e.runs("n3", a)
+	time.Sleep(20 * time.Millisecond)
+	e.runs("n1", a)
+	e.runs("n2", b)
+	mismatch := func() bool {
+		return slices.ContainsFunc(e.Active(), func(al Alert) bool { return al.Kind == KindObjectMismatch })
+	}
+	// By this clock the stats of dns and n3 are too old, and those of n1 and n2 are not.
+	now := e.Stat.ReceivedAt("n1").Add(statMaxAge)
+	if e.tick(now); !mismatch() {
+		t.Fatalf("n1 and n2 differ: %+v", e.Active())
+	}
+	e.runs("n2", a)
+	if e.tick(now); mismatch() {
+		t.Fatalf("n1 and n2 are alike again: %+v", e.Active())
+	}
+}
+
+// A node that refused the new object has a reconcile_error that says so, and no alert that
+// it differs from the others.
+func TestNoObjectMismatchWithARefusedObject(t *testing.T) {
+	const a, b, object = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "netdp/main=netdp.o"
+	for _, resource := range []string{"dp_object", "workload_netdp_object"} {
+		e := resourceEnv(t, "w1", "w2")
+		e.runsObject("w1", object+"@sha256:"+a)
+		e.runsObject("w2", object+"@sha256:"+b)
+		e.Reconcile.Record("mtu", "w1", 1, time.Now(), errors.New("another resource"))
+		if got := e.evaluate(time.Now()); got[key(KindObjectMismatch, object)].Message == "" {
+			t.Fatalf("they differ: %+v", got)
+		}
+		e.Reconcile.Record("mtu", "w1", 2, time.Now(), nil)
+		e.Reconcile.Record(resource, "w1", 1, time.Now(), errors.New("verifier says no"))
+		if got := e.evaluate(time.Now()); len(got) != 1 || got[reconcileKey("w1", resource)].Message == "" {
+			t.Fatalf("%s refused: %+v", resource, got)
+		}
 	}
 }

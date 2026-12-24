@@ -316,6 +316,9 @@ func TestNodeFileTwoEntriesForAFile(t *testing.T) {
 	if errs := f.status.ErrorsForNode(deliveryNode); len(errs) != 1 || !strings.Contains(errs[0], `x: node_file entries ["a" "b"]`) || strings.Contains(errs[0], "c.bin") {
 		t.Fatalf("ErrorsForNode = %v, want one that names x, a and b only", errs)
 	}
+	if !f.status.ItemFailed("node_file", deliveryNode, "x") || f.status.ItemFailed("node_file", deliveryNode, "c.bin") {
+		t.Fatal("want x failed, and c.bin not")
+	}
 	if err := os.Remove(filepath.Join(f.dir, "c.bin")); err != nil {
 		t.Fatal(err)
 	}

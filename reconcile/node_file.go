@@ -110,7 +110,7 @@ func NodeFile(ctx context.Context, store NodeFileDesired, certs EdgeCertificateD
 			status.clearUntargeted("node_file", cn, gen)
 			return
 		}
-		var fails []string
+		var fails, failed []string // what the status says, and the names of the files
 		for _, name := range slices.Sorted(maps.Keys(declared)) {
 			f := declared[name]
 			err := f.conflict
@@ -124,9 +124,9 @@ func NodeFile(ctx context.Context, store NodeFileDesired, certs EdgeCertificateD
 				continue
 			}
 			logger.Error("reconcile node_file: delivery failed", "node", cn, "save_as", f.item.SaveAs, "cplane_file", f.item.CplaneFile, "error", err)
-			fails = append(fails, nodeFileFailure(f.item.SaveAs, err))
+			fails, failed = append(fails, nodeFileFailure(f.item.SaveAs, err)), append(failed, name)
 		}
-		status.Record("node_file", cn, gen, time.Now(), pushFailures(fails))
+		status.Record("node_file", cn, gen, time.Now(), pushFailures(fails, failed))
 	})
 	store.OnChange(func() { broker.ForEachNode(q.Push) })
 	certs.OnChange(func() {
@@ -423,19 +423,15 @@ func nodeFileFailure(saveAs string, err error) string {
 // same failure set reads the same way on every push (the desired set has no order of its
 // own), and past nodeFileErrEntries named failures, "; and N more" for the rest.
 //
-// It is plain text, not a joined error tree: Status keeps only the message, and nothing
-// inspects these errors with errors.Is / errors.As (checked across the repo), so the
-// wrapping errors.Join would carry is of no use here.
-func pushFailures(fails []string) error {
-	switch len(fails) {
-	case 0:
+// Status keeps the text and items, the names of all failed files (Status.ItemFailed); what
+// the errors were is of no use there.
+func pushFailures(fails, items []string) error {
+	if len(fails) == 0 {
 		return nil
-	case 1:
-		return errors.New(fails[0])
 	}
 	slices.Sort(fails)
 	if extra := len(fails) - nodeFileErrEntries; extra > 0 {
 		fails = append(fails[:nodeFileErrEntries], fmt.Sprintf("and %d more", extra))
 	}
-	return errors.New(strings.Join(fails, "; "))
+	return &ItemsError{Msg: strings.Join(fails, "; "), Items: items}
 }
