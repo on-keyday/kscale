@@ -37,7 +37,8 @@ pod sends smaller segments (`ksdk_workload_netdp_in_vip_icmp_total` counts these
   addresses of both families, programs that follow RFC 6724 dial IPv4 first.
 - Path MTU discovery works for TCP only: a UDP program behind the VIP is not told
   that a reply was too big for the path, as on the IPv4 VIP.
-- IPv6 packets with extension headers, fragments included, do not reach a pod.
+- IPv6 packets with extension headers, fragments included, do not reach a pod: the
+  l4lb drops them (`ksdk_l4lb_ebpf_non_supported_proto_packet_total` counts these).
 - One IPv6 VIP per node, as for IPv4: the last one applied.
 
 ## When the IPv6 VIP does not reach a container

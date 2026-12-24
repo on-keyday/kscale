@@ -35,9 +35,11 @@ type Health struct {
 	// it has one switch per family. A VIP route sends every port of the VIP to
 	// the node, so without this the route would open ports a router ACL keeps
 	// closed today; no route of the family is announced until it holds. It is
-	// about TCP and UDP: what the balancer does with a VIP packet that is
-	// neither, or has its ports behind IP options or an IPv6 extension header,
-	// is not covered.
+	// about TCP and UDP. ICMP and ICMPv6 have rules of their own in lb.c. Any
+	// other protocol, and what has its ports behind an IPv6 extension header,
+	// the balancer drops for an IPv6 VIP; for an IPv4 VIP, any other protocol
+	// and packets with IP options go to the node's kernel, which this does not
+	// cover.
 	DropsUndeclaredPorts  bool
 	DropsUndeclaredPorts6 bool
 }

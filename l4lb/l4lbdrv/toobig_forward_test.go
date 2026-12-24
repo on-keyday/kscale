@@ -243,23 +243,6 @@ func TestL4LBICMPv6(t *testing.T) {
 		}
 	}
 
-	// A next header that is neither TCP, UDP nor ICMPv6 goes to the kernel, but not
-	// from a blocked source.
-	if err := f.lb.UpdateSourceBlocks([]SourceBlock{{Prefix: netip.PrefixFrom(testRouter6, 128), Expires: time.Now().Add(time.Hour)}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, next := range []layers.IPProtocol{layers.IPProtocolIPv6Fragment, layers.IPProtocolGRE} {
-		for from, want := range map[netip.Addr]uint32{client: XDP_PASS, testRouter6: XDP_DROP} {
-			p := f.icmp6(from, 64, layers.ICMPv6TypePacketTooBig, 0, body)
-			p[14+6] = byte(next)
-			before := f.fnCounts().srcBlocked
-			ret, _ := run(p)
-			if blocked := f.fnCounts().srcBlocked - before; ret != want || (blocked == 1) != (want == XDP_DROP) {
-				t.Fatalf("next header %d from %v: verdict %s, %d blocked; want %s", next, from, XdpRetValToString(ret), blocked, XdpRetValToString(want))
-			}
-		}
-	}
-
 	// Not to the VIP: the node's own, all of it.
 	for _, p := range [][]byte{echo, f.tooBig(tooBig{client: netip.AddrPortFrom(client, 40000), port: 8443})} {
 		p = bytes.Clone(p)

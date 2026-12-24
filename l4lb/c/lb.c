@@ -93,7 +93,7 @@ struct stat_counters { /* go:Add,String */
   uint64_t non_ipv4_packet_total; // HELP Number of packets dropped due to their IP protocol version not v4.
   uint64_t non_ipv6_packet_total; // HELP Number of packets dropped due to their IP protocol version not v6.
   uint64_t ip_option_packet_total; // HELP Number of packets dropped due to their IP header having options. (currently not supported)
-  uint64_t non_supported_proto_packet_total; // HELP Number of packets dropped due to their protocol not being TCP.
+  uint64_t non_supported_proto_packet_total; // HELP Number of packets whose protocol is not balanced: dropped when sent to the IPv6 VIP (extension headers and fragments included), passed to the kernel when sent to the IPv4 VIP or not IP.
   uint64_t arp_packet_total; // HELP Number of ARP packets received.
   uint64_t no_vip_match_total; // HELP Number of packets dropped due to their dest IP address not matching any known VIP.
   uint64_t failed_adjust_head_total; // HELP Number of xdp_adjust_head failures.
@@ -2684,10 +2684,13 @@ int lb_main(struct xdp_md* ctx) {
         goto encap;
       }
 
-      // Another protocol, or an extension header (a fragment has one).
+      // Another protocol, or an extension header (a fragment has one), whatever is
+      // behind it: dropped. The kernel has no VIP, so it could only route the packet
+      // back to the router. The headers are not walked to TCP or UDP: a later fragment
+      // has no ports, and netdp takes none of these packets for a pod.
       if (ipv6->nexthdr != IPPROTO_TCP && ipv6->nexthdr != IPPROTO_UDP) {
         ++c->non_supported_proto_packet_total;
-        EXIT(XDP_PASS);
+        EXIT(XDP_DROP);
       }
 
       int err = handle_transport(ctx, htons(ETH_P_IPV6), &dest, ipv6 + 1, (uint8_t*)&ipv6->saddr, config->vipv6_address, sizeof(struct ethhdr) + sizeof(struct ipv6hdr), ipv6->nexthdr, config, c);

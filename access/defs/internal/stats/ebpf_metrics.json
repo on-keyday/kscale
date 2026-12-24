@@ -114,7 +114,7 @@
 	},
 	{
 		"metric_name": "ksdk_l4lb_ebpf_non_supported_proto_packet_total",
-		"help": "Number of packets dropped due to their protocol not being TCP.",
+		"help": "Number of packets whose protocol is not balanced: dropped when sent to the IPv6 VIP (extension headers and fragments included), passed to the kernel when sent to the IPv4 VIP or not IP.",
 		"long_name": "L4lbEbpfNonSupportedProtoPacketTotal",
 		"value_type": "counter",
 		"source_metric": "ebpf_stats",
