@@ -797,6 +797,9 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 			return e.syncLimits(ctx, spec, ctr.Id)
 		case criapi.ContainerState_CONTAINER_EXITED:
 			if spec.Restart != "always" {
+				// Intentionally stopped, and nothing will read its limits again: a
+				// failure to read them just before the exit goes with the container.
+				delete(e.limitErrs, spec.Name)
 				return nil // intentionally stopped; leave it
 			}
 			next, at, wait, err := e.restartOf(ctx, ctr)

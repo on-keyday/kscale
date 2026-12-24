@@ -556,3 +556,38 @@ func TestPidsLimitNotReadable(t *testing.T) {
 		t.Fatalf("exited container: running %v, %v", running, err)
 	}
 }
+
+// A limits error read just before a restart=never container exits goes with the container:
+// it is left as it is, and nothing reads its limits again, so the error must not stay on
+// the list for as long as the stopped container is desired.
+func TestPidsLimitErrorGoesWithExitedContainer(t *testing.T) {
+	f, e := newPidsEngine(t)
+	ctx := context.Background()
+	job := pidsLimited(512)
+	job.Restart = "never"
+	if err := applySettled(ctx, e, []Spec{job}); err != nil {
+		t.Fatal(err)
+	}
+	f.noPid = true
+	if err := e.Converge(ctx); err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("Converge = %v", err)
+	}
+	st, err := e.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(st[0].LimitsError, "could not be read") {
+		t.Fatalf("List while it runs = %+v", st[0])
+	}
+	f.byName("web").State = criapi.ContainerState_CONTAINER_EXITED
+	if err := e.Converge(ctx); err != nil {
+		t.Fatalf("Converge after the exit: %v", err)
+	}
+	st, err = e.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st[0].LimitsError != "" {
+		t.Fatalf("List after the exit = %+v; want no limits error", st[0])
+	}
+}
