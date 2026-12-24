@@ -72,7 +72,11 @@ func PortFilter(ctx context.Context, vips PortFilterVips, acls OpenPortDesired, 
 				continue
 			}
 			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
-			_, err := c.SetPortFilter(ctx, req)
+			// Bounded: an apply of open_port, net_service or connector waits for this with
+			// the lock those of l4_route and vip need too.
+			pctx, cancel := context.WithTimeout(ctx, l4routePushTimeout)
+			_, err := c.SetPortFilter(pctx, req)
+			cancel()
 			if err != nil && len(req.Vips) == 0 && isUnimplemented(err) {
 				err = nil // an agent without the filter: nothing is filtered, as asked
 			}
