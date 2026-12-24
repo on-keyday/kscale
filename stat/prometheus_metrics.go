@@ -859,10 +859,10 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_xpeer_too_big_total", "Peer packets that would not fit the bound NIC's MTU once encapsulated in IPIP (not sent: answered to the pod with ICMP Fragmentation Needed carrying the NIC's MTU minus 20).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpXpeerTooBigTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_vip_icmp_total", "ICMP Fragmentation Needed from an l4lb front about a pod's TCP reply from the VIP, decapsulated, rewritten to the pod and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInVipIcmpTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_vip_icmp_total", "ICMP Fragmentation Needed or ICMPv6 Packet Too Big from an l4lb front about a pod's TCP reply from the VIP, decapsulated, rewritten to the pod and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInVipIcmpTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_vip_icmp_stale_total", "ICMP Fragmentation Needed from an l4lb front quoting a pod's VIP port, but a client with no live flow (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInVipIcmpStaleTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_vip_icmp_stale_total", "ICMP Fragmentation Needed or ICMPv6 Packet Too Big from an l4lb front quoting a pod's VIP port, but a client with no live flow (left to the kernel).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInVipIcmpStaleTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_dns_learned_total", "Temporary egress allows added for an address in a trusted DNS answer about a name a pod declares (one per address, proto and port).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpDnsLearnedTotal), s.CommonName)

@@ -386,7 +386,7 @@
         },
         {
             "metric_name": "ksdk_workload_netdp_in_vip_icmp_total",
-            "help": "ICMP Fragmentation Needed from an l4lb front about a pod's TCP reply from the VIP, decapsulated, rewritten to the pod and redirected into it.",
+            "help": "ICMP Fragmentation Needed or ICMPv6 Packet Too Big from an l4lb front about a pod's TCP reply from the VIP, decapsulated, rewritten to the pod and redirected into it.",
             "long_name": "WorkloadNetdpInVipIcmpTotal",
             "value_type": "counter",
             "hold_type": "uint64",
@@ -402,7 +402,7 @@
         },
         {
             "metric_name": "ksdk_workload_netdp_in_vip_icmp_stale_total",
-            "help": "ICMP Fragmentation Needed from an l4lb front quoting a pod's VIP port, but a client with no live flow (left to the kernel).",
+            "help": "ICMP Fragmentation Needed or ICMPv6 Packet Too Big from an l4lb front quoting a pod's VIP port, but a client with no live flow (left to the kernel).",
             "long_name": "WorkloadNetdpInVipIcmpStaleTotal",
             "value_type": "counter",
             "hold_type": "uint64",

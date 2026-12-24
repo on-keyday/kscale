@@ -4,8 +4,8 @@
 # leaves no room for the 20-byte outer header; the workload datapath answers a
 # packet that would not fit with ICMP Fragmentation Needed, so the pods' path
 # MTU discovery sizes their packets for the tunnel. Also the path MTU of a pod's
-# replies from the VIP: the Fragmentation Needed the l4lb sends on to the node
-# reaches the pod.
+# replies from the IPv4 and the IPv6 VIP: the Fragmentation Needed or Packet Too
+# Big the l4lb sends on to the node reaches the pod.
 #
 # Runs workload/netdp's TestXPeerRealFullSize in one privileged container (no
 # compose stack): two node netns joined by a veth LAN of MTU 1500, pods wired
@@ -18,8 +18,9 @@
 #   - TestXPeerAnswersWhatNoLongerFits, TestXPeerSizesGSOBySegment
 #     (BPF_PROG_TEST_RUN): the ICMP error byte for byte, and GSO packets sized
 #     by their segments;
-#   - TestVIPRealPathMTU (netns of its own; needs the ipip module): a 1 MiB
-#     download from a pod's VIP port through a link of MTU 1300 completes.
+#   - TestVIPRealPathMTU (netns of its own; needs the ipip and sit modules): a
+#     1 MiB download from a pod's VIP port through a link of MTU 1300 completes,
+#     over IPv4 and over IPv6.
 # NETDP_OBJ=<path> runs the same tests against another netdp.o (e.g. one built
 # before this datapath answered too-big packets: the TCP transfers then stall
 # and the phase fails).
@@ -47,7 +48,7 @@ echo "=== result ==="
 fail=0
 [ "$rc" -eq 0 ] || fail=1
 for t in "TestXPeerRealFullSize/tcp" "TestXPeerRealFullSize/tcp_without_offload" "TestXPeerRealFullSize/udp" \
-	"TestXPeerAnswersWhatNoLongerFits" "TestXPeerSizesGSOBySegment" "TestVIPRealPathMTU"; do
+	"TestXPeerAnswersWhatNoLongerFits" "TestXPeerSizesGSOBySegment" "TestVIPRealPathMTU/ipv4" "TestVIPRealPathMTU/ipv6"; do
 	# Passed, not skipped (a SKIP also exits 0).
 	if grep -qE "^ *--- PASS: $t " "$stage/out"; then
 		echo "PASS: $t"

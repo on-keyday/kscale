@@ -18,7 +18,8 @@
 //     connection across nodes (see "peer ports across nodes" below); delivered
 //     or dropped, never left to the kernel.
 //     IPv6 in IPv4 (protocol 41) from a known l4lb front, inner TCP/UDP to the
-//     IPv6 VIP: as IPIP above, to the pod's IPv6 address (see "IPv6 VIP" below).
+//     IPv6 VIP, or ICMPv6 Packet Too Big about a reply from it: as IPIP above, to
+//     the pod's IPv6 address (see "IPv6 VIP" below).
 //     anything else -> TC_ACT_OK (popcache's kernel IPIP decap still handles it).
 //
 //   netdp_wg_ingress  (tcx ingress on the agent's WireGuard device, when peer
@@ -144,7 +145,8 @@
 // (netdp_pod_ip6, a pod may have none) serves the IPv6 VIP alone. The ports are
 // those of the IPv4 VIP. Egress, peer ports and local_ports stay IPv4. As on the
 // l4lb, only TCP/UDP right behind the fixed IPv6 header is steered: extension
-// headers and fragments are left to the kernel. ICMPv6 errors are not passed on.
+// headers and fragments are left to the kernel. Of ICMPv6, only Packet Too Big
+// about a pod's TCP reply is passed on (ingress_vip6_icmp).
 #include <linux/bpf.h>
 #include <linux/if_ether.h>
 #include <linux/in.h>
@@ -175,9 +177,11 @@
 #define ICMP_TIME_EXCEEDED 11
 #define ICMP_FRAG_NEEDED 4  // code of ICMP_DEST_UNREACH (RFC 792)
 #define ICMP_PARAMETERPROB 12
+#define ICMPV6_PKT_TOOBIG 2  // ICMPv6 type (RFC 4443)
 
-// The fixed head of an ICMPv4 message: type, code, checksum and 4 bytes that
-// depend on the type (for Fragmentation Needed, the next-hop MTU).
+// The fixed head of an ICMPv4 or ICMPv6 message: type, code, checksum and 4 bytes
+// that depend on the type (for Fragmentation Needed and Packet Too Big, the
+// next-hop MTU).
 struct icmp_head {
   __u8 type;
   __u8 code;
@@ -236,8 +240,8 @@ enum counter {
   C_XPEER_IN_REPLY, // IPIP answering a dialler here, decapped, SNATed to the gateway + redirected into it
   C_XPEER_IN_DENIED,  // any other IPIP to a pod of this node (dropped)
   C_XPEER_TOO_BIG,  // a peer packet that would not fit the link once encapsulated (answered to the pod with Fragmentation Needed)
-  C_IN_VIP_ICMP,    // a Fragmentation Needed about a reply from the VIP, decapped, rewritten + redirected into the pod
-  C_IN_VIP_ICMP_STALE,  // a Fragmentation Needed quoting a pod's VIP port, but no live flow (left alone)
+  C_IN_VIP_ICMP,    // a Fragmentation Needed or Packet Too Big about a reply from the VIP, decapped, rewritten + redirected into the pod
+  C_IN_VIP_ICMP_STALE,  // a Fragmentation Needed or Packet Too Big quoting a pod's VIP port, but no live flow (left alone)
   C_DNS_LEARNED,    // an allow added for an address in a DNS answer (one per address, proto and port)
   C_DNS_REFUSED,    // an address in a DNS answer that is never opened by name (an except range, the node, a pod, an l4lb)
   C_DNS_FULL,       // an allow not added: the pod's quota or the table is full
@@ -2510,10 +2514,12 @@ static __always_inline int ipip_to_pod_drop(struct __sk_buff *skb, __u64 inner_o
   return DROP(C_XPEER_IN_DENIED);
 }
 
-// Offsets within an Ethernet + IPv6 + TCP/UDP frame.
+// Offsets within an Ethernet + IPv6 + TCP/UDP or ICMPv6 error frame.
 #define IP6_OFF_SADDR (IP_OFF + __builtin_offsetof(struct ipv6hdr, saddr))
 #define IP6_OFF_DADDR (IP_OFF + __builtin_offsetof(struct ipv6hdr, daddr))
 #define L4_OFF6 (IP_OFF + sizeof(struct ipv6hdr))
+#define ICMP6_OFF_CSUM (L4_OFF6 + __builtin_offsetof(struct icmp_head, checksum))
+#define QUOTE6_OFF_SADDR (L4_OFF6 + sizeof(struct icmp_head) + __builtin_offsetof(struct ipv6hdr, saddr))
 
 static __always_inline int same_ip6(struct in6_addr *a, struct in6_addr *b) {
   return a->in6_u.u6_addr32[0] == b->in6_u.u6_addr32[0] && a->in6_u.u6_addr32[1] == b->in6_u.u6_addr32[1] &&
@@ -2565,7 +2571,7 @@ static __always_inline int load6(struct __sk_buff *skb, __u32 off, struct packet
 }
 
 // nat6 rewrites one address (at addr_off) of the frame's IPv6 packet from from
-// to to, and the TCP or UDP checksum with it.
+// to to, and the TCP, UDP or ICMPv6 checksum with it (each covers the addresses).
 // IPv6 has no header checksum, so the change of the address and that of the L4
 // checksum cancel out in skb->csum (CHECKSUM_COMPLETE). bpf_l4_csum_replace
 // takes the second into it, as IPv4 needs; bpf_csum_update puts the first
@@ -2581,10 +2587,99 @@ static __always_inline int nat6(struct __sk_buff *skb, __u32 addr_off, __u8 prot
   if (proto == IPPROTO_UDP) {
     off = L4_OFF6 + __builtin_offsetof(struct udphdr, check);
     flags |= BPF_F_MARK_MANGLED_0;
+  } else if (proto == IPPROTO_ICMPV6) {
+    off = ICMP6_OFF_CSUM;
   }
   if (bpf_l4_csum_replace(skb, off, 0, diff, flags)) return -1;
   bpf_csum_update(skb, diff);
   return bpf_skb_store_bytes(skb, addr_off, to, sizeof(*to), 0) ? -1 : 0;
+}
+
+// sit_decap strips the outer IPv4 header in front of the frame's IPv6 packet. As
+// ipip_decap: a GRO packet that refuses the plain decap keeps its segment size.
+static __always_inline int sit_decap(struct __sk_buff *skb) {
+  if (bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_DECAP_L3_IPV6) == 0)
+    return 0;
+  return bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC,
+                             BPF_F_ADJ_ROOM_DECAP_L3_IPV6 | BPF_F_ADJ_ROOM_FIXED_GSO);
+}
+
+// ingress_vip6_icmp is ingress_vip_icmp for the IPv6 VIP: it passes an ICMPv6
+// Packet Too Big that an l4lb front (outer_src) sent on in protocol 41 to the pod
+// whose TCP reply it quotes, while the client's flow is live. No IPv6 router
+// fragments, so without it a reply too big for the path is lost for good.
+// Rewritten: the destination and the quoted source, VIP -> the pod's IPv6
+// address, and the ICMPv6 checksum, which covers both: the destination through
+// the pseudo-header (RFC 4443 2.3), the quote as data. IPv6 has no header checksum
+// to fix, and the port is the pod's own.
+// The quoted packet is one a pod sent, so TCP is right behind its fixed header
+// (egress_vip6 lets no extension header out). The code is not looked at (RFC 4443 3.2).
+// Anything else is left to the kernel's decap (TC_ACT_OK).
+static __noinline int ingress_vip6_icmp(struct __sk_buff *skb, __u32 outer_src) {
+  struct in6_addr vip;
+  if (!get_vip6(&vip)) return TC_ACT_OK;
+  if (!bpf_map_lookup_elem(&netdp_lb_srcs, &outer_src)) {
+    count(C_IN_NOT_LB_SRC);
+    return TC_ACT_OK;
+  }
+  // The error's header, then what it quotes: both start with an IPv6 header.
+  struct ipv6hdr h;
+  struct icmp_head icmp;
+  struct l4_ports p;
+  __u32 off = L4_OFF;  // behind the outer header
+  if (bpf_skb_load_bytes(skb, off, &h, sizeof(h))) return TC_ACT_OK;
+  // The quoted ports have to be in the packet, not in bytes that trail it.
+  if (h.version != 6 || h.nexthdr != IPPROTO_ICMPV6 || !same_ip6(&h.daddr, &vip) ||
+      bpf_ntohs(h.payload_len) < sizeof(icmp) + sizeof(h) + sizeof(p))
+    return TC_ACT_OK;
+  off += sizeof(h);
+  if (bpf_skb_load_bytes(skb, off, &icmp, sizeof(icmp)) || icmp.type != ICMPV6_PKT_TOOBIG) return TC_ACT_OK;
+  off += sizeof(icmp);
+  if (bpf_skb_load_bytes(skb, off, &h, sizeof(h))) return TC_ACT_OK;
+  if (h.version != 6 || h.nexthdr != IPPROTO_TCP || !same_ip6(&h.saddr, &vip)) return TC_ACT_OK;
+  off += sizeof(h);
+  if (bpf_skb_load_bytes(skb, off, &p, sizeof(p))) return TC_ACT_OK;
+
+  struct port_key key = {.proto = IPPROTO_TCP, .port = p.source};
+  struct pod_dest *dst = bpf_map_lookup_elem(&netdp_ports_in, &key);
+  if (!dst) {
+    count(C_IN_NO_PORT);
+    return TC_ACT_OK;
+  }
+  struct flow6_key fk = {.client_ip = h.daddr,
+                         .pod_ip = dst->pod_ip,
+                         .client_port = p.dest,
+                         .port = p.source,
+                         .proto = IPPROTO_TCP};
+  __u64 ifindex = dst->ifindex;
+  opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
+  // The Ethernet header of the frame once the outer header is gone.
+  struct ethhdr eth = {.h_proto = bpf_htons(ETH_P_IPV6)};
+  __builtin_memcpy(eth.h_dest, dst->pod_mac, ETH_ALEN);
+  __builtin_memcpy(eth.h_source, dst->host_mac, ETH_ALEN);
+  if (!live_entry(&netdp_flows6, &netdp_flows6_syn, &fk, IPPROTO_TCP)) {
+    count(C_IN_VIP_ICMP_STALE);
+    return TC_ACT_OK;
+  }
+  struct in6_addr *pod = bpf_map_lookup_elem(&netdp_pod_ip6, &fk.pod_ip);
+  if (!pod) {
+    count(C_IN_NO_POD_IP6);
+    return TC_ACT_OK;
+  }
+  struct in6_addr pod_ip6 = *pod;
+
+  if (sit_decap(skb)) goto err;
+  if (nat6(skb, IP6_OFF_DADDR, IPPROTO_ICMPV6, &vip, &pod_ip6)) goto err;
+  // The quoted source is data to the checksum, not pseudo-header (no
+  // BPF_F_PSEUDO_HDR): its change and the checksum's cancel out in skb->csum.
+  __s64 diff = bpf_csum_diff((__be32 *)&vip, sizeof(vip), (__be32 *)&pod_ip6, sizeof(pod_ip6), 0);
+  if (diff < 0 || bpf_l4_csum_replace(skb, ICMP6_OFF_CSUM, 0, diff, 0)) goto err;
+  if (bpf_skb_store_bytes(skb, QUOTE6_OFF_SADDR, &pod_ip6, sizeof(pod_ip6), 0)) goto err;
+  if (bpf_skb_store_bytes(skb, 0, &eth, sizeof(eth), 0)) goto err;
+  count(C_IN_VIP_ICMP);
+  return bpf_redirect_peer(ifindex, 0);
+err:
+  return DROP(C_IN_ERR);
 }
 
 // ingress_vip6 steers IPv6 in IPv4 (protocol 41, RFC 4213) from an l4lb front to
@@ -2626,11 +2721,7 @@ static __noinline int ingress_vip6(struct __sk_buff *skb, __u32 outer_src) {
   }
   struct in6_addr pod_ip6 = *pod;
 
-  // As ipip_decap: a GRO packet that refuses the plain decap keeps its segment size.
-  if (bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_DECAP_L3_IPV6) &&
-      bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC,
-                          BPF_F_ADJ_ROOM_DECAP_L3_IPV6 | BPF_F_ADJ_ROOM_FIXED_GSO))
-    goto err;
+  if (sit_decap(skb)) goto err;
   if (nat6(skb, IP6_OFF_DADDR, proto, &vip, &pod_ip6)) goto err;
   if (bpf_skb_store_bytes(skb, 0, &eth, sizeof(eth), 0)) goto err;
   record_flow(&netdp_flows6, &netdp_flows6_syn, &fk, p.pure_syn);
@@ -2701,7 +2792,14 @@ static __always_inline int ingress(struct __sk_buff *skb) {
   }
   if (outer->protocol == IPPROTO_ICMP)
     return ingress_snat_icmp(skb, outer->daddr, outer->saddr, IP_OFF + bpf_ntohs(outer->tot_len));
-  if (outer->protocol == IPPROTO_IPV6) return ingress_vip6(skb, outer->saddr);
+  if (outer->protocol == IPPROTO_IPV6) {
+    // Told apart here, not in ingress_vip6: one's stack frame does not add to the
+    // other's.
+    __u32 outer_src = outer->saddr;
+    __u8 nexthdr = 0;
+    bpf_skb_load_bytes(skb, L4_OFF + __builtin_offsetof(struct ipv6hdr, nexthdr), &nexthdr, sizeof(nexthdr));
+    return nexthdr == IPPROTO_ICMPV6 ? ingress_vip6_icmp(skb, outer_src) : ingress_vip6(skb, outer_src);
+  }
   if (outer->protocol != IPPROTO_IPIP) return ingress_snat_reply(skb, outer, data_end);
   if ((void *)(inner + 1) > data_end) return ipip_to_pod_drop(skb, L4_OFF);
 

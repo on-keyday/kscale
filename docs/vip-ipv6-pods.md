@@ -22,7 +22,10 @@ The CNI plugin gives each pod an IPv6 address beside its IPv4 one: a fixed uniqu
 local prefix (`fd29:f031:e77e::/96`) followed by the IPv4 address. It is seen only
 inside the pod and by the datapath. The l4lb sends IPv6 to the node in IPv4
 (protocol 41); netdp strips that header, puts the pod's address in place of the
-VIP, and puts the VIP back in the replies, which go straight to the client.
+VIP, and puts the VIP back in the replies, which go straight to the client. When
+a TCP reply is too big for a link on the way, the router's ICMPv6 Packet Too Big
+goes to the VIP; the l4lb and netdp pass it on to the pod in the same way, and the
+pod sends smaller segments (`ksdk_workload_netdp_in_vip_icmp_total` counts these).
 
 ## Limits
 
@@ -32,8 +35,8 @@ VIP, and puts the VIP back in the replies, which go straight to the client.
   without an answer. A program that dials an IPv6 address therefore waits until it
   times out; before pods had an IPv6 address, it failed at once. For a name with
   addresses of both families, programs that follow RFC 6724 dial IPv4 first.
-- A client behind a link with a smaller MTU than the node's can stall on large
-  replies: ICMPv6 Packet Too Big about them does not reach the pod yet.
+- Path MTU discovery works for TCP only: a UDP program behind the VIP is not told
+  that a reply was too big for the path, as on the IPv4 VIP.
 - IPv6 packets with extension headers, fragments included, do not reach a pod.
 - One IPv6 VIP per node, as for IPv4: the last one applied.
 
