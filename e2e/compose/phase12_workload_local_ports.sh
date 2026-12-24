@@ -406,9 +406,14 @@ check 0 "$POD_IP:8080" local-ok "uid=1234, past the relay as the agent's user (r
 check 1234 "$POD_IP:8080" "" "uid=1234, past the relay"
 check 1235 "$POD_IP:8080" "" "uid=1234, past the relay"
 $DC logs workloadnode 2>&1 | grep -q 'localport: connection refused.*uid=1235' || { echo "FAIL: the refused uid is not in the log" >&2; uid_ok=0; }
-refused=$(node_metrics | grep -E '^ksdk_workload_local_port_refused_total[{].*reason="not_allowed"' || true)
+# The count is there from the refusal on, but one scrape through the control plane can fail.
+end=$(($(date +%s) + 60))
+until refused=$(node_metrics | grep -E '^ksdk_workload_local_port_refused_total[{].*reason="not_allowed"'); echo "$refused" | grep -qE ' [1-9][0-9]*$'; do
+	[ "$(date +%s)" -lt $end ] || { echo "FAIL: no refused connection in /metrics; the last scrape:" >&2; cli --resource stats --op scrape-metrics --common_name $WL 2>&1 | tail -c 600 >&2; uid_ok=0; break; }
+	echo "no refused connection in this scrape: $(cli --resource stats --op scrape-metrics --common_name $WL 2>&1 | grep -v '^#' | head -c 300 | tr '\n' ' ')"
+	sleep 3
+done
 echo "metric: ${refused:-<none>}"
-echo "$refused" | grep -qE ' [1-9][0-9]*$' || { echo "FAIL: no refused connection in /metrics" >&2; uid_ok=0; }
 apply_lp tcp:$HOSTPORT:8080
 i=0
 until [ "$(as 1235 "$POD_IP:8080")" = local-ok ]; do i=$((i+1)); [ $i -gt 10 ] && { echo "FAIL: the gate was not removed" >&2; uid_ok=0; break; }; sleep 1; done
