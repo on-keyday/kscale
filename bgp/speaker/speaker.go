@@ -130,6 +130,12 @@ type Status struct {
 	// EndOfRIBSent: End-of-RIB was sent in the current session, for every family
 	// both sides carry.
 	EndOfRIBSent bool
+	// HeldUntil is until when, with no session Established, the peer may keep routes
+	// of ours as stale for graceful restart: the restart time from the end of the last
+	// session, unless the peer ended it with a NOTIFICATION or does not help graceful
+	// restart; before the first one, from New, as the peer may have some from a
+	// speaker before this one.
+	HeldUntil time.Time
 }
 
 // Status returns the session's current state.
@@ -161,8 +167,15 @@ func New(cfg Config) *Speaker {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, pending: setOf(Families...),
+	s := &Speaker{cfg: cfg, log: log, want: map[netip.Prefix]Route{}, pending: setOf(Families...),
 		changed: make(chan struct{}, 1), pathDown: make(chan string, 1), pathUp: make(chan struct{}, 1), dialTimeout: 10 * time.Second, restarted: true}
+	s.status.HeldUntil = s.heldFromNow()
+	return s
+}
+
+// heldFromNow is until when a peer that starts to keep our routes as stale now keeps them.
+func (s *Speaker) heldFromNow() time.Time {
+	return time.Now().Add(time.Duration(s.cfg.GracefulRestart.RestartTime) * time.Second)
 }
 
 // PathDown tells the speaker that the path to the peer has failed (BFD, RFC 5882 10.2).
@@ -275,6 +288,14 @@ func (s *Speaker) Run(ctx context.Context) error {
 		established := false
 		err := s.session(ctx, &established)
 		s.setStatus(func(st *Status) {
+			var ne *NotificationError
+			if established {
+				st.HeldUntil = time.Time{}
+				// One that we sent may not have arrived (the path was dead).
+				if st.GracefulRestart && !(errors.As(err, &ne) && ne.FromPeer) {
+					st.HeldUntil = s.heldFromNow()
+				}
+			}
 			st.Established, st.Since, st.Advertised, st.NotOffered = false, time.Time{}, nil, nil
 			st.GracefulRestart, st.EndOfRIBSent = false, false
 			if err != nil && ctx.Err() == nil {

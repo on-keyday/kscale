@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os/exec"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vishvananda/netlink"
@@ -59,15 +61,29 @@ import (
 //     XDP program is attached to the bound interface (xdpForwarding);
 //   - the agent leaving (CloseBGP) closes the session without a NOTIFICATION
 //     when the program stays attached, so the router keeps the routes as
-//     stale for bgpRestartTime;
-//   - the restarted agent holds each family's End-of-RIB until its balancer is
-//     built again with the port filter on for that family's VIP (or the family
-//     has no desired VIP, or nothing is attached any more, or bgpRestartTime has
-//     passed), so the router does not drop the stale
-//     routes while the old program still forwards for them;
+//     stale for bgpRestartTime. Not when the machine goes down (systemStopping):
+//     then it sends Cease;
+//   - the restarted agent holds each family's End-of-RIB while the program that
+//     the earlier process left is the one that forwards: it has the whole
+//     configuration of the routes the router keeps. That ends when this agent's
+//     own balancer replaces that program (or the family has no desired VIP, or
+//     nothing is attached any more, or bgpRestartTime has passed). From then on
+//     the routes are what Decide says of the new balancer: if it is not ready for
+//     a family (no port filter, no destinations), the router drops that family's
+//     stale routes at once and other nodes take over. As a rule it is ready:
+//     Start takes what the control plane has not sent yet from the node's
+//     checkpoint (dataplane, checkpoint.fillLocked);
 //   - a stop of the data plane (Stop) withdraws the routes first and detaches
 //     after (drainBGPBeforeStop), and removing the session sends Cease: the
 //     router drops the routes at once in both.
+//
+// What remains, because the router cannot tell it from an agent's restart: while no
+// agent runs nothing changes what the program does (a removed backend or VIP, a drain, a
+// source block), for at most bgpRestartTime until the router drops the routes; and a
+// machine that crashes and answers again within the hold time, with a TCP reset, is kept
+// in the routes until its agent is back and says F = 0, or for the restart time. With
+// BFD (bfd.go), which the program itself answers, a router that heeds the C bit (RFC
+// 5882 4.3.1) learns that the forwarding stopped.
 
 // portFilterSupporter reports whether the loaded balancer object enforces the
 // port filter (l4lbdrv.L4LB.PortFilterSupported; an lb.o built before B7
@@ -200,8 +216,22 @@ type xdpForwarding struct{ c *Controller }
 func (f *xdpForwarding) ForwardingPreserved() bool {
 	f.c.mu.Lock()
 	iface := f.c.dyn.InterfaceName
+	// This process's program may not have what the routes need yet. An earlier one's is
+	// taken to have it: its routes were not announced otherwise.
+	able := f.c.drv == nil || f.c.bgpHealthLocked().Running
 	f.c.mu.Unlock()
-	return f.c.forwardingOn(iface)
+	return able && f.c.forwardingOn(iface)
+}
+
+// systemStopping reports whether systemd is shutting the machine down (or rebooting it).
+// The agent is then stopped as for a restart, but the program goes too, within seconds.
+// false where that cannot be told (no systemd, as in a container).
+func systemStopping() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// It exits with an error in every state but "running".
+	out, _ := exec.CommandContext(ctx, "systemctl", "is-system-running").Output()
+	return strings.TrimSpace(string(out)) == "stopping"
 }
 
 // forwardingOn reports whether the balancer's XDP program is attached to
@@ -265,7 +295,7 @@ func (c *Controller) SetBgpSpeaker(set dataplane.BgpSpeakerSetting) error {
 // While an XDP program stays attached to the bound interface the data plane
 // outlives the process, so the session closes for a restart (no NOTIFICATION;
 // the router keeps the routes for the restart time, if it helps graceful
-// restart); otherwise the speaker sends Cease.
+// restart); otherwise, and when the machine is going down, the speaker sends Cease.
 func (c *Controller) CloseBGP() {
 	c.bgpMu.Lock()
 	defer c.bgpMu.Unlock()
@@ -273,7 +303,7 @@ func (c *Controller) CloseBGP() {
 		return
 	}
 	var cause error
-	if c.bgpForwarding.ForwardingPreserved() {
+	if c.bgpForwarding.ForwardingPreserved() && !c.hostStopping() {
 		cause = speaker.ErrRestart
 	}
 	c.stopBGPLocked(cause)
@@ -341,6 +371,11 @@ func (c *Controller) speakerConfig(d *dataplane.BgpSpeakerConfig, routerID netip
 // reasonDetached is why the VIPs are left out while the program is off the interface.
 const reasonDetached = "the balancer's XDP program is not attached to the interface (xdp_attach_error says why)"
 
+// reasonNoDestinations is why they are while the balancer has no destinations. The first
+// one is the node's own entry, with the source addresses of everything that is forwarded,
+// the routed ports included.
+const reasonNoDestinations = "the balancer has no destinations yet"
+
 // bgpHealthLocked is what the controller knows about the balancer. Caller
 // holds mu.
 func (c *Controller) bgpHealthLocked() vipadvert.Health {
@@ -348,9 +383,12 @@ func (c *Controller) bgpHealthLocked() vipadvert.Health {
 	if c.drv == nil || c.dyn.InterfaceName == "" || c.bgpStopping {
 		return h
 	}
-	if c.detachedLocked() {
+	switch {
+	case c.detachedLocked():
 		h.NotRunning = reasonDetached
-	} else {
+	case !c.destsLive:
+		h.NotRunning = reasonNoDestinations
+	default:
 		h.Running = true
 	}
 	for _, v := range []netip.Addr{c.servingV4, c.servingV6} {
@@ -363,18 +401,17 @@ func (c *Controller) bgpHealthLocked() vipadvert.Health {
 	return h
 }
 
-// pendingFamilies is the families whose decision is not final yet, because the
-// balancer is not back with the port filter on for their VIP (what Decide needs
-// to announce it: the control plane may push Start before SetPortFilter). A
-// family with no desired VIP has nothing to wait for.
-func pendingFamilies(vips []netip.Addr, h vipadvert.Health) []speaker.Family {
+// pendingFamilies is the families whose decision is not final yet. With earlier (this
+// agent has no balancer yet, so what forwards is the program an earlier process left) it
+// is each one with a desired VIP. After that only IPv6 can be, while its next hop cannot
+// be read (hop6Unknown) and the balancer is ready for it otherwise. A balancer that is
+// not ready for a family is no reason to wait: the router would go on sending it what it
+// cannot carry, or what the port filter should drop.
+func pendingFamilies(vips []netip.Addr, h vipadvert.Health, earlier, hop6Unknown bool) []speaker.Family {
 	var out []speaker.Family
 	for _, f := range speaker.Families {
-		drops := h.DropsUndeclaredPorts
-		if f == speaker.IPv6Unicast {
-			drops = h.DropsUndeclaredPorts6
-		}
-		if desiresFamily(vips, f) && !(h.Running && drops) {
+		hop := f == speaker.IPv6Unicast && hop6Unknown && h.Running && h.DropsUndeclaredPorts6
+		if desiresFamily(vips, f) && (earlier || hop) {
 			out = append(out, f)
 		}
 	}
@@ -470,6 +507,8 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 		set := c.bgpSet
 		iface := c.dyn.InterfaceName
 		health := c.bgpHealthLocked()
+		// In one look with health: a balancer built after it is for the next round.
+		earlier, stopping := c.drv == nil, c.bgpStopping
 		c.mu.Unlock()
 		if set.Speaker == nil {
 			// The session was just removed; SetBgpSpeaker is ending this loop.
@@ -536,20 +575,13 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 			VIPs: set.VIPs, NextHop: nextHop, NextHop6: hop6.addr, MED: set.Speaker.MED, Drain: set.Speaker.Drain, Health: health,
 		})
 		if sp != nil {
-			// A family's set is complete once the balancer runs with its port
-			// filter on for it (pendingFamilies), or Stop is draining it
-			// (drainBGPBeforeStop needs End-of-RIB), or the node is drained: then
-			// it is empty whatever the balancer does. Until then a router that
-			// kept this node's routes over an agent restart keeps them while
-			// the program attached before the restart still forwards, for at
-			// most the restart time.
-			c.mu.Lock()
-			stopping := c.bgpStopping
-			c.mu.Unlock()
-			pending := pendingFamilies(set.VIPs, health)
-			if !hop6Known && !hop6.addr.IsValid() && desiresFamily(set.VIPs, speaker.IPv6Unicast) {
-				pending = append(pending, speaker.IPv6Unicast) // the routes may still come
-			}
+			// A family's set is complete once this agent's balancer has replaced
+			// the program attached before a restart (pendingFamilies), or Stop is
+			// draining it (drainBGPBeforeStop needs End-of-RIB), or the node is
+			// drained: then it is empty whatever the balancer does. Until then a
+			// router that kept this node's routes over the restart keeps them,
+			// for at most the restart time.
+			pending := pendingFamilies(set.VIPs, health, earlier, !hop6Known && !hop6.addr.IsValid())
 			if stopping || set.Speaker.Drain || !c.forwardingOn(iface) || time.Since(started) >= c.bgpRestartTime {
 				pending = nil
 			}
@@ -582,24 +614,25 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 
 // drainBGPBeforeStop withdraws the VIP routes before Stop detaches the
 // program: the balancer counts as not running for the decision, and Stop waits
-// until the speaker has an Established session in which it advertises nothing
-// and has sent End-of-RIB, for at most bgpDrainWait, then bgpDrainSettle more
-// for the router to act on it (BGP has no acknowledgement of an UPDATE).
-// A session that is down does not end the wait: under graceful restart the
-// router may still hold this node's routes as stale, and only End-of-RIB in a
-// new session (or the restart time) clears them. Without the drain the router
-// keeps sending to the node from the detach until the next decision.
+// until the router has no route of the node (bgpWithdrawnLocked), for at most
+// bgpDrainWait, then bgpDrainSettle more for the router to act on the
+// withdrawal (BGP has no acknowledgement of an UPDATE).
+// A session that is down ends the wait only if the router cannot hold the
+// routes as stale: under graceful restart only End-of-RIB in a new session (or
+// the restart time) clears them, so the speaker is told to redial at once.
+// Without the drain the router keeps sending to the node from the detach until
+// the next decision.
 func (c *Controller) drainBGPBeforeStop() {
-	c.mu.Lock()
-	sp := c.bgpSp
-	if c.drv == nil || sp == nil {
-		c.mu.Unlock()
+	running := func() bool {
+		c.bgpMu.Lock()
+		defer c.bgpMu.Unlock()
+		return c.bgpCancel != nil
+	}
+	if !running() {
 		return
 	}
-	drained := func(st speaker.Status) bool {
-		return st.Established && len(st.Advertised) == 0 && st.EndOfRIBSent
-	}
-	if drained(sp.Status()) {
+	c.mu.Lock()
+	if c.drv == nil || c.bgpWithdrawnLocked() {
 		c.mu.Unlock()
 		return // nothing announced to withdraw
 	}
@@ -607,10 +640,18 @@ func (c *Controller) drainBGPBeforeStop() {
 	c.mu.Unlock()
 	c.kickBGP()
 	deadline := time.Now().Add(c.bgpDrainWait)
-	for {
-		if drained(sp.Status()) {
+	var redialed *speaker.Speaker
+	for running() { // CloseBGP may end the loop, with Cease
+		c.mu.Lock()
+		sp, done := c.bgpSp, c.bgpWithdrawnLocked() // bgpLoop may replace the speaker meanwhile
+		c.mu.Unlock()
+		if done {
 			time.Sleep(c.bgpDrainSettle)
 			return
+		}
+		if sp != nil && sp != redialed && !sp.Status().Established {
+			sp.PathUp()
+			redialed = sp
 		}
 		if !time.Now().Before(deadline) {
 			if c.logger != nil {
@@ -620,6 +661,21 @@ func (c *Controller) drainBGPBeforeStop() {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// bgpWithdrawnLocked reports whether the router has no route of this node: the session
+// is Established, nothing is announced in it and End-of-RIB is sent; or it is down and
+// the router keeps nothing as stale; or no speaker can run (bgpLoop ended the last one
+// with Cease, or never had one to withdraw anything with). Caller holds mu, and bgpLoop runs.
+func (c *Controller) bgpWithdrawnLocked() bool {
+	if c.bgpSp == nil {
+		return c.bgpNotRunning != ""
+	}
+	st := c.bgpSp.Status()
+	if st.Established {
+		return len(st.Advertised) == 0 && st.EndOfRIBSent
+	}
+	return !time.Now().Before(st.HeldUntil)
 }
 
 // bgpStatLocked is the bgp Stats entry: nil when no session is declared.

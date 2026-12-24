@@ -16,6 +16,7 @@ import (
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/l4lb/l4lbdrv"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
+	"github.com/on-keyday/kscale/stat"
 )
 
 var (
@@ -33,6 +34,12 @@ const (
 	bgpRouterAS = 64496
 	bgpNodeAS   = 64497
 )
+
+// bgpDests is what the control plane tells the node to forward to, itself first.
+var bgpDests = []stat.DestEntry{
+	{IPAddr: bgpNode, HardwareAddr: net.HardwareAddr{0, 0, 0x5e, 0, 0x53, 1}},
+	{ServerID: 1, IPAddr: netip.MustParseAddr("198.51.100.20"), HardwareAddr: net.HardwareAddr{0, 0, 0x5e, 0, 0x53, 2}},
+}
 
 // portFilterDriver is a stub driver whose balancer object enforces the port
 // filter (B7) while supported is set, as l4lbdrv.L4LB reports it.
@@ -96,6 +103,8 @@ func newBGPController(t *testing.T) (*Controller, *portFilterDriver) {
 		return bgpNode6, nil
 	}
 	c.xdpAttached = func(string, string) (bool, error) { return false, nil } // a stub driver attaches nothing
+	c.hostStopping = func() bool { return false }
+	must(t, c.UpdateDestinations(bgpDests))
 	c.bgpDrainSettle = 50 * time.Millisecond
 	c.bgpPollEvery = 50 * time.Millisecond
 	c.bgpRetryMin = 50 * time.Millisecond

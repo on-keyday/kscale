@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -222,6 +223,40 @@ func TestXDPLinkOwnsTheInterface(t *testing.T) {
 	}
 	if _, err := os.Lstat(linkPinPath(lt.fix.EBPFPinDir, linkTestIface)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Close left the pin: %v", err)
+	}
+}
+
+// TestXDPAttachedCapabilities: the agent's unit does not have CAP_SYS_ADMIN; XDPAttached
+// recognizes the balancer without it, by the pinned link.
+func TestXDPAttachedCapabilities(t *testing.T) {
+	lt := newLinkTest(t)
+	lb := lt.balancer()
+	runtime.LockOSThread()
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var had [2]unix.CapUserData
+	lt.must(unix.Capget(&hdr, &had[0]))
+	less := had
+	var keep [2]uint32
+	for _, c := range []int{unix.CAP_BPF, unix.CAP_NET_ADMIN, unix.CAP_SYS_RESOURCE, unix.CAP_PERFMON} {
+		keep[c/32] |= 1 << (c % 32)
+	}
+	for i := range less {
+		less[i].Effective &= keep[i]
+	}
+	lt.must(unix.Capset(&hdr, &less[0]))
+	_, nameErr := programName(lt.attached())
+	on, err := XDPAttached(linkTestIface, lt.fix.EBPFPinDir)
+	lt.must(unix.Capset(&hdr, &had[0]))
+	runtime.UnlockOSThread()
+	if !errors.Is(nameErr, unix.EPERM) {
+		t.Errorf("open the program by its ID: %v, want EPERM (or this test shows nothing)", nameErr)
+	}
+	if err != nil || !on {
+		t.Errorf("XDPAttached = %v, %v", on, err)
+	}
+	lt.must(lb.Close())
+	if on, err := XDPAttached(linkTestIface, lt.fix.EBPFPinDir); err != nil || on {
+		t.Errorf("after Close: XDPAttached = %v, %v", on, err)
 	}
 }
 

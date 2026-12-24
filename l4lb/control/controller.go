@@ -198,6 +198,9 @@ type Controller struct {
 	// an error (at build, or the last live SetPortFilter). The BGP speaker
 	// announces a VIP only while the filter covers it (bgp.go).
 	portFilterLive bool
+	// destsLive: the running driver has destinations, programmed without an error. It
+	// carries no packet without (bgp.go).
+	destsLive bool
 
 	// BGP speaker (bgp.go). bgpMu serializes starting and stopping bgpLoop and
 	// is never taken with mu held; the fields below it are under mu, except
@@ -226,6 +229,9 @@ type Controller struct {
 	// the interface (l4lbdrv.XDPAttached; tests replace it): whether the data
 	// plane forwards whatever this process does (bgp.go, graceful restart).
 	xdpAttached func(iface, pinDir string) (bool, error)
+	// hostStopping reports whether the machine is going down (systemStopping; tests
+	// replace it).
+	hostStopping func() bool
 	// bgpRestartTime is the graceful restart time the speaker advertises and
 	// the longest End-of-RIB is held for a balancer that is not back yet;
 	// bgpDrainWait bounds how long Stop waits for the withdrawal to be sent
@@ -310,6 +316,7 @@ func (c *Controller) buildLocked(why string, fix *l4lbdrv.FixedConfig, id object
 		c.servingV6 = c.dyn.VIPv6
 	}
 	c.portFilterLive = true // a built driver programmed the staged filter
+	c.destsLive = len(c.dyn.Dests) > 0
 	c.kickBGP()
 	if idErr != nil {
 		c.loaded = objectIdentity{} // unknown: the next SetBalancerObject reloads
@@ -351,7 +358,16 @@ func (c *Controller) UpdateDestinations(dests []stat.DestEntry) error {
 		c.dyn.Dests = entries
 		return nil
 	}
-	return c.drv.UpdateDestinations(entries)
+	defer c.kickBGP()
+	if err := c.drv.UpdateDestinations(entries); err != nil {
+		c.destsLive = false // not known to be programmed: announce nothing over BGP
+		return err
+	}
+	if len(entries) > 0 { // the driver keeps what it has over an empty set
+		c.dyn.Dests = entries // the real driver shares c.dyn and has done it already
+		c.destsLive = true
+	}
+	return nil
 }
 
 // SetPortRoutes stages (before start) or applies (after) the port routes: the
@@ -497,6 +513,7 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 		ifaceAddr6:   interfaceIPv6,
 		bgpPollEvery: bgpPoll,
 		xdpAttached:  l4lbdrv.XDPAttached,
+		hostStopping: systemStopping,
 		// The restart time covers the agent's restart, plus the restore of the
 		// last applied config (the default --restore-after is a minute) when
 		// the control plane is unreachable; 120s is also the common default

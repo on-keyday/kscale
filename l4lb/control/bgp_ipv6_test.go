@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
@@ -251,80 +252,70 @@ func TestPickIPv6(t *testing.T) {
 	}
 }
 
-// TestPendingFamilies: End-of-RIB waits for a family's port filter only when
-// the family has a desired VIP.
+// TestPendingFamilies: End-of-RIB waits, for the families with a desired VIP, while the
+// earlier agent's program forwards; then only for an IPv6 next hop that cannot be
+// read, of a balancer that is ready for the IPv6 VIP.
 func TestPendingFamilies(t *testing.T) {
 	both := []netip.Addr{bgpVIP, bgpVIP6}
-	c, _ := newBGPController(t)
-	must(t, c.BindInterface("eth-test"))
-	must(t, c.UpdateVip(bgpVIP, false))
-	must(t, c.UpdateVip(bgpVIP6, false))
-	pending := func(vips []netip.Addr) []speaker.Family {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return pendingFamilies(vips, c.bgpHealthLocked())
-	}
-	if got := pending(both); !slices.Equal(got, speaker.Families) {
-		t.Errorf("not started: pending %v, want both", got)
-	}
-	if got := pending(both[:1]); !slices.Equal(got, []speaker.Family{speaker.IPv4Unicast}) {
-		t.Errorf("not started, no IPv6 VIP: pending %v, want IPv4", got)
-	}
-	must(t, c.Start(context.Background()))
-	filterPorts(t, c, bgpVIP)
-	if got := pending(both); !slices.Equal(got, []speaker.Family{speaker.IPv6Unicast}) {
-		t.Errorf("filter on the IPv4 VIP only: pending %v, want IPv6", got)
-	}
-	filterPorts(t, c, bgpVIP, bgpVIP6)
-	if got := pending(both); len(got) != 0 {
-		t.Errorf("filter on both: pending %v", got)
+	v6 := []speaker.Family{speaker.IPv6Unicast}
+	ready := vipadvert.Health{Running: true, DropsUndeclaredPorts: true, DropsUndeclaredPorts6: true}
+	only4 := vipadvert.Health{Running: true, DropsUndeclaredPorts: true}
+	for _, tc := range []struct {
+		name            string
+		vips            []netip.Addr
+		h               vipadvert.Health
+		earlier, noHop6 bool
+		want            []speaker.Family
+	}{
+		{"earlier program", both, vipadvert.Health{}, true, false, speaker.Families},
+		{"earlier program, no IPv6 VIP", both[:1], vipadvert.Health{}, true, true, speaker.Families[:1]},
+		{"ready", both, ready, false, false, nil},
+		{"not running", both, vipadvert.Health{}, false, true, nil},
+		{"no IPv6 port filter", both, only4, false, true, nil},
+		{"next hop unreadable", both, ready, false, true, v6},
+		{"next hop unreadable, no IPv6 VIP", both[:1], ready, false, true, nil},
+	} {
+		if got := pendingFamilies(tc.vips, tc.h, tc.earlier, tc.noHop6); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: pending %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
-// TestBGPAgentRestartPerFamily: over an agent restart with the XDP program left
-// attached, the stale route of a VIP waits for that VIP's port filter: the IPv4
-// one is back while the IPv6 one is still stale, neither is dropped on the way.
+// TestBGPAgentRestartPerFamily: a restarted agent whose balancer comes back with the port
+// filter on for the IPv4 VIP only announces that one; the stale IPv6 route goes, and
+// comes back with its port filter.
 func TestBGPAgentRestartPerFamily(t *testing.T) {
 	r, router := startGRRouter(t)
 	link := &xdpLink{}
 	set := dataplane.BgpSpeakerSetting{Speaker: session(router), VIPs: []netip.Addr{bgpVIP, bgpVIP6}}
-	staleIs := func(v4, v6 bool) bool {
-		is := func(p netip.Prefix, want bool) bool {
-			ps := r.Paths(p)
-			return len(ps) == 1 && ps[0].Stale == want
-		}
-		return is(bgpVIPNet, v4) && is(bgpVIP6Net, v6)
+	is := func(p netip.Prefix, stale bool) bool {
+		ps := r.Paths(p)
+		return len(ps) == 1 && ps[0].Stale == stale
+	}
+	both := func(stale bool) func() bool {
+		return func() bool { return is(bgpVIPNet, stale) && is(bgpVIP6Net, stale) }
 	}
 	c1, _ := newNodeController(t, bgpNode, link)
 	must(t, c1.UpdateVip(bgpVIP6, false))
 	filterPorts(t, c1, bgpVIP, bgpVIP6)
 	must(t, c1.Start(context.Background()))
 	must(t, c1.SetBgpSpeaker(set))
-	waitFor(t, "both VIPs", func() bool { return staleIs(false, false) })
+	waitFor(t, "both VIPs", both(false))
 	c1.CloseBGP()
-	waitFor(t, "session closed, both stale", func() bool { return r.Established() == 0 && staleIs(true, true) })
+	waitFor(t, "session closed, both stale", func() bool { return r.Established() == 0 && both(true)() })
 
 	c2, _ := newNodeController(t, bgpNode, link) // its filter covers the IPv4 VIP only
 	must(t, c2.UpdateVip(bgpVIP6, false))
-	must(t, c2.Start(context.Background()))
 	must(t, c2.SetBgpSpeaker(set))
-	waitFor(t, "IPv4 VIP announced again", func() bool { return staleIs(false, true) })
-	// Later decisions, each seen at the router by its MED: a wrong End-of-RIB is sent
-	// with a decision's routes, so one from before the last MED has arrived.
-	for med := uint32(1); med <= 3; med++ {
-		sp := *set.Speaker
-		sp.MED = med
-		must(t, c2.SetBgpSpeaker(dataplane.BgpSpeakerSetting{Speaker: &sp, VIPs: set.VIPs}))
-		waitFor(t, "the IPv4 VIP with the new MED", func() bool {
-			ps := r.Paths(bgpVIPNet)
-			return len(ps) == 1 && ps[0].MED == med
-		})
+	waitFor(t, "new session", func() bool { return r.Established() == 1 })
+	time.Sleep(300 * time.Millisecond) // several decisions
+	if !both(true)() {
+		t.Fatalf("paths %+v, %+v; want both stale while the earlier program forwards", r.Paths(bgpVIPNet), r.Paths(bgpVIP6Net))
 	}
-	if !staleIs(false, true) {
-		t.Fatalf("IPv6 paths %+v; want the stale one kept until its port filter is on", r.Paths(bgpVIP6Net))
-	}
+	must(t, c2.Start(context.Background()))
+	waitFor(t, "IPv4 announced again, IPv6 gone", func() bool { return is(bgpVIPNet, false) && len(r.Paths(bgpVIP6Net)) == 0 })
 	filterPorts(t, c2, bgpVIP, bgpVIP6)
-	waitFor(t, "IPv6 VIP announced again", func() bool { return staleIs(false, false) })
+	waitFor(t, "IPv6 VIP announced again", both(false))
 }
 
 // TestBGPAgentRestartAddressUnreadable: a restarted agent that cannot read its IPv6

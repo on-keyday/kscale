@@ -1106,3 +1106,83 @@ func TestBgpSpeakerCheckpoint(t *testing.T) {
 		t.Fatalf("checkpoint keeps a removed speaker: %+v", got)
 	}
 }
+
+// TestStartFillsFromTheCheckpoint: a Start that the control plane pushes before the
+// destinations, routes, blocks or filter takes those from the checkpoint, and only what this
+// process was not given; the push that follows replaces it.
+func TestStartFillsFromTheCheckpoint(t *testing.T) {
+	filled := []string{wantReplay[5], wantReplay[7], wantReplay[8], wantReplay[9], "Start"}
+	start := func(t *testing.T, s *dpService) {
+		t.Helper()
+		if _, err := s.StartDataplane(bg, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(t *testing.T, h *restoreHooks, want ...string) {
+		t.Helper()
+		if !reflect.DeepEqual(h.calls, want) {
+			t.Fatalf("calls:\n got %q\nwant %q", h.calls, want)
+		}
+	}
+	setup := func(t *testing.T) (*cpFixture, *restoreHooks, *checkpoint, *dpService) {
+		f := newCPFixture(t)
+		f.confirmedProcess(t)
+		h := &restoreHooks{}
+		cp, s := f.process(h)
+		cp.markConnected()
+		return f, h, cp, s
+	}
+	t.Run("nothing given", func(t *testing.T) {
+		_, h, _, s := setup(t)
+		start(t, s)
+		expect(t, h, filled...)
+	})
+	t.Run("filter given", func(t *testing.T) {
+		_, h, _, s := setup(t)
+		if _, err := s.SetPortFilter(bg, &pb.DataplaneServiceSetPortFilterRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		start(t, s)
+		expect(t, h, "SetPortFilter []", filled[0], filled[1], filled[2], "Start")
+	})
+	t.Run("a refused part does not stop the start", func(t *testing.T) {
+		_, h, _, s := setup(t)
+		h.fail = "SetPortRoutes"
+		start(t, s)
+		expect(t, h, filled[0], filled[2], filled[3], "Start")
+	})
+	t.Run("settled before the start", func(t *testing.T) {
+		_, h, cp, s := setup(t)
+		bind(t, s, "eth1")
+		cp.settle(cp.conn)
+		start(t, s)
+		expect(t, h, "BindInterface eth1", filled[0], "Start")
+	})
+	t.Run("too old", func(t *testing.T) {
+		f, h, cp, s := setup(t)
+		cp.maxAge = time.Hour
+		f.clock.t = f.clock.t.Add(2 * time.Hour)
+		start(t, s)
+		expect(t, h, "Start")
+	})
+	t.Run("too old, settled before the start", func(t *testing.T) {
+		f, h, cp, s := setup(t)
+		cp.maxAge = time.Hour
+		f.clock.t = f.clock.t.Add(2 * time.Hour)
+		bind(t, s, "eth1")
+		cp.settle(cp.conn)
+		start(t, s)
+		expect(t, h, "BindInterface eth1", "Start")
+	})
+	t.Run("restored", func(t *testing.T) {
+		f := newCPFixture(t)
+		f.confirmedProcess(t)
+		h := &restoreHooks{}
+		cp, s := f.process(h)
+		if !f.restore(cp, h) {
+			t.Fatal("not restored")
+		}
+		start(t, s)
+		expect(t, h, append(append([]string{}, wantReplay...), "Start")...)
+	})
+}

@@ -1308,9 +1308,14 @@ func (s *dpService) RemoveDir(ctx context.Context, req *pb.DataplaneServiceRemov
 // said Running — nothing ever restarted them. The dataplane now runs until
 // StopDataplane or the agent exits, exactly as with --auto-start.
 func (s *dpService) StartDataplane(ctx context.Context, _ *wkt.Empty) (*wkt.Empty, error) {
-	start := func() error { return s.hooks.Start(s.runCtx) }
+	start := func() error {
+		if s.cp != nil {
+			s.cp.fillLocked(s.hooks) // apply holds its lock
+		}
+		return s.hooks.Start(s.runCtx)
+	}
 	if restoreOmits(s.hooks).Run {
-		return &wkt.Empty{}, start()
+		return &wkt.Empty{}, s.hooks.Start(s.runCtx)
 	}
 	return &wkt.Empty{}, s.apply(fieldRun, start, func(c *AppliedConfig) { c.Run = runRunning })
 }

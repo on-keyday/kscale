@@ -1,6 +1,7 @@
 package speaker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -274,5 +275,121 @@ func TestOpenCarriesGracefulRestart(t *testing.T) {
 	if err := (&Config{RouterID: nh1, LocalAS: 64497, GracefulRestart: GracefulRestart{RestartTime: 4096}}).validate(); err == nil ||
 		errors.Is(err, ErrRestart) {
 		t.Fatalf("validate restart time 4096: %v", err)
+	}
+}
+
+// TestOpenGracefulRestartBytes: the capability on the wire (RFC 4724 3), against bytes
+// written by hand.
+func TestOpenGracefulRestartBytes(t *testing.T) {
+	b, err := encodeOpen(64497, 90, nh1, Families, &openGR{restartTime: 120, restarting: true, families: Families, forwarding: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{
+		64, 10, // code, length
+		0x80, 120, // R, restart time
+		0, 1, 1, 0x80, // IPv4 unicast, F
+		0, 2, 1, 0x80, // IPv6 unicast, F
+	}
+	if !bytes.HasSuffix(b, want) {
+		t.Fatalf("OPEN % x\nwant it to end in % x", b, want)
+	}
+}
+
+// TestRestartWithoutCapabilitySendsCease: a peer that did not advertise graceful restart
+// gets a Cease also when the speaker leaves for a restart, not just a closed connection.
+func TestRestartWithoutCapabilitySendsCease(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	last := make(chan error, 1)
+	go func() {
+		last <- func() error {
+			nc, err := ln.Accept()
+			if err != nil {
+				return err
+			}
+			defer nc.Close()
+			c := &conn{c: nc, log: quiet()}
+			if err := c.send(encodeOpen(64496, 9, netip.MustParseAddr("198.51.100.1"), Families, nil)); err != nil {
+				return err
+			}
+			if err := c.send(encodeKeepalive()); err != nil {
+				return err
+			}
+			for {
+				p, err := readPacket(nc)
+				if err != nil {
+					return err
+				}
+				if n := p.Notification(); n != nil {
+					return &NotificationError{Code: n.Code, Subcode: n.Subcode, FromPeer: true}
+				}
+			}
+		}()
+	}()
+	fw := &forwarding{}
+	fw.kept.Store(true)
+	sp, stop := runSpeaker(t, ln.Addr().String(), 30, fw)
+	waitFor(t, "session", func() bool { return sp.Status().Established })
+	stop(ErrRestart)
+	var ne *NotificationError
+	if err := <-last; !errors.As(err, &ne) || ne.Code != 6 {
+		t.Fatalf("the peer read %v, want a Cease", err)
+	}
+}
+
+// TestHeldUntil: how long the peer may hold stale routes while no session is up.
+func TestHeldUntil(t *testing.T) {
+	const restart = 30
+	held := func(sp *Speaker) bool { return time.Until(sp.Status().HeldUntil) > (restart-5)*time.Second }
+	fw := &forwarding{}
+	fw.kept.Store(true)
+	if sp := New(Config{GracefulRestart: GracefulRestart{RestartTime: restart}}); !held(sp) {
+		t.Error("a new speaker: the peer may have routes of the one before")
+	}
+	if sp := New(Config{}); time.Now().Before(sp.Status().HeldUntil) {
+		t.Error("held without graceful restart")
+	}
+	for _, tc := range []struct {
+		name string
+		gr   *openGR
+		end  func(c *conn) // how the peer ends the session
+		want bool
+	}{
+		{"connection lost", &openGR{}, func(*conn) {}, true},
+		{"notification", &openGR{}, func(c *conn) { c.send(encodeNotification(6, 2, nil)) }, false},
+		{"connection lost, no capability", nil, func(*conn) {}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			end := make(chan struct{})
+			go func() {
+				nc, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				ln.Close() // one session
+				defer nc.Close()
+				c := &conn{c: nc, log: quiet()}
+				c.send(encodeOpen(64496, 9, netip.MustParseAddr("198.51.100.1"), Families, tc.gr))
+				c.send(encodeKeepalive())
+				<-end
+				tc.end(c)
+			}()
+			sp, _ := runSpeaker(t, ln.Addr().String(), restart, fw)
+			waitFor(t, "session", func() bool { return sp.Status().Established })
+			close(end)
+			waitFor(t, "session gone", func() bool { return !sp.Status().Established })
+			if got := held(sp); got != tc.want {
+				t.Errorf("held = %v (until %v), want %v", got, sp.Status().HeldUntil, tc.want)
+			}
+		})
 	}
 }

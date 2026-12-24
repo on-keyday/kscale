@@ -217,6 +217,15 @@ type AppliedSourceBlock struct {
 	Expires time.Time    `json:"expires"`
 }
 
+// sourceBlocks is SourceBlocks as the Hooks take them.
+func (c *AppliedConfig) sourceBlocks() []SourceBlock {
+	blocks := make([]SourceBlock, len(*c.SourceBlocks))
+	for i, b := range *c.SourceBlocks {
+		blocks[i] = SourceBlock{Prefix: b.Prefix, Expires: b.Expires}
+	}
+	return blocks
+}
+
 // AppliedObject is a SetBalancerObject push as the control plane sent it: names
 // in the file store (resolved again on replay) and the pin dir.
 type AppliedObject struct {
@@ -427,6 +436,12 @@ type checkpoint struct {
 	// failed, the fields whose latest push on it was refused.
 	session AppliedConfig
 	failed  map[field]bool
+	// found is the checkpoint as this process found it on the disk; nil: none.
+	found *AppliedConfig
+	// given are the fields this process was given by a push the Hooks accepted, on any
+	// connection; restored: a restore gave it all there is. See fillLocked.
+	given    map[field]bool
+	restored bool
 	// failedServices are the sections with a refused push on the connection.
 	failedServices map[string]bool
 	// applied holds the sections as this process has them, over all its
@@ -447,6 +462,7 @@ func newCheckpoint(path, dpType string, services *ServiceRecord, now func() time
 		logger:  logger,
 		cur:     AppliedConfig{Version: checkpointVersion, DpType: dpType},
 		failed:  map[field]bool{},
+		given:   map[field]bool{},
 		changed: make(chan struct{}),
 
 		failedServices: map[string]bool{},
@@ -462,6 +478,8 @@ func newCheckpoint(path, dpType string, services *ServiceRecord, now func() time
 		logger.Warn("dataplane: ignoring the checkpoint", "error", err)
 	case ac != nil:
 		c.cur = *ac
+		found := *ac
+		c.found = &found
 		c.persisted, _ = ac.body()
 	}
 	return c
@@ -491,6 +509,7 @@ func (c *checkpoint) record(f field, call func() error, update func(*AppliedConf
 		}
 		return err
 	}
+	c.given[f] = true
 	update(&c.cur)
 	if c.connected {
 		update(&c.session)
@@ -505,6 +524,54 @@ func (c *checkpoint) record(f field, call func() error, update func(*AppliedConf
 	}
 	c.persistLocked(false, c.isSettledLocked())
 	return nil
+}
+
+// fillLocked gives hooks, before a Start that the control plane pushed, what the
+// checkpoint has and this process was not given yet of the destinations, port routes,
+// source blocks and port filter. The balancer that Start builds replaces the one an
+// earlier process left forwarding (l4lbdrv.AttachToLink), which has them; the control
+// plane may push Start first (it holds the port routes back for a while after its own
+// start), and the destinations it can in some cases only send once the node runs
+// (reconcile's peering takes the node's own entry from its stats). What is filled is what
+// the earlier one had, and the pushes that follow replace it.
+//
+// The destinations are those of the file as this process found it: settle drops them from
+// cur, as the control plane did not send them. Nothing is taken from a
+// checkpoint too old to be restored. A part that cannot be filled does not keep
+// the node from starting: the control plane did not ask for it. The other fields are
+// not filled; the control plane sends them on connect, before the node has reported the
+// state that it waits for to push Start, and a refused one holds the start back
+// (reconcile, node_run). Caller holds mu.
+func (c *checkpoint) fillLocked(hooks Hooks) {
+	if c.restored {
+		return
+	}
+	fill := func(f field, what string, have bool, set func() error) {
+		if !have || c.given[f] {
+			return
+		}
+		if err := set(); err != nil {
+			c.logger.Warn("dataplane: start: not taken from the checkpoint", "what", what, "error", err)
+			return
+		}
+		c.logger.Info("dataplane: start: the control plane has not sent this yet; the last applied one is used", "what", what)
+	}
+	if found := c.found; found != nil && c.checkAge(found.SavedAt, c.maxAge) == nil {
+		fill(fieldDests, "destinations", found.Dests != nil, func() error { return hooks.UpdateDestinations(fromApplied(*found.Dests)) })
+	}
+	ac, err := c.restorableLocked(c.maxAge)
+	if err != nil {
+		return
+	}
+	if h, ok := hooks.(portRouteSetter); ok {
+		fill(fieldPortRoutes, "port routes", ac.PortRoutes != nil || ac.FilteredRoutes != nil, func() error { return h.SetPortRoutes(ac.portRoutes()) })
+	}
+	if h, ok := hooks.(sourceBlockSetter); ok {
+		fill(fieldSourceBlocks, "source blocks", ac.SourceBlocks != nil, func() error { return h.SetSourceBlocks(ac.sourceBlocks()) })
+	}
+	if h, ok := hooks.(portFilterSetter); ok {
+		fill(fieldPortFilter, "port filter", ac.PortFilter != nil, func() error { return h.SetPortFilter(*ac.PortFilter) })
+	}
 }
 
 // recordObjects runs a call that may change what the slots run (a dp_object sync
@@ -705,14 +772,22 @@ func (c *checkpoint) restorableLocked(maxAge time.Duration) (*AppliedConfig, err
 	if c.cur.empty() {
 		return nil, fmt.Errorf("no checkpoint at %s", c.path)
 	}
-	// Both ways: a clock behind SavedAt (no RTC after a reboot) gives a negative
-	// age, and a checkpoint stamped by a clock far ahead must not live forever.
-	age := c.now().Sub(c.cur.SavedAt)
-	if maxAge > 0 && (age > maxAge || -age > maxAge) {
-		return nil, fmt.Errorf("%s: saved at %s, %s from now, beyond the %s limit", c.path, c.cur.SavedAt, age.Round(time.Second), maxAge)
+	if err := c.checkAge(c.cur.SavedAt, maxAge); err != nil {
+		return nil, err
 	}
 	ac := c.cur
 	return &ac, nil
+}
+
+// checkAge says why a checkpoint saved at savedAt is too old to be used, nil if it is not.
+func (c *checkpoint) checkAge(savedAt time.Time, maxAge time.Duration) error {
+	// Both ways: a clock behind savedAt (no RTC after a reboot) gives a negative
+	// age, and a checkpoint stamped by a clock far ahead must not live forever.
+	age := c.now().Sub(savedAt)
+	if maxAge > 0 && (age > maxAge || -age > maxAge) {
+		return fmt.Errorf("%s: saved at %s, %s from now, beyond the %s limit", c.path, savedAt, age.Round(time.Second), maxAge)
+	}
+	return nil
 }
 
 // keepRoutesLocked is routes plus, for each incomplete port, up to Keep of the
@@ -812,6 +887,7 @@ func (c *checkpoint) waitAndRestore(ctx context.Context, timeout <-chan time.Tim
 		err = apply(ac)
 		if err == nil {
 			c.applied.Services = ac.Services
+			c.restored = true
 		}
 		if err == nil && ac.Run == runRunning {
 			c.procRun = runRunning
@@ -884,11 +960,7 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, objects *Obj
 		if !ok {
 			return fmt.Errorf("restore source blocks: this node does not support source blocks")
 		}
-		blocks := make([]SourceBlock, len(*ac.SourceBlocks))
-		for i, b := range *ac.SourceBlocks {
-			blocks[i] = SourceBlock{Prefix: b.Prefix, Expires: b.Expires}
-		}
-		if err := setter.SetSourceBlocks(blocks); err != nil {
+		if err := setter.SetSourceBlocks(ac.sourceBlocks()); err != nil {
 			return fmt.Errorf("restore source blocks: %w", err)
 		}
 	}

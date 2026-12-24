@@ -2,9 +2,11 @@ package control
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -80,6 +82,8 @@ func newNodeController(t *testing.T, node netip.Addr, link *xdpLink) (*Controlle
 		return bgpNode6, nil
 	}
 	c.xdpAttached = link.query
+	c.hostStopping = func() bool { return false }
+	must(t, c.UpdateDestinations(bgpDests))
 	c.bgpPollEvery = 50 * time.Millisecond
 	c.bgpRetryMin = 50 * time.Millisecond
 	c.bgpDrainSettle = 200 * time.Millisecond
@@ -246,32 +250,177 @@ func TestBGPStopWaitsWhileSessionDown(t *testing.T) {
 	}
 }
 
-// TestBGPRestartHoldsEndOfRIBUntilPortFilter: the control plane may push Start
-// before SetPortFilter. A balancer that runs without its port filter is not
-// announced (vipadvert), so End-of-RIB then would drop the stale route while
-// the program still forwards: it is held until the port filter is on.
-func TestBGPRestartHoldsEndOfRIBUntilPortFilter(t *testing.T) {
-	r, router := startGRRouter(t)
+// restartedNode is a node whose agent announced the VIP and left for a restart: the
+// router keeps the route as stale, and link has the program.
+func restartedNode(t *testing.T, r *speaker.Receiver, set dataplane.BgpSpeakerSetting) *xdpLink {
+	t.Helper()
 	link := &xdpLink{}
-	set := dataplane.BgpSpeakerSetting{Speaker: session(router), VIPs: []netip.Addr{bgpVIP}}
-	c1, _ := newNodeController(t, bgpNode, link)
-	must(t, c1.Start(context.Background()))
-	must(t, c1.SetBgpSpeaker(set))
+	c, _ := newNodeController(t, bgpNode, link)
+	must(t, c.Start(context.Background()))
+	must(t, c.SetBgpSpeaker(set))
 	waitFor(t, "VIP route", func() bool { return slices.Equal(stale(r), []bool{false}) })
-	c1.CloseBGP()
+	c.CloseBGP()
 	waitFor(t, "kept as stale", func() bool { return r.Established() == 0 && slices.Equal(stale(r), []bool{true}) })
+	return link
+}
 
-	c2, _ := newNodeController(t, bgpNode, link)
-	filterPorts(t, c2) // no VIP filtered yet: the restored set lacks it
-	must(t, c2.SetBgpSpeaker(set))
-	must(t, c2.Start(context.Background()))
-	waitFor(t, "new session", func() bool { return r.Established() == 1 })
-	time.Sleep(300 * time.Millisecond) // several decisions with the balancer running, unfiltered
-	if got := stale(r); !slices.Equal(got, []bool{true}) {
-		t.Fatalf("running without the port filter: paths stale=%v; want the stale route kept", got)
+// TestBGPRestartUnreadyBalancerDropsStale: the stale route is kept for the program of the
+// earlier agent. Once the restarted agent's own has replaced it without what the route
+// needs, the router drops the route at once, and has it again when that has arrived.
+func TestBGPRestartUnreadyBalancerDropsStale(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		without, bring func(*testing.T, *Controller)
+		why            string
+	}{
+		{"no port filter",
+			func(t *testing.T, c *Controller) { filterPorts(t, c) },
+			func(t *testing.T, c *Controller) { filterPorts(t, c, bgpVIP) }, "undeclared ports"},
+		{"no destinations",
+			func(t *testing.T, c *Controller) { must(t, c.UpdateDestinations(nil)) },
+			func(t *testing.T, c *Controller) { must(t, c.UpdateDestinations(bgpDests)) }, reasonNoDestinations},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, router := startGRRouter(t)
+			set := dataplane.BgpSpeakerSetting{Speaker: session(router), VIPs: []netip.Addr{bgpVIP}}
+			c, _ := newNodeController(t, bgpNode, restartedNode(t, r, set))
+			tc.without(t, c)
+			must(t, c.SetBgpSpeaker(set))
+			waitFor(t, "new session", func() bool { return r.Established() == 1 })
+			time.Sleep(300 * time.Millisecond) // several decisions
+			if got := stale(r); !slices.Equal(got, []bool{true}) {
+				t.Fatalf("the earlier program forwards: paths stale=%v; want the stale route kept", got)
+			}
+			must(t, c.Start(context.Background()))
+			waitFor(t, "stale route dropped", func() bool { return len(r.Paths(bgpVIPNet)) == 0 })
+			waitFor(t, "reason in status", func() bool { return leftOutMentions(bgpStat(c), tc.why) })
+			tc.bring(t, c)
+			waitFor(t, "announced", func() bool { return slices.Equal(stale(r), []bool{false}) })
+		})
 	}
-	filterPorts(t, c2, bgpVIP)
-	waitFor(t, "announced again, stale mark gone", func() bool { return slices.Equal(stale(r), []bool{false}) })
+}
+
+// TestBGPForwardingPreserved: the F bit is not set for a program of this agent that has no
+// destinations, although one is attached.
+func TestBGPForwardingPreserved(t *testing.T) {
+	link := &xdpLink{}
+	link.attached.Store(true)
+	c, _ := newNodeController(t, bgpNode, link)
+	must(t, c.UpdateDestinations(nil))
+	if !c.bgpForwarding.ForwardingPreserved() {
+		t.Error("not preserved while the earlier agent's program forwards")
+	}
+	must(t, c.Start(context.Background()))
+	if c.bgpForwarding.ForwardingPreserved() {
+		t.Error("preserved by a program without destinations")
+	}
+	must(t, c.UpdateDestinations(bgpDests))
+	if !c.bgpForwarding.ForwardingPreserved() {
+		t.Error("not preserved by a program that has everything")
+	}
+}
+
+// failingDests is a driver that cannot program destinations while fail is set; like the
+// real one it has them in the shared config all the same.
+type failingDests struct {
+	*linkDriver
+	dyn  *l4lbdrv.DynamicConfig
+	fail bool
+}
+
+func (d *failingDests) UpdateDestinations(e l4lbdrv.DestinationEntries) error {
+	d.dyn.Dests = e
+	if d.fail {
+		return errors.New("map update failed")
+	}
+	return nil
+}
+
+// TestBGPDestinationsNotProgrammed: destinations that the driver could not program do not
+// count as there.
+func TestBGPDestinationsNotProgrammed(t *testing.T) {
+	c, ld := newNodeController(t, bgpNode, &xdpLink{})
+	d := &failingDests{linkDriver: ld, fail: true}
+	c.factory = func(_ *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig, _ Driver) (Driver, error) {
+		d.dyn = dyn
+		return d, nil
+	}
+	running := func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.bgpHealthLocked().Running }
+	must(t, c.Start(context.Background()))
+	if !running() {
+		t.Fatal("not running with the staged destinations")
+	}
+	if err := c.UpdateDestinations(bgpDests); err == nil || running() {
+		t.Fatalf("after a failed update (%v): running %v", err, running())
+	}
+	d.fail = false
+	must(t, c.UpdateDestinations(bgpDests))
+	if !running() {
+		t.Fatal("not running after the retry")
+	}
+}
+
+// TestBGPMachineStoppingCeases: when the machine goes down the program goes too, so the
+// agent does not leave as for a restart.
+func TestBGPMachineStoppingCeases(t *testing.T) {
+	r, router := startGRRouter(t)
+	c, _ := newNodeController(t, bgpNode, &xdpLink{})
+	c.hostStopping = func() bool { return true }
+	must(t, c.Start(context.Background()))
+	must(t, c.SetBgpSpeaker(dataplane.BgpSpeakerSetting{Speaker: session(router), VIPs: []netip.Addr{bgpVIP}}))
+	waitFor(t, "VIP route", func() bool { return len(r.Paths(bgpVIPNet)) == 1 })
+	c.CloseBGP()
+	waitFor(t, "dropped at once", func() bool { return r.Established() == 0 && len(r.Prefixes()) == 0 })
+}
+
+// TestBGPStopWithoutStaleRoutes: Stop does not wait for a session that is down when the
+// router cannot hold a route: it never helped graceful restart.
+func TestBGPStopWithoutStaleRoutes(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	r := speaker.NewReceiver(speaker.ReceiverConfig{LocalAS: bgpRouterAS, RouterID: netip.MustParseAddr("198.51.100.1"), HoldTime: 9, Logger: quietLogger()})
+	ctx, stopRouter := context.WithCancel(context.Background())
+	defer stopRouter()
+	served := make(chan struct{})
+	go func() { defer close(served); r.Serve(ctx, ln) }()
+	c, _ := newNodeController(t, bgpNode, &xdpLink{})
+	c.bgpDrainWait = 4 * time.Second
+	must(t, c.Start(context.Background()))
+	must(t, c.SetBgpSpeaker(dataplane.BgpSpeakerSetting{Speaker: session(netip.MustParseAddrPort(ln.Addr().String())), VIPs: []netip.Addr{bgpVIP}}))
+	waitFor(t, "VIP route", func() bool { return len(r.Paths(bgpVIPNet)) == 1 })
+	stopRouter()
+	<-served
+	waitFor(t, "session down", func() bool { return strings.HasPrefix(bgpStat(c).BgpSession, "connecting") })
+	start := time.Now()
+	must(t, c.Stop())
+	if el := time.Since(start); el > 2*time.Second {
+		t.Fatalf("Stop took %v", el)
+	}
+}
+
+// TestBGPStopFollowsNewSpeaker: a speaker that is replaced while Stop waits is the one it
+// then waits for.
+func TestBGPStopFollowsNewSpeaker(t *testing.T) {
+	_, router := startGRRouter(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	down := netip.MustParseAddrPort(ln.Addr().String())
+	ln.Close()
+	c, _ := newNodeController(t, bgpNode, &xdpLink{})
+	c.bgpDrainWait = 10 * time.Second
+	must(t, c.Start(context.Background()))
+	vips := []netip.Addr{bgpVIP}
+	must(t, c.SetBgpSpeaker(dataplane.BgpSpeakerSetting{Speaker: session(down), VIPs: vips}))
+	waitFor(t, "speaker running", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.bgpSp != nil })
+	start := time.Now()
+	stopped := make(chan error, 1)
+	go func() { stopped <- c.Stop() }()
+	waitFor(t, "Stop draining", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.bgpStopping })
+	must(t, c.SetBgpSpeaker(dataplane.BgpSpeakerSetting{Speaker: session(router), VIPs: vips}))
+	must(t, <-stopped)
+	if el := time.Since(start); el > 5*time.Second {
+		t.Fatalf("Stop took %v: it waited for the speaker that was replaced", el)
+	}
 }
 
 // TestBGPRestartEndOfRIBHoldIsBounded: a restarted agent whose balancer never
