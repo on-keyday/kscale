@@ -83,6 +83,7 @@ func NewPinned(logger *slog.Logger, dir string, opts ...Option) (*Datapath, erro
 		d.closeLocked()
 		return nil, err
 	}
+	d.useTableLocked(d.runningLocked(), true)
 	return d, nil
 }
 

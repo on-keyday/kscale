@@ -47,6 +47,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		d.forgetVethsLocked(nil)
 		return st, nil
 	}
+	at := time.Now()
 	now, err := ktimeCoarse()
 	if err != nil {
 		return st, err
@@ -74,7 +75,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	perEndpoint := map[endpoint]int{}
 	live := map[sessionEnd]bool{}
 	var stale []snatKey
-	open := openSessions{now: now}
+	open := openSessions{at: at, now: now}
 	var k snatKey
 	var v snatVal
 	it := fwd.Iterate()

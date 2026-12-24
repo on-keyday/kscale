@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -30,7 +32,8 @@ func WithEgressLog(l *egresslog.Log) Option { return func(d *Datapath) { d.egres
 // recordMark is an entry of the table that is no session: its pod IP is 0.0.0.0, and it
 // counts as expired since it was made. An agent that records nothing (an older
 // one, or --egress-log-dir none) sweeps it with the sessions it removes, so when it is
-// gone, sessions may be too.
+// gone, sessions may be too. The agent takes it out itself while the log cannot save
+// what it knows (markLocked): the next agent then finds a gap.
 var recordMark = snatKey{}
 
 type snatEntry struct {
@@ -40,6 +43,7 @@ type snatEntry struct {
 
 // openSessions sums up the sessions that a sweep leaves in the table.
 type openSessions struct {
+	at     time.Time // when the sweep began: now is of then
 	now    uint64
 	n      int
 	oldest time.Duration // the age of the oldest
@@ -56,6 +60,10 @@ func (o *openSessions) add(v snatVal) {
 	}
 }
 
+// clockLag is how far CLOCK_MONOTONIC_COARSE, which Created and ktimeCoarse are of, can be
+// behind: a jiffy, 10 ms at the most.
+const clockLag = 10 * time.Millisecond
+
 // sessionAge is how long before now (ktime) v began, to within a tick, never too
 // short. ok is false when an object that did not note it began the session.
 func sessionAge(v snatVal, now uint64) (time.Duration, bool) {
@@ -66,14 +74,14 @@ func sessionAge(v snatVal, now uint64) (time.Duration, bool) {
 	if int32(ticks) < 0 {
 		ticks = 0 // stamped after now was read
 	}
-	return time.Duration(uint64(ticks)<<snatTickShift + now&(1<<snatTickShift-1)), true
+	return time.Duration(uint64(ticks)<<snatTickShift+now&(1<<snatTickShift-1)) + clockLag, true
 }
 
 // bootID names this boot of the node: map IDs start again with each.
-func bootID() string {
+var bootID = sync.OnceValue(func() string {
 	b, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	return strings.TrimSpace(string(b))
-}
+})
 
 // tableID names the session table of coll ("": it has none).
 func tableID(coll *ebpf.Collection) string {
@@ -91,36 +99,73 @@ func tableID(coll *ebpf.Collection) string {
 	return fmt.Sprintf("%s/%d", bootID(), id)
 }
 
-// recordTableLocked tells the log which table is in use, and the address the
-// sessions in it leave from.
-func (d *Datapath) recordTableLocked() {
-	if d.egressLog == nil || d.coll == nil {
+// recordTableLocked is useTableLocked for the loaded object.
+func (d *Datapath) recordTableLocked() { d.useTableLocked(d.coll, false) }
+
+// useTableLocked tells the log that the table of coll is in use, and the address its
+// sessions leave from. It comes before all else that is done with a table: it finds
+// that recordMark is missing, and puts it back. adopted: a previous agent made it.
+func (d *Datapath) useTableLocked(coll *ebpf.Collection, adopted bool) {
+	if d.egressLog == nil {
 		return
 	}
-	if id := tableID(d.coll); id != "" {
-		m := d.coll.Maps["netdp_snat"]
-		var v snatVal
-		marked := m.Lookup(recordMark, &v) == nil
-		d.egressLog.UseTable(id, marked, time.Now())
-		if now, err := ktimeCoarse(); !marked && err == nil {
-			if err := m.Put(recordMark, snatVal{Seen: now - uint64(24*time.Hour)}); err != nil {
-				d.logger.Warn("netdp: egress log: mark the session table", "error", err)
-			}
-		}
+	id := tableID(coll)
+	if id == "" {
+		return
 	}
-	if ip := d.snat.SNATIP; ip != [4]byte{} {
-		d.egressLog.SetAddr(netip.AddrFrom4(ip))
+	var v snatVal
+	marked := coll.Maps["netdp_snat"].Lookup(recordMark, &v) == nil
+	d.egressLog.UseTable(id, marked || d.unmarked == id, adopted, time.Now())
+	d.markLocked(coll)
+	if a := sourceAddr(coll); a.IsValid() {
+		d.egressLog.SetAddr(a)
 	}
 }
 
+// sourceAddr is the address that coll's egress SNAT uses (invalid: none).
+func sourceAddr(coll *ebpf.Collection) netip.Addr {
+	var sc snatCfg
+	if m := coll.Maps["netdp_snat_cfg"]; m == nil || m.Lookup(uint32(0), &sc) != nil || sc.SNATIP == [4]byte{} {
+		return netip.Addr{}
+	}
+	return netip.AddrFrom4(sc.SNATIP)
+}
+
+// markLocked puts recordMark into the table of coll, or takes it out.
+func (d *Datapath) markLocked(coll *ebpf.Collection) {
+	m := coll.Maps["netdp_snat"]
+	var v snatVal
+	marked := m.Lookup(recordMark, &v) == nil
+	if d.egressLog.Behind() {
+		if !marked || m.Delete(recordMark) == nil {
+			d.unmarked = tableID(coll)
+		}
+		return
+	}
+	now, err := ktimeCoarse()
+	if marked || err != nil {
+		return
+	}
+	if err := m.Put(recordMark, snatVal{Seen: now - uint64(24*time.Hour)}); err != nil {
+		d.logger.Warn("netdp: egress log: mark the session table", "error", err)
+		d.unmarked = tableID(coll) // full: no reason for a gap at each sweep
+		return
+	}
+	d.unmarked = ""
+}
+
 // recordReplacedLocked records the sessions of the object that ran before d.coll,
-// unless its table was carried over.
+// unless its table was carried over. Then those go that left from another address
+// than the new object's.
 func (d *Datapath) recordReplacedLocked(prev *ebpf.Collection) {
 	if d.egressLog == nil {
 		return
 	}
 	if prev != nil && tableID(prev) != tableID(d.coll) {
 		d.recordAllLocked(prev)
+	} else if prev != nil {
+		d.useTableLocked(prev, false)
+		d.recordSNATIPLocked()
 	}
 	d.recordTableLocked()
 }
@@ -130,7 +175,8 @@ func (d *Datapath) recordAllLocked(coll *ebpf.Collection) {
 	if d.egressLog == nil || coll == nil || coll.Maps["netdp_snat"] == nil {
 		return
 	}
-	err := d.endWhereLocked(coll, func(snatKey) bool { return true })
+	d.useTableLocked(coll, false)
+	err := d.endWhereLocked(coll, func(snatKey) bool { return true }, nil)
 	if err != nil {
 		// The table still counts as in use: the next one leaves a gap.
 		d.logger.Warn("netdp: egress sessions not recorded", "error", err)
@@ -141,50 +187,70 @@ func (d *Datapath) recordAllLocked(coll *ebpf.Collection) {
 
 // recordSNATIPLocked ends the sessions that left from another address than the
 // one the SNAT is about to use: no packet uses them again. The programs open no
-// session until the caller has written the new address.
+// session until the caller has written the new address, if it is not there yet.
 func (d *Datapath) recordSNATIPLocked() {
 	if d.egressLog == nil || d.snat.SNATIP == [4]byte{} {
 		return
 	}
-	if prev := d.egressLog.Addr(); prev.IsValid() && prev != netip.AddrFrom4(d.snat.SNATIP) {
-		off := d.snat
-		off.SNATIP = [4]byte{}
-		if err := writeSNATCfg(d.coll, off); err != nil {
-			d.logger.Warn("netdp: egress snat source", "error", err)
+	next := netip.AddrFrom4(d.snat.SNATIP)
+	if prev := d.egressLog.Addr(); prev.IsValid() && prev != next {
+		if sourceAddr(d.coll) != next {
+			off := d.snat
+			off.SNATIP = [4]byte{}
+			if err := writeSNATCfg(d.coll, off); err != nil {
+				d.logger.Warn("netdp: egress snat source", "error", err)
+			}
 		}
-		if err := d.endWhereLocked(d.coll, func(snatKey) bool { return true }); err != nil {
+		if err := d.endWhereLocked(d.coll, func(snatKey) bool { return true }, func(k snatKey, v snatVal) bool {
+			a, _, ok := d.reservationLocked(d.coll, k, v)
+			return ok && a == next // the new object's first ones
+		}); err != nil {
 			d.logger.Warn("netdp: egress sessions from the previous address", "error", err)
 		}
 	}
-	d.egressLog.SetAddr(netip.AddrFrom4(d.snat.SNATIP))
+	d.egressLog.SetAddr(next)
 }
 
 // recordOwnersLocked notes whose the pod IPs are, before SetEndpoints gives them
-// to their pods. The sessions of an address that passes to another pod are recorded for
-// the pod that had it, and ended: its veth is gone, so nothing uses them. An
-// address that no pod has stays its last pod's.
+// to their pods. When an address has another pod than the log says, the sessions of
+// the pods that had it are recorded and ended: their veths are gone, so nothing uses
+// them. An address that no pod has stays its last pod's.
+//
+// The log may be behind: the pod can have been there for long, under an agent that
+// did not record, or its owner was not saved. So a session whose reservation is of the
+// pod's veth stays, as does the pod's binding: that traffic goes on. A session without
+// a reservation goes. Even if it is the pod's own, that breaks nothing: the datapath
+// gives its next packet a new port in any case.
 func (d *Datapath) recordOwnersLocked(owners []egresslog.Owner) error {
 	if d.egressLog == nil {
 		return nil
 	}
-	passed := map[[4]byte]bool{}
+	passed := map[[4]byte]uint32{} // to which veth
 	for _, o := range owners {
-		if prev, ok := d.egressLog.Owner(o.PodIP); ok && prev != o {
-			passed[o.PodIP.As4()] = true
+		if prev, ok := d.egressLog.Owner(o.PodIP); !ok || prev != o {
+			passed[o.PodIP.As4()] = o.Ifindex
 		}
 	}
 	coll := d.runningLocked()
+	d.useTableLocked(coll, false)
 	var errs []error
 	if len(passed) > 0 && coll != nil && coll.Maps["netdp_snat"] != nil {
 		// Without a binding the address sends nothing.
 		if m := coll.Maps["netdp_pod_veth"]; m != nil {
-			for ip := range passed {
+			for ip, to := range passed {
+				var bound uint32
+				if m.Lookup(ip, &bound) == nil && bound == to {
+					continue
+				}
 				if err := m.Delete(ip); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
 					errs = append(errs, fmt.Errorf("netdp_pod_veth: %w", err))
 				}
 			}
 		}
-		if err := d.endWhereLocked(coll, func(k snatKey) bool { return passed[k.PodIP] }); err != nil {
+		if err := d.endWhereLocked(coll, func(k snatKey) bool { _, ok := passed[k.PodIP]; return ok }, func(k snatKey, v snatVal) bool {
+			_, rv, ok := d.reservationLocked(coll, k, v)
+			return ok && rv.Ifindex == passed[k.PodIP]
+		}); err != nil {
 			errs = append(errs, fmt.Errorf("egress sessions of a pod that is gone: %w", err))
 		}
 	}
@@ -193,12 +259,31 @@ func (d *Datapath) recordOwnersLocked(owners []egresslog.Owner) error {
 		// the veth that a session is not its (sessionsLocked).
 		d.logger.Warn("netdp: egress log", "error", err)
 	}
+	if tableID(coll) != "" {
+		d.markLocked(coll)
+	}
 	return errors.Join(errs...)
 }
 
+// reservationLocked is the port reservation of the session, with the address it
+// is for; ok is false when the session has none, or another session took it over.
+func (d *Datapath) reservationLocked(coll *ebpf.Collection, k snatKey, v snatVal) (a netip.Addr, rv snatRev, ok bool) {
+	rev := coll.Maps["netdp_snat_rev"]
+	if rev == nil {
+		return a, rv, false
+	}
+	for _, a := range d.egressLog.Addrs() {
+		rk := snatRevKey{RemoteIP: k.RemoteIP, SNATIP: a.As4(), RemotePort: k.RemotePort, SNATPort: v.SNATPort, Proto: k.Proto}
+		if rev.Lookup(rk, &rv) == nil && rv.PodIP == k.PodIP && rv.PodPort == k.PodPort {
+			return a, rv, true
+		}
+	}
+	return netip.Addr{}, snatRev{}, false
+}
+
 // endWhereLocked records and removes the sessions of coll whose key is one match
-// wants.
-func (d *Datapath) endWhereLocked(coll *ebpf.Collection, match func(snatKey) bool) error {
+// wants, but for those that go on (goesOn nil: none).
+func (d *Datapath) endWhereLocked(coll *ebpf.Collection, match func(snatKey) bool, goesOn func(snatKey, snatVal) bool) error {
 	var list []snatEntry
 	var k snatKey
 	var v snatVal
@@ -213,7 +298,10 @@ func (d *Datapath) endWhereLocked(coll *ebpf.Collection, match func(snatKey) boo
 		}
 	}
 	scanErr := it.Err()
-	_, err := d.endSessionsLocked(coll, list, nil)
+	if goesOn != nil {
+		list = slices.DeleteFunc(list, func(e snatEntry) bool { return goesOn(e.k, e.v) })
+	}
+	_, err := d.endSessionsLocked(coll, list, goesOn)
 	return errors.Join(scanErr, err)
 }
 
@@ -265,17 +353,18 @@ func (d *Datapath) writeSessionsLocked(coll *ebpf.Collection, list []snatEntry) 
 	if err != nil {
 		return err
 	}
-	return d.egressLog.Append(ss, time.Now())
+	err = d.egressLog.Append(ss, time.Now())
+	d.markLocked(coll) // before the sessions go
+	return err
 }
 
 // sessionsLocked is the entries as the log has them.
 func (d *Datapath) sessionsLocked(coll *ebpf.Collection, list []snatEntry) ([]egresslog.Session, error) {
+	now := time.Now() // first: a session does not begin later for a delay in between
 	ktime, err := ktimeCoarse()
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
-	rev := coll.Maps["netdp_snat_rev"]
 	out := make([]egresslog.Session, 0, len(list))
 	for _, e := range list {
 		k, v := e.k, e.v
@@ -302,19 +391,14 @@ func (d *Datapath) sessionsLocked(coll *ebpf.Collection, list []snatEntry) ([]eg
 		// The reservation, while it is this session's, says which veth it came
 		// from and which address it left from. It says so also when the log could not
 		// be told of the pod, or an object ran on that nobody drove.
-		if rev != nil {
-			for _, a := range d.egressLog.Addrs() {
-				rk := snatRevKey{RemoteIP: k.RemoteIP, SNATIP: a.As4(), RemotePort: k.RemotePort, SNATPort: v.SNATPort, Proto: k.Proto}
-				var rv snatRev
-				if rev.Lookup(rk, &rv) != nil || rv.PodIP != k.PodIP || rv.PodPort != k.PodPort {
-					continue
-				}
-				s.Addr = a
-				if rv.Ifindex != s.Owner.Ifindex {
-					s.Owner = egresslog.Owner{}
-				}
-				break
-			}
+		// Without one, it is the owner's if no other pod can have had the address.
+		sure := s.Owner.Boot == bootID() && !s.Owner.Unsure
+		if a, rv, ok := d.reservationLocked(coll, k, v); ok {
+			s.Addr = a
+			sure = s.Owner.Boot == bootID() && rv.Ifindex == s.Owner.Ifindex
+		}
+		if !sure {
+			s.Owner = egresslog.Owner{}
 		}
 		s.Owner.PodIP = netip.AddrFrom4(k.PodIP)
 		out = append(out, s)
@@ -331,11 +415,12 @@ func (d *Datapath) checkpointLocked(o openSessions) {
 	now := time.Now()
 	var oldest time.Time // not known
 	if !o.unknown {
-		oldest = now.Add(-o.oldest)
+		oldest = o.at.Add(-o.oldest)
 	}
 	if err := d.egressLog.Checkpoint(now, o.n, oldest); err != nil {
 		d.logger.Warn("netdp: egress log", "error", err)
 	}
+	d.markLocked(d.coll) // it may just have saved a gap
 }
 
 // EgressSessions finds the sessions, open or over, that match q, and says what of
@@ -360,7 +445,7 @@ func (d *Datapath) openSessionsNow(p [2]byte) ([]egresslog.Session, error) {
 	if coll == nil || coll.Maps["netdp_snat"] == nil {
 		return nil, nil
 	}
-	d.recordTableLocked()
+	d.useTableLocked(coll, false)
 	m := coll.Maps["netdp_snat"]
 	if err := sameSize[snatKey, snatVal](m); err != nil {
 		return nil, fmt.Errorf("netdp_snat: %w", err)

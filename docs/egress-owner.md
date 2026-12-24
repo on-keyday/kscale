@@ -16,9 +16,15 @@ there, this says which container sent it:
   have the same port at the same time for different destinations.
 
 `last` is when the container last sent, to about a second. `open`: the session is not over.
-`first=?`: it began under a datapath object from before this record. `moved`: it had another port
-at first, so it may not be the one you look for near `first`. `?` in place of the container: the
-node does not know whose it was.
+`moved`: it had another port at first, so it may not be the one you look for near `first`.
+
+`first=?`: it began under a datapath object from before this record, at a time the node does not
+know. Such a session is in the answer for every `--at` before its `last`, also for a time at which
+it did not exist yet: take it as a candidate, not as the answer. They end with the sessions
+that were open when the object was replaced.
+
+`?` in place of the container: the node does not know whose it was. That is so for the sessions
+of pods that came and went while an agent ran that kept no record.
 
 Only the admin role may call it: it tells whom a container talked to.
 
@@ -31,7 +37,7 @@ Otherwise there are lines with `UNKNOWN`:
 |---|---|
 | `the record begins at T` | sessions before T are too old (`--egress-log-keep`), or from before the node kept a record |
 | `<container>: sessions that ended before T were removed to make room` | the container had the most sessions when the record was full (`--egress-log-max-bytes`) |
-| `sessions from T1 to T2 may be missing (N known to be)` | the node restarted, which loses the sessions that were not over; an agent ran that kept no record; or the disk could not be written |
+| `sessions from T1 to T2 may be missing (N known to be)` | the node restarted, which loses the sessions that were not over; an agent ran that kept no record; or the disk could not be written. When the agent also restarts before it can write again, N is 0: how many is lost, not that there are some |
 | `<container>: had a session to R ... on another port before` | the session expired, another one took its port, and it began again before the agent saw that |
 | `a part of the record cannot be read` | a damaged file |
 

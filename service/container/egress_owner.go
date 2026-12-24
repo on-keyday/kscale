@@ -31,7 +31,8 @@ const egressOwnerTimeout = 20 * time.Second
 //
 // and one line that says so when there is no session. The container is "?" when
 // the node cannot tell which one it was, and may not have had the port since first when
-// the line says moved. Read-only.
+// the line says moved. first=? is a session that matches any time before its end: the
+// node does not know when it began. Read-only.
 func (s *Service) EgressOwner(ctx context.Context, req *pbaccess.ResourceContainerActionEgressOwnerArgsDTO) (*pbaccess.ResourceContainerActionEgressOwnerResponseDTO, error) {
 	q, err := egressOwnerQuery(req)
 	if err != nil {
@@ -125,6 +126,9 @@ func egressOwnerLines(q *pb.WorkloadServiceFindEgressSessionsRequest, answers []
 				net.JoinHostPort(e.PodIp, strconv.FormatUint(uint64(e.PodPort), 10)), cmp.Or(e.SandboxId, "?"), first, dropTime(e.LastUnixMs))
 			if e.Open {
 				line += " open"
+			}
+			if e.FirstUnixMs == 0 {
+				line += " (began at an unknown time, maybe after the one asked for)"
 			}
 			if e.Moved {
 				line += " moved (on another port at first)"

@@ -53,7 +53,7 @@ func TestEgressOwnerLines(t *testing.T) {
 			&pb.WorkloadServiceEgressSession{PodIp: "10.200.0.3", PodPort: 5000, Proto: 17, RemoteAddr: "198.51.100.53", RemotePort: 53, LastUnixMs: 1000, Open: true, Moved: true})},
 			[]string{
 				"n1 web: tcp 192.0.2.9:61234 to 203.0.113.7:443 pod=10.200.0.2:40001 sandbox=abc first=1970-01-01T00:00:01Z last=1970-01-01T00:01:01Z",
-				"n1 ?: udp 192.0.2.9:61234 to 198.51.100.53:53 pod=10.200.0.3:5000 sandbox=? first=? last=1970-01-01T00:00:01Z open moved (on another port at first)",
+				"n1 ?: udp 192.0.2.9:61234 to 198.51.100.53:53 pod=10.200.0.3:5000 sandbox=? first=? last=1970-01-01T00:00:01Z open (began at an unknown time, maybe after the one asked for) moved (on another port at first)",
 				"n1: UNKNOWN why"}},
 		{"nobody", []egressAnswer{other, known(nil)}, []string{"no container sent from 192.0.2.9:61234 in that time"}},
 		{"not known", []egressAnswer{known([]string{"why"})}, []string{

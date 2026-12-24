@@ -2,12 +2,14 @@ package netdp
 
 import (
 	"context"
+	"encoding/binary"
 	"net/netip"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/vishvananda/netlink"
 
 	"github.com/on-keyday/kscale/workload"
@@ -179,8 +181,8 @@ func loadLoggedForTest(t *testing.T) (d *Datapath, dir string) {
 	dir = t.TempDir()
 	d.egressLog = openLog(t, dir)
 	if err := d.egressLog.SetOwners([]egresslog.Owner{
-		{Container: "web", Sandbox: "a", PodIP: podIP, Ifindex: loIfindex},
-		{Container: "other", Sandbox: "c", PodIP: podIP3, Ifindex: loIfindex},
+		{Container: "web", Sandbox: "a", PodIP: podIP, Ifindex: loIfindex, Boot: bootID()},
+		{Container: "other", Sandbox: "c", PodIP: podIP3, Ifindex: loIfindex, Boot: bootID()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -397,6 +399,273 @@ func TestSweptWithoutRecord(t *testing.T) {
 	}
 }
 
+// sendFrom sends the pod's SYN from sport to 203.0.113.7:443 through the veth
+// ifindex, and returns the SNAT port.
+func sendFrom(t *testing.T, d *Datapath, ifindex uint32, src netip.Addr, sport uint16) uint16 {
+	t.Helper()
+	in := podSend(src, remoteWeb, 6, sport, 443, 0x02, false)
+	out := make([]byte, len(in)+64)
+	ret, err := d.coll.Programs["netdp_egress"].Run(&ebpf.RunOptions{Data: in, DataOut: out,
+		Context: skbCtx{IngressIfindex: ifindex, Ifindex: ifindex}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ret != tcActRedirect {
+		t.Fatalf("SYN of %v:%d: verdict %d, want TC_ACT_REDIRECT", src, sport, ret)
+	}
+	return binary.BigEndian.Uint16(out[34:36])
+}
+
+// The pod IP passed from pod to pod under an agent that keeps no record (an older
+// one, or --egress-log-dir none), so the log still names the first. The agent
+// that records again keeps the sessions of the pod that has the address now, and
+// those of the other pods; the others end, under no wrong name.
+func TestPodReplacedWhileNotRecorded(t *testing.T) {
+	for _, lostState := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the log names an earlier pod", true: "the log names none"}[lostState], func(t *testing.T) {
+			e := newPinEnv(t)
+			logDir := t.TempDir()
+			const sandboxB, sandboxC, sandboxO = "b0b0b0b0b0b0b0b0", "c0c0c0c0c0c0c0c0", "e0e0e0e0e0e0e0e0"
+			addVeth := func(sandbox, peer string) uint32 {
+				t.Helper()
+				name, err := podnet.HostVethName(sandbox)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := netlink.LinkAdd(&netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: name, HardwareAddr: hostMAC}, PeerName: peer}); err != nil {
+					t.Fatal(err)
+				}
+				l, err := netlink.LinkByName(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return uint32(l.Attrs().Index)
+			}
+			delVeth := func(name string) {
+				t.Helper()
+				l, err := netlink.LinkByName(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := netlink.LinkDel(l); err != nil {
+					t.Fatal(err)
+				}
+			}
+			endpoint := func(name, sandbox string, ip netip.Addr) workload.Endpoint {
+				return workload.Endpoint{Name: name, SandboxID: sandbox, PodIP: ip, Egress: egressRules(t, "tcp:203.0.113.0/24:443")}
+			}
+			set := func(d *Datapath, eps ...workload.Endpoint) {
+				t.Helper()
+				if err := d.SetEndpoints(eps); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			other := endpoint("other", sandboxO, podIP3)
+			idxO := addVeth(sandboxO, "podo")
+			d := loadPinned(t, e, nil, WithEgressLog(openLog(t, logDir)))
+			set(d, pinEndpoint(t), other)
+			if _, err := d.SweepSNAT(); err != nil {
+				t.Fatal(err)
+			}
+			settle()
+			portA := sendFrom(t, d, e.vethIdx, podIP, 40001)
+			portO := sendFrom(t, d, idxO, podIP3, 40009)
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			// The agent without a record: the address goes to pod C, then to pod B.
+			d = loadPinned(t, e, nil)
+			delVeth(e.veth)
+			idxC := addVeth(sandboxC, "podc")
+			set(d, endpoint("middle", sandboxC, podIP), other)
+			portC := sendFrom(t, d, idxC, podIP, 40002)
+			nameC, _ := podnet.HostVethName(sandboxC)
+			delVeth(nameC)
+			idxB := addVeth(sandboxB, "podb")
+			epB := endpoint("db", sandboxB, podIP)
+			set(d, epB, other)
+			portB := sendFrom(t, d, idxB, podIP, 40003)
+			portLost := sendFrom(t, d, idxB, podIP, 40004)
+			if err := d.coll.Maps["netdp_snat_rev"].Delete(snatRevKey{RemoteIP: remoteWeb.As4(), SNATIP: nodeIP.As4(),
+				RemotePort: be16(443), SNATPort: be16(portLost), Proto: 6}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.SweepSNAT(); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now()
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			if lostState {
+				logDir = t.TempDir()
+			}
+			d, err := NewPinned(nil, e.dir, WithEgressLog(openLog(t, logDir)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { d.Close() })
+			if err := d.BindInterface("nic0"); err != nil {
+				t.Fatal(err)
+			}
+			set(d, epB, other)
+			if err := d.LoadObject(objPath); err != nil {
+				t.Fatal(err)
+			}
+			set(d, epB, other)
+			if n := countEntries(t, d, "netdp_snat"); n != 3 { // B's, the other pod's, recordMark
+				t.Errorf("%d entries, want 3", n)
+			}
+			// It is the same session: the next packet, which opens none, leaves from its port.
+			in := podSend(podIP, remoteWeb, 6, 40003, 443, 0x10, false)
+			out := make([]byte, len(in)+64)
+			ret, err := d.coll.Programs["netdp_egress"].Run(&ebpf.RunOptions{Data: in, DataOut: out,
+				Context: skbCtx{IngressIfindex: idxB, Ifindex: idxB}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := binary.BigEndian.Uint16(out[34:36]); ret != tcActRedirect || p != portB {
+				t.Errorf("the pod's connection: verdict %d, port %d; want it to go on on %d", ret, p, portB)
+			}
+			nameA := "web/" + pinSandbox
+			if lostState {
+				nameA = "/"
+			}
+			for _, c := range []struct {
+				what string
+				port uint16
+				want string
+			}{
+				{"the pod that has the address", portB, "db/" + sandboxB + "+"},
+				{"another pod", portO, "other/" + sandboxO + "+"},
+				{"the first pod", portA, nameA},
+				{"the pod in between", portC, "/"},
+				{"no reservation", portLost, "/"},
+			} {
+				got, unknown := whoSent(t, d, c.port, at)
+				if got != c.want {
+					t.Errorf("%s: %q, want %q", c.what, got, c.want)
+				}
+				want := "an agent ran that did not record them"
+				if lostState {
+					want = "the record begins at"
+				}
+				if len(unknown) != 1 || !strings.Contains(unknown[0], want) {
+					t.Errorf("%s: unknown %q, want %q", c.what, unknown, want)
+				}
+			}
+		})
+	}
+}
+
+// Neither the sessions nor that they are missing could be written, and the agent
+// ends: the next one still says that some may be missing.
+func TestGapNotSavedBeforeRestart(t *testing.T) {
+	d, dir := loadLoggedForTest(t)
+	_, p := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
+	at := time.Now()
+	if err := d.setSNATTimeouts(20*time.Millisecond, 20*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second finds the mark gone, by this agent
+		if _, err := d.SweepSNAT(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := d.egressLog.Lost(); n != 1 {
+		t.Errorf("Lost = %d, want 1", n)
+	}
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	d.egressLog, d.unmarked = openLog(t, dir), "" // the next agent
+	for range 2 {
+		if got, unknown := whoSent(t, d, p, at); got != "" || len(unknown) != 1 || !strings.Contains(unknown[0], "could not save") {
+			t.Errorf("%q, unknown %q", got, unknown)
+		}
+		if _, err := d.SweepSNAT(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+	if got, unknown := whoSent(t, d, p, time.Now()); got != "" || len(unknown) != 0 {
+		t.Errorf("after it: %q, unknown %q", got, unknown)
+	}
+}
+
+// The state cannot be saved while a new table comes into use: one gap, not one for
+// each sweep.
+func TestNewTableWithoutState(t *testing.T) {
+	d, dir := loadLoggedForTest(t)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	d.egressLog.UseTable("another table", false, false, time.Now()) // d's is new after it
+	if err := d.coll.Maps["netdp_snat"].Delete(recordMark); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	settle()
+	for range 3 {
+		if _, err := d.SweepSNAT(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, unknown := whoSent(t, d, 61000, at); len(unknown) != 1 || !strings.Contains(unknown[0], "lost with the datapath") {
+		t.Errorf("unknown %q, want one", unknown)
+	}
+	settle()
+	if _, err := d.SweepSNAT(); err != nil {
+		t.Fatal(err)
+	}
+	if _, unknown := whoSent(t, d, 61000, time.Now()); len(unknown) != 0 {
+		t.Errorf("after it: unknown %q", unknown)
+	}
+}
+
+// An ifindex of another boot names no pod of this one.
+func TestOwnerOfAnotherBoot(t *testing.T) {
+	d, _ := loadLoggedForTest(t)
+	if err := d.egressLog.SetOwners([]egresslog.Owner{{Container: "old", Sandbox: "z", PodIP: podIP, Ifindex: loIfindex, Boot: "another"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, p := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
+	if got, _ := whoSent(t, d, p, time.Now()); got != "/+" {
+		t.Errorf("%q, want nobody's", got)
+	}
+}
+
+// A session does not begin after the packet that opened it, wherever in a tick that
+// was: 70 of them are spread over more than one.
+func TestSessionBeginsNotAfterItsPacket(t *testing.T) {
+	d, _ := loadLoggedForTest(t)
+	for i := range uint16(70) {
+		// The tests' port range is small: a destination each.
+		remote := netip.AddrFrom4([4]byte{203, 0, 113, byte(10 + i)})
+		_, p := sendOut(t, d, podSend(podIP, remote, 6, 42000+i, 443, 0x02, false))
+		at := time.Now()
+		if p == 0 {
+			t.Fatalf("session %d: no SNAT", i)
+		}
+		time.Sleep(time.Millisecond)
+		r, err := d.EgressSessions(context.Background(), egresslog.Query{Addr: netip.AddrPortFrom(nodeIP, p), From: at, To: at,
+			Remote: netip.AddrPortFrom(remote, 443)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Sessions) != 1 {
+			t.Errorf("session %d: %d found at the time it was opened, want 1", i, len(r.Sessions))
+		}
+	}
+}
+
 func TestSessionAge(t *testing.T) {
 	const tick = uint64(1) << snatTickShift
 	now := 5*tick + 7
@@ -411,7 +680,7 @@ func TestSessionAge(t *testing.T) {
 		{6, 7, true}, // stamped after now
 		{^uint32(0), time.Duration(6*tick + 7), true}, // the ticks wrapped
 	} {
-		if got, ok := sessionAge(snatVal{Created: c.created}, now); got != c.want || ok != c.ok {
+		if got, ok := sessionAge(snatVal{Created: c.created}, now); ok != c.ok || ok && got != c.want+clockLag {
 			t.Errorf("created %d: %v, %v; want %v, %v", c.created, got, ok, c.want, c.ok)
 		}
 	}

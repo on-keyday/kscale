@@ -36,7 +36,10 @@ type Owner struct {
 	Container string     `json:"container"`
 	Sandbox   string     `json:"sandbox"`
 	PodIP     netip.Addr `json:"pod_ip"`
-	Ifindex   uint32     `json:"ifindex,omitempty"` // its host veth, this boot
+	Ifindex   uint32     `json:"ifindex,omitempty"` // its host veth, in the boot Boot
+	Boot      string     `json:"boot,omitempty"`
+	// Unsure: another pod may have had the address since (UseTable).
+	Unsure bool `json:"unsure,omitempty"`
 }
 
 // Session is one egress session: PodIP:PodPort left as Addr:Port to Remote.
@@ -127,6 +130,12 @@ type header struct {
 	Addr      netip.Addr `json:"addr"`
 }
 
+// size is how long the header is in a file.
+func (h header) size() int64 {
+	b, _ := json.Marshal(h)
+	return int64(len(b)) + 1
+}
+
 // line is one session of a segment. Times are Unix milliseconds, Until rounded up.
 type line struct {
 	Proto   uint8          `json:"proto"`
@@ -150,6 +159,11 @@ type Log struct {
 	cur  map[header]*segment // those that take more
 	seq  int
 	lost uint64
+	// behind: the state file lacks a gap or an owner.
+	behind bool
+	// stubs are the files of removed segments, cut to their header, whose removal is
+	// not in the state file.
+	stubs []string
 }
 
 // Open opens the log in dir, which it creates if missing (0700). A state file it
@@ -173,6 +187,13 @@ func Open(dir string, opt Options, now time.Time) (l *Log, warn, err error) {
 	if warn != nil || l.st.Since.IsZero() {
 		l.st = state{Since: now}
 	}
+	if l.st.Since.After(now) {
+		l.st.Since = now // the clock was ahead
+	}
+	// What Expire removed, should it not have been able to save that.
+	if limit := now.Add(-opt.Keep); l.st.Since.Before(limit) {
+		l.st.Since = limit
+	}
 	if l.st.Owners == nil {
 		l.st.Owners = map[netip.Addr]Owner{}
 	}
@@ -193,7 +214,14 @@ func Open(dir string, opt Options, now time.Time) (l *Log, warn, err error) {
 		}
 		s := &segment{name: e.Name(), size: info.Size(), last: info.ModTime()}
 		// Without a header it is still counted, and Find reports it.
-		_ = l.scan(s, func(h header) bool { s.head = h; return false }, nil)
+		if l.scan(s, func(h header) bool { s.head = h; return false }, nil) == nil && s.size == s.head.size() {
+			// makeRoomLocked could not save that it removed the sessions.
+			if s.last.After(l.st.Removed[s.head.Container]) {
+				l.st.Removed[s.head.Container] = s.last
+			}
+			l.stubs = append(l.stubs, s.name)
+			continue
+		}
 		l.segs = append(l.segs, s)
 	}
 	return l, warn, l.saveLocked()
@@ -228,7 +256,20 @@ func (l *Log) saveLocked() error {
 	if err != nil {
 		return fmt.Errorf("egress log: state: %w", err)
 	}
+	l.behind = false
+	l.stubs = slices.DeleteFunc(l.stubs, func(name string) bool {
+		err := os.Remove(filepath.Join(l.dir, name))
+		return err == nil || errors.Is(err, os.ErrNotExist)
+	})
 	return nil
+}
+
+// Behind: the log could not save that sessions are missing, or whose a pod IP is.
+// If the process ends now, the next one does not know.
+func (l *Log) Behind() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.behind
 }
 
 // Lost is how many sessions are known to be missing from the record since the
@@ -244,6 +285,7 @@ func (l *Log) Lost() uint64 {
 
 func (l *Log) gapLocked(g Gap) {
 	l.lost += uint64(g.Lost)
+	l.behind = true
 	l.st.Gaps = append(l.st.Gaps, g)
 	if n := len(l.st.Gaps); n > maxGaps {
 		a, b := l.st.Gaps[0], l.st.Gaps[1]
@@ -264,17 +306,24 @@ func (l *Log) gapLocked(g Gap) {
 // UseTable says which session table is in use. When it is another one than
 // before and EndTable was not called for that, its sessions are gone unrecorded.
 // So may be some of the same one when it is not intact: something else than this
-// log's user took sessions out of it.
-func (l *Log) UseTable(id string, intact bool, now time.Time) {
+// log's user took sessions out of it. adopted: this process did not make the
+// table. If that one is not intact, the owners are Unsure until they are set again.
+func (l *Log) UseTable(id string, intact, adopted bool, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.st.Table == id && intact {
 		return
 	}
-	if l.st.Table != "" {
+	if adopted && !intact {
+		for ip, o := range l.st.Owners {
+			o.Unsure = true
+			l.st.Owners[ip] = o
+		}
+	}
+	if l.st.Table != "" || adopted && !intact && !l.st.Checkpoint.IsZero() {
 		g := Gap{From: l.st.Checkpoint, To: now, Lost: l.st.Open, Cause: "the node restarted, or its sessions were lost with the datapath"}
-		if l.st.Table == id {
-			g.Lost, g.Cause = 0, "an agent ran that did not record them"
+		if l.st.Table == id || l.st.Table == "" {
+			g.Lost, g.Cause = 0, "an agent ran that did not record them, or could not save what it knew"
 		}
 		if l.st.Open > 0 && l.st.Oldest.Before(g.From) {
 			g.From = l.st.Oldest
@@ -390,6 +439,7 @@ func (l *Log) SetOwners(owners []Owner) error {
 	if !changed {
 		return nil
 	}
+	l.behind = true
 	return l.saveLocked()
 }
 
@@ -426,7 +476,11 @@ func (l *Log) Append(ss []Session, now time.Time) error {
 			g = g[n:]
 		}
 	}
-	return errors.Join(append(errs, l.makeRoomLocked())...)
+	errs = append(errs, l.makeRoomLocked())
+	if l.behind {
+		errs = append(errs, l.saveLocked())
+	}
+	return errors.Join(errs...)
 }
 
 // writeLocked writes the first of ss that fit into the segment of h, at least one,
@@ -508,6 +562,23 @@ func (l *Log) removeLocked(s *segment) error {
 	return nil
 }
 
+// cutLocked is removeLocked for when the state file cannot be written, as on a
+// full disk: the header stays, and says to the next process what is gone.
+func (l *Log) cutLocked(s *segment) error {
+	path := filepath.Join(l.dir, s.name)
+	if err := os.Truncate(path, min(s.size, s.head.size())); err != nil {
+		return fmt.Errorf("egress log: %w", err)
+	}
+	_ = os.Chtimes(path, s.last, s.last) // else it says that more is gone
+	l.segs = slices.DeleteFunc(l.segs, func(o *segment) bool { return o == s })
+	if l.cur[s.head] == s {
+		delete(l.cur, s.head)
+	}
+	l.stubs = append(l.stubs, s.name)
+	return nil
+}
+
+// makeRoomLocked removes segments until the rest is within MaxBytes.
 func (l *Log) makeRoomLocked() error {
 	var total int64
 	per := map[string]int64{}
@@ -515,8 +586,9 @@ func (l *Log) makeRoomLocked() error {
 		total += s.disk()
 		per[s.head.Container] += s.disk()
 	}
-	removed := false
-	for total > l.opt.MaxBytes && len(l.segs) > 0 {
+	var victims []*segment
+	left := slices.Clone(l.segs)
+	for total > l.opt.MaxBytes && len(left) > 0 {
 		var most string
 		first := true
 		for c, n := range per {
@@ -524,29 +596,34 @@ func (l *Log) makeRoomLocked() error {
 				most, first = c, false
 			}
 		}
-		s := l.segs[slices.IndexFunc(l.segs, func(s *segment) bool { return s.head.Container == most })]
-		// Noted first: a crash in between leaves it said, not hidden.
+		i := slices.IndexFunc(left, func(s *segment) bool { return s.head.Container == most })
+		s := left[i]
+		left = slices.Delete(left, i, i+1)
+		victims = append(victims, s)
 		if s.last.After(l.st.Removed[most]) {
 			l.st.Removed[most] = s.last
-		}
-		if !removed {
-			removed = true
-			if err := l.saveLocked(); err != nil {
-				return err
-			}
-		}
-		if err := l.removeLocked(s); err != nil {
-			return err
 		}
 		total -= s.disk()
 		if per[most] -= s.disk(); per[most] <= 0 {
 			delete(per, most)
 		}
 	}
-	if removed {
-		return l.saveLocked()
+	if len(victims) == 0 {
+		return nil
 	}
-	return nil
+	// Noted before they go: a crash in between leaves it said, not hidden.
+	remove, saved := l.removeLocked, l.saveLocked() == nil
+	if !saved {
+		remove = l.cutLocked
+	}
+	var errs []error
+	for _, s := range victims {
+		errs = append(errs, remove(s))
+	}
+	if !saved {
+		errs = append(errs, l.saveLocked()) // there may be room now
+	}
+	return errors.Join(errs...)
 }
 
 // Query asks who sent from Addr between From and To.
@@ -676,10 +753,11 @@ func (l *Log) scan(s *segment, head func(header) bool, each func(line)) error {
 		return err
 	}
 	defer f.Close()
-	r := bufio.NewReader(io.LimitReader(f, s.size))
+	r, left := bufio.NewReader(io.LimitReader(f, s.size)), s.size
 	for i := 0; ; i++ {
 		b, err := r.ReadBytes('\n')
-		if err == io.EOF && len(b) == 0 && i > 0 {
+		left -= int64(len(b))
+		if err == io.EOF && len(b) == 0 && i > 0 && left == 0 { // else it was cut meanwhile
 			return nil
 		}
 		if err != nil {

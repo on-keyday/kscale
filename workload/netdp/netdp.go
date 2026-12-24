@@ -391,6 +391,8 @@ type Datapath struct {
 	// egressLog records whose the egress sessions were (session_log.go; nil: not
 	// recorded).
 	egressLog *egresslog.Log
+	// unmarked is the table (tableID) that is without recordMark by this process.
+	unmarked string
 }
 
 // New returns a Datapath with no object loaded: it records state until
@@ -1288,7 +1290,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			continue
 		}
 		ipOf[ep.Name] = dest.PodIP
-		owners = append(owners, egresslog.Owner{Container: ep.Name, Sandbox: ep.SandboxID, PodIP: ep.PodIP, Ifindex: dest.Ifindex})
+		owners = append(owners, egresslog.Owner{Container: ep.Name, Sandbox: ep.SandboxID, PodIP: ep.PodIP, Ifindex: dest.Ifindex, Boot: bootID()})
 		if ep.PodIP6.IsValid() {
 			// The datapath finds the pod from the last 4 bytes.
 			if ep.PodIP6 == podnet.PodIPv6(ep.PodIP) {
