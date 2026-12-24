@@ -243,21 +243,32 @@ func TestDnsAnswersFollowVipHealth(t *testing.T) {
 	const zone = "zone.example"
 	logger := slog.New(slog.DiscardHandler)
 	c := control.New(logger, server.NewServer(logger))
-	l, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err := c.SetDomain(zone, "ns1."+zone+"="+vipA, "ns2."+zone+"="+vipB); err != nil { // on the VIPs' own addresses
+		t.Fatal(err)
+	}
+	var port int
+	var err error
+	for range 20 { // the server opens UDP and TCP on the same number: another test may take it for TCP
+		var l net.PacketConn
+		if l, err = net.ListenPacket("udp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		port = l.LocalAddr().(*net.UDPAddr).Port
+		l.Close()
+		if err = c.SetPort(uint16(port)); err != nil {
+			t.Fatal(err)
+		}
+		if err = c.Start(t.Context()); err == nil {
+			t.Cleanup(func() { c.Stop() })
+			break
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := l.LocalAddr().(*net.UDPAddr).Port
-	l.Close()
-	for _, err := range []error{
-		c.SetDomain(zone, "ns1."+zone+"="+vipA, "ns2."+zone+"="+vipB), // on the VIPs' own addresses
-		c.SetPort(uint16(port)), c.Start(t.Context()), c.SetAcmeToken(zone, "token"),
-	} {
-		if err != nil {
-			t.Fatal(err)
-		}
+	if err := c.SetAcmeToken(zone, "token"); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.Stop() })
 
 	// ask returns the answer and additional sections.
 	ask := func(q dns.RR) string {
