@@ -63,8 +63,8 @@ func TestLimitsPassedToCRI(t *testing.T) {
 	if r.CpuPeriod != 100_000 || r.CpuQuota != 150_000 {
 		t.Fatalf("cpu = quota %d / period %d, want 150000 / 100000", r.CpuQuota, r.CpuPeriod)
 	}
-	if r.MemoryLimitInBytes != 64*mib || r.MemorySwapLimitInBytes != 64*mib {
-		t.Fatalf("memory = %d swap = %d, want both %d (no swap on top)", r.MemoryLimitInBytes, r.MemorySwapLimitInBytes, 64*mib)
+	if r.MemoryLimitInBytes != 64*mib || r.MemorySwapLimitInBytes != 64*mib+1 {
+		t.Fatalf("memory = %d memory+swap = %d, want %d and one byte more", r.MemoryLimitInBytes, r.MemorySwapLimitInBytes, 64*mib)
 	}
 	if r.OomScoreAdj != 1000 {
 		t.Fatalf("oom_score_adj = %d alongside limits, want 1000", r.OomScoreAdj)
@@ -80,7 +80,7 @@ func TestLimitsPassedToCRI(t *testing.T) {
 // One dimension alone leaves the other at the runtime's default (CRI zero).
 func TestMemoryOnlyLimit(t *testing.T) {
 	r := createResources(limited(0, 32*mib).Limits())
-	if r.CpuQuota != 0 || r.CpuPeriod != 0 || r.MemoryLimitInBytes != 32*mib || r.MemorySwapLimitInBytes != 32*mib {
+	if r.CpuQuota != 0 || r.CpuPeriod != 0 || r.MemoryLimitInBytes != 32*mib || r.MemorySwapLimitInBytes != 32*mib+1 {
 		t.Fatalf("memory-only resources = %+v", r)
 	}
 }
@@ -154,7 +154,7 @@ func TestLimitChangeUpdatesInPlace(t *testing.T) {
 	}
 	u := f.updates[0]
 	if u.ContainerId != id || u.Linux.CpuQuota != 200_000 || u.Linux.CpuPeriod != 100_000 ||
-		u.Linux.MemoryLimitInBytes != 128*mib || u.Linux.MemorySwapLimitInBytes != 128*mib {
+		u.Linux.MemoryLimitInBytes != 128*mib || u.Linux.MemorySwapLimitInBytes != 128*mib+1 {
 		t.Fatalf("update request = %+v", u)
 	}
 	if err := e.Converge(ctx); err != nil {
@@ -185,6 +185,63 @@ func TestLimitAddedToRunningContainer(t *testing.T) {
 	// CPU is not declared: sent as unlimited, not as CRI's "keep" zero.
 	if u := f.updates[0].Linux; u.CpuQuota != -1 || u.MemoryLimitInBytes != 64*mib {
 		t.Fatalf("update = %+v", u)
+	}
+}
+
+// The largest limit that is accepted has no byte above it.
+func TestLargestMemoryLimitDoesNotOverflow(t *testing.T) {
+	l := limited(0, math.MaxInt64).Limits()
+	if r := createResources(l); r.MemorySwapLimitInBytes != math.MaxInt64 {
+		t.Errorf("create: memory+swap = %d", r.MemorySwapLimitInBytes)
+	} else if got := limitsFromCRI(r); got != l {
+		t.Errorf("read back as %s, want %s", got, l)
+	}
+	if r := updateResources(l, Limits{}); r.MemorySwapLimitInBytes != math.MaxInt64 {
+		t.Errorf("update: memory+swap = %d", r.MemorySwapLimitInBytes)
+	}
+}
+
+// A container from an agent that sent the memory limit itself as memory+swap may have
+// all of the node's swap (youki before 0.8.0): it gets the new value in place, once.
+func TestSwapOfOlderAgentsContainerCorrectedInPlace(t *testing.T) {
+	f := newFake()
+	e := NewEngine(f, nil, WithVolumeRoot(t.TempDir()))
+	defer e.Close()
+	ctx := context.Background()
+	if err := applySettled(ctx, e, []Spec{limited(0, 64*mib)}); err != nil {
+		t.Fatal(err)
+	}
+	id := f.byName("web").Id
+	f.res[id].MemorySwapLimitInBytes = 64 * mib
+	for range 2 {
+		if err := e.Converge(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.byName("web").Id != id || len(f.updates) != 1 {
+		t.Fatalf("want one in-place update of %s, got id %s and %d updates", id, f.byName("web").Id, len(f.updates))
+	}
+	if u := f.updates[0].Linux; u.MemoryLimitInBytes != 64*mib || u.MemorySwapLimitInBytes != 64*mib+1 {
+		t.Fatalf("update = %+v", u)
+	}
+}
+
+// containerd drops the swap value if its own cgroup has no memory.swap.max, as on a
+// kernel without swap accounting. It would drop it again: no update on every converge.
+func TestNoSwapRecordedIsNoDifference(t *testing.T) {
+	f := newFake()
+	e := NewEngine(f, nil, WithVolumeRoot(t.TempDir()))
+	defer e.Close()
+	ctx := context.Background()
+	if err := applySettled(ctx, e, []Spec{limited(0, 64*mib)}); err != nil {
+		t.Fatal(err)
+	}
+	f.res[f.byName("web").Id].MemorySwapLimitInBytes = 0
+	if err := e.Converge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.updates) != 0 {
+		t.Fatalf("%d updates for a node without swap accounting", len(f.updates))
 	}
 }
 

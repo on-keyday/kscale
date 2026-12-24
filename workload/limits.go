@@ -70,6 +70,10 @@ type Limits struct {
 	CPUPeriod int64 // µs
 	Memory    int64 // bytes
 	Pids      int64 // processes and threads
+	// swapNotHeld is set on what a runtime records if its memory+swap value is not the
+	// one that this package sends with Memory. A declaration never has it, so such a
+	// container differs from its spec and is updated.
+	swapNotHeld bool
 }
 
 // LimitsOf converts a declaration (validated) into CRI's terms.
@@ -98,6 +102,9 @@ func limitsFromCRI(r *criapi.LinuxContainerResources) Limits {
 	}
 	if r.MemoryLimitInBytes > 0 {
 		l.Memory = r.MemoryLimitInBytes
+		// 0 is no difference: containerd drops the value if its own cgroup has no
+		// memory.swap.max, as on a kernel without swap accounting, and would drop it again.
+		l.swapNotHeld = r.MemorySwapLimitInBytes != 0 && r.MemorySwapLimitInBytes != memoryAndSwap(l.Memory)
 	}
 	l.Pids, _ = parsePidsMax(r.Unified[pidsMaxFile])
 	return l
@@ -135,6 +142,9 @@ func (l Limits) String() string {
 	}
 	if l.Memory > 0 {
 		mem = fmt.Sprint(l.Memory)
+		if l.swapNotHeld {
+			mem += "(swap may not be held at 0)"
+		}
 	}
 	if l.Pids > 0 {
 		pids = fmt.Sprint(l.Pids)
@@ -158,15 +168,28 @@ const oomScoreAdj = 1000
 // createResources is what CreateContainer carries. It is never nil: containerd
 // takes the OOM score from it, and leaves a container without it at the score of its
 // runtime shim, which is as protected as the runtime is. A limit that is not declared
-// is CRI's zero, not set. Swap is pinned to the memory limit: CRI's swap value is
-// memory+swap, so equal means no swap on top, whether or not the node has swap.
+// is CRI's zero, not set.
 func createResources(l Limits) *criapi.LinuxContainerResources {
 	return &criapi.LinuxContainerResources{
 		Unified:   pidsMax(l.Pids),
 		CpuPeriod: l.CPUPeriod, CpuQuota: l.CPUQuota,
-		MemoryLimitInBytes: l.Memory, MemorySwapLimitInBytes: l.Memory,
+		MemoryLimitInBytes: l.Memory, MemorySwapLimitInBytes: memoryAndSwap(l.Memory),
 		OomScoreAdj: oomScoreAdj,
 	}
+}
+
+// memoryAndSwap is CRI's memory+swap value for a memory limit (0 = none) that leaves
+// no swap: the limit and one byte. The runtime writes the difference to
+// memory.swap.max, and the kernel rounds that down to whole pages, so the file reads 0.
+// With the limit itself the difference is 0, which youki before 0.8.0 takes for "not
+// set", and the container then has all of the node's swap. Do not send memory.swap.max
+// as a unified resource instead: under the systemd cgroup driver youki before 0.8.0
+// ignores that one too, and where the kernel has no such file the container does not start.
+func memoryAndSwap(limit int64) int64 {
+	if limit <= 0 || limit == math.MaxInt64 {
+		return limit
+	}
+	return limit + 1
 }
 
 // pidsMax is a pids limit as the runtime takes it: the OCI runtimes set it as the
@@ -191,7 +214,7 @@ func updateResources(l, recorded Limits) *criapi.LinuxContainerResources {
 		r.CpuPeriod, r.CpuQuota = l.CPUPeriod, l.CPUQuota
 	}
 	if l.Memory > 0 {
-		r.MemoryLimitInBytes, r.MemorySwapLimitInBytes = l.Memory, l.Memory
+		r.MemoryLimitInBytes, r.MemorySwapLimitInBytes = l.Memory, memoryAndSwap(l.Memory)
 	}
 	r.Unified = pidsMax(l.Pids)
 	if l.Pids == 0 && recorded.Pids > 0 {

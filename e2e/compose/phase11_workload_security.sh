@@ -14,7 +14,8 @@
 #     container's TERM trap runs (a zero timeout kills it before the trap can);
 #   - a memory limit below the floor is refused at apply;
 #   - cpu_limit_millicores / memory_limit_bytes reach the container's own cgroup
-#     (cpu.max, memory.max, and memory.swap.max 0 where the node has the file);
+#     (cpu.max, memory.max, and memory.swap.max 0 where the node has the file; the
+#     youki here, 0.6.0, is one that leaves it at max if memory+swap is the limit);
 #   - changing a limit is applied in place: the same process keeps running and
 #     sees the new memory.max; lifting the limits sets memory.max back to "max"; its
 #     oom_score_adj stays 1000;
