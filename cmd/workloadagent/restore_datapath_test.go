@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,5 +160,69 @@ func TestRebootWithoutControlPlaneStartsPodContainers(t *testing.T) {
 	}
 	if len(rt.starts) != 1 {
 		t.Fatalf("starts %v: the container was restarted for an egress change", rt.starts)
+	}
+}
+
+// slotDatapath is the object fixture's datapath (netdp_objects_test.go) as the endpoint sync
+// sees it: a pod is ready once a SetEndpoints carried it, and SetEndpoints is what makes the
+// datapath know the node's pods, as it is in netdp.
+type slotDatapath struct {
+	*fakeLoader
+	synced map[string]netip.Addr // sandbox ID -> pod IP, from the last SetEndpoints
+}
+
+func (d *slotDatapath) SetLocalAddrs([]netip.Addr) error     { return nil }
+func (d *slotDatapath) DropAdoptedRemote()                   {}
+func (d *slotDatapath) SweepSNAT() (netdp.SweepStats, error) { return netdp.SweepStats{}, nil }
+func (d *slotDatapath) Confirm(uint64) error                 { return nil }
+func (d *slotDatapath) LocalReady(string) error              { return nil }
+func (d *slotDatapath) Ports() ([]string, error)             { return nil, nil }
+
+func (d *slotDatapath) SetEndpoints(eps []workload.Endpoint) error {
+	d.synced = map[string]netip.Addr{}
+	for _, ep := range eps {
+		d.synced[ep.SandboxID] = ep.PodIP
+	}
+	d.noPods = false // the datapath knows the node's pods from here on
+	return nil
+}
+
+func (d *slotDatapath) PodReady(sandboxID string, podIP netip.Addr) error {
+	if ip, ok := d.synced[sandboxID]; !ok || ip != podIP {
+		return errors.New("pod not in the datapath")
+	}
+	return nil
+}
+
+// An embedded object standing in for a refused one waits for the node's pods, and it is the
+// agent's endpoint sync that tells the datapath about them: newEndpointSync wires
+// netdpObjects.endpointsSet into it, so what an earlier agent pinned is replaced at the first
+// sync of a restored agent, not left running until somebody restarts it.
+func TestEndpointSyncReplacesAPinnedDatapath(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	// The stand-in is due, and waits: the selected object is refused, an earlier agent's
+	// datapath runs, and this process does not know the node's pods (the state
+	// TestStandInForANewerDatapath opens with).
+	f := newSlotFixture(t)
+	f.dp.embedded, f.dp.failOn, f.dp.undriven = "own", "new", true
+	f.dp.running, f.dp.unknown, f.dp.noPods = "pinned", []string{"netdp_future"}, true
+	if err := f.mgr.Sync(netdpSet("netdp.o", "new")); err == nil || !strings.Contains(err.Error(), "runs on") {
+		t.Fatalf("Sync = %v; want the pinned datapath kept while the pods are unknown", err)
+	}
+
+	dp := &slotDatapath{fakeLoader: f.dp}
+	rt := &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}
+	engine := newEngine(rt, dp, nil)
+	defer engine.Close()
+	if err := engine.Apply(ctx, []workload.Spec{{Name: "web", Image: "a:1", Network: workload.NetworkPod}}); err != nil {
+		t.Fatal(err)
+	}
+	newEndpointSync(engine, dp, nil, f.objects, logger).run(ctx)
+	if f.dp.running != "own" {
+		t.Fatalf("running %q: want the embedded object to stand in for the refused one", f.dp.running)
+	}
+	if len(rt.starts) != 1 {
+		t.Fatalf("starts %v: want the pod-network container started on the object that stands in", rt.starts)
 	}
 }

@@ -186,7 +186,7 @@ func main() {
 	}
 	local := newLocalSync(logger)
 	defer local.close()
-	epSync := &endpointSync{engine: engine, dp: dp, local: local, logger: logger, endpointsSet: objects.endpointsSet}
+	epSync := newEndpointSync(engine, dp, local, objects, logger)
 	remote := &remoteSync{dp: dp, logger: logger}
 
 	// Periodic converge: honour restart=always + heal crashed sandboxes using the
@@ -476,6 +476,14 @@ type endpointSync struct {
 	hasEps bool
 
 	confirms confirmations
+}
+
+// newEndpointSync is the agent's endpoint sync: it tells dp of the node's pods, and
+// objects is the one that decides what object dp runs with them. An embedded object
+// standing in for a refused one waits for that sync (netdpObjects.standInDue), so
+// wiring objects.endpointsSet is what replaces a datapath an earlier agent pinned.
+func newEndpointSync(engine *workload.Engine, dp endpointDatapath, local *localSync, objects *netdpObjects, logger *slog.Logger) *endpointSync {
+	return &endpointSync{engine: engine, dp: dp, local: local, logger: logger, endpointsSet: objects.endpointsSet}
 }
 
 // synced is the pods the datapath was last synced with; ok is false before the
