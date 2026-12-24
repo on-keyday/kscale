@@ -424,6 +424,19 @@ func TestRuntimeHandlerIsNotSentToAnOlderAgent(t *testing.T) {
 	}
 }
 
+// Nor does a container go without its AppArmor profile to an agent that would run it
+// under the runtime's default one.
+func TestApparmorProfileIsNotSentToAnOlderAgent(t *testing.T) {
+	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Image: "img", ApparmorProfile: "kscale-nested"}
+	spec := ContainerSpecOf(item, nil)
+	if spec.ApparmorProfile != "kscale-nested" {
+		t.Fatalf("spec = %+v", spec)
+	}
+	if reason, withheld := ContainerWithheld(spec, LegacyContainerSpecFields()); !withheld || !strings.Contains(reason, "apparmor_profile") {
+		t.Fatalf("withheld %v: %q", withheld, reason)
+	}
+}
+
 // An agent without the seccomp field runs every container unconfined: a
 // container that declares just that is sent to it, one that declares the filter
 // is not.
