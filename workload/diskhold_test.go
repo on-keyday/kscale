@@ -217,6 +217,41 @@ func TestDiskHoldIsSavedBeforeTheStop(t *testing.T) {
 	}
 }
 
+// The agent ends while it stops the container, which goes on for a while: the next agent has
+// not measured anything yet, and must not take that for a container within its limit.
+func TestDiskHoldOfAStopThatWasCutOff(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "holds.json")
+	b := newDiskBed(t)
+	WithDiskHoldRecord(record)(b.e)
+	b.applySpec(stopSpec(1))
+	b.layer(5 * mib)
+	id := b.status().ContainerID
+	b.f.stats[id].WritableLayer.Timestamp = b.clock.UnixNano()
+	b.f.stopErr = errors.New("the agent ended")
+	b.measure()
+	if err := b.e.Converge(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	b.f.stopErr = nil
+
+	next := NewEngine(b.f, nil, WithVolumeRoot(b.e.volumeRoot), WithDiskHoldRecord(record))
+	t.Cleanup(next.Close)
+	next.now = func() time.Time { return b.clock }
+	b.e, b.m = next, NewDiskMeter(next, b.f, time.Minute, nil)
+	b.applySpec(stopSpec(1))
+	if st := b.status(); st.State != "RUNNING" || st.ContainerID != id {
+		t.Fatalf("status = %+v, want it to run until it is measured", st)
+	}
+	if holds, err := readDiskHolds(record); err != nil || holds["web"] == nil {
+		t.Fatalf("the record before the first pass: %v, %v", holds, err)
+	}
+	b.f.byName("web").State = criapi.ContainerState_CONTAINER_EXITED
+	b.f.stats = map[string]*criapi.ContainerStats{}
+	b.applySpec(stopSpec(1))
+	b.wantHeld(b.status(), id, "")
+	b.wantHeld(b.pass(), id, "apply it again")
+}
+
 func TestDiskStopThatFails(t *testing.T) {
 	b := newDiskBed(t)
 	b.applySpec(stopSpec(1))

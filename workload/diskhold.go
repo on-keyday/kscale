@@ -138,6 +138,11 @@ func (e *Engine) holdForDisk(ctx context.Context, spec Spec, ctr *criapi.Contain
 		if ctr.State == criapi.ContainerState_CONTAINER_UNKNOWN {
 			layer = max(layer, h.heldLayer(spec, ctr))
 		}
+		if s, _ := e.diskNow(); s == nil && h != nil && h.ContainerID == ctr.Id {
+			// Its stop failed, or the agent ended in it. Without a measurement it is not
+			// known to be within the limit: should it end now, it is still held.
+			return false, nil
+		}
 		c := e.countDisk(spec, layer)
 		if c.used <= spec.DiskLimitBytes {
 			drop() // a stop that failed, and is no longer needed
