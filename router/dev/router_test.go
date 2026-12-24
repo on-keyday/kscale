@@ -968,7 +968,9 @@ func TestSetConnection(t *testing.T) {
 		{"other host", conn{"h1", "u", "p"}, conn{"h2", "v", ""}, conn{"h1", "u", "p"}, true},
 		{"other host with password", conn{"h1", "u", "p"}, conn{"h2", "", "q"}, conn{"h2", "u", "q"}, false},
 		{"no password yet", conn{"h1", "u", ""}, conn{"h2", "", ""}, conn{"h2", "u", ""}, false},
-		{"password from a flag", conn{"", "", "p"}, conn{"h1", "u", ""}, conn{"h1", "u", "p"}, false},
+		{"password without a host", conn{"", "", "p"}, conn{"h1", "u", ""}, conn{"", "", "p"}, true},
+		{"password without a host, replaced", conn{"", "", "p"}, conn{"h1", "u", "q"}, conn{"h1", "u", "q"}, false},
+		{"password without a host, user only", conn{"", "", "p"}, conn{"", "u", ""}, conn{"", "u", "p"}, false},
 	} {
 		c := NewClient(tc.have.host, tc.have.user, tc.have.pass)
 		err := c.SetConnection(tc.set.host, tc.set.user, tc.set.pass)

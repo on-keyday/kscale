@@ -28,7 +28,7 @@ type ActionArg struct {
 	// BoundTo, on a sensitive field of a generated store, names the scalar fields that
 	// say where the secret is sent (a router password: hostname). An apply that leaves
 	// the secret empty and changes one of them is refused, instead of keeping the stored
-	// secret and handing it to the new destination.
+	// secret and handing it to the new destination. Anywhere else it stops generation.
 	BoundTo []string `json:"bound_to,omitempty"`
 	// PolicyValue names a package-qualified Go func (e.g. "openport.PolicyPorts",
 	// the package listed in gatePolicyValueImports) that the generated gate runs
@@ -442,12 +442,35 @@ type PeeringSpec struct {
 func (d *Definition) ExpandResourceSchemas() {
 	for i := range d.Resources {
 		r := &d.Resources[i]
+		checkBoundTo(r)
 		if r.Schema == nil {
 			continue
 		}
 		// Synthesized CRUD goes first; any hand-written actions (custom
 		// operations on the resource) follow.
 		r.Actions = append(synthesizeCRUD(r.Name, r.Schema), r.Actions...)
+	}
+}
+
+// checkBoundTo stops generation for a bound_to that nothing would enforce: only the apply
+// of a generated store does, for its sensitive fields (emitKeepSensitive).
+func checkBoundTo(r *ResourceTemplate) {
+	check := func(where string, fields []ActionArg, enforced bool) {
+		for _, f := range fields {
+			if len(f.BoundTo) > 0 && !(enforced && f.Sensitive) {
+				panic(fmt.Errorf("resource %q: %s %q has bound_to, which works only on a sensitive schema field of a generated_store", r.Name, where, f.Name))
+			}
+		}
+	}
+	if r.Schema != nil {
+		check("field", r.Schema.Fields, r.Schema.GeneratedStore)
+		check("delete_response field", r.Schema.DeleteResponse, false)
+	}
+	for _, a := range r.Actions {
+		check("action "+a.Name+": arg", a.Args, false)
+		if a.Response != nil {
+			check("action "+a.Name+": response field", a.Response.Fields, false)
+		}
 	}
 }
 

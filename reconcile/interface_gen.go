@@ -43,6 +43,7 @@ func Interface(ctx context.Context, store InterfaceDesired, broker *dpbroker.Bro
 			}
 		}
 		if best == nil {
+			status.clearUntargeted("interface", p.CommonName(), gen)
 			return
 		}
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))

@@ -33,11 +33,20 @@ meanwhile: Running does not mean that the name is published.
 After a change of `dns_config`'s domain or zone, the records of the old name stay, and
 kscale no longer looks after them: delete them by hand.
 
+**Deleting `dns_config` leaves the records too.** The agents are not told: one that runs
+keeps the domain, zone and token it has, and goes on publishing and withdrawing VIPs with
+them. Once it restarts it has no zone and no token and cannot start, so nothing looks after
+the records any more. To take the name down, delete the VIPs first, while an agent runs, or
+delete the records by hand.
+
 **The API token:** a `dns-config` apply without `api_token` keeps the stored one, and says
 so (`secret_status`: `api_token=kept`; `api_token=none` means that none is stored). To take
 it out of the control plane, delete the entry and apply it again without the token. Agents
 that run keep the token until they restart, and older backups of the control plane still
-hold it, so revoke a leaked token at Cloudflare.
+hold it, so revoke a leaked token at Cloudflare. An agent that restarts while the entry has
+no token cannot start (`api token is not set`): the records stay as they are, and VIPs are
+neither published nor withdrawn. Apply the entry with a token, then run `node start` for the
+node: after a few failed starts the control plane does not try again by itself.
 
 **Upgrade:** an agent from before this behaviour deletes records whose name ends with
 the domain, whoever made them: all of them at `node stop`, and at its start those that

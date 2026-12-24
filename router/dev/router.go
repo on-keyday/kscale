@@ -96,11 +96,15 @@ func (c *Client) SetPassword(pass string) {
 // SetConnection は接続先と認証情報をまとめて設定します。空の値は、今の値のままにします。
 // ただし、host が別のルーターに変わるのに password が空なら、何も変えずに拒否します。
 // 今の password を新しい host に送ると、password を知らずに host だけを設定できる人が、
-// 自分の host で受け取れてしまうためです。
+// 自分の host で受け取れてしまうためです。host が決まらないうちに設定された password
+// (--router-host の無い --router-pass など) も、どのルーターのものか分からないので同じです。
 func (c *Client) SetConnection(host, user, pass string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if host != "" && c.Host != "" && host != c.Host && pass == "" && c.Password != "" {
+	if host != "" && host != c.Host && pass == "" && c.Password != "" {
+		if c.Host == "" {
+			return fmt.Errorf("router client: the present password was set without a host, and is not sent to %s, which came without a password: set the password too (or start the router agent with --router-host next to --router-pass)", host)
+		}
 		return fmt.Errorf("router client: the host changes from %s to %s without a password, and the present one is not sent to another host: set the password too (or restart the router agent, without --router-pass, to drop it)", c.Host, host)
 	}
 	if host != "" {

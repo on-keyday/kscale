@@ -42,6 +42,7 @@ func WorkloadNetdpObject(ctx context.Context, store WorkloadNetdpObjectDesired, 
 			}
 		}
 		if best == nil {
+			status.clearUntargeted("workload_netdp_object", p.CommonName(), gen)
 			return
 		}
 		c := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))

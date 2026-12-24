@@ -81,7 +81,7 @@ func (s *routerService) SetRouterPassword(ctx context.Context, req *pb.RouterSer
 // ApplyConfig is the combined setter the router_config resource's reconcile drives:
 // it applies hostname / username / password in one call. An empty field leaves that
 // setting unchanged (so a config that omits a value doesn't wipe it), but another hostname
-// without a password is refused (dev.Client.SetConnection). The password is never logged.
+// without a password is refused while there is one (dev.Client.SetConnection). The password is never logged.
 func (s *routerService) ApplyConfig(ctx context.Context, req *pb.RouterServiceApplyConfigRequest) (*wkt.Empty, error) {
 	if err := s.client.SetConnection(req.Hostname, req.Username, req.Password); err != nil {
 		return nil, err
@@ -98,9 +98,9 @@ func main() {
 	requireCAPin := client.RequireCAPinFlag(fs)
 	keyStore := client.KeyStoreFlag(fs)
 	node := fs.String("node", "node1", "this router node's name")
-	host := fs.String("router-host", "", "managed router host (0 = wait for control-plane config)")
+	host := fs.String("router-host", "", "managed router host (empty = wait for control-plane config)")
 	user := fs.String("router-user", "", "managed router username")
-	pass := fs.String("router-pass", "", "managed router password")
+	pass := fs.String("router-pass", "", "managed router password; used only for --router-host, not for another host the control plane sends without a password")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
 	_ = fs.Parse(os.Args[1:])
@@ -117,6 +117,9 @@ func main() {
 	}
 	if *pass != "" {
 		ctrl.Client().SetPassword(*pass)
+		if *host == "" {
+			logger.Warn("--router-pass without --router-host is not used: name the router it is for, or put the password in the router_config entry")
+		}
 	}
 
 	if err := dataplane.Run(ctx, dataplane.Config{

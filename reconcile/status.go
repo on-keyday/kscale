@@ -171,6 +171,15 @@ func (s *Status) ClearFailureIfUnchanged(resource, node string, gen uint64, was 
 	return true
 }
 
+// clearUntargeted is for a push of generation gen that found nothing in the desired state
+// for node: a failure recorded for an older state is about an entry that is gone, and would
+// stay in ErrorsForNode and the node start gate with no later push to replace it.
+func (s *Status) clearUntargeted(resource, node string, gen uint64) {
+	if e, ok := s.Get(resource, node); ok && !e.OK {
+		s.ClearFailureIfUnchanged(resource, node, gen, e)
+	}
+}
+
 // ClearNode drops a node's push outcomes — called when it disconnects, so its last
 // (now stale) reconcile results don't linger in ResourceError / ErrorsForNode. A
 // Pending entry stays: it is about a change the node has yet to receive, which a

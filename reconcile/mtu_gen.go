@@ -42,6 +42,7 @@ func Mtu(ctx context.Context, store MtuDesired, broker *dpbroker.Broker, status 
 			}
 		}
 		if best == nil {
+			status.clearUntargeted("mtu", p.CommonName(), gen)
 			return
 		}
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))

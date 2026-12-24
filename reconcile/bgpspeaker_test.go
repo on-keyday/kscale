@@ -254,6 +254,32 @@ func TestBgpSpeakersKeyNotShown(t *testing.T) {
 			t.Fatalf("peer %s with a blank key: %v, want refused %v", peer, err, refused)
 		}
 	}
+	// With tcp_auth off too, and there the error names a way out that is not refused as well.
+	off := args
+	off.TcpAuth = ""
+	if _, err := svc.Apply(ctx, &off); err != nil {
+		t.Fatal(err)
+	}
+	off.Peer = "203.0.113.9"
+	if _, err := svc.Apply(ctx, &off); err == nil || !strings.Contains(err.Error(), "tcp_auth is off") || strings.Contains(err.Error(), key) {
+		t.Fatalf("another peer with tcp_auth off and a stored key: %v", err)
+	}
+	wayOut := off
+	wayOut.TcpAuth, wayOut.TcpAuthKey = "md5", "another"
+	if _, err := svc.Apply(ctx, &wayOut); err != nil {
+		t.Fatalf("with a new key: %v", err)
+	}
+	if _, err := svc.Delete(ctx, &pbaccess.ResourceBgpSpeakerActionDeleteArgsDTO{Node: off.Node}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Apply(ctx, &off); err != nil {
+		t.Fatalf("after a delete: %v", err)
+	}
+	back := args
+	back.TcpAuthKey = key
+	if _, err := svc.Apply(ctx, &back); err != nil {
+		t.Fatal(err)
+	}
 	got, err := svc.Get(ctx, &pbaccess.ResourceBgpSpeakerActionGetArgsDTO{Node: "l4lb/*"})
 	if err != nil || got.TcpAuth != "md5" || got.GtsmHops != 1 {
 		t.Fatalf("get: %+v, %v", got, err)

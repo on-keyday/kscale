@@ -107,9 +107,7 @@ func NodeFile(ctx context.Context, store NodeFileDesired, certs EdgeCertificateD
 			// CN, so a reconnect leaves an older connection's push free to record its own
 			// failure at the generation this push read, and a clear that ignores what the
 			// node's entry says by now would record over it.
-			if e, ok := status.Get("node_file", p.CommonName()); ok && !e.OK {
-				status.ClearFailureIfUnchanged("node_file", p.CommonName(), gen, e)
-			}
+			status.clearUntargeted("node_file", cn, gen)
 			return
 		}
 		var fails []string

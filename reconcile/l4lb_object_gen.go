@@ -42,6 +42,7 @@ func L4LbObject(ctx context.Context, store L4LbObjectDesired, broker *dpbroker.B
 			}
 		}
 		if best == nil {
+			status.clearUntargeted("l4lb_object", p.CommonName(), gen)
 			return
 		}
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))

@@ -168,6 +168,37 @@ func TestStoreKeepsEmptySensitiveField(t *testing.T) {
 	gen(ActionArg{Type: "string"})
 }
 
+// bound_to where nothing reads it would look like a protection that is not there.
+func TestBoundToIsNotIgnored(t *testing.T) {
+	bound := ActionArg{Name: "key", Type: "string", Sensitive: true, BoundTo: []string{"host"}}
+	plain := bound
+	plain.Sensitive = false
+	schema := func(generated bool, f ActionArg) *ResourceSchema {
+		return &ResourceSchema{Key: "name", Declarative: true, GeneratedStore: generated, Verbs: []string{"apply", "delete"}, SecretStatusAfter: "revision",
+			Fields: []ActionArg{{Name: "name", Type: "string"}, {Name: "host", Type: "string"}, f}}
+	}
+	for name, tc := range map[string]struct {
+		r    ResourceTemplate
+		stop bool
+	}{
+		"generated store":     {ResourceTemplate{Name: "cred", Schema: schema(true, bound)}, false},
+		"hand-written store":  {ResourceTemplate{Name: "cred", Schema: schema(false, bound)}, true},
+		"not sensitive":       {ResourceTemplate{Name: "cred", Schema: schema(true, plain)}, true},
+		"arg of an action":    {ResourceTemplate{Name: "cred", Actions: []Action{{Name: "send", Args: []ActionArg{bound}}}}, true},
+		"field of a response": {ResourceTemplate{Name: "cred", Actions: []Action{{Name: "send", Response: &ActionResponse{Fields: []ActionArg{bound}}}}}, true},
+	} {
+		func() {
+			defer func() {
+				err, _ := recover().(error)
+				if stopped := err != nil && strings.Contains(err.Error(), "bound_to"); stopped != tc.stop {
+					t.Errorf("%s: %v, want stopped %v", name, err, tc.stop)
+				}
+			}()
+			(&Definition{ResourceFile: ResourceFile{Resources: []ResourceTemplate{tc.r}}}).ExpandResourceSchemas()
+		}()
+	}
+}
+
 // schema.delivery adds pushed_to and pending_on after apply's object fields
 // (get keeps the object alone), and the store fills them through its Delivery
 // hook. It needs a reconciled generated store.

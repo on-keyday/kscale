@@ -69,12 +69,18 @@ func Check(req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO, hasKey bool) (str
 
 // Apply checks the declaration and stores it with the peer in canonical form.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerActionApplyArgsDTO) (*pbaccess.ResourceBgpSpeakerActionApplyResponseDTO, error) {
-	hasKey := slices.ContainsFunc(s.Handlers.Desired(), func(e *pbaccess.ResourceBgpSpeakerActionGetResponseDTO) bool {
+	entries := s.Handlers.Desired()
+	i := slices.IndexFunc(entries, func(e *pbaccess.ResourceBgpSpeakerActionGetResponseDTO) bool {
 		return e.Node == req.Node && e.TcpAuthKey != ""
 	})
-	peer, err := Check(req, hasKey)
+	peer, err := Check(req, i >= 0)
 	if err != nil {
 		return nil, err
+	}
+	// The store refuses this too (bound_to), but tells to set a key, which Check refuses
+	// while tcp_auth is off.
+	if i >= 0 && req.TcpAuth == "" && peer != entries[i].Peer {
+		return nil, fmt.Errorf("bgp_speaker %s: peer changes, and the entry still has the tcp_auth_key of peer %s although tcp_auth is off: turning tcp_auth on again would use that key with the new peer. Delete the entry, which forgets the key, and apply it again (in between the l4lb announces no route, or by a wider entry); or set tcp_auth %q with a new tcp_auth_key", req.Node, entries[i].Peer, speaker.TCPAuthMD5)
 	}
 	cp := *req
 	cp.Peer = peer

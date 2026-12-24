@@ -241,7 +241,10 @@ func emitPerNodeController(w *Writer, r *ResourceTemplate, svc, reqType, reqFiel
 			})
 			w.Printf("}\n")
 			w.Printf("if best == nil {\n")
-			w.Indented(func(w *Writer) { w.Printf("return\n") })
+			w.Indented(func(w *Writer) {
+				w.Printf("status.clearUntargeted(%q, p.CommonName(), gen)\n", r.Name)
+				w.Printf("return\n")
+			})
 			w.Printf("}\n")
 			w.Printf("c := pb.New%sClient(rpc.NewTrsfStreamSource(p.Streams(), logger))\n", rec.Service)
 			w.Printf("_, err := c.%s(ctx, &%s{%s})\n", rec.Method, reqType, reqArgs)

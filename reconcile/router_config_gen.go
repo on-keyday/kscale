@@ -42,6 +42,7 @@ func RouterConfig(ctx context.Context, store RouterConfigDesired, broker *dpbrok
 			}
 		}
 		if best == nil {
+			status.clearUntargeted("router_config", p.CommonName(), gen)
 			return
 		}
 		c := pb.NewRouterServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))

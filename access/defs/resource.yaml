@@ -2206,9 +2206,17 @@ resources:
     # the audit say so; a field left out other than the password becomes empty. With
     # another hostname an empty password is refused, so that who does not know the
     # password cannot have it sent to a host of their own (bound_to; the agent refuses
-    # the same; one from before this check does not, for an entry that is new to the
-    # control plane, so upgrade the router agents first). Delete the entry to make the
-    # control plane forget the password; a running agent keeps it until it restarts, so change a leaked one at the router.
+    # the same, also for a --router-pass given without --router-host, which belongs to no
+    # host). An agent from before these checks has neither, so upgrade the router agents
+    # first; before that, give one that runs with --router-pass alone its --router-host,
+    # or put the password in the entry, or the upgraded agent refuses the entry. Delete
+    # the entry to make the control plane forget the password; a running agent keeps it until it restarts, so change a leaked one at the router.
+    # Deleting a node's entry does not leave the node without one if a wider entry
+    # ("router/*" or "*") matches it: that one is pushed at once, and the agent then
+    # manages that router with that password. If that one has another hostname and no
+    # password, an agent that has a password refuses it and stays with the router it has;
+    # the delete does not say so, the node's reconcile_errors do. With no other entry
+    # nothing is pushed, and a running agent goes on with what it has.
     - name: router_config
       description: A managed router's desired connection config (per-node; reconciled via RouterService.ApplyConfig)
       command_name: router-config
