@@ -67,11 +67,40 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 }
 
 func TestLoadMissingFileIsNoError(t *testing.T) {
-	m := NewManager(filepath.Join(t.TempDir(), "absent.dat"), testKeys(), discardLogger())
+	path := filepath.Join(t.TempDir(), "absent.dat")
+	m := NewManager(path, testKeys(), discardLogger())
 	m.Register("x", &fakeStore{data: map[string]string{}})
 	if err := m.Load(); err != nil {
 		t.Fatalf("missing file should not error: %v", err)
 	}
+	if err := (Keys{}).Check(path); err != nil {
+		t.Fatalf("missing file, Check: %v", err)
+	}
+}
+
+// A desired.dat that is a link to a place that is not there — the mount behind it has not
+// happened yet — is not an absent file. Load stops instead of starting the control plane with
+// an empty desired state, whose first save would rename a plain file over the link and leave
+// what it points at out of reach.
+func TestLoadRefusesADanglingLink(t *testing.T) {
+	const target = "not-mounted/desired.dat"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "desired.dat")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(path, testKeys(), discardLogger())
+	store := &fakeStore{data: map[string]string{"vip": "192.0.2.1"}}
+	m.Register("x", store)
+	err := m.Load()
+	if err == nil {
+		t.Fatal("a link to a file that is not there loaded as no desired state")
+	}
+	t.Logf("%v", err)
+	if store.data["vip"] != "192.0.2.1" {
+		t.Errorf("the store was changed by a load that failed: %v", store.data)
+	}
+	wantLink(t, path, target)
 }
 
 func TestSaveSkipsUnchanged(t *testing.T) {

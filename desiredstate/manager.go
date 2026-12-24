@@ -68,7 +68,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -244,19 +243,17 @@ func (m *Manager) logLost(paths []string) {
 }
 
 // Load decrypts the persisted desired state and restores it into every registered
-// store. A missing file is not an error (first boot). Must run before serving so the
-// reconcile loops push the restored desired as nodes connect. A file in a format newer
-// than FormatVersion is an error, and nothing is restored.
+// store. A missing file is not an error (first boot); a path that is there but leads to
+// nothing is (file.go's notThere: a link to a place that is not mounted yet). Must run
+// before serving so the reconcile loops push the restored desired as nodes connect. A file
+// in a format newer than FormatVersion is an error, and nothing is restored.
 func (m *Manager) Load() error {
-	if _, err := os.Stat(m.path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
 	data, current, err := ReadFile(m.path, m.keys)
 	if err != nil {
-		return fmt.Errorf("load desired state %s: %w", m.path, err)
+		if err := notThere(m.path, err); err != nil {
+			return fmt.Errorf("load desired state: %w", err) // it names the file itself
+		}
+		return nil // first boot: there is no desired state to restore
 	}
 	var blob map[string]json.RawMessage
 	if err := json.Unmarshal(data, &blob); err != nil {

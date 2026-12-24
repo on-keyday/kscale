@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 
 	castorage "github.com/on-keyday/kscale/ca/storage"
@@ -90,14 +91,41 @@ func (k Keys) find(h *filewire.Header) (Key, error) {
 	return Key{}, fmt.Errorf("%w: it needs the key with id %x; the keys here: %s", ErrWrongKey, h.KeyId, strings.Join(have, ", "))
 }
 
-// Check reports whether k has the key that the file at path names. It returns nil for a
-// file that does not exist or has no header, and does not decrypt anything.
-func (k Keys) Check(path string) error {
-	b, err := castorage.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+// notThere says what a failure to read the file at path means for a caller that takes a
+// missing desired state as nothing to load: nil when the path is truly not there, an error
+// when the path is there and what it leads to is not.
+//
+// That second case is a link to a place that is not there — the volume desired.dat lives on
+// has not been mounted yet, or was never made. It reads as "no such file" exactly as an
+// absent path does, and telling the two apart is what keeps the state: the control plane
+// would start with an empty desired state, and the first save (castorage.saveToFile renames a
+// new file over the path) would turn the link into a plain file holding that empty state,
+// leaving what the link pointed at out of reach. cmd/controlplane's secretFromFile checks the
+// key files the same way, so that a key is never made in place of one that is only unreadable.
+func notThere(path string, readErr error) error {
+	if !errors.Is(readErr, fs.ErrNotExist) {
+		return readErr
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
+	}
+	target, err := os.Readlink(path)
+	if err != nil {
+		return fmt.Errorf("%s is there, but reading it says there is no such file: %w", path, readErr)
+	}
+	return fmt.Errorf("%s is a link to %s, which is not there: the desired state may sit behind a mount that has "+
+		"not happened yet. It is not read, and nothing is written over the link: %w", path, target, readErr)
+}
+
+// Check reports whether k has the key that the file at path names. It returns nil for a
+// file that does not exist or has no header, and does not decrypt anything. A path that is
+// there but leads to nothing is an error, not a file that does not exist (notThere).
+func (k Keys) Check(path string) error {
+	b, err := castorage.ReadFile(path)
+	if err != nil {
+		return notThere(path, err)
 	}
 	h, _, err := parseHeader(b)
 	if err == nil && h != nil {

@@ -34,6 +34,16 @@ func write(t *testing.T, b []byte) string {
 	return p
 }
 
+// wantLink checks that path is still the link it was made to be. A save that went through in
+// place of the link would make it a plain file.
+func wantLink(t *testing.T, path, target string) {
+	t.Helper()
+	to, err := os.Readlink(path)
+	if err != nil || to != target {
+		t.Errorf("%s is no longer a link to %s: %q, %v", path, target, to, err)
+	}
+}
+
 // sealed returns a file with content under key.
 func sealed(t *testing.T, content string, key Key) []byte {
 	t.Helper()
@@ -209,5 +219,27 @@ func TestKeysCheck(t *testing.T) {
 	}
 	if err := (Keys{}).Check(write(t, []byte("no header"))); err != nil {
 		t.Error(err)
+	}
+}
+
+// A link to a place that is not there is not a file that is not there. Check says so, and the
+// link is left for whatever belongs behind it; a save that treated the link as "no file" would
+// make it a plain file and leave what it points at out of reach. cmd/controlplane checks its
+// key files the same way (secret_keys.go's secretFromFile).
+func TestKeysCheckRefusesADanglingLink(t *testing.T) {
+	for _, target := range []string{"not-mounted/desired.dat", "desired.dat"} { // behind a mount that is not there, or itself
+		dir := t.TempDir()
+		p := filepath.Join(dir, "desired.dat")
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+		err := Keys{Current: testKey(1, "current"), CASecret: testKey(2, "ca").Secret}.Check(p)
+		if err == nil {
+			t.Errorf("%s -> %s: no error: the control plane would take it for an absent file", p, target)
+			continue
+		}
+		t.Logf("%s -> %s: %v", p, target, err)
+		wantOnly(t, err, nil) // it is not that the key or the file is wrong
+		wantLink(t, p, target)
 	}
 }
