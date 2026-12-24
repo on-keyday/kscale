@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/service/container"
 	"github.com/on-keyday/kscale/workload"
 )
@@ -205,19 +206,40 @@ func TestApplyReportsWithheldContainer(t *testing.T) {
 	}
 }
 
-// The apply of a container that a node was sent without its DNS names says so.
-func TestApplyReportsNamesLeftOut(t *testing.T) {
-	s := &container.Service{Handlers: container.New(), NamesLeftOut: func(name string) []string {
-		if name == "named" {
-			return []string{"workload/n1: E"}
+// The apply of a container that a node was sent without its DNS names succeeds and says
+// so, beside the capacity notes; the warning is not stored. If another node was not sent
+// the container at all, the apply fails, and its error has both.
+func TestApplyWarnsOfNamesLeftOut(t *testing.T) {
+	const warning = "sent to 1 node(s) without the DNS names in its egress: workload/n1: E"
+	var withheld []string
+	s := &container.Service{Handlers: container.New(),
+		Withheld: func(string) []string { return withheld },
+		NamesLeftOut: func(name string) []string {
+			if name == "named" {
+				return []string{"workload/n1: E"}
+			}
+			return nil
+		},
+		Nodes:    func() map[string]string { return map[string]string{"n1": "workload"} },
+		HostSpec: func(string) *pbstat.HostSpecStat { return &pbstat.HostSpecStat{CpuCount: 1, MemoryTotal: 1 << 30} }}
+	apply := func(name string) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
+		return s.Apply(context.Background(), &pbaccess.ResourceContainerActionApplyArgsDTO{Name: name, Node: "*", Image: "img", MemoryLimitBytes: 2 << 30})
+	}
+	resp, err := apply("named")
+	if err != nil || len(resp.ApplyWarnings) != 1 || !strings.Contains(resp.ApplyWarnings[0], warning) || len(resp.CapacityNotes) == 0 {
+		t.Errorf("named: %+v, %v", resp, err)
+	}
+	if resp, err := apply("plain"); err != nil || len(resp.ApplyWarnings) != 0 {
+		t.Errorf("plain: %+v, %v", resp, err)
+	}
+	for _, it := range s.Desired() {
+		if len(it.ApplyWarnings) != 0 {
+			t.Errorf("%s is stored with warnings %q", it.Name, it.ApplyWarnings)
 		}
-		return nil
-	}}
-	for name, want := range map[string]string{"named": "sent to 1 node(s) without the DNS names in its egress: workload/n1: E", "plain": ""} {
-		_, err := s.Apply(context.Background(), &pbaccess.ResourceContainerActionApplyArgsDTO{Name: name, Node: "*", Image: "img"})
-		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
-			t.Errorf("%s: %v, want %q", name, err, want)
-		}
+	}
+	withheld = []string{"workload/n2: W"}
+	if _, err := apply("named"); err == nil || !strings.Contains(err.Error(), "not sent to 1 node(s): workload/n2: W") || !strings.Contains(err.Error(), warning) {
+		t.Errorf("withheld from another node: %v", err)
 	}
 }
 

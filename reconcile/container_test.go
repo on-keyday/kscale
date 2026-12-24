@@ -600,3 +600,47 @@ func TestEgressNamesAreLeftOutForAnOlderAgent(t *testing.T) {
 		t.Errorf("the declaration was changed: %q", item.Egress)
 	}
 }
+
+// The push records which containers it sent without their names, by the set it sent: a
+// declaration that changes while the push is under way does not change the record. The
+// record goes once the agent knows names.
+func TestPushRecordsNamesLeftOut(t *testing.T) {
+	named := func(egress ...string) *pbaccess.ResourceContainerActionGetResponseDTO {
+		return &pbaccess.ResourceContainerActionGetResponseDTO{Name: "named", Node: "*", Network: workload.NetworkPod, Egress: egress}
+	}
+	withNames := named("dns:198.51.100.53", "tcp:api.example.com:443")
+	store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{"named": withNames}}
+	status := NewStatus()
+	during := named("tcp:203.0.113.0/24:443")
+	send := func(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		store.items["named"] = during
+		return nil
+	}
+	known := fieldsUpTo(identityDirSpecField - 1)
+	containerLoop(context.Background(), store, nil, &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}, status, slog.Default(), fakeAgent{known: known, send: send})
+	record := func() []string { return status.Withheld(ContainerNamesResource, "named") }
+
+	store.apply("other")
+	if w := record(); len(w) != 1 || !strings.Contains(w[0], NoEgressNames) {
+		t.Fatalf("sent without its names, which were taken out during the push: %q", w)
+	}
+	if w := status.Withheld(ContainerNamesResource, "other"); len(w) != 0 {
+		t.Fatalf("other: %q", w)
+	}
+	during = withNames
+	store.apply("other")
+	if w := record(); len(w) != 0 {
+		t.Fatalf("sent as declared, names were added during the push: %q", w)
+	}
+	store.apply("other")
+	if w := record(); len(w) != 1 {
+		t.Fatalf("the next push, without the names: %q", w)
+	}
+	known[identityDirSpecField] = true // the agent is updated
+	store.apply("other")
+	if w := record(); len(w) != 0 {
+		t.Fatalf("after the update: %q", w)
+	}
+}

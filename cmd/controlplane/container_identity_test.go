@@ -26,6 +26,7 @@ import (
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	wire "github.com/on-keyday/kscale/protobuf/wire"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
+	"github.com/on-keyday/kscale/reconcile"
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/workload"
 )
@@ -37,12 +38,18 @@ type identityNodeStub struct {
 	mu    sync.Mutex
 	keys  map[string]ed25519.PrivateKey
 	boots map[string]*ca.BootstrapInfo
+	older bool // answers as an agent from before DNS names in egress
 }
 
 func (s *identityNodeStub) Features(context.Context, *wkt.Empty) (*pb.WorkloadServiceFeaturesResponse, error) {
 	fields, err := pb.KnownFields[pb.WorkloadServiceContainerSpec]()
 	resp := &pb.WorkloadServiceFeaturesResponse{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, f := range fields {
+		if s.older && f.Name == "identity_dir" { // what tells the two apart (ReadsEgressNames)
+			continue
+		}
 		resp.ContainerSpecFields = append(resp.ContainerSpecFields, uint32(f.Number))
 	}
 	return resp, err
@@ -413,6 +420,26 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 	}
 	if _, _, err := dial("container", with(stub.boot("web"))); err == nil {
 		t.Fatal("connected with a deleted container's certificate")
+	}
+	checkNamesLeftOut(ctx, t, containers, stub, nodeCN)
+}
+
+// checkNamesLeftOut: the apply of a container with a DNS name in its egress succeeds, and
+// warns while the node's agent is from before names. The agent is left an older one.
+func checkNamesLeftOut(ctx context.Context, t *testing.T, containers pb.ContainerServiceClient, stub *identityNodeStub, nodeCN string) {
+	t.Helper()
+	for _, older := range []bool{false, true} {
+		stub.mu.Lock()
+		stub.older = older
+		stub.mu.Unlock()
+		resp, err := containers.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "named", Node: nodeCN, Image: "img:1",
+			Network: workload.NetworkPod, Egress: []string{"dns:198.51.100.53", "tcp:api.example.com:443"}})
+		if err != nil {
+			t.Fatalf("older agent %v: %v", older, err)
+		}
+		if w := strings.Join(resp.ApplyWarnings, "\n"); strings.Contains(w, nodeCN+": "+reconcile.NoEgressNames) != older || !older && w != "" {
+			t.Errorf("older agent %v: warnings %q", older, w)
+		}
 	}
 }
 

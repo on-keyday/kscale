@@ -27,6 +27,11 @@ import (
 //
 // Limits that add up to more than a node has are not refused but noted in the
 // response (capacityNotes).
+//
+// A node that was sent the container without the DNS names of its egress is a success
+// with apply_warnings: the container runs there and reaches less than declared, and an
+// error would stop a document at this entry for as long as one node has such an agent.
+// A node that was not sent the container at all is an error (withheldError).
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
 	spec := workload.Spec{
 		Name: req.Name, Image: req.Image, Command: req.Command, Args: req.Args, Env: req.Env,
@@ -80,14 +85,18 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		// an older spec.
 		return resp, withPending(resp, err)
 	}
-	if err := s.withheldError(req.Name); err != nil {
-		resp.PushedTo = withoutWithheld(resp.PushedTo, s.Withheld(req.Name))
-		return resp, withPending(resp, err)
-	}
 	if s.NamesLeftOut != nil {
 		if w := s.NamesLeftOut(req.Name); len(w) > 0 {
-			return resp, withPending(resp, fmt.Errorf("container %q is stored, and sent to %d node(s) without the DNS names in its egress: %s", req.Name, len(w), strings.Join(w, "; ")))
+			resp.ApplyWarnings = []string{fmt.Sprintf("sent to %d node(s) without the DNS names in its egress: %s (see container diff)", len(w), strings.Join(w, "; "))}
 		}
+	}
+	if err := s.withheldError(req.Name); err != nil {
+		resp.PushedTo = withoutWithheld(resp.PushedTo, s.Withheld(req.Name))
+		// A client drops the response of a failed apply, and with it the warnings.
+		for _, w := range resp.ApplyWarnings {
+			err = fmt.Errorf("%w; %s", err, w)
+		}
+		return resp, withPending(resp, err)
 	}
 	resp.CapacityNotes = s.capacityNotes(req.Node)
 	return resp, nil

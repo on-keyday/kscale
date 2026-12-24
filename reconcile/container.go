@@ -659,16 +659,17 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 	pushes := newNodePushes()
 	// The set of p as it is now, stamped with its generation. The same generation before
 	// and after: one generation never names two sets, or the agent could take the word
-	// that one is current for the other.
-	request := func(p *peer.Peer, known ContainerSpecFields) (*pb.WorkloadServiceApplyContainersRequest, map[string]string) {
+	// that one is current for the other. names is namesLeftOut of the same set.
+	request := func(p *peer.Peer, known ContainerSpecFields) (req *pb.WorkloadServiceApplyContainersRequest, withheld, names map[string]string) {
 		for {
 			g := gen()
-			req, withheld := containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
+			desired := store.Desired()
+			req, withheld = containerRequest(desired, func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
 				return broker.MatchSpecificity(item.Node, "workload", p) > 0
 			}, secrets, known)
 			if gen() == g {
 				req.Generation = g
-				return req, withheld
+				return req, withheld, namesLeftOut(req, desired, known)
 			}
 		}
 	}
@@ -684,7 +685,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 			logger.Error("reconcile container: cannot read the agent's spec fields", "node", p.CommonName(), "error", err)
 			return
 		}
-		req, _ := request(p, known)
+		req, _, _ := request(p, known)
 		prepareCtx, cancel := context.WithTimeout(ctx, timing.prepare)
 		node.prepare(prepareCtx, p, req)
 		cancel()
@@ -692,7 +693,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		// changed while prepare waited. A container that is new since then has its own push.
 		// The agent refuses a push older than one it applied (a handler that waited while a
 		// newer push went through), by the request's generation.
-		req, withheld := request(p, known)
+		req, withheld, names := request(p, known)
 		gen = req.Generation
 		// Not before prepare: until the agent has this push, it can match a confirmation
 		// only with the one before.
@@ -715,7 +716,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		// one (the node gone, its record already cleared) must not write a record back.
 		if err == nil {
 			status.SetWithheld("container", p.CommonName(), gen, withheld)
-			status.SetWithheld(ContainerNamesResource, p.CommonName(), gen, namesLeftOut(req, store.Desired(), known))
+			status.SetWithheld(ContainerNamesResource, p.CommonName(), gen, names)
 		}
 		status.Record("container", p.CommonName(), gen, time.Now(), err)
 	})
@@ -756,7 +757,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 			if !ok {
 				return 0, false
 			}
-			now, _ := request(p, last.known)
+			now, _, _ := request(p, last.known)
 			return last.req.Generation, sameSet(last.req, now)
 		}
 		confirmLoop(ctx, timing.confirm, broker, current, node, pushes, func(p *peer.Peer) { q.Push("workload", p) }, logger)

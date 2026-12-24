@@ -106,6 +106,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		obj.CapacityNotes = prev.CapacityNotes
 		obj.Images = prev.Images
 		obj.DiskUsage = prev.DiskUsage
+		obj.ApplyWarnings = prev.ApplyWarnings
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -156,6 +157,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		DiskLimitBytes:     req.DiskLimitBytes,
 		DiskUsage:          obj.DiskUsage,
 		DiskLimitAction:    req.DiskLimitAction,
+		ApplyWarnings:      obj.ApplyWarnings,
 	}
 	h.mu.Unlock()
 	h.notify()

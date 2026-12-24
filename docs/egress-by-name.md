@@ -105,7 +105,8 @@ names. The control plane leaves them out for it and sends each `dns:` server as
   can still resolve names.
 - Nothing is reachable by name on that node, and open connections to learned
   addresses end. `container diff` says so, and so does the container's next
-  `container apply`. The names work again after the update.
+  `container apply`, which succeeds with `apply_warnings`. The names work again after
+  the update.
 - If the container also declares a field that the agent lacks (`dns` is newer than
   names), it is withheld as a whole and removed from that node, as for any such field
   ([workload_service.md](../protobuf/proto/workload_service.md)).

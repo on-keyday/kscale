@@ -1181,6 +1181,14 @@ resources:
               # is within its limit. docs/container-disk.md.
               - name: disk_limit_action
                 type: string
+              # apply_warnings: what of the declaration is stored but not in effect: the
+              # DNS names in egress on a node whose agent predates them, which was sent the
+              # container without them. As l4_route's: `cli --apply` prints it and goes on
+              # with the next entry; container diff has the state now. Set in apply's
+              # response only (never stored): service/container/apply.go.
+              - name: apply_warnings
+                type: "[]string"
+                readonly: true
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for
