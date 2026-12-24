@@ -62,8 +62,11 @@ const (
 type bootstrapToken struct {
 	rec tokenwire.TokenRecord // as on disk, unless a write failed
 
-	// revokeUnsaved: the token was revoked, but writing that failed. Revoking it again retries.
-	revokeUnsaved bool
+	// unsaved: the token was used or revoked, but writing that failed. retryClosedTokens writes
+	// it, and so does revoking a revoked token again.
+	unsaved bool
+	// forgotten: the storage has no record of the token, so a restart refuses it as unknown.
+	forgotten bool
 
 	// Since the control plane started.
 	failures      uint32
@@ -209,9 +212,10 @@ func (ca *CA) putToken(id string, rec tokenwire.TokenRecord) error {
 		NotAfter:  unixMilli(rec.ExpiresAt).Add(tokenRecordRetention + tokenBlobSlack),
 	}
 	mgr := ca.tokenManagerID()
-	if _, exists := ca.tokens[id]; exists {
+	// Asked of the storage, not of ca.tokens: closeToken may have deleted the record.
+	if _, err = ca.storage.GetBlobRawIndex(mgr, id); err == nil {
 		err = ca.storage.UpdateBlob(mgr, id, validity, body)
-	} else {
+	} else if errors.Is(err, storage.ErrNotExist) {
 		err = ca.storage.SaveBlob(mgr, id, validity, body)
 	}
 	if err != nil {
@@ -300,9 +304,9 @@ func (ca *CA) GetBootstrapTokenCount() int {
 // anything any more is an error that says what became of it. Revoking does not touch a
 // certificate issued with the token; UsedBy of the result names it.
 //
-// When the write fails the token is revoked all the same, in memory: a disk that is full must
-// not keep a token that got out usable. The error says that a restart may bring it back, and
-// revoking it again retries the write.
+// When the write fails the token is revoked all the same: a disk that is full must not keep a
+// token that got out usable. The error says whether a restart may bring it back (closeToken).
+// The write is retried (retryClosedTokens), also by revoking the token again.
 func (ca *CA) RevokeBootstrapToken(id string) (BootstrapTokenInfo, error) {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
@@ -315,7 +319,7 @@ func (ca *CA) RevokeBootstrapToken(id string) (BootstrapTokenInfo, error) {
 	}
 	now := ca.clock()
 	revokedAt := now
-	if t.revokeUnsaved {
+	if t.unsaved && t.rec.Status == tokenwire.TokenState_Revoked {
 		revokedAt = unixMilli(t.rec.ClosedAt)
 	} else if !t.open(now) {
 		i := t.info(id, now)
@@ -330,9 +334,14 @@ func (ca *CA) RevokeBootstrapToken(id string) (BootstrapTokenInfo, error) {
 		}
 	}
 	err := errors.Join(ca.closeToken(id, t, tokenwire.TokenState_Revoked, revokedAt), ca.saveCAState())
-	t.revokeUnsaved = err != nil
-	if err != nil {
-		return t.info(id, now), fmt.Errorf("bootstrap token %s is revoked, but perhaps only until the control plane restarts, because writing the revocation to disk failed; revoke it again to retry: %w", id, err)
+	switch {
+	case err == nil:
+	case !t.unsaved:
+		return t.info(id, now), fmt.Errorf("bootstrap token %s is revoked for good, but saving the CA state after it failed: %w", id, err)
+	case t.forgotten:
+		return t.info(id, now), fmt.Errorf("bootstrap token %s is revoked for good, but its record could not be written and was deleted instead; the control plane keeps trying to write it, and until then a restart takes the token off the list: %w", id, err)
+	default:
+		return t.info(id, now), fmt.Errorf("bootstrap token %s is revoked, but perhaps only until the control plane restarts, because writing the revocation to disk failed; the control plane keeps trying, and revoking the token again tries at once: %w", id, err)
 	}
 	slog.Info("bootstrap token revoked", "token_id", id, "used_by", string(t.rec.UsedBy))
 	return t.info(id, now), nil
@@ -341,11 +350,44 @@ func (ca *CA) RevokeBootstrapToken(id string) (BootstrapTokenInfo, error) {
 // closeToken records that t was used or revoked at now, in memory also when the write fails.
 // The caller saves the CA state. caLock held.
 func (ca *CA) closeToken(id string, t *bootstrapToken, status tokenwire.TokenState, now time.Time) error {
-	rec := t.rec
-	rec.Status = status
-	rec.ClosedAt = uint64(now.UnixMilli())
-	t.rec = rec
-	return ca.putToken(id, rec)
+	t.rec.Status = status
+	t.rec.ClosedAt = uint64(now.UnixMilli())
+	return ca.writeClosedToken(id, t)
+}
+
+// writeClosedToken writes the record of t, which was used or revoked. When that fails, the
+// record on disk still says that the token can enroll a name, so it is deleted: that works
+// on a full disk too (rewriteIndex in ca/storage), and a restart then refuses the token as
+// unknown. caLock held.
+func (ca *CA) writeClosedToken(id string, t *bootstrapToken) error {
+	err := ca.putToken(id, t.rec)
+	t.unsaved, t.forgotten = err != nil, false
+	if err == nil {
+		return nil
+	}
+	delErr := ca.storage.DeleteBlob(ca.tokenManagerID(), id)
+	if delErr == nil || errors.Is(delErr, storage.ErrNotExist) {
+		t.forgotten = true
+		return err
+	}
+	return errors.Join(err, fmt.Errorf("failed to delete the bootstrap token record: %w", delErr))
+}
+
+// retryClosedTokens writes the records that closeToken could not, and reports whether it
+// tried any. The caller saves the CA state. caLock held.
+func (ca *CA) retryClosedTokens(logger *slog.Logger) (tried bool) {
+	for id, t := range ca.tokens {
+		if !t.unsaved {
+			continue
+		}
+		tried = true
+		if err := ca.writeClosedToken(id, t); err != nil {
+			logger.Error("still cannot write that a bootstrap token was used or revoked", "token_id", id, "usable_after_restart", !t.forgotten && !t.expired(ca.clock()), "error", err)
+			continue
+		}
+		logger.Info("wrote that a bootstrap token was used or revoked, which had failed before", "token_id", id)
+	}
+	return tried
 }
 
 // RevokeBootstrapTokensAfterRestore revokes every token that could still enroll a name.
@@ -367,7 +409,8 @@ func (ca *CA) RevokeBootstrapTokensAfterRestore() error {
 }
 
 // DeleteExpiredBootstrapTokens deletes the records whose retention is over, and reports
-// each token that expired without being used.
+// each token that expired without being used. It also writes what could not be written when a
+// token was used or revoked. The control plane calls it every minute.
 func (ca *CA) DeleteExpiredBootstrapTokens(logger *slog.Logger) {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
@@ -375,7 +418,7 @@ func (ca *CA) DeleteExpiredBootstrapTokens(logger *slog.Logger) {
 		return
 	}
 	now := ca.clock()
-	wrote := false
+	wrote := ca.retryClosedTokens(logger)
 	for id, t := range ca.tokens {
 		if t.rec.Status == tokenwire.TokenState_Unused && t.expired(now) && !t.expiryLogged {
 			t.expiryLogged = true
@@ -393,7 +436,7 @@ func (ca *CA) DeleteExpiredBootstrapTokens(logger *slog.Logger) {
 	}
 	if wrote {
 		if err := ca.saveCAState(); err != nil {
-			logger.Error("failed to save the CA state after deleting old bootstrap token records", "error", err)
+			logger.Error("failed to save the CA state after writing bootstrap token records", "error", err)
 		}
 	}
 }
@@ -551,8 +594,7 @@ func (ca *CA) enrollWithToken(token []byte, commonName string, pubKey any, from 
 }
 
 // confirmToken marks the token cert was issued with as spent, now that the certificate was
-// presented. In memory also when the write fails; after a restart the next handshake tries
-// again. caLock held.
+// presented. In memory also when the write fails (closeToken). caLock held.
 func (ca *CA) confirmToken(cert *x509.Certificate) error {
 	for id, t := range ca.tokens {
 		if t.rec.Status != tokenwire.TokenState_Unconfirmed || string(t.rec.UsedBy) != cert.Subject.CommonName || t.rec.CertSha256 != sha256.Sum256(cert.Raw) {
@@ -561,7 +603,7 @@ func (ca *CA) confirmToken(cert *x509.Certificate) error {
 		now := ca.clock()
 		err := errors.Join(ca.closeToken(id, t, tokenwire.TokenState_Used, now), ca.saveCAState())
 		if err != nil {
-			return fmt.Errorf("failed to record that bootstrap token %s is spent: %w", id, err)
+			return fmt.Errorf("failed to record that bootstrap token %s is spent (usable after a restart: %v): %w", id, t.unsaved && !t.forgotten, err)
 		}
 		return nil
 	}

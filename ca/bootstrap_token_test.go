@@ -231,14 +231,14 @@ func TestRevokeBootstrapTokenByID(t *testing.T) {
 }
 
 // A revoke works while the disk does not, until a restart, and says so. Revoking again writes
-// what is missing.
+// what is missing, and so does the periodic cleanup.
 func TestRevokeWorksWhenItCannotBeWritten(t *testing.T) {
 	e := newGraceEnv(t)
 	pin := e.pin(t)
-	retried, lost := e.token(t, time.Minute), e.token(t, time.Minute)
+	retried, lost, cleaned := e.token(t, time.Minute), e.token(t, time.Minute), e.token(t, time.Minute)
 	st := e.ca.storage
-	e.ca.storage = &failingStorage{CertificateStorage: st, updateBlob: errors.New("disk full")}
-	for _, token := range [][]byte{retried, lost, retried} { // a retry that fails too stays a failure
+	e.ca.storage = &failingStorage{CertificateStorage: st, updateBlob: errors.New("I/O error"), deleteBlob: errors.New("I/O error")}
+	for _, token := range [][]byte{retried, lost, cleaned, retried} { // a retry that fails too stays a failure
 		if _, err := e.ca.RevokeBootstrapToken(BootstrapTokenID(token)); err == nil || !strings.Contains(err.Error(), "only until the control plane restarts") {
 			t.Fatalf("revoke with a full disk: %v", err)
 		}
@@ -257,9 +257,69 @@ func TestRevokeWorksWhenItCannotBeWritten(t *testing.T) {
 	if _, err := e.ca.RevokeBootstrapToken(BootstrapTokenID(retried)); err == nil || !strings.Contains(err.Error(), "already revoked") {
 		t.Fatalf("revoke after it was written: %v", err)
 	}
+	delete(e.ca.tokens, BootstrapTokenID(lost)) // as if the control plane stopped before the cleanup
+	e.ca.DeleteExpiredBootstrapTokens(slog.Default())
 	e.serveCA(e.restart(t))
 	e.wantState(t, retried, BootstrapTokenRevoked)
+	e.wantState(t, cleaned, BootstrapTokenRevoked)
 	e.wantState(t, lost, BootstrapTokenUnused) // what the error warned of
+}
+
+// Where a record can be deleted but not written, as on a full disk, a token that was used or
+// revoked stays refused after a restart. The cleanup writes the record once that works.
+func TestClosedTokenStaysClosedWhenItCannotBeWritten(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry=%v", retry), func(t *testing.T) {
+			e := newGraceEnv(t)
+			const cn = "tok21.grace.test"
+			used, revoked := e.token(t, time.Minute), e.token(t, time.Minute)
+			boot, err := e.bootstrapInfo(t, cn, used)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The first handshake issues the control plane's own certificate, which has to be saved.
+			if err := e.handshake(e.enroll(t, "tok22.grace.test", time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			st := e.ca.storage
+			e.ca.storage = &failingStorage{CertificateStorage: st, updateBlob: errors.New("disk full"), saveBlob: errors.New("disk full")}
+			e.ca.caStatePath = filepath.Join(e.storageDir, "missing", "ca_state.dat") // nor can the CA state be saved
+			if err := e.handshake(boot); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.ca.RevokeBootstrapToken(BootstrapTokenID(revoked)); err == nil || !strings.Contains(err.Error(), "revoked for good") {
+				t.Fatalf("revoke with a full disk: %v", err)
+			}
+			e.ca.DeleteExpiredBootstrapTokens(slog.Default()) // the disk is still full
+			e.wantState(t, used, BootstrapTokenUsed)
+			e.wantState(t, revoked, BootstrapTokenRevoked)
+			e.ca.storage, e.ca.caStatePath = st, e.statePath
+			if retry {
+				e.ca.DeleteExpiredBootstrapTokens(slog.Default())
+			}
+			c, err := e.reopen(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.serveCA(c)
+			if retry {
+				e.wantState(t, used, BootstrapTokenUsed)
+				e.wantState(t, revoked, BootstrapTokenRevoked)
+			} else {
+				for _, token := range [][]byte{used, revoked} {
+					if i, ok := e.ca.BootstrapToken(BootstrapTokenID(token)); ok {
+						t.Fatalf("known after the restart: %+v", i)
+					}
+				}
+			}
+			for _, token := range [][]byte{used, revoked} {
+				wantReject(t, e.bootstrap(t, cn, token, "app", e.pin(t)), pbca.HandshakeRejectCode_REJECT_TOKEN_INVALID, RejectCredential)
+			}
+			if err := e.handshake(boot); err != nil {
+				t.Fatalf("the certificate enrolled with the token: %v", err)
+			}
+		})
+	}
 }
 
 // Only the hash is stored, and an unused token still works after a restart.
@@ -336,7 +396,7 @@ func TestTokenConcurrentUse(t *testing.T) {
 
 type failingStorage struct {
 	storage.CertificateStorage
-	saveCert, updateBlob error
+	saveCert, updateBlob, saveBlob, deleteBlob error
 	// updateBlobLate fails the next UpdateBlob after it has written.
 	updateBlobLate, updateCert error
 	// updateBlobFrom = n fails the n-th UpdateBlob and every later one.
@@ -355,6 +415,20 @@ func (f *failingStorage) SaveCertificate(id storage.ManagerID, name string, seri
 		return f.saveCert
 	}
 	return f.CertificateStorage.SaveCertificate(id, name, serial, validity, der)
+}
+
+func (f *failingStorage) SaveBlob(id storage.ManagerID, name string, validity storage.ValidityInfo, data []byte) error {
+	if f.saveBlob != nil {
+		return f.saveBlob
+	}
+	return f.CertificateStorage.SaveBlob(id, name, validity, data)
+}
+
+func (f *failingStorage) DeleteBlob(id storage.ManagerID, name string) error {
+	if f.deleteBlob != nil {
+		return f.deleteBlob
+	}
+	return f.CertificateStorage.DeleteBlob(id, name)
 }
 
 func (f *failingStorage) UpdateBlob(id storage.ManagerID, name string, validity storage.ValidityInfo, data []byte) error {

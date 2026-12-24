@@ -42,7 +42,7 @@ certificate; two data directories with the same token and name replace each othe
 
 A name that stays `unconfirmed` probably never came back with its certificate. Once the token
 has expired, make sure that the node is not connected (`node --op list`): a confirmation that
-could not be written is lost at the next restart of the control plane. Then delete the
+could not be written may be lost at the next restart of the control plane. Then delete the
 certificate (`certificate --op delete`) and issue a new token.
 
 ## If a token got out
@@ -51,9 +51,18 @@ Revoke it. If the response has `used_by`, somebody enrolled that name with it, a
 revoking the token does not touch the certificate: delete that too. A `used` token cannot
 be revoked; the error says which name it enrolled.
 
-When the control plane cannot write the revocation to its disk, the revoke reports an error,
-and the token may be refused only until the control plane restarts. Once the disk is writable,
-revoke it again.
+When the control plane cannot write the revocation to its disk, the revoke reports an error, and
+the token is refused all the same. The error says which of these holds:
+
+- `revoked for good`: also after a restart. If its record could not be written, it was deleted
+  instead, which works on a full disk too. Until the control plane has written it again, a
+  restart takes the token off the list.
+- `perhaps only until the control plane restarts`: the record could not be deleted either, and
+  the token may be usable again after a restart. Make the disk writable before you restart.
+
+The control plane tries again every minute; revoking the token again tries at once. A token whose
+use could not be written is handled in the same way, except that it cannot be revoked: look for
+`bootstrap token` errors in the control plane's log.
 
 The response repeats the id. A control plane from before the ids ignores `--id` and answers
 without one: it has revoked nothing.

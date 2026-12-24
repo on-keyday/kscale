@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +288,51 @@ func TestStartFailsWhenCAStateCannotBeSaved(t *testing.T) {
 	err := run(ctx, slog.New(slog.DiscardHandler), []string{"--data", dir, "--port", "0", "--ws-port", "0"})
 	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "no control plane certificate") || !strings.Contains(err.Error(), "failed to save CA state") {
 		t.Fatalf("got %v, want the start to fail on the CA state", err)
+	}
+}
+
+// A start removes the files a cut write left in the storage, but none while it refuses the
+// index: beside an older copy of it, the newer records' files look like nobody's.
+func TestSetupCARemovesLeftFiles(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	dir := t.TempDir()
+	c, err := setupCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageDir := filepath.Join(dir, "storage")
+	index := filepath.Join(storageDir, "index.dat")
+	old, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GenerateBootstrapToken(time.Minute, "app", ".test", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := entries(t, storageDir)
+	if err := os.WriteFile(filepath.Join(storageDir, "file_9"), []byte("cut"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setupCA(dir); err == nil {
+		t.Fatal("started with an older index")
+	}
+	if got := entries(t, storageDir); len(got) != len(want)+1 {
+		t.Fatalf("the refused start left %v", got)
+	}
+	if err := os.WriteFile(index, current, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setupCA(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := entries(t, storageDir); !slices.Equal(got, want) {
+		t.Fatalf("have %v, want %v", got, want)
 	}
 }

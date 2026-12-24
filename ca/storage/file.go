@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage/index"
@@ -272,42 +271,10 @@ func NewDirStorageWithOptions(path string, now func() time.Time, storageMasterSe
 	if err != nil {
 		return nil, err
 	}
-	certIndexFile, err := dir.OpenFile("index.dat", os.O_CREATE|os.O_RDWR, 0600)
+	certIndexFile, recordCounter, err := openIndex(dir, storageMasterSecret)
 	if err != nil {
 		dir.Close()
 		return nil, err
-	}
-	info, err := certIndexFile.Stat()
-	if err != nil {
-		certIndexFile.Close()
-		dir.Close()
-		return nil, err
-	}
-	if info.Size() < index.IndexFileHeaderSize {
-		if info.Size() != 0 {
-			certIndexFile.Close()
-			dir.Close()
-			return nil, fmt.Errorf("corrupted index file")
-		}
-		// initialize header
-		_, err = certIndexFile.Write(make([]byte, index.IndexFileHeaderSize))
-		if err != nil {
-			certIndexFile.Close()
-			dir.Close()
-			return nil, err
-		}
-		err = rewriteHeaderUnlocked(certIndexFile, 0, storageMasterSecret)
-		if err != nil {
-			certIndexFile.Close()
-			dir.Close()
-			return nil, fmt.Errorf("failed to write index header: %w", err)
-		}
-	}
-	recordCounter, err := decodeHeaderUnlocked(certIndexFile, storageMasterSecret)
-	if err != nil {
-		certIndexFile.Close()
-		dir.Close()
-		return nil, fmt.Errorf("failed to read index header: %w", err)
 	}
 	storage := &dirStorage{
 		dir:              dir,
@@ -325,9 +292,12 @@ func NewDirStorageWithOptions(path string, now func() time.Time, storageMasterSe
 		return nil, err
 	}
 	if entryCount != 0 && recordCounter < maxRecordCounter {
-		certIndexFile.Close()
-		dir.Close()
-		return nil, fmt.Errorf("record counter mismatch")
+		if storage.certIndex, err = finishCutRewrite(dir, certIndexFile, recordCounter, maxRecordCounter, storageMasterSecret); err != nil {
+			certIndexFile.Close()
+			dir.Close()
+			return nil, err
+		}
+		recordCounter = maxRecordCounter
 	}
 	storage.certs = certs
 	storage.staleCerts = staleCerts
@@ -697,7 +667,7 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetent
 			break
 		}
 		if err != nil {
-			return nil, nil, nil, nil, nil, 0, 0, 0, err
+			return nil, nil, nil, nil, nil, 0, 0, 0, fmt.Errorf("record at offset %d of the index: %w", offset, err)
 		}
 		commitCount++
 		offset += int64(len(recBuf))
@@ -769,160 +739,68 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetent
 	return certs, keypairs, privKeys, blobs, staleCerts, maxID, recordCounter, commitCount, nil
 }
 
-func fileOffset(certIndex *os.File) (int64, error) {
-	return certIndex.Seek(0, io.SeekEnd)
-}
-
-func decodeHeaderUnlocked(certIndex *os.File, storageSecret []byte) (uint64, error) {
-	var headerBuf [index.IndexFileHeaderSize]byte
-	_, err := certIndex.ReadAt(headerBuf[:], 0)
-	if err != nil {
-		return 0, err
-	}
-	fileOffset, err := certIndex.Seek(0, io.SeekEnd)
-	if err != nil {
-		return 0, err
-	}
-	key := DeriveKey(uint64(fileOffset), fileHeaderEncryptionContext, storageSecret)
-	var nonce [12]byte
-	copy(nonce[:], headerBuf[:12])
-	aesBlock, err := aes.NewCipher(key[:32])
-	if err != nil {
-		return 0, err
-	}
-	gcm, err := cipher.NewGCM(aesBlock)
-	if err != nil {
-		return 0, err
-	}
-	if gcm.Overhead() != 16 {
-		return 0, fmt.Errorf("unexpected GCM overhead: %d", gcm.Overhead())
-	}
-	decrypted, err := gcm.Open(nil, nonce[:], headerBuf[12:], nil)
-	if err != nil {
-		return 0, err
-	}
-	recordCounter := binary.BigEndian.Uint64(decrypted)
-	return recordCounter, nil
-}
-
-func rewriteHeaderUnlocked(certIndex *os.File, new_record_counter uint64, storageSecret []byte) error {
-	currentFileSize, err := certIndex.Seek(0, io.SeekEnd)
-	if err != nil {
-		return err
-	}
-	if currentFileSize < index.IndexFileHeaderSize {
-		return fmt.Errorf("file too small to rewrite header")
-	}
-	key := DeriveKey(uint64(currentFileSize), fileHeaderEncryptionContext, storageSecret)
-	var nonce [12]byte
-	_, _ = io.ReadFull(rand.Reader, nonce[:])
-	var headerBuf [index.IndexFileHeaderSize]byte
-	aesBlock, err := aes.NewCipher(key[:32])
-	if err != nil {
-		return err
-	}
-	gcm, err := cipher.NewGCM(aesBlock)
-	if err != nil {
-		return err
-	}
-	if gcm.Overhead() != 16 {
-		return fmt.Errorf("unexpected GCM overhead: %d", gcm.Overhead())
-	}
-	copy(headerBuf[:12], nonce[:12])
-	binary.BigEndian.PutUint64(headerBuf[12:], new_record_counter)
-	gcm.Seal(headerBuf[12:12], nonce[:], headerBuf[12:12+8], nil)
-	_, err = certIndex.WriteAt(headerBuf[:], 0)
-	if err != nil {
-		return err
-	}
-	return certIndex.Sync()
-}
-
-func commitDataUnlocked(certIndex *os.File, data []byte, newCounter uint64, storageSecret []byte) (int64, error) {
-	offset, err := certIndex.Seek(0, io.SeekEnd)
-	if err != nil {
-		return 0, err
-	}
-	_, err = certIndex.Write(data)
-	if err != nil {
-		return 0, err
-	}
-	return offset, rewriteHeaderUnlocked(certIndex, newCounter, storageSecret)
-}
-
-func rewriteData(lock sync.Locker, certIndex *os.File, offset int64, data []byte, newCounter uint64, storageSecret []byte) error {
-	lock.Lock()
-	defer lock.Unlock()
-	// check data size
-	var dataLenBuf [2]byte
-	r, err := certIndex.ReadAt(dataLenBuf[:], offset)
-	if err != nil {
-		return err
-	}
-	if r != 2 {
-		return fmt.Errorf("failed to read data length")
-	}
-	dataLen := int64(binary.BigEndian.Uint16(dataLenBuf[:]))
-	if dataLen != int64(len(data))-index.RecordHeaderSize {
-		return fmt.Errorf("data size mismatch: %d vs %d", dataLen, len(data)-index.RecordHeaderSize)
-	}
-	_, err = certIndex.WriteAt(data, offset)
-	if err != nil {
-		return err
-	}
-	return rewriteHeaderUnlocked(certIndex, newCounter, storageSecret)
-}
-
-func commitRecord(locker sync.Locker, file *os.File, idx encoder, kind index.IndexKind, mgrID index.ManagerID, record_counter uint64, baseKey []byte) (_ int64, err error) {
-	locker.Lock()
-	defer locker.Unlock()
-	offset, err := fileOffset(file)
-	if err != nil {
-		return 0, err
-	}
-	encoded, err := packRecord(idx, kind, baseKey, mgrID, uint64(offset), record_counter)
-	if err != nil {
-		return 0, err
-	}
-	return commitDataUnlocked(file, encoded, record_counter, baseKey)
-}
-
-func rewriteRecord(locker sync.Locker, file *os.File, offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID, record_counter uint64, baseKey []byte) error {
-	encoded, err := packRecord(idx, kind, baseKey, mgrID, uint64(offset), record_counter)
-	if err != nil {
-		return err
-	}
-	return rewriteData(locker, file, offset, encoded, record_counter, baseKey)
-}
-
 // commitIndex and rewriteIndex take the next record counter and give it back when the write
 // fails. Keeping it raised made the CA save a state with a counter the index header never
 // reached, and the control plane then refused to start because the storage looked older
-// than the state. Given back, a failed write that never reached the header leaves both at
-// the old value; one that did reach it leaves the storage ahead, which the CA accepts.
-// "Reached it" includes a header write that succeeded but whose file sync failed: the
-// write is in the file system's hands, so the disk may end up holding the higher counter
-// while the memory counter was given back, and the next start sees the storage ahead —
-// the case the start-up warning names. Rolling back to a control plane from before this
-// policy refuses that storage; restoring both files from one backup is the way back.
-func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.ManagerID) (int64, error) {
-	c.recordCounter++ // first state is 0, so increment before use
-	counter := c.recordCounter
-	off, err := commitRecord(c.certFileLock, c.certIndex, idx, kind, mgrID, counter, c.storageMasterKey)
+// than the state. Given back, a failed write that never reached the disk leaves both at
+// the old value; one that may have reached it (errIndexInDoubt) can leave the storage ahead,
+// which the CA accepts, with the warning at the next start. Rolling back to a control plane
+// from before this policy refuses that storage; restoring both files from one backup is the
+// way back.
+
+// commitIndex appends the record of idx to the index and returns its offset.
+func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.ManagerID) (offset int64, err error) {
+	c.certFileLock.Lock()
+	defer c.certFileLock.Unlock()
+	data, err := readIndex(c.certIndex)
 	if err != nil {
-		c.recordCounter--
+		return 0, err
 	}
-	return off, err
+	offset = int64(len(data))
+	counter := c.recordCounter + 1 // the first state is 0
+	rec, err := packRecord(idx, kind, c.storageMasterKey, mgrID, uint64(offset), counter)
+	if err != nil {
+		return 0, err
+	}
+	if err := c.replaceIndex(append(data, rec...), counter); err != nil {
+		return 0, err
+	}
+	c.recordCounter = counter
+	return offset, nil
 }
 
+// rewriteIndex replaces the record at offset, which has the same length.
 func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID) error {
-	c.recordCounter++
-	counter := c.recordCounter
-	err := rewriteRecord(c.certFileLock, c.certIndex, offset, idx, kind, mgrID, counter, c.storageMasterKey)
+	c.certFileLock.Lock()
+	defer c.certFileLock.Unlock()
+	data, err := readIndex(c.certIndex)
 	if err != nil {
-		c.recordCounter--
+		return err
 	}
-	return err
+	counter := c.recordCounter + 1
+	rec, err := packRecord(idx, kind, c.storageMasterKey, mgrID, uint64(offset), counter)
+	if err != nil {
+		return err
+	}
+	if offset < index.IndexFileHeaderSize || offset+int64(len(rec)) > int64(len(data)) {
+		return fmt.Errorf("the index has no record at offset %d", offset)
+	}
+	if have := int(binary.BigEndian.Uint16(data[offset:])) + index.RecordHeaderSize; have != len(rec) {
+		return fmt.Errorf("data size mismatch: %d vs %d", have, len(rec))
+	}
+	old := bytes.Clone(data)
+	copy(data[offset:], rec)
+	err = c.replaceIndex(data, counter)
+	if noSpace(err) && !errors.Is(err, errIndexInDoubt) {
+		// A full disk must not keep a certificate or a token from being revoked. This needs
+		// no new space, except on a file system that copies on write (btrfs, ZFS).
+		err = rewriteInPlace(c.certIndex, old, data, offset, len(rec))
+	}
+	if err != nil {
+		return err
+	}
+	c.recordCounter = counter
+	return nil
 }
 
 func fileName(fileNumber uint64) string {
@@ -939,9 +817,8 @@ func fileEncryptionForManagerContext(mgrID index.ManagerID, kind index.IndexKind
 // the previous content. An update used to rewrite the file in place (O_TRUNC), and a stop in
 // the middle left a record that could neither be read nor restored from a backup.
 //
-// A stop at the wrong moment, or an index write that fails, leaves a file no record names;
-// nothing removes it. The index write itself (the record, then the header) is still two
-// writes: a stop between them leaves an index that does not open.
+// The index is replaced as a whole too (index_file.go). A stop between the content and the
+// index leaves a file no record names: RemoveUnreferencedFiles.
 
 // writeContent writes data, encrypted, as the file fileNumber, which no record may name yet.
 func (c *dirStorage) writeContent(fileNumber uint64, kind index.IndexKind, mgrID index.ManagerID, data []byte) (err error) {
@@ -973,34 +850,38 @@ func (c *dirStorage) writeContent(fileNumber uint64, kind index.IndexKind, mgrID
 	if err := file.Close(); err != nil {
 		return err
 	}
-	dir, err := c.dir.Open(".")
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	if err := dir.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
-		return fmt.Errorf("sync storage directory: %w", err)
-	}
-	return nil
+	return syncStorageDir(c.dir)
 }
 
-// saveContent writes the file of a new record, then the record. When the record's write
-// fails the file stays: the record may be on disk all the same.
+// dropContent removes the file fileNumber after the write of the record that was to name it
+// failed with err, unless the record may be on disk all the same.
+func (c *dirStorage) dropContent(fileNumber uint64, err error) {
+	if !errors.Is(err, errIndexInDoubt) {
+		c.dir.Remove(fileName(fileNumber))
+	}
+}
+
+// saveContent writes the file of a new record, then the record.
 func (c *dirStorage) saveContent(fileNumber uint64, index encoder, kind index.IndexKind, mgrID index.ManagerID, data []byte) (int64, error) {
 	if err := c.writeContent(fileNumber, kind, mgrID, data); err != nil {
 		return 0, err
 	}
-	return c.commitIndex(index, kind, mgrID)
+	offset, err := c.commitIndex(index, kind, mgrID)
+	if err != nil {
+		c.dropContent(fileNumber, err)
+	}
+	return offset, err
 }
 
 // updateContent writes data as the file fileNumber, points the record at offset to it, and
-// removes the record's previous file. When the record's write fails both files stay, since
-// either may be the one the record on disk names.
+// removes the record's previous file. When the write of the record leaves in doubt which of
+// the two the record on disk names, both stay.
 func (c *dirStorage) updateContent(previous, fileNumber uint64, offset int64, index encoder, kind index.IndexKind, mgrID index.ManagerID, data []byte, update func()) error {
 	if err := c.writeContent(fileNumber, kind, mgrID, data); err != nil {
 		return err
 	}
 	if err := c.rewriteIndex(offset, index, kind, mgrID); err != nil {
+		c.dropContent(fileNumber, err)
 		return err
 	}
 	update()

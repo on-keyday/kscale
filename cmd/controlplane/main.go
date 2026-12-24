@@ -200,6 +200,12 @@ func setupCAWith(dir string, expiredCertRetention time.Duration, pins [][sha256.
 		if err := checkCAPin(c, pins); err != nil {
 			return nil, false, err
 		}
+		// Only now that the index is known not to be older than the CA state.
+		if n, err := castorage.RemoveUnreferencedFiles(st); err != nil {
+			slog.Warn("could not remove the files in the CA storage that no record names", "dir", storageDir, "error", err)
+		} else if n > 0 {
+			slog.Info("removed files from the CA storage that no record names, left by a write that was cut off", "dir", storageDir, "files", n)
+		}
 		return c, false, nil
 	}
 	used, err := castorage.HoldsMoreThanNewCAs(st)
