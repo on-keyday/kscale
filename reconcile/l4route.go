@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/peer"
@@ -53,6 +54,9 @@ type L4RouteDesired interface {
 // others; the set is small). The source policies (allow_sources, deny_sources) go in
 // the same push as the routes (pushPortRoutes).
 //
+// It returns the gate that keeps node_run from starting an l4lb before it was sent the
+// source policies.
+//
 // Startup hold. Right after the control plane starts it knows no node: every
 // member is unresolved until its node has reconnected and sent its first stats,
 // while the l4lb still routes from its checkpoint. Pushing what resolves at that
@@ -69,14 +73,75 @@ type L4RouteDesired interface {
 // good but still named in a route) keeps every l4lb at what it has, and any
 // declaration change waiting to be pushed, for the full startupGrace after each
 // start. The holding log line names the members it waits for.
-func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, ready *PortReadiness, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger) {
+//
+// The hold is for an l4lb that forwards by its checkpoint. One that reports that it does
+// not run gets the sets of the hold too, for node_run is about to start it: started
+// without one, it would send every routed port to the consistent hash, and those with a
+// source policy from every source. After a restart of its agent alone the program of
+// before may still forward the full set; the start then replaces that by what resolves,
+// until the other members are back. Waiting instead would leave an l4lb that booted
+// without any VIP for as long as one member is missing.
+func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, ready *PortReadiness, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger) *L4RouteGate {
 	push := func(ctx context.Context, p *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		ctx, cancel := context.WithTimeout(ctx, l4routePushTimeout)
 		defer cancel()
 		return pushPortRoutes(ctx, c, req)
 	}
-	l4routeLoop(ctx, store, cache, ready, broker, status, newStartupHold(time.Now(), startupGrace, time.Now), push, 3*time.Second, logger)
+	return l4routeLoop(ctx, store, cache, ready, broker, status, newStartupHold(time.Now(), startupGrace, time.Now), push, 3*time.Second, logger)
+}
+
+// L4RouteGate knows which l4lbs were sent a port-route set on their connection.
+type L4RouteGate struct {
+	store  L4RouteDesired
+	broker *dpbroker.Broker
+
+	mu   sync.Mutex
+	sent map[string]*peer.Peer // l4lb CN -> the connection of the last successful push
+	idle map[string]*peer.Peer // l4lb CN -> the connection on which node_run found it not running
+}
+
+func (g *L4RouteGate) set(p *peer.Peer) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sent[p.CommonName()] = p
+}
+
+func (g *L4RouteGate) has(p *peer.Peer) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sent[p.CommonName()] == p
+}
+
+// heldBack reports whether the l4lb at p, which reports batch, is to keep what it has
+// while the startup hold lasts: it runs, and ran before this control plane saw it.
+func (g *L4RouteGate) heldBack(p *peer.Peer, batch *pbstat.StatBatch) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	cn := p.CommonName()
+	return g.sent[cn] != p && g.idle[cn] != p && !reportsNotRunning(batch)
+}
+
+// StartBlocked says why the node at p must not be started yet, "" when it may: it is an
+// l4lb that has not been sent the source policies on this connection, and would open
+// their ports to every source.
+//
+// node_run asks before every start, forced or not. An l4lb it asks about does not run, so
+// it is remembered as one the startup hold does not keep from its sets: started before the
+// first push (by force, or because no route has a policy), it gets one on the next tick.
+func (g *L4RouteGate) StartBlocked(p *peer.Peer) string {
+	if g.has(p) || !slices.Contains(g.broker.List("l4lb"), p) {
+		return ""
+	}
+	g.mu.Lock()
+	g.idle[p.CommonName()] = p
+	g.mu.Unlock()
+	for _, it := range g.store.Desired() {
+		if len(it.AllowSources)+len(it.DenySources) > 0 {
+			return "l4_route: allow_sources and deny_sources have not been sent to it yet; a forced start opens their ports to every source"
+		}
+	}
+	return ""
 }
 
 // portRoutesClient is the part of DataplaneServiceClient a push uses.
@@ -87,10 +152,12 @@ type portRoutesClient interface {
 
 // pushPortRoutes sends the set: by SetPortRoutes while no port has a source policy,
 // which every agent knows. An agent from before source policies (it answers
-// SetFilteredPortRoutes Unimplemented) gets the routes without one, and the others are
-// withheld, for it would open them to every source. An l4lb whose balancer object
-// predates them withholds those routes itself and says so in the response. Either way
-// the result is a *withheldRoutes. That is not a failed push. As an error of the node it would keep
+// SetFilteredPortRoutes Unimplemented) gets the routes without one, and the ports of the
+// others closed (closedRoute): with their routes, or with none, they would be open to
+// every source. An l4lb whose balancer object predates them closes those ports itself and
+// says so in the response; if it only withholds the routes (no Closed), it is sent the
+// same as the older agent. Either way the result is a *withheldRoutes. That is not a
+// failed push. As an error of the node it would keep
 // node_run from starting the l4lb, and with it every other port of the VIP; the apply
 // and the diff of the withheld routes report it instead (Status.Withheld).
 func pushPortRoutes(ctx context.Context, c portRoutesClient, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
@@ -103,18 +170,22 @@ func pushPortRoutes(ctx context.Context, c portRoutesClient, req *pb.DataplaneSe
 	if err != nil && !oldAgent {
 		return err
 	}
-	why := "the l4lb's agent predates allow_sources and deny_sources"
+	why := "the l4lb's agent predates allow_sources and deny_sources: the port is closed to every source there"
 	if !oldAgent {
 		if resp.Withheld == "" {
 			return nil
 		}
-		why = resp.Withheld
+		if resp.Closed {
+			why = resp.Withheld
+		} else { // its reason says that the port is open, which is mended below
+			why = "the l4lb's balancer object predates allow_sources and deny_sources: the port is closed to every source there"
+		}
 	}
 	withheld := &withheldRoutes{ports: map[string]string{}}
 	for _, p := range req.Policies {
 		withheld.ports[fmt.Sprintf("%s:%d", p.Proto, p.Port)] = why
 	}
-	if !oldAgent {
+	if !oldAgent && resp.Closed {
 		return withheld // the agent has programmed the others
 	}
 	open := &pb.DataplaneServiceSetPortRoutesRequest{}
@@ -123,11 +194,21 @@ func pushPortRoutes(ctx context.Context, c portRoutesClient, req *pb.DataplaneSe
 			open.Routes = append(open.Routes, r)
 		}
 	}
+	for _, p := range req.Policies {
+		open.Routes = append(open.Routes, closedRoute(p.Proto, p.Port))
+	}
 	if _, err := c.SetPortRoutes(ctx, open); err != nil {
 		// %v: the result must not read as Unimplemented, which can count as success.
 		return fmt.Errorf("the routes without a source policy: %v", err)
 	}
 	return withheld
+}
+
+// closedRoute closes a port on an l4lb that cannot enforce its source policy. Every
+// balancer object that has port routes drops what it would send to 0.0.0.0 (l4lb/c/lb.c,
+// at encap), and every agent that has them takes the address.
+func closedRoute(proto string, port uint32) *pb.PortRoute {
+	return &pb.PortRoute{Proto: proto, Port: port, Dest: &pb.Destination{IpAddr: "0.0.0.0", HardwareAddr: make([]byte, 6)}}
 }
 
 // withheldRoutes: the push went through without these ports' routes.
@@ -185,12 +266,14 @@ func (h *startupHold) hold(missing []string, logger *slog.Logger) bool {
 }
 
 func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, ready *PortReadiness, broker *dpbroker.Broker, status *Status, startup *startupHold,
-	push func(context.Context, *peer.Peer, *pb.DataplaneServiceSetFilteredPortRoutesRequest) error, tick time.Duration, logger *slog.Logger) {
+	push func(context.Context, *peer.Peer, *pb.DataplaneServiceSetFilteredPortRoutesRequest) error, tick time.Duration, logger *slog.Logger) *L4RouteGate {
 	var mu sync.Mutex
 	pushed := map[string]string{} // l4lb CN -> fingerprint of the last successful push
-	// l4lb CN -> the objects it reported when a push was withheld. Another object may
-	// have source policies, and is loaded without a reconnect: push again then.
-	withheldBy := map[string]string{}
+	gate := &L4RouteGate{store: store, broker: broker, sent: map[string]*peer.Peer{}, idle: map[string]*peer.Peer{}}
+	// l4lb CN -> the objects it reported when it was sent source policies. Another object
+	// is loaded without a reconnect, and may have source policies when the one before had
+	// none, or the reverse: push again then, to know which ports are closed.
+	policedBy := map[string]string{}
 	known := map[string]bool{} // the l4lbs of earlier passes (NodeDrains.awayL4lbs)
 	drains := ready.drains()
 	var drainLogged string
@@ -221,8 +304,11 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 				named[sel] = true
 			}
 			pol, err := l4routePolicy(it)
-			if err != nil { // apply refuses it; never route the port without it
+			if err != nil { // apply refuses it; never open the port without it
 				unresolved = append(unresolved, fmt.Sprintf("%s (%s): %v", it.Name, it.Port, err))
+				if proto, port, perr := l4route.ParsePort(it.Port); perr == nil {
+					req.Policies = append(req.Policies, &pb.PortSourcePolicy{Proto: proto, Port: uint32(port), Deny: []string{"0.0.0.0/0", "::/0"}})
+				}
 				continue
 			}
 			if pol != nil {
@@ -231,24 +317,28 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 			req.Routes = append(req.Routes, l4routeRequest(it, broker, cache, judge, &unresolved, &missing, &notReady, kept)...)
 		}
 		ready.forgetMembers(named)
-		if startup.hold(missing, logger) {
-			drains.setPools(drained, kept, drainPoolsNotYet)
-			return // evaluated again on the next tick, change or connect
+		// During the hold only the l4lbs that forward nothing yet, or already by a set of
+		// this control plane, get this one (see L4Route).
+		holding := startup.hold(missing, logger)
+		if !holding {
+			ready.setPools(req.Routes)
+			kept.log(&drainLogged, logger)
 		}
-		ready.setPools(req.Routes)
-		kept.log(&drainLogged, logger)
 		fp := fingerprint(req)
 		var todo []*peer.Peer
 		for _, p := range broker.List("l4lb") {
 			cn := p.CommonName()
-			if was, ok := withheldBy[cn]; ok && was != loadedObjects(cache.Get(cn)) {
+			if holding && gate.heldBack(p, cache.Get(cn)) {
+				continue
+			}
+			if was, ok := policedBy[cn]; ok && was != loadedObjects(cache.Get(cn)) {
 				delete(pushed, cn)
 			}
 			if last, ok := pushed[p.CommonName()]; !ok || last != fp {
 				todo = append(todo, p)
 			}
 		}
-		if len(todo) > 0 { // a push can take l4routePushTimeout
+		if len(todo) > 0 && !holding { // a push can take l4routePushTimeout
 			drains.setPools(drained, kept, "l4_route: pushing the pools to the l4lbs: not all have them yet")
 		}
 		for _, p := range todo {
@@ -261,13 +351,14 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 			var withheld map[string]string
 			if w := (*withheldRoutes)(nil); errors.As(err, &w) {
 				withheld, err = w.ports, nil
-				logger.Warn("reconcile l4_route: this l4lb cannot apply source policies: the routes that have one are not in force there", "node", cn, "withheld", w.ports)
+				logger.Warn("reconcile l4_route: this l4lb cannot apply source policies: the ports that have one are closed there", "node", cn, "withheld", w.ports)
 			}
 			if err == nil {
 				status.SetWithheld("l4_route", cn, gen, withheld)
-				delete(withheldBy, cn)
-				if len(withheld) > 0 {
-					withheldBy[cn] = objects
+				gate.set(p)
+				delete(policedBy, cn)
+				if len(req.Policies) > 0 {
+					policedBy[cn] = objects
 				}
 			}
 			status.Record("l4_route", cn, gen, time.Now(), err)
@@ -278,6 +369,10 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 			}
 			pushed[cn] = fp
 			logger.Info("reconcile l4_route: pushed port routes", "node", cn, "routes", len(req.Routes), "source_policies", len(req.Policies), "unresolved", unresolved, "not_ready", notReady)
+		}
+		if holding {
+			drains.setPools(drained, kept, drainPoolsNotYet)
+			return // evaluated again on the next tick, change or connect
 		}
 		// The l4lbs without this set: the push failed, it connected during this pass, or
 		// it is away (its XDP program forwards on without the agent).
@@ -318,6 +413,21 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 			}
 		}
 	}()
+	return gate
+}
+
+// reportsNotRunning reports whether a node says that its dataplane does not run. One
+// that has not said anything yet does not.
+func reportsNotRunning(batch *pbstat.StatBatch) bool {
+	if batch != nil {
+		for _, st := range batch.Stats {
+			if st != nil && st.CdnAppRealtime != nil && st.CdnAppRealtime.Appstat != nil {
+				app := consts.AppStatus(*st.CdnAppRealtime.Appstat)
+				return app != consts.AppStatusRunning && app != consts.AppStatusUnknown
+			}
+		}
+	}
+	return false
 }
 
 // loadedObjects is the objects a node reports as loaded, "" when it reports none.

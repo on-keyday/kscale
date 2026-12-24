@@ -165,16 +165,6 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	if err := objects.Check(); err != nil {
 		return nil, &ObjectError{Err: err}
 	}
-	// An object that cannot enforce a declared source policy is refused rather than
-	// run with the policy's routes missing: at start the embedded pair takes its
-	// place, on a replace the running one stays.
-	if len(cfg.SourcePolicies) > 0 {
-		if ok, err := objects.LB.hasSourcePolicies(); err != nil {
-			return nil, &ObjectError{Err: err}
-		} else if !ok {
-			return nil, &ObjectError{Err: fmt.Errorf("%s: %w", objects.LB.Name, ErrSourcePolicyUnsupported)}
-		}
-	}
 	initCrypto := func() error {
 		err := InitCrypto(logger, objects.Crypto, filepath.Join(fixCfg.EBPFPinDir, "__crypto_ctx_map"), fixCfg.EBPFPinDir, cfg.SharedKey)
 		if err != nil {
@@ -226,6 +216,11 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	if !lb.PortFilterSupported() && cfg.PortFilter.enforces(cfg) {
 		logger.Warn("l4lb: a port filter is set but the balancer object predates it: every port is forwarded",
 			slog.String("object", objects.LB.Name), slog.String("port_filter", cfg.PortFilter.String()))
+	}
+	// Not refused: the selection may be a rollback that every other port needs.
+	if bindings.sourcePolicyMissing && len(cfg.SourcePolicies) > 0 {
+		logger.Warn("l4lb: source policies are set but the balancer object predates them: their ports are closed to every source",
+			slog.String("object", objects.LB.Name), slog.Any("source_policies", cfg.SourcePolicies))
 	}
 
 	if prev != nil && prev.linkAttacher != nil {
@@ -305,7 +300,7 @@ func (lb *L4LB) UpdateDestinations(newDestIPs DestinationEntries) error {
 //
 // The source policies go around all of that: a new or changed one holds before the
 // port table is written, and one that is gone ends after the port's route is deleted.
-// An lb.o that cannot enforce them gets no route of a port that has one.
+// On an lb.o that cannot enforce them, a port that has one is closed.
 func (lb *L4LB) Sync() error {
 	vip4, err := IPToUint32(lb.cfg.VIP)
 	if err != nil {
@@ -318,7 +313,7 @@ func (lb *L4LB) Sync() error {
 	}
 	routed := lb.cfg
 	if lb.bindings.sourcePolicyMissing {
-		routed = withoutPolicedRoutes(lb.cfg)
+		routed = closePolicedPorts(lb.cfg)
 	}
 	want := desiredPortRoutes(routed)
 	if err := lb.putPortRoutes(want); err != nil {

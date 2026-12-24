@@ -38,8 +38,8 @@ type Service struct {
 	Lock *sync.Mutex
 	// PushError reports the last SetPortRoutes push failures (reconcile status).
 	PushError func() error
-	// Withheld returns "<l4lb>: <reason>" for each l4lb whose last push left the
-	// route of a port ("tcp:8443") out, since its agent or its balancer object cannot
+	// Withheld returns "<l4lb>: <reason>" for each l4lb whose last push closed a
+	// port ("tcp:8443") instead of routing it, since its agent or its balancer object cannot
 	// apply the source policy (reconcile.Status.Withheld). Optional.
 	Withheld func(port string) []string
 	Logger   *slog.Logger
@@ -113,7 +113,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 //	<name> <proto:port>: no node resolves                 (not programmed: the port falls back to the popcache hash)
 //	<name> <proto:port>: not opened by open_port          (the router ACL drops it before the l4lb; OpenPorts may include the net_services' ports)
 //	<name> <proto:port>: allowed source <cidr> is denied by <cidr>  (deny_sources goes first: it never gets in)
-//	<name> <proto:port>: withheld from <l4lb>: <why>        (it cannot apply allow_sources and deny_sources; there the port is balanced as if unrouted)
+//	<name> <proto:port>: withheld from <l4lb>: <why>        (it cannot apply allow_sources and deny_sources; there the port is closed)
 //	l4lb push: <error>                                    (the last push of the routes failed)
 //
 // Empty means every route's every node resolves, is ready and not in maintenance, its port is open, and the l4lbs
@@ -150,7 +150,7 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceL4RouteActionDif
 		}
 		pol, err := ParsePolicy(it.AllowSources, it.DenySources)
 		if err != nil {
-			entries = append(entries, fmt.Sprintf("%s %s: %v: not routed", it.Name, key, err))
+			entries = append(entries, fmt.Sprintf("%s %s: %v: closed to every source", it.Name, key, err))
 		}
 		entries = append(entries, pol.CoveredNotes(it.Name+" "+key)...)
 		if s.Withheld != nil {

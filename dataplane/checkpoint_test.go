@@ -344,7 +344,7 @@ func TestCheckpointFilteredRoutes(t *testing.T) {
 		t.Fatalf("after a push without policies: %+v, %+v", got.PortRoutes, got.FilteredRoutes)
 	}
 	hooks.noPolicy = true
-	if resp, err := s.SetFilteredPortRoutes(bg, req); err != nil || !strings.Contains(resp.Withheld, "old lb.o") {
+	if resp, err := s.SetFilteredPortRoutes(bg, req); err != nil || !strings.Contains(resp.Withheld, "old lb.o") || !resp.Closed {
 		t.Fatalf("withheld: %+v, %v; want a success that says so", resp, err)
 	}
 	if got := replay(); got != want {

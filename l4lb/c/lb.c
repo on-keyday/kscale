@@ -134,7 +134,7 @@ struct stat_counters { /* go:Add,String */
   uint64_t quiclb_handshake_packet_total; // HELP Number of QUIC-LB handshake packets received.
   uint64_t quiclb_retry_packet_total; // HELP Number of QUIC-LB retry packets received. (this may bug or attack)
 
-  uint64_t buggy_dest_ip_zero_total; // HELP Number of times a destination entry with IP address 0 is encountered (indicating a bug).
+  uint64_t buggy_dest_ip_zero_total; // HELP Number of packets for a destination entry with IP address 0, which are dropped: the port is closed (a source policy that this object cannot check), or it is a bug.
   uint64_t icmp_echo_reply_total; // HELP Number of ICMP (v4 and v6) echo replies sent for VIP-destined echo requests.
   uint64_t icmp_dropped_total; // HELP Number of VIP-destined ICMP (v4 and v6) packets dropped (echo requests when reply mode is off, plus every other ICMP to the VIP except the Fragmentation Needed / Packet Too Big passed on to a destination and IPv6 neighbor discovery).
   uint64_t port_route_forward_total; // HELP Number of VIP-destined packets forwarded by a port route (port_route_map) instead of the consistent hash / QUIC-LB.

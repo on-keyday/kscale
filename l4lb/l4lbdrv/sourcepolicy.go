@@ -1,10 +1,10 @@
 package l4lbdrv
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"syscall"
@@ -52,9 +52,8 @@ const (
 )
 
 // ErrSourcePolicyUnsupported is returned when a port has a source policy but the lb.o
-// predates them: that port's route is not programmed, and the port is balanced over the
-// popcache backends as if unrouted.
-var ErrSourcePolicyUnsupported = errors.New("the balancer object (lb.o) has no source policies: a port route that has one is not programmed, its port is balanced as if unrouted")
+// predates them: the port is closed to every source (closePolicedPorts).
+var ErrSourcePolicyUnsupported = errors.New("the balancer object (lb.o) has no source policies: a port that has one is closed to every source")
 
 // standInSourcePolicyMaps adds unused maps to a spec whose object predates source
 // policies; it reports whether it had to.
@@ -74,15 +73,6 @@ func standInSourcePolicyMaps(spec *ebpf.CollectionSpec) bool {
 		Name: "sp_drop_standin", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: 2,
 	}
 	return true
-}
-
-// hasSourcePolicies reports whether the object enforces source policies.
-func (o Object) hasSourcePolicies() (bool, error) {
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(o.Data))
-	if err != nil {
-		return false, fmt.Errorf("%s: read spec: %w", o.Name, err)
-	}
-	return spec.Maps[sourcePolicyMapName] != nil, nil
 }
 
 // ValidateSourcePolicies rejects a set the driver cannot program as declared: a bad
@@ -214,15 +204,23 @@ func sourcePolicySlot(k protoPort) uint32 {
 	return slot
 }
 
-// withoutPolicedRoutes is cfg without the routes of the ports that have a source
-// policy, for an lb.o that would open them to every source.
-func withoutPolicedRoutes(cfg *DynamicConfig) *DynamicConfig {
+// closedDest is the destination of a closed port. lb.c drops what it would send to
+// 0.0.0.0, and has since before it had port routes, so a route there closes a port on
+// every lb.o. The control plane closes ports on an older agent the same way
+// (reconcile.closedRoute).
+var closedDest = DestinationEntry{IPAddr: netip.IPv4Unspecified(), HardwareAddr: make(net.HardwareAddr, 6)}
+
+// closePolicedPorts is cfg with every port that has a source policy closed, routed or
+// not, for an lb.o that cannot enforce one. Left unrouted, the port would go to the
+// popcache backends from every source.
+func closePolicedPorts(cfg *DynamicConfig) *DynamicConfig {
+	out := *cfg
+	out.PortRoutes = nil
 	policed := map[protoPort]bool{}
 	for _, p := range cfg.SourcePolicies {
 		policed[protoPort{p.Proto, p.Port}] = true
+		out.PortRoutes = append(out.PortRoutes, PortRoute{Proto: p.Proto, Port: p.Port, Dest: closedDest})
 	}
-	out := *cfg
-	out.PortRoutes = nil
 	for _, r := range cfg.PortRoutes {
 		if !policed[protoPort{r.Proto, r.Port}] {
 			out.PortRoutes = append(out.PortRoutes, r)

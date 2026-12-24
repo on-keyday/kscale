@@ -173,9 +173,6 @@ func TestSourcePolicyObjects(t *testing.T) {
 	if err := obj.CheckBalancer(); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := obj.hasSourcePolicies(); err != nil || !ok {
-		t.Fatalf("the current lb.o: %v, %v", ok, err)
-	}
 	spec, err := ebpf.LoadCollectionSpec("../c/lb.o")
 	if err != nil {
 		t.Fatal(err)
@@ -478,8 +475,9 @@ func TestL4LBSourcePolicySwitch(t *testing.T) {
 }
 
 // TestL4LBSourcePolicyOldObject: an lb.o built before source policies (KSCALE_OLD_LB_O)
-// is run without them, and forwards nothing over a route that has one; a build that
-// declares one refuses it.
+// is run without them, and drops everything to a port that has one, routed or not; so it
+// does when a running driver that enforces the policy is replaced by it, or it is started
+// with one. The other ports go on.
 func TestL4LBSourcePolicyOldObject(t *testing.T) {
 	old := os.Getenv("KSCALE_OLD_LB_O")
 	if os.Getenv("KSCALE_BPF_TEST") != "1" || old == "" {
@@ -492,15 +490,99 @@ func TestL4LBSourcePolicyOldObject(t *testing.T) {
 	if err := f.lb.UpdatePortRoutes(f.routes, policy); !errors.Is(err, ErrSourcePolicyUnsupported) {
 		t.Fatalf("UpdatePortRoutes = %v, want ErrSourcePolicyUnsupported", err)
 	}
-	f.tcp("not forwarded over the route", "198.51.100.5", "backend")
-	if got := f.goes(f.packet("198.51.100.5", syscall.IPPROTO_UDP, 9443)); got != "gpu" {
-		t.Fatalf("the route without a policy: %s", got)
+	closed := func(what string) {
+		t.Helper()
+		for _, src := range []string{"203.0.113.5", "198.51.100.5", "2001:db8:1::5"} {
+			f.tcp(what, src, "XDP_DROP")
+		}
+		if got := f.goes(f.packet("198.51.100.5", syscall.IPPROTO_UDP, 9443)); got != "gpu" {
+			t.Fatalf("%s: the route without a policy: %s", what, got)
+		}
+		if got := f.goes(f.packet("198.51.100.5", syscall.IPPROTO_TCP, 443)); got != "backend" {
+			t.Fatalf("%s: an unrouted port: %s", what, got)
+		}
 	}
+	closed("policy pushed")
+	if err := f.lb.UpdatePortRoutes(f.routes[1:], policy); !errors.Is(err, ErrSourcePolicyUnsupported) {
+		t.Fatalf("UpdatePortRoutes = %v, want ErrSourcePolicyUnsupported", err)
+	}
+	closed("no route")
+	f.set(f.routes)
+	f.tcp("policy removed", "198.51.100.5", "gpu")
+
+	// A rollback of the object under a driver that enforces the policy, and back.
+	f = newPolicyFixture(t, "../c/lb.o")
+	f.set(f.routes, policy...)
+	f.tcp("the current object", "203.0.113.5", "gpu")
+	replace := func(object string) {
+		t.Helper()
+		lb, err := Replace(slog.Default(), &FixedConfig{BinPath: object, CryptoBin: "../c/init_crypto.o", EBPFPinDir: "/sys/fs/bpf/"}, f.lb.cfg, f.lb)
+		if err != nil {
+			t.Fatalf("Replace by %s: %v", object, err)
+		}
+		if err := f.lb.Release(); err != nil {
+			t.Fatal(err)
+		}
+		f.lb = lb
+	}
+	replace(old)
+	closed("rolled back")
+	replace("../c/lb.o")
+	f.tcp("upgraded again", "203.0.113.5", "gpu")
+	f.tcp("upgraded again", "198.51.100.5", "XDP_DROP")
+
 	cfg := f.config()
-	cfg.SourcePolicies = policy
-	_, err := New(slog.Default(), &FixedConfig{BinPath: old, CryptoBin: "../c/init_crypto.o", EBPFPinDir: "/sys/fs/bpf/"}, cfg)
-	var objErr *ObjectError
-	if !errors.As(err, &objErr) || !errors.Is(err, ErrSourcePolicyUnsupported) {
-		t.Fatalf("New with a policy = %v, want an ObjectError", err)
+	cfg.PortRoutes, cfg.SourcePolicies = f.routes, policy
+	lb, err := New(slog.Default(), &FixedConfig{BinPath: old, CryptoBin: "../c/init_crypto.o", EBPFPinDir: "/sys/fs/bpf/"}, cfg)
+	if err != nil {
+		t.Fatalf("New with a policy: %v", err)
+	}
+	t.Cleanup(func() { lb.Close() })
+	f.lb = lb
+	closed("started")
+}
+
+// TestClosePolicedPorts: for an lb.o without source policies every port that has one,
+// routed or not, gets a single destination that lb.c drops; the config stays as it was.
+func TestClosePolicedPorts(t *testing.T) {
+	gpu := DestinationEntry{IPAddr: netip.MustParseAddr("192.0.2.20"), HardwareAddr: net.HardwareAddr{0, 0, 0x5e, 0, 0x53, 0x20}}
+	cfg := &DynamicConfig{VIP: pfVIP4, VIPv6: pfVIP6,
+		PortRoutes:     []PortRoute{{Proto: syscall.IPPROTO_TCP, Port: 8443, Dest: gpu}, {Proto: syscall.IPPROTO_UDP, Port: 8443, Dest: gpu}},
+		SourcePolicies: []SourcePolicy{tcpPolicy(8443, prefixes("203.0.113.0/24"), nil), tcpPolicy(443, nil, prefixes("203.0.113.0/24"))},
+	}
+	out := closePolicedPorts(cfg)
+	if err := ValidatePortRoutes(out.PortRoutes); err != nil {
+		t.Fatal(err)
+	}
+	entries := desiredPortRoutes(out)
+	for _, vip := range []netip.Addr{pfVIP4, pfVIP6} {
+		for _, c := range []struct {
+			proto uint8
+			port  uint16
+			want  netip.Addr
+		}{{syscall.IPPROTO_TCP, 8443, netip.IPv4Unspecified()}, {syscall.IPPROTO_TCP, 443, netip.IPv4Unspecified()}, {syscall.IPPROTO_UDP, 8443, gpu.IPAddr}} {
+			v := entries[portRouteKey(vip, c.proto, c.port)]
+			if v.action != PORT_ROUTE_ACTION_FORWARD || len(v.members) != 1 || v.members[0].IPAddr != c.want {
+				t.Errorf("%v proto %d port %d: %+v, want one destination %v", vip, c.proto, c.port, v, c.want)
+			}
+			if _, err := v.MarshalBinary(); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if len(entries) != 6 || len(cfg.PortRoutes) != 2 || cfg.PortRoutes[0].Dest.IPAddr != gpu.IPAddr {
+		t.Fatalf("%d entries; the config's routes are now %v", len(entries), cfg.PortRoutes)
+	}
+	// A policy takes an entry without a route too.
+	full := make([]SourcePolicy, PORT_ROUTE_MAP_SIZE/2)
+	for i := range full {
+		full[i] = tcpPolicy(uint16(1000+i), nil, nil)
+	}
+	filter := &PortFilter{VIPs: []PortFilterVIP{{VIP: pfVIP4, Allow: []PortFilterPort{{Proto: syscall.IPPROTO_TCP, Port: 1}}}}}
+	if err := ValidatePortTable(nil, full, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidatePortTable(nil, full, filter); err == nil {
+		t.Fatal("more closed and allowed ports than the table holds were accepted")
 	}
 }

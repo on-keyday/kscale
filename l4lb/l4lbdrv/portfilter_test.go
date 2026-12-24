@@ -131,14 +131,14 @@ func TestValidatePortTable(t *testing.T) {
 		}
 		return &PortFilter{VIPs: []PortFilterVIP{v}}
 	}
-	if err := ValidatePortTable(routes, allow(PORT_ROUTE_MAP_SIZE/4, 5000)); err != nil {
+	if err := ValidatePortTable(routes, nil, allow(PORT_ROUTE_MAP_SIZE/4, 5000)); err != nil {
 		t.Fatalf("exactly full: %v", err)
 	}
-	if err := ValidatePortTable(routes, allow(PORT_ROUTE_MAP_SIZE/4+1, 5000)); err == nil {
+	if err := ValidatePortTable(routes, nil, allow(PORT_ROUTE_MAP_SIZE/4+1, 5000)); err == nil {
 		t.Fatal("one over accepted")
 	}
 	// An allowed port that is also routed takes no extra entry.
-	if err := ValidatePortTable(routes, allow(PORT_ROUTE_MAP_SIZE/2, 1000)); err != nil {
+	if err := ValidatePortTable(routes, nil, allow(PORT_ROUTE_MAP_SIZE/2, 1000)); err != nil {
 		t.Fatalf("overlapping: %v", err)
 	}
 }

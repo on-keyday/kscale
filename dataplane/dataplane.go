@@ -795,7 +795,8 @@ type SourcePolicy struct {
 }
 
 // ErrSourcePolicyWithheld: SetPortRoutes took the set, but the routes of the ports with
-// a source policy are not programmed, for the balancer cannot enforce it.
+// a source policy are not programmed, for the balancer cannot enforce it: it drops what
+// is sent to those ports.
 var ErrSourcePolicyWithheld = errors.New("the routes with a source policy are withheld")
 
 // portRouteSetter is the optional l4lb capability behind SetPortRoutes and
@@ -844,7 +845,7 @@ func (s *dpService) SetFilteredPortRoutes(ctx context.Context, req *pb.Dataplane
 	}
 	resp := &pb.DataplaneServiceSetFilteredPortRoutesResponse{}
 	if withheld != nil {
-		resp.Withheld = withheld.Error()
+		resp.Withheld, resp.Closed = withheld.Error(), true
 	}
 	return resp, nil
 }

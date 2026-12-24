@@ -531,7 +531,7 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_quiclb_retry_packet_total", "Number of QUIC-LB retry packets received. (this may bug or attack)", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfQuiclbRetryPacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_buggy_dest_ip_zero_total", "Number of times a destination entry with IP address 0 is encountered (indicating a bug).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfBuggyDestIpZeroTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_buggy_dest_ip_zero_total", "Number of packets for a destination entry with IP address 0, which are dropped: the port is closed (a source policy that this object cannot check), or it is a bug.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfBuggyDestIpZeroTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_icmp_echo_reply_total", "Number of ICMP (v4 and v6) echo replies sent for VIP-destined echo requests.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIcmpEchoReplyTotal), s.CommonName)

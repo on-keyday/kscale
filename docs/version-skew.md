@@ -110,11 +110,22 @@ see the package comment of `desiredstate`.
 - **An older cli or katui, and the sources of an l4_route.** `apply` replaces the whole
   declaration. A client from before `allow_sources` and `deny_sources` does not send them, so
   applying a route with it opens the route to every source. Apply such a route only with a
-  client that has them, and check with `l4-route get`. After a rollback of the control plane
-  or of an l4lb agent a route that has them is not routed, and an older control plane does
-  not list it: its port goes to the popcache nodes from every source, which matters for a
-  port they listen on (80, 443). The upgrade brings the route back, unless a route declared
-  meanwhile has its name or port; then the control plane drops it and logs that.
+  client that has them, and check with `l4-route get`.
+- **An older control plane, and the sources of an l4_route.** After a rollback of the control
+  plane a route that has them is not routed and not listed: its port goes to the popcache
+  nodes from every source, which matters for a port they listen on (80, 443). An l4lb agent
+  that is rolled back does the same if it restarts while no control plane is reachable. The
+  upgrade brings the route back, unless a route declared meanwhile has its name or port; then
+  the control plane drops it and logs that.
+
+An l4lb agent or balancer object (`lb.o`) from before `allow_sources` and `deny_sources` is no
+exception: under a control plane that has them it drops everything sent to the port of such a
+route, from the allowed sources too, and `l4-route diff` says `withheld from`. A rollback of the
+balancer object is therefore not refused, but takes those ports down until the upgrade; nor
+does a start with such an object selected fall back to the embedded one. (The first agents that
+had source policies did both: refuse the object, and fall back at a start.) If one of the ports
+must stay up meanwhile, remove its sources first, which opens it to everybody. The dropped
+packets count as `buggy_dest_ip_zero_total`, not as source policy drops.
 
 ## Testing it
 

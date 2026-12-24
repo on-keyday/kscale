@@ -8787,6 +8787,7 @@ func (p *DataplaneServiceSetFilteredPortRoutesRequest) Append(w []byte) ([]byte,
 
 type DataplaneServiceSetFilteredPortRoutesResponse struct {
 	Withheld string `json:"withheld,omitempty"`
+	Closed   bool   `json:"closed,omitempty"`
 }
 
 func (p *DataplaneServiceSetFilteredPortRoutesResponse) Read(data io.Reader) error {
@@ -8806,6 +8807,12 @@ func (p *DataplaneServiceSetFilteredPortRoutesResponse) Read(data io.Reader) err
 				return fmt.Errorf("field Withheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Withheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Closed unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Closed = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -8829,6 +8836,12 @@ func (p *DataplaneServiceSetFilteredPortRoutesResponse) ReadBuffer(data *bytes.R
 				return fmt.Errorf("field Withheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Withheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Closed unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Closed = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -8849,6 +8862,12 @@ func (p *DataplaneServiceSetFilteredPortRoutesResponse) Decode(data []byte) erro
 				return fmt.Errorf("field Withheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Withheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Closed unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Closed = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -8868,6 +8887,20 @@ func (p *DataplaneServiceSetFilteredPortRoutesResponse) Encode(w io.Writer) erro
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.Closed {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Closed {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *DataplaneServiceSetFilteredPortRoutesResponse) EncodeBuffer(w *bytes.Buffer) error {
@@ -8881,6 +8914,20 @@ func (p *DataplaneServiceSetFilteredPortRoutesResponse) EncodeBuffer(w *bytes.Bu
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.Closed {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Closed {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *DataplaneServiceSetFilteredPortRoutesResponse) Append(w []byte) ([]byte, error) {
@@ -8890,6 +8937,22 @@ func (p *DataplaneServiceSetFilteredPortRoutesResponse) Append(w []byte) ([]byte
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Withheld))})
 		field.SetValueData([]byte(p.Withheld))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Closed {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Closed {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

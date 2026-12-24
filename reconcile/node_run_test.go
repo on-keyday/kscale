@@ -238,3 +238,38 @@ func TestNodeRunUnknownDesiredValue(t *testing.T) {
 		t.Fatalf("status = %v, want unknown desired_run", err)
 	}
 }
+
+// TestNodeRunStartBlocked: a node that still has to be sent something is not started, and
+// not counted as failed; it starts once that is gone, or by force. A stop is not blocked.
+func TestNodeRunStartBlocked(t *testing.T) {
+	store := &fakeRunStore{items: []*pbaccess.ResourceExpectedNodeActionGetResponseDTO{desired("s1", RunStateRunning, 1)}}
+	broker := &fakeRunBroker{connected: map[string]bool{"s1": true}}
+	obs := map[string]consts.AppStatus{"s1": consts.AppStatusInitialized}
+	why := "not sent yet"
+	for _, force := range []bool{false, true} {
+		c, calls, status := newTestController(t, store, broker, obs, nil)
+		c.startBlocked = func(*peer.Peer) string { return why }
+		for range nodeRunMaxAttempts + 1 {
+			c.Evaluate(context.Background())
+		}
+		if err := status.NodeError(NodeRunResource, "s1"); len(*calls) != 0 || err == nil || !strings.Contains(err.Error(), why) {
+			t.Fatalf("blocked: pushes %+v, status %v", *calls, err)
+		}
+		if force {
+			c.ForceNext("s1")
+		} else {
+			c.startBlocked = func(*peer.Peer) string { return "" }
+		}
+		c.Evaluate(context.Background())
+		if len(*calls) != 1 || !(*calls)[0].start {
+			t.Fatalf("force=%v: pushes %+v, want one start", force, *calls)
+		}
+	}
+	store.items[0].DesiredRun, obs["s1"] = RunStateStopped, consts.AppStatusRunning
+	c, calls, _ := newTestController(t, store, broker, obs, nil)
+	c.startBlocked = func(*peer.Peer) string { return why }
+	c.Evaluate(context.Background())
+	if len(*calls) != 1 || (*calls)[0].start {
+		t.Fatalf("stop: pushes %+v", *calls)
+	}
+}

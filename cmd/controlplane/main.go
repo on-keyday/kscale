@@ -207,7 +207,7 @@ func declaredAuthorities(list func() ([]string, error)) func() ([]string, error)
 // l4RouteStartupGrace is how long after the control plane starts the l4_route loop
 // keeps from pushing a port-route set that leaves a member out (reconcile.L4Route):
 // the time the nodes have to reconnect (a dataplane retries every 5s) and send their
-// first stats (every 2s) before a member still missing is taken as down. The l4lb
+// first stats (every 2s) before a member still missing is taken as down. A running l4lb
 // keeps the routes of its checkpoint meanwhile.
 const l4RouteStartupGrace = 60 * time.Second
 
@@ -1062,7 +1062,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// A pool member whose container for the port is not up is left out: portReadiness
 	// asks the workload nodes that run such containers for their state.
 	portReadiness.Run(ctx, routeSource)
-	reconcile.L4Route(ctx, routeSource, statCache, portReadiness, broker, reconcileStatus, l4RouteStartupGrace, logger)
+	l4RouteGate := reconcile.L4Route(ctx, routeSource, statCache, portReadiness, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
 	// plus the popcache nodes' verdicts, and delete expired declarations.
 	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceVerdicts, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
@@ -1095,7 +1095,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// a reconnected node gets its declarative config staged before any start (the
 	// Unknown-status guard delays the start to the first stat report anyway, and
 	// the reconcile-errors gate holds it if any of those pushes failed).
-	nodeRunCtrl = reconcile.NodeRun(ctx, expectedNodeStore, broker, appStatusOf, reconcileStatus, logger, 5*time.Second)
+	nodeRunCtrl = reconcile.NodeRun(ctx, expectedNodeStore, broker, appStatusOf, l4RouteGate.StartBlocked, reconcileStatus, logger, 5*time.Second)
 
 	// Synchronous apply feedback: a store's notify() runs the reconcile push inline, so
 	// the apply handler can read back this resource's current per-node push status and

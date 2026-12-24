@@ -1248,10 +1248,9 @@ resources:
     # (ksdk_l4lb_ebpf_source_policy_drop_total). The source address can be forged,
     # over UDP with effect: this does not replace authentication. The router's
     # open_port "@<ip>" and source_block come first; neither lets in what this drops.
-    # An l4lb agent or balancer object from before this does not route the port of a
-    # route with a policy: there it goes to the popcache nodes, unfiltered, like any
-    # unrouted port. apply and diff say so. Upgrade every l4lb first
-    # (docs/version-skew.md).
+    # An l4lb agent or balancer object from before this cannot check sources: there the
+    # port of a route with a policy is closed, also to the allowed ones. apply and diff
+    # say so. Upgrade every l4lb first (docs/version-skew.md).
     - name: l4_route
       description: Send VIP traffic for one proto:port to one node or a per-flow pool of nodes (declarative; reconciled to every l4lb's XDP port table)
       command_name: l4-route

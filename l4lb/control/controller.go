@@ -358,7 +358,7 @@ func (c *Controller) UpdateDestinations(dests []stat.DestEntry) error {
 // without one takes every source). The staged set is part of the dynamic config, so a
 // driver rebuilt by Start or SetBalancerObject programs it too. With a balancer object
 // that predates source policies the set is still staged, and the error says that the
-// routes with a policy are not forwarded.
+// ports with a policy are closed.
 func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute, policies []dataplane.SourcePolicy) error {
 	out := make([]l4lbdrv.PortRoute, 0, len(routes))
 	for _, r := range routes {
@@ -387,7 +387,7 @@ func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute, policies []data
 	defer c.mu.Unlock()
 	// Routes and the port filter share one table: a set it cannot hold is
 	// refused before it is stored (the running driver's config is c.dyn).
-	if err := l4lbdrv.ValidatePortTable(out, c.dyn.PortFilter); err != nil {
+	if err := l4lbdrv.ValidatePortTable(out, pols, c.dyn.PortFilter); err != nil {
 		return fmt.Errorf("l4lb: %w", err)
 	}
 	c.dyn.PortRoutes, c.dyn.SourcePolicies = out, pols
@@ -458,7 +458,7 @@ func (c *Controller) SetPortFilter(vips []dataplane.PortFilterVIP) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// Refused before it is stored, as for the routes (shared table).
-	if err := l4lbdrv.ValidatePortTable(c.dyn.PortRoutes, f); err != nil {
+	if err := l4lbdrv.ValidatePortTable(c.dyn.PortRoutes, c.dyn.SourcePolicies, f); err != nil {
 		return fmt.Errorf("l4lb: %w", err)
 	}
 	// Stored whatever the live driver says (as the routes are): a rebuilt

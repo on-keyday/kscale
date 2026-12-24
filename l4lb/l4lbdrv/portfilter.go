@@ -105,13 +105,18 @@ func ValidatePortFilter(f *PortFilter) error {
 
 // ValidatePortTable checks that the routes and the allowed ports fit
 // port_route_map together: every (proto, port) routed or allowed on some VIP
-// takes at most one entry per VIP, and an l4lb serves an IPv4 and an IPv6 VIP.
+// takes at most one entry per VIP, and an l4lb serves an IPv4 and an IPv6 VIP. A port
+// with a source policy counts without a route too: an lb.o that predates the policies
+// needs an entry to close it.
 // The controller checks it before it stores either set: a stored set the table
 // cannot hold would make every later Sync fail.
-func ValidatePortTable(routes []PortRoute, f *PortFilter) error {
+func ValidatePortTable(routes []PortRoute, policies []SourcePolicy, f *PortFilter) error {
 	keys := map[protoPort]bool{}
 	for _, r := range routes {
 		keys[protoPort{r.Proto, r.Port}] = true
+	}
+	for _, p := range policies {
+		keys[protoPort{p.Proto, p.Port}] = true
 	}
 	if f != nil {
 		for _, v := range f.VIPs {
@@ -170,7 +175,7 @@ func (lb *L4LB) UpdatePortFilter(f *PortFilter) error {
 	if err := ValidatePortFilter(f); err != nil {
 		return err
 	}
-	if err := ValidatePortTable(lb.cfg.PortRoutes, f); err != nil {
+	if err := ValidatePortTable(lb.cfg.PortRoutes, lb.cfg.SourcePolicies, f); err != nil {
 		return err
 	}
 	lb.cfg.PortFilter = f

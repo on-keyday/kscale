@@ -87,6 +87,9 @@ type NodeRunController struct {
 	appStatus func(commonName string) consts.AppStatus
 	status    *Status
 	logger    *slog.Logger
+	// startBlocked says why a node must not be started yet although no push to it
+	// failed, "" when it may (L4RouteGate.StartBlocked). Optional.
+	startBlocked func(*peer.Peer) string
 
 	// push performs the actual southbound call; swapped by tests.
 	push func(ctx context.Context, p *peer.Peer, start bool) error
@@ -99,15 +102,17 @@ type NodeRunController struct {
 // `node start` gets synchronous feedback), on (re)connect (fresh agent — reset
 // its backoff/hold and converge it), and on a tick (drives backoff retries and
 // settle-window expiry). appStatus reports a node's observed lifecycle state
-// from the stat cache (Unknown when it has not reported yet).
-func NodeRun(ctx context.Context, store NodeRunDesired, broker nodeRunBroker, appStatus func(string) consts.AppStatus, status *Status, logger *slog.Logger, tick time.Duration) *NodeRunController {
+// from the stat cache (Unknown when it has not reported yet). startBlocked (optional)
+// names what a node still has to be sent before a start, "" for nothing.
+func NodeRun(ctx context.Context, store NodeRunDesired, broker nodeRunBroker, appStatus func(string) consts.AppStatus, startBlocked func(*peer.Peer) string, status *Status, logger *slog.Logger, tick time.Duration) *NodeRunController {
 	c := &NodeRunController{
-		store:     store,
-		broker:    broker,
-		appStatus: appStatus,
-		status:    status,
-		logger:    logger,
-		nodes:     map[string]*nodeRunState{},
+		store:        store,
+		broker:       broker,
+		appStatus:    appStatus,
+		startBlocked: startBlocked,
+		status:       status,
+		logger:       logger,
+		nodes:        map[string]*nodeRunState{},
 	}
 	c.push = func(ctx context.Context, p *peer.Peer, start bool) error {
 		client := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
@@ -206,7 +211,13 @@ func (c *NodeRunController) Evaluate(ctx context.Context) {
 			}
 			// Initialized / Stopped / Error (= a failed start; nothing running).
 			if c.pushDue(st, now) {
-				if rerrs := c.status.ErrorsForNodeExcept(cn, NodeRunResource); len(rerrs) > 0 && !st.forceOnce {
+				rerrs := c.status.ErrorsForNodeExcept(cn, NodeRunResource)
+				if c.startBlocked != nil {
+					if why := c.startBlocked(p); why != "" {
+						rerrs = append(rerrs, why)
+					}
+				}
+				if len(rerrs) > 0 && !st.forceOnce {
 					// Same gate the imperative start had: don't start a node whose
 					// declarative config failed to push. Not a failed attempt — it
 					// retries every tick and unblocks the moment the config heals.

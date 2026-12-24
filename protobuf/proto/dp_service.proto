@@ -346,9 +346,12 @@ message DataplaneServiceSetFilteredPortRoutesRequest {
 
 // withheld is empty when the whole set is in force. Otherwise the set is stored, but the
 // routes of the ports in policies are not programmed, and withheld says why: the
-// balancer object predates source policies.
+// balancer object predates source policies. closed says that the l4lb drops what is sent
+// to those ports. An agent from before the field leaves them unrouted, open to every
+// source; the control plane then closes them itself.
 message DataplaneServiceSetFilteredPortRoutesResponse {
     string withheld = 1;
+    bool closed = 2;
 }
 
 // SourceBlock drops VIP-destined packets from one source prefix until
@@ -467,10 +470,10 @@ service DataplaneService {
     // policy; without one the control plane calls SetPortRoutes. An RPC of its own, not
     // a field there: an older agent would skip the field and open the port to every
     // source. It answers this Unimplemented, and the control plane then sends it the
-    // routes without a policy and withholds the others: their ports are balanced over the
-    // popcache nodes there, as if unrouted. An l4lb whose balancer object predates source
-    // policies leaves those ports unrouted by itself and says so in the response; that is
-    // no error either. Errors on non-l4lb nodes.
+    // routes without a policy, and for the other ports a route to 0.0.0.0, which every
+    // balancer object drops. An l4lb whose balancer object predates source policies
+    // closes those ports by itself and says so in the response; that is no error either.
+    // Errors on non-l4lb nodes.
     rpc SetFilteredPortRoutes(DataplaneServiceSetFilteredPortRoutesRequest) returns (DataplaneServiceSetFilteredPortRoutesResponse);
     // SetSourceBlocks replaces an l4lb node's source blocks (source_block
     // resource). Errors on non-l4lb nodes.

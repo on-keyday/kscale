@@ -48,7 +48,7 @@ type Bindings struct {
 	// the port filter and ignores it (PortFilterSupported).
 	portFilterMissing bool
 	// sourcePolicyMissing: the object has no source_policy_map, so it predates the
-	// source policies; no route with one is programmed (sourcepolicy.go).
+	// source policies; a port with one is closed (sourcepolicy.go).
 	sourcePolicyMissing bool
 	// quicLongUnreadable: QUICLongCounters is a stand-in (the object predates
 	// quic_long_counters_map) or has another key layout; it is not read.
@@ -253,7 +253,7 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 	}
 	if standInSourcePolicyMaps(spec) {
 		bindings.sourcePolicyMissing = true
-		logger.Warn("balancer object has no source policies; a port route that has one is not forwarded by it",
+		logger.Warn("balancer object has no source policies; a port that has one is closed to every source",
 			slog.String("map", sourcePolicyMapName))
 	}
 	if standInBFDMaps(spec) {

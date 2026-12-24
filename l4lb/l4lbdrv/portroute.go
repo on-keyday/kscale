@@ -234,8 +234,8 @@ func (lb *L4LB) deleteStalePortRoutes(want map[PortRouteKey]portRouteValue) erro
 
 // UpdatePortRoutes replaces the port routes and the source policies of their ports
 // and programs them: no packet meets a route without its policy. With an lb.o that
-// predates source policies the set is kept and the routes without a policy are
-// programmed as declared, those with one are not (Sync), and
+// predates source policies the set is kept, the routes without a policy are
+// programmed as declared, the ports with one are closed (Sync), and
 // ErrSourcePolicyUnsupported is returned.
 func (lb *L4LB) UpdatePortRoutes(routes []PortRoute, policies []SourcePolicy) error {
 	if err := ValidatePortRoutes(routes); err != nil {
@@ -244,7 +244,7 @@ func (lb *L4LB) UpdatePortRoutes(routes []PortRoute, policies []SourcePolicy) er
 	if err := ValidateSourcePolicies(policies); err != nil {
 		return err
 	}
-	if err := ValidatePortTable(routes, lb.cfg.PortFilter); err != nil {
+	if err := ValidatePortTable(routes, policies, lb.cfg.PortFilter); err != nil {
 		return err
 	}
 	lb.cfg.PortRoutes, lb.cfg.SourcePolicies = routes, policies

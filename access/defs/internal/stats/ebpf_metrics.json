@@ -660,7 +660,7 @@
 	},
 	{
 		"metric_name": "ksdk_l4lb_ebpf_buggy_dest_ip_zero_total",
-		"help": "Number of times a destination entry with IP address 0 is encountered (indicating a bug).",
+		"help": "Number of packets for a destination entry with IP address 0, which are dropped: the port is closed (a source policy that this object cannot check), or it is a bug.",
 		"long_name": "L4lbEbpfBuggyDestIpZeroTotal",
 		"value_type": "counter",
 		"source_metric": "ebpf_stats",
