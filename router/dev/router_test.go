@@ -370,8 +370,10 @@ type fakeRouter struct {
 	fail     string // the command (a prefix of it) at which the connection breaks, after its effect
 	cutAfter int    // break the connection after so many lines of a change (0: never)
 	noReason bool   // it does not take "reason"
+	inReason bool   // it takes "reason" for a part of the reason, as classic IOS does
 	ignore   bool   // it does not schedule a reload, and says nothing
 	mute     bool   // show reload prints something else
+	muteSet  bool   // the same, but only while a reload is scheduled
 	noSave   bool   // write memory fails, and says so in its output only
 	reject   bool   // it refuses the last line of a change
 	locked   bool   // someone holds the configuration lock
@@ -426,10 +428,13 @@ func (r *fakeRouter) SendCommand(cmd string, _ ...util.Option) (*response.Respon
 		case r.ignore:
 		case given:
 			r.reload = reason
+			if r.inReason {
+				r.reload = "reason " + reason
+			}
 		default:
 			r.reload = "Reload Command"
 		}
-	case cmd == "show reload" && r.mute:
+	case cmd == "show reload" && (r.mute || r.muteSet && r.reload != ""):
 		out = "something else"
 	case cmd == "show reload" && r.reload == "":
 		out = "No reload is scheduled."
@@ -717,6 +722,62 @@ func TestSyncACLCutOffBeforeChange(t *testing.T) {
 		t.Error(err)
 	}
 	r.want(t, "tried again", "edge", []string{permit("8443")}, []string{permit("8443")}, "")
+}
+
+// show reload cannot be read once a reload is scheduled: nothing was changed, so the reload
+// is called off, and the control plane's retries do not schedule one after the other.
+func TestSyncACLUnreadableReload(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.muteSet = true
+	for range maxUnconfirmed {
+		wantErr(t, syncACL(c, "edge", 8443), "cannot tell from show reload")
+		r.want(t, "unreadable", "edge", nil, nil, "")
+	}
+	saves := r.saves
+	r.fail = "reload in" // not reached any more
+	wantErr(t, syncACL(c, "edge", 8443), "times in a row")
+	r.want(t, "given up", "edge", nil, nil, "")
+	if r.configs != 0 || r.saves != saves {
+		t.Errorf("%d changes, %d saves after giving up", r.configs, r.saves-saves)
+	}
+	// In sync is still a success, and a new agent tries again.
+	if err := syncACL(c, "edge"); err != nil {
+		t.Errorf("in sync: %v", err)
+	}
+	r.fail, r.muteSet = "", false
+	if err := syncACL(newTestClient(r), "edge", 8443); err != nil {
+		t.Error(err)
+	}
+
+	// Lost connections count too, until a reload is confirmed.
+	r = newFakeRouter()
+	c = newTestClient(r)
+	r.fail = "reload in"
+	wantErr(t, syncACL(c, "edge", 8443), "could not schedule the reload")
+	r.fail = ""
+	if err := syncACL(c, "edge", 8443); err != nil || c.unconfirmed != 0 {
+		t.Errorf("tried again: %v, %d unconfirmed", err, c.unconfirmed)
+	}
+}
+
+// Classic IOS has no word "reason": it shows that as a part of the reason. The reload is
+// recognized all the same. A port that is declared twice does not look half-made.
+func TestSyncACLSettlesWithReasonAsText(t *testing.T) {
+	r := newFakeRouter()
+	r.inReason = true
+	c := newTestClient(r)
+	r.fail = "show privilege"
+	wantErr(t, syncACL(c, "edge", 8443, 8443), "lost the connection")
+	r.fail = ""
+	r.acl["edge"] = slices.Compact(r.acl["edge"]) // the router keeps one line of each
+	if h := c.halfMade["edge"]; !slices.Equal(h.after, r.acl["edge"]) {
+		t.Errorf("after = %q, the router has %q", h.after, r.acl["edge"])
+	}
+	if err := syncACL(c, "edge", 8443); err != nil {
+		t.Fatal(err)
+	}
+	r.want(t, "settled", "edge", []string{permit("8443")}, []string{permit("8443")}, "")
 }
 
 // A half-made change whose reload someone called off is not saved for any ACL.

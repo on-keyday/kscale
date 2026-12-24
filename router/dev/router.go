@@ -41,6 +41,9 @@ type Client struct {
 	halfMade map[string]halfMade
 	// armed: 最後に reload を予約し始めた ACL 名。変更を送る前に空に戻す。
 	armed string
+	// unconfirmed: reload を予約する command を送ったのに、予約できたと確かめられなかった
+	// 回数 (続けて)。そのたびにルーターが理由なく再起動しうるので、maxUnconfirmed で止める。
+	unconfirmed int
 
 	newestMu sync.Mutex
 	newest   map[string]uint64       // ACL ごとの、最後に届いた SyncACL の番号
@@ -70,7 +73,7 @@ func (c *Client) SetHost(host string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.Host != host {
-		c.cutOff, c.halfMade, c.armed = nil, nil, "" // 前のルーターのもの
+		c.cutOff, c.halfMade, c.armed, c.unconfirmed = nil, nil, "", 0 // 前のルーターのもの
 	}
 	c.Host = host
 }
@@ -197,6 +200,9 @@ func (c *Client) SyncACL(aclName string, desiredPorts []*pb.PortInfo, dryRun boo
 			return nil, fmt.Errorf("ACL %s not changed: a change with the line %q failed before, and is not tried again by itself, for each try can reload the router: declare other ports, make the change by hand, or restart the router agent to try once more", aclName, l)
 		}
 	}
+	if c.unconfirmed >= maxUnconfirmed {
+		return nil, fmt.Errorf("ACL %s not changed: %d times in a row it could not be confirmed that the router scheduled the reload that would take a bad change back, and each try can reload it: compare its show reload with what the router agent expects, or restart the agent to try again", aclName, c.unconfirmed)
+	}
 	if err := c.checkHalfMade(d, ""); err != nil {
 		return nil, fmt.Errorf("ACL %s not changed: %w", aclName, err)
 	}
@@ -215,6 +221,7 @@ func (c *Client) SyncACL(aclName string, desiredPorts []*pb.PortInfo, dryRun boo
 	c.armed = ""
 	after := slices.DeleteFunc(slices.Concat(current, addCmds), func(l string) bool { return slices.Contains(removeCmds, "no "+l) })
 	slices.Sort(after)
+	after = slices.Compact(after) // 同じ port が 2 回宣言されていても、aclLines と比べられるように
 	if c.halfMade == nil {
 		c.halfMade, c.cutOff = map[string]halfMade{}, map[string]map[string]bool{}
 	}
@@ -622,6 +629,8 @@ func (c *Client) calculateDiff(current []*pb.AddrPortInfo, desired []*pb.AddrPor
 	return adds, removes
 }
 
+const maxUnconfirmed = 2
+
 // reloadState は show reload の内容。
 type reloadState struct {
 	scheduled bool
@@ -680,12 +689,19 @@ func (c *Client) setReloadTimer(d session, minutes int, aclName string) (reason 
 	// (後の SyncACL は、その予約を自分のものと分からないので、取り消さない)。
 	for _, arg := range []string{" reason " + reloadTag(aclName), ""} {
 		cmd := fmt.Sprintf("reload in %d%s\n", minutes, arg) // 改行を送って確認プロンプトをスキップ
+		c.unconfirmed++                                      // 予約されたかもしれない。確かめられたら 0 に戻す
 		if _, err := d.SendCommand(cmd); err != nil {
 			return "", err
 		}
 		if st, err = c.showReload(d); err != nil {
+			// 予約されていれば、何も変えていないのにルーターが再起動する。直前には予約が
+			// 無かったので、あるとすればこれである。
+			if _, cerr := d.SendCommand("reload cancel"); cerr != nil {
+				err = fmt.Errorf("%w; and reload cancel failed (%v): the router may reload within %d minutes", err, cerr, minutes)
+			}
 			return "", err
 		}
+		c.unconfirmed = 0
 		if st.scheduled {
 			return st.reason, nil
 		}
