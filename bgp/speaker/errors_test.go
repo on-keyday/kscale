@@ -124,15 +124,23 @@ type testRouter struct {
 }
 
 // speakerDialing starts a Speaker announcing p1 (hold time 3s, so a
-// KEEPALIVE every second), accepts its connection and reads the OPEN it sent.
+// KEEPALIVE every second) with the usual eBGP configuration, accepts its
+// connection and reads the OPEN it sent.
 func speakerDialing(t *testing.T) *testRouter {
+	t.Helper()
+	return dialingSpeaker(t, 64497, 64496, nh1)
+}
+
+// dialingSpeaker is speakerDialing with the given ASes and router id; equal
+// ASes make the session an iBGP one.
+func dialingSpeaker(t *testing.T, localAS, peerAS uint16, routerID netip.Addr) *testRouter {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	sp := New(Config{Peer: ln.Addr().String(), LocalAS: 64497, PeerAS: 64496, RouterID: nh1, HoldTime: 3,
+	sp := New(Config{Peer: ln.Addr().String(), LocalAS: localAS, PeerAS: peerAS, RouterID: routerID, HoldTime: 3,
 		RetryMin: time.Minute, Logger: quiet()})
 	if err := sp.SetRoutes([]Route{{Prefix: p1, NextHop: nh1}}); err != nil {
 		t.Fatal(err)
@@ -163,9 +171,17 @@ func establishWithSpeaker(t *testing.T) *testRouter {
 }
 
 func establish(r *testRouter) *testRouter {
+	r.t.Helper()
+	open, err := encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1"), []Family{IPv4Unicast}, nil)
+	return establishedWith(r, open, err)
+}
+
+// establishedWith is establish with the given OPEN as the answer to the
+// speaker's: the exchange ends with the announcement of p1 in Established.
+func establishedWith(r *testRouter, open []byte, err error) *testRouter {
 	t := r.t
 	t.Helper()
-	r.send(encodeOpen(64496, 3, netip.MustParseAddr("198.51.100.1"), []Family{IPv4Unicast}, nil))
+	r.send(open, err)
 	r.send(encodeKeepalive())
 	if p := r.next(); p.Header.Type != wire.BGPType_Keepalive {
 		t.Fatalf("answer to OPEN %v, want KEEPALIVE", p.Header.Type)
@@ -355,6 +371,45 @@ func TestSpeakerNotifiesHeaderErrors(t *testing.T) {
 			r := establishWithSpeaker(t)
 			r.send(tc.in, nil)
 			r.expectNotification(1, tc.subcode, tc.data)
+		})
+	}
+}
+
+// TestSpeakerRejectsPeerWithItsOwnBGPIdentifier: a peer whose OPEN carries the
+// speaker's own BGP identifier ends the session with Bad BGP Identifier (2/3)
+// in iBGP, where one identifier is the AS's loop detector and the session
+// would make our announcements look like the peer's own to the rest of the AS
+// (RFC 4271 6.2, RFC 6286 2.2). The same identifier passes when the ASes
+// differ: every AS names its own speakers.
+func TestSpeakerRejectsPeerWithItsOwnBGPIdentifier(t *testing.T) {
+	ourID := netip.MustParseAddr("198.51.100.1") // nh1 is another identifier
+	for _, tc := range []struct {
+		name    string
+		localAS uint16
+		peerAS  uint16
+		speaker netip.Addr // the speaker's router id
+		peer    netip.Addr // the identifier in the peer's OPEN
+		rejects bool
+	}{
+		{"iBGP, the peer's identifier is ours", 64496, 64496, ourID, ourID, true},
+		{"eBGP, the peer's identifier is ours", 64497, 64496, ourID, ourID, false},
+		{"iBGP, the peer's identifier is another", 64496, 64496, ourID, nh1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open, err := encodeOpen(tc.peerAS, 3, tc.peer, []Family{IPv4Unicast}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := dialingSpeaker(t, tc.localAS, tc.peerAS, tc.speaker)
+			if tc.rejects {
+				r.send(open, err)
+				r.expectNotification(2, 3, nil)
+				return
+			}
+			establishedWith(r, open, err)
+			if st := r.sp.Status(); !st.Established || !slices.Equal(st.Advertised, []netip.Prefix{p1}) {
+				t.Fatalf("status %+v; want established, advertising %v", st, p1)
+			}
 		})
 	}
 }

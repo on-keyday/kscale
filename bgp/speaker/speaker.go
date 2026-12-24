@@ -592,6 +592,15 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	if err != nil {
 		return c.notify(err)
 	}
+	// checkOpen cannot know our own identifier, so the one identifier error it
+	// cannot catch is answered here: an iBGP session whose two ends answer to
+	// the same BGP identifier makes our routes look like the peer's own to the
+	// rest of the AS, which is a bad BGP identifier refused before anything is
+	// announced (RFC 4271 6.2, RFC 6286 2.2). The same identifier with a
+	// different AS passes: each AS names its own speakers.
+	if o.As == s.cfg.LocalAS && idAddr(o.Id) == s.cfg.RouterID {
+		return c.notify(&NotificationError{Code: 2, Subcode: 3}) // bad BGP identifier
+	}
 
 	// OpenConfirm
 	if err := c.send(encodeKeepalive()); err != nil {
