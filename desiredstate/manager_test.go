@@ -103,6 +103,18 @@ func TestLoadRefusesADanglingLink(t *testing.T) {
 	wantLink(t, path, target)
 }
 
+// A damaged file, or one under a key that is not here: the error says which file.
+func TestLoadErrorNamesTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	if err := os.WriteFile(path, []byte("KSDESIRE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := NewManager(path, testKeys(), discardLogger()).Load()
+	if !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), path) {
+		t.Errorf("Load: %v, want ErrDamaged and the path %s", err, path)
+	}
+}
+
 func TestSaveSkipsUnchanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desired.dat")
 	src := &fakeStore{data: map[string]string{"a": "1"}}

@@ -251,7 +251,7 @@ func (m *Manager) Load() error {
 	data, current, err := ReadFile(m.path, m.keys)
 	if err != nil {
 		if err := notThere(m.path, err); err != nil {
-			return fmt.Errorf("load desired state: %w", err) // it names the file itself
+			return fmt.Errorf("load desired state %s: %w", m.path, err)
 		}
 		return nil // first boot: there is no desired state to restore
 	}
