@@ -75,6 +75,10 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceRouterConfig
 	// so a `--dump` carries it blank, and re-applying the dump must not erase it.
 	if prev != nil {
 		if obj.Password == "" {
+			if prev.Password != "" && obj.Hostname != prev.Hostname {
+				h.mu.Unlock()
+				return nil, fmt.Errorf("router_config %v: hostname changes, and the stored password is not handed to another hostname: set password too (or delete the entry first)", req.Node)
+			}
 			obj.Password = prev.Password
 		}
 	}
@@ -84,10 +88,11 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceRouterConfig
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceRouterConfigActionApplyResponseDTO{
-		Node:     req.Node,
-		Hostname: req.Hostname,
-		Username: req.Username,
-		Revision: obj.Revision,
+		Node:         req.Node,
+		Hostname:     req.Hostname,
+		Username:     req.Username,
+		Revision:     obj.Revision,
+		SecretStatus: "password=" + desiredstate.SecretStatus(req.Password, obj.Password),
 	}
 	h.mu.Unlock()
 	h.notify()
@@ -122,6 +127,26 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceRouterConfigAct
 		items = append(items, redacted(h.store[k]))
 	}
 	return &pbaccess.ResourceRouterConfigActionListResponseDTO{Items: items}, nil
+}
+
+// Delete removes one entry by Node. With expect_revision set, only if the entry
+// is still at that revision; otherwise a *desiredstate.ConflictError.
+func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceRouterConfigActionDeleteArgsDTO) (*pbaccess.ResourceRouterConfigActionDeleteResponseDTO, error) {
+	h.mu.Lock()
+	prev := h.store[req.Node]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("router_config", req.Node, prev != nil, prevRev, req.ExpectRevision, false); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
+	delete(h.store, req.Node)
+	h.gen = desiredstate.NextGeneration(h.gen)
+	h.mu.Unlock()
+	h.notify()
+	return &pbaccess.ResourceRouterConfigActionDeleteResponseDTO{Node: req.Node}, nil
 }
 
 // OnChange registers a callback fired on every desired-state mutation — the

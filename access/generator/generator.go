@@ -25,6 +25,11 @@ type ActionArg struct {
 	// is not evaluated by — or logged in — the access policy audit. Access to the
 	// resource is still gated (by authority/role); only the value is kept out.
 	Sensitive bool `json:"sensitive,omitempty"`
+	// BoundTo, on a sensitive field of a generated store, names the scalar fields that
+	// say where the secret is sent (a router password: hostname). An apply that leaves
+	// the secret empty and changes one of them is refused, instead of keeping the stored
+	// secret and handing it to the new destination.
+	BoundTo []string `json:"bound_to,omitempty"`
 	// PolicyValue names a package-qualified Go func (e.g. "openport.PolicyPorts",
 	// the package listed in gatePolicyValueImports) that the generated gate runs
 	// on the request value before exposing it as $env.args.<name>:
@@ -237,7 +242,9 @@ type ResourceSchema struct {
 	// GenerateStore emits it; the hand-written handlers.go/persist.go are removed.
 	// `sensitive` fields are blanked from list/get/apply responses by the generated
 	// redacted() (kept full in Desired for reconcile), and an apply that leaves one
-	// empty keeps the stored value, so a `--dump` re-applies without erasing it.
+	// empty keeps the stored value, so a `--dump` re-applies without erasing it
+	// (see also ActionArg.BoundTo and SecretStatusAfter). Such a resource needs the
+	// delete verb: it is the way to make the control plane forget the secret.
 	// Resources with bespoke logic (vip's observed status, secret's generated
 	// value) keep this false.
 	GeneratedStore bool `json:"generated_store,omitempty"`
@@ -262,6 +269,13 @@ type ResourceSchema struct {
 	// later fields below it, so they are numbered after the delivery fields.
 	// Required with Delivery.
 	DeliveryAfter string `json:"delivery_after,omitempty"`
+	// SecretStatusAfter names the object field that secret_status follows in apply's
+	// response, as DeliveryAfter does for the delivery fields: the last one there was
+	// when the resource got it; declare later fields below that one. Required for a
+	// generated store with a sensitive field.
+	// secret_status says for each sensitive field whether apply set it, kept the stored
+	// value, or left the entry without one: "password=kept".
+	SecretStatusAfter string `json:"secret_status_after,omitempty"`
 	// ApplyAuditKey is the AuditKey of the synthesized apply, for a resource whose
 	// key alone does not say what an apply changed. Default: the key.
 	ApplyAuditKey StringOrArray `json:"apply_audit_key,omitempty"`
@@ -274,6 +288,15 @@ type ResourceSchema struct {
 var deliveryFields = []ActionArg{
 	{Name: "pushed_to", Type: "[]string", ReadOnly: true},
 	{Name: "pending_on", Type: "[]string", ReadOnly: true},
+}
+
+// secretStatusField is the apply response field of a generated store with sensitive
+// fields (SecretStatusAfter).
+var secretStatusField = ActionArg{Name: "secret_status", Type: "string", ReadOnly: true}
+
+// hasSecretStatus reports whether the resource's apply answers secret_status.
+func (s *ResourceSchema) hasSecretStatus() bool {
+	return s.GeneratedStore && len(sensitiveFields(s)) > 0
 }
 
 // withRevision inserts extra into fields where the revision fields go: after
@@ -471,6 +494,14 @@ func buildVerb(resourceName string, s *ResourceSchema, verb string) Action {
 				}
 			}
 			resp = insertAfter(obj, s.DeliveryAfter, "delivery_after", deliveryFields)
+		}
+		if verb == "apply" && s.hasSecretStatus() {
+			for _, f := range s.Fields {
+				if f.Name == secretStatusField.Name {
+					panic(fmt.Errorf("resource %q: schema field %q is reserved", resourceName, f.Name))
+				}
+			}
+			resp = insertAfter(resp, s.SecretStatusAfter, "secret_status_after", []ActionArg{secretStatusField})
 		}
 		act := Action{Name: verb, CommandName: StringOrArray{verb}, Args: args, Response: &ActionResponse{Fields: resp}}
 		if verb == "apply" {

@@ -341,6 +341,11 @@ message ResourceDnsConfigActionApplyArgsDTO {
     repeated string nameservers = 9;
 }
 
+message ResourceDnsConfigActionDeleteArgsDTO {
+    string name = 1;
+    uint64 expect_revision = 2;
+}
+
 message ResourceDnsConfigActionGetArgsDTO {
     string name = 1;
 }
@@ -779,6 +784,11 @@ message ResourceRouterConfigActionApplyArgsDTO {
     bool expect_absent = 6;
 }
 
+message ResourceRouterConfigActionDeleteArgsDTO {
+    string node = 1;
+    uint64 expect_revision = 2;
+}
+
 message ResourceRouterConfigActionGetArgsDTO {
     string node = 1;
 }
@@ -1054,6 +1064,7 @@ message ResourceBgpSpeakerActionApplyResponseDTO {
     uint32 gtsm_hops = 11;
     string tcp_auth = 12;
     string tcp_auth_key = 13;
+    string secret_status = 14;
 }
 
 message ResourceBgpSpeakerActionDeleteResponseDTO {
@@ -1434,6 +1445,11 @@ message ResourceDnsConfigActionApplyResponseDTO {
     string api_zone_id = 6;
     uint64 revision = 7;
     repeated string nameservers = 8;
+    string secret_status = 9;
+}
+
+message ResourceDnsConfigActionDeleteResponseDTO {
+    string name = 1;
 }
 
 message ResourceDnsConfigActionGetResponseDTO {
@@ -1884,6 +1900,11 @@ message ResourceRouterConfigActionApplyResponseDTO {
     string username = 3;
     string password = 4;
     uint64 revision = 5;
+    string secret_status = 6;
+}
+
+message ResourceRouterConfigActionDeleteResponseDTO {
+    string node = 1;
 }
 
 message ResourceRouterConfigActionGetResponseDTO {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -308,16 +309,14 @@ func emitChangeRecord(w *Writer, r *ResourceTemplate, a *Action) {
 }
 
 // returnsRevision reports whether a's response carries the object's new revision.
-func (a *Action) returnsRevision() bool {
+func (a *Action) returnsRevision() bool { return a.returnsField(revisionField) }
+
+// returnsField reports whether a's response has the synthesized field want.
+func (a *Action) returnsField(want ActionArg) bool {
 	if a.Response == nil || a.Response.Use != nil {
 		return false
 	}
-	for _, f := range a.Response.Fields {
-		if f.Name == revisionField.Name && f.Type == revisionField.Type {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(a.Response.Fields, func(f ActionArg) bool { return f.Name == want.Name && f.Type == want.Type })
 }
 
 func emitGatedMethod(w *Writer, r *ResourceTemplate, svc, gated string, a *Action) {
@@ -375,7 +374,12 @@ func emitGatedMethod(w *Writer, r *ResourceTemplate, svc, gated string, a *Actio
 			// Also next to an error: an apply that is stored but whose push failed
 			// returns both.
 			w.Printf("if resp != nil {\n")
-			w.Indented(func(w *Writer) { w.Printf("change.Revision = resp.Revision\n") })
+			w.Indented(func(w *Writer) {
+				w.Printf("change.Revision = resp.Revision\n")
+				if a.returnsField(secretStatusField) {
+					w.Printf("change.Secrets = resp.SecretStatus\n")
+				}
+			})
 			w.Printf("}\n")
 		}
 		w.Printf("return resp, err\n")

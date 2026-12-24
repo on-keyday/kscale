@@ -5,7 +5,8 @@
     "action": [
         "apply",
         "list",
-        "get"
+        "get",
+        "delete"
     ],
     "or": [
         {

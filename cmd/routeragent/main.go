@@ -80,17 +80,11 @@ func (s *routerService) SetRouterPassword(ctx context.Context, req *pb.RouterSer
 
 // ApplyConfig is the combined setter the router_config resource's reconcile drives:
 // it applies hostname / username / password in one call. An empty field leaves that
-// setting unchanged (so a config that omits a value doesn't wipe it). The password is
-// never logged.
+// setting unchanged (so a config that omits a value doesn't wipe it), but another hostname
+// without a password is refused (dev.Client.SetConnection). The password is never logged.
 func (s *routerService) ApplyConfig(ctx context.Context, req *pb.RouterServiceApplyConfigRequest) (*wkt.Empty, error) {
-	if req.Hostname != "" {
-		s.client.SetHost(req.Hostname)
-	}
-	if req.Username != "" {
-		s.client.SetUser(req.Username)
-	}
-	if req.Password != "" {
-		s.client.SetPassword(req.Password)
+	if err := s.client.SetConnection(req.Hostname, req.Username, req.Password); err != nil {
+		return nil, err
 	}
 	s.logger.Info("router agent: router config applied", "host", req.Hostname, "username", req.Username)
 	return &wkt.Empty{}, nil

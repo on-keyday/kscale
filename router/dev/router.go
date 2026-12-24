@@ -72,6 +72,10 @@ func NewClient(host, user, pass string) *Client {
 func (c *Client) SetHost(host string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setHostLocked(host)
+}
+
+func (c *Client) setHostLocked(host string) {
 	if c.Host != host {
 		c.cutOff, c.halfMade, c.armed, c.unconfirmed = nil, nil, "", 0 // 前のルーターのもの
 	}
@@ -87,6 +91,28 @@ func (c *Client) SetPassword(pass string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Password = pass
+}
+
+// SetConnection は接続先と認証情報をまとめて設定します。空の値は、今の値のままにします。
+// ただし、host が別のルーターに変わるのに password が空なら、何も変えずに拒否します。
+// 今の password を新しい host に送ると、password を知らずに host だけを設定できる人が、
+// 自分の host で受け取れてしまうためです。
+func (c *Client) SetConnection(host, user, pass string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if host != "" && c.Host != "" && host != c.Host && pass == "" && c.Password != "" {
+		return fmt.Errorf("router client: the host changes from %s to %s without a password, and the present one is not sent to another host: set the password too (or restart the router agent, without --router-pass, to drop it)", c.Host, host)
+	}
+	if host != "" {
+		c.setHostLocked(host)
+	}
+	if user != "" {
+		c.Username = user
+	}
+	if pass != "" {
+		c.Password = pass
+	}
+	return nil
 }
 
 func (c *Client) SetVIP(vip []netip.Addr) {

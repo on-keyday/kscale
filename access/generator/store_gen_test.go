@@ -114,14 +114,17 @@ func TestCommittedStoresMatchGenerator(t *testing.T) {
 }
 
 // A generated store with a sensitive field keeps the stored value when apply leaves
-// it empty (a `--dump` carries it blank). A sensitive field a dump cannot carry blank
-// (not a string, or with a default) stops generation.
+// it empty (a `--dump` carries it blank), except over a change of a field it is bound to.
+// A sensitive field a dump cannot carry blank (not a string, or with a default), one that
+// could not be cleared (no delete) or with a bad bound_to stops generation.
+// service/routerconfig has the test of the behaviour.
 func TestStoreKeepsEmptySensitiveField(t *testing.T) {
+	verbs := []string{"apply", "list", "delete"}
 	gen := func(f ActionArg) string {
 		f.Name, f.Sensitive = "key", true
 		def := &Definition{ResourceFile: ResourceFile{Resources: []ResourceTemplate{
-			{Name: "cred", Schema: &ResourceSchema{Key: "name", Declarative: true, GeneratedStore: true, Verbs: []string{"apply", "list"},
-				Fields: []ActionArg{{Name: "name", Type: "string"}, f}}},
+			{Name: "cred", Schema: &ResourceSchema{Key: "name", Declarative: true, GeneratedStore: true, Verbs: verbs, SecretStatusAfter: "revision",
+				Fields: []ActionArg{{Name: "name", Type: "string"}, {Name: "host", Type: "string"}, {Name: "seen", Type: "string", ReadOnly: true}, f}}},
 		}}}
 		def.ExpandResourceSchemas()
 		// whitespace-normalized, so the test does not depend on the indentation
@@ -129,6 +132,9 @@ func TestStoreKeepsEmptySensitiveField(t *testing.T) {
 	}
 	if src := gen(ActionArg{Type: "string"}); !strings.Contains(src, `if prev != nil { if obj.Key == "" { obj.Key = prev.Key } }`) {
 		t.Errorf("string sensitive field not kept:\n%s", src)
+	}
+	if src := gen(ActionArg{Type: "string", BoundTo: []string{"host"}}); !strings.Contains(src, `if prev.Key != "" && obj.Host != prev.Host {`) {
+		t.Errorf("bound_to not checked:\n%s", src)
 	}
 	def := "x"
 	for _, tc := range []struct {
@@ -138,6 +144,10 @@ func TestStoreKeepsEmptySensitiveField(t *testing.T) {
 		{ActionArg{Type: "[]byte"}, "supports only string"},
 		{ActionArg{Type: "uint32"}, "supports only string"},
 		{ActionArg{Type: "string", Default: &def}, "has a default"},
+		{ActionArg{Type: "string", BoundTo: []string{"nope"}}, "bound_to"},
+		{ActionArg{Type: "string", BoundTo: []string{"key"}}, "bound_to"},
+		{ActionArg{Type: "string", BoundTo: []string{"name"}}, "bound_to"},
+		{ActionArg{Type: "string", BoundTo: []string{"seen"}}, "bound_to"},
 	} {
 		func() {
 			defer func() {
@@ -149,6 +159,13 @@ func TestStoreKeepsEmptySensitiveField(t *testing.T) {
 			gen(tc.f)
 		}()
 	}
+	verbs = []string{"apply", "list"}
+	defer func() {
+		if err, _ := recover().(error); err == nil || !strings.Contains(err.Error(), "no delete") {
+			t.Errorf("without a delete: recovered %v", err)
+		}
+	}()
+	gen(ActionArg{Type: "string"})
 }
 
 // schema.delivery adds pushed_to and pending_on after apply's object fields

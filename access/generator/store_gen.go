@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -19,7 +20,8 @@ type StoreFile struct {
 // is reconciled) OnChange/notify/Desired/Generation + a ConfirmPush hook, plus Snapshot/Restore for
 // desired-state persistence. `sensitive` fields are blanked from northbound responses by
 // a generated redacted() (kept full in Desired, which feeds the reconcile push), and an
-// apply that leaves one empty keeps the stored value (so a `--dump` re-applies). This
+// apply that leaves one empty keeps the stored value (so a `--dump` re-applies), unless
+// it changes a field the secret is bound to; its response says which it did. This
 // replaces the hand-written service/<pkg>/handlers.go + persist.go (gate/business split:
 // only genuinely bespoke stores — vip, secret — stay hand-written).
 func GenerateStore(input *Input) []StoreFile {
@@ -94,7 +96,7 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 		w.Printf("%q\n", "sort")
 		w.Printf("%q\n", "sync")
 		w.Printf("\n")
-		if reconciled || rev {
+		if reconciled || rev || sensitive {
 			w.Printf("%q\n", "github.com/on-keyday/kscale/desiredstate")
 		}
 		w.Printf("pb %q\n", "github.com/on-keyday/kscale/protobuf/proto")
@@ -253,7 +255,7 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 			w.Printf("}\n")
 		}
 		if sensitive {
-			emitKeepSensitive(w, r.Schema)
+			emitKeepSensitive(w, r, keyCamel, reconciled)
 		}
 		if rev {
 			w.Printf("h.rev = desiredstate.NextRevision(h.rev)\n")
@@ -276,6 +278,9 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 				} else {
 					w.Printf("%s: req.%s,\n", fc, fc)
 				}
+			}
+			if r.Schema.hasSecretStatus() {
+				w.Printf("%s: %s,\n", toCamelCase(secretStatusField.Name), secretStatusExpr(r.Schema))
 			}
 		})
 		w.Printf("}\n")
@@ -302,10 +307,15 @@ func emitStoreApply(w *Writer, r *ResourceTemplate, svc, dto, getDTO, keyCamel s
 // stored entry or nil), the rule that an empty sensitive field keeps the stored
 // value. get/list blank sensitive fields, so a `cli --dump` carries them empty, and
 // re-applying it must not overwrite the secrets with "". Blank is not a way to clear
-// one either: the agents these values are pushed to read an empty field as "leave
-// unchanged". A new entry stores what it was given, empty or not.
-func emitKeepSensitive(w *Writer, s *ResourceSchema) {
-	checkSensitiveFields(s)
+// one either: delete the entry for that. A new entry stores what it was given, empty or
+// not: a node may have the secret from elsewhere (a flag), or need none.
+//
+// A stored secret is not kept over a change of a field it is bound to (BoundTo): the
+// apply is refused. Else who may apply, but does not know the secret, could have it sent
+// to a host of their own.
+func emitKeepSensitive(w *Writer, r *ResourceTemplate, keyCamel string, reconciled bool) {
+	s := r.Schema
+	checkSensitiveFields(r)
 	w.Printf("// An empty sensitive field keeps the stored value: get/list never return it,\n")
 	w.Printf("// so a `--dump` carries it blank, and re-applying the dump must not erase it.\n")
 	w.Printf("if prev != nil {\n")
@@ -313,24 +323,64 @@ func emitKeepSensitive(w *Writer, s *ResourceSchema) {
 		for _, f := range sensitiveFields(s) {
 			fc := toCamelCase(f.Name)
 			w.Printf("if obj.%s == \"\" {\n", fc)
-			w.Indented(func(w *Writer) { w.Printf("obj.%s = prev.%s\n", fc, fc) })
+			w.Indented(func(w *Writer) {
+				for _, b := range f.BoundTo {
+					bc := toCamelCase(b)
+					w.Printf("if prev.%s != \"\" && obj.%s != prev.%s {\n", fc, bc, bc)
+					w.Indented(func(w *Writer) {
+						if reconciled {
+							w.Printf("h.mu.Unlock()\n")
+						}
+						w.Printf("return nil, fmt.Errorf(%q, req.%s)\n", fmt.Sprintf("%s %%v: %s changes, and the stored %s is not handed to another %s: set %s too (or delete the entry first)", r.Name, b, f.Name, b, f.Name), keyCamel)
+					})
+					w.Printf("}\n")
+				}
+				w.Printf("obj.%s = prev.%s\n", fc, fc)
+			})
 			w.Printf("}\n")
 		}
 	})
 	w.Printf("}\n")
 }
 
+// secretStatusExpr is the Go expression for apply's secret_status, from req and the
+// stored obj: "<field>=set|kept|none", comma-separated.
+func secretStatusExpr(s *ResourceSchema) string {
+	var parts []string
+	for i, f := range sensitiveFields(s) {
+		label := f.Name + "="
+		if i > 0 {
+			label = "," + label
+		}
+		fc := toCamelCase(f.Name)
+		parts = append(parts, fmt.Sprintf("%q + desiredstate.SecretStatus(req.%s, obj.%s)", label, fc, fc))
+	}
+	return strings.Join(parts, " + ")
+}
+
 // checkSensitiveFields stops generation for a sensitive field the dump round trip
 // cannot carry blank: a dump writes an empty field as its yaml placeholder, which is
 // "" only for a string without a default (a default, or []byte's "/path/to/file",
-// would be re-applied as a value and replace the secret).
-func checkSensitiveFields(s *ResourceSchema) {
+// would be re-applied as a value and replace the secret). It also stops for a resource
+// without a delete, whose secret could never be cleared, and for a bound_to that is not
+// a scalar field the client sets, or is the key, which is never another within an entry.
+func checkSensitiveFields(r *ResourceTemplate) {
+	s := r.Schema
+	if !hasCRUD(r, "delete") {
+		panic(fmt.Errorf("resource %q has a sensitive field but no delete: there would be no way to clear the stored secret", r.Name))
+	}
 	for _, f := range sensitiveFields(s) {
 		if f.Type != "string" {
 			panic(fmt.Errorf("sensitive field %q has type %q: a generated store supports only string sensitive fields", f.Name, f.Type))
 		}
 		if f.Default != nil {
 			panic(fmt.Errorf("sensitive field %q has a default: a dump would write it in place of the blanked value", f.Name))
+		}
+		for _, b := range f.BoundTo {
+			i := slices.IndexFunc(s.Fields, func(o ActionArg) bool { return o.Name == b })
+			if i < 0 || b == s.Key || s.Fields[i].Sensitive || s.Fields[i].ReadOnly || !slices.Contains([]string{"string", "uint32", "uint64", "bool"}, s.Fields[i].Type) {
+				panic(fmt.Errorf("sensitive field %q: bound_to %q is not a settable scalar field other than the key", f.Name, b))
+			}
 		}
 	}
 }

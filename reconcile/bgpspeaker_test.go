@@ -246,6 +246,14 @@ func TestBgpSpeakersKeyNotShown(t *testing.T) {
 	if got := node.key(); got != key {
 		t.Fatalf("after an apply with a blank key the node got %q", got)
 	}
+	// Not for another peer; the same one in another spelling is no change.
+	for peer, refused := range map[string]bool{"203.0.113.9": true, "198.51.100.1:179": false} {
+		other := args
+		other.Peer = peer
+		if _, err := svc.Apply(ctx, &other); (err != nil) != refused || refused && !strings.Contains(err.Error(), "peer changes") {
+			t.Fatalf("peer %s with a blank key: %v, want refused %v", peer, err, refused)
+		}
+	}
 	got, err := svc.Get(ctx, &pbaccess.ResourceBgpSpeakerActionGetArgsDTO{Node: "l4lb/*"})
 	if err != nil || got.TcpAuth != "md5" || got.GtsmHops != 1 {
 		t.Fatalf("get: %+v, %v", got, err)

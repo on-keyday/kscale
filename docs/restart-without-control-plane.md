@@ -5,7 +5,8 @@ connection to the control plane has stayed up within `--restore-after` (default
 1m), it applies the record and serves again. The control plane's pushes replace the
 restored values once it connects. An exception: a field of `popcache_config` or
 `dns_config` that was emptied meanwhile is not pushed (empty means "leave as it
-is"), so its restored value stays until the agent restarts.
+is"), so its restored value stays until the agent restarts. Nor is the deletion of a
+`dns_config`: the restored zone stays, and stays in the record.
 
 | agent | what comes back | record in `<data>/` |
 |---|---|---|

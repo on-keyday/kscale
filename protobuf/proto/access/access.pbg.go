@@ -11336,6 +11336,165 @@ func (p *ResourceDnsConfigActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type ResourceDnsConfigActionDeleteArgsDTO struct {
+	Name           string `json:"name,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+}
+
+func (p *ResourceDnsConfigActionDeleteArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceDnsConfigActionDeleteArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceDnsConfigActionGetArgsDTO struct {
 	Name string `json:"name,omitempty"`
 }
@@ -26003,6 +26162,165 @@ func (p *ResourceRouterConfigActionApplyArgsDTO) Append(w []byte) ([]byte, error
 	return w, nil
 }
 
+type ResourceRouterConfigActionDeleteArgsDTO struct {
+	Node           string `json:"node,omitempty"`
+	ExpectRevision uint64 `json:"expect_revision,omitempty"`
+}
+
+func (p *ResourceRouterConfigActionDeleteArgsDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteArgsDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteArgsDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ExpectRevision unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ExpectRevision = uint64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceRouterConfigActionDeleteArgsDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteArgsDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.ExpectRevision != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ExpectRevision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type ResourceRouterConfigActionGetArgsDTO struct {
 	Node string `json:"node,omitempty"`
 }
@@ -34255,6 +34573,7 @@ type ResourceBgpSpeakerActionApplyResponseDTO struct {
 	GtsmHops      uint32 `json:"gtsm_hops,omitempty"`
 	TcpAuth       string `json:"tcp_auth,omitempty"`
 	TcpAuthKey    string `json:"tcp_auth_key,omitempty"`
+	SecretStatus  string `json:"secret_status,omitempty"`
 }
 
 func (p *ResourceBgpSpeakerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -34346,6 +34665,12 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34441,6 +34766,12 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader
 				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34533,6 +34864,12 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field TcpAuthKey unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.TcpAuthKey = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 14:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -34657,6 +34994,15 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(14)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceBgpSpeakerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -34771,6 +35117,15 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
 		field.SetValueData([]byte(p.TcpAuthKey))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -34913,6 +35268,17 @@ func (p *ResourceBgpSpeakerActionApplyResponseDTO) Append(w []byte) ([]byte, err
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.TcpAuthKey))})
 		field.SetValueData([]byte(p.TcpAuthKey))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(14)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -50724,14 +51090,15 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Append(w []byte) ([]byte, 
 }
 
 type ResourceDnsConfigActionApplyResponseDTO struct {
-	Name        string   `json:"name,omitempty"`
-	Port        uint32   `json:"port,omitempty"`
-	Domain      string   `json:"domain,omitempty"`
-	Mail        string   `json:"mail,omitempty"`
-	ApiToken    string   `json:"api_token,omitempty"`
-	ApiZoneId   string   `json:"api_zone_id,omitempty"`
-	Revision    uint64   `json:"revision,omitempty"`
-	Nameservers []string `json:"nameservers,omitempty"`
+	Name         string   `json:"name,omitempty"`
+	Port         uint32   `json:"port,omitempty"`
+	Domain       string   `json:"domain,omitempty"`
+	Mail         string   `json:"mail,omitempty"`
+	ApiToken     string   `json:"api_token,omitempty"`
+	ApiZoneId    string   `json:"api_zone_id,omitempty"`
+	Revision     uint64   `json:"revision,omitempty"`
+	Nameservers  []string `json:"nameservers,omitempty"`
+	SecretStatus string   `json:"secret_status,omitempty"`
 }
 
 func (p *ResourceDnsConfigActionApplyResponseDTO) Read(data io.Reader) error {
@@ -50797,6 +51164,12 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Read(data io.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nameservers = append(p.Nameservers, tmp)
 			}
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -50866,6 +51239,12 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nameservers = append(p.Nameservers, tmp)
 			}
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -50932,6 +51311,12 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Decode(data []byte) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Nameservers = append(p.Nameservers, tmp)
 			}
+		case 9:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -51012,6 +51397,15 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(9)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDnsConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -51082,6 +51476,15 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -51170,6 +51573,131 @@ func (p *ResourceDnsConfigActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceDnsConfigActionDeleteResponseDTO struct {
+	Name string `json:"name,omitempty"`
+}
+
+func (p *ResourceDnsConfigActionDeleteResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceDnsConfigActionDeleteResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceDnsConfigActionDeleteResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -67701,11 +68229,12 @@ func (p *ResourceRoleBindingActionListResponseDTO) Append(w []byte) ([]byte, err
 }
 
 type ResourceRouterConfigActionApplyResponseDTO struct {
-	Node     string `json:"node,omitempty"`
-	Hostname string `json:"hostname,omitempty"`
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
-	Revision uint64 `json:"revision,omitempty"`
+	Node         string `json:"node,omitempty"`
+	Hostname     string `json:"hostname,omitempty"`
+	Username     string `json:"username,omitempty"`
+	Password     string `json:"password,omitempty"`
+	Revision     uint64 `json:"revision,omitempty"`
+	SecretStatus string `json:"secret_status,omitempty"`
 }
 
 func (p *ResourceRouterConfigActionApplyResponseDTO) Read(data io.Reader) error {
@@ -67749,6 +68278,12 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Read(data io.Reader) error 
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -67796,6 +68331,12 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) ReadBuffer(data *bytes.Read
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -67840,6 +68381,12 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SecretStatus unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SecretStatus = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -67894,6 +68441,15 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceRouterConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -67938,6 +68494,15 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffe
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -67994,6 +68559,131 @@ func (p *ResourceRouterConfigActionApplyResponseDTO) Append(w []byte) ([]byte, e
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.SecretStatus) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SecretStatus))})
+		field.SetValueData([]byte(p.SecretStatus))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type ResourceRouterConfigActionDeleteResponseDTO struct {
+	Node string `json:"node,omitempty"`
+}
+
+func (p *ResourceRouterConfigActionDeleteResponseDTO) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteResponseDTO) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteResponseDTO) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ResourceRouterConfigActionDeleteResponseDTO) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ResourceRouterConfigActionDeleteResponseDTO) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

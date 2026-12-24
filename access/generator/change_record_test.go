@@ -37,11 +37,13 @@ func TestGateRecordsChanges(t *testing.T) {
 			Key: "name", Declarative: true, GeneratedStore: true,
 			Verbs:  []string{"apply", "get", "list", "delete"},
 			Fields: []ActionArg{{Name: "name", Type: "string"}, {Name: "password", Type: "string", Sensitive: true}},
+
+			SecretStatusAfter: "revision",
 		},
 		Actions: []Action{{Name: "poke", Args: []ActionArg{{Name: "node", Type: "string"}, {Name: "id", Type: "uint32"}}, AuditKey: StringOrArray{"node", "id"}}},
 	})
 	for method, want := range map[string][]string{
-		"Apply": {`Resource: "thing", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent`, "change.Revision = resp.Revision"},
+		"Apply": {`Resource: "thing", Action: "apply", Key: req.Name, ExpectRevision: req.ExpectRevision, ExpectAbsent: req.ExpectAbsent`, "change.Revision = resp.Revision", "change.Secrets = resp.SecretStatus"},
 		// The delete response carries no revision.
 		"Delete": {`Resource: "thing", Action: "delete", Key: req.Name, ExpectRevision: req.ExpectRevision`},
 		"Poke":   {`Resource: "thing", Action: "poke", Key: req.Node + "/" + fmt.Sprint(req.Id)`},

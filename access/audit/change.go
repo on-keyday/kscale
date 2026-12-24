@@ -30,6 +30,7 @@ type ChangeRecord struct {
 	ExpectAbsent   bool   // the caller's precondition: create only
 	Outcome        ChangeOutcome
 	Revision       uint64 // revision the object has now; 0 = not stored, or the action returns none. With ChangeFailed: stored, but not delivered to every node
+	Secrets        string // which secrets an apply set, kept or left empty, e.g. "password=kept" (never their values); "" = the action does not say
 	Err            error  // nil when Outcome is ChangeAllowed
 }
 
@@ -71,6 +72,9 @@ func changeAttrs(r *ChangeRecord) []slog.Attr {
 	}
 	if r.Revision != 0 {
 		attrs = append(attrs, slog.Uint64("revision", r.Revision))
+	}
+	if r.Secrets != "" {
+		attrs = append(attrs, slog.String("secrets", r.Secrets))
 	}
 	if r.Err != nil {
 		attrs = append(attrs, slog.String("error", truncateChangeText(r.Err.Error())))

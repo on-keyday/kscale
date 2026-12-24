@@ -462,7 +462,11 @@ func (m model) applyDocCmd() tea.Cmd {
 			if r.Err != nil {
 				b.WriteString("✗ " + r.Resource + ": " + r.Err.Error() + "\n")
 			} else {
-				b.WriteString("✓ " + r.Resource + "\n")
+				b.WriteString("✓ " + r.Resource)
+				if s := r.SecretStatus(); s != "" {
+					b.WriteString(" (" + s + ")")
+				}
+				b.WriteString("\n")
 			}
 		}
 		if err != nil {

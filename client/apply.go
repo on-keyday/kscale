@@ -60,6 +60,18 @@ func (r ApplyResult) CapacityNotes() []string {
 	return resp.CapacityNotes
 }
 
+// SecretStatus returns what a successful apply did with the entry's sensitive fields
+// (secret_status), e.g. "password=kept"; empty for a resource that does not report it.
+func (r ApplyResult) SecretStatus() string {
+	var resp struct {
+		SecretStatus string `json:"secret_status"`
+	}
+	if r.Err != nil || json.Unmarshal([]byte(r.Output), &resp) != nil {
+		return ""
+	}
+	return resp.SecretStatus
+}
+
 // OutsideContainers returns the declared containers that a successful image-policy apply
 // found no policy to allow (outside); empty for another resource.
 func (r ApplyResult) OutsideContainers() []string {

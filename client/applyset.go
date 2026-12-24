@@ -266,6 +266,10 @@ func PlanConfig(ctx context.Context, src *wire.StreamSource, set string, data []
 				case imagePolicyResource:
 					// Not the last one, as planned: the document has another, or is refused below.
 					it.Note = "container apply then refuses the images that only it allows; the policies in the document stay in force"
+				default:
+					if len(spec.Sensitive) > 0 {
+						it.Note = "the control plane forgets its " + strings.Join(spec.Sensitive, ", ") + " too"
+					}
 				}
 			}
 		}

@@ -91,6 +91,10 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerAc
 	// so a `--dump` carries it blank, and re-applying the dump must not erase it.
 	if prev != nil {
 		if obj.TcpAuthKey == "" {
+			if prev.TcpAuthKey != "" && obj.Peer != prev.Peer {
+				h.mu.Unlock()
+				return nil, fmt.Errorf("bgp_speaker %v: peer changes, and the stored tcp_auth_key is not handed to another peer: set tcp_auth_key too (or delete the entry first)", req.Node)
+			}
 			obj.TcpAuthKey = prev.TcpAuthKey
 		}
 	}
@@ -112,6 +116,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceBgpSpeakerAc
 		GtsmHops:      req.GtsmHops,
 		TcpAuth:       req.TcpAuth,
 		Revision:      obj.Revision,
+		SecretStatus:  "tcp_auth_key=" + desiredstate.SecretStatus(req.TcpAuthKey, obj.TcpAuthKey),
 	}
 	h.mu.Unlock()
 	h.notify()

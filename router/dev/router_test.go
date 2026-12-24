@@ -926,3 +926,27 @@ func TestSyncACLDropsSuperseded(t *testing.T) {
 		t.Errorf("err = %v, ACL %q", err, r.acl)
 	}
 }
+
+// SetConnection は、password の無い設定で、今の password を別の host に送らせない。
+func TestSetConnection(t *testing.T) {
+	type conn struct{ host, user, pass string }
+	for _, tc := range []struct {
+		name           string
+		have, set, end conn
+		refused        bool
+	}{
+		{"first", conn{}, conn{"h1", "u", "p"}, conn{"h1", "u", "p"}, false},
+		{"empty keeps", conn{"h1", "u", "p"}, conn{}, conn{"h1", "u", "p"}, false},
+		{"same host", conn{"h1", "u", "p"}, conn{"h1", "v", ""}, conn{"h1", "v", "p"}, false},
+		{"other host", conn{"h1", "u", "p"}, conn{"h2", "v", ""}, conn{"h1", "u", "p"}, true},
+		{"other host with password", conn{"h1", "u", "p"}, conn{"h2", "", "q"}, conn{"h2", "u", "q"}, false},
+		{"no password yet", conn{"h1", "u", ""}, conn{"h2", "", ""}, conn{"h2", "u", ""}, false},
+		{"password from a flag", conn{"", "", "p"}, conn{"h1", "u", ""}, conn{"h1", "u", "p"}, false},
+	} {
+		c := NewClient(tc.have.host, tc.have.user, tc.have.pass)
+		err := c.SetConnection(tc.set.host, tc.set.user, tc.set.pass)
+		if got := (conn{c.Host, c.Username, c.Password}); got != tc.end || (err != nil) != tc.refused {
+			t.Errorf("%s: %+v, %v; want %+v, refused %v", tc.name, got, err, tc.end, tc.refused)
+		}
+	}
+}

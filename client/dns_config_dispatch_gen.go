@@ -82,6 +82,25 @@ func DispatchDnsConfig(ctx context.Context, c pb.DnsConfigServiceClient, action 
 			return "", err
 		}
 		return string(b), nil
+	case "delete":
+		dto := &pbaccess.ResourceDnsConfigActionDeleteArgsDTO{}
+		dto.Name = args["name"]
+		if v, ok := args["expect_revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg expect_revision: %w", err)
+			}
+			dto.ExpectRevision = uint64(n)
+		}
+		resp, err := c.Delete(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

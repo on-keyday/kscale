@@ -376,6 +376,10 @@ func printOutcome(verb string, r client.ApplyResult) {
 	} else {
 		fmt.Printf("%s %s: OK\n", verb, r.Resource)
 	}
+	if s := r.SecretStatus(); s != "" {
+		// kept: the entry left it empty and the stored one stays; none: nothing is stored.
+		fmt.Printf("  secrets: %s\n", s)
+	}
 	for _, n := range r.CapacityNotes() {
 		fmt.Printf("  capacity: %s\n", n)
 	}

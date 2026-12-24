@@ -216,11 +216,13 @@ func Resources() []access.ResourceTemplate {
 			ResourceRouterConfigActionApply,
 			ResourceRouterConfigActionGet,
 			ResourceRouterConfigActionList,
+			ResourceRouterConfigActionDelete,
 		}),
 		access.NewResourceTemplate("dns_config", nil, []access.Attribute{}, []access.Action{
 			ResourceDnsConfigActionApply,
 			ResourceDnsConfigActionGet,
 			ResourceDnsConfigActionList,
+			ResourceDnsConfigActionDelete,
 		}),
 		access.NewResourceTemplate("mtu", nil, []access.Attribute{}, []access.Action{
 			ResourceMtuActionApply,
@@ -1040,6 +1042,10 @@ var ResourceRouterConfigActionGet = access.NewAction("get", []string{"node"})
 const ResourceRouterConfigActionGetArgNode = "node"
 
 var ResourceRouterConfigActionList = access.NewAction("list", []string{})
+var ResourceRouterConfigActionDelete = access.NewAction("delete", []string{"node", "expect_revision"})
+
+const ResourceRouterConfigActionDeleteArgNode = "node"
+const ResourceRouterConfigActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceDnsConfig = "dns_config"
 
@@ -1060,6 +1066,10 @@ var ResourceDnsConfigActionGet = access.NewAction("get", []string{"name"})
 const ResourceDnsConfigActionGetArgName = "name"
 
 var ResourceDnsConfigActionList = access.NewAction("list", []string{})
+var ResourceDnsConfigActionDelete = access.NewAction("delete", []string{"name", "expect_revision"})
+
+const ResourceDnsConfigActionDeleteArgName = "name"
+const ResourceDnsConfigActionDeleteArgExpectRevision = "expect_revision"
 
 const ResourceMtu = "mtu"
 
@@ -1702,6 +1712,7 @@ var PolicyDnsConfigManager = policy.NewAndPolicy("DnsConfigManager",
 		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
 	),
 	policy.NewOrPolicy("DnsConfigManager",
 		policy.NewAndPolicy("CanManageDnsConfig",
@@ -2319,6 +2330,7 @@ var PolicyRouterConfigManager = policy.NewAndPolicy("RouterConfigManager",
 		policy.MustParsePolicy("ActionIsApply", "$action.name == `apply`"),
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
+		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
 	),
 	policy.NewOrPolicy("RouterConfigManager",
 		policy.NewAndPolicy("CanManageRouterConfig",
@@ -3185,6 +3197,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 				PolicyDnsConfigMonitor,
 			},
 		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyDnsConfigManager,
+			},
+		},
 	},
 	"dp_file": map[string]*access.PolicyList{
 		"list": &access.PolicyList{
@@ -3681,6 +3699,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Allow: []access.Policy{
 				PolicyRouterConfigManager,
 				PolicyRouterConfigMonitor,
+			},
+		},
+		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyRouterConfigManager,
 			},
 		},
 	},

@@ -18,8 +18,8 @@ import (
 // exposes secrets. Re-applying it to a CP that holds them keeps them: an apply that
 // leaves a sensitive field empty keeps the stored value (the generated stores, and
 // workload_secret's hand-written one). A CP without them gets none from the dump: an
-// entry it does not hold yet is stored with the field empty (workload_secret refuses
-// it). The QUIC-LB `secret` has no such field: the CP makes its value when the name is
+// entry it does not hold yet is stored with the field empty, which the apply reports as
+// "<field>=none" (workload_secret refuses it). The QUIC-LB `secret` has no such field: the CP makes its value when the name is
 // first applied and keeps it when it is applied again. The set mirrors ApplyExample (resources with an `apply` action). A
 // resource whose list is denied/empty/unlistable is noted as a comment and skipped.
 // The output is ordered — resources by dumpOrder, each resource's entries by their
@@ -30,7 +30,8 @@ func DumpDesired(ctx context.Context, src *wire.StreamSource) (string, error) {
 	b.WriteString("# kscale desired-state dump (live). Re-appliable with:  cli --apply <file>\n")
 	b.WriteString("# Sensitive fields (secret values, passwords, tokens) are blanked by design;\n")
 	b.WriteString("# applying one blank keeps the value the CP already stores (a CP that has\n")
-	b.WriteString("# none gets none: set them again there).\n")
+	b.WriteString("# none gets none, and the apply says \"=none\": set them again there). If the destination of a secret (a router's\n")
+	b.WriteString("# hostname, a BGP peer) is another one there, the blank is refused.\n")
 	for _, r := range dumpOrder() {
 		applySpec, ok := ActionSpecFor(r.Command, "apply")
 		if !ok {

@@ -1625,7 +1625,9 @@ resources:
     # on the segment. The key is
     # write-only: get, list and --dump leave it blank, and an apply with it blank keeps
     # the stored one (also over tcp_auth "" and md5 again; delete the entry to forget
-    # it), or is refused if there is none. Both ends need the same setting. If
+    # it), or is refused if there is none, or if peer changes: the key signs what is
+    # sent to the peer, and a weak one can be guessed from that. Both ends need the
+    # same setting. If
     # only the node has it, or the keys differ, the session does not come up, and
     # bgp_last_error names the possible mismatch after a timeout. If only the router has
     # it, the node cannot tell: it sees a timeout or a session that ends early. To turn
@@ -1653,6 +1655,7 @@ resources:
           # drain was the last field before the bfd ones: a field added since comes
           # after the revision fields, so no proto field number moves.
           revision_after: drain
+          secret_status_after: tcp_auth_key
           verbs: [apply, get, list, delete]
           reconcile:
               custom: true
@@ -1683,6 +1686,7 @@ resources:
               - name: tcp_auth_key
                 type: string
                 sensitive: true
+                bound_to: [peer]
     # l4lb_object: which eBPF objects an l4lb node loads (by file name in the node's file
     # store, put there via node_file). Generated per-node reconcile pushes object/crypto/
     # pin to the node via DataplaneService.SetBalancerObject, which (re)loads the driver.
@@ -2191,7 +2195,13 @@ resources:
     # set-router-* ops). The password is sensitive (never a policy attribute / never
     # logged); reconcile still pushes it to the node, but the store blanks it out of
     # get/list so it is write-only northbound. An apply with an empty password keeps
-    # the stored one (so a `--dump` re-applies; the agent reads empty as "unchanged").
+    # the stored one (so a `--dump` re-applies), and secret_status in its response and
+    # the audit say so; a field left out other than the password becomes empty. With
+    # another hostname an empty password is refused, so that who does not know the
+    # password cannot have it sent to a host of their own (bound_to; the agent refuses
+    # the same; one from before this check does not, for an entry that is new to the
+    # control plane, so upgrade the router agents first). Delete the entry to make the
+    # control plane forget the password; a running agent keeps it until it restarts, so change a leaked one at the router.
     - name: router_config
       description: A managed router's desired connection config (per-node; reconciled via RouterService.ApplyConfig)
       command_name: router-config
@@ -2201,7 +2211,8 @@ resources:
           key: node
           declarative: true
           generated_store: true
-          verbs: [apply, get, list]
+          secret_status_after: revision
+          verbs: [apply, get, list, delete]
           reconcile:
               dp_type: router
               per_node: true
@@ -2222,13 +2233,17 @@ resources:
               - name: password
                 type: string
                 sensitive: true
+                bound_to: [hostname]
     # dns_config: the DNS agent's upstream-provider config (port + domain + mail +
     # Cloudflare API token/zone), carved from ksdk's GenericControl set-dns-* ops. A
     # cluster-wide singleton (key "name", conventionally "default") reconciled to every
     # dns node via the combined DnsControlService.ApplyConfig. The api_token is
     # sensitive (never a policy attribute / never logged); the store blanks it out of
     # get/list (write-only), but reconcile still pushes it. An apply with an empty
-    # api_token keeps the stored one (so a `--dump` re-applies).
+    # api_token keeps the stored one (so a `--dump` re-applies), as in router_config; it
+    # is not bound to the domain or zone, for it goes to Cloudflare's API whatever they
+    # are. Delete the entry to make the control plane forget the token; a running agent
+    # keeps its whole config until it restarts, so revoke a leaked token at Cloudflare.
     - name: dns_config
       description: Desired DNS upstream-provider config (declarative; reconciled to dns nodes)
       command_name: dns-config
@@ -2244,7 +2259,8 @@ resources:
           # api_zone_id was the last field before nameservers: a field added since comes
           # after the revision fields, so no proto field number moves.
           revision_after: api_zone_id
-          verbs: [apply, get, list]
+          secret_status_after: nameservers
+          verbs: [apply, get, list, delete]
           reconcile:
               dp_type: dns
               service: DnsControlService

@@ -84,9 +84,11 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	if !strings.Contains(dump, "resource: router-config") || !strings.Contains(dump, "resource: dns-config") || !strings.Contains(dump, "resource: bgp-speaker") || strings.Count(dump, "resource: secret\n") != 2 {
 		t.Fatalf("the dump lacks the applied entries:\n%s", dump)
 	}
-	if _, err := ApplyConfig(ctx, src, []byte(dump)); err != nil {
+	results, err := ApplyConfig(ctx, src, []byte(dump))
+	if err != nil {
 		t.Fatalf("re-apply of the dump: %v\n%s", err, dump)
 	}
+	wantSecretStatus(t, results, map[string]string{"router-config": "password=kept", "dns-config": "api_token=kept", "bgp-speaker": "tcp_auth_key=kept"})
 
 	if got := desiredOne(t, routers.Desired()); got.Password != password || got.Hostname != "198.51.100.1" {
 		t.Fatalf("router_config after the dump round trip: %+v", got)
@@ -103,7 +105,28 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 		t.Fatal("the dump round trip changed the QUIC-LB secrets")
 	}
 
-	// A non-empty value still replaces the stored one.
+	// A control plane that has lost the entries gets them without the secrets, and the
+	// apply says so.
+	var lost []string
+	for _, e := range strings.SplitAfter(dump, "\n\n") {
+		if strings.Contains(e, "resource: router-config") || strings.Contains(e, "resource: dns-config") {
+			lost = append(lost, e)
+		}
+	}
+	for res, args := range map[string]map[string]string{"router-config": {"node": "r1"}, "dns-config": {"name": "default"}} {
+		if _, err := DispatchResource(ctx, src, res, "delete", args); err != nil {
+			t.Fatalf("delete of %s: %v", res, err)
+		}
+	}
+	if results, err = ApplyConfig(ctx, src, []byte(strings.Join(lost, ""))); err != nil {
+		t.Fatalf("apply of the dump without the stored entries: %v", err)
+	}
+	wantSecretStatus(t, results, map[string]string{"router-config": "password=none", "dns-config": "api_token=none"})
+	if r, d := desiredOne(t, routers.Desired()), desiredOne(t, dns.Desired()); r.Password != "" || d.ApiToken != "" {
+		t.Fatalf("deleted secrets came back: %+v, %+v", r, d)
+	}
+
+	// A non-empty value replaces the stored one.
 	if _, err := ApplyConfig(ctx, src, []byte(ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin", "password": "new"}))); err != nil {
 		t.Fatalf("apply of a new password: %v", err)
 	}
@@ -115,6 +138,21 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	}
 	if got := desiredOne(t, dns.Desired()); got.ApiToken != "new-token" {
 		t.Fatalf("a new api_token was not stored: %+v", got)
+	}
+}
+
+// wantSecretStatus checks what the applies said of the secrets, by resource; a resource
+// not in want must say nothing.
+func wantSecretStatus(t *testing.T, results []ApplyResult, want map[string]string) {
+	t.Helper()
+	got := map[string]string{}
+	for _, r := range results {
+		if s := r.SecretStatus(); s != "" {
+			got[r.Resource] = s
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("secret status %v, want %v", got, want)
 	}
 }
 

@@ -227,12 +227,14 @@ service RouterConfigService {
     rpc Apply(ksdk.access.ResourceRouterConfigActionApplyArgsDTO) returns (ksdk.access.ResourceRouterConfigActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceRouterConfigActionGetArgsDTO) returns (ksdk.access.ResourceRouterConfigActionGetResponseDTO);
     rpc List(ksdk.access.ResourceRouterConfigActionListArgsDTO) returns (ksdk.access.ResourceRouterConfigActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceRouterConfigActionDeleteArgsDTO) returns (ksdk.access.ResourceRouterConfigActionDeleteResponseDTO);
 }
 
 service DnsConfigService {
     rpc Apply(ksdk.access.ResourceDnsConfigActionApplyArgsDTO) returns (ksdk.access.ResourceDnsConfigActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceDnsConfigActionGetArgsDTO) returns (ksdk.access.ResourceDnsConfigActionGetResponseDTO);
     rpc List(ksdk.access.ResourceDnsConfigActionListArgsDTO) returns (ksdk.access.ResourceDnsConfigActionListResponseDTO);
+    rpc Delete(ksdk.access.ResourceDnsConfigActionDeleteArgsDTO) returns (ksdk.access.ResourceDnsConfigActionDeleteResponseDTO);
 }
 
 service MtuService {

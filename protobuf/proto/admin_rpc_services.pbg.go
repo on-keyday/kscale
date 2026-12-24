@@ -3386,6 +3386,7 @@ type RouterConfigServiceServer interface {
 	Apply(context.Context, *access.ResourceRouterConfigActionApplyArgsDTO) (*access.ResourceRouterConfigActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceRouterConfigActionGetArgsDTO) (*access.ResourceRouterConfigActionGetResponseDTO, error)
 	List(context.Context, *access.ResourceRouterConfigActionListArgsDTO) (*access.ResourceRouterConfigActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceRouterConfigActionDeleteArgsDTO) (*access.ResourceRouterConfigActionDeleteResponseDTO, error)
 }
 
 type UnimplementedRouterConfigServiceServer struct {
@@ -3403,10 +3404,15 @@ func (s *UnimplementedRouterConfigServiceServer) List(context.Context, *access.R
 	return nil, errors.New("method ksdk.rpc.RouterConfigService.List not implemented")
 }
 
+func (s *UnimplementedRouterConfigServiceServer) Delete(context.Context, *access.ResourceRouterConfigActionDeleteArgsDTO) (*access.ResourceRouterConfigActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.RouterConfigService.Delete not implemented")
+}
+
 type RouterConfigServiceClient interface {
 	Apply(context.Context, *access.ResourceRouterConfigActionApplyArgsDTO) (*access.ResourceRouterConfigActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceRouterConfigActionGetArgsDTO) (*access.ResourceRouterConfigActionGetResponseDTO, error)
 	List(context.Context, *access.ResourceRouterConfigActionListArgsDTO) (*access.ResourceRouterConfigActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceRouterConfigActionDeleteArgsDTO) (*access.ResourceRouterConfigActionDeleteResponseDTO, error)
 }
 
 type DefaultRouterConfigServiceClient struct {
@@ -3423,6 +3429,10 @@ func (c *DefaultRouterConfigServiceClient) Get(arg0 context.Context, arg1 *acces
 
 func (c *DefaultRouterConfigServiceClient) List(arg0 context.Context, arg1 *access.ResourceRouterConfigActionListArgsDTO) (*access.ResourceRouterConfigActionListResponseDTO, error) {
 	return wire.NewCall[access.ResourceRouterConfigActionListArgsDTO, access.ResourceRouterConfigActionListResponseDTO](arg0, "ksdk.rpc.RouterConfigService", "List", c.stream, arg1)
+}
+
+func (c *DefaultRouterConfigServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceRouterConfigActionDeleteArgsDTO) (*access.ResourceRouterConfigActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceRouterConfigActionDeleteArgsDTO, access.ResourceRouterConfigActionDeleteResponseDTO](arg0, "ksdk.rpc.RouterConfigService", "Delete", c.stream, arg1)
 }
 
 func NewRouterConfigServiceClient(stream *wire.StreamSource) RouterConfigServiceClient {
@@ -3466,12 +3476,25 @@ func RegisterRouterConfigServiceServer(reg rpc.Registry, impl RouterConfigServic
 			}
 			return resp.Append(nil)
 		})
+	reg.RegisterMethod("ksdk.rpc.RouterConfigService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceRouterConfigActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
 }
 
 type DnsConfigServiceServer interface {
 	Apply(context.Context, *access.ResourceDnsConfigActionApplyArgsDTO) (*access.ResourceDnsConfigActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceDnsConfigActionGetArgsDTO) (*access.ResourceDnsConfigActionGetResponseDTO, error)
 	List(context.Context, *access.ResourceDnsConfigActionListArgsDTO) (*access.ResourceDnsConfigActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceDnsConfigActionDeleteArgsDTO) (*access.ResourceDnsConfigActionDeleteResponseDTO, error)
 }
 
 type UnimplementedDnsConfigServiceServer struct {
@@ -3489,10 +3512,15 @@ func (s *UnimplementedDnsConfigServiceServer) List(context.Context, *access.Reso
 	return nil, errors.New("method ksdk.rpc.DnsConfigService.List not implemented")
 }
 
+func (s *UnimplementedDnsConfigServiceServer) Delete(context.Context, *access.ResourceDnsConfigActionDeleteArgsDTO) (*access.ResourceDnsConfigActionDeleteResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.DnsConfigService.Delete not implemented")
+}
+
 type DnsConfigServiceClient interface {
 	Apply(context.Context, *access.ResourceDnsConfigActionApplyArgsDTO) (*access.ResourceDnsConfigActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceDnsConfigActionGetArgsDTO) (*access.ResourceDnsConfigActionGetResponseDTO, error)
 	List(context.Context, *access.ResourceDnsConfigActionListArgsDTO) (*access.ResourceDnsConfigActionListResponseDTO, error)
+	Delete(context.Context, *access.ResourceDnsConfigActionDeleteArgsDTO) (*access.ResourceDnsConfigActionDeleteResponseDTO, error)
 }
 
 type DefaultDnsConfigServiceClient struct {
@@ -3509,6 +3537,10 @@ func (c *DefaultDnsConfigServiceClient) Get(arg0 context.Context, arg1 *access.R
 
 func (c *DefaultDnsConfigServiceClient) List(arg0 context.Context, arg1 *access.ResourceDnsConfigActionListArgsDTO) (*access.ResourceDnsConfigActionListResponseDTO, error) {
 	return wire.NewCall[access.ResourceDnsConfigActionListArgsDTO, access.ResourceDnsConfigActionListResponseDTO](arg0, "ksdk.rpc.DnsConfigService", "List", c.stream, arg1)
+}
+
+func (c *DefaultDnsConfigServiceClient) Delete(arg0 context.Context, arg1 *access.ResourceDnsConfigActionDeleteArgsDTO) (*access.ResourceDnsConfigActionDeleteResponseDTO, error) {
+	return wire.NewCall[access.ResourceDnsConfigActionDeleteArgsDTO, access.ResourceDnsConfigActionDeleteResponseDTO](arg0, "ksdk.rpc.DnsConfigService", "Delete", c.stream, arg1)
 }
 
 func NewDnsConfigServiceClient(stream *wire.StreamSource) DnsConfigServiceClient {
@@ -3547,6 +3579,18 @@ func RegisterDnsConfigServiceServer(reg rpc.Registry, impl DnsConfigServiceServe
 				return nil, err
 			}
 			resp, err := impl.List(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DnsConfigService", "Delete",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceDnsConfigActionDeleteArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Delete(ctx, req)
 			if err != nil {
 				return nil, err
 			}

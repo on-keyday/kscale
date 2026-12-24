@@ -2,7 +2,7 @@
     "name": "DnsConfigManager",
     "policy": "Allow",
     "resource": "dns_config",
-    "action": ["apply", "list", "get"],
+    "action": ["apply", "list", "get", "delete"],
     "or": [
         {
             "name": "CanManageDnsConfig",

@@ -61,6 +61,7 @@ func (s *BgpSpeakerGated) Apply(ctx context.Context, req *pbaccess.ResourceBgpSp
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
 		change.Revision = resp.Revision
+		change.Secrets = resp.SecretStatus
 	}
 	return resp, err
 }

@@ -21,10 +21,10 @@ func TestLoggerAuditWritesChange(t *testing.T) {
 	var buf bytes.Buffer
 	NewLoggerAudit(&buf).RecordChange(&ChangeRecord{
 		Caller: "admin.example", Resource: "node_file", Action: "apply", Key: "motd",
-		ExpectRevision: 41, Outcome: ChangeAllowed, Revision: 42,
+		ExpectRevision: 41, Outcome: ChangeAllowed, Revision: 42, Secrets: "password=kept",
 	})
 	wantAll(t, buf.String(), "caller=admin.example", "resource=node_file", "action=apply", "key=motd",
-		"expect_revision=41", "outcome=allowed", " revision=42")
+		"expect_revision=41", "outcome=allowed", " revision=42", "secrets=\"password=kept\"")
 }
 
 // The runtime log level (logs set-level) must not turn the audit trail off.

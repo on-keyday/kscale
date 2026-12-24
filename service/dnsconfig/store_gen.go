@@ -90,13 +90,14 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceDnsConfigAct
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceDnsConfigActionApplyResponseDTO{
-		Name:        req.Name,
-		Port:        req.Port,
-		Domain:      req.Domain,
-		Mail:        req.Mail,
-		ApiZoneId:   req.ApiZoneId,
-		Nameservers: req.Nameservers,
-		Revision:    obj.Revision,
+		Name:         req.Name,
+		Port:         req.Port,
+		Domain:       req.Domain,
+		Mail:         req.Mail,
+		ApiZoneId:    req.ApiZoneId,
+		Nameservers:  req.Nameservers,
+		Revision:     obj.Revision,
+		SecretStatus: "api_token=" + desiredstate.SecretStatus(req.ApiToken, obj.ApiToken),
 	}
 	h.mu.Unlock()
 	h.notify()
@@ -131,6 +132,26 @@ func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceDnsConfigAction
 		items = append(items, redacted(h.store[k]))
 	}
 	return &pbaccess.ResourceDnsConfigActionListResponseDTO{Items: items}, nil
+}
+
+// Delete removes one entry by Name. With expect_revision set, only if the entry
+// is still at that revision; otherwise a *desiredstate.ConflictError.
+func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceDnsConfigActionDeleteArgsDTO) (*pbaccess.ResourceDnsConfigActionDeleteResponseDTO, error) {
+	h.mu.Lock()
+	prev := h.store[req.Name]
+	var prevRev uint64
+	if prev != nil {
+		prevRev = prev.Revision
+	}
+	if err := desiredstate.CheckPrecondition("dns_config", req.Name, prev != nil, prevRev, req.ExpectRevision, false); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
+	delete(h.store, req.Name)
+	h.gen = desiredstate.NextGeneration(h.gen)
+	h.mu.Unlock()
+	h.notify()
+	return &pbaccess.ResourceDnsConfigActionDeleteResponseDTO{Name: req.Name}, nil
 }
 
 // OnChange registers a callback fired on every desired-state mutation — the

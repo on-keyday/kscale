@@ -15,6 +15,7 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/service"
+	"github.com/on-keyday/kscale/service/routerconfig"
 )
 
 const domain = "kscale.local"
@@ -282,5 +283,33 @@ func TestVolumeDeletionsAreRecorded(t *testing.T) {
 				t.Errorf("inner ran %d times", inner.calls)
 			}
 		})
+	}
+}
+
+// The record of an apply says whether the secret was set or kept, never its value.
+func TestApplyRecordsWhatHappenedToTheSecret(t *testing.T) {
+	root, ctx, _ := caller(t, "admin")
+	rec := newRecorder()
+	g := &service.RouterConfigGated{
+		Inner:      routerconfig.New(),
+		Controller: access.NewAccessController(predefined.PolicyMap),
+		Resource:   predefined.ResourceMap()[predefined.ResourceRouterConfig],
+		Root:       root,
+		Audit:      rec,
+	}
+	apply := func(host, password string) (audit.ChangeRecord, error) {
+		_, err := g.Apply(ctx, &pbaccess.ResourceRouterConfigActionApplyArgsDTO{Node: "r1", Hostname: host, Password: password})
+		return rec.last(t), err
+	}
+	for _, c := range []struct{ password, want string }{{"", "password=none"}, {"pw-1", "password=set"}, {"", "password=kept"}} {
+		if got, err := apply("198.51.100.1", c.password); err != nil || got.Secrets != c.want || got.Outcome != audit.ChangeAllowed {
+			t.Errorf("apply with password %q: %v, recorded %+v, want secrets %q", c.password, err, got, c.want)
+		}
+	}
+	if got, err := apply("203.0.113.9", ""); err == nil || got.Outcome != audit.ChangeFailed || got.Secrets != "" {
+		t.Errorf("apply of another hostname without the password: %v, recorded %+v", err, got)
+	}
+	if _, err := g.Delete(ctx, &pbaccess.ResourceRouterConfigActionDeleteArgsDTO{Node: "r1"}); err != nil {
+		t.Errorf("an admin cannot delete the entry: %v", err)
 	}
 }

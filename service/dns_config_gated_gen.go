@@ -61,6 +61,7 @@ func (s *DnsConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceDnsCon
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
 		change.Revision = resp.Revision
+		change.Secrets = resp.SecretStatus
 	}
 	return resp, err
 }
@@ -77,4 +78,16 @@ func (s *DnsConfigGated) List(ctx context.Context, req *pbaccess.ResourceDnsConf
 		return nil, err
 	}
 	return s.Inner.List(ctx, req)
+}
+
+func (s *DnsConfigGated) Delete(ctx context.Context, req *pbaccess.ResourceDnsConfigActionDeleteArgsDTO) (resp *pbaccess.ResourceDnsConfigActionDeleteResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dns_config", Action: "delete", Key: req.Name, ExpectRevision: req.ExpectRevision, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
+	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
+		return nil, err
+	}
+	change.Outcome = audit.ChangeFailed // unless Inner returns
+	resp, err = s.Inner.Delete(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
 }

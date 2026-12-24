@@ -19,6 +19,7 @@ import (
 	"github.com/on-keyday/kscale/service/imagepolicy"
 	"github.com/on-keyday/kscale/service/mtu"
 	"github.com/on-keyday/kscale/service/podsubnet"
+	"github.com/on-keyday/kscale/service/popcacheconfig"
 	"github.com/on-keyday/kscale/service/routerconfig"
 	"github.com/on-keyday/objtrsf/trsf/mock"
 )
@@ -27,6 +28,7 @@ type setStores struct {
 	mtu     *mtu.Handlers
 	memory  *agentmemory.Handlers
 	routers *routerconfig.Handlers
+	caches  *popcacheconfig.Handlers
 	sets    *applyset.Handlers
 	subnets *podsubnet.Service
 	nodes   *expectednode.Service
@@ -41,7 +43,7 @@ func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
 	logger := slog.New(slog.DiscardHandler)
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
 	mock.BackgroundIO(t, clientT, serverT)
-	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}, images: &imagepolicy.Service{Handlers: imagepolicy.New()}, revoked: new(atomic.Int32)}
+	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), caches: popcacheconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}, images: &imagepolicy.Service{Handlers: imagepolicy.New()}, revoked: new(atomic.Int32)}
 	st.nodes = &expectednode.Service{Handlers: expectednode.New(), Domain: "kscale.local", Logger: logger,
 		RevokeCertificate: func(string) error { st.revoked.Add(1); return nil },
 		Connected:         func(string) bool { return false }}
@@ -49,6 +51,7 @@ func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
 	pb.RegisterMtuServiceServer(mgr, st.mtu)
 	pb.RegisterAgentMemoryServiceServer(mgr, st.memory)
 	pb.RegisterRouterConfigServiceServer(mgr, st.routers)
+	pb.RegisterPopcacheConfigServiceServer(mgr, st.caches)
 	pb.RegisterApplySetServiceServer(mgr, st.sets)
 	pb.RegisterPodSubnetServiceServer(mgr, st.subnets)
 	pb.RegisterExpectedNodeServiceServer(mgr, st.nodes)
@@ -98,6 +101,11 @@ func setList(st setStores) []*pbaccess.ResourceApplySetActionGetResponseDTO {
 
 func memoryList(st setStores) []*pbaccess.ResourceAgentMemoryActionGetResponseDTO {
 	r, _ := st.memory.List(context.Background(), &pbaccess.ResourceAgentMemoryActionListArgsDTO{})
+	return r.Items
+}
+
+func cacheList(st setStores) []*pbaccess.ResourcePopcacheConfigActionGetResponseDTO {
+	r, _ := st.caches.List(context.Background(), &pbaccess.ResourcePopcacheConfigActionListArgsDTO{})
 	return r.Items
 }
 
@@ -243,7 +251,7 @@ func TestApplySetDeleteOrderAndUndeletable(t *testing.T) {
 	ctx, src, st := startSetCP(t)
 	doc := mtuDoc("l4lb-1", "1500") +
 		ApplyEntryYAML("agent-memory", map[string]string{"name": "op/note", "text": "x"}) +
-		ApplyEntryYAML("router-config", map[string]string{"node": "r1", "hostname": "198.51.100.1", "username": "admin", "password": "pw"}) +
+		ApplyEntryYAML("popcache-config", map[string]string{"name": "default", "origin": "http://198.51.100.1"}) +
 		ApplyEntryYAML("agent-memory", map[string]string{"name": "op/keep", "text": "y"})
 	if _, err := ApplySetConfig(ctx, src, "a", []byte(doc)); err != nil {
 		t.Fatalf("first apply: %v", err)
@@ -257,16 +265,16 @@ func TestApplySetDeleteOrderAndUndeletable(t *testing.T) {
 	for _, it := range plan.Items[1:] {
 		order = append(order, it.Op+" "+it.Member())
 	}
-	// ResourceSpecs declares agent-memory, then router-config, then mtu.
-	wantOrder := []string{"delete mtu/l4lb-1", "forget router-config/r1", "delete agent-memory/op/note"}
+	// ResourceSpecs declares popcache-config, then agent-memory, then mtu.
+	wantOrder := []string{"delete mtu/l4lb-1", "delete agent-memory/op/note", "forget popcache-config/default"}
 	if !slices.Equal(order, wantOrder) {
 		t.Fatalf("prune order = %v, want %v\n%s", order, wantOrder, plan)
 	}
 	if _, err := ApplySetConfig(ctx, src, "a", next); err != nil {
 		t.Fatalf("pruning apply: %v", err)
 	}
-	if len(st.mtu.Desired()) != 0 || len(memoryList(st)) != 1 || len(st.routers.Desired()) != 1 {
-		t.Fatalf("after the prune: mtu %d, memory %d, routers %d", len(st.mtu.Desired()), len(memoryList(st)), len(st.routers.Desired()))
+	if len(st.mtu.Desired()) != 0 || len(memoryList(st)) != 1 || len(cacheList(st)) != 1 {
+		t.Fatalf("after the prune: mtu %d, memory %d, caches %d", len(st.mtu.Desired()), len(memoryList(st)), len(cacheList(st)))
 	}
 	if got := setMembers(t, st, "a"); !slices.Equal(got, []string{"agent-memory/op/keep"}) {
 		t.Fatalf("members = %v", got)
@@ -290,6 +298,15 @@ func TestApplySetDeleteOrderAndUndeletable(t *testing.T) {
 	}
 	if it := plan.Items[0]; it.Op != PlanUnchanged || len(it.Unknown) != 0 {
 		t.Fatalf("plan of a router without its password = %+v", it)
+	}
+
+	// Dropping the entry deletes it, and the plan says that the password goes with it.
+	plan, err = PlanConfig(ctx, src, "r", []byte(mtuDoc("l4lb-1", "1500")))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if it := plan.Items[len(plan.Items)-1]; it.Op != PlanDelete || it.Member() != "router-config/r1" || !strings.Contains(it.Note, "password") {
+		t.Fatalf("plan of a dropped router = %+v", it)
 	}
 }
 
