@@ -204,6 +204,16 @@ func TestHostAlertsAreOnePerMachine(t *testing.T) {
 	}
 }
 
+// Every kind about the machine is one finding per machine: the clock's too, which is about
+// the host and not about the node that happened to read it.
+func TestEveryHostAlertKindIsOnePerMachine(t *testing.T) {
+	for _, kind := range []string{alertResourceHigh, alertMemoryLow, alertDiskLow, alertClockOffset, alertClockUnsynced} {
+		got := alertFindings(t, `{"kind":"`+kind+`","severity":"warning","node":"s1.dns.dp","message":"m","age":"1h0m0s"},
+			{"kind":"`+kind+`","severity":"warning","node":"s1.l4lb.dp","message":"m","age":"1h0m0s"}`, nil)
+		wantKeys(t, got, "alert:"+kind+":s1")
+	}
+}
+
 // A long message is cut between words: part of an address would not be redacted.
 func TestLongAlertIsCutBetweenWords(t *testing.T) {
 	msg := "push: " + strings.Repeat("203.0.113.77 ", 40)
