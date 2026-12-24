@@ -18,7 +18,7 @@ const MaxNoticeBytes = 800
 // truncatedMark ends a notice body cut as a last resort.
 const truncatedMark = "…(truncated)"
 
-// Notice is one notification to send. Level is info|warn|error.
+// Notice is one notification to send. Level is info|warn|error, or HeartbeatLevel.
 type Notice struct {
 	Level string
 	Title string

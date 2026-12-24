@@ -15,8 +15,9 @@ const DefaultNotifyTimeout = 30 * time.Second
 
 // CommandSink delivers a notice by running an operator-supplied executable, so
 // nodewatch stays agnostic of the channel (chat, push, an agent harness, …): the
-// command gets NODEWATCH_LEVEL (info|warn|error) and NODEWATCH_TITLE in its
-// environment and the body on stdin, and exit 0 means delivered.
+// command gets NODEWATCH_LEVEL (info|warn|error, or heartbeat when Heartbeat is used)
+// and NODEWATCH_TITLE in its environment and the body on stdin, and exit 0 means
+// delivered.
 type CommandSink struct {
 	Path    string
 	Timeout time.Duration // 0 = DefaultNotifyTimeout

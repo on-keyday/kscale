@@ -48,6 +48,8 @@ type EdgePass struct {
 	Redact  func(Notice) Notice // nil = as is
 	Logger  *slog.Logger
 	Timeout time.Duration // bounds one run (it shares the loop with the health pass); 0 = DefaultEdgeTimeout
+	// Heartbeat, if set, is told what became of the notice.
+	Heartbeat *Heartbeat
 }
 
 // DefaultEdgeTimeout bounds an edge pass: the health pass waits for it.
@@ -81,6 +83,9 @@ func (p *EdgePass) Run(ctx context.Context) error {
 		return err
 	}
 	if len(unknown) == 0 {
+		if st.NucleiLoaded && st.RecogLoaded { // else what was refused may just not be looked for
+			p.Heartbeat.setUndelivered(sendEdge, 0)
+		}
 		return agentErr
 	}
 	n := Notice{Level: "info", Title: "nodewatch: new attack shapes", Text: unknownText(unknown)}
@@ -89,8 +94,11 @@ func (p *EdgePass) Run(ctx context.Context) error {
 	}
 	if err := p.Sink.Send(ctx, n); err != nil {
 		p.Logger.Error("nodewatch: attack shapes notice not delivered; retrying next pass", "error", err)
+		p.Heartbeat.DeliveryFailed(err)
+		p.Heartbeat.setUndelivered(sendEdge, 1)
 		return agentErr
 	}
+	p.Heartbeat.setUndelivered(sendEdge, 0)
 	if err := commit(ctx); err != nil {
 		p.Logger.Error("nodewatch: attack shapes notice sent but not marked; it may repeat", "error", err)
 	}

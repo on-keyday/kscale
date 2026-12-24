@@ -43,6 +43,9 @@ type Monitor struct {
 	Egress *EgressRule
 	// Builds, if set, judges the builds the nodes' agents run.
 	Builds *BuildRule
+	// Heartbeat, if set, is told what the passes and their deliveries came to. The
+	// caller runs its Beat between passes.
+	Heartbeat *Heartbeat
 
 	// sources are the open_port source addresses redacted from notices, from the
 	// last pass that could read open_port_list (kept when a read fails).
@@ -60,6 +63,7 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 	if m.Now != nil {
 		now = m.Now
 	}
+	start := now()
 	findings := CheckRules(ctx, m.Rules)
 	if m.Builds != nil {
 		findings = append(findings, m.Builds.Check(ctx, now(), m.Rules)...)
@@ -86,19 +90,24 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 	agentErr := m.Agent.Run(ctx)
 	m.send(ctx, m.Alerter.Plan(now(), findings))
 	m.sendMemoryChanges(ctx, "nodewatch: memory updated")
+	m.Heartbeat.passDone(start, now(), findings, agentErr)
 	return agentErr
 }
 
 // send delivers what the Alerter planned; what fails is planned again next pass.
 func (m *Monitor) send(ctx context.Context, notices []Notice) {
+	undelivered := 0
 	for _, n := range notices {
 		if err := m.Sink.Send(ctx, redactSources(n, m.sources)); err != nil {
+			undelivered++
+			m.Heartbeat.DeliveryFailed(err)
 			m.Logger.Error("nodewatch: notice not delivered; retrying next pass", "title", n.Title, "error", err)
 			continue
 		}
 		m.Alerter.Delivered(n)
 		m.Logger.Info("nodewatch: notice delivered", "level", n.Level, "title", n.Title)
 	}
+	m.Heartbeat.setUndelivered(sendAlerts, undelivered)
 }
 
 const consolidatePrompt = `You are nodewatch, consolidating the shared memory of the kscale monitoring
@@ -146,7 +155,10 @@ func (m *Monitor) sendMemoryChanges(ctx context.Context, title string) {
 	if err := m.Sink.Send(ctx, redactSources(n, m.sources)); err != nil {
 		m.Logger.Error("nodewatch: memory notice not delivered; retrying next pass", "error", err)
 		m.Memory.putBack(changes)
+		m.Heartbeat.DeliveryFailed(err)
+		m.Heartbeat.setUndelivered(sendMemory, 1)
 		return
 	}
+	m.Heartbeat.setUndelivered(sendMemory, 0)
 	m.Logger.Info("nodewatch: memory notice delivered", "title", title, "changes", len(changes))
 }

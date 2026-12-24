@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
 	"net/netip"
@@ -77,8 +78,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	fs.Float64Var(&egress.NormalMaxPps, "egress-normal-max-pps", egress.NormalMaxPps, "--egress-ratio: likewise in packets per second")
 	goReleasesURL := fs.String("go-releases-url", nodewatch.GoReleasesURL, "the list of current Go releases, read every 6 hours (every hour while that fails): a rule finds agents built with a Go that is no longer supported or lacks the latest minor release (security fixes). Empty = no request, and the Go version is not judged")
 	notifyCmd := fs.String("notify-cmd", "", "executable that delivers a notice to a human (NODEWATCH_LEVEL/NODEWATCH_TITLE in its env, body on stdin, exit 0 = delivered); empty = log notices only")
+	heartbeatEvery := fs.Duration("heartbeat-every", 0, "send a heartbeat through --notify-cmd (NODEWATCH_LEVEL=heartbeat) after the first pass that ends this long after the last one, for a receiver that raises the alarm when they stop coming (docs/nodewatch-heartbeat.md); the command must know that level. A pass that hangs stops them. With --interval 0, one per run. 0 = never")
 	_ = fs.Parse(args)
 	demo.Domain = *domainFlag
+	if *heartbeatEvery > 0 && *notifyCmd == "" {
+		return errors.New("--heartbeat-every needs --notify-cmd: a heartbeat shows that notices get through it")
+	}
 
 	apiKey, err := nodewatch.ReadAPIKeyFile(*apiKeyFile)
 	if err != nil {
@@ -242,24 +247,32 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}
 
 	var sink nodewatch.NoticeSink = nodewatch.LogSink{Logger: logger}
+	var heartbeat *nodewatch.Heartbeat // nil = none
 	if *notifyCmd != "" {
 		sink = nodewatch.CommandSink{Path: *notifyCmd}
+		if *heartbeatEvery > 0 {
+			heartbeat = &nodewatch.Heartbeat{Every: *heartbeatEvery, Sink: sink, Logger: logger, MaxBytes: *noticeMax}
+		}
 		// Once per start: proves the channel works end to end. Restarts are rare, so
 		// this is not noise.
 		hello := nodewatch.Notice{Level: "info", Title: "nodewatch started",
 			Text: "model " + cfg.Model + " (" + cfg.API + "), every " + cfg.Interval.String()}
 		if err := sink.Send(ctx, hello); err != nil {
 			logger.Error("nodewatch: startup notice not delivered", "error", err)
+			heartbeat.DeliveryFailed(err)
 		}
 	}
 	monitor := &nodewatch.Monitor{Agent: agent, Rules: ruleRegistry.Caller(), Alerter: alerter, Sink: sink, Logger: logger,
-		Memory: mem, Consolidator: consolidator}
+		Memory: mem, Consolidator: consolidator, Heartbeat: heartbeat}
+	if heartbeat != nil {
+		heartbeat.Redact = monitor.Redact
+	}
 	monitor.Builds = &nodewatch.BuildRule{}
 	if *goReleasesURL != "" {
 		monitor.Builds.GoReleases = nodewatch.HTTPGoReleases(*goReleasesURL)
 	}
 	if edge != nil {
-		edge.Sink, edge.Redact = sink, monitor.Redact
+		edge.Sink, edge.Redact, edge.Heartbeat = sink, monitor.Redact, heartbeat
 	}
 	if mem == nil {
 		*consolidateEvery = 0
@@ -277,7 +290,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 
 	if cfg.Interval <= 0 {
 		logger.Info("nodewatch: single monitoring pass", "model", cfg.Model, "api", cfg.API, "llm", cfg.LLMHost)
-		return monitor.RunPass(ctx)
+		err := monitor.RunPass(ctx)
+		heartbeat.Beat(ctx)
+		return err
 	}
 	logger.Info("nodewatch: periodic monitoring", "interval", cfg.Interval, "model", cfg.Model, "api", cfg.API, "llm", cfg.LLMHost)
 	if edge == nil {
@@ -359,7 +374,8 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // Every consolidateEvery (0 = never), counted from start, the memory consolidation
 // runs right after a pass, never alongside one. The edge pass likewise runs after a
 // pass every edgeEvery (0 = never), the first right after the first pass: the
-// passes share one model, so they never overlap.
+// passes share one model, so they never overlap. The heartbeat comes last, when all of
+// them have returned: one that hangs keeps it from being sent.
 func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval, consolidateEvery time.Duration,
 	edge *nodewatch.EdgePass, edgeEvery time.Duration, logger *slog.Logger) error {
 	ticker := time.NewTicker(interval)
@@ -383,6 +399,7 @@ func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval, cons
 				logger.Error("nodewatch memory consolidation failed", "error", err)
 			}
 		}
+		monitor.Heartbeat.Beat(ctx)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
