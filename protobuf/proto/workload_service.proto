@@ -351,6 +351,39 @@ message WorkloadServiceListDropsResponse {
     uint64 unrecorded = 2;
 }
 
+// FindEgressSessions asks which containers sent from addr:port, the node's address and
+// a port of its egress SNAT, between the two times.
+message WorkloadServiceFindEgressSessionsRequest {
+    string addr = 1; // IP address
+    uint32 port = 2;
+    int64 from_unix_ms = 3;
+    int64 to_unix_ms = 4;
+    string remote_addr = 5; // only sessions to this IP address; "" = all
+    uint32 remote_port = 6; // and this port of it; 0 = all
+}
+
+message WorkloadServiceEgressSession {
+    string container = 1; // "" = not known
+    string sandbox_id = 2;
+    string pod_ip = 3;
+    uint32 pod_port = 4;
+    uint32 proto = 5; // IP protocol number
+    string remote_addr = 6;
+    uint32 remote_port = 7;
+    int64 first_unix_ms = 8; // 0 = not known
+    int64 last_unix_ms = 9; // when the container last sent, to about a second
+    bool open = 10; // not over
+    bool moved = 11; // it was on another port at first: from when on this one is not known
+}
+
+// known_addr: the node sends from addr, or did. unknown: why a session of that time may be
+// missing, one reason each, for people. An error if the node does not record sessions.
+message WorkloadServiceFindEgressSessionsResponse {
+    bool known_addr = 1;
+    repeated WorkloadServiceEgressSession sessions = 2;
+    repeated string unknown = 3;
+}
+
 // Volume is one volume directory on the node, or what is left of a deleted one.
 message WorkloadServiceVolume {
     string name = 1;
@@ -418,4 +451,6 @@ service WorkloadService {
     // Sent every few seconds. An older agent answers Unimplemented, which is success: it is sent
     // no container with egress_max_age, so nothing there depends on it.
     rpc ConfirmContainers(WorkloadServiceConfirmContainersRequest) returns (google.protobuf.Empty);
+    // An older agent answers Unimplemented: container egress_owner then has an ERROR line for the node.
+    rpc FindEgressSessions(WorkloadServiceFindEgressSessionsRequest) returns (WorkloadServiceFindEgressSessionsResponse);
 }

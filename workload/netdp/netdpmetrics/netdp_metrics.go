@@ -44,6 +44,7 @@ type NetdpMetrics struct {
     DropUnrecordedTotal uint64
     OutEgressLapsedTotal uint64
     ConfirmedTimestamp uint64
+    EgressUnrecordedTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -711,6 +712,26 @@ func (p *NetdpMetricsWithLock) SetConfirmedTimestamp(v uint64) {
     p.metrics.SetConfirmedTimestamp(v)
 }
 
+func (p *NetdpMetrics) AddEgressUnrecordedTotal(v uint64) {
+    atomic.AddUint64(&p.EgressUnrecordedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementEgressUnrecordedTotal() {
+    p.AddEgressUnrecordedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddEgressUnrecordedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddEgressUnrecordedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementEgressUnrecordedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementEgressUnrecordedTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -778,6 +799,8 @@ type NetdpMetricsMetricsInterface interface {
     AddOutEgressLapsedTotal(v uint64)
     IncrementOutEgressLapsedTotal()
     SetConfirmedTimestamp(v uint64)
+    AddEgressUnrecordedTotal(v uint64)
+    IncrementEgressUnrecordedTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -918,6 +941,10 @@ func (p *NetdpMetrics) String() string {
  if p.ConfirmedTimestamp != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("ConfirmedTimestamp: %v", p.ConfirmedTimestamp))
+ }
+ if p.EgressUnrecordedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressUnrecordedTotal: %v", p.EgressUnrecordedTotal))
  }
     buf.WriteString("}")
     return buf.String()

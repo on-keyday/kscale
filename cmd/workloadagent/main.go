@@ -42,6 +42,7 @@ import (
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/stat"
 	"github.com/on-keyday/kscale/workload"
+	"github.com/on-keyday/kscale/workload/egresslog"
 	"github.com/on-keyday/kscale/workload/netdp"
 	"github.com/on-keyday/kscale/workload/podnet"
 	"github.com/prometheus/client_golang/prometheus"
@@ -79,6 +80,10 @@ func main() {
 	fs.IntVar(&gcPolicy.HighPercent, "image-gc-high-percent", gcPolicy.HighPercent, "remove unused images once this much of that filesystem is in use")
 	fs.IntVar(&gcPolicy.LowPercent, "image-gc-low-percent", gcPolicy.LowPercent, "and go on until no more than this much is")
 	fs.DurationVar(&gcPolicy.MinUnused, "image-gc-min-unused", gcPolicy.MinUnused, "do not remove an image that was in use, or came to the node, less than this long ago (as seen every --image-gc-interval, and counted anew when the agent starts)")
+	egressLogDir := fs.String("egress-log-dir", "", "directory for the record of whose the pods' egress sessions were (docs/egress-owner.md), the agent's own (default <data>/egress_log; \"none\" records nothing)")
+	egressLog := egresslog.Options{}
+	fs.Int64Var(&egressLog.MaxBytes, "egress-log-max-bytes", 256<<20, "size of that record; beyond it the oldest sessions of the container with the most go. About 150 bytes each")
+	fs.DurationVar(&egressLog.Keep, "egress-log-keep", 30*24*time.Hour, "how long that record keeps a session, to about a thirtieth")
 	_ = fs.Parse(os.Args[1:])
 	domain = *domainFlag
 
@@ -123,10 +128,14 @@ func main() {
 	// The datapath records state from boot; its object arrives from the CP (or
 	// --netdp-obj). A boot object that cannot load is fatal: silently running
 	// without it would leave every pod-network port unreachable.
+	var dpOpts []netdp.Option
+	if l := openEgressLog(*egressLogDir, *dataDir, egressLog, logger); l != nil {
+		dpOpts = append(dpOpts, netdp.WithEgressLog(l))
+	}
 	var dp *netdp.Datapath
 	if *netdpPinDir != "" {
 		var err error
-		if dp, err = netdp.NewPinned(logger, *netdpPinDir); err != nil {
+		if dp, err = netdp.NewPinned(logger, *netdpPinDir, dpOpts...); err != nil {
 			// Fatal, not a fall back to an unpinned datapath: what an
 			// earlier run pinned there would keep running beside it,
 			// undriven (its ingress ahead of ours on the NIC). Turning
@@ -136,7 +145,7 @@ func main() {
 		}
 	}
 	if dp == nil {
-		dp = netdp.New(logger)
+		dp = netdp.New(logger, dpOpts...)
 	}
 	defer dp.Close() // a pinned datapath keeps running
 	recordPath := filepath.Join(*dataDir, recordFile)
@@ -250,7 +259,7 @@ func main() {
 		FileDir:      *fileDir,
 		Hooks:        hooks,
 		RegisterExtra: func(mgr *rpc.RPCManager) {
-			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, remote: remote, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), drops: dp.Drops, logger: logger})
+			pb.RegisterWorkloadServiceServer(mgr, &workloadService{engine: engine, sync: epSync, remote: remote, objects: objects, podSubnetFile: *podSubnetFile, conn: conns.Add(1), drops: dp.Drops, egressSessions: dp.EgressSessions, logger: logger})
 		},
 		Restore: dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge,
 			// The restored containers may be waiting for the datapath.
@@ -268,6 +277,26 @@ func main() {
 		logger.Error("workloadagent exited", "error", err)
 		os.Exit(1)
 	}
+}
+
+// openEgressLog opens the record of the egress sessions in dir ("": under dataDir,
+// "none": nil). The pods run without it, so a failure is only logged.
+func openEgressLog(dir, dataDir string, opt egresslog.Options, logger *slog.Logger) *egresslog.Log {
+	switch dir {
+	case "none":
+		return nil
+	case "":
+		dir = filepath.Join(dataDir, "egress_log")
+	}
+	l, warn, err := egresslog.Open(dir, opt, time.Now())
+	if err != nil {
+		logger.Error("workloadagent: egress sessions are not recorded", "dir", dir, "error", err)
+		return nil
+	}
+	if warn != nil {
+		logger.Error("workloadagent: the record of the egress sessions begins anew", "dir", dir, "error", warn)
+	}
+	return l
 }
 
 // recordFile is the restore record's name in the data dir (workload/record.go).
@@ -345,7 +374,10 @@ type workloadService struct {
 	// order the agent opened them): the Conn of its pushes' workload.PushOrder.
 	conn uint64
 	// drops is netdp.Datapath.Drops.
-	drops  func() ([]netdp.Drop, uint64, error)
+	drops func() ([]netdp.Drop, uint64, error)
+	// egressSessions is netdp.Datapath.EgressSessions.
+	egressSessions func(context.Context, egresslog.Query) (egresslog.Result, error)
+
 	logger *slog.Logger
 }
 
@@ -879,6 +911,42 @@ func (s *workloadService) ListDrops(context.Context, *wkt.Empty) (*pb.WorkloadSe
 			SrcPort: uint32(d.SrcPort), DstPort: uint32(d.DstPort), TcpFlags: uint32(d.TCPFlags),
 			Packets: d.Packets, FirstUnixMs: d.First.UnixMilli(), LastUnixMs: d.Last.UnixMilli(),
 		})
+	}
+	return resp, nil
+}
+
+// FindEgressSessions says which containers sent from an address and port of the node.
+func (s *workloadService) FindEgressSessions(ctx context.Context, req *pb.WorkloadServiceFindEgressSessionsRequest) (*pb.WorkloadServiceFindEgressSessionsResponse, error) {
+	if req.Port == 0 || req.Port > 65535 || req.RemotePort > 65535 {
+		return nil, fmt.Errorf("port %d, remote port %d: not a port", req.Port, req.RemotePort)
+	}
+	addr, err := netip.ParseAddr(req.Addr)
+	if err != nil {
+		return nil, err
+	}
+	q := egresslog.Query{Addr: netip.AddrPortFrom(addr, uint16(req.Port)), From: time.UnixMilli(req.FromUnixMs), To: time.UnixMilli(req.ToUnixMs)}
+	if req.RemoteAddr != "" {
+		remote, err := netip.ParseAddr(req.RemoteAddr)
+		if err != nil {
+			return nil, err
+		}
+		q.Remote = netip.AddrPortFrom(remote, uint16(req.RemotePort))
+	}
+	r, err := s.egressSessions(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	resp := &pb.WorkloadServiceFindEgressSessionsResponse{KnownAddr: r.KnownAddr, Unknown: r.Unknown}
+	for _, e := range r.Sessions {
+		p := &pb.WorkloadServiceEgressSession{
+			Container: e.Owner.Container, SandboxId: e.Owner.Sandbox, PodIp: e.Owner.PodIP.String(), PodPort: uint32(e.PodPort),
+			Proto: uint32(e.Proto), RemoteAddr: e.Remote.Addr().String(), RemotePort: uint32(e.Remote.Port()),
+			LastUnixMs: e.Last.UnixMilli(), Open: e.Open, Moved: e.Moved,
+		}
+		if !e.First.IsZero() {
+			p.FirstUnixMs = e.First.UnixMilli()
+		}
+		resp.Sessions = append(resp.Sessions, p)
 	}
 	return resp, nil
 }

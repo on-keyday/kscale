@@ -567,6 +567,7 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.DropUnrecordedTotal = s.NetdpStats.DropUnrecordedTotal
 	out.OutEgressLapsedTotal = s.NetdpStats.OutEgressLapsedTotal
 	out.ConfirmedTimestamp = s.NetdpStats.ConfirmedTimestamp
+	out.EgressUnrecordedTotal = s.NetdpStats.EgressUnrecordedTotal
 	return out
 }
 
@@ -608,6 +609,7 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.DropUnrecordedTotal = in.DropUnrecordedTotal
 	s.NetdpStats.OutEgressLapsedTotal = in.OutEgressLapsedTotal
 	s.NetdpStats.ConfirmedTimestamp = in.ConfirmedTimestamp
+	s.NetdpStats.EgressUnrecordedTotal = in.EgressUnrecordedTotal
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

@@ -209,6 +209,7 @@ message WorkloadStat {
     uint64 drop_unrecorded_total = 32;
     uint64 out_egress_lapsed_total = 33;
     uint64 confirmed_timestamp = 34;
+    uint64 egress_unrecorded_total = 35;
 }
 
 message DpObjectStat {

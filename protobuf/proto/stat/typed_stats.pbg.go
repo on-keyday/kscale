@@ -7761,6 +7761,7 @@ type WorkloadStat struct {
 	DropUnrecordedTotal    uint64 `json:"drop_unrecorded_total,omitempty"`
 	OutEgressLapsedTotal   uint64 `json:"out_egress_lapsed_total,omitempty"`
 	ConfirmedTimestamp     uint64 `json:"confirmed_timestamp,omitempty"`
+	EgressUnrecordedTotal  uint64 `json:"egress_unrecorded_total,omitempty"`
 }
 
 func (p *WorkloadStat) Read(data io.Reader) error {
@@ -7978,6 +7979,12 @@ func (p *WorkloadStat) Read(data io.Reader) error {
 				return fmt.Errorf("field ConfirmedTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ConfirmedTimestamp = uint64((*val).Value)
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressUnrecordedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressUnrecordedTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8199,6 +8206,12 @@ func (p *WorkloadStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field ConfirmedTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ConfirmedTimestamp = uint64((*val).Value)
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressUnrecordedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressUnrecordedTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8417,6 +8430,12 @@ func (p *WorkloadStat) Decode(data []byte) error {
 				return fmt.Errorf("field ConfirmedTimestamp unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.ConfirmedTimestamp = uint64((*val).Value)
+		case 35:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressUnrecordedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressUnrecordedTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8699,6 +8718,14 @@ func (p *WorkloadStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(35)
+	if p.EgressUnrecordedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressUnrecordedTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -8971,6 +8998,14 @@ func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.ConfirmedTimestamp != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmedTimestamp)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(35)
+	if p.EgressUnrecordedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressUnrecordedTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -9313,6 +9348,16 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 	if p.ConfirmedTimestamp != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.ConfirmedTimestamp)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(35)
+	if p.EgressUnrecordedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressUnrecordedTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

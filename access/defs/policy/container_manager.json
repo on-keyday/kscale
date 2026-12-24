@@ -1,7 +1,7 @@
 {
     "name": "ContainerManager",
     "policy": "Allow",
-    "description": "Declare container workloads that should run on nodes (reconciled to the node's container runtime over CRI). The runtime socket is node-root-equivalent, so admin only. Also reads a container's stdout / stderr from its node (logs): what a program prints may hold its secrets, so the monitor role does not get it. The same goes for the packets of a container that its node dropped (drops), which tell whom it tries to talk to. Lists the volumes on the nodes (volumes), and deletes one that nothing uses, with its data (delete_volume).",
+    "description": "Declare container workloads that should run on nodes (reconciled to the node's container runtime over CRI). The runtime socket is node-root-equivalent, so admin only. Also reads a container's stdout / stderr from its node (logs): what a program prints may hold its secrets, so the monitor role does not get it. The same goes for the packets of a container that its node dropped (drops), which tell whom it tries to talk to, and for whose the connections were that left from a node's address and port (egress_owner). Lists the volumes on the nodes (volumes), and deletes one that nothing uses, with its data (delete_volume).",
     "resource": "container",
     "action": [
         "apply",
@@ -12,7 +12,8 @@
         "logs",
         "drops",
         "volumes",
-        "delete_volume"
+        "delete_volume",
+        "egress_owner"
     ],
     "or": [
         {

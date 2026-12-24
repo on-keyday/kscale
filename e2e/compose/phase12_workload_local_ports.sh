@@ -14,6 +14,8 @@
 #   - the pod cannot open a connection to the node's own address (a listener on
 #     0.0.0.0:2222), the datapath counts it in out_denied, and container drops shows
 #     which connection it was;
+#   - container egress_owner names the pod for the node's address and port that
+#     a datagram of the pod left from (its egress to the client);
 #   - the host route the agent installs is tagged (proto 107); a stale tagged route
 #     (as left by an earlier run) is pruned on the next sync;
 #   - with IP forwarding switched on in the node, a LAN client routing the pod
@@ -84,9 +86,11 @@ done
 echo "workload node joined: $WL"
 must --resource interface --op apply --node $WL --interface eth0
 
+CLIENT_IP=$(ex client "hostname -i" | tr -d '\r' | cut -d' ' -f1)
 echo "=== container apply: busybox httpd :8080 (local_ports tcp:$HOSTPORT:8080) and :$VIPPORT (VIP), network pod (no datapath object yet) ==="
 must --resource container --op apply --name lp --node workload/node1 \
 	--image docker.io/library/busybox:1.37 --restart always --network pod --local-ports tcp:$HOSTPORT:8080 --ports tcp:$VIPPORT \
+	--egress "udp:$CLIENT_IP/32:9999" \
 	--command '["sh","-c","mkdir -p /www && echo local-ok > /www/index.html && httpd -p '$VIPPORT' -h /www && exec httpd -f -p 8080 -h /www"]'
 waitlog 'localport: not published.*container=lp .*local_ports not published' "the fail-closed report"
 closed_ok=1
@@ -158,6 +162,23 @@ drops_out=$(cli --resource container --op drops --name lp)
 echo "$drops_out"
 drops_ok=0
 echo "$drops_out" | grep -qE " lp: out_denied tcp $POD_IP:[0-9]+ to $POP_IP:2222 packets=[1-9]" && drops_ok=1
+
+echo "=== pod -> client $CLIENT_IP:9999/udp: whose is the node's port it left from ==="
+owner_ok=0
+if [ -n "$NS" ]; then
+	ex workloadnode "echo hello | ip netns exec $NS nc -u -w 1 $CLIENT_IP 9999; true"
+	SNAT_PORT=$(ex workloadnode "bpftool -j map dump name netdp_snat" | python3 -c "
+import json, socket, sys
+for e in json.load(sys.stdin):
+    k, v = e['formatted']['key'], e['formatted']['value']
+    if socket.ntohs(k['remote_port']) == 9999: print(socket.ntohs(v['snat_port']))")
+	owner_out=$(cli --resource container --op egress_owner --source "$POP_IP:${SNAT_PORT:-0}" --at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --remote "$CLIENT_IP")
+	echo "$owner_out"
+	echo "$owner_out" | grep -qE " lp: udp $POP_IP:$SNAT_PORT to $CLIENT_IP:9999 pod=$POD_IP:[0-9]+ sandbox=[0-9a-f]+ first=[0-9T:Z-]+ last=[0-9T:Z-]+ open" && owner_ok=1
+	# Never handed out: nobody, or not known while the record is younger than the window.
+	cli --resource container --op egress_owner --source "$POP_IP:1" --at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --within 1s |
+		grep -q "no container sent from $POP_IP:1 in that time" || owner_ok=0
+fi
 
 echo "=== host route is tagged; a stale tagged route is pruned ==="
 VETH=$(ex workloadnode "ip -4 route show $POD_IP/32" | grep -oE 'dev ksc[0-9a-f]+' | cut -d' ' -f2)
@@ -377,6 +398,7 @@ fail=0
 [ "$lan_ok" -eq 1 ] && echo "PASS: not reachable from the LAN" || { echo "FAIL: LAN reaches the relay"; fail=1; }
 [ "$egress_ok" -eq 1 ] && echo "PASS: pod -> node denied (out_denied counted)" || { echo "FAIL: pod reached the node or nothing was counted"; fail=1; }
 [ "$drops_ok" -eq 1 ] && echo "PASS: container drops names the pod, the reason and the destination" || { echo "FAIL: container drops lacks the denied connection"; fail=1; }
+[ "$owner_ok" -eq 1 ] && echo "PASS: container egress_owner names the pod" || { echo "FAIL: container egress_owner does not name the pod"; fail=1; }
 [ "$tag_ok" -eq 1 ] && echo "PASS: host route tagged proto 107" || { echo "FAIL: host route not tagged"; fail=1; }
 [ "$prune_ok" -eq 1 ] && echo "PASS: stale tagged route pruned" || { echo "FAIL: stale tagged route kept"; fail=1; }
 [ "$fwd_ok" -eq 1 ] && echo "PASS: forwarded path to the pod blocked" || { echo "FAIL: pod reachable via forwarding"; fail=1; }

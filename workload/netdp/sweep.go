@@ -3,6 +3,7 @@ package netdp
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
@@ -37,6 +38,11 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var st SweepStats
+	if d.egressLog != nil {
+		if err := d.egressLog.Expire(time.Now()); err != nil {
+			d.logger.Warn("netdp: egress log", "error", err)
+		}
+	}
 	if d.coll == nil {
 		d.forgetVethsLocked(nil)
 		return st, nil
@@ -49,11 +55,12 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	if err := d.sweepDropsLocked(now); err != nil {
 		errs = append(errs, fmt.Errorf("sweep netdp_drops: %w", err))
 	}
-	fwd, rev, over := d.coll.Maps["netdp_snat"], d.coll.Maps["netdp_snat_rev"], d.coll.Maps["netdp_snat_over"]
-	if fwd == nil || rev == nil || over == nil {
+	fwd, rev, overQuota := d.coll.Maps["netdp_snat"], d.coll.Maps["netdp_snat_rev"], d.coll.Maps["netdp_snat_over"]
+	if fwd == nil || rev == nil || overQuota == nil {
 		return st, errors.Join(errs...) // an object built before egress SNAT
 	}
 	st.SNATLoaded = true
+	d.recordTableLocked()
 	expired := func(k snatKey, v snatVal) bool {
 		return int64(now-v.Seen) >= int64(d.sessionTimeout(k.Proto, v.State))
 	}
@@ -67,15 +74,20 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	perEndpoint := map[endpoint]int{}
 	live := map[sessionEnd]bool{}
 	var stale []snatKey
+	open := openSessions{now: now}
 	var k snatKey
 	var v snatVal
 	it := fwd.Iterate()
 	for it.Next(&k, &v) {
+		if k == recordMark && d.egressLog != nil {
+			continue
+		}
 		if expired(k, v) {
 			stale = append(stale, k)
 			continue
 		}
 		st.Live++
+		open.add(v)
 		perPod[k.PodIP]++
 		perEndpoint[endpoint{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}]++
 		live[sessionEnd{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}] = true
@@ -87,16 +99,25 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		// Only after a whole scan: a session it missed would lose its address.
 		errs = append(errs, fmt.Errorf("sweep netdp_egress_learned: %w", err))
 	}
-	for _, k := range stale {
-		if err := fwd.Lookup(k, &v); err != nil || !expired(k, v) {
-			continue
+	goesOn := func(k snatKey, v snatVal) bool {
+		if expired(k, v) {
+			return false
 		}
-		if err := fwd.Delete(k); err == nil {
-			st.Expired++
-		} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
-			errs = append(errs, err)
+		open.add(v)
+		return true
+	}
+	var over []snatEntry
+	for _, k := range stale {
+		if err := fwd.Lookup(k, &v); err == nil && !goesOn(k, v) {
+			over = append(over, snatEntry{k, v})
 		}
 	}
+	n, err := d.endSessionsLocked(d.coll, over, goesOn)
+	st.Expired = n
+	if err != nil {
+		errs = append(errs, err)
+	}
+	d.checkpointLocked(open)
 
 	// A reservation whose session is gone, or points at another port.
 	orphan := func(rk snatRevKey, rv snatRev) bool {
@@ -142,7 +163,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		}
 	}
 	st.OverQuota = len(want)
-	if err := syncSet(over, want, uint8(1)); err != nil {
+	if err := syncSet(overQuota, want, uint8(1)); err != nil {
 		errs = append(errs, fmt.Errorf("netdp_snat_over: %w", err))
 	}
 	return st, errors.Join(errs...)

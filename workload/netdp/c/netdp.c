@@ -512,8 +512,18 @@ struct snat_val {
   __u64 seen;
   __u16 snat_port;  // network order
   __u8 state;       // SNAT_*
-  __u8 pad[5];
+  __u8 moved;       // 1: the session had another SNAT port before, which was not recorded
+  __u32 created;    // when it began, in SNAT_TICK_SHIFT ticks; 0: not known
 };
+
+// The agent records who had which SNAT port when (workload/egresslog). This
+// table is the part of the record about the sessions that are not over: a packet
+// leaves only once its session is in here, and only the agent, which records it
+// first, takes a session out. What the datapath replaces keeps its created, and
+// its port unless another session has taken that over; then moved is set.
+// moved and created were padding (0) in earlier objects, so the table goes from
+// one of those to this one: created 0 is a session that such an object began.
+#define SNAT_TICK_SHIFT 26  // 67 ms; 32 bits of it are 9 years of uptime (netdp.snatTickShift)
 
 #define SNAT_NEW 0      // no reply yet
 #define SNAT_REPLIED 1  // the remote answered
@@ -909,6 +919,8 @@ struct {
 // turns into TC_ACT_SHOT where the program ends.
 #define DROP_BASE 0x100
 #define DROP(reason) (DROP_BASE + (reason))
+// What egress_ipv4 returns for a packet that is the egress SNAT's (egress_snat).
+#define OWN_OUTBOUND 0x200
 
 // drop_addrs reads the IP header at off (from the network header: the packet may
 // have no Ethernet header) into k. Returns where the header after it starts, or 0
@@ -1243,9 +1255,21 @@ static __always_inline int snat_alloc(struct snat_rev_key *rk, struct snat_rev *
 
 // egress_snat lets a pod's own TCP/UDP packet out when its egress declaration
 // allows the destination: SNAT pod IP:port -> node IP:port of the session
-// (a new one for a pure TCP SYN or any UDP), out of the bound NIC.
-static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth, struct iphdr *ip,
-                                       struct l4_ports *l4, void *data_end, __u8 proto, struct l4_csum *l4c) {
+// (a new one for a pure TCP SYN or any UDP), out of the bound NIC. It gets the
+// packets for which egress_ipv4, which checked their source, returned OWN_OUTBOUND.
+// netdp_egress calls the two one after the other, not one from the other, and
+// this reads the headers again: together they do not fit the stack.
+static __noinline int egress_snat(struct __sk_buff *skb) {
+  void *data = (void *)(long)skb->data;
+  void *data_end = (void *)(long)skb->data_end;
+  struct ethhdr *eth = data;
+  struct iphdr *ip = (void *)(eth + 1);
+  if ((void *)(ip + 1) > data_end || !plain_ipv4(ip)) goto deny;
+  __u8 proto = ip->protocol;
+  struct l4_csum l4csum;
+  struct l4_csum *l4c = &l4csum;
+  struct l4_ports *l4 = l4_header(ip + 1, data_end, proto, l4c);
+  if (!l4) goto deny;
   __u32 zero = 0;
   struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
   struct config *cfg = get_config();
@@ -1277,16 +1301,28 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
   struct snat_key fk = {.pod_ip = pod_ip, .remote_ip = dst, .pod_port = pod_port, .remote_port = dport, .proto = proto};
   struct snat_rev_key rk = {.remote_ip = dst, .snat_ip = snat_ip, .remote_port = dport, .proto = proto};
   __u16 snat_port = 0;  // network order; never 0 once chosen (port_lo >= 1)
+  // The entry of a new session. When it replaces one that is over, it has that
+  // one's port, if the reservation is still its own, else moved is set.
+  struct snat_val nv = {.seen = now, .state = SNAT_NEW, .created = now >> SNAT_TICK_SHIFT};
+  if (!nv.created) nv.created = 1;
   struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
   // Past its TTL, a learned address keeps the sessions it has, but a SYN on the
   // 4-tuple of one that was answered or closed is a new connection.
   int reopen = allowed == EGRESS_EXPIRED && pure_syn;
-  if (fv && fresh(fv->seen, now, session_timeout(fv, proto, sc)) && !(reopen && fv->state != SNAT_NEW)) {
+  if (fv) {
+    int live = fresh(fv->seen, now, session_timeout(fv, proto, sc)) && !(reopen && fv->state != SNAT_NEW);
+    nv.moved = 1;
+    nv.created = fv->created;
     rk.snat_port = fv->snat_port;
     struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, &rk);
     // The port is still this session's (a taken-over reservation, or a pod
     // made again on another veth, gets a new session).
-    if (rv && rv->pod_ip == pod_ip && rv->pod_port == pod_port && rv->ifindex == skb->ifindex) {
+    int ours = rv && rv->pod_ip == pod_ip && rv->pod_port == pod_port && rv->ifindex == skb->ifindex;
+    if (ours && !live) {
+      nv.snat_port = fv->snat_port;
+      nv.moved = fv->moved;
+    }
+    if (ours && live) {
       snat_port = fv->snat_port;
       // Past the TTL, a session nobody has answered runs out: kept alive, it
       // would be a new connection held in reserve.
@@ -1307,18 +1343,29 @@ static __always_inline int egress_snat(struct __sk_buff *skb, struct ethhdr *eth
     if (bpf_map_lookup_elem(&netdp_snat_over, &pod_ip)) {
       return DROP(C_OUT_EGRESS_FULL);
     }
-    struct snat_rev rv = {.pod_ip = pod_ip, .ifindex = skb->ifindex, .pod_port = pod_port};
-    __builtin_memcpy(rv.pod_mac, eth->h_source, ETH_ALEN);
-    __builtin_memcpy(rv.host_mac, eth->h_dest, ETH_ALEN);
-    if (snat_alloc(&rk, &rv, sc, lo, hi, now)) {
-      return DROP(C_OUT_EGRESS_FULL);
+    int replaces = nv.snat_port || nv.moved;
+    if (nv.snat_port) {
+      // An expired session that begins again: on its own port, so that the
+      // record of it, which this replaces, stays true.
+      snat_port = nv.snat_port;
+    } else {
+      struct snat_rev rv = {.pod_ip = pod_ip, .ifindex = skb->ifindex, .pod_port = pod_port};
+      __builtin_memcpy(rv.pod_mac, eth->h_source, ETH_ALEN);
+      __builtin_memcpy(rv.host_mac, eth->h_dest, ETH_ALEN);
+      if (snat_alloc(&rk, &rv, sc, lo, hi, now)) {
+        return DROP(C_OUT_EGRESS_FULL);
+      }
+      snat_port = nv.snat_port = rk.snat_port;
     }
-    snat_port = rk.snat_port;
-    struct snat_val nv = {.seen = now, .snat_port = snat_port, .state = SNAT_NEW};
-    if (bpf_map_update_elem(&netdp_snat, &fk, &nv, BPF_ANY)) {
-      // netdp_snat is full: give the port back.
+    if (bpf_map_update_elem(&netdp_snat, &fk, &nv, replaces ? BPF_ANY : BPF_NOEXIST)) {
+      // Give the port back.
       bpf_map_delete_elem(&netdp_snat_rev, &rk);
-      return DROP(C_OUT_EGRESS_FULL);
+      if (replaces) return DROP(C_OUT_EGRESS_FULL);
+      // Another CPU has just begun the same session, whose port this packet
+      // takes too: a second port would be in no record. Else netdp_snat is full.
+      fv = bpf_map_lookup_elem(&netdp_snat, &fk);
+      if (!fv) return DROP(C_OUT_EGRESS_FULL);
+      snat_port = fv->snat_port;
     }
   }
 
@@ -2668,7 +2715,8 @@ int netdp_wg_ingress(struct __sk_buff *skb) {
   return verdict(skb, wg_ingress(skb));
 }
 
-// egress_ipv4 is netdp_egress for an IPv4 packet. It and egress_vip6 have stack
+// egress_ipv4 is netdp_egress for an IPv4 packet, but for a pod's own outbound one
+// (OWN_OUTBOUND, see egress_snat). It and egress_vip6 have stack
 // frames of their own: in one, or one below the other, they would not fit the
 // 512 bytes a program and what it calls share.
 static __noinline int egress_ipv4(struct __sk_buff *skb) {
@@ -2717,7 +2765,7 @@ static __noinline int egress_ipv4(struct __sk_buff *skb) {
       count(C_OUT_LOCAL);
       return TC_ACT_OK;
     }
-    return egress_snat(skb, eth, ip, l4, data_end, proto, &l4c);
+    return OWN_OUTBOUND;
   }
   if (proto == IPPROTO_TCP) {
     // A pure SYN is never a reply. Re-check the TCP header where the flags are
@@ -2758,7 +2806,10 @@ static __always_inline int egress(struct __sk_buff *skb) {
   struct ethhdr *eth = (void *)(long)skb->data;
   if ((void *)(eth + 1) > (void *)(long)skb->data_end) goto deny;
   if (eth->h_proto == bpf_htons(ETH_P_ARP)) return TC_ACT_OK;
-  if (eth->h_proto == bpf_htons(ETH_P_IP)) return egress_ipv4(skb);
+  if (eth->h_proto == bpf_htons(ETH_P_IP)) {
+    int ret = egress_ipv4(skb);
+    return ret == OWN_OUTBOUND ? egress_snat(skb) : ret;
+  }
   if (eth->h_proto == bpf_htons(ETH_P_IPV6)) return egress_vip6(skb);
 deny:
   return DROP(C_OUT_DENIED);

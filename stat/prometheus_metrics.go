@@ -160,6 +160,7 @@ type PromMetrics struct {
 	WorkloadNetdpDropUnrecordedTotal        uint64
 	WorkloadNetdpOutEgressLapsedTotal       uint64
 	WorkloadNetdpConfirmedTimestamp         uint64
+	WorkloadNetdpEgressUnrecordedTotal      uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -348,6 +349,7 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpDropUnrecordedTotal = uint64(stat.NetdpStats.DropUnrecordedTotal)
 	s.WorkloadNetdpOutEgressLapsedTotal = uint64(stat.NetdpStats.OutEgressLapsedTotal)
 	s.WorkloadNetdpConfirmedTimestamp = uint64(stat.NetdpStats.ConfirmedTimestamp)
+	s.WorkloadNetdpEgressUnrecordedTotal = uint64(stat.NetdpStats.EgressUnrecordedTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -871,6 +873,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_confirmed_timestamp", "When the control plane last confirmed the container declarations that the datapath runs with, in Unix seconds (0 = not since the node booted, or since the agent started if its datapath is not pinned).", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpConfirmedTimestamp), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_unrecorded_total", "Egress sessions known to be missing from the record that container egress_owner reads (docs/egress-owner.md): lost with the datapath, for example when the node restarted, or not written. Since the agent started.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpEgressUnrecordedTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

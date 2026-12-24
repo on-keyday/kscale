@@ -111,9 +111,9 @@ func pinEndpoint(t *testing.T) workload.Endpoint {
 
 // loadPinned is what an agent does at boot: the state from the control plane,
 // then the object.
-func loadPinned(t *testing.T, e *pinEnv, spec *ebpf.CollectionSpec) *Datapath {
+func loadPinned(t *testing.T, e *pinEnv, spec *ebpf.CollectionSpec, opts ...Option) *Datapath {
 	t.Helper()
-	d, err := NewPinned(nil, e.dir)
+	d, err := NewPinned(nil, e.dir, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -244,6 +244,14 @@ message ResourceContainerActionDropsArgsDTO {
     string node = 2;
 }
 
+message ResourceContainerActionEgressOwnerArgsDTO {
+    string source = 1;
+    string at = 2;
+    string within = 3;
+    string remote = 4;
+    string node = 5;
+}
+
 message ResourceContainerActionGetArgsDTO {
     string name = 1;
 }
@@ -1230,6 +1238,10 @@ message ResourceContainerActionDiffResponseDTO {
 }
 
 message ResourceContainerActionDropsResponseDTO {
+    repeated string entries = 1;
+}
+
+message ResourceContainerActionEgressOwnerResponseDTO {
     repeated string entries = 1;
 }
 

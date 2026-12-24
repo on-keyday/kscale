@@ -543,6 +543,22 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_egress_unrecorded_total",
+            "help": "Egress sessions known to be missing from the record that container egress_owner reads (docs/egress-owner.md): lost with the datapath, for example when the node restarted, or not written. Since the agent started.",
+            "long_name": "WorkloadNetdpEgressUnrecordedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.EgressUnrecordedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

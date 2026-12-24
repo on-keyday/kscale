@@ -128,17 +128,18 @@ type Action struct {
 // account when none is stored for the directory; they still count as reads.)
 var readOnlyActions = map[string]bool{
 	"list": true, "get": true, "watch": true, "diff": true,
-	"certificate.ca_info":   true,
-	"logs.tail":             true,
-	"logs.get_level":        true,
-	"acme.get-cert":         true,
-	"container.logs":        true,
-	"container.drops":       true,
-	"container.volumes":     true,
-	"control_plane.version": true,
-	"stats.transfer_state":  true,
-	"stats.scrape_metrics":  true,
-	"source_block.verdicts": true,
+	"certificate.ca_info":    true,
+	"logs.tail":              true,
+	"logs.get_level":         true,
+	"acme.get-cert":          true,
+	"container.logs":         true,
+	"container.drops":        true,
+	"container.egress_owner": true,
+	"container.volumes":      true,
+	"control_plane.version":  true,
+	"stats.transfer_state":   true,
+	"stats.scrape_metrics":   true,
+	"source_block.verdicts":  true,
 }
 
 // recordsChange reports whether the generated gate writes a change record for a.

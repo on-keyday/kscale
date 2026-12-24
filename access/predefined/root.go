@@ -121,6 +121,7 @@ func Resources() []access.ResourceTemplate {
 			ResourceContainerActionDrops,
 			ResourceContainerActionVolumes,
 			ResourceContainerActionDeleteVolume,
+			ResourceContainerActionEgressOwner,
 		}),
 		access.NewResourceTemplate("l4_route", nil, []access.Attribute{}, []access.Action{
 			ResourceL4RouteActionApply,
@@ -710,6 +711,14 @@ var ResourceContainerActionDeleteVolume = access.NewAction("delete_volume", []st
 
 const ResourceContainerActionDeleteVolumeArgVolume = "volume"
 const ResourceContainerActionDeleteVolumeArgNode = "node"
+
+var ResourceContainerActionEgressOwner = access.NewAction("egress_owner", []string{"source", "at", "within", "remote", "node"})
+
+const ResourceContainerActionEgressOwnerArgSource = "source"
+const ResourceContainerActionEgressOwnerArgAt = "at"
+const ResourceContainerActionEgressOwnerArgWithin = "within"
+const ResourceContainerActionEgressOwnerArgRemote = "remote"
+const ResourceContainerActionEgressOwnerArgNode = "node"
 
 const ResourceL4Route = "l4_route"
 
@@ -1485,6 +1494,7 @@ var PolicyContainerManager = policy.NewAndPolicy("ContainerManager",
 		policy.MustParsePolicy("ActionIsDrops", "$action.name == `drops`"),
 		policy.MustParsePolicy("ActionIsVolumes", "$action.name == `volumes`"),
 		policy.MustParsePolicy("ActionIsDeleteVolume", "$action.name == `delete_volume`"),
+		policy.MustParsePolicy("ActionIsEgressOwner", "$action.name == `egress_owner`"),
 	),
 	policy.NewOrPolicy("ContainerManager",
 		policy.NewAndPolicy("CanManageContainers",
@@ -2930,6 +2940,12 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"delete_volume": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyContainerManager,
+			},
+		},
+		"egress_owner": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyContainerManager,

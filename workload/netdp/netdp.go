@@ -41,6 +41,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/on-keyday/kscale/workload"
+	"github.com/on-keyday/kscale/workload/egresslog"
 	"github.com/on-keyday/kscale/workload/netdp/netdpmetrics"
 	"github.com/on-keyday/kscale/workload/podnet"
 )
@@ -155,10 +156,18 @@ type snatVal struct {
 	Seen     uint64
 	SNATPort [2]byte
 	State    uint8
-	Pad      [5]byte
+	Moved    uint8
+	Created  uint32 // in ticks of 1<<snatTickShift ns (0: not known)
 }
 
-const snatReplied = 1 // SNAT_REPLIED
+const (
+	snatNew     = 0 // SNAT_NEW
+	snatReplied = 1 // SNAT_REPLIED
+
+	snatTickShift = 26 // SNAT_TICK_SHIFT
+	// flowRefresh is FLOW_REFRESH_NS: the pod may have sent this long after Seen.
+	flowRefresh = time.Second
+)
 
 type snatRevKey struct {
 	RemoteIP   [4]byte
@@ -378,12 +387,19 @@ type Datapath struct {
 	adoptedRemote *adoptedRemote
 	// adopted: what runs was taken over from pins (Adopted).
 	adopted bool
+
+	// egressLog records whose the egress sessions were (session_log.go; nil: not
+	// recorded).
+	egressLog *egresslog.Log
 }
 
 // New returns a Datapath with no object loaded: it records state until
 // LoadObject.
-func New(logger *slog.Logger) *Datapath {
+func New(logger *slog.Logger, opts ...Option) *Datapath {
 	d := blank(logger)
+	for _, o := range opts {
+		o(d)
+	}
 	warnLocalPortOverlap(d.logger, defaultSNATPortLo, defaultSNATPortHi)
 	return d
 }
@@ -490,13 +506,14 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 		return fmt.Errorf("netdp: fill maps of %s: %w", objPath, err)
 	}
 
-	old := d.coll
+	old, running := d.coll, d.runningLocked()
 	if err := d.swapPrograms(coll.Programs["netdp_ingress"], coll.Programs["netdp_egress"], coll.Programs[wgProg]); err != nil {
 		coll.Close()
 		return err
 	}
 	d.coll, d.object, d.mapsErr = coll, objPath, nil // fillMaps wrote the whole state
 	d.adopted = false
+	d.recordReplacedLocked(running)
 	d.warnNoVIP6Locked()
 	if old != nil {
 		old.Close()
@@ -695,6 +712,7 @@ func (d *Datapath) Unload() error {
 		d.nicLink = nil
 	}
 	d.closeWGLocked()
+	d.recordAllLocked(d.runningLocked())
 	if d.coll != nil {
 		d.coll.Close()
 	}
@@ -852,6 +870,7 @@ func (d *Datapath) refreshSNATLocked() error {
 	if d.coll == nil {
 		return nil
 	}
+	d.recordSNATIPLocked()
 	return writeSNATCfg(d.coll, d.snat)
 }
 
@@ -1085,6 +1104,9 @@ func (d *Datapath) closeLocked() error {
 	for _, l := range d.vethLinks {
 		errs = append(errs, l.Close())
 	}
+	if d.pinDir == "" {
+		d.recordAllLocked(d.coll) // the sessions go with the maps
+	}
 	if d.coll != nil {
 		d.coll.Close()
 	}
@@ -1238,6 +1260,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	maxAge := map[[4]byte]uint64{}
 	names, dns := map[egressNameKey]egressName{}, map[egressDNSKey]bool{}
 	var peers []peerClaim
+	var owners []egresslog.Owner
 	egressErr := map[string]error{}
 	ipOf := map[string][4]byte{} // endpoint name -> its pod IP, for the peer allows
 	for _, ep := range eps {
@@ -1265,6 +1288,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			continue
 		}
 		ipOf[ep.Name] = dest.PodIP
+		owners = append(owners, egresslog.Owner{Container: ep.Name, Sandbox: ep.SandboxID, PodIP: ep.PodIP, Ifindex: dest.Ifindex})
 		if ep.PodIP6.IsValid() {
 			// The datapath finds the pod from the last 4 bytes.
 			if ep.PodIP6 == podnet.PodIPv6(ep.PodIP) {
@@ -1316,6 +1340,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	errs = append(errs, peerErrs...)
 	if d.adoptedRemote != nil {
 		keepAdoptedRemote(&ps, d.adoptedRemote, peers, ipOf, podVeth)
+	}
+	if err := d.recordOwnersLocked(owners); err != nil {
+		errs = append(errs, err)
 	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
 	d.names, d.dns, d.podIP6, d.maxAge = names, dns, podIP6, maxAge
@@ -1981,6 +2008,7 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		DropUnrecordedTotal:    c["drop_unrecorded"],
 		OutEgressLapsedTotal:   c["out_egress_lapsed"],
 		ConfirmedTimestamp:     confirmed,
+		EgressUnrecordedTotal:  d.egressLog.Lost(),
 		SteeredPorts:           uint64(len(ports)),
 	}, nil
 }

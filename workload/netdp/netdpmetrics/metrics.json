@@ -171,6 +171,11 @@
             "type": "uint64",
             "kind": "gauge",
             "help": "When the control plane last confirmed the container declarations that the datapath runs with, in Unix seconds (0 = not since the node booted, or since the agent started if its datapath is not pinned)."
+        },
+        {
+            "name": "egress_unrecorded_total",
+            "type": "uint64",
+            "help": "Egress sessions known to be missing from the record that container egress_owner reads (docs/egress-owner.md): lost with the datapath, for example when the node restarted, or not written. Since the agent started."
         }
     ]
 }

@@ -1253,6 +1253,36 @@ resources:
                 fields:
                     - name: note
                       type: string
+          # egress_owner: which container sent from a node's address and port (the
+          # egress SNAT) at a time (WorkloadService.FindEgressSessions), for when
+          # someone outside reports traffic from there. source is "ip:port", the
+          # node's own address; at is RFC 3339; within is how far the reporter's
+          # clock may be off; remote ("ip" or "ip:port") is who received it, which
+          # tells apart containers that shared the port for different
+          # destinations. A line with UNKNOWN says why a session may be missing.
+          # Admin only (ContainerManager), like drops: it tells whom a container
+          # talked to. Hand-written handler (service/container/egress_owner.go),
+          # docs/egress-owner.md.
+          - name: egress_owner
+            command_name: egress_owner
+            args:
+                - name: source
+                  type: string
+                - name: at
+                  type: string
+                - name: within
+                  type: string
+                  default: "1m"
+                - name: remote
+                  type: string
+                  default: ""
+                - name: node
+                  type: string
+                  default: ""
+            response:
+                fields:
+                    - name: entries
+                      type: "[]string"
     # l4_route: send VIP-destined traffic for one (proto, port) to ONE node, or
     # spread it per flow over a pool of nodes, instead of spreading it over every
     # popcache backend (B6, notes/ai/2026_11_06_l4_route.md).

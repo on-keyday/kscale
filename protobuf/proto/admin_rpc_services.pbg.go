@@ -1530,6 +1530,7 @@ type ContainerServiceServer interface {
 	Drops(context.Context, *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error)
 	Volumes(context.Context, *access.ResourceContainerActionVolumesArgsDTO) (*access.ResourceContainerActionVolumesResponseDTO, error)
 	DeleteVolume(context.Context, *access.ResourceContainerActionDeleteVolumeArgsDTO) (*access.ResourceContainerActionDeleteVolumeResponseDTO, error)
+	EgressOwner(context.Context, *access.ResourceContainerActionEgressOwnerArgsDTO) (*access.ResourceContainerActionEgressOwnerResponseDTO, error)
 }
 
 type UnimplementedContainerServiceServer struct {
@@ -1571,6 +1572,10 @@ func (s *UnimplementedContainerServiceServer) DeleteVolume(context.Context, *acc
 	return nil, errors.New("method ksdk.rpc.ContainerService.DeleteVolume not implemented")
 }
 
+func (s *UnimplementedContainerServiceServer) EgressOwner(context.Context, *access.ResourceContainerActionEgressOwnerArgsDTO) (*access.ResourceContainerActionEgressOwnerResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.ContainerService.EgressOwner not implemented")
+}
+
 type ContainerServiceClient interface {
 	Apply(context.Context, *access.ResourceContainerActionApplyArgsDTO) (*access.ResourceContainerActionApplyResponseDTO, error)
 	Get(context.Context, *access.ResourceContainerActionGetArgsDTO) (*access.ResourceContainerActionGetResponseDTO, error)
@@ -1581,6 +1586,7 @@ type ContainerServiceClient interface {
 	Drops(context.Context, *access.ResourceContainerActionDropsArgsDTO) (*access.ResourceContainerActionDropsResponseDTO, error)
 	Volumes(context.Context, *access.ResourceContainerActionVolumesArgsDTO) (*access.ResourceContainerActionVolumesResponseDTO, error)
 	DeleteVolume(context.Context, *access.ResourceContainerActionDeleteVolumeArgsDTO) (*access.ResourceContainerActionDeleteVolumeResponseDTO, error)
+	EgressOwner(context.Context, *access.ResourceContainerActionEgressOwnerArgsDTO) (*access.ResourceContainerActionEgressOwnerResponseDTO, error)
 }
 
 type DefaultContainerServiceClient struct {
@@ -1621,6 +1627,10 @@ func (c *DefaultContainerServiceClient) Volumes(arg0 context.Context, arg1 *acce
 
 func (c *DefaultContainerServiceClient) DeleteVolume(arg0 context.Context, arg1 *access.ResourceContainerActionDeleteVolumeArgsDTO) (*access.ResourceContainerActionDeleteVolumeResponseDTO, error) {
 	return wire.NewCall[access.ResourceContainerActionDeleteVolumeArgsDTO, access.ResourceContainerActionDeleteVolumeResponseDTO](arg0, "ksdk.rpc.ContainerService", "DeleteVolume", c.stream, arg1)
+}
+
+func (c *DefaultContainerServiceClient) EgressOwner(arg0 context.Context, arg1 *access.ResourceContainerActionEgressOwnerArgsDTO) (*access.ResourceContainerActionEgressOwnerResponseDTO, error) {
+	return wire.NewCall[access.ResourceContainerActionEgressOwnerArgsDTO, access.ResourceContainerActionEgressOwnerResponseDTO](arg0, "ksdk.rpc.ContainerService", "EgressOwner", c.stream, arg1)
 }
 
 func NewContainerServiceClient(stream *wire.StreamSource) ContainerServiceClient {
@@ -1731,6 +1741,18 @@ func RegisterContainerServiceServer(reg rpc.Registry, impl ContainerServiceServe
 				return nil, err
 			}
 			resp, err := impl.DeleteVolume(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.ContainerService", "EgressOwner",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceContainerActionEgressOwnerArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.EgressOwner(ctx, req)
 			if err != nil {
 				return nil, err
 			}

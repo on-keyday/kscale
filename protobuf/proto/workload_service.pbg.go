@@ -7387,6 +7387,1239 @@ func (p *WorkloadServiceListDropsResponse) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type WorkloadServiceFindEgressSessionsRequest struct {
+	Addr       string `json:"addr,omitempty"`
+	Port       uint32 `json:"port,omitempty"`
+	FromUnixMs int64  `json:"from_unix_ms,omitempty"`
+	ToUnixMs   int64  `json:"to_unix_ms,omitempty"`
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	RemotePort uint32 `json:"remote_port,omitempty"`
+}
+
+func (p *WorkloadServiceFindEgressSessionsRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Addr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Addr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Port = uint32((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FromUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FromUnixMs = int64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ToUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ToUnixMs = int64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RemoteAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RemoteAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePort = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Addr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Addr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Port = uint32((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FromUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FromUnixMs = int64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ToUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ToUnixMs = int64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RemoteAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RemoteAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePort = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Addr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Addr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Port unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Port = uint32((*val).Value)
+		case 3:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FromUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FromUnixMs = int64((*val).Value)
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field ToUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.ToUnixMs = int64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RemoteAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RemoteAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePort = uint32((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceFindEgressSessionsRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Addr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Addr))})
+		field.SetValueData([]byte(p.Addr))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Port != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Port)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.FromUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FromUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ToUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ToUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.RemoteAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RemoteAddr))})
+		field.SetValueData([]byte(p.RemoteAddr))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.RemotePort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemotePort)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Addr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Addr))})
+		field.SetValueData([]byte(p.Addr))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Port != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Port)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.FromUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FromUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ToUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ToUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.RemoteAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RemoteAddr))})
+		field.SetValueData([]byte(p.RemoteAddr))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.RemotePort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemotePort)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Addr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Addr))})
+		field.SetValueData([]byte(p.Addr))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Port != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Port)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if p.FromUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FromUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.ToUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.ToUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if len(p.RemoteAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RemoteAddr))})
+		field.SetValueData([]byte(p.RemoteAddr))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if p.RemotePort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemotePort)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceEgressSession struct {
+	Container   string `json:"container,omitempty"`
+	SandboxId   string `json:"sandbox_id,omitempty"`
+	PodIp       string `json:"pod_ip,omitempty"`
+	PodPort     uint32 `json:"pod_port,omitempty"`
+	Proto       uint32 `json:"proto,omitempty"`
+	RemoteAddr  string `json:"remote_addr,omitempty"`
+	RemotePort  uint32 `json:"remote_port,omitempty"`
+	FirstUnixMs int64  `json:"first_unix_ms,omitempty"`
+	LastUnixMs  int64  `json:"last_unix_ms,omitempty"`
+	Open        bool   `json:"open,omitempty"`
+	Moved       bool   `json:"moved,omitempty"`
+}
+
+func (p *WorkloadServiceEgressSession) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Container unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Container = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SandboxId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SandboxId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PodPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PodPort = uint32((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Proto = uint32((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RemoteAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RemoteAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePort = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FirstUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FirstUnixMs = int64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastUnixMs = int64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Open unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Open = (*val).Value != 0
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Moved unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Moved = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceEgressSession) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Container unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Container = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SandboxId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SandboxId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PodPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PodPort = uint32((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Proto = uint32((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RemoteAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RemoteAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePort = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FirstUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FirstUnixMs = int64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastUnixMs = int64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Open unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Open = (*val).Value != 0
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Moved unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Moved = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceEgressSession) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Container unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Container = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field SandboxId unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.SandboxId = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PodIp unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.PodIp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field PodPort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.PodPort = uint32((*val).Value)
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Proto unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Proto = uint32((*val).Value)
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RemoteAddr unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RemoteAddr = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 7:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePort unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePort = uint32((*val).Value)
+		case 8:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field FirstUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.FirstUnixMs = int64((*val).Value)
+		case 9:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LastUnixMs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LastUnixMs = int64((*val).Value)
+		case 10:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Open unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Open = (*val).Value != 0
+		case 11:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Moved unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Moved = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceEgressSession) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Container) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Container))})
+		field.SetValueData([]byte(p.Container))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.SandboxId) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SandboxId))})
+		field.SetValueData([]byte(p.SandboxId))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.PodPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PodPort)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Proto != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Proto)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.RemoteAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RemoteAddr))})
+		field.SetValueData([]byte(p.RemoteAddr))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.RemotePort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemotePort)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.FirstUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FirstUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.LastUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastUnixMs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.Open {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Open {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Moved {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Moved {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceEgressSession) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Container) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Container))})
+		field.SetValueData([]byte(p.Container))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.SandboxId) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SandboxId))})
+		field.SetValueData([]byte(p.SandboxId))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.PodPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PodPort)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Proto != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Proto)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.RemoteAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RemoteAddr))})
+		field.SetValueData([]byte(p.RemoteAddr))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.RemotePort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemotePort)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.FirstUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FirstUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.LastUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastUnixMs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.Open {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Open {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Moved {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Moved {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceEgressSession) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Container) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Container))})
+		field.SetValueData([]byte(p.Container))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.SandboxId) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.SandboxId))})
+		field.SetValueData([]byte(p.SandboxId))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.PodIp) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.PodIp))})
+		field.SetValueData([]byte(p.PodIp))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if p.PodPort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.PodPort)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Proto != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.Proto)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	if len(p.RemoteAddr) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RemoteAddr))})
+		field.SetValueData([]byte(p.RemoteAddr))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(7)
+	if p.RemotePort != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.RemotePort)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(8)
+	if p.FirstUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.FirstUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(9)
+	if p.LastUnixMs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LastUnixMs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(10)
+	if p.Open {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Open {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(11)
+	if p.Moved {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Moved {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceFindEgressSessionsResponse struct {
+	KnownAddr bool                            `json:"known_addr,omitempty"`
+	Sessions  []*WorkloadServiceEgressSession `json:"sessions,omitempty"`
+	Unknown   []string                        `json:"unknown,omitempty"`
+}
+
+func (p *WorkloadServiceFindEgressSessionsResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field KnownAddr unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.KnownAddr = (*val).Value != 0
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sessions unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceEgressSession
+				tmp = new(WorkloadServiceEgressSession)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Sessions = append(p.Sessions, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Unknown unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Unknown = append(p.Unknown, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field KnownAddr unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.KnownAddr = (*val).Value != 0
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sessions unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceEgressSession
+				tmp = new(WorkloadServiceEgressSession)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Sessions = append(p.Sessions, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Unknown unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Unknown = append(p.Unknown, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field KnownAddr unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.KnownAddr = (*val).Value != 0
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Sessions unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *WorkloadServiceEgressSession
+				tmp = new(WorkloadServiceEgressSession)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.Sessions = append(p.Sessions, tmp)
+			}
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Unknown unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Unknown = append(p.Unknown, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServiceFindEgressSessionsResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.KnownAddr {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.KnownAddr {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Sessions {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	for _, v := range p.Unknown {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.KnownAddr {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.KnownAddr {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Sessions {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	for _, v := range p.Unknown {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServiceFindEgressSessionsResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.KnownAddr {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.KnownAddr {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	for _, v := range p.Sessions {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	for _, v := range p.Unknown {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type WorkloadServiceVolume struct {
 	Name            string   `json:"name,omitempty"`
 	UsedBy          []string `json:"used_by,omitempty"`
@@ -8482,6 +9715,7 @@ type WorkloadServiceServer interface {
 	ListVolumes(context.Context, *wkt.Empty) (*WorkloadServiceListVolumesResponse, error)
 	DeleteVolume(context.Context, *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error)
 	ConfirmContainers(context.Context, *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error)
+	FindEgressSessions(context.Context, *WorkloadServiceFindEgressSessionsRequest) (*WorkloadServiceFindEgressSessionsResponse, error)
 }
 
 type UnimplementedWorkloadServiceServer struct {
@@ -8543,6 +9777,10 @@ func (s *UnimplementedWorkloadServiceServer) ConfirmContainers(context.Context, 
 	return nil, errors.New("method ksdk.rpc.WorkloadService.ConfirmContainers not implemented")
 }
 
+func (s *UnimplementedWorkloadServiceServer) FindEgressSessions(context.Context, *WorkloadServiceFindEgressSessionsRequest) (*WorkloadServiceFindEgressSessionsResponse, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.FindEgressSessions not implemented")
+}
+
 type WorkloadServiceClient interface {
 	ApplyContainers(context.Context, *WorkloadServiceApplyContainersRequest) (*wkt.Empty, error)
 	ListContainers(context.Context, *wkt.Empty) (*WorkloadServiceListContainersResponse, error)
@@ -8558,6 +9796,7 @@ type WorkloadServiceClient interface {
 	ListVolumes(context.Context, *wkt.Empty) (*WorkloadServiceListVolumesResponse, error)
 	DeleteVolume(context.Context, *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error)
 	ConfirmContainers(context.Context, *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error)
+	FindEgressSessions(context.Context, *WorkloadServiceFindEgressSessionsRequest) (*WorkloadServiceFindEgressSessionsResponse, error)
 }
 
 type DefaultWorkloadServiceClient struct {
@@ -8618,6 +9857,10 @@ func (c *DefaultWorkloadServiceClient) DeleteVolume(arg0 context.Context, arg1 *
 
 func (c *DefaultWorkloadServiceClient) ConfirmContainers(arg0 context.Context, arg1 *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error) {
 	return wire.NewCall[WorkloadServiceConfirmContainersRequest, wkt.Empty](arg0, "ksdk.rpc.WorkloadService", "ConfirmContainers", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) FindEgressSessions(arg0 context.Context, arg1 *WorkloadServiceFindEgressSessionsRequest) (*WorkloadServiceFindEgressSessionsResponse, error) {
+	return wire.NewCall[WorkloadServiceFindEgressSessionsRequest, WorkloadServiceFindEgressSessionsResponse](arg0, "ksdk.rpc.WorkloadService", "FindEgressSessions", c.stream, arg1)
 }
 
 func NewWorkloadServiceClient(stream *wire.StreamSource) WorkloadServiceClient {
@@ -8788,6 +10031,18 @@ func RegisterWorkloadServiceServer(reg rpc.Registry, impl WorkloadServiceServer)
 				return nil, err
 			}
 			resp, err := impl.ConfirmContainers(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "FindEgressSessions",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &WorkloadServiceFindEgressSessionsRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.FindEgressSessions(ctx, req)
 			if err != nil {
 				return nil, err
 			}

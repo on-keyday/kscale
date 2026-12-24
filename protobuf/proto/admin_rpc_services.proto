@@ -117,6 +117,7 @@ service ContainerService {
     rpc Drops(ksdk.access.ResourceContainerActionDropsArgsDTO) returns (ksdk.access.ResourceContainerActionDropsResponseDTO);
     rpc Volumes(ksdk.access.ResourceContainerActionVolumesArgsDTO) returns (ksdk.access.ResourceContainerActionVolumesResponseDTO);
     rpc DeleteVolume(ksdk.access.ResourceContainerActionDeleteVolumeArgsDTO) returns (ksdk.access.ResourceContainerActionDeleteVolumeResponseDTO);
+    rpc EgressOwner(ksdk.access.ResourceContainerActionEgressOwnerArgsDTO) returns (ksdk.access.ResourceContainerActionEgressOwnerResponseDTO);
 }
 
 service L4RouteService {

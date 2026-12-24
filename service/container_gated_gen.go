@@ -130,3 +130,10 @@ func (s *ContainerGated) DeleteVolume(ctx context.Context, req *pbaccess.Resourc
 	change.Outcome = changeOutcome(err)
 	return resp, err
 }
+
+func (s *ContainerGated) EgressOwner(ctx context.Context, req *pbaccess.ResourceContainerActionEgressOwnerArgsDTO) (*pbaccess.ResourceContainerActionEgressOwnerResponseDTO, error) {
+	if err := s.authorize(ctx, "egress_owner", []access.Attribute{access.NewAttribute("source", req.Source), access.NewAttribute("at", req.At), access.NewAttribute("within", req.Within), access.NewAttribute("remote", req.Remote), access.NewAttribute("node", req.Node)}); err != nil {
+		return nil, err
+	}
+	return s.Inner.EgressOwner(ctx, req)
+}

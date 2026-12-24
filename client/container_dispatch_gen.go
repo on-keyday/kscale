@@ -344,6 +344,34 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			return "", err
 		}
 		return string(b), nil
+	case "egress_owner":
+		dto := &pbaccess.ResourceContainerActionEgressOwnerArgsDTO{}
+		dto.Source = args["source"]
+		dto.At = args["at"]
+		if v, ok := args["within"]; ok {
+			dto.Within = v
+		} else {
+			dto.Within = "1m"
+		}
+		if v, ok := args["remote"]; ok {
+			dto.Remote = v
+		} else {
+			dto.Remote = ""
+		}
+		if v, ok := args["node"]; ok {
+			dto.Node = v
+		} else {
+			dto.Node = ""
+		}
+		resp, err := c.EgressOwner(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

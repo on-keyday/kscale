@@ -71,11 +71,11 @@ const (
 //
 // A pin that no longer names a live attachment (its veth went away, or was
 // made again under the same name) is removed.
-func NewPinned(logger *slog.Logger, dir string) (*Datapath, error) {
+func NewPinned(logger *slog.Logger, dir string, opts ...Option) (*Datapath, error) {
 	if err := checkPinDir(dir); err != nil {
 		return nil, err
 	}
-	d := New(logger)
+	d := New(logger, opts...)
 	d.pinDir = dir
 	d.mu.Lock()
 	defer d.mu.Unlock()
