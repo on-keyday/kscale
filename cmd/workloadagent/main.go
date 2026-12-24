@@ -198,6 +198,10 @@ func main() {
 		}
 	})
 
+	// Apart from the converge, which may wait for the runtime.
+	guards := &guardWatch{check: dp.Unguarded, every: *convergeEvery, logger: logger, now: time.Now}
+	safe.Go(logger, "workload-guard-watch", func() { guards.run(ctx) })
+
 	if *restoreAfter > 0 {
 		safe.Go(logger, "workload-restore", func() {
 			t := time.NewTimer(*restoreAfter)
@@ -231,7 +235,7 @@ func main() {
 
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, imageGC: imageGC}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, imageGC: imageGC, guards: guards}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -934,6 +938,8 @@ type workloadHooks struct {
 	usage *workload.UsageCollector
 	// imageGC removes unused images (nil = --image-gc-interval 0).
 	imageGC *workload.ImageGC
+	// guards looks for pods without the CNI plugin's guard.
+	guards *guardWatch
 }
 
 func (h *workloadHooks) DpType() string                            { return "workload" }
@@ -998,6 +1004,9 @@ func (h *workloadHooks) MetricsCollectors() []prometheus.Collector {
 	}
 	if h.imageGC != nil {
 		out = append(out, h.imageGC)
+	}
+	if h.guards != nil {
+		out = append(out, h.guards)
 	}
 	return out
 }

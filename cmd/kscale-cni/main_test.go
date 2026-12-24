@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -86,5 +88,53 @@ func TestReclaimSparesInFlightAdd(t *testing.T) {
 	}
 	if got, ok, err := ipam.Lookup("inflight"); err != nil || !ok || got != ip {
 		t.Fatalf("in-flight ADD's lease = %v %v %v, want %v kept", got, ok, err, ip)
+	}
+}
+
+// ensure-guards runs under the node's CNI lock, so it never sees an ADD or DEL
+// halfway, and its exit code tells a timer whether a guard is still not right.
+func TestEnsureGuardsCommand(t *testing.T) {
+	dir := t.TempDir()
+	args := []string{"ensure-guards", "-data-dir", dir}
+	for _, tc := range []struct {
+		name     string
+		repaired []string
+		err      error
+		code     int
+		log      string
+	}{
+		{"nothing to do", nil, nil, 0, ""},
+		{"repaired", []string{"guard of veth-a missing"}, nil, 0, "guard of veth-a missing"},
+		{"not healed", nil, errors.New("attach refused"), 1, "attach refused"},
+	} {
+		var log bytes.Buffer
+		code := runCommand(args, &log, func() ([]string, error) { return tc.repaired, tc.err })
+		if code != tc.code || !strings.Contains(log.String(), tc.log) || (tc.log == "" && log.Len() > 0) {
+			t.Errorf("%s: exit %d, log %q; want %d and %q", tc.name, code, log.String(), tc.code, tc.log)
+		}
+	}
+
+	unlock, err := lockNode(dir) // an ADD is running
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ran atomic.Bool
+	done := make(chan int)
+	go func() {
+		done <- runCommand(args, io.Discard, func() ([]string, error) { ran.Store(true); return nil, nil })
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if ran.Load() {
+		t.Error("ran while another CNI command held the node lock")
+	}
+	unlock()
+	if code := <-done; code != 0 || !ran.Load() {
+		t.Errorf("after the lock was free: exit %d, ran %v", code, ran.Load())
+	}
+
+	for _, bad := range [][]string{{"ensure-guard"}, {"ensure-guards", "-nope"}, {"ensure-guards", "extra"}} {
+		if code := runCommand(bad, io.Discard, func() ([]string, error) { t.Errorf("%q ran", bad); return nil, nil }); code != 2 {
+			t.Errorf("%q: exit %d, want 2", bad, code)
+		}
 	}
 }

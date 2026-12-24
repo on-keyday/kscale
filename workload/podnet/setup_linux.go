@@ -82,7 +82,9 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 	ok := false
 	defer func() {
 		if !ok {
-			_ = netlink.LinkDel(veth) // takes the pod end with it
+			// As Teardown: the veth, which takes the pod end with it, then its guard.
+			_ = netlink.LinkDel(veth)
+			_ = DetachGuard(hostName)
 		}
 	}()
 
@@ -94,11 +96,6 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 	if err := AttachGuard(hostName, host.Attrs().Index); err != nil {
 		return nil, err
 	}
-	defer func() {
-		if !ok {
-			_ = DetachGuard(hostName)
-		}
-	}()
 	if err := netlink.LinkSetUp(host); err != nil {
 		return nil, fmt.Errorf("up %s: %w", hostName, err)
 	}

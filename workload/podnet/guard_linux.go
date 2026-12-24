@@ -82,20 +82,59 @@ func AttachGuard(hostVeth string, ifindex int) error {
 	if err := ensurePinDir(); err != nil {
 		return err
 	}
-	for _, h := range guardHooks {
-		if err := h.attachOne(hostVeth, ifindex); err != nil {
+	progs, err := loadGuardProgs()
+	if err != nil {
+		return err
+	}
+	defer progs.close() // the links hold the programs
+	for _, p := range progs {
+		if err := p.attachOne(hostVeth, ifindex); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (h guardHook) attachOne(hostVeth string, ifindex int) error {
-	prog, err := h.build()
-	if err != nil {
-		return fmt.Errorf("pod guard on %s: %w", hostVeth, err)
+// guardProg is a hook with the program this build attaches to it, loaded.
+type guardProg struct {
+	guardHook
+	prog *ebpf.Program
+	tag  string
+}
+
+type guardProgs []guardProg
+
+// loadGuardProgs loads the guard's programs. A program's tag, the kernel's hash
+// of its instructions, is what tells a guard of this build from another one.
+// The tag to compare with is the one this kernel gives the loaded program: not
+// every kernel hashes alike.
+func loadGuardProgs() (guardProgs, error) {
+	var ps guardProgs
+	for _, h := range guardHooks {
+		prog, err := h.build()
+		if err != nil {
+			ps.close()
+			return nil, fmt.Errorf("pod guard: %w", err)
+		}
+		ps = append(ps, guardProg{guardHook: h, prog: prog})
+		info, err := prog.Info()
+		if err != nil {
+			ps.close()
+			return nil, fmt.Errorf("pod guard: program info: %w", err)
+		}
+		ps[len(ps)-1].tag = info.Tag
 	}
-	defer prog.Close() // the link holds the program
+	return ps, nil
+}
+
+func (ps guardProgs) close() {
+	for _, p := range ps {
+		p.prog.Close()
+	}
+}
+
+func (h guardProg) attachOne(hostVeth string, ifindex int) error {
+	prog := h.prog
 	l, err := link.AttachTCX(link.TCXOptions{
 		Interface: ifindex,
 		Program:   prog,
@@ -149,66 +188,173 @@ func DetachGuard(hostVeth string) error {
 	return errors.Join(errs...)
 }
 
+// ErrGuardOutdated is CheckGuard's error for a guard link that is in place but
+// runs another program than this build's: an earlier kscale-cni attached it.
+var ErrGuardOutdated = errors.New("not the program of this build")
+
 // CheckGuard reports whether hostVeth (ifindex) has both pinned guard links
-// attached to it (CNI CHECK). A pin left from an earlier veth of the same name
-// is not one: its link went with that veth.
+// attached to it, each running this build's program (CNI CHECK). A pin left
+// from an earlier veth of the same name is not one: its link went with that
+// veth. Runs as root: a program is only read by its ID with CAP_SYS_ADMIN.
 func CheckGuard(hostVeth string, ifindex int) error {
-	for _, h := range guardHooks {
-		if err := h.check(hostVeth, ifindex); err != nil {
+	progs, err := loadGuardProgs()
+	if err != nil {
+		return err
+	}
+	defer progs.close()
+	for _, p := range progs {
+		if err := p.check(hostVeth, ifindex); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (h guardHook) check(hostVeth string, ifindex int) error {
+func (h guardProg) check(hostVeth string, ifindex int) error {
+	l, err := h.attached(hostVeth, ifindex)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	return h.checkProg(hostVeth, l)
+}
+
+// attached returns the pinned link of hostVeth if it is attached to ifindex at
+// this hook.
+func (h guardHook) attached(hostVeth string, ifindex int) (link.Link, error) {
 	l, err := link.LoadPinnedLink(h.pin(hostVeth), nil)
+	if err != nil {
+		return nil, fmt.Errorf("pod guard on %s (%v): %w", hostVeth, h.attach, err)
+	}
+	info, err := l.Info()
+	if err != nil {
+		l.Close()
+		return nil, fmt.Errorf("pod guard on %s (%v): link info: %w", hostVeth, h.attach, err)
+	}
+	if tcx := info.TCX(); tcx == nil || tcx.Ifindex != uint32(ifindex) || ebpf.AttachType(tcx.AttachType) != h.attach {
+		l.Close()
+		return nil, fmt.Errorf("pod guard on %s (%v): pinned link is not attached to ifindex %d", hostVeth, h.attach, ifindex)
+	}
+	return l, nil
+}
+
+// checkProg reports whether l runs this build's program (ErrGuardOutdated if not).
+func (h guardProg) checkProg(hostVeth string, l link.Link) error {
+	tag, err := linkProgTag(l)
 	if err != nil {
 		return fmt.Errorf("pod guard on %s (%v): %w", hostVeth, h.attach, err)
 	}
-	defer l.Close()
-	info, err := l.Info()
-	if err != nil {
-		return fmt.Errorf("pod guard on %s (%v): link info: %w", hostVeth, h.attach, err)
-	}
-	if tcx := info.TCX(); tcx == nil || tcx.Ifindex != uint32(ifindex) {
-		return fmt.Errorf("pod guard on %s (%v): pinned link is not attached to ifindex %d", hostVeth, h.attach, ifindex)
+	if tag != h.tag {
+		return fmt.Errorf("pod guard on %s (%v): program tag %s, want %s: %w", hostVeth, h.attach, tag, h.tag, ErrGuardOutdated)
 	}
 	return nil
 }
 
+func linkProgTag(l link.Link) (string, error) {
+	info, err := l.Info()
+	if err != nil {
+		return "", fmt.Errorf("link info: %w", err)
+	}
+	prog, err := ebpf.NewProgramFromID(info.Program)
+	if err != nil {
+		return "", fmt.Errorf("program %d: %w", info.Program, err)
+	}
+	defer prog.Close()
+	pi, err := prog.Info()
+	if err != nil {
+		return "", fmt.Errorf("program %d: info: %w", info.Program, err)
+	}
+	return pi.Tag, nil
+}
+
+// ensure makes hostVeth's guard at this hook the one of this build. A link that
+// is in place keeps its place in the chain and gets the program, atomically;
+// anything else is attached anew. It returns what was wrong ("" for nothing).
+func (h guardProg) ensure(hostVeth string, ifindex int) (repaired string, err error) {
+	l, why := h.attached(hostVeth, ifindex)
+	if why != nil {
+		if err := h.attachOne(hostVeth, ifindex); err != nil {
+			return "", err
+		}
+		return why.Error(), nil
+	}
+	defer l.Close()
+	why = h.checkProg(hostVeth, l)
+	if why == nil {
+		return "", nil
+	}
+	if err := l.Update(h.prog); err != nil {
+		return "", errors.Join(why, fmt.Errorf("pod guard on %s (%v): update: %w", hostVeth, h.attach, err))
+	}
+	return why.Error(), nil
+}
+
+// HostVeths lists the pod host veths on the node. A list the kernel could not
+// finish, because links came or went meanwhile, is asked for again; if that does
+// not help, an error comes with what was listed.
+func HostVeths() ([]netlink.Link, error) {
+	var links []netlink.Link
+	var err error
+	for range 5 {
+		if links, err = netlink.LinkList(); !errors.Is(err, netlink.ErrDumpInterrupted) {
+			break
+		}
+	}
+	if err != nil {
+		err = fmt.Errorf("list links: %w", err)
+	}
+	var veths []netlink.Link
+	for _, l := range links {
+		if IsHostVethName(l.Attrs().Name) {
+			veths = append(veths, l)
+		}
+	}
+	return veths, err
+}
+
 // EnsureGuards puts the guard back on every pod host veth on the node that
 // lacks it (a pin was removed, or the pod was wired before the guard existed),
-// and removes the pins of veths that are gone (a DEL that never ran). The CNI
-// plugin runs it on every ADD, under the node's CNI lock, so any pod's ADD heals
-// the others. The error lists what could not be healed; the ADD of an unrelated
-// pod reports it but does not fail on it.
-func EnsureGuards() error {
+// gives a guard that another build attached this build's program, and removes
+// the pins of veths that are gone (a DEL that never ran). The CNI plugin runs it
+// on every ADD and as "kscale-cni ensure-guards", under the node's CNI lock.
+// repaired says what was wrong and no longer is; the error lists what could not
+// be healed. The ADD of an unrelated pod reports both but does not fail.
+func EnsureGuards() (repaired []string, err error) {
 	if err := ensurePinDir(); err != nil {
-		return err
+		return nil, err
 	}
-	links, err := netlink.LinkList()
+	progs, err := loadGuardProgs()
 	if err != nil {
-		return fmt.Errorf("pod guard: list links: %w", err)
+		return nil, err
+	}
+	defer progs.close()
+	veths, err := HostVeths()
+	if err != nil {
+		return nil, fmt.Errorf("pod guard: %w", err)
 	}
 	present := map[string]bool{}
 	var errs []error
-	for _, l := range links {
+	for _, l := range veths {
 		name := l.Attrs().Name
-		if !IsHostVethName(name) {
-			continue
-		}
 		present[name] = true
-		if CheckGuard(name, l.Attrs().Index) == nil {
-			continue
-		}
-		if err := AttachGuard(name, l.Attrs().Index); err != nil {
-			errs = append(errs, err)
+		for _, p := range progs {
+			what, err := p.ensure(name, l.Attrs().Index)
+			if errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENOLINK) {
+				// Gone since the list was made: a netns that is deleted takes
+				// its veth along without a DEL.
+				delete(present, name)
+				break
+			}
+			if err != nil {
+				errs = append(errs, err)
+			} else if what != "" {
+				repaired = append(repaired, what)
+			}
 		}
 	}
 	entries, err := os.ReadDir(GuardPinDir)
 	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("pod guard: read %s: %w", GuardPinDir, err))...)
+		return repaired, errors.Join(append(errs, fmt.Errorf("pod guard: read %s: %w", GuardPinDir, err))...)
 	}
 	for _, e := range entries {
 		if !present[strings.TrimSuffix(e.Name(), fwdSuffix)] {
@@ -217,5 +363,5 @@ func EnsureGuards() error {
 			}
 		}
 	}
-	return errors.Join(errs...)
+	return repaired, errors.Join(errs...)
 }

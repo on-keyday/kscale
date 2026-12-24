@@ -19,8 +19,13 @@
 #   - with IP forwarding switched on in the node, a LAN client routing the pod
 #     subnet via the node still cannot reach the pod (replies only go to the
 #     node's own addresses);
+#   - with the agent running and no CNI ADD, a pod whose guard pins are removed
+#     shows in the agent's log and as ksdk_workload_pod_guard_missing 2 within
+#     60 s; kscale-cni ensure-guards puts the guard back and the metric returns
+#     to 0; a second run finds nothing to repair;
 #   - podnet's privileged unit tests (the fence program's verdicts, the pinned
-#     guard at the tail of the tcx chain, EnsureGuards healing) pass in the node;
+#     guard at the tail of the tcx chain, EnsureGuards healing and
+#     replacing the program of another build) pass in the node;
 #   - the CNI's pod guard (the fence program pinned at the tail of each pod
 #     veth's tcx ingress, podnet.GuardPinDir) fences pods without the agent:
 #     with workloadagent killed (-9, so its tcx links are gone and its host route
@@ -184,6 +189,33 @@ ex client "ip route del 10.200.0.0/24 via $POP_IP; true"
 ex workloadnode "echo $fwd_was > /proc/sys/net/ipv4/ip_forward"
 echo "forwarded path blocked: $([ $fwd_ok -eq 1 ] && echo yes || echo no) (ip_forward restored to $fwd_was)"
 
+echo "=== guard pins removed while the agent runs: log and /metrics say so; ensure-guards repairs ==="
+GUARD_DIR=/sys/fs/bpf/kscale-cni/guard
+progs_on() { ex workloadnode "bpftool net show dev $VETH" | grep -cE "kscale_guard|kscale_nofwd" || true; }
+missing_is() { # $1 value: until ksdk_workload_pod_guard_missing has it, 60 s at most
+	end=$(($(date +%s) + 60))
+	until cli --resource stats --op scrape-metrics --common_name $WL |
+		python3 -c "import json,re,sys; t=sys.stdin.read(); print(json.loads(t[re.search(r'^[{]', t, re.M).start():])['metrics'])" 2>/dev/null |
+		grep -E "^ksdk_workload_pod_guard_missing([{][^}]*[}])? $1\$"; do
+		[ "$(date +%s)" -ge "$end" ] && { echo "FAIL: ksdk_workload_pod_guard_missing is not $1 within 60 s" >&2; return 1; }
+		sleep 2
+	done
+}
+watch_ok=1
+missing_is 0 || watch_ok=0
+ex workloadnode "rm -f $GUARD_DIR/$VETH $GUARD_DIR/${VETH}_fwd"
+sleep 1 # the kernel may detach a moment after the unlink
+n=$(progs_on)
+[ "$n" = 0 ] || { echo "FAIL: $n guard programs on $VETH without their pins" >&2; watch_ok=0; }
+missing_is 2 || watch_ok=0
+$DC logs workloadnode 2>&1 | grep "pod guard missing" | grep "$VETH ingress" | grep "$VETH egress" || { echo "FAIL: the agent's log does not name $VETH" >&2; watch_ok=0; }
+ex workloadnode "/opt/cni/bin/kscale-cni ensure-guards 2>&1" | grep "repaired: .*$VETH" || { echo "FAIL: ensure-guards does not report $VETH" >&2; watch_ok=0; }
+n=$(progs_on)
+[ "$n" = 2 ] || { echo "FAIL: $n guard programs on $VETH after ensure-guards, want 2" >&2; watch_ok=0; }
+again=$(ex workloadnode "/opt/cni/bin/kscale-cni ensure-guards 2>&1" || echo "exit $?")
+[ -z "$again" ] || { echo "FAIL: a second ensure-guards had something to say: $again" >&2; watch_ok=0; }
+missing_is 0 || watch_ok=0
+
 echo "=== podnet privileged unit tests (fence program, pinned guard, EnsureGuards) ==="
 unit_ok=0
 if (cd ../.. && CGO_ENABLED=0 go test -c -o e2e/compose/stage/podnet.test ./workload/podnet); then
@@ -195,7 +227,6 @@ if (cd ../.. && CGO_ENABLED=0 go test -c -o e2e/compose/stage/podnet.test ./work
 fi
 
 echo "=== pod guard: kill -9 the agent; the CNI's pinned guard still fences the pod ==="
-GUARD_DIR=/sys/fs/bpf/kscale-cni/guard
 guardpin() { ex workloadnode "test -e $GUARD_DIR/$1 && test -e $GUARD_DIR/$1_fwd && echo 1 || echo 0"; }
 unpin() { ex workloadnode "rm -f $GUARD_DIR/$1 $GUARD_DIR/$1_fwd"; }
 echo "guard pinned for $VETH before: $(guardpin $VETH)"
@@ -350,6 +381,7 @@ fail=0
 [ "$prune_ok" -eq 1 ] && echo "PASS: stale tagged route pruned" || { echo "FAIL: stale tagged route kept"; fail=1; }
 [ "$fwd_ok" -eq 1 ] && echo "PASS: forwarded path to the pod blocked" || { echo "FAIL: pod reachable via forwarding"; fail=1; }
 [ "$unit_ok" -eq 1 ] && echo "PASS: podnet privileged unit tests" || { echo "FAIL: podnet unit tests failed or skipped"; fail=1; }
+[ "$watch_ok" -eq 1 ] && echo "PASS: a lost guard shows in the log and /metrics; ensure-guards puts it back" || { echo "FAIL: lost guard not reported, or not repaired by ensure-guards"; fail=1; }
 [ "$guard_ok" -eq 1 ] && echo "PASS: agent killed: pod reaches neither node nor LAN (pinned eBPF guard)" || { echo "FAIL: pod not fenced with the agent killed"; fail=1; }
 [ "$control_ok" -eq 1 ] && echo "PASS: control: the probes arrive without the guard" || { echo "FAIL: control probes did not arrive (the probes prove nothing)"; fail=1; }
 [ "$addguard_ok" -eq 1 ] && echo "PASS: bare CNI ADD fences the new pod and heals the first; a retried ADD restores both guards" || { echo "FAIL: pod from a bare CNI ADD not fenced, or guards not restored"; fail=1; }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -247,7 +248,7 @@ func TestEnsureGuardsHeals(t *testing.T) {
 	const veth = "ksc0123456789ab"
 	l := inTestNetns(t, veth)
 	other := addVeth(t, "notapodveth0")
-	if err := EnsureGuards(); err != nil {
+	if _, err := EnsureGuards(); err != nil {
 		t.Fatalf("EnsureGuards: %v", err)
 	}
 	if err := CheckGuard(veth, l.Attrs().Index); err != nil {
@@ -266,7 +267,7 @@ func TestEnsureGuardsHeals(t *testing.T) {
 	if err := CheckGuard(veth, l.Attrs().Index); err == nil {
 		t.Fatal("CheckGuard accepted a pin from the earlier veth")
 	}
-	if err := EnsureGuards(); err != nil {
+	if _, err := EnsureGuards(); err != nil {
 		t.Fatalf("EnsureGuards: %v", err)
 	}
 	if err := CheckGuard(veth, l.Attrs().Index); err != nil {
@@ -282,12 +283,78 @@ func TestEnsureGuardsHeals(t *testing.T) {
 	if err := netlink.LinkDel(g); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureGuards(); err != nil {
+	if _, err := EnsureGuards(); err != nil {
 		t.Fatalf("EnsureGuards: %v", err)
 	}
 	for _, h := range guardHooks {
 		if _, err := os.Stat(h.pin(gone)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("pin %s of a deleted veth left: %v", h.pin(gone), err)
 		}
+	}
+}
+
+// A guard link that runs other instructions than this build's is not taken for
+// the guard; EnsureGuards gives that same link this build's program, so the veth
+// is never without one nor has two. A second run finds nothing to do.
+func TestEnsureGuardsReplacesOtherProgram(t *testing.T) {
+	const veth = "ksc0123456789ab"
+	l := inTestNetns(t, veth)
+	idx := l.Attrs().Index
+
+	// What an earlier build would have attached: each hook with the other
+	// hook's instructions, under the name this build uses.
+	hooks := guardHooks
+	older := []guardHook{
+		{hooks[0].suffix, hooks[0].attach, func() (*ebpf.Program, error) { return NewNoForwardProgram(GuardProgName) }},
+		{hooks[1].suffix, hooks[1].attach, func() (*ebpf.Program, error) { return NewFenceProgram(NoForwardProgName) }},
+	}
+	guardHooks = older
+	err := AttachGuard(veth, idx)
+	guardHooks = hooks
+	if err != nil {
+		t.Fatalf("AttachGuard: %v", err)
+	}
+	// A program ahead of the guard, as netdp's, stays ahead.
+	head := newFenceOrSkip(t)
+	hl, err := link.AttachTCX(link.TCXOptions{Interface: idx, Program: head, Attach: ebpf.AttachTCXIngress, Anchor: link.Head()})
+	if err != nil {
+		t.Fatalf("attach head: %v", err)
+	}
+	defer hl.Close()
+
+	chain := func() (ids [][]link.ID) {
+		for _, h := range hooks {
+			res, err := link.QueryPrograms(link.QueryOptions{Target: idx, Attach: h.attach})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var at []link.ID
+			for _, p := range res.Programs {
+				id, _ := p.LinkID()
+				at = append(at, id)
+			}
+			ids = append(ids, at)
+		}
+		return ids
+	}
+	before := chain()
+	if err := CheckGuard(veth, idx); !errors.Is(err, ErrGuardOutdated) {
+		t.Fatalf("CheckGuard of another program: %v, want ErrGuardOutdated", err)
+	}
+	repaired, err := EnsureGuards()
+	if err != nil {
+		t.Fatalf("EnsureGuards: %v", err)
+	}
+	if len(repaired) != 2 {
+		t.Errorf("repaired %q, want both hooks", repaired)
+	}
+	if err := CheckGuard(veth, idx); err != nil {
+		t.Fatalf("CheckGuard after EnsureGuards: %v", err)
+	}
+	if after := chain(); !reflect.DeepEqual(after, before) {
+		t.Errorf("links %v, were %v: want the same links in the same order", after, before)
+	}
+	if repaired, err := EnsureGuards(); err != nil || len(repaired) != 0 {
+		t.Errorf("second EnsureGuards: repaired %q, err %v; want nothing", repaired, err)
 	}
 }

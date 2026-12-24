@@ -10,13 +10,17 @@
 // podnet.GuardPinDir, so the pod stays fenced from the node and the LAN while
 // workloadagent is down, restarting or not yet attached (workloadagent's netdp
 // program runs ahead of it while attached). An ADD also puts the guard back on
-// any other pod veth that lost it. DEL removes the pod's guard; CHECK requires
-// it. The node needs a bpffs at /sys/fs/bpf and a kernel with tcx (6.6+).
+// any other pod veth that lost it, and gives a guard of another build this
+// build's program. DEL removes the pod's guard; CHECK requires it. The node needs
+// a bpffs at /sys/fs/bpf and a kernel with tcx (6.6+).
 //
 // An ADD also frees the IP leases of sandboxes that have no host veth any more
 // (their DEL never came), so missed DELs do not exhaust the subnet. It does not
 // wait for CNI 1.1's GC: containerd's CRI plugin (through go-cni) does not send
 // one.
+//
+// "kscale-cni ensure-guards", run as root by hand or by a timer and not by the
+// container runtime, does that healing without an ADD (docs/pod-guard.md).
 //
 // Implements CNI spec 1.0.0 (ADD / DEL / CHECK / VERSION) by hand, without
 // libcni. Its only inputs are the network config on stdin (from the root-owned
@@ -31,6 +35,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/netip"
@@ -103,6 +108,8 @@ func main() {
 	runFn := run
 	if filepath.Base(os.Args[0]) == "loopback" {
 		runFn = runLoopback
+	} else if len(os.Args) > 1 { // a container runtime passes no arguments
+		os.Exit(runCommand(os.Args[1:], os.Stderr, podnet.EnsureGuards))
 	}
 	if err := runFn(os.Stdin, os.Stdout, &version); err != nil {
 		code := errGeneric
@@ -112,6 +119,52 @@ func main() {
 		_ = json.NewEncoder(os.Stdout).Encode(cniError{CNIVersion: version, Code: code, Msg: err.Error()})
 		os.Exit(1)
 	}
+}
+
+// defaultDataDir is the config's dataDir when it has none.
+const defaultDataDir = "/var/lib/kscale-cni"
+
+// runCommand runs what the plugin does outside the CNI protocol and returns the
+// exit code: 0 also when guards were repaired, 1 when one could not be, 2 for
+// arguments it does not know.
+func runCommand(args []string, log io.Writer, ensureGuards func() ([]string, error)) int {
+	if args[0] != "ensure-guards" {
+		fmt.Fprintf(log, "kscale-cni: unknown command %q\nusage: kscale-cni ensure-guards [-data-dir DIR]\n", args[0])
+		return 2
+	}
+	fs := flag.NewFlagSet("kscale-cni ensure-guards", flag.ContinueOnError)
+	fs.SetOutput(log)
+	dataDir := fs.String("data-dir", defaultDataDir, "the dataDir of the node's CNI config, which has the lock that keeps this apart from a running ADD or DEL")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(log, "kscale-cni ensure-guards: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	unlock, err := lockNode(*dataDir)
+	if err != nil {
+		fmt.Fprintf(log, "kscale-cni: %v\n", err)
+		return 1
+	}
+	defer unlock()
+	if err := healGuards(log, ensureGuards); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// healGuards runs ensureGuards and reports on log what it repaired and what it
+// could not. The caller holds the node lock.
+func healGuards(log io.Writer, ensureGuards func() ([]string, error)) error {
+	repaired, err := ensureGuards()
+	for _, what := range repaired {
+		fmt.Fprintf(log, "kscale-cni: repaired: %s\n", what)
+	}
+	if err != nil {
+		fmt.Fprintf(log, "kscale-cni: pod guards not healed: %v\n", err)
+	}
+	return err
 }
 
 func run(stdin io.Reader, stdout io.Writer, version *string) error {
@@ -141,7 +194,7 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 		return fail(errInvalidConfig, "subnet %q: %v", conf.Subnet, err)
 	}
 	if conf.DataDir == "" {
-		conf.DataDir = "/var/lib/kscale-cni"
+		conf.DataDir = defaultDataDir
 	}
 	if conf.MTU == 0 {
 		conf.MTU = 1500
@@ -185,9 +238,7 @@ func run(stdin io.Reader, stdout io.Writer, version *string) error {
 		// a pod whose guard was removed gets it back with any pod's ADD.
 		// Healing another pod is not this pod's ADD: a failure there is
 		// reported (containerd logs the plugin's stderr) and the ADD goes on.
-		if err := podnet.EnsureGuards(); err != nil {
-			fmt.Fprintf(os.Stderr, "kscale-cni: pod guard: healing other pods: %v\n", err)
-		}
+		_ = healGuards(os.Stderr, podnet.EnsureGuards)
 		// Likewise, take back the IPs of sandboxes whose DEL never came, before
 		// this pod allocates: on an exhausted subnet they are what lets it in.
 		if wired, err := podnet.WiredSandboxes(); err != nil {
