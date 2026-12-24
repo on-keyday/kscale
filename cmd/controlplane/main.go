@@ -153,7 +153,7 @@ func setupCAWith(dir string, expiredCertRetention time.Duration, pins [][sha256.
 			return nil, fmt.Errorf("load CA state %s: %w", statePath, err)
 		}
 		if len(pins) > 0 {
-			return nil, fmt.Errorf("--ca-pin names a CA, and %s has none (no %s): is its volume mounted? No CA was made. To make a new one, start without --ca-pin", dir, cpbackup.StatePath)
+			return nil, fmt.Errorf("--ca-pin names a CA, and %s has none (no %s): is its volume mounted? No CA was made. To make a new one on purpose, start without --ca-pin, on a directory without the old one's %s/ (docs/cp-data-dir.md)", dir, cpbackup.StatePath, cpbackup.StorageDir)
 		}
 	}
 	haveState := err == nil
@@ -205,7 +205,7 @@ func setupCAWith(dir string, expiredCertRetention time.Duration, pins [][sha256.
 	}
 	if used {
 		return nil, fmt.Errorf("%s is not there, but %s has the records of a CA that was in use. No new CA was made: every node would have to enroll again. "+
-			"Put %s back, from a backup of this CA if need be, also an older one (docs/cp-data-dir.md)", statePath, storageDir, cpbackup.StatePath)
+			"Put %s back, from a backup of this CA if need be, also an older one. To replace the CA on purpose, move %s away too (docs/cp-data-dir.md)", statePath, storageDir, cpbackup.StatePath, storageDir)
 	}
 	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
