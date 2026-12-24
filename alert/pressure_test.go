@@ -98,6 +98,33 @@ func TestResourceHighOverADipInUsage(t *testing.T) {
 	}
 }
 
+// The load the "io full" pressure is judged by has the same width as the pressure: a load that
+// wobbles over its line does not end the alert, and its start time stays where it began.
+func TestIOPressureLoadDoesNotFlap(t *testing.T) {
+	e := resourceEnv(t, "n")
+	var since time.Time
+	for i, c := range []struct {
+		load float64
+		want int
+	}{{7.6, 0}, {8.4, 1}, {7.6, 1}, {6.8, 1}, {6.0, 0}, {7.6, 0}} {
+		e.report("n", nil, host(0, c.load, map[string]float64{"cpu some": 0, "io full": 90}))
+		e.tick(time.Now())
+		got := e.Active()
+		if len(got) != c.want {
+			t.Errorf("step %d, load %.1f over 4 cores: %+v, want %d", i, c.load, got, c.want)
+			continue
+		}
+		if c.want == 0 {
+			continue
+		}
+		if i == 1 {
+			since = got[0].Since
+		} else if !got[0].Since.Equal(since) {
+			t.Errorf("step %d, load %.1f: began at %s, want %s", i, c.load, got[0].Since, since)
+		}
+	}
+}
+
 // The lower threshold for ending is for the resource that was over, not for the others.
 func TestPressureOfAnotherResource(t *testing.T) {
 	e := resourceEnv(t, "n")

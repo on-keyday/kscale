@@ -87,7 +87,9 @@ const DefaultClockOffset = ca.CertBackdate / 5
 // clearRatio is how far on the good side of its threshold a value must be before a disk_low,
 // memory_low, clock_offset or (by pressure) resource_high alert ends, so that one at the threshold does
 // not come and go. A disk_low or memory_low uses the same width at its critical line, so its
-// severity does not come and go either.
+// severity does not come and go either. The load that goes with the "io full" pressure has the
+// same width: one that wobbles over its line ends the alert and starts it again, and an alert
+// whose start time keeps moving never stays long enough for anything that waits for it.
 const clearRatio = 1.25
 
 // The defaults of the Evaluator's *PressurePct thresholds: percentages of the last minute.
@@ -538,7 +540,13 @@ func (e *Evaluator) resourceHigh(hr *pbstat.HostRealtimeStat, last hostState) (s
 		case "io full":
 			// A single task that does nothing but I/O (a backup) on an idle host is "all
 			// tasks" too. The load, which counts the waiting tasks, tells it from a queue.
-			if loadPerCore > e.LoadPerCore {
+			// The load has the same width as the pressure: the load of a busy host is not a
+			// steady number, and one pass under the line would end the alert.
+			limit := e.LoadPerCore
+			if last.high[what] {
+				limit /= clearRatio
+			}
+			if loadPerCore > limit {
 				judge(what, p.Avg60, e.IOPressurePct,
 					fmt.Sprintf("all tasks waited for I/O %.0f%% of the last minute (load %.2f)", p.Avg60, hr.LoadAvg[0]))
 			}
