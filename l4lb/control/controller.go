@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -804,9 +805,25 @@ func (c *Controller) Start(_ context.Context) error {
 	return nil
 }
 
-// refusal describes selected objects that could not be run.
+// refusal describes selected objects that could not be run: which files, why, and what
+// was in them.
 func refusal(id objectIdentity, err error) string {
-	return fmt.Sprintf("%s + %s: %v", filepath.Base(id.bin), filepath.Base(id.crypto), err)
+	return fmt.Sprintf("%s + %s: %v%s", filepath.Base(id.bin), filepath.Base(id.crypto), err, id.contents())
+}
+
+// contents is " (<file>@sha256:<12 hex>, ...)" for the object files that could be read,
+// in the form of loadedObjectsLocked; "" if none could.
+func (id objectIdentity) contents() string {
+	var out []string
+	for _, o := range []struct{ path, sum string }{{id.bin, id.binSum}, {id.crypto, id.cryptoSum}} {
+		if o.sum != "" {
+			out = append(out, filepath.Base(o.path)+"@sha256:"+o.sum[:12])
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(out, ", ") + ")"
 }
 
 // SetBalancerObject configures which eBPF objects this l4lb node loads (the l4lb_object
@@ -876,7 +893,7 @@ func (c *Controller) reloadLocked(next *l4lbdrv.FixedConfig, id objectIdentity, 
 		if stoodInFor {
 			return nil // reported by c.refused
 		}
-		return fmt.Errorf("l4lb: reload balancer object (previous object still running): %w", err)
+		return fmt.Errorf("l4lb: reload balancer object (previous object still running): %w%s", err, id.contents())
 	}
 	return nil
 }

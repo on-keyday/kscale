@@ -19,6 +19,8 @@ const (
 	alertClockUnsynced    = "clock_unsynced"
 	alertContainerRuntime = "container_runtime"
 	alertVolumeFilesLeft  = "volume_files_left"
+	alertObjectMismatch   = "object_mismatch"
+	alertObjectOutdated   = "object_outdated"
 	alertCritical         = "critical"
 )
 
@@ -33,7 +35,8 @@ type cpAlert struct {
 
 // alertSettle is how long an alert of a kind that comes and goes by itself (a build that
 // takes the CPU, a push that the next one makes good, a connection that is about to end, a clock right after the host started, a container
-// runtime that is restarted, files that somebody has the agent remove again) must have lasted to be told. A
+// runtime that is restarted, files that somebody has the agent remove again, an eBPF
+// object that is replaced node by node, or is applied right after its file was sent) must have lasted to be told. A
 // critical one, and the other kinds, are told at once.
 var alertSettle = map[string]time.Duration{
 	alertResourceHigh:     15 * time.Minute,
@@ -44,6 +47,8 @@ var alertSettle = map[string]time.Duration{
 	alertContainerRuntime: 5 * time.Minute,
 	alertVolumeFilesLeft:  5 * time.Minute,
 	alertClockUnsynced:    15 * time.Minute,
+	alertObjectMismatch:   15 * time.Minute,
+	alertObjectOutdated:   15 * time.Minute,
 }
 
 // hostAlerts are the kinds about the machine, which is the first label of a node's name.

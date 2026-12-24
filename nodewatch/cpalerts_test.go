@@ -31,6 +31,7 @@ func TestAlertKindsMatchTheEvaluator(t *testing.T) {
 		alertReconcileError: alert.KindReconcileError, alertResourceHigh: alert.KindResourceHigh,
 		alertMemoryLow: alert.KindMemoryLow, alertDiskLow: alert.KindDiskLow, alertCritical: alert.SevCritical,
 		alertStatsStale: alert.KindStatsStale, alertClockOffset: alert.KindClockOffset, alertClockUnsynced: alert.KindClockUnsynced,
+		alertObjectMismatch: alert.KindObjectMismatch, alertObjectOutdated: alert.KindObjectOutdated,
 	} {
 		if got != want {
 			t.Errorf("%q, the evaluator has %q", got, want)
@@ -97,6 +98,10 @@ func TestAlertsSettle(t *testing.T) {
 		{"container_runtime", "warning", "5m0s", false},
 		{"volume_files_left", "warning", "4m59s", true},
 		{"volume_files_left", "warning", "5m0s", false},
+		{"object_mismatch", "warning", "14m59s", true},
+		{"object_mismatch", "warning", "15m0s", false},
+		{"object_outdated", "warning", "14m59s", true},
+		{"object_outdated", "warning", "15m0s", false},
 	} {
 		got := alertFindings(t, `{"kind":"`+c.kind+`","severity":"`+c.sev+`","node":"s1.dns","message":"r: m","age":"`+c.age+`"}`, nil)
 		if len(got) != 1 || got[0].Settling != c.settling {

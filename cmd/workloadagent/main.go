@@ -1036,7 +1036,7 @@ func (h *workloadHooks) Stats() []*pbstat.Stats {
 	}
 	entries := []*pbstat.Stats{life}
 	if h.objects != nil {
-		if st := h.objects.standInStat(); st != nil {
+		if st := h.objects.loadedStat(); st != nil {
 			entries = append(entries, st)
 		}
 	}

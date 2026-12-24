@@ -2,7 +2,9 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -14,6 +16,7 @@ import (
 	"github.com/on-keyday/kscale/consts"
 
 	"github.com/on-keyday/kscale/l4lb/l4lbdrv"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 )
 
 // countingFactory builds stub drivers and counts how many it built and how many
@@ -247,4 +250,59 @@ func TestSetBalancerObjectRejectedKeepsRunning(t *testing.T) {
 	if f.builds != 2 || running.released != 1 || next.released != 0 {
 		t.Fatalf("identical re-push rebuilt: builds=%d", f.builds)
 	}
+}
+
+// TestReportedObjectIdentity: the stats name the content of the running object, before and
+// after it is replaced. A refused one leaves that as it is and is reported next to it, with
+// its own content and the reason.
+func TestReportedObjectIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lb.o")
+	id := func(content string) string {
+		return fmt.Sprintf("lb.o@sha256:%x", sha256.Sum256([]byte(content)))[:len("lb.o@sha256:")+12]
+	}
+	f := &countingFactory{}
+	c := New(&l4lbdrv.FixedConfig{BinPath: path}, f.factory, nil)
+	check := func(step, loaded, refused string) {
+		t.Helper()
+		var st *pbstat.DpObjectStat
+		for _, s := range c.Stats() {
+			if s.DpObject != nil {
+				st = s.DpObject
+			}
+		}
+		if st == nil || st.LoadedObjects == nil || len(st.LoadedObjects.Items) != 1 || st.LoadedObjects.Items[0] != "balancer/lb="+loaded {
+			t.Fatalf("%s: stats %+v, want %s loaded", step, st, loaded)
+		}
+		if refused == "" {
+			if st.RefusedObjects != nil {
+				t.Fatalf("%s: refused %v", step, st.RefusedObjects.Items)
+			}
+			return
+		}
+		if st.RefusedObjects == nil || len(st.RefusedObjects.Items) != 1 || !strings.Contains(st.RefusedObjects.Items[0], refused) ||
+			!strings.Contains(st.RefusedObjects.Items[0], "verifier rejected the object") {
+			t.Fatalf("%s: refused %+v, want %s and the reason", step, st.RefusedObjects, refused)
+		}
+	}
+
+	writeObj(t, path, "lb-v1")
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	check("started", id("lb-v1"), "")
+	writeObj(t, path, "lb-v2")
+	if err := c.SetBalancerObject(path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	check("replaced", id("lb-v2"), "")
+	writeObj(t, path, "bad: truncated ELF")
+	if err := c.SetBalancerObject(path, "", ""); err == nil || !strings.Contains(err.Error(), id("bad: truncated ELF")) {
+		t.Fatalf("err = %v, want one that names the refused content", err)
+	}
+	check("refused", id("lb-v2"), id("bad: truncated ELF"))
+	writeObj(t, path, "lb-v3")
+	if err := c.SetBalancerObject(path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	check("replaced after a refusal", id("lb-v3"), "")
 }

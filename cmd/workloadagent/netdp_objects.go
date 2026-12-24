@@ -102,6 +102,9 @@ func (o *netdpObjects) load(path string, slot bool) error {
 		o.standIn, o.standInDue, o.lost, o.refused, o.refusedSlot = false, false, nil, "", false // it runs, perhaps not attached everywhere yet
 		return err
 	}
+	if obj, readErr := ebpfobj.Read(path); readErr == nil {
+		err = fmt.Errorf("%w (%s@sha256:%s)", err, objectName(path), obj.Sum()[:12]) // which content
+	}
 	if o.slotLoaded || o.current != "" {
 		return err // a selected object runs on, and going back to it need not load it again
 	}
@@ -207,15 +210,16 @@ func (o *netdpObjects) localStatus() dataplane.LocalStatus {
 	return st
 }
 
-// standInStat reports the embedded object while it runs: dp_object reports only the sets
-// that it loaded itself. nil otherwise.
-func (o *netdpObjects) standInStat() *pbstat.Stats {
+// loadedStat reports what the agent drives unless dp_object loaded it: dp_object reports
+// the sets that it loaded itself. nil if there is nothing to add.
+func (o *netdpObjects) loadedStat() *pbstat.Stats {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.standIn {
+	item := o.loadedItem()
+	if o.slotLoaded || item == "" {
 		return nil
 	}
-	return &pbstat.Stats{DpObject: &pbstat.DpObjectStat{LoadedObjects: &pbstat.StringList{Items: []string{o.loadedItem()}}}}
+	return &pbstat.Stats{DpObject: &pbstat.DpObjectStat{LoadedObjects: &pbstat.StringList{Items: []string{item}}}}
 }
 
 // boot loads the --netdp-obj object, before the agent connects: the lowest

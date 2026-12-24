@@ -1057,6 +1057,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// alert: deterministic evaluator over broker / stat cache / reconcile status / CA cert
 	// validity. Logs transitions (so they hit the log feed) and exposes the active set.
 	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses, UndeclaredNodes: expectedNodes.Undeclared,
+		BalancerFiles: func(dpType, cn string) map[string]string {
+			return reconcile.BalancerFileDigests(l4lbObjectStore, nodeFileStore, edgeCertStore, cplaneFiles, dpType, cn)
+		},
 		DiskLowPct: *alertDiskPct, DiskLowBytes: *alertDiskBytes, MemoryLowPct: *alertMemoryPct, MemoryLowBytes: *alertMemoryBytes,
 		CPUPressurePct: *alertCPUPressure, MemoryPressurePct: *alertMemoryPressure, IOPressurePct: *alertIOPressure,
 		Clock: clocks.Get, ClockOffset: *alertClockOffset, NeedsPodNetwork: containerSvc.NeedsPodNetwork}

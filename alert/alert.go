@@ -64,6 +64,12 @@ const (
 	// Files of deleted volumes that the agent of a workload node could not remove take disk there.
 	KindVolumeFilesLeft = "volume_files_left"
 
+	// Nodes run different contents of one eBPF object, and none is declared (an embedded
+	// object, for one). Node names the object: "<slot>/<role>=<file>".
+	KindObjectMismatch = "object_mismatch"
+	// An l4lb runs another content of its l4lb_object than node_file has for that file.
+	KindObjectOutdated = "object_outdated"
+
 	SevWarning  = "warning"
 	SevCritical = "critical"
 )
@@ -137,6 +143,9 @@ type Evaluator struct {
 	// UndeclaredNodes returns the nodes that hold a certificate without being in the
 	// declared inventory (nil: not checked).
 	UndeclaredNodes func() ([]string, error)
+	// BalancerFiles returns the declared digest ("sha256:<hex>") of each file that a node's
+	// l4lb_object selects, by file name (nil: not checked).
+	BalancerFiles func(dpType, commonName string) map[string]string
 	// Clock returns the latest measurement of a node's clock (nil: not checked).
 	Clock func(commonName string) (nodeclock.Reading, bool)
 
@@ -303,6 +312,8 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 	}
 
+	e.judgeObjects(now, add, out)
+
 	diskUse := e.diskUse(now)
 	last := e.hosts
 	e.hosts = map[string]hostState{}
@@ -454,6 +465,49 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 	}
 	return out
+}
+
+// judgeObjects adds the alerts about the contents of the eBPF objects that the nodes run.
+// Old stats neither start one nor end one.
+func (e *Evaluator) judgeObjects(now time.Time, add func(kind, sev, node, msg string), out map[string]Alert) {
+	undeclared := map[string][]reconcile.LoadedObject{}
+	stale := false
+	for _, n := range e.Broker.Nodes() {
+		cn := n.CommonName
+		if now.Sub(e.Stat.ReceivedAt(cn)) > statMaxAge {
+			stale = true
+			if k := key(KindObjectOutdated, cn); e.active[k].Kind != "" {
+				out[k] = e.active[k]
+			}
+			continue
+		}
+		batch := e.Stat.Get(cn)
+		var files map[string]string
+		if e.BalancerFiles != nil {
+			files = e.BalancerFiles(n.DpType, cn)
+		}
+		msg, rest := reconcile.OutdatedObjects(reconcile.LoadedObjects(batch), files)
+		undeclared[cn] = rest
+		if msg == "" {
+			continue
+		}
+		// The object was refused, or its file did not get there: a reconcile_error, which
+		// says why.
+		errs := reconcile.WithRefusedObjects(e.Reconcile.ErrorsForNode(cn), batch)
+		if !reconcile.HasErrorOf(errs, reconcile.L4LbObjectResource) && !reconcile.HasErrorOf(errs, "node_file") {
+			add(KindObjectOutdated, SevWarning, cn, msg)
+		}
+	}
+	if stale {
+		for k, a := range e.active {
+			if a.Kind == KindObjectMismatch {
+				out[k] = a
+			}
+		}
+	}
+	for object, msg := range reconcile.ObjectMismatches(undeclared) {
+		add(KindObjectMismatch, SevWarning, object, msg)
+	}
 }
 
 // machineOf is the part of a common name that the agents of one machine share: nodewatch

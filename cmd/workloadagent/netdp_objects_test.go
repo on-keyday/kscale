@@ -344,10 +344,11 @@ func TestEmbeddedStandsInForARefusedObject(t *testing.T) {
 		}
 		st := f.objects.localStatus()
 		if st.AppStatus != "Running" || len(st.LoadedObjects) != 1 || !strings.HasPrefix(st.LoadedObjects[0], "netdp/main=embedded:netdp.o@sha256:") ||
-			len(st.RefusedObjects) != 1 || !strings.HasPrefix(st.RefusedObjects[0], "netdp: netdp.o: ") || st.Error != "" {
+			len(st.RefusedObjects) != 1 || !strings.HasPrefix(st.RefusedObjects[0], "netdp: netdp.o: ") ||
+			!strings.HasSuffix(st.RefusedObjects[0], fmt.Sprintf(" (netdp.o@sha256:%x)", sha256.Sum256([]byte("old")))[:len(" (netdp.o@sha256:")+12]+")") || st.Error != "" {
 			t.Fatalf("status %+v", st)
 		}
-		if e := f.objects.standInStat(); e == nil || e.DpObject.LoadedObjects.Items[0] != st.LoadedObjects[0] {
+		if e := f.objects.loadedStat(); e == nil || e.DpObject.LoadedObjects.Items[0] != st.LoadedObjects[0] {
 			t.Fatalf("stat %+v, want the embedded object as loaded", e)
 		}
 		// Every push tries the selection again.
@@ -359,7 +360,7 @@ func TestEmbeddedStandsInForARefusedObject(t *testing.T) {
 			t.Fatal(err)
 		}
 		st = f.objects.localStatus()
-		if f.dp.running != "new" || len(st.RefusedObjects) != 0 || !strings.HasPrefix(st.LoadedObjects[0], "netdp/main=netdp.o@sha256:") || f.objects.standInStat() != nil {
+		if f.dp.running != "new" || len(st.RefusedObjects) != 0 || !strings.HasPrefix(st.LoadedObjects[0], "netdp/main=netdp.o@sha256:") || f.objects.loadedStat() != nil {
 			t.Fatalf("running %q, status %+v", f.dp.running, st)
 		}
 	}
@@ -615,4 +616,27 @@ func TestNothingStandsIn(t *testing.T) {
 			t.Fatalf("status %+v", st)
 		}
 	})
+}
+
+// What another source than dp_object loaded is in the stats too, and the error of a refused
+// replacement names the content that was refused while the old one runs on.
+func TestStatsNameTheObjectOfEverySource(t *testing.T) {
+	item := func(content string) string {
+		return fmt.Sprintf("legacy.o@sha256:%x", sha256.Sum256([]byte(content)))[:len("legacy.o@sha256:")+12]
+	}
+	f := newSlotFixture(t)
+	if st := f.objects.loadedStat(); st != nil {
+		t.Fatalf("nothing runs: %+v", st)
+	}
+	f.nodeFile(t, "legacy.o", "v1")
+	if err := f.objects.set("legacy.o"); err != nil {
+		t.Fatal(err)
+	}
+	f.dp.failOn = "v2"
+	if err := f.mgr.Sync(netdpSet("legacy.o", "v2")); err == nil || !strings.Contains(err.Error(), item("v2")) {
+		t.Fatalf("Sync = %v, want an error that names %s", err, item("v2"))
+	}
+	if st := f.objects.loadedStat(); st == nil || st.DpObject.LoadedObjects.Items[0] != "netdp/main="+item("v1") {
+		t.Fatalf("stat %+v, want %s", st, item("v1"))
+	}
 }
