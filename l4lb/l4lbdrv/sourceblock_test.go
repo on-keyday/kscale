@@ -90,6 +90,17 @@ func TestMonoDeadline(t *testing.T) {
 	if d, ok := monoDeadline(wall.Add(90*time.Second), wall, 5_000); !ok || d != 5_000+uint64(90*time.Second) {
 		t.Fatalf("deadline = %d, %v", d, ok)
 	}
+	// The cap itself is whole: an expiry exactly SourceBlockMaxLifetime ahead is
+	// programmed as it is.
+	if d, ok := monoDeadline(wall.Add(SourceBlockMaxLifetime), wall, 5_000); !ok || d != 5_000+uint64(SourceBlockMaxLifetime) {
+		t.Fatalf("deadline at the cap = %d, %v", d, ok)
+	}
+	// An expiry far further ahead — what a node whose wall clock reads years in
+	// the past computes from its checkpoint's stored expiry — is cut to the cap,
+	// not programmed as a block lasting years.
+	if d, ok := monoDeadline(wall.AddDate(1, 0, 0), wall, 5_000); !ok || d != 5_000+uint64(SourceBlockMaxLifetime) {
+		t.Fatalf("deadline a year ahead = %d, want the cap %d", d, 5_000+uint64(SourceBlockMaxLifetime))
+	}
 	for _, e := range []time.Time{wall, wall.Add(-time.Second)} {
 		if _, ok := monoDeadline(e, wall, 5_000); ok {
 			t.Fatalf("expiry %v at %v is live", e, wall)

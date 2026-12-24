@@ -21,6 +21,11 @@ func TestBoundsMatchTheL4lb(t *testing.T) {
 	if MinBits4 != l4lbdrv.SourceBlockMinBits4 || MinBits6 != l4lbdrv.SourceBlockMinBits6 {
 		t.Fatalf("min bits %d/%d, l4lbdrv %d/%d", MinBits4, MinBits6, l4lbdrv.SourceBlockMinBits4, l4lbdrv.SourceBlockMinBits6)
 	}
+	// The l4lb caps a programmed deadline at the same lifetime, so clock skew on
+	// a node cannot make a block outlive the limit Apply enforces here.
+	if MaxLifetime != l4lbdrv.SourceBlockMaxLifetime {
+		t.Fatalf("MaxLifetime = %v, l4lbdrv SourceBlockMaxLifetime = %v", MaxLifetime, l4lbdrv.SourceBlockMaxLifetime)
+	}
 }
 
 func TestParsePrefix(t *testing.T) {

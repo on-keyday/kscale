@@ -121,12 +121,25 @@ var sourceBlockClock = func() (time.Time, uint64) {
 	return time.Now(), NowNanoseconds()
 }
 
+// SourceBlockMaxLifetime caps how far ahead from now a programmed deadline may
+// lie. The control plane refuses an expiry more than this far ahead
+// (MaxLifetime, service/sourceblock; its block_test.go checks the two agree);
+// monoDeadline cuts the deadline to it too, so a node whose wall clock reads
+// earlier than the moment its stored expiry was written (booted with a wrong
+// clock, restored from its checkpoint before time sync) cannot program a block
+// that outlives the control plane's bound.
+const SourceBlockMaxLifetime = 30 * 24 * time.Hour
+
 // monoDeadline converts a wall-clock expiry to the bpf_ktime_get_ns() value the
-// XDP program compares with; ok is false once it has passed.
+// XDP program compares with; ok is false once it has passed. A left longer than
+// SourceBlockMaxLifetime is cut to it (the clock-skew guard above).
 func monoDeadline(expires, wallNow time.Time, monoNow uint64) (uint64, bool) {
 	left := expires.Sub(wallNow)
 	if left <= 0 {
 		return 0, false
+	}
+	if left > SourceBlockMaxLifetime {
+		left = SourceBlockMaxLifetime
 	}
 	return monoNow + uint64(left), true
 }
@@ -160,7 +173,8 @@ func (s *sourceBlockSlots) freeSlot() (uint32, error) {
 // Expired ones are removed (the XDP program already ignores them). The
 // deadline is only as right as the node's wall clock at this moment: a node
 // whose clock is off (booted before time sync, then restored from its
-// checkpoint) keeps the skewed deadline until the next sync (the next push).
+// checkpoint) keeps the skewed deadline until the next sync (the next push),
+// but the skew cannot stretch one past SourceBlockMaxLifetime (monoDeadline).
 func (lb *L4LB) syncSourceBlocks() error {
 	if lb.blocks.byPrefix == nil {
 		lb.blocks.byPrefix = map[netip.Prefix]uint32{}
