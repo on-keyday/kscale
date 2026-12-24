@@ -3,6 +3,7 @@ package netdp
 import (
 	"maps"
 	"net/netip"
+	"reflect"
 	"testing"
 	"time"
 
@@ -129,20 +130,92 @@ func TestSNATRoomOfAnotherPodStays(t *testing.T) {
 	}
 }
 
-// The quota of one pod holds also between sweeps, and an open session goes on.
-func TestSNATQuotaBetweenSweeps(t *testing.T) {
+// Sessions that come and go do not count against the quota of a pod, with the sweeps
+// that see how many are live and also when there is none for long.
+func TestSNATSessionsComeAndGo(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		rounds int // between two sweeps
+	}{{"between two sweeps", 3}, {"without a sweep", 12}} {
+		t.Run(c.name, func(t *testing.T) {
+			old := snatQuotaPod
+			snatQuotaPod = 20
+			t.Cleanup(func() { snatQuotaPod = old })
+			d := loadSmallTable(t)
+			// 17 are answered and stay.
+			for i := range 17 {
+				remote := netip.AddrFrom4([4]byte{203, 0, 113, byte(1 + i)})
+				_, p := sendOut(t, d, podSend(podIP, remote, 6, 40000, 443, 0x02, false))
+				if ret, _ := run(t, d.coll.Programs["netdp_ingress"], remoteSend(remote, 6, 443, p, 0x12)); p == 0 || ret != tcActRedirect {
+					t.Fatalf("session %d: port %d, answer's verdict %d", i, p, ret)
+				}
+			}
+			if err := d.setSNATTimeouts(50*time.Millisecond, time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if st, err := d.SweepSNAT(); err != nil || st.Live != 17 || st.OverQuota != 0 {
+					t.Fatalf("sweep %+v, %v: want 17 live, none over the quota", st, err)
+				}
+				for i := range c.rounds { // 2 more at a time: 19 live
+					if n := openMany(t, d, podIP, uint16(41000+i), 2); n != 2 {
+						t.Fatalf("round %d: opened %d of 2 with 17 live and a quota of 20", i, n)
+					}
+					time.Sleep(70 * time.Millisecond)
+				}
+			}
+		})
+	}
+}
+
+// The sweep holds the quota of a pod, by the sessions that are live. An open one goes on.
+func TestSNATQuotaHeldBySweep(t *testing.T) {
 	old := snatQuotaPod
 	snatQuotaPod = 5
 	t.Cleanup(func() { snatQuotaPod = old })
 	d := loadSmallTable(t)
-	if n := openMany(t, d, podIP, 40000, 20); n != 5 {
-		t.Fatalf("opened %d, want the quota of 5", n)
+	if n := openMany(t, d, podIP, 40000, 20); n != 20 {
+		t.Fatalf("opened %d of 20 before a sweep", n)
+	}
+	if st, err := d.SweepSNAT(); err != nil || st.OverQuota != 1 {
+		t.Fatalf("sweep %+v, %v: want 1 pod over its quota", st, err)
+	}
+	if n := openMany(t, d, podIP, 41000, 5); n != 0 {
+		t.Errorf("%d more sessions over the quota", n)
+	}
+	if n := openMany(t, d, podIP3, 40000, 5); n != 5 {
+		t.Errorf("the other pod opened %d of 5", n)
 	}
 	if ret, _ := sendOut(t, d, podSend(podIP, netip.MustParseAddr("203.0.113.1"), 6, 40000, 443, 0x10, false)); ret != tcActRedirect {
 		t.Errorf("open session: verdict %d", ret)
 	}
-	if st, err := d.SweepSNAT(); err != nil || st.OverQuota != 1 {
-		t.Errorf("sweep %+v, %v: want 1 pod at its quota", st, err)
+}
+
+// A session that is over and begins again before the sweep keeps its place in the
+// table and its port, also when the pod has no room for another one.
+func TestSNATExpiredSessionBeginsAgainWithoutRoom(t *testing.T) {
+	d := loadSmallTable(t)
+	if err := d.setSNATTimeouts(200*time.Millisecond, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	syn := podSend(podIP, remoteWeb, 6, 39000, 443, 0x02, false)
+	_, port := sendOut(t, d, syn)
+	if n := openMany(t, d, podIP, 40000, 60); port == 0 || n != 47 {
+		t.Fatalf("port %d, opened %d more, want 47", port, n)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := openMany(t, d, podIP, 41000, 5); n != 0 {
+		t.Fatalf("%d new sessions without room", n)
+	}
+	before, err := readOpened(d.coll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ret, p := sendOut(t, d, syn); ret != tcActRedirect || p != port {
+		t.Errorf("the expired session: verdict %d port %d, want TC_ACT_REDIRECT from %d", ret, p, port)
+	}
+	if after, err := readOpened(d.coll); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("it took room: counts %+v, before %+v (%v)", after, before, err)
 	}
 }
 

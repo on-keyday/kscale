@@ -575,8 +575,9 @@ struct {
 } netdp_snat_over SEC(".maps");
 
 // How the pods share netdp_snat (netdp/snat_share.go). Each pod with egress has
-// room of its own that no other pod can take, and beyond it, up to its quota, uses
-// what is left of a part for all. Decided here for each new session: the agent
+// room of its own that no other pod can take, and beyond it uses what is left of a
+// part for all. How many sessions one pod may have in all is netdp_snat_over's: a
+// count of those opened says nothing about how many of them are still open. Decided here for each new session: the agent
 // looks every half minute, and one pod can fill the table in less.
 //
 // The programs only count the sessions opened, and the agent only writes up to
@@ -588,7 +589,6 @@ struct {
 // no limit but the table's size: while the agent is down, or is one from before this map.
 struct snat_limit {
   __u64 own;   // sessions opened (netdp_snat_opened) up to which its own room lasts
-  __u64 most;  // and up to which it may take from the shared part
   __u64 valid;  // until when this holds (bpf_ktime_get_coarse_ns)
 };
 
@@ -1304,10 +1304,9 @@ static __always_inline int snat_alloc(struct snat_rev_key *rk, struct snat_rev *
 static __noinline int snat_room(__u32 pod_ip) {
   struct snat_limit *l = bpf_map_lookup_elem(&netdp_snat_limit, &pod_ip);
   if (!l || (__s64)(l->valid - bpf_ktime_get_coarse_ns()) <= 0) return SNAT_ROOM_OWN;
-  __u64 own = l->own, most = l->most;
+  __u64 own = l->own;
   __u64 *opened = bpf_map_lookup_elem(&netdp_snat_opened, &pod_ip);
   if (!opened || *opened < own) return SNAT_ROOM_OWN;
-  if (*opened >= most) return SNAT_NO_ROOM;
   __u32 i = SNAT_SHARED_OPENED;
   __u64 *shared = bpf_map_lookup_elem(&netdp_snat_shared, &i);
   i = SNAT_SHARED_MOST;

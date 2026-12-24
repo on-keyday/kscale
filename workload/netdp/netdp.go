@@ -189,8 +189,8 @@ type snatRev struct {
 
 // Egress session quotas, enforced by the sweep (netdp_snat_over): a pod over
 // either opens no new session until it is back under. A remote endpoint has as many
-// ports as the SNAT range. snatQuotaPod also holds between sweeps, and how the pods
-// share the table is in snat_share.go.
+// ports as the SNAT range. How the pods share the table, also between
+// sweeps, is in snat_share.go.
 var (
 	snatQuotaPod      = 4096
 	snatQuotaEndpoint = 1024

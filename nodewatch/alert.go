@@ -90,7 +90,8 @@ func (a *Alerter) Delivered(n Notice) {
 }
 
 // Plan returns the notices for this pass given the rule findings. It does not
-// change what counts as "already sent"; Delivered does.
+// change what counts as "already sent"; Delivered does. (Only a level that fell is
+// forgotten here: there is no notice of it.)
 func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 	llm := a.passLLM
 	a.passLLM = ""
@@ -100,6 +101,12 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 		_, told := a.sent[f.Key]
 		return f.Settling && !told
 	})
+	for _, f := range findings {
+		if old, told := a.sent[f.Key]; told && f.LevelFell && old.Level > f.Level {
+			old.Level = f.Level
+			a.sent[f.Key] = old
+		}
+	}
 	news := func(f Finding) int { // new, worse, as last sent
 		switch old, known := a.sent[f.Key]; {
 		case !known:
@@ -123,7 +130,11 @@ func (a *Alerter) Plan(now time.Time, findings []Finding) []Notice {
 	var lines []string
 	added, worse := 0, 0
 	for _, f := range findings {
-		cur[f.Key] = f
+		told := f
+		if old := a.sent[f.Key].Level; old > f.Level {
+			told.Level = max(f.Level, min(old, f.KeepLevel))
+		}
+		cur[f.Key] = told
 		switch n := news(f); {
 		case n == 0:
 			added++

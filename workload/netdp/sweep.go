@@ -15,7 +15,7 @@ type SweepStats struct {
 	Live       int // sessions still valid
 	Expired    int // sessions removed
 	Orphans    int // reservations removed (no session, or the session moved to another port)
-	OverQuota  int // pods that may open no new session until the next sweep, for their own quotas
+	OverQuota  int // pods that may open no new session until the next sweep
 	Learned    int // addresses learned from DNS answers still held
 	Forgotten  int // those removed: expired, and no session uses them
 	LearnFull  int // pods that hold as many as they may
@@ -189,11 +189,6 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		}
 	}
 	st.OverQuota = len(want)
-	for pod, n := range perPod {
-		if n == snatQuotaPod && !want[pod] {
-			st.OverQuota++ // held there by the programs (snat_share.go)
-		}
-	}
 	if err := syncSet(overQuota, want, uint8(1)); err != nil {
 		errs = append(errs, fmt.Errorf("netdp_snat_over: %w", err))
 	}

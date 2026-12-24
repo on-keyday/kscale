@@ -19,6 +19,12 @@ type Finding struct {
 	// Level, for a rule that grades its finding: a higher one than was last sent is
 	// worth a new notice although the Key is not new.
 	Level int
+	// KeepLevel: a level that was told is not over yet while this is as high, although
+	// Level is lower again. Reaching it once more is then no news.
+	KeepLevel int
+	// LevelFell: a higher level that was told is over, so that reaching it once more is
+	// news, also when no notice goes out in between.
+	LevelFell bool
 	// Settling: it may pass by itself. Not told before it is seen without this, but one
 	// already told is not resolved by it either (its age starts anew when the control
 	// plane does).

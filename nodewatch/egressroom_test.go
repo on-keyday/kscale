@@ -56,3 +56,31 @@ func TestEgressRoom(t *testing.T) {
 		}
 	}
 }
+
+// Around 95 % it is told once that it got worse, also when notices about something else
+// go out in between; again only after it was below 90 %.
+func TestEgressRoomWorseOnce(t *testing.T) {
+	call := fakeCaller(map[string]string{"node_list": metricsNodes}, nil)
+	a, now := NewAlerter(), time.Now()
+	for i, c := range []struct {
+		used  int
+		other bool // another finding is there
+		worse bool
+	}{
+		{850, false, false}, {960, false, true}, {940, true, false}, {960, true, false}, {910, false, false}, {960, false, false},
+		{890, false, false}, {960, false, true}, {890, true, false}, {960, true, true},
+	} {
+		fs := CheckMetrics(context.Background(), call, scrapeOf(roomExposition("ksdk_workload_netdp_egress_sessions", c.used, 1000), nil))
+		if c.other {
+			fs = append(fs, Finding{Key: "node:x", Text: "node x is Error"})
+		}
+		text := ""
+		for _, n := range a.Plan(now, fs) {
+			text += n.Text
+			a.Delivered(n)
+		}
+		if got := strings.Contains(text, "worse: "); got != c.worse {
+			t.Errorf("step %d, %d of 1000: worse %v, want %v: %q", i, c.used, got, c.worse, text)
+		}
+	}
+}

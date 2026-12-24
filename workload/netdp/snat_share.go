@@ -15,10 +15,16 @@ import (
 //	own = min(snatQuotaPod, C/2P)
 //
 // which no other pod can take, and the rest is for all: a pod that needs more than
-// its own room takes from it, up to snatQuotaPod sessions in all. The programs decide
+// its own room takes from it while there is some. The programs decide
 // this for each new session (snat_room in netdp.c); each sweep tells them how much
 // there is, from the sessions it found. Without a sweep for snatLimitFor the limits
 // lapse, and the pods have the table in common, first come, first served.
+//
+// Between two sweeps the programs know how many sessions were opened, not how many of
+// them are over. So snatQuotaPod is not theirs to hold: a pod whose sessions come and go
+// would be refused with far fewer. The sweep holds it (netdp_snat_over), from the
+// sessions that are live; until then a pod may be beyond it, by all that is left of
+// the shared part, but not at the cost of another pod's own room.
 //
 // When a pod with egress is added, the own room of each shrinks. What others hold beyond
 // it by then is not taken away, so the new pod's room is only sure once enough of those
@@ -35,12 +41,13 @@ const (
 
 // snatLimit mirrors struct snat_limit.
 type snatLimit struct {
-	Own, Most uint64
-	Valid     uint64 // ktimeCoarse
+	Own   uint64
+	Valid uint64 // ktimeCoarse
 }
 
 // snatLimitFor is how long a limit holds without another sweep: many of the agent's
-// converge intervals, and short of what an ordinary pod needs to use its limit up.
+// converge intervals. Until it lapses the pods can together open what was left of the
+// shared part, over 32000 sessions on a node where little of it is in use.
 var snatLimitFor = 5 * time.Minute
 
 // SNATUse is how full the egress session table was at the last sweep.
@@ -165,9 +172,7 @@ func (d *Datapath) shareSNATLocked(held map[[4]byte]int, remote int, opened *sna
 	for ip := range pods {
 		n := opened.pod[ip]
 		want[ip] = snatLimit{
-			Own:  n + uint64(max(0, own-held[ip])),
-			Most: n + uint64(max(0, snatQuotaPod-held[ip])),
-
+			Own:   n + uint64(max(0, own-held[ip])),
 			Valid: now + uint64(snatLimitFor),
 		}
 		// The count before the limit: a limit without one would not hold.

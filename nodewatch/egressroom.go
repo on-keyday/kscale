@@ -7,12 +7,13 @@ import (
 )
 
 // How full a node's egress session table (workload/netdp) may be: from
-// egressRoomFull on it is a finding, worse from egressRoomWorse on, and one that was
-// told is over only below egressRoomClear.
+// egressRoomFull on it is a finding, worse from egressRoomWorse on. What was told
+// is over only below egressRoomClear, and that it got worse below egressRoomWorseClear.
 const (
-	egressRoomFull  = 0.8
-	egressRoomWorse = 0.95
-	egressRoomClear = 0.7
+	egressRoomFull       = 0.8
+	egressRoomClear      = 0.7
+	egressRoomWorse      = 0.95
+	egressRoomWorseClear = 0.9
 )
 
 // egressRooms are what new egress sessions of the containers can run out of: the
@@ -38,6 +39,11 @@ func egressRoom(fams map[string]*dto.MetricFamily) []Finding {
 				Text: fmt.Sprintf("node %s: %.0f of %.0f (%.0f%%) %s; %s (docs/egress-sessions.md)", node, used, c, 100*used/c, r.what, r.effect)}
 			if used/c >= egressRoomWorse {
 				f.Level = 1
+			}
+			if used/c >= egressRoomWorseClear {
+				f.KeepLevel = 1
+			} else {
+				f.LevelFell = true
 			}
 			out = append(out, f)
 		}
