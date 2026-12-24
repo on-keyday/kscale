@@ -130,6 +130,30 @@ func TestDiskLowDoesNotFlap(t *testing.T) {
 	}
 }
 
+// The severity does not come and go either: once critical, the alert stays critical until
+// clearly more is available, so a value near the critical line does not add an ERROR line on
+// every dip.
+func TestDiskLowSeverityDoesNotFlap(t *testing.T) {
+	e := resourceEnv(t, "n")
+	for i, c := range []struct {
+		avail uint64
+		want  string
+	}{
+		{6 * gib, SevWarning},
+		{4 * gib, SevCritical},
+		{5*gib + gib/2, SevCritical}, // over the critical line, under the one that clears it
+		{4 * gib, SevCritical},
+		{7 * gib, SevWarning},
+	} {
+		spec, hr := disk(100*gib, c.avail)
+		e.report("n", spec, hr)
+		e.tick(time.Now())
+		if got := e.Active(); len(got) != 1 || got[0].Severity != c.want {
+			t.Errorf("step %d, %.1f GiB left: %+v, want severity %q", i, float64(c.avail)/gib, got, c.want)
+		}
+	}
+}
+
 // Each failing resource of a node is an alert of its own.
 func TestReconcileErrorPerResource(t *testing.T) {
 	e := resourceEnv(t, "n")

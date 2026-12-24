@@ -86,7 +86,8 @@ const DefaultClockOffset = ca.CertBackdate / 5
 
 // clearRatio is how far on the good side of its threshold a value must be before a disk_low,
 // memory_low, clock_offset or (by pressure) resource_high alert ends, so that one at the threshold does
-// not come and go.
+// not come and go. A disk_low or memory_low uses the same width at its critical line, so its
+// severity does not come and go either.
 const clearRatio = 1.25
 
 // The defaults of the Evaluator's *PressurePct thresholds: percentages of the last minute.
@@ -151,7 +152,7 @@ type Evaluator struct {
 	CPUHighPct  float64 // alert when mean CPU% exceeds this
 	LoadPerCore float64 // alert when load1 / cores exceeds this
 	// Alert when less than both the percentage of the total and the bytes are available;
-	// critical at half of that.
+	// critical at half of that. Both lines are wider once the alert fires (clearRatio).
 	DiskLowPct     float64
 	DiskLowBytes   uint64
 	MemoryLowPct   float64
@@ -359,15 +360,21 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				return
 			}
 			line := min(float64(total)*pct/100, float64(bytes))
-			limit := line
-			if _, firing := e.active[key(kind, cn)]; firing {
+			limit, critical := line, line/2
+			if a, firing := e.active[key(kind, cn)]; firing {
 				limit *= clearRatio
+				// The line between warning and critical has the same width: without it a value
+				// near that line is critical again on every dip, and every one of those is an
+				// ERROR line.
+				if a.Severity == SevCritical {
+					critical *= clearRatio
+				}
 			}
 			if float64(avail) >= limit {
 				return
 			}
 			sev := SevWarning
-			if float64(avail) < line/2 {
+			if float64(avail) < critical {
 				sev = SevCritical
 			}
 			add(kind, sev, cn, fmt.Sprintf("%s: %.1f GiB of %.1f GiB available (%.1f%%)", what,
