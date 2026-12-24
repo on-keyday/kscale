@@ -10,6 +10,7 @@ import (
 	"github.com/on-keyday/kscale/access"
 	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/peer"
 	"github.com/on-keyday/kscale/remoteexec"
 	"github.com/on-keyday/kscale/service"
@@ -61,12 +62,16 @@ func handleExecStream(ctx context.Context, logger *slog.Logger, gd service.GateD
 	started.Outcome = audit.ChangeStarted
 	gd.Audit.RecordChange(&started)
 	change.Outcome = audit.ChangeFailed // unless the session is run to its end
+	// logger keeps its lines with what any peer can cause (logbuf.FromPeers). The lines that
+	// tell of a session the gate let through are kept with the changes: until it ends, they
+	// are all that the memory has of it.
+	sessionLogger := logbuf.Changes(logger)
 
 	if cmd.Address == "" {
 		// cplane_execute_command: run on the control plane itself. The preamble is
 		// already consumed, so call objtrsf/exec directly (not remoteexec.ServeDp).
 		// The CP knows the caller here, so the audit record carries the identity.
-		session := remoteexec.NewLogAuditor(logger, "cplane cn="+callerCN(ctx)+" cmd="+cmd.Cmd)
+		session := remoteexec.NewLogAuditor(sessionLogger, "cplane cn="+callerCN(ctx)+" cmd="+cmd.Cmd)
 		if err := execlib.ExecuteCommandWithOption(ctx, stream, logger, cmd.Cmd, cmd.Args, "", cmd.Pty, nil,
 			execlib.ExecuteOption{Audit: session}); err != nil {
 			logger.Warn("exec: control-plane shell", "error", err)
@@ -109,7 +114,7 @@ func handleExecStream(ctx context.Context, logger *slog.Logger, gd service.GateD
 	// gatekeeper and knows the caller. The session content (stdin/stdout) is
 	// audited on the dp that runs the command (remoteexec.ServeDp), correlatable
 	// by target + time — the CP relays the frames opaquely.
-	logger.Info("remote-shell relay to dataplane", "caller", callerCN(ctx),
+	sessionLogger.Info("remote-shell relay to dataplane", "caller", callerCN(ctx),
 		"target", target.CommonName(), "dp_type", cmd.DpType, "address", cmd.Address,
 		"command", cmd.Cmd, "args", cmd.Args)
 	remoteexec.Relay(stream, dpStream)

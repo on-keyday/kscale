@@ -637,14 +637,15 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Dual-stack endpoint: a single objproto endpoint served over BOTH UDP and (when
 	// --ws-port > 0) WebSocket. UDP is the dataplane default; the WS leg lets a client
 	// reach the CP over an SSH-forwarded TCP port when the UDP port isn't routable.
+	// It logs through peerLogger: any packet, also one of no connection, can make it log.
 	var ep objproto.Endpoint
 	if *wsPort > 0 {
 		mux := http.NewServeMux()
 		ds, err := transport.UDPWebsocketDualStackEndpoint(transport.UDPWebsocketDualStackConfig{
-			Logger:  logger,
+			Logger:  peerLogger,
 			UDPBind: netip.AddrPortFrom(netip.Addr{}, uint16(*port)), // every address, as before
 			Mux:     mux,
-			WS:      transport.WebSocketConfig{Logger: logger, Path: demo.WebSocketPath, Mode: objproto.EndpointModeServer},
+			WS:      transport.WebSocketConfig{Logger: peerLogger, Path: demo.WebSocketPath, Mode: objproto.EndpointModeServer},
 		})
 		if err != nil {
 			return err
@@ -658,7 +659,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			}
 		})
 	} else {
-		ep, err = transport.UDPEndpoint(logger, netip.AddrPortFrom(netip.Addr{}, uint16(*port)), objproto.EndpointModeServer)
+		ep, err = transport.UDPEndpoint(peerLogger, netip.AddrPortFrom(netip.Addr{}, uint16(*port)), objproto.EndpointModeServer)
 		if err != nil {
 			return err
 		}
