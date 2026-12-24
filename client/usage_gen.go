@@ -321,7 +321,7 @@ var ResourceSpecs = []ResourceSpec{
 	}},
 	{Command: "logs", Actions: []ActionSpec{
 		{Command: "stream", Stream: true, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
-		{Command: "tail", Stream: false, Description: "Tail the newest buffered log lines from the fleet's processes (each keeps ~200, and apart from those ~100 about peers' requests and ~150 change records). Investigate errors, 'why did X happen', or recent events. Filter with level (minimum, e.g. warn), contains (substring), common_name (a node CN / '<type>/*' / 'cp'; empty = every source). Entries are NEWEST FIRST; older lines beyond the size cap are dropped, so narrow the filters instead of raising lines.", Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}, {Name: "level", Type: "string", Default: ""}, {Name: "contains", Type: "string", Default: ""}, {Name: "lines", Type: "uint32", Default: "50"}}},
+		{Command: "tail", Stream: false, Description: "Tail the newest buffered log lines from the fleet's processes (each keeps ~200, and apart from those ~100 about peers' requests and ~150 change records). Investigate errors, 'why did X happen', or recent events. Filter with level (minimum, e.g. warn), contains (substring), common_name ('<type>/<node>' as in popcache/node1, '<node>' for every type on that node, '<type>/*', or the full common_name from node_list; the type is popcache, l4lb, ..., never <node>.<type>; 'cp' = the control plane, 'monitor' = the monitoring agent; empty = every source). Entries are NEWEST FIRST; older lines beyond the size cap are dropped, so narrow the filters instead of raising lines.", Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}, {Name: "level", Type: "string", Default: ""}, {Name: "contains", Type: "string", Default: ""}, {Name: "lines", Type: "uint32", Default: "50"}}},
 		{Command: "set-level", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}, {Name: "level", Type: "string", Default: ""}}},
 		{Command: "get-level", Stream: false, Args: []ArgSpec{{Name: "node", Type: "string", Default: ""}}},
 	}},
@@ -546,7 +546,7 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}, {Name: "file", Type: "string", Default: ""}}},
 	}},
 	{Command: "stats", Actions: []ActionSpec{
-		{Command: "get", Stream: false, Description: "Get a node's reported stats snapshot (load, request counts, cache) by common_name (default '*' = all nodes). Use for 'how loaded is X', throughput, or cache detail.", Args: []ArgSpec{{Name: "common_name", Type: "string", Default: "*"}}},
+		{Command: "get", Stream: false, Description: "Get a node's reported stats snapshot (load, request counts, cache) by common_name ('<type>/<node>' as in popcache/node1, '<node>' for every type on that node, '<type>/*', or the full common_name from node_list; the type is popcache, l4lb, ..., never <node>.<type>; default '*' = all nodes). Use for 'how loaded is X', throughput, or cache detail.", Args: []ArgSpec{{Name: "common_name", Type: "string", Default: "*"}}},
 		{Command: "watch", Stream: true, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: "*"}, {Name: "interval", Type: "time.Duration", Default: "5s"}}},
 		{Command: "transfer-state", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},
 		{Command: "scrape-metrics", Stream: false, Args: []ArgSpec{{Name: "common_name", Type: "string", Default: ""}}},

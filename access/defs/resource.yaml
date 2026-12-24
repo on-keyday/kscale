@@ -124,7 +124,7 @@ resources:
       description: Stream structured logs from a dataplane node (or the control plane)
       command_name: logs
       monitor:
-          tail: "Tail the newest buffered log lines from the fleet's processes (each keeps ~200, and apart from those ~100 about peers' requests and ~150 change records). Investigate errors, 'why did X happen', or recent events. Filter with level (minimum, e.g. warn), contains (substring), common_name (a node CN / '<type>/*' / 'cp'; empty = every source). Entries are NEWEST FIRST; older lines beyond the size cap are dropped, so narrow the filters instead of raising lines."
+          tail: "Tail the newest buffered log lines from the fleet's processes (each keeps ~200, and apart from those ~100 about peers' requests and ~150 change records). Investigate errors, 'why did X happen', or recent events. Filter with level (minimum, e.g. warn), contains (substring), common_name ('<type>/<node>' as in popcache/node1, '<node>' for every type on that node, '<type>/*', or the full common_name from node_list; the type is popcache, l4lb, ..., never <node>.<type>; 'cp' = the control plane, 'monitor' = the monitoring agent; empty = every source). Entries are NEWEST FIRST; older lines beyond the size cap are dropped, so narrow the filters instead of raising lines."
       kind: resource
       rpc_service: true
       actions:
@@ -2783,7 +2783,7 @@ resources:
       description: Dataplane stats (reported snapshot / stream) + transfer state
       command_name: stats
       monitor:
-          get: "Get a node's reported stats snapshot (load, request counts, cache) by common_name (default '*' = all nodes). Use for 'how loaded is X', throughput, or cache detail."
+          get: "Get a node's reported stats snapshot (load, request counts, cache) by common_name ('<type>/<node>' as in popcache/node1, '<node>' for every type on that node, '<type>/*', or the full common_name from node_list; the type is popcache, l4lb, ..., never <node>.<type>; default '*' = all nodes). Use for 'how loaded is X', throughput, or cache detail."
       kind: resource
       rpc_service: true
       actions:

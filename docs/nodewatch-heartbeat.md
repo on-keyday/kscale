@@ -51,7 +51,7 @@ to `--interval` and a round later than `--heartbeat-every`. The first comes afte
 Raise the alarm when none has arrived for `--heartbeat-every` + 2 × (`--interval` + the
 longest round). That allows for one failed attempt; one that is lost although the command
 exited 0 costs another `--heartbeat-every`. A round takes minutes with a slow model, and
-the edge pass may add 15. Judge by when a heartbeat arrived, not by
+the edge pass may add 15, and so may the memory consolidation (`--consolidate-every`). Judge by when a heartbeat arrived, not by
 the times in it, which are of the clock of nodewatch's host. The receiver must also raise
 the alarm when it has never seen one.
 

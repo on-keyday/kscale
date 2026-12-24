@@ -75,14 +75,18 @@ func (s *fakeMemoryStore) write(e MemoryEntry) {
 	s.entries[e.Name] = e
 }
 
-func (s *fakeMemoryStore) Delete(ctx context.Context, name string) error {
+func (s *fakeMemoryStore) Delete(ctx context.Context, name string, revision uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.agentOnly && !strings.HasPrefix(name, "agent/") {
 		return errors.New("permission denied")
 	}
-	if _, ok := s.entries[name]; !ok {
+	cur, ok := s.entries[name]
+	if !ok {
 		return fmt.Errorf("%q not found", name)
+	}
+	if err := desiredstate.CheckPrecondition("agent_memory", name, ok, cur.Revision, revision, false); err != nil {
+		return err
 	}
 	delete(s.entries, name)
 	return nil
@@ -139,13 +143,17 @@ func TestMemoryPromptBlock(t *testing.T) {
 		t.Fatalf("operator note not labelled:\n%s", block)
 	}
 
-	m.PromptBytes = len(block) - 5
+	// Without room for every text, the oldest finding is left with its name.
+	long := MemoryEntry{Name: "agent/old", Text: strings.Repeat("old finding ", 30), Writer: "edge", VerifiedAt: "2026-11-01T00:00:00Z"}
+	store.write(long)
+	m.PromptBytes = len(block) + 100
 	short := m.PromptBlock(context.Background())
 	if len(short) > m.PromptBytes {
 		t.Fatalf("block %d bytes over budget %d", len(short), m.PromptBytes)
 	}
-	if !strings.Contains(short, "op/dns") || strings.Contains(short, "agent/old") || !strings.Contains(short, "omitted") {
-		t.Fatalf("budget should drop the oldest agent finding first and say so:\n%s", short)
+	if !strings.Contains(short, "op/dns") || !strings.Contains(short, "new finding") || strings.Contains(short, "old finding") ||
+		!strings.Contains(short, "by name only (1; recall gives the text): agent/old\n") {
+		t.Fatalf("budget should leave the oldest agent finding its name only:\n%s", short)
 	}
 }
 
@@ -261,7 +269,6 @@ func TestConsolidateKeepsOperatorNotes(t *testing.T) {
 	reg := NewRegistry()
 	reg.AddAll(mem.Tools())
 	consolidator := NewAgent(model, reg, 6, testLogger())
-	consolidator.Preamble = mem.PromptBlock
 	sink := &recordSink{}
 	m := &Monitor{Alerter: NewAlerter(), Sink: sink, Logger: testLogger(), Memory: mem, Consolidator: consolidator}
 
@@ -277,7 +284,7 @@ func TestConsolidateKeepsOperatorNotes(t *testing.T) {
 	if len(model.systems) == 0 || model.systems[0] == systemPrompt || !strings.Contains(model.systems[0], "consolidat") {
 		t.Fatalf("consolidation did not run with its own prompt: %q", model.systems)
 	}
-	if len(sink.got) != 1 || !strings.Contains(sink.got[0].Text, "forgot agent/b") || !strings.Contains(sink.got[0].Text, "agent/stale/op/dns") {
+	if len(sink.got) != 1 || !strings.Contains(sink.got[0].Text, "forgot agent/b (was: s2 renewal noise again)") || !strings.Contains(sink.got[0].Text, "agent/stale/op/dns") {
 		t.Fatalf("want one consolidation notice, got %+v", sink.got)
 	}
 }

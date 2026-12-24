@@ -130,20 +130,29 @@ func (a *Agent) Run(ctx context.Context) error {
 	return a.RunWith(ctx, systemPrompt, userPrompt)
 }
 
-// RunWith is Run with another system and user prompt (the memory consolidation
-// run). The Preamble, if any, follows the system prompt.
+// RunWith is Run with another system and user prompt (the edge pass). The Preamble, if any, follows the system prompt.
 func (a *Agent) RunWith(ctx context.Context, system, user string) error {
-	ctx = withCallLog(ctx)
-	content := a.systemContent(system)
+	preamble := ""
 	if a.Preamble != nil {
-		content += "\n" + a.Preamble(ctx)
+		preamble = a.Preamble(ctx)
+	}
+	_, err := a.runWith(ctx, system, user, preamble)
+	return err
+}
+
+// runWith is RunWith with the text that follows the system prompt given. finished is
+// false when the run used up maxSteps without a final answer.
+func (a *Agent) runWith(ctx context.Context, system, user, preamble string) (finished bool, err error) {
+	content := a.systemContent(system)
+	if preamble != "" {
+		content += "\n" + preamble
 	}
 	msgs := []chatMessage{
 		{Role: "system", Content: content},
 		{Role: "user", Content: user},
 	}
-	_, _, _, err := a.runTurn(ctx, msgs, nil)
-	return err
+	_, final, _, err := a.runTurn(withCallLog(ctx), msgs, nil)
+	return final != nil, err
 }
 
 // emitFunc observes one step event of a turn as it happens. kind is

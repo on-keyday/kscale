@@ -36,6 +36,13 @@ type Monitor struct {
 	// goes to the operator as one notice. Consolidator is the agent Consolidate runs.
 	Memory       *Memory
 	Consolidator *Agent
+	// ConsolidateTimeout bounds one Consolidate; 0 = DefaultConsolidateTimeout.
+	ConsolidateTimeout time.Duration
+	// consolidateTurn is the last consolidation run (numbered by consolidateSeq) that
+	// was given a note, by the note's name. In memory only.
+	consolidateTurn map[string]int
+	consolidateSeq  int
+
 	// MetricsScrape, if set, reads metricsgw's exposition for CheckMetrics.
 	MetricsScrape func(context.Context) (string, error)
 	// Egress, if set, judges the nodes' send rates in the same exposition; it needs
@@ -89,7 +96,7 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 	}
 	agentErr := m.Agent.Run(ctx)
 	m.send(ctx, m.Alerter.Plan(now(), findings))
-	m.sendMemoryChanges(ctx, "nodewatch: memory updated")
+	m.sendMemoryChanges(ctx, "nodewatch: memory updated", "")
 	m.Heartbeat.passDone(start, now(), findings, agentErr)
 	return agentErr
 }
@@ -110,53 +117,38 @@ func (m *Monitor) send(ctx context.Context, notices []Notice) {
 	m.Heartbeat.setUndelivered(sendAlerts, undelivered)
 }
 
-const consolidatePrompt = `You are nodewatch, consolidating the shared memory of the kscale monitoring
-agents (you and the edge agent). This run does not monitor: it only tidies the
-memory shown below, so later runs start from notes that are few, current and right.
-- Merge agent notes that say the same thing: remember one, forget the others.
-- Check agent notes against the current state with the read-only tools; rewrite
-  (remember under the same name) or forget the ones it contradicts, and call verify
-  on the ones you confirmed — with the evidence, the tool you called and what it
-  showed (that leaves the text as it is). A note you could not check, leave alone.
-- Strip dates and "still true as of ..." phrasing from notes: when a note was last
-  checked is tracked separately.
-- Operator notes (op/) are not yours to change. If one looks outdated, remember a
-  note named stale/<its name> saying why; the operator decides.
-Finish with a one-line summary of what you changed.`
-
-const consolidateUser = `Consolidate the shared memory now.`
-
-// Consolidate runs the memory consolidation (Consolidator, with its own prompt) and
-// sends what it changed as one notice. Like a pass, it must not run concurrently.
-func (m *Monitor) Consolidate(ctx context.Context) error {
-	if m.Memory == nil || m.Consolidator == nil {
-		return nil
-	}
-	err := m.Consolidator.RunWith(ctx, consolidatePrompt, consolidateUser)
-	m.sendMemoryChanges(ctx, "nodewatch: memory consolidated")
-	return err
-}
-
-// sendMemoryChanges sends what the memory gained or lost since the last notice;
-// undelivered changes are kept for the next one.
-func (m *Monitor) sendMemoryChanges(ctx context.Context, title string) {
+// sendMemoryChanges sends head, if any, and what the memory gained or lost since the last
+// notice; undelivered changes are kept for the next one, head is not. Without either there
+// is no notice.
+func (m *Monitor) sendMemoryChanges(ctx context.Context, title, head string) {
 	if m.Memory == nil {
 		return
 	}
 	changes := m.Memory.TakeChanges()
-	if len(changes) == 0 {
+	if len(changes) == 0 && head == "" {
 		return
 	}
-	lines := make([]string, len(changes))
-	for i, c := range changes {
-		lines[i] = "- " + c
+	var lines []string
+	if head != "" {
+		m.Logger.Info(title, "result", head, "changes", len(changes))
+		if len(changes) == 0 {
+			head += "; no changes"
+		}
+		lines = append(lines, head)
+	}
+	for _, c := range changes {
+		// Whole in the log: the notice may have no room for all of them.
+		m.Logger.Info("nodewatch: memory change", "change", c)
+		lines = append(lines, "- "+c)
 	}
 	n := Notice{Level: "info", Title: title, Text: m.Alerter.noticeText(lines, 0, "")}
 	if err := m.Sink.Send(ctx, redactSources(n, m.sources)); err != nil {
-		m.Logger.Error("nodewatch: memory notice not delivered; retrying next pass", "error", err)
-		m.Memory.putBack(changes)
+		m.Logger.Error("nodewatch: memory notice not delivered; its changes are sent again next pass", "changes", len(changes), "error", err)
 		m.Heartbeat.DeliveryFailed(err)
-		m.Heartbeat.setUndelivered(sendMemory, 1)
+		if len(changes) > 0 {
+			m.Memory.putBack(changes)
+			m.Heartbeat.setUndelivered(sendMemory, 1)
+		}
 		return
 	}
 	m.Heartbeat.setUndelivered(sendMemory, 0)

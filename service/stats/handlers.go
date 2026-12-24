@@ -158,15 +158,30 @@ const SelfMetricsTarget = "controlplane"
 
 var _ pb.StatsServiceServer = (*Handlers)(nil)
 
-func (h *Handlers) snapshot(commonName string) *pbstat.StatBatch {
-	if commonName == "" || commonName == "*" {
-		return h.Cache.All()
+// snapshot returns the latest batches of the nodes selector matches: "" or "*" for all,
+// else what dpbroker.ResolveAll takes. It is an error when no connected node matches.
+func (h *Handlers) snapshot(selector string) (*pbstat.StatBatch, error) {
+	if selector == "" || selector == "*" {
+		return h.Cache.All(), nil
 	}
-	return h.Cache.Get(commonName)
+	peers, err := h.Broker.ResolveAll(selector)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(peers))
+	for i, p := range peers {
+		names[i] = p.CommonName()
+	}
+	sort.Strings(names)
+	out := &pbstat.StatBatch{}
+	for _, n := range slices.Compact(names) {
+		out.Stats = append(out.Stats, h.Cache.Get(n).Stats...)
+	}
+	return out, nil
 }
 
 func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceStatsActionGetArgsDTO) (*pbstat.StatBatch, error) {
-	return h.snapshot(req.CommonName), nil
+	return h.snapshot(req.CommonName)
 }
 
 func (h *Handlers) Watch(ctx context.Context, req *pbaccess.ResourceStatsActionWatchArgsDTO, stream *pb.StatsServiceWatchServerStream) error {
@@ -177,7 +192,11 @@ func (h *Handlers) Watch(ctx context.Context, req *pbaccess.ResourceStatsActionW
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if err := stream.Send(h.snapshot(req.CommonName)); err != nil {
+		batch, err := h.snapshot(req.CommonName)
+		if err != nil {
+			batch = &pbstat.StatBatch{} // the node may (re)connect while the stream is open
+		}
+		if err := stream.Send(batch); err != nil {
 			return err
 		}
 		select {
