@@ -2019,6 +2019,7 @@ message ResourceVipActionApplyResponseDTO {
     repeated string applied_on = 3;
     bool port_filter = 4;
     string dns_withheld = 5;
+    repeated string withheld_from = 6;
 }
 
 message ResourceVipActionDeleteResponseDTO {
@@ -2031,6 +2032,7 @@ message ResourceVipActionGetResponseDTO {
     repeated string applied_on = 3;
     bool port_filter = 4;
     string dns_withheld = 5;
+    repeated string withheld_from = 6;
 }
 
 message ResourceVipActionListResponseDTO {

@@ -481,7 +481,7 @@ func permit(port string) string { return "permit tcp any host 203.0.113.10 eq " 
 
 func newTestClient(r *fakeRouter) *Client {
 	c := NewClient("", "", "")
-	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
+	c.SetVIP(netip.MustParseAddr("203.0.113.10"))
 	c.dial = func() (session, error) {
 		if r.lockout && r.configs > 0 {
 			return nil, errors.New("connection refused")
@@ -512,6 +512,33 @@ func (r *fakeRouter) want(t *testing.T, what, acl string, inUse, saved []string,
 	t.Helper()
 	if !slices.Equal(r.acl[acl], inUse) || !slices.Equal(r.saved[acl], saved) || r.reload != reload {
 		t.Errorf("%s: %s in use %q, saved %q, reload %q; want %q, %q, %q", what, acl, r.acl[acl], r.saved[acl], r.reload, inUse, saved, reload)
+	}
+}
+
+// The ACLs are IPv4: an IPv6 VIP told after or before the IPv4 one takes no permit of the
+// IPv4 one away and adds none, and its deletion leaves the IPv4 one as well.
+func TestSyncACLIgnoresIPv6VIP(t *testing.T) {
+	v4, v6 := netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("2001:db8::10")
+	for _, c := range []struct {
+		name string
+		tell func(*Client)
+	}{
+		{"IPv4, IPv6", func(c *Client) { c.SetVIP(v4); c.SetVIP(v6) }},
+		{"IPv6, IPv4", func(c *Client) { c.SetVIP(v6); c.SetVIP(v4) }},
+		{"IPv6 deleted", func(c *Client) { c.SetVIP(v4); c.SetVIP(v6); c.RemoveVIP(v6) }},
+	} {
+		r := newFakeRouter()
+		r.acl["acl1"] = []string{permit("80"), permit("443")}
+		cl := newTestClient(r)
+		cl.VIP = nil
+		c.tell(cl)
+		diff, err := cl.SyncACL("acl1", []*pb.PortInfo{{Port: 443, Protocol: "tcp"}, {Port: 8443, Protocol: "tcp"}}, true, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !slices.Equal(diff.Add, []string{permit("8443")}) || !slices.Equal(diff.Remove, []string{"no " + permit("80")}) {
+			t.Errorf("%s: add %q, remove %q", c.name, diff.Add, diff.Remove)
+		}
 	}
 }
 
@@ -907,7 +934,7 @@ func TestSyncACLDropsSuperseded(t *testing.T) {
 	}
 
 	r := newFakeRouter()
-	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
+	c.SetVIP(netip.MustParseAddr("203.0.113.10"))
 	c.dial = func() (session, error) { return r, nil }
 	c.mu.Lock() // a sync under way
 	done := make(chan error)

@@ -66,6 +66,9 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 			w.Printf("%q\n", "errors")
 		}
 		w.Printf("%q\n", "log/slog")
+		if rec.IPv6 != nil {
+			w.Printf("%q\n", "net/netip")
+		}
 		w.Printf("%q\n", "time")
 		w.Printf("\n")
 		w.Printf("%q\n", "github.com/on-keyday/kscale/dpbroker")
@@ -137,8 +140,14 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 				itemLog = "item." + keyCamel
 			}
 			w.Printf("var pushErr error\n")
+			if rec.IPv6 != nil {
+				w.Printf("withheld := map[string]string{}\n")
+			}
 			w.Printf("for _, item := range items {\n")
 			w.Indented(func(w *Writer) {
+				if rec.IPv6 != nil {
+					emitIPv6Item(w, r, reqArgs)
+				}
 				w.Printf("if _, err := c.%s(ctx, &%s{%s}); err != nil {\n", rec.Method, reqType, reqArgs)
 				w.Indented(func(w *Writer) {
 					w.Printf("logger.Error(%q, \"item\", %s, \"error\", err)\n", "reconcile "+r.Name+": "+rec.Method+" failed", itemLog)
@@ -152,6 +161,9 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 			}
 			if rec.RemoveDeleted != nil {
 				emitRemoveDeleted(w, r)
+			}
+			if rec.IPv6 != nil {
+				w.Printf("status.SetWithheld(%q, p.CommonName(), gen, withheld)\n", r.Name)
 			}
 			w.Printf("status.Record(%q, p.CommonName(), gen, time.Now(), pushErr)\n", r.Name)
 		})
@@ -279,6 +291,31 @@ func emitPrune(w *Writer, r *ResourceTemplate, keyType string) {
 			w.Printf("}\n")
 		})
 		w.Printf("}\n")
+	})
+	w.Printf("}\n")
+}
+
+// emitIPv6Item generates the push of an item whose key is an IPv6 address (inside the
+// loop over the items). An agent without the rpc is not an error: it would keep node_run
+// from starting the node, which serves the IPv4 items.
+func emitIPv6Item(w *Writer, r *ResourceTemplate, reqArgs string) {
+	rec := r.Schema.Reconcile
+	key := "item." + toCamelCase(r.Schema.Key)
+	w.Printf("if a, err := netip.ParseAddr(%s); err == nil && a.Is6() {\n", key)
+	w.Indented(func(w *Writer) {
+		w.Printf("_, err := c.%s(ctx, &pb.%s%sRequest{%s})\n", rec.IPv6.Method, rec.Service, rec.IPv6.Method, reqArgs)
+		w.Printf("if isUnimplemented(err) {\n")
+		w.Indented(func(w *Writer) {
+			w.Printf("logger.Warn(%q, \"node\", p.CommonName(), \"item\", %s)\n", "reconcile "+r.Name+": the agent predates "+rec.IPv6.Method+"; the item is withheld from it", key)
+			w.Printf("withheld[%s] = %q\n", key, "the agent predates "+rec.IPv6.Method+": update it")
+		})
+		w.Printf("} else if err != nil {\n")
+		w.Indented(func(w *Writer) {
+			w.Printf("logger.Error(%q, \"item\", %s, \"error\", err)\n", "reconcile "+r.Name+": "+rec.IPv6.Method+" failed", key)
+			w.Printf("pushErr = err\n")
+		})
+		w.Printf("}\n")
+		w.Printf("continue\n")
 	})
 	w.Printf("}\n")
 }

@@ -106,6 +106,17 @@ see the package comment of `desiredstate`.
   one it never had. The drift warning for `vip` names the nodes that still report it. The VIP
   goes when the agent is updated, if it was deleted under a control plane that remembers
   deletions; if not, apply it and delete it again.
+- **An IPv6 VIP and a rollback.** A control plane sends an IPv6 VIP by `UpdateIpv6Vip` and
+  withholds it from an agent without that: `vip apply` fails with the names of those nodes,
+  though the VIP is stored and in use on the others, and `withheld_from` in `vip get` lists
+  them. An l4lb that has the VIP sends its packets to the listed nodes too, where they are
+  lost: update those agents, or delete the VIP. With an IPv6 VIP declared, update the agents
+  before the control plane, or one that restarts in between does not get the VIP.
+  Two cases get around the withholding. An older control plane sends the IPv6 VIP to every
+  agent by `UpdateVip`: an older net agent can then take the IPv4 VIP off its node, and an
+  older router agent remove the ACL entries for it. And an older net agent that finds the IPv6
+  VIP in its checkpoint restores it when no control plane is reachable, with the same effect
+  on its node. So delete the IPv6 VIP before rolling back either side.
 - **Private files.** `SendFile.private` is a plain field too: an older agent writes a private
   key with the mode of any other file.
 - **A client whose key is in a TPM.** Its certificate has a P-256 key, which a control plane

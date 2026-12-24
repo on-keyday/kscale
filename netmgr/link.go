@@ -118,6 +118,22 @@ func (m *VIPManager) reconcileSit(logger *slog.Logger) error {
 	return err
 }
 
+// RetrySit reconciles the tunnels of the IPv6 VIP again if that failed the last time, for
+// a cause that may have gone, as a missing sit module. The control plane sends the fronts
+// again only when they change or the agent reconnects.
+func (m *VIPManager) RetrySit(logger *slog.Logger) {
+	m.mgrLock.Lock()
+	defer m.mgrLock.Unlock()
+	if !m.sitFailed || !m.LocalAddr.IsValid() || m.desired == nil {
+		return
+	}
+	if err := m.reconcileSit(logger); err != nil {
+		logger.Warn("The tunnels of the IPv6 VIP still fail", "error", err)
+		return
+	}
+	logger.Info("The tunnels of the IPv6 VIP are in place after a retry")
+}
+
 // AppliedVIPs returns the VIPs the node takes packets for: those put on the VIP
 // device, the IPv6 one only if the last reconcile of its tunnels succeeded.
 func (m *VIPManager) AppliedVIPs() []netip.Addr {

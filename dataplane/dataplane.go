@@ -1330,6 +1330,12 @@ func (s *dpService) UpdateVip(ctx context.Context, req *pb.DataplaneServiceUpdat
 	return &wkt.Empty{}, s.apply(fieldVips, func() error { return s.hooks.UpdateVip(vip, req.IcmpEcho) }, func(c *AppliedConfig) { c.setVip(vip, req.IcmpEcho) })
 }
 
+// UpdateIpv6Vip is UpdateVip under a name that agents which mishandle an IPv6 VIP do not
+// have. UpdateVip takes one too: an older control plane sends it there.
+func (s *dpService) UpdateIpv6Vip(ctx context.Context, req *pb.DataplaneServiceUpdateIpv6VipRequest) (*wkt.Empty, error) {
+	return s.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: req.Vip, IcmpEcho: req.IcmpEcho})
+}
+
 // RemoveVips takes deleted VIPs off the node and out of its checkpoint. One that fails
 // does not keep the others.
 func (s *dpService) RemoveVips(ctx context.Context, req *pb.DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error) {

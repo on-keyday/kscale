@@ -74,12 +74,17 @@ func (c *Controller) Stop() error {
 }
 
 // UpdateVip records the VIP and pushes it to the device Client (used as the host
-// in the ACL permit entries the RouterService syncs).
+// in the ACL permit entries the RouterService syncs). The ACLs are IPv4: an IPv6 VIP
+// is left out, and not reported as applied.
 func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb-only
+	if !vip.Is4() {
+		c.logger.Info("router: the ACLs are IPv4; what the router lets through to this VIP is not managed", "vip", vip)
+		return nil
+	}
 	c.mu.Lock()
 	c.appliedVips[vip.String()] = struct{}{}
 	c.mu.Unlock()
-	c.client.SetVIP([]netip.Addr{vip})
+	c.client.SetVIP(vip)
 	return nil
 }
 

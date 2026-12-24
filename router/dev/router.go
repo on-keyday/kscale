@@ -115,10 +115,16 @@ func (c *Client) SetConnection(host, user, pass string) error {
 	return nil
 }
 
-func (c *Client) SetVIP(vip []netip.Addr) {
+// SetVIP は、ACL の宛先にする IPv4 の VIP を vip に置き換えます。ACL は IPv4 のもの
+// (ip access-list) なので、IPv6 の VIP では何も変えません: それを基準に差分を作ると、
+// IPv4 の VIP の permit がすべて消えます。
+func (c *Client) SetVIP(vip netip.Addr) {
+	if !vip.Is4() {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.VIP = vip
+	c.VIP = []netip.Addr{vip}
 }
 
 // RemoveVIP は vip が設定されていれば外します。

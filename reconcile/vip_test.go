@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -28,6 +29,13 @@ func (a *vipAgent) UpdateVip(_ context.Context, req *pb.DataplaneServiceUpdateVi
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls = append(a.calls, "+"+req.Vip)
+	return &wkt.Empty{}, nil
+}
+
+func (a *vipAgent) UpdateIpv6Vip(_ context.Context, req *pb.DataplaneServiceUpdateIpv6VipRequest) (*wkt.Empty, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls = append(a.calls, fmt.Sprintf("+%s(IPv6,%v)", req.Vip, req.IcmpEcho))
 	return &wkt.Empty{}, nil
 }
 
@@ -121,5 +129,60 @@ func TestVipDeletionOldAgent(t *testing.T) {
 	}
 	if err := status.NodeError("vip", cn); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// preIPv6Registry registers the methods of an agent from before UpdateIpv6Vip.
+type preIPv6Registry struct{ rpc.Registry }
+
+func (r preIPv6Registry) RegisterMethod(service, method string, h rpc.MethodHandler) {
+	if method != "UpdateIpv6Vip" {
+		r.Registry.RegisterMethod(service, method, h)
+	}
+}
+
+// An IPv6 VIP goes to an agent that knows UpdateIpv6Vip, and never by UpdateVip: an older
+// agent may drop its IPv4 VIP for it. That agent gets the IPv4 one, has no error, which
+// would keep the node from being started, and apply names it.
+func TestIPv6VipIsWithheldFromOldAgents(t *testing.T) {
+	ctx, logger := t.Context(), slog.New(slog.DiscardHandler)
+	const cn, oldCN = "n1.net.dp.system.example", "n2.net.dp.system.example"
+	b, store, status := dpbroker.New(), vip.NewStore(), NewStatus()
+	h := &vip.Handlers{Store: store, Withheld: func(v string) []string { return status.Withheld("vip", v) },
+		ConfirmPush: func(gen uint64) error { return status.ResourceErrorSince("vip", gen) }}
+	Vip(ctx, store, b, status, logger)
+	a, old := &vipAgent{}, &vipAgent{}
+	servePeer(t, b, "net", cn, func(mgr *rpc.RPCManager) { pb.RegisterDataplaneServiceServer(mgr, a) })
+	servePeer(t, b, "net", oldCN, func(mgr *rpc.RPCManager) {
+		pb.RegisterDataplaneServiceServer(preIPv6Registry{mgr}, old)
+	})
+	if _, err := h.Apply(ctx, &pbaccess.ResourceVipActionApplyArgsDTO{Vip: "192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	a.take()
+	old.take()
+	const v6 = "2001:db8::1"
+	_, err := h.Apply(ctx, &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v6, IcmpEcho: true})
+	if err == nil || !strings.Contains(err.Error(), "withheld from 1 node(s): "+oldCN) {
+		t.Errorf("apply says %v, want the old node", err)
+	}
+	if got, want := a.take(), "+192.0.2.1 +2001:db8::1(IPv6,true)"; got != want {
+		t.Errorf("pushed %q, want %q", got, want)
+	}
+	if got := old.take(); got != "+192.0.2.1" {
+		t.Errorf("pushed %q to the old agent, want the IPv4 VIP alone", got)
+	}
+	if err := status.NodeError("vip", oldCN); err != nil {
+		t.Errorf("the old node has an error: %v", err)
+	}
+	got, err := h.Get(ctx, &pbaccess.ResourceVipActionGetArgsDTO{Vip: v6})
+	if err != nil || len(got.WithheldFrom) != 1 || !strings.HasPrefix(got.WithheldFrom[0], oldCN+": ") {
+		t.Errorf("withheld_from %v (%v), want %s", got.WithheldFrom, err, oldCN)
+	}
+	if _, err := h.Delete(ctx, &pbaccess.ResourceVipActionDeleteArgsDTO{Vip: v6}); err != nil {
+		t.Fatal(err)
+	}
+	if w := status.Withheld("vip", v6); len(w) != 0 {
+		t.Errorf("still withheld after the deletion: %v", w)
 	}
 }

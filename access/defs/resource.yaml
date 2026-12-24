@@ -2110,6 +2110,8 @@ resources:
               request_fields:
                   - {from: vip, to: vip}
                   - {from: icmp_echo, to: icmp_echo}
+              # an agent from before this rpc may drop the IPv4 VIP for an IPv6 one
+              ipv6: {method: UpdateIpv6Vip}
               # deletion: UpdateVip only adds, so the VIPs known to have been deleted
               # (the store's Deleted) go in a RemoveVips after them.
               remove_deleted: {method: RemoveVips, request_field: vips}
@@ -2145,6 +2147,11 @@ resources:
               # not told so. reconcile.VipHealth.
               - name: dns_withheld
                 type: string
+                readonly: true
+              # status (observed): "<node>: <reason>" for each connected node that this VIP
+              # is not sent to, because its agent cannot take an IPv6 VIP.
+              - name: withheld_from
+                type: "[]string"
                 readonly: true
     # interface: the host interface each dataplane node binds to — l4lb attaches its
     # XDP balancer there; popcache records it as its serving interface so the control

@@ -95,6 +95,11 @@ message DataplaneServiceUpdateVipRequest {
     bool icmp_echo = 2;
 }
 
+message DataplaneServiceUpdateIpv6VipRequest {
+    string vip = 1;
+    bool icmp_echo = 2; // as in DataplaneServiceUpdateVipRequest
+}
+
 // RemoveVips names VIPs that were deleted (the vip resource): the node stops serving
 // those it still has. UpdateVip only adds, and a VIP that the control plane merely does
 // not name may be one it lost, so a node drops none for being absent. A VIP the node
@@ -461,6 +466,11 @@ service DataplaneService {
     rpc RemoveDir(DataplaneServiceRemoveDirRequest) returns (google.protobuf.Empty);
     rpc GetTransferState(google.protobuf.Empty) returns (DataplaneServiceGetTransferStateResponse);
     rpc UpdateVip(DataplaneServiceUpdateVipRequest) returns (google.protobuf.Empty);
+    // UpdateIpv6Vip is UpdateVip for an IPv6 VIP. An RPC of its own, because agents from
+    // before it may take an IPv6 VIP for the replacement of the IPv4 one: the net agent
+    // took the IPv4 VIP off lo, the router agent removed the ACL entries for it. An older
+    // agent answers Unimplemented and changes nothing: the VIP counts as withheld from it.
+    rpc UpdateIpv6Vip(DataplaneServiceUpdateIpv6VipRequest) returns (google.protobuf.Empty);
     // RemoveVips is sent after the UpdateVips of the desired VIPs, so a node that has
     // one VIP per address family has moved to the one that is left by then. An older
     // agent answers Unimplemented and keeps the VIP: logged, not an error.

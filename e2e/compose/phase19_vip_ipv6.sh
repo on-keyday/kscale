@@ -5,7 +5,7 @@
 #
 # Checks:
 #   - before it, the node has no sit tunnel;
-#   - with it, popcache answers on the IPv6 VIP 3/3, and still on the IPv4 VIP;
+#   - with it, popcache answers 200 on the IPv6 VIP 3/3, and still on the IPv4 VIP;
 #   - the net agent reports both VIPs;
 #   - after `vip delete` of the IPv6 one, no node reports it, has it in its checkpoint or
 #     on lo, its tunnel is gone, it does not answer, and the IPv4 VIP still does.
@@ -30,6 +30,20 @@ sits() { ex popcache "ip -o link show type sit | grep -v sit0 | wc -l" | tr -d '
 
 sh ./phase3_dummy.sh
 
+# An origin that answers 200: without one popcache answers 502, as it does when it is broken.
+$DC exec -T popcache sh -c 'cat > /origin.sh && chmod +x /origin.sh' <<'EOF'
+#!/bin/sh
+while read -r line && [ "$line" != "$(printf '\r')" ]; do :; done
+printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\r\norigin-ok\n'
+EOF
+$DC exec -d popcache nc -lk -s 127.0.0.1 -p 8099 -e /origin.sh
+must --resource popcache-config --op apply --name default --origin http://127.0.0.1:8099
+i=0
+until [ "$(get $VIP)" = 200 ]; do
+	i=$((i+1)); [ $i -gt 20 ] && fail "the IPv4 VIP does not answer 200 before the IPv6 one is there"
+	sleep 1
+done
+
 [ "$(sits)" = 0 ] || fail "sit tunnels on the node without an IPv6 VIP"
 
 n=3
@@ -52,11 +66,11 @@ res=0
 ok=0
 for i in 1 2 3; do
 	code=$(get "[$VIP6]"); echo "try $i: HTTP $code"
-	[ -n "$code" ] && [ "$code" != 000 ] && ok=$((ok+1))
+	[ "$code" = 200 ] && ok=$((ok+1))
 done
 [ $ok -eq 3 ] && echo "PASS: 3/3 on the IPv6 VIP answered by popcache" || { echo "FAIL: $ok/3 on the IPv6 VIP"; res=1; }
 code=$(get $VIP)
-[ -n "$code" ] && [ "$code" != 000 ] && echo "PASS: the IPv4 VIP still answers (HTTP $code)" || { echo "FAIL: the IPv4 VIP got '$code'"; res=1; }
+[ "$code" = 200 ] && echo "PASS: the IPv4 VIP still answers (HTTP $code)" || { echo "FAIL: the IPv4 VIP got '$code'"; res=1; }
 # applied_on follows the node's next stats.
 for v in $VIP $VIP6; do
 	i=0
@@ -78,7 +92,7 @@ done
 code=$(get "[$VIP6]")
 [ -z "$code" ] || [ "$code" = 000 ] && echo "PASS: the deleted VIP does not answer" || { echo "FAIL: the deleted VIP answers (HTTP $code)"; res=1; }
 code=$(get $VIP)
-[ -n "$code" ] && [ "$code" != 000 ] && echo "PASS: the IPv4 VIP answers (HTTP $code)" || { echo "FAIL: after the delete the IPv4 VIP got '$code'"; res=1; }
+[ "$code" = 200 ] && echo "PASS: the IPv4 VIP answers (HTTP $code)" || { echo "FAIL: after the delete the IPv4 VIP got '$code'"; res=1; }
 for c in l4lb net; do
 	# The files are there (the IPv4 VIP is in them) and do not name the deleted one.
 	if ex $c "cat /data/applied.$c.json" >/tmp/applied.$$ && grep -q "$VIP\"" /tmp/applied.$$ && ! grep -q "$VIP6" /tmp/applied.$$; then

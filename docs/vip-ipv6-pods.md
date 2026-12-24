@@ -51,6 +51,7 @@ left to the node, which refuses or drops them; the IPv4 VIP is not affected.
 | `ksdk_workload_netdp_in_no_pod_ip6_total` grows | the pod has no IPv6 address: it is older than the update, or the plugin could not set it (the plugin's message in containerd's log says why, for example IPv6 off in the kernel) |
 | "built before IPv6 VIPs" in the agent's log | the loaded `netdp.o` is older than this feature |
 | connections are refused, the counter does not grow | the program does not listen on IPv6 |
+| `withheld_from` in `vip get` names the node | its agent is too old to be sent an IPv6 VIP; update every agent of the node |
 
 The node needs an IPv6 route to the clients on the bound interface. Update the
 CNI plugin, the agent and `netdp.o`, in any order; IPv6 works once all three are

@@ -72339,11 +72339,12 @@ func (p *ResourceUserHierarchyAuthorityActionWatchResponseDTO) Append(w []byte) 
 }
 
 type ResourceVipActionApplyResponseDTO struct {
-	Vip         string   `json:"vip,omitempty"`
-	IcmpEcho    bool     `json:"icmp_echo,omitempty"`
-	AppliedOn   []string `json:"applied_on,omitempty"`
-	PortFilter  bool     `json:"port_filter,omitempty"`
-	DnsWithheld string   `json:"dns_withheld,omitempty"`
+	Vip          string   `json:"vip,omitempty"`
+	IcmpEcho     bool     `json:"icmp_echo,omitempty"`
+	AppliedOn    []string `json:"applied_on,omitempty"`
+	PortFilter   bool     `json:"port_filter,omitempty"`
+	DnsWithheld  string   `json:"dns_withheld,omitempty"`
+	WithheldFrom []string `json:"withheld_from,omitempty"`
 }
 
 func (p *ResourceVipActionApplyResponseDTO) Read(data io.Reader) error {
@@ -72391,6 +72392,16 @@ func (p *ResourceVipActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field DnsWithheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DnsWithheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field WithheldFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.WithheldFrom = append(p.WithheldFrom, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -72442,6 +72453,16 @@ func (p *ResourceVipActionApplyResponseDTO) ReadBuffer(data *bytes.Reader) error
 				return fmt.Errorf("field DnsWithheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DnsWithheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field WithheldFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.WithheldFrom = append(p.WithheldFrom, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -72490,6 +72511,16 @@ func (p *ResourceVipActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field DnsWithheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DnsWithheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field WithheldFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.WithheldFrom = append(p.WithheldFrom, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -72555,6 +72586,15 @@ func (p *ResourceVipActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.WithheldFrom {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceVipActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -72610,6 +72650,15 @@ func (p *ResourceVipActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.DnsWithheld))})
 		field.SetValueData([]byte(p.DnsWithheld))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.WithheldFrom {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -72677,6 +72726,17 @@ func (p *ResourceVipActionApplyResponseDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.DnsWithheld))})
 		field.SetValueData([]byte(p.DnsWithheld))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.WithheldFrom {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -72801,11 +72861,12 @@ func (p *ResourceVipActionDeleteResponseDTO) Append(w []byte) ([]byte, error) {
 }
 
 type ResourceVipActionGetResponseDTO struct {
-	Vip         string   `json:"vip,omitempty"`
-	IcmpEcho    bool     `json:"icmp_echo,omitempty"`
-	AppliedOn   []string `json:"applied_on,omitempty"`
-	PortFilter  bool     `json:"port_filter,omitempty"`
-	DnsWithheld string   `json:"dns_withheld,omitempty"`
+	Vip          string   `json:"vip,omitempty"`
+	IcmpEcho     bool     `json:"icmp_echo,omitempty"`
+	AppliedOn    []string `json:"applied_on,omitempty"`
+	PortFilter   bool     `json:"port_filter,omitempty"`
+	DnsWithheld  string   `json:"dns_withheld,omitempty"`
+	WithheldFrom []string `json:"withheld_from,omitempty"`
 }
 
 func (p *ResourceVipActionGetResponseDTO) Read(data io.Reader) error {
@@ -72853,6 +72914,16 @@ func (p *ResourceVipActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field DnsWithheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DnsWithheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field WithheldFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.WithheldFrom = append(p.WithheldFrom, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -72904,6 +72975,16 @@ func (p *ResourceVipActionGetResponseDTO) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field DnsWithheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DnsWithheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field WithheldFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.WithheldFrom = append(p.WithheldFrom, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -72952,6 +73033,16 @@ func (p *ResourceVipActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field DnsWithheld unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DnsWithheld = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field WithheldFrom unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.WithheldFrom = append(p.WithheldFrom, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -73017,6 +73108,15 @@ func (p *ResourceVipActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.WithheldFrom {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceVipActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -73072,6 +73172,15 @@ func (p *ResourceVipActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.DnsWithheld))})
 		field.SetValueData([]byte(p.DnsWithheld))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.WithheldFrom {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -73139,6 +73248,17 @@ func (p *ResourceVipActionGetResponseDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.DnsWithheld))})
 		field.SetValueData([]byte(p.DnsWithheld))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.WithheldFrom {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

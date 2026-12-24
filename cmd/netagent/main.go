@@ -33,6 +33,7 @@ import (
 
 	"github.com/on-keyday/kscale/client"
 	"github.com/on-keyday/kscale/dataplane"
+	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/internal/sigctx"
 	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/netmgr"
@@ -161,6 +162,22 @@ func (h *netHooks) UpdateRemote(remotes []stat.DestEntry) error {
 	return nil
 }
 
+// sitRetryInterval is how often tunnels of the IPv6 VIP that failed are tried again.
+const sitRetryInterval = time.Minute
+
+func (h *netHooks) retrySit(ctx context.Context) {
+	t := time.NewTicker(sitRetryInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			h.mgr.RetrySit(h.logger)
+		}
+	}
+}
+
 // Stats reports, in the lifecycle entry (readers take the first CdnAppRealtime),
 // the bound interface — so the interface resource's applied_on shows this node
 // and an l4_route can resolve to its address — and the VIPs whose packets the
@@ -200,6 +217,8 @@ func main() {
 	ctx, stop := sigctx.Context()
 	defer stop()
 
+	hooks := newNetHooks(logger)
+	safe.Go(logger, "net-retry-sit", func() { hooks.retrySit(ctx) })
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,
 		DataDir:      *dataDir,
@@ -209,7 +228,7 @@ func main() {
 		App:          "net",
 		Domain:       domain,
 		FileDir:      *fileDir,
-		Hooks:        newNetHooks(logger),
+		Hooks:        hooks,
 		Restore:      dataplane.RestoreConfig{After: *restoreAfter, MaxAge: *restoreMaxAge},
 	}, logger); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 		logger.Error("netagent exited", "error", err)

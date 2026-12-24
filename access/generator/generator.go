@@ -380,6 +380,15 @@ type ReconcileSpec struct {
 	// store knows to have been deleted (its Deleted() []string). Unlike Prune, what is
 	// merely not desired stays on the node: the control plane may have lost its state.
 	RemoveDeleted *ReconcileRemoveDeleted `json:"remove_deleted,omitempty"`
+	// IPv6, when set (multi-field broadcast only), sends an item whose key is an IPv6
+	// address by an rpc of its own, for agents that would mishandle it in Method. From an
+	// agent without that rpc the item is withheld (Status.SetWithheld).
+	IPv6 *ReconcileIPv6 `json:"ipv6,omitempty"`
+}
+
+// ReconcileIPv6 is the southbound binding for ReconcileSpec.IPv6.
+type ReconcileIPv6 struct {
+	Method string `json:"method"` // rpc with the request fields of ReconcileSpec.Method
 }
 
 // ReconcileRemoveDeleted is the southbound binding for ReconcileSpec.RemoveDeleted.

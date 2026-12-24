@@ -1294,7 +1294,29 @@ __always_inline void compute_ip_checksum(struct iphdr* ip) {
 }
 
 
-__always_inline void send_mtu_exceeded(struct xdp_md* md,const struct lb_config* config) {
+// Without a branch per byte, which the verifier would follow one by one.
+__always_inline bool ipv6_addr_is_zero(const uint8_t* addr) {
+    uint8_t any = 0;
+    for (int i = 0; i < 16; i++) {
+        any |= addr[i];
+    }
+    return any == 0;
+}
+
+// Whether an echo request or a packet that is too big can be answered to this source: not
+// to an address that is no single host's (RFC 1122 3.2.1.3 and 3.2.2, RFC 4291 2.5.2 and
+// 2.7, RFC 4443 2.4 (e.6)).
+__always_inline bool answerable_v4(uint32_t saddr) {
+    uint32_t a = ntohl(saddr);
+    return (a >> 24) != 0 && (a >> 28) != 0xe && a != 0xffffffff;
+}
+__always_inline bool answerable_v6(const uint8_t* saddr) {
+    return saddr[0] != 0xff && !ipv6_addr_is_zero(saddr);
+}
+
+// send_mtu_exceeded turns the packet into an ICMPv4 Fragmentation Needed to its source, for
+// XDP_TX. It returns false when the packet is to be dropped instead.
+__always_inline bool send_mtu_exceeded(struct xdp_md* md,const struct lb_config* config) {
     void* data = (void*)(uint64_t)md->data;
     void* data_end = (void*)(uint64_t)md->data_end;
     const int hdr_size = sizeof(struct ethhdr) + 
@@ -1304,9 +1326,12 @@ __always_inline void send_mtu_exceeded(struct xdp_md* md,const struct lb_config*
                          8;
     if (data + hdr_size > data_end) {
         debugk("ASSERTION FAILURE: packet too short for MTU exceeded response");
-        return;
+        return false;
     }
     struct ethhdr* eth = data;
+    if (!answerable_v4(((struct iphdr*)(eth + 1))->saddr)) {
+        return false;
+    }
     uint8_t tmp_mac[ETH_ALEN];
     memcpy(tmp_mac, eth->h_source, ETH_ALEN);
     memcpy(eth->h_source, eth->h_dest, ETH_ALEN);
@@ -1346,6 +1371,7 @@ __always_inline void send_mtu_exceeded(struct xdp_md* md,const struct lb_config*
     }
     int new_size = md->data_end - md->data;
     debugk("DEBUG: MTU exceeded response size adjusted from %d to %d", current_size, new_size);
+    return true;
 }
 
 #define IPV6_LEAST_MTU 1280 // RFC 8200 5
@@ -1354,11 +1380,42 @@ __always_inline void send_mtu_exceeded(struct xdp_md* md,const struct lb_config*
 #define TOO_BIG_QUOTE (IPV6_LEAST_MTU - sizeof(struct ipv6hdr) - sizeof(struct icmp6hdr))
 #define TOO_BIG_FRAME (sizeof(struct ethhdr) + IPV6_LEAST_MTU)
 
+// The Packet Too Big messages are limited by a token bucket per CPU, as RFC 4443 2.4 (f)
+// asks for: TOO_BIG_BURST at once, one more every TOO_BIG_INTERVAL_NS. Much more than its
+// example for a small device (10 and 10/s): all sources share the bucket, and one whose
+// message is left out because of another's packets sends its own again in vain. So the
+// limit bounds what this costs (about 100 Mbit/s a CPU) and no more. too_big_rate_map holds when, by bpf_ktime_get_ns(), the
+// bucket is full again. No lock: XDP programs on one CPU do not interrupt each other.
+#define TOO_BIG_INTERVAL_NS 100000ULL
+#define TOO_BIG_BURST 1000
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, uint32_t);
+  __type(value, __u64);
+} too_big_rate_map SEC(".maps");
+
+__always_inline bool too_big_take_token(void) {
+    uint32_t zero = 0;
+    __u64* full_at = bpf_map_lookup_elem(&too_big_rate_map, &zero);
+    if (!full_at) {
+        return false;
+    }
+    __u64 now = bpf_ktime_get_ns();
+    __u64 t = *full_at > now ? *full_at : now;
+    if (t - now > (TOO_BIG_BURST - 1) * TOO_BIG_INTERVAL_NS) {
+        return false;
+    }
+    *full_at = t + TOO_BIG_INTERVAL_NS;
+    return true;
+}
+
 // send_packet_too_big is send_mtu_exceeded for an IPv6 packet: it turns the packet
 // into an ICMPv6 Packet Too Big from the VIP to the packet's source, for XDP_TX. The
 // quoted packet stays where it is; the new headers go in front of it. It returns
 // false when the packet is to be dropped instead: an MTU that leaves less than 1280
-// for the inner packet cannot carry IPv6, and no source would go below that.
+// for the inner packet cannot carry IPv6, and no source would go below that; a source
+// that is no single host; or too many messages (too_big_take_token).
 __always_inline bool send_packet_too_big(struct xdp_md* md, const struct lb_config* config) {
     uint32_t mtu = config->mtu;
     if (mtu < IPV6_LEAST_MTU + sizeof(struct iphdr)) {
@@ -1367,6 +1424,10 @@ __always_inline bool send_packet_too_big(struct xdp_md* md, const struct lb_conf
     void* data = (void*)(uint64_t)md->data;
     void* data_end = (void*)(uint64_t)md->data_end;
     if (data + sizeof(struct ethhdr) + TOO_BIG_QUOTE > data_end) {
+        return false;
+    }
+    struct ipv6hdr* too_big = (struct ipv6hdr*)(data + sizeof(struct ethhdr));
+    if (!answerable_v6(too_big->saddr.s6_addr) || !too_big_take_token()) {
         return false;
     }
     struct ethhdr old_eth;
@@ -1967,25 +2028,6 @@ __always_inline bool ipv6_addr_equal(const uint8_t* addr1, const uint8_t* addr2)
     }
     return true;
 }
-// Without a branch per byte, which the verifier would follow one by one.
-__always_inline bool ipv6_addr_is_zero(const uint8_t* addr) {
-    uint8_t any = 0;
-    for (int i = 0; i < 16; i++) {
-        any |= addr[i];
-    }
-    return any == 0;
-}
-
-// Whether an echo request from this source can be answered: not from an address that
-// is no single host's (RFC 1122 3.2.1.3, RFC 4291 2.5.2 and 2.7).
-__always_inline bool answerable_v4(uint32_t saddr) {
-    uint32_t a = ntohl(saddr);
-    return (a >> 24) != 0 && (a >> 28) != 0xe && a != 0xffffffff;
-}
-__always_inline bool answerable_v6(const uint8_t* saddr) {
-    return saddr[0] != 0xff && !ipv6_addr_is_zero(saddr);
-}
-
 __always_inline uint16_t get_dest_port(void* data,void* data_end, uint8_t protocol) {
    if ((void*)data + sizeof(struct transport_header) > data_end){
         return 0; // not enough data
@@ -2690,13 +2732,9 @@ encap:
   if(encap_size > config->mtu) {
     debugk("encap_size %d > mtu %d, sending ICMP too big", encap_size, config->mtu);
     ++c->mtu_exceeded_total;
-    if (inner_v6) {
-      if (!send_packet_too_big(ctx, config)) {
-        EXIT(XDP_DROP);
-      }
-      EXIT(XDP_TX);
+    if (!(inner_v6 ? send_packet_too_big(ctx, config) : send_mtu_exceeded(ctx, config))) {
+      EXIT(XDP_DROP);
     }
-    send_mtu_exceeded(ctx,config);
     EXIT(XDP_TX);
   }
 

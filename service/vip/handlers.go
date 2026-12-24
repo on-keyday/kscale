@@ -8,11 +8,13 @@ package vip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/on-keyday/kscale/desiredstate"
@@ -176,6 +178,9 @@ type Handlers struct {
 	// DnsWithheld returns why the dns nodes are told not to answer with a VIP, "" if
 	// they are not (reconcile.VipHealth). Optional.
 	DnsWithheld func(vip string) string
+	// Withheld returns "<node>: <reason>" for the nodes a VIP is not sent to
+	// (reconcile.Status.Withheld). Optional.
+	Withheld func(vip string) []string
 	// ConfirmPush, set by the control plane, returns the per-node reconcile push
 	// errors of generation gen or later (nil if all good). Called right after the
 	// change with its generation, so apply reports its failed push synchronously
@@ -206,6 +211,13 @@ func (h *Handlers) dnsWithheld(vip string) string {
 	return h.DnsWithheld(vip)
 }
 
+func (h *Handlers) withheldFrom(vip string) []string {
+	if h.Withheld == nil {
+		return nil
+	}
+	return h.Withheld(vip)
+}
+
 // store checks and stores the VIP in one step.
 func (h *Handlers) store(req *pbaccess.ResourceVipActionApplyArgsDTO) (gen uint64, err error) {
 	if h.Lock != nil {
@@ -228,21 +240,24 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApp
 	h.Store.changed() // without Lock: it pushes to every node
 	resp := &pbaccess.ResourceVipActionApplyResponseDTO{Vip: req.Vip, IcmpEcho: req.IcmpEcho, PortFilter: req.PortFilter}
 	if h.ConfirmPush != nil {
-		return resp, h.ConfirmPush(gen)
+		err = h.ConfirmPush(gen)
 	}
-	return resp, nil
+	if w := h.withheldFrom(req.Vip); len(w) > 0 {
+		err = errors.Join(err, fmt.Errorf("vip %q stored, but withheld from %d node(s): %s", req.Vip, len(w), strings.Join(w, "; ")))
+	}
+	return resp, err
 }
 
 func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceVipActionGetArgsDTO) (*pbaccess.ResourceVipActionGetResponseDTO, error) {
 	echo, pf := h.Store.flags(req.Vip)
-	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: echo, PortFilter: pf, AppliedOn: h.appliedOn(req.Vip), DnsWithheld: h.dnsWithheld(req.Vip)}, nil
+	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: echo, PortFilter: pf, AppliedOn: h.appliedOn(req.Vip), DnsWithheld: h.dnsWithheld(req.Vip), WithheldFrom: h.withheldFrom(req.Vip)}, nil
 }
 
 func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceVipActionListArgsDTO) (*pbaccess.ResourceVipActionListResponseDTO, error) {
 	desired := h.Store.Desired()
 	items := make([]*pbaccess.ResourceVipActionGetResponseDTO, 0, len(desired))
 	for _, d := range desired {
-		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, PortFilter: d.PortFilter, AppliedOn: h.appliedOn(d.Vip), DnsWithheld: h.dnsWithheld(d.Vip)})
+		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, PortFilter: d.PortFilter, AppliedOn: h.appliedOn(d.Vip), DnsWithheld: h.dnsWithheld(d.Vip), WithheldFrom: h.withheldFrom(d.Vip)})
 	}
 	return &pbaccess.ResourceVipActionListResponseDTO{Items: items}, nil
 }

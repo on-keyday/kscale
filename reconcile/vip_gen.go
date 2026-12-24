@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
@@ -37,7 +38,19 @@ func Vip(ctx context.Context, store VipDesired, broker *dpbroker.Broker, status 
 		deleted := store.Deleted()
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
+		withheld := map[string]string{}
 		for _, item := range items {
+			if a, err := netip.ParseAddr(item.Vip); err == nil && a.Is6() {
+				_, err := c.UpdateIpv6Vip(ctx, &pb.DataplaneServiceUpdateIpv6VipRequest{Vip: item.Vip, IcmpEcho: item.IcmpEcho})
+				if isUnimplemented(err) {
+					logger.Warn("reconcile vip: the agent predates UpdateIpv6Vip; the item is withheld from it", "node", p.CommonName(), "item", item.Vip)
+					withheld[item.Vip] = "the agent predates UpdateIpv6Vip: update it"
+				} else if err != nil {
+					logger.Error("reconcile vip: UpdateIpv6Vip failed", "item", item.Vip, "error", err)
+					pushErr = err
+				}
+				continue
+			}
 			if _, err := c.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: item.Vip, IcmpEcho: item.IcmpEcho}); err != nil {
 				logger.Error("reconcile vip: UpdateVip failed", "item", item.Vip, "error", err)
 				pushErr = err
@@ -52,6 +65,7 @@ func Vip(ctx context.Context, store VipDesired, broker *dpbroker.Broker, status 
 				pushErr = errors.Join(pushErr, err)
 			}
 		}
+		status.SetWithheld("vip", p.CommonName(), gen, withheld)
 		status.Record("vip", p.CommonName(), gen, time.Now(), pushErr)
 	})
 	store.OnChange(func() {

@@ -47,6 +47,7 @@ func TestL4LB(t *testing.T) {
 	cfg := &DynamicConfig{
 		VIP:       vip4,
 		SharedKey: []byte("0123456789abcdef"), // 16 bytes; InitCrypto requires a key
+		MTU:       1500,
 		Dests: []DestinationEntry{
 			{
 				IPAddr:       lbIp4,

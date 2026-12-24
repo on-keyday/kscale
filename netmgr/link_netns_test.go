@@ -290,6 +290,9 @@ func TestVIPFamilies(t *testing.T) {
 	must(os.WriteFile("/proc/sys/net/ipv6/conf/default/disable_ipv6", []byte("1"), 0o644))
 	set(m, "2001:db8::10")
 	set(m, "192.0.2.11")
+	if got := vips(); got != "192.0.2.11 2001:db8::10" {
+		t.Fatalf("VIPs on lo after another IPv4 one: %s", got)
+	}
 	set(m, "2001:db8::11")
 	if got := vips(); got != "192.0.2.11 2001:db8::11" {
 		t.Fatalf("VIPs on lo: %s", got)
@@ -333,7 +336,8 @@ func TestVIPFamilies(t *testing.T) {
 	if got := m.AppliedVIPs(); len(got) != 1 || got[0].String() != "2001:db8::11" {
 		t.Fatalf("applied VIPs %v", got)
 	}
-	m.sit = noSit{m.sit}
+	sit := m.sit
+	m.sit = noSit{sit}
 	must(m.UpdateRemote([]RemoteInfo{r1, r2}, discard()))
 	if got := m.AppliedVIPs(); len(got) != 0 {
 		t.Fatalf("applied VIPs %v without the tunnels of the IPv6 one", got)
@@ -341,6 +345,16 @@ func TestVIPFamilies(t *testing.T) {
 	a := netip.MustParseAddr("2001:db8::11")
 	if err := m.UpdateVIP(netip.PrefixFrom(a, 128), discard()); err == nil {
 		t.Fatal("UpdateVIP says nothing of the missing tunnel")
+	}
+	// A retry puts them there once the kernel can, without a push.
+	m.RetrySit(discard())
+	if got := m.AppliedVIPs(); len(got) != 0 {
+		t.Fatalf("applied VIPs %v after a retry that failed", got)
+	}
+	m.sit = sit
+	m.RetrySit(discard())
+	if got := m.AppliedVIPs(); len(got) != 1 || got[0] != a || len(sits()) != 2 {
+		t.Fatalf("after the retry: applied VIPs %v, %d sit tunnels", got, len(sits()))
 	}
 
 	// Deleted VIPs, by an agent that started after they were put there: each goes alone,

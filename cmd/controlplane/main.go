@@ -937,7 +937,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	vipObserver := reconcile.NewVipObserver(statCache, broker)
 	// Which VIPs the l4lbs serve: the dns nodes answer with those.
 	vipHealth := reconcile.NewVipHealth(statCache, broker, logger)
-	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, DnsWithheld: vipHealth.Withheld, Lock: publishLock, CheckTable: func() error {
+	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, DnsWithheld: vipHealth.Withheld, Withheld: func(v string) []string { return reconcileStatus.Withheld("vip", v) }, Lock: publishLock, CheckTable: func() error {
 		before := portTable()
 		t := before
 		t.Filtered = true

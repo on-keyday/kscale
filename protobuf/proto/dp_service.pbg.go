@@ -3037,6 +3037,183 @@ func (p *DataplaneServiceUpdateVipRequest) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type DataplaneServiceUpdateIpv6VipRequest struct {
+	Vip      string `json:"vip,omitempty"`
+	IcmpEcho bool   `json:"icmp_echo,omitempty"`
+}
+
+func (p *DataplaneServiceUpdateIpv6VipRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vip unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Vip = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field IcmpEcho unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.IcmpEcho = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceUpdateIpv6VipRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vip unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Vip = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field IcmpEcho unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.IcmpEcho = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceUpdateIpv6VipRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vip unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Vip = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field IcmpEcho unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.IcmpEcho = (*val).Value != 0
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceUpdateIpv6VipRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Vip) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Vip))})
+		field.SetValueData([]byte(p.Vip))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.IcmpEcho {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.IcmpEcho {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceUpdateIpv6VipRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Vip) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Vip))})
+		field.SetValueData([]byte(p.Vip))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.IcmpEcho {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.IcmpEcho {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceUpdateIpv6VipRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Vip) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Vip))})
+		field.SetValueData([]byte(p.Vip))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.IcmpEcho {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.IcmpEcho {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type DataplaneServiceRemoveVipsRequest struct {
 	Vips []string `json:"vips,omitempty"`
 }
@@ -11455,6 +11632,7 @@ type DataplaneServiceServer interface {
 	RemoveDir(context.Context, *DataplaneServiceRemoveDirRequest) (*wkt.Empty, error)
 	GetTransferState(context.Context, *wkt.Empty) (*DataplaneServiceGetTransferStateResponse, error)
 	UpdateVip(context.Context, *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error)
+	UpdateIpv6Vip(context.Context, *DataplaneServiceUpdateIpv6VipRequest) (*wkt.Empty, error)
 	RemoveVips(context.Context, *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error)
 	UpdateDestinations(context.Context, *DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error)
 	UpdateRemote(context.Context, *DataplaneServiceUpdateRemoteRequest) (*wkt.Empty, error)
@@ -11508,6 +11686,10 @@ func (s *UnimplementedDataplaneServiceServer) GetTransferState(context.Context, 
 
 func (s *UnimplementedDataplaneServiceServer) UpdateVip(context.Context, *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error) {
 	return nil, errors.New("method ksdk.rpc.DataplaneService.UpdateVip not implemented")
+}
+
+func (s *UnimplementedDataplaneServiceServer) UpdateIpv6Vip(context.Context, *DataplaneServiceUpdateIpv6VipRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneService.UpdateIpv6Vip not implemented")
 }
 
 func (s *UnimplementedDataplaneServiceServer) RemoveVips(context.Context, *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error) {
@@ -11620,6 +11802,7 @@ type DataplaneServiceClient interface {
 	RemoveDir(context.Context, *DataplaneServiceRemoveDirRequest) (*wkt.Empty, error)
 	GetTransferState(context.Context, *wkt.Empty) (*DataplaneServiceGetTransferStateResponse, error)
 	UpdateVip(context.Context, *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error)
+	UpdateIpv6Vip(context.Context, *DataplaneServiceUpdateIpv6VipRequest) (*wkt.Empty, error)
 	RemoveVips(context.Context, *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error)
 	UpdateDestinations(context.Context, *DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error)
 	UpdateRemote(context.Context, *DataplaneServiceUpdateRemoteRequest) (*wkt.Empty, error)
@@ -11670,6 +11853,10 @@ func (c *DefaultDataplaneServiceClient) GetTransferState(arg0 context.Context, a
 
 func (c *DefaultDataplaneServiceClient) UpdateVip(arg0 context.Context, arg1 *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error) {
 	return wire.NewCall[DataplaneServiceUpdateVipRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "UpdateVip", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneServiceClient) UpdateIpv6Vip(arg0 context.Context, arg1 *DataplaneServiceUpdateIpv6VipRequest) (*wkt.Empty, error) {
+	return wire.NewCall[DataplaneServiceUpdateIpv6VipRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "UpdateIpv6Vip", c.stream, arg1)
 }
 
 func (c *DefaultDataplaneServiceClient) RemoveVips(arg0 context.Context, arg1 *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error) {
@@ -11836,6 +12023,18 @@ func RegisterDataplaneServiceServer(reg rpc.Registry, impl DataplaneServiceServe
 				return nil, err
 			}
 			resp, err := impl.UpdateVip(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneService", "UpdateIpv6Vip",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &DataplaneServiceUpdateIpv6VipRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.UpdateIpv6Vip(ctx, req)
 			if err != nil {
 				return nil, err
 			}
