@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -306,10 +307,35 @@ func (f *failingKeys) NewKey() (crypto.Signer, error) {
 	return nil, errors.New("no TPM here")
 }
 
+// lockedBuffer is written by the goroutines of the CA's connections too, which log when an
+// enrollment is already over for the client.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.b.Reset()
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // With a store selected, a certificate whose key is in the file is used also when the store
 // fails, and the log says once what will become of it.
 func TestKeyInFileWithAStoreSelected(t *testing.T) {
-	var log bytes.Buffer
+	var log lockedBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	defer slog.SetDefault(prev)
