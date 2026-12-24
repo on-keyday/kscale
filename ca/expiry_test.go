@@ -50,8 +50,8 @@ func mustParse(t *testing.T, der []byte) *x509.Certificate {
 
 func TestNewSelfSignedCA_DefaultValidity(t *testing.T) {
 	c := newTestCA(t, "Test CA", DefaultCAValidity)
-	// NotBefore is backdated by certBackdate, so take it out of the span.
-	got := c.CAInfo().NotAfter.Sub(c.CAInfo().NotBefore) - certBackdate
+	// NotBefore is backdated by CertBackdate, so take it out of the span.
+	got := c.CAInfo().NotAfter.Sub(c.CAInfo().NotBefore) - CertBackdate
 	// x509 stores whole seconds, so allow the truncation.
 	if d := got - DefaultCAValidity; d < -2*time.Second || d > 2*time.Second {
 		t.Fatalf("CA validity = %v, want %v", got, DefaultCAValidity)
@@ -100,7 +100,7 @@ func TestIssueAndUpdate_ClampLeafToCANotAfter(t *testing.T) {
 		t.Fatalf("issue short: %v", err)
 	}
 	leaf := mustParse(t, der)
-	if got := leaf.NotAfter.Sub(leaf.NotBefore) - certBackdate; got < 9*time.Minute || got > 11*time.Minute {
+	if got := leaf.NotAfter.Sub(leaf.NotBefore) - CertBackdate; got < 9*time.Minute || got > 11*time.Minute {
 		t.Fatalf("short leaf validity = %v, want ~10m (must not be clamped)", got)
 	}
 }

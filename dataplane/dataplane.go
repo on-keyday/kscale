@@ -600,6 +600,7 @@ type dpService struct {
 	// runCtx is the agent-lifetime ctx (Run's), not the connection's.
 	runCtx context.Context
 	logger *slog.Logger
+	now    func() time.Time // the node's wall clock; nil: time.Now
 }
 
 var _ pb.DataplaneServiceServer = (*dpService)(nil)
@@ -686,6 +687,20 @@ func (s *dpService) StreamStats(ctx context.Context, _ *wkt.Empty, stream *pb.Da
 			}
 		}
 	}
+}
+
+// GetClock answers with this node's wall clock (package nodeclock is the caller). The
+// kernel's view is read first, so that nothing comes between the clock and the answer.
+func (s *dpService) GetClock(context.Context, *wkt.Empty) (*pb.DataplaneServiceGetClockResponse, error) {
+	kernel, err := stat.ReadKernelClock()
+	if err != nil {
+		s.logger.Debug("GetClock: kernel clock", "error", err)
+	}
+	now := time.Now
+	if s.now != nil {
+		now = s.now
+	}
+	return &pb.DataplaneServiceGetClockResponse{UnixNano: now().UnixNano(), Kernel: kernel}, nil
 }
 
 // identityStats is the start of every batch's base Stats entry: who is reporting

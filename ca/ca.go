@@ -84,14 +84,14 @@ func (ca *CA) clock() time.Time {
 	return time.Now()
 }
 
-// certBackdate is how far before the moment of issuance a certificate's NotBefore is set.
+// CertBackdate is how far before the moment of issuance a certificate's NotBefore is set.
 // A client checks the certificate it receives against ITS OWN clock (UpdateCertProtocolEx),
 // and X.509 times are truncated to whole seconds, so with NotBefore = the CA's "now" a
 // client whose clock is behind the CA's by d < 1s rejected a fresh certificate with
 // probability ~d, and every time when it is behind by a second or more. Backdating covers a
 // client that is behind by up to this much. The NotAfter side is not moved: a certificate is
 // still valid for the requested period from the moment it is issued.
-const certBackdate = 5 * time.Minute
+const CertBackdate = 5 * time.Minute
 
 func (ca *CA) GetSuffixCommonNames(suffix string) ([]string, error) {
 	ca.caLock.Lock()
@@ -131,7 +131,7 @@ func (ca *CA) GetCertificateCount() int {
 type CertificateInfo struct {
 	CommonName   string
 	SerialNumber string
-	IssuedAt     time.Time // the certificate's NotBefore, which the CA sets certBackdate before issuance
+	IssuedAt     time.Time // the certificate's NotBefore, which the CA sets CertBackdate before issuance
 	ExpiresAt    time.Time
 }
 
@@ -352,7 +352,7 @@ func newSelfSignedCAAt(privateKey crypto.Signer, commonName string, certStorage 
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: commonName},
-		NotBefore:             now.Add(-certBackdate),
+		NotBefore:             now.Add(-CertBackdate),
 		NotAfter:              now.Add(validity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		IsCA:                  true,
@@ -691,7 +691,7 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 			CommonName:         commonName,
 			OrganizationalUnit: []string{appName},
 		},
-		NotBefore:   now.Add(-certBackdate),
+		NotBefore:   now.Add(-CertBackdate),
 		NotAfter:    notAfter,
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
@@ -1078,12 +1078,12 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 	// its saved cert, mint a fresh token, hope nothing goes wrong while the fleet is out).
 	// RenewCertExp lets the control plane state what a renewed cert should get; 0 (or an
 	// unset hook) keeps the old period, so this is a no-op unless the CP configures it.
-	// NotBefore is backdated by certBackdate, so the span includes it; take it back out or
-	// every renewal would lengthen the period by certBackdate. (A certificate issued before
-	// the backdate existed loses certBackdate once, then stays put.)
+	// NotBefore is backdated by CertBackdate, so the span includes it; take it back out or
+	// every renewal would lengthen the period by CertBackdate. (A certificate issued before
+	// the backdate existed loses CertBackdate once, then stays put.)
 	expiresPeriod := oldCert.NotAfter.Sub(oldCert.NotBefore)
-	if expiresPeriod > certBackdate {
-		expiresPeriod -= certBackdate
+	if expiresPeriod > CertBackdate {
+		expiresPeriod -= CertBackdate
 	}
 	if ca.RenewCertExp != nil {
 		if d := ca.RenewCertExp(app, commonName); d > 0 && d != expiresPeriod {

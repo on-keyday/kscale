@@ -1,6 +1,7 @@
 // Package alert is the control plane's deterministic alert evaluator. On a timer it
 // re-derives the set of active alerts purely from state the CP already holds — broker
-// membership, the stat cache, the reconcile status, and the CA's cert validity — so there
+// membership, the stat cache, the reconcile status, the measured clocks of the nodes, and
+// the CA's cert validity — so there
 // is no LLM and no extra reporting path. New alerts are logged (WARN/critical→ERROR) so they
 // flow into the live log feed, and the current set is exposed via the `alert` resource.
 //
@@ -21,6 +22,7 @@ import (
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/nodeclock"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/reconcile"
 	"github.com/on-keyday/kscale/service/edgecertificate"
@@ -50,6 +52,11 @@ const (
 	// A node that is not in the declared inventory holds a certificate, connected or
 	// not: it was taken out and not retired, or nobody declared it.
 	KindUndeclaredNode = "undeclared_node"
+	// A node's clock is away from the control plane's.
+	KindClockOffset = "clock_offset"
+	// Nothing keeps the clock of a node's host right: no time daemon runs, or it reaches
+	// no time server. The clock may still be near the control plane's.
+	KindClockUnsynced = "clock_unsynced"
 
 	SevWarning  = "warning"
 	SevCritical = "critical"
@@ -69,8 +76,12 @@ const (
 	DefaultMemoryLowBytes = 4 << 30
 )
 
+// DefaultClockOffset is a fifth of what a node may be behind before it refuses its renewed
+// certificates (ca.CertBackdate). Synchronized clocks are milliseconds apart.
+const DefaultClockOffset = ca.CertBackdate / 5
+
 // clearRatio is how far on the good side of its threshold a value must be before a disk_low,
-// memory_low or (by pressure) resource_high alert ends, so that one at the threshold does
+// memory_low, clock_offset or (by pressure) resource_high alert ends, so that one at the threshold does
 // not come and go.
 const clearRatio = 1.25
 
@@ -113,6 +124,8 @@ type Evaluator struct {
 	// UndeclaredNodes returns the nodes that hold a certificate without being in the
 	// declared inventory (nil: not checked).
 	UndeclaredNodes func() ([]string, error)
+	// Clock returns the latest measurement of a node's clock (nil: not checked).
+	Clock func(commonName string) (nodeclock.Reading, bool)
 
 	// Thresholds (zero -> a sensible default in Run).
 	CertExpiryWarn time.Duration // alert when a connected node's cert expires within this
@@ -131,6 +144,10 @@ type Evaluator struct {
 	DiskLowBytes   uint64
 	MemoryLowPct   float64
 	MemoryLowBytes uint64
+	// Alert when a node's clock is certainly further than this from the control plane's;
+	// critical once it is so far behind that the node refuses its renewed certificates.
+	// Negative: never.
+	ClockOffset time.Duration
 
 	mu     sync.Mutex
 	active map[string]Alert
@@ -193,6 +210,9 @@ func (e *Evaluator) setDefaults() {
 	if e.MemoryLowBytes == 0 {
 		e.MemoryLowBytes = DefaultMemoryLowBytes
 	}
+	if e.ClockOffset == 0 {
+		e.ClockOffset = DefaultClockOffset
+	}
 }
 
 func (e *Evaluator) tick(now time.Time) {
@@ -203,9 +223,11 @@ func (e *Evaluator) tick(now time.Time) {
 		if old, ok := e.active[k]; ok {
 			a.Since = old.Since // keep first-seen time
 			next[k] = a
-			continue
+			if a.Severity == old.Severity || a.Severity != SevCritical {
+				continue
+			}
 		}
-		// newly firing — surface it.
+		// newly firing, or critical now — surface it.
 		msg := "alert"
 		args := []any{"kind", a.Kind, "node", a.Node, "detail", a.Message}
 		if a.Severity == SevCritical {
@@ -309,6 +331,14 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 			add(KindEdgeCertNotLoaded, SevWarning, cn, "renewed certificates delivered, but the TLS reload failed: "+why)
 		}
 
+		if e.Clock != nil {
+			if r, ok := e.Clock(cn); ok {
+				for kind, a := range e.judgeClock(cn, r, now) {
+					add(kind, a.Severity, cn, a.Message)
+				}
+			}
+		}
+
 		// 3 & 4: app state + host resource, from the stat cache.
 		sb, spec := e.Stat.Get(cn), e.Stat.HostSpec(cn)
 		// low judges what is left of a total. No total: not reported, not judged.
@@ -381,6 +411,43 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				}
 			}
 		}
+	}
+	return out
+}
+
+// judgeClock returns the alerts, by kind, about the clock of node cn. A reading that is old
+// neither starts nor ends one.
+func (e *Evaluator) judgeClock(cn string, r nodeclock.Reading, now time.Time) map[string]Alert {
+	out := map[string]Alert{}
+	if !r.Fresh(now) {
+		for _, kind := range []string{KindClockOffset, KindClockUnsynced} {
+			if a, firing := e.active[key(kind, cn)]; firing {
+				out[kind] = a
+			}
+		}
+		return out
+	}
+	limit := e.ClockOffset
+	if _, firing := e.active[key(KindClockOffset, cn)]; firing {
+		limit = time.Duration(float64(limit) / clearRatio)
+	}
+	if r.Offset < 0 {
+		limit = min(limit, ca.CertBackdate) // a higher limit does not hide this
+	}
+	// What is certain: a slow answer makes a node look off that need not be.
+	if off := r.Offset.Abs() - r.Error; limit > 0 && off > limit {
+		sev, side, effect := SevWarning, "ahead of", ""
+		if r.Offset < 0 {
+			side = "behind"
+			effect = fmt.Sprintf("; from %s on it refuses its renewed certificates", ca.CertBackdate)
+			if off > ca.CertBackdate {
+				sev, effect = SevCritical, ": it refuses its renewed certificates"
+			}
+		}
+		out[KindClockOffset] = Alert{Severity: sev, Message: fmt.Sprintf("clock is %s %s the control plane's%s", r.Offset.Abs().Round(time.Second), side, effect)}
+	}
+	if r.Kernel != nil && !r.Kernel.Synced {
+		out[KindClockUnsynced] = Alert{Severity: SevWarning, Message: "no time daemon has set the host's clock for hours, or since it started or was set by hand: check the daemon and that it reaches a time server"}
 	}
 	return out
 }

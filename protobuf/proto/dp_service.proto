@@ -429,6 +429,23 @@ message DataplaneServiceSetBgpSpeakerRequest {
     repeated string vips = 2;
 }
 
+// GetClock's answer: the node's wall clock, and how its kernel is synchronized.
+message DataplaneServiceGetClockResponse {
+    int64 unix_nano = 1;
+    // Absent: the node could not read it (say, the system call is denied).
+    KernelClock kernel = 2;
+}
+
+// KernelClock is the kernel's own view of its wall clock, from adjtimex(2).
+message KernelClock {
+    // STA_UNSYNC. Not enough by itself: some time daemons leave it set although they
+    // synchronize the clock.
+    bool unsynced = 1;
+    // The most the clock can be off, in microseconds. The kernel adds 500 per second since
+    // the time daemon last set it, up to 16 s.
+    int64 max_error_us = 2;
+}
+
 service DataplaneService {
     rpc ListFiles(DataplaneServiceListFilesRequest) returns (DataplaneServiceListFilesResponse);
     rpc RemoveFile(DataplaneServiceRemoveFileRequest) returns (google.protobuf.Empty);
@@ -506,4 +523,8 @@ service DataplaneService {
     // the reverted and the confirmed ones. The control plane asks it before a
     // push that carries a trial.
     rpc ObjectTrials(google.protobuf.Empty) returns (DataplaneServiceObjectTrialsResponse);
+    // GetClock tells the node's wall clock. The control plane asks every connected node
+    // now and then, and computes from its own clock how far the two are apart. An older
+    // agent answers Unimplemented: its clock is then not measured, which is no error.
+    rpc GetClock(google.protobuf.Empty) returns (DataplaneServiceGetClockResponse);
 }

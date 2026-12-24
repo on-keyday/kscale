@@ -51,7 +51,7 @@ const (
 	cpCertValidity = 30 * 24 * time.Hour
 	// cpCertBackdate is how far before issuance the CP leaf's NotBefore is set. A client
 	// checks the leaf against its own clock, and a fresh one is presented after every
-	// control plane restart; with the certBackdate of node certificates, a client whose
+	// control plane restart; with the CertBackdate of node certificates, a client whose
 	// clock is behind by more than 5 minutes would refuse the control plane until the
 	// clocks met. When the CA certificate itself was presented, its NotBefore lay years
 	// back. A day keeps that tolerance for any clock that is off by less than a day.

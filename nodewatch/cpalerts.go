@@ -15,6 +15,8 @@ const (
 	alertMemoryLow      = "memory_low"
 	alertDiskLow        = "disk_low"
 	alertStatsStale     = "stats_stale"
+	alertClockOffset    = "clock_offset"
+	alertClockUnsynced  = "clock_unsynced"
 	alertCritical       = "critical"
 )
 
@@ -28,21 +30,25 @@ type cpAlert struct {
 }
 
 // alertSettle is how long an alert of a kind that comes and goes by itself (a build that
-// takes the CPU, a push that the next one makes good, a connection that is about to end) must have lasted to be told. A
+// takes the CPU, a push that the next one makes good, a connection that is about to end, a clock right after the host started) must have lasted to be told. A
 // critical one, and the other kinds, are told at once.
 var alertSettle = map[string]time.Duration{
 	alertResourceHigh:   15 * time.Minute,
 	alertMemoryLow:      15 * time.Minute,
 	alertReconcileError: 5 * time.Minute,
 	alertStatsStale:     5 * time.Minute,
+	alertClockOffset:    5 * time.Minute,
+	alertClockUnsynced:  15 * time.Minute,
 }
 
 // hostAlerts are the kinds about the machine, which is the first label of a node's name.
 // Each agent on it reports the same one.
 var hostAlerts = map[string]bool{
-	alertResourceHigh: true,
-	alertMemoryLow:    true,
-	alertDiskLow:      true,
+	alertResourceHigh:  true,
+	alertMemoryLow:     true,
+	alertDiskLow:       true,
+	alertClockOffset:   true,
+	alertClockUnsynced: true,
 }
 
 // reconcileFindings is the rule that finds the same failure as a reconcile_error of the

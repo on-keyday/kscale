@@ -213,7 +213,7 @@ func parse(t *testing.T, der []byte) *x509.Certificate {
 
 // A client whose clock is behind the CA's used to reject the certificate it was just issued,
 // because NotBefore was the CA's "now" (truncated to the second). Two minutes is past the old
-// one-second window and within certBackdate.
+// one-second window and within CertBackdate.
 func TestRenewWithClientClockBehindCA(t *testing.T) {
 	e := newGraceEnv(t)
 	const cn = "node1.grace.test"
@@ -233,7 +233,7 @@ func TestRenewWithClientClockBehindCA(t *testing.T) {
 }
 
 // The incident: one renewal fails on the client (here the client is behind the CA by more
-// than certBackdate, so it rejects the new certificate), the control plane restarts, and the
+// than CertBackdate, so it rejects the new certificate), the control plane restarts, and the
 // node must still be able to connect and renew with the certificate it holds.
 func TestRenewRecoversAfterClientRejectsNewCertAcrossRestart(t *testing.T) {
 	e := newGraceEnv(t)
@@ -306,12 +306,12 @@ func TestRenewRecoversAfterLostResponse(t *testing.T) {
 }
 
 // Backdating NotBefore widens NotAfter-NotBefore; carrying the period forward must not grow
-// it by certBackdate on every renewal.
+// it by CertBackdate on every renewal.
 func TestRenewKeepsPeriod(t *testing.T) {
 	e := newGraceEnv(t)
 	const cn = "node4.grace.test"
 	boot := e.enroll(t, cn, time.Hour)
-	want := time.Hour + certBackdate
+	want := time.Hour + CertBackdate
 	for i := 0; i < 3; i++ {
 		c := parse(t, boot.SelfCert)
 		if d := c.NotAfter.Sub(c.NotBefore); d < want-2*time.Second || d > want+2*time.Second {

@@ -205,7 +205,7 @@ func (ca *CA) putToken(id string, rec tokenwire.TokenRecord) error {
 		return fmt.Errorf("failed to encode bootstrap token record: %w", err)
 	}
 	validity := storage.ValidityInfo{
-		NotBefore: unixMilli(rec.IssuedAt).Add(-certBackdate),
+		NotBefore: unixMilli(rec.IssuedAt).Add(-CertBackdate),
 		NotAfter:  unixMilli(rec.ExpiresAt).Add(tokenRecordRetention + tokenBlobSlack),
 	}
 	mgr := ca.tokenManagerID()

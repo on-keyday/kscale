@@ -10957,6 +10957,372 @@ func (p *DataplaneServiceSetBgpSpeakerRequest) Append(w []byte) ([]byte, error) 
 	return w, nil
 }
 
+type DataplaneServiceGetClockResponse struct {
+	UnixNano int64        `json:"unix_nano,omitempty"`
+	Kernel   *KernelClock `json:"kernel,omitempty"`
+}
+
+func (p *DataplaneServiceGetClockResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UnixNano unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UnixNano = int64((*val).Value)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Kernel unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Kernel = new(KernelClock)
+			if err := p.Kernel.Decode((*val)); err != nil {
+				return err
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceGetClockResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UnixNano unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UnixNano = int64((*val).Value)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Kernel unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Kernel = new(KernelClock)
+			if err := p.Kernel.Decode((*val)); err != nil {
+				return err
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceGetClockResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field UnixNano unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.UnixNano = int64((*val).Value)
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Kernel unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Kernel = new(KernelClock)
+			if err := p.Kernel.Decode((*val)); err != nil {
+				return err
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceGetClockResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.UnixNano != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UnixNano)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Kernel != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Kernel.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceGetClockResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.UnixNano != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UnixNano)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Kernel != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Kernel.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceGetClockResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.UnixNano != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.UnixNano)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.Kernel != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.Kernel.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type KernelClock struct {
+	Unsynced   bool  `json:"unsynced,omitempty"`
+	MaxErrorUs int64 `json:"max_error_us,omitempty"`
+}
+
+func (p *KernelClock) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Unsynced unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Unsynced = (*val).Value != 0
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MaxErrorUs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MaxErrorUs = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *KernelClock) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Unsynced unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Unsynced = (*val).Value != 0
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MaxErrorUs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MaxErrorUs = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *KernelClock) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Unsynced unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.Unsynced = (*val).Value != 0
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field MaxErrorUs unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.MaxErrorUs = int64((*val).Value)
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *KernelClock) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Unsynced {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Unsynced {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.MaxErrorUs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MaxErrorUs)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *KernelClock) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Unsynced {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Unsynced {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.MaxErrorUs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MaxErrorUs)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *KernelClock) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.Unsynced {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.Unsynced {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.MaxErrorUs != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.MaxErrorUs)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type DataplaneServiceServer interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -10987,6 +11353,7 @@ type DataplaneServiceServer interface {
 	SetBgpSpeaker(context.Context, *DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error)
 	ConfirmObject(context.Context, *DataplaneServiceConfirmObjectRequest) (*wkt.Empty, error)
 	ObjectTrials(context.Context, *wkt.Empty) (*DataplaneServiceObjectTrialsResponse, error)
+	GetClock(context.Context, *wkt.Empty) (*DataplaneServiceGetClockResponse, error)
 }
 
 type DataplaneServiceStreamLogsClientStream = wire.ReceiveStream[wkt.Empty, LogRecord, *wkt.Empty, *LogRecord]
@@ -11112,6 +11479,10 @@ func (s *UnimplementedDataplaneServiceServer) ObjectTrials(context.Context, *wkt
 	return nil, errors.New("method ksdk.rpc.DataplaneService.ObjectTrials not implemented")
 }
 
+func (s *UnimplementedDataplaneServiceServer) GetClock(context.Context, *wkt.Empty) (*DataplaneServiceGetClockResponse, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneService.GetClock not implemented")
+}
+
 type DataplaneServiceClient interface {
 	ListFiles(context.Context, *DataplaneServiceListFilesRequest) (*DataplaneServiceListFilesResponse, error)
 	RemoveFile(context.Context, *DataplaneServiceRemoveFileRequest) (*wkt.Empty, error)
@@ -11142,6 +11513,7 @@ type DataplaneServiceClient interface {
 	SetBgpSpeaker(context.Context, *DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error)
 	ConfirmObject(context.Context, *DataplaneServiceConfirmObjectRequest) (*wkt.Empty, error)
 	ObjectTrials(context.Context, *wkt.Empty) (*DataplaneServiceObjectTrialsResponse, error)
+	GetClock(context.Context, *wkt.Empty) (*DataplaneServiceGetClockResponse, error)
 }
 
 type DefaultDataplaneServiceClient struct {
@@ -11262,6 +11634,10 @@ func (c *DefaultDataplaneServiceClient) ConfirmObject(arg0 context.Context, arg1
 
 func (c *DefaultDataplaneServiceClient) ObjectTrials(arg0 context.Context, arg1 *wkt.Empty) (*DataplaneServiceObjectTrialsResponse, error) {
 	return wire.NewCall[wkt.Empty, DataplaneServiceObjectTrialsResponse](arg0, "ksdk.rpc.DataplaneService", "ObjectTrials", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneServiceClient) GetClock(arg0 context.Context, arg1 *wkt.Empty) (*DataplaneServiceGetClockResponse, error) {
+	return wire.NewCall[wkt.Empty, DataplaneServiceGetClockResponse](arg0, "ksdk.rpc.DataplaneService", "GetClock", c.stream, arg1)
 }
 
 func NewDataplaneServiceClient(stream *wire.StreamSource) DataplaneServiceClient {
@@ -11606,6 +11982,18 @@ func RegisterDataplaneServiceServer(reg rpc.Registry, impl DataplaneServiceServe
 				return nil, err
 			}
 			resp, err := impl.ObjectTrials(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneService", "GetClock",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &wkt.Empty{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.GetClock(ctx, req)
 			if err != nil {
 				return nil, err
 			}

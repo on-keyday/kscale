@@ -153,7 +153,7 @@ func TestSessionGuardKeepsConnectionAcrossRenewals(t *testing.T) {
 	boot := e.enroll(t, "a.grace.test", time.Hour)
 	main := e.connect(t, boot)
 
-	// Renew two minutes later on the CA's clock (within certBackdate, so the client takes
+	// Renew two minutes later on the CA's clock (within CertBackdate, so the client takes
 	// the new certificate), so the renewed certificate ends after boot's.
 	e.skew.Store(int64(2 * time.Minute))
 	renewed, err := e.renew("a.grace.test", boot)

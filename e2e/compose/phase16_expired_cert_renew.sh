@@ -13,7 +13,8 @@
 # Checks:
 #   - exp1 joins the restarted CP (CP log, common_name=exp1...) within 120s;
 #   - its log shows that the expired cached certificate was renewed;
-#   - its bootstrap token shows as used by it, and another can be revoked by its id.
+#   - its bootstrap token shows as used by it, and another can be revoked by its id;
+#   - the restarted CP measures its clock, which is the CP's own here (docs/node-clock.md).
 # SYSTEM docker only.
 set -e
 cd "$(dirname "$0")"
@@ -83,3 +84,14 @@ cli --resource bootstrap-token --op revoke --id "$unused" >/dev/null
 cli --resource bootstrap-token --op get --id "$unused" | grep -q '"revoked"' || fail "token $unused was not revoked by its id"
 if { echo "$list"; $DC logs --no-log-prefix cp 2>&1; } | grep -qF "$tok"; then fail "the token's secret is in the list or the CP's log"; fi
 echo "PASS: tokens are listed and revoked by id, and the secret is in neither the list nor the CP's log"
+
+echo "=== the CP measures exp1's clock ==="
+i=0
+until offset=$(cli --resource stats --op scrape-metrics --common_name controlplane |
+	grep -oE 'kscale_node_clock_offset_seconds\{node=[^}]*exp1\.net[^}]*\} [-+.0-9e]+'); do
+	i=$((i+1)); [ $i -gt 15 ] && fail "no clock offset of exp1 in the CP's metrics"
+	sleep 3
+done
+echo "$offset"
+echo "$offset" | awk '{ exit !($2 > -1 && $2 < 1) }' || fail "exp1 shares the CP's clock, but: $offset"
+echo "PASS: exp1's clock is measured, and is the CP's"
