@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,8 +11,6 @@ import (
 	"github.com/on-keyday/kscale/popcache/reqlog"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	dto "github.com/prometheus/client_model/go"
-	"github.com/prometheus/common/expfmt"
-	"github.com/prometheus/common/model"
 )
 
 // The packet log (kscale/notes/ai/2026_12_03_request_log.md): every interval,
@@ -107,29 +106,31 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 			g.lastOpenPorts = openPortSet(entries)
 		}
 	}
+	var targets []string
 	for _, n := range nl.Items {
-		if n == nil || n.DpType != "l4lb" {
+		if n != nil && n.DpType == "l4lb" && !slices.Contains(targets, n.CommonName) {
+			targets = append(targets, n.CommonName)
+		}
+	}
+	// The rest of ctx is for storing what the nodes that do answer have counted.
+	scrapeCtx, cancelScrape := context.WithTimeout(ctx, maxScrapeTimeout)
+	scrapes := scrapeTargets(scrapeCtx, stats, targets)
+	cancelScrape()
+	for _, s := range scrapes {
+		if s.err != nil {
+			g.logger.Warn("metricsgw: packet log: scrape", "node", s.target, "error", shorten(s.err.Error()))
 			continue
 		}
-		resp, err := stats.ScrapeMetrics(ctx, &pbaccess.ResourceStatsActionScrapeMetricsArgsDTO{CommonName: n.CommonName})
-		if err != nil {
-			g.logger.Warn("metricsgw: packet log: scrape", "node", n.CommonName, "error", err)
-			continue
-		}
-		counts, syn, quicLong, err := parsePacketCounts(resp.Metrics)
-		if err != nil {
-			g.logger.Warn("metricsgw: packet log: parse", "node", n.CommonName, "error", err)
-			continue
-		}
-		ns := samplers[n.CommonName]
+		counts, syn, quicLong := packetCounts(s.families)
+		ns := samplers[s.target]
 		if ns == nil {
 			ns = &packetSamplers{
-				packets:  reqlog.NewPacketSampler(nodeName(n.CommonName)),
-				quicLong: reqlog.NewQUICLongSampler(nodeName(n.CommonName)),
+				packets:  reqlog.NewPacketSampler(nodeName(s.target)),
+				quicLong: reqlog.NewQUICLongSampler(nodeName(s.target)),
 			}
-			samplers[n.CommonName] = ns
+			samplers[s.target] = ns
 		}
-		g.storeQUICLong(ctx, ins, n.CommonName, ns.quicLong, quicLong)
+		g.storeQUICLong(ctx, ins, s.target, ns.quicLong, quicLong)
 		recs, commit := ns.packets.Deltas(time.Now(), counts, syn)
 		if g.lastOpenPorts != nil {
 			for i := range recs {
@@ -139,13 +140,13 @@ func (g *gateway) samplePackets(ctx context.Context, ins *reqlog.PgInserter, sam
 		}
 		if len(recs) > 0 {
 			if err := ins.Insert(ctx, recs); err != nil {
-				g.logger.Warn("metricsgw: packet log: not stored; the next interval counts it", "node", n.CommonName, "records", len(recs), "error", err)
+				g.logger.Warn("metricsgw: packet log: not stored; the next interval counts it", "node", s.target, "records", len(recs), "error", err)
 				continue
 			}
 		}
 		commit()
 		if len(recs) > 0 {
-			g.logger.Debug("metricsgw: packet log stored", "node", n.CommonName, "records", len(recs))
+			g.logger.Debug("metricsgw: packet log stored", "node", s.target, "records", len(recs))
 		}
 	}
 }
@@ -181,22 +182,17 @@ func (g *gateway) storeQUICLong(ctx context.Context, ins *reqlog.PgInserter, nod
 	commit()
 }
 
-// parsePacketCounts reads the per-source packet counters, pure SYN counters
+// packetCounts reads the per-source packet counters, pure SYN counters
 // and QUIC long header counters out of a node's exposition. syn is nil when
 // the node exports no SYN series (its XDP object predates the SYN counter).
 // quicLong is empty when the node exports no QUIC long header series: its XDP
 // object predates the counter, or has counted nothing yet.
-func parsePacketCounts(text string) (packets, syn reqlog.PacketCounts, quicLong reqlog.QUICLongCounts, err error) {
-	p := expfmt.NewTextParser(model.UTF8Validation)
-	fams, err := p.TextToMetricFamilies(strings.NewReader(text))
-	if err != nil {
-		return nil, nil, nil, err
-	}
+func packetCounts(fams map[string]*dto.MetricFamily) (packets, syn reqlog.PacketCounts, quicLong reqlog.QUICLongCounts) {
 	packets = srcIPCounts(fams[srcIPMetric])
 	if f := fams[srcIPSynMetric]; f != nil {
 		syn = srcIPCounts(f)
 	}
-	return packets, syn, quicLongCounts(fams[quicLongMetric]), nil
+	return packets, syn, quicLongCounts(fams[quicLongMetric])
 }
 
 // quicLongCounts reads ksdk_l4lb_ebpf_quic_long_header_map. A series whose

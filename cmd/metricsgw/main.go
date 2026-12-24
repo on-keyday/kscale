@@ -3,7 +3,9 @@
 // /metrics for an external prometheus. On each scrape it discovers the dataplane
 // nodes (DataplaneNodeService.List) and pulls each node's /metrics — plus the
 // control plane's own — over the ENCRYPTED transport via StatsService.ScrapeMetrics,
-// then merges the expositions (deduping HELP/TYPE). The single plaintext surface is
+// side by side, then merges the expositions family by family. A target that cannot be
+// read in time costs only its own metrics and shows as metricsgw_target_up 0
+// (docs/metrics-gateway.md). The single plaintext surface is
 // this gateway, meant to sit next to prometheus (loopback); the control plane and
 // dataplane nodes expose no plain metrics port.
 //
@@ -18,10 +20,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/on-keyday/kscale/agentserve"
@@ -36,9 +41,6 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/objtrsf/objproto"
-	dto "github.com/prometheus/client_model/go"
-	"github.com/prometheus/common/expfmt"
-	"github.com/prometheus/common/model"
 )
 
 // selfMetricsTarget mirrors service/stats.SelfMetricsTarget: the ScrapeMetrics
@@ -145,6 +147,7 @@ type gateway struct {
 	requireCAPin bool
 	logger       *slog.Logger
 	connCtx      context.Context // process-lifetime context for the persistent CP connection
+	scrapes      atomic.Int32    // /metrics requests being gathered (maxScrapes)
 
 	mu            sync.Mutex
 	p             *peer.Peer
@@ -223,14 +226,22 @@ func (g *gateway) clients() (pb.StatsServiceClient, pb.DataplaneNodeServiceClien
 	return g.stats, g.nodes, nil
 }
 
-// reset drops the connection so the next scrape reconnects (after an RPC error).
-func (g *gateway) reset() {
+// listPatience is how long the control plane may take to list the nodes, normally a round
+// trip, before its silence counts as a broken connection.
+var listPatience = 3 * time.Second
+
+// reset drops the connection that broken is a client of, so that the next scrape
+// reconnects. If another one has replaced it already, that one stays.
+func (g *gateway) reset(broken pb.StatsServiceClient) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stats != broken {
+		return
+	}
 	if g.p != nil {
 		g.p.Close()
 	}
 	g.p, g.stats, g.nodes, g.openPorts = nil, nil, nil, nil
-	g.mu.Unlock()
 }
 
 func (g *gateway) httpServer(addr string) *http.Server {
@@ -240,113 +251,69 @@ func (g *gateway) httpServer(addr string) *http.Server {
 }
 
 func (g *gateway) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	// The persistent connection is established under g.connCtx (process lifetime). The
-	// request ctx below is used only for the per-scrape RPC deadlines (nodes.List /
-	// ScrapeMetrics), so a slow/cancelled scrape bounds those calls without killing the
-	// shared connection.
-	stats, nodes, err := g.clients()
+	if g.scrapes.Add(1) > maxScrapes {
+		g.scrapes.Add(-1)
+		http.Error(w, "too many scrapes under way", http.StatusServiceUnavailable)
+		return
+	}
+	// The slot is free again before the answer is sent: a client that is slow to read it
+	// costs the control plane nothing.
+	out, err := func() (string, error) {
+		defer g.scrapes.Add(-1)
+		return g.scrape(r)
+	}()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
-	}
-	nl, err := nodes.List(ctx, &pbaccess.ResourceDataplaneNodeActionListArgsDTO{})
-	if err != nil {
-		g.reset()
-		http.Error(w, "node list: "+err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-	var parts []scrapedPart
-	// CP's own metrics (drift etc.) first, then every dataplane node.
-	targets := []string{selfMetricsTarget}
-	for _, n := range nl.Items {
-		targets = append(targets, n.CommonName)
-	}
-	for _, cn := range targets {
-		resp, err := stats.ScrapeMetrics(ctx, &pbaccess.ResourceStatsActionScrapeMetricsArgsDTO{CommonName: cn})
-		if err != nil {
-			g.logger.Warn("metricsgw: scrape failed", "target", cn, "error", err)
-			continue
-		}
-		if resp.Metrics != "" {
-			parts = append(parts, scrapedPart{target: cn, text: resp.Metrics})
-		}
-	}
-	out, dropped := mergeValidExposition(parts)
-	for _, cn := range dropped {
-		g.logger.Warn("metricsgw: target's metrics do not parse; left out of this scrape", "target", cn)
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	io.WriteString(w, out)
 }
 
-// scrapedPart is one target's exposition text.
-type scrapedPart struct {
-	target string
-	text   string
-}
-
-// parseExposition parses Prometheus text exposition.
-func parseExposition(text string) (map[string]*dto.MetricFamily, error) {
-	p := expfmt.NewTextParser(model.UTF8Validation)
-	return p.TextToMetricFamilies(strings.NewReader(text))
-}
-
-// mergeValidExposition merges the targets whose text parses and returns the
-// targets it left out. A node whose metrics handler failed writes its error
-// message into the body; merged in, that one line made Prometheus reject the whole
-// scrape — every node's metrics — for as long as the node kept failing.
-func mergeValidExposition(parts []scrapedPart) (string, []string) {
-	var ok []string
-	var dropped []string
-	for _, p := range parts {
-		if _, err := parseExposition(p.text); err != nil {
-			dropped = append(dropped, p.target)
-			continue
-		}
-		ok = append(ok, p.text)
+// scrape reads the control plane and every node, and returns the merged exposition. A
+// target that cannot be read is an outcome in it (outcomeFamilies), not an error.
+func (g *gateway) scrape(r *http.Request) (string, error) {
+	// The persistent connection is established under g.connCtx (process lifetime). ctx is
+	// used only for the RPCs of this scrape (nodes.List / ScrapeMetrics), so a slow or
+	// cancelled scrape ends those without killing the shared connection.
+	ctx, cancel := context.WithTimeout(r.Context(), scrapeBudget(r.Header))
+	defer cancel()
+	stats, nodes, err := g.clients()
+	if err != nil {
+		return "", err
 	}
-	return mergeExposition(ok), dropped
-}
-
-// mergeExposition concatenates per-target exposition text, keeping each metric's
-// "# HELP"/"# TYPE" line only once (duplicates across targets are a parse error in
-// prometheus). Sample lines carry distinct instance/node labels so they don't
-// collide.
-func mergeExposition(parts []string) string {
-	var b strings.Builder
-	seenHelp, seenType := map[string]bool{}, map[string]bool{}
-	for _, p := range parts {
-		for _, line := range strings.Split(p, "\n") {
-			switch {
-			case strings.HasPrefix(line, "# HELP "):
-				if name := metricName(line, "# HELP "); seenHelp[name] {
-					continue
-				} else {
-					seenHelp[name] = true
-				}
-			case strings.HasPrefix(line, "# TYPE "):
-				if name := metricName(line, "# TYPE "); seenType[name] {
-					continue
-				} else {
-					seenType[name] = true
-				}
-			case line == "":
-				continue
-			}
-			b.WriteString(line)
-			b.WriteByte('\n')
+	asked := time.Now()
+	nl, err := nodes.List(ctx, &pbaccess.ResourceDataplaneNodeActionListArgsDTO{})
+	if err != nil {
+		// Others use the connection too. That the client gave up, or gave little time, or
+		// that reconnecting took it, does not show that it is broken; a long silence does.
+		if ctx.Err() == nil || time.Since(asked) >= listPatience {
+			g.reset(stats)
+		}
+		return "", fmt.Errorf("node list: %w", err)
+	}
+	// CP's own metrics (drift etc.) first, then every dataplane node.
+	targets := []string{selfMetricsTarget}
+	for _, n := range nl.Items {
+		if n != nil && !slices.Contains(targets, n.CommonName) {
+			targets = append(targets, n.CommonName)
 		}
 	}
-	return b.String()
-}
-
-func metricName(line, prefix string) string {
-	rest := strings.TrimPrefix(line, prefix)
-	if i := strings.IndexByte(rest, ' '); i >= 0 {
-		return rest[:i]
+	scrapes := scrapeTargets(ctx, stats, targets)
+	for _, s := range scrapes {
+		if s.err != nil {
+			g.logger.Warn("metricsgw: target left out of this scrape", "target", s.target, "took", s.took, "error", shorten(s.err.Error()))
+		}
 	}
-	return rest
+	own, _ := render(group(outcomeFamilies(scrapes)), math.MaxInt)
+	text, failed, reserved := mergeScrapes(scrapes)
+	for _, name := range failed {
+		g.logger.Error("metricsgw: metric left out of this scrape for all targets, cannot be written", "metric", shorten(name))
+	}
+	for target, n := range reserved {
+		g.logger.Warn("metricsgw: metrics left out of this scrape, their names are the gateway's", "target", target, "metrics", n)
+	}
+	return own + text, nil
 }
 
 // enroll mirrors cmd/cli: resolve the identity's CN and delegate to

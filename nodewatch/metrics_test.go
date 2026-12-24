@@ -33,6 +33,13 @@ func TestCheckMetrics(t *testing.T) {
 		t.Fatalf("missing node: %+v (a NotConnected node is the node rule's, not this one's)", f)
 	}
 
+	// metricsgw names the node it could not read, in its own metrics: that is not a
+	// metric of the node.
+	outcome := missing + "# TYPE metricsgw_target_up gauge\nmetricsgw_target_up{target=\"s1.net\"} 1\nmetricsgw_target_up{target=\"g1.net\"} 0\n"
+	if f := CheckMetrics(ctx, call, scrapeOf(outcome, nil)); len(f) != 1 || f[0].Key != "metrics:g1.net" {
+		t.Fatalf("node that metricsgw could not read: %+v", f)
+	}
+
 	broken := "An error has occurred while serving metrics:\n\ncollected metric was collected before\n"
 	f = CheckMetrics(ctx, call, scrapeOf(broken, nil))
 	if len(f) != 1 || f[0].Key != "metrics:parse" {

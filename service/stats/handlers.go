@@ -9,10 +9,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +30,7 @@ import (
 	"github.com/on-keyday/kscale/trsf/proxy"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/expfmt"
+	"golang.org/x/sync/errgroup"
 )
 
 // Cache holds the latest reported StatBatch per node (by common name).
@@ -173,9 +176,23 @@ func (h *Handlers) Watch(ctx context.Context, req *pbaccess.ResourceStatsActionW
 	}
 }
 
+const (
+	// maxNodesAtOnce bounds how many nodes one ScrapeMetrics reads at the same time.
+	maxNodesAtOnce = 16
+	// maxMetricsResponse bounds a node's answer to a scrape, HTTP header included. It is
+	// well above what a node reports; more is an error, since the part before the cut would
+	// pass for all of it.
+	maxMetricsResponse = 16 << 20
+)
+
+// nodeScrapeTimeout bounds the scrape of one node. The caller's own deadline does not
+// travel with the RPC, and ends usually earlier.
+var nodeScrapeTimeout = 10 * time.Second
+
 // ScrapeMetrics dials the node's prometheus /metrics over the encrypted transport
 // (a StreamMagicHTTP proxy stream routed to the node's metrics listener) and
 // returns the exposition text — the control-plane side of /metrics-over-transport.
+// It fails if no node that the selector matches could be read.
 func (h *Handlers) ScrapeMetrics(ctx context.Context, req *pbaccess.ResourceStatsActionScrapeMetricsArgsDTO) (*pbaccess.ResourceStatsActionScrapeMetricsResponseDTO, error) {
 	if req.CommonName == SelfMetricsTarget {
 		text, err := gatherToText(h.SelfGatherer)
@@ -188,19 +205,34 @@ func (h *Handlers) ScrapeMetrics(ctx context.Context, req *pbaccess.ResourceStat
 	if err != nil {
 		return nil, err
 	}
+	texts, errs := make([]string, len(peers)), make([]error, len(peers))
+	var g errgroup.Group
+	g.SetLimit(maxNodesAtOnce)
+	for i, p := range peers {
+		g.Go(func() error {
+			if texts[i], errs[i] = scrapeOverTransport(ctx, p); errs[i] != nil {
+				errs[i] = fmt.Errorf("%s: %w", p.CommonName(), errs[i])
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+	if !slices.Contains(errs, nil) {
+		return nil, errors.Join(errs...)
+	}
 	multi := len(peers) > 1
 	var out strings.Builder
-	for _, p := range peers {
-		text, err := scrapeOverTransport(ctx, p)
-		if err != nil {
-			h.Logger.Error("scrape-metrics", "node", p.CommonName(), "error", err)
+	for i, p := range peers {
+		if errs[i] != nil {
+			h.Logger.Error("scrape-metrics", "node", p.CommonName(), "error", errs[i])
+			fmt.Fprintf(&out, "# node: %s: not read: %q\n", p.CommonName(), errs[i].Error())
 			continue
 		}
 		if multi { // label each node's block so a fan-out scrape is readable
 			fmt.Fprintf(&out, "# node: %s\n", p.CommonName())
 		}
-		out.WriteString(text)
-		if multi && !strings.HasSuffix(text, "\n") {
+		out.WriteString(texts[i])
+		if multi && !strings.HasSuffix(texts[i], "\n") {
 			out.WriteByte('\n')
 		}
 	}
@@ -209,13 +241,22 @@ func (h *Handlers) ScrapeMetrics(ctx context.Context, req *pbaccess.ResourceStat
 
 // scrapeOverTransport dials one node's /metrics over the encrypted transport (the
 // StreamMagicHTTP proxy) and returns its exposition text.
-func scrapeOverTransport(ctx context.Context, p *peer.Peer) (string, error) {
+func scrapeOverTransport(ctx context.Context, p *peer.Peer) (_ string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, nodeScrapeTimeout)
+	defer cancel()
 	dialer := proxy.NewDialerWrapper(ctx, p.Streams())
 	conn, err := dialer.DialContext(ctx, "tcp", "/metrics")
 	if err != nil {
 		return "", fmt.Errorf("dial metrics: %w", err)
 	}
 	defer conn.Close()
+	defer func() {
+		if c, ok := conn.(interface{ CloseRead() error }); ok && err != nil {
+			c.CloseRead()
+		}
+	}()
+	// The conn does not know ctx: end what it waits for when ctx ends.
+	defer context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })()
 	httpReq, err := http.NewRequestWithContext(ctx, "GET", "http://node/metrics", nil)
 	if err != nil {
 		return "", err
@@ -223,16 +264,39 @@ func scrapeOverTransport(ctx context.Context, p *peer.Peer) (string, error) {
 	if err := httpReq.Write(conn); err != nil {
 		return "", fmt.Errorf("write metrics request: %w", err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), httpReq)
+	return readMetricsResponse(conn, httpReq, maxMetricsResponse)
+}
+
+// readMetricsResponse reads the answer to req from r, at most limit bytes of it.
+func readMetricsResponse(r io.Reader, req *http.Request, limit int64) (string, error) {
+	resp, err := http.ReadResponse(bufio.NewReader(&cappedReader{r: r, limit: limit, left: limit}), req)
 	if err != nil {
 		return "", fmt.Errorf("read metrics response: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("the node answered the scrape with HTTP %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read metrics: %w", err)
 	}
 	return string(body), nil
+}
+
+// cappedReader fails once limit bytes were read. io.LimitReader would report an end.
+type cappedReader struct {
+	r           io.Reader
+	limit, left int64
+}
+
+func (c *cappedReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, fmt.Errorf("the node's metrics are over the limit of %d bytes", c.limit)
+	}
+	n, err := c.r.Read(p[:min(int64(len(p)), c.left)])
+	c.left -= int64(n)
+	return n, err
 }
 
 // gatherToText renders a prometheus Gatherer to text-format exposition.

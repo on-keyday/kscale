@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/netip"
 	"testing"
 
@@ -17,7 +18,7 @@ ksdk_l4lb_ebpf_src_ip_map{instance="s3.l4lb.dp.system.kscale.local",port="0",pro
 # TYPE other_metric gauge
 other_metric{instance="s3"} 1
 `
-	c, _, _, err := parsePacketCounts(text)
+	c, _, _, err := packetCountsOf(text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +57,14 @@ ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.1
 # TYPE ksdk_l4lb_ebpf_src_ip_syn_map counter
 ksdk_l4lb_ebpf_src_ip_syn_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 570
 `
-	_, syn, _, err := parsePacketCounts(text)
+	_, syn, _, err := packetCountsOf(text)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if syn == nil || syn[netip.MustParseAddr("203.0.113.9")]["Tcp"][22] != 570 {
 		t.Fatalf("syn = %v", syn)
 	}
-	_, syn, _, err = parsePacketCounts(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
+	_, syn, _, err = packetCountsOf(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
 ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 581
 `)
 	if err != nil || syn != nil {
@@ -89,7 +90,7 @@ ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",lon
 ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",long_type="0",port="443",scid_len="5",src_ip="203.0.113.9",version="0x100000000"} 7
 ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",long_type="0",port="443",scid_len="5",src_ip="nowhere",version="0x00000001"} 7
 `
-	_, _, q, err := parsePacketCounts(text)
+	_, _, q, err := packetCountsOf(text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,10 +109,20 @@ ksdk_l4lb_ebpf_quic_long_header_map{dcid_len="8",fixed_bit="1",instance="s3",lon
 		}
 	}
 
-	_, _, q, err = parsePacketCounts(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
+	_, _, q, err = packetCountsOf(`# TYPE ksdk_l4lb_ebpf_src_ip_map counter
 ksdk_l4lb_ebpf_src_ip_map{instance="s3",port="22",protocol="Tcp",src_ip="203.0.113.9"} 581
 `)
 	if err != nil || q == nil || len(q) != 0 {
 		t.Fatalf("no QUIC long header series: %v, err = %v", q, err)
 	}
+}
+
+// packetCountsOf is packetCounts of a node's exposition text.
+func packetCountsOf(text string) (packets, syn reqlog.PacketCounts, quicLong reqlog.QUICLongCounts, err error) {
+	fams, err := parseTarget(context.Background(), text)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	packets, syn, quicLong = packetCounts(fams)
+	return packets, syn, quicLong, nil
 }

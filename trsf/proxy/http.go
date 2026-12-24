@@ -72,8 +72,17 @@ func (s *streamWrapper) Write(b []byte) (n int, err error) {
 	})
 }
 
+// Close ends the sending side only; see CloseRead.
 func (s *streamWrapper) Close() error {
 	return s.stream.Close()
+}
+
+// CloseRead tells the other side to stop sending. A reader that gives up before the end
+// calls it (the conn that DialContext returns has it), or the rest is still received and
+// kept, up to the stream's flow window.
+func (s *streamWrapper) CloseRead() error {
+	s.stream.Cancel()
+	return nil
 }
 func (s *streamWrapper) LocalAddr() net.Addr {
 	return nil
