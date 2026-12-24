@@ -95,6 +95,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		PeerGroups:         req.PeerGroups,
 		PidsLimit:          req.PidsLimit,
 		RuntimeHandler:     req.RuntimeHandler,
+		ApparmorProfile:    req.ApparmorProfile,
 	}
 	if prev != nil {
 		obj.Drift = prev.Drift
@@ -146,6 +147,7 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		PeerGroups:         req.PeerGroups,
 		PidsLimit:          req.PidsLimit,
 		RuntimeHandler:     req.RuntimeHandler,
+		ApparmorProfile:    req.ApparmorProfile,
 	}
 	h.mu.Unlock()
 	h.notify()

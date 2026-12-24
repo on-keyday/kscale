@@ -67,8 +67,9 @@ func (s Spec) seccompMode() string {
 	return SeccompRuntimeDefault
 }
 
-// linuxConfig is the container's CRI Linux section: the user, the seccomp profile,
-// added capabilities, the other restrictions, resource limits and the OOM score. The profile is always stated: what the
+// linuxConfig is the container's CRI Linux section: the user, the seccomp profile, the
+// AppArmor profile if one is declared, added capabilities, the other restrictions,
+// resource limits and the OOM score. The seccomp profile is always stated: what the
 // runtime does without one is up to the node's configuration. userns is the
 // sandbox's user namespace (nil = the node's): CRI wants the same in both.
 func linuxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.LinuxContainerConfig {
@@ -82,6 +83,11 @@ func linuxConfig(spec Spec, userns *criapi.UserNamespace) *criapi.LinuxContainer
 		// image's /etc/passwd, or root's.
 		sc.RunAsUser = &criapi.Int64Value{Value: int64(user.UID)}
 		sc.RunAsGroup = &criapi.Int64Value{Value: int64(user.GID)}
+	}
+	// Left out if not declared: the runtime then applies its default where the node has
+	// AppArmor. Asking for that default would fail on a node without.
+	if spec.ApparmorProfile != "" {
+		sc.Apparmor = &criapi.SecurityProfile{ProfileType: criapi.SecurityProfile_Localhost, LocalhostRef: spec.ApparmorProfile}
 	}
 	sc.NoNewPrivs, sc.ReadonlyRootfs = spec.noNewPrivs(), spec.ReadonlyRootfs
 	if userns != nil {

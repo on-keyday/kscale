@@ -223,6 +223,7 @@ message ResourceContainerActionApplyArgsDTO {
     repeated string peer_groups = 35;
     uint32 pids_limit = 36;
     string runtime_handler = 37;
+    string apparmor_profile = 38;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1213,6 +1214,7 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string peer_groups = 39;
     uint32 pids_limit = 40;
     string runtime_handler = 41;
+    string apparmor_profile = 42;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1271,6 +1273,7 @@ message ResourceContainerActionGetResponseDTO {
     repeated string peer_groups = 37;
     uint32 pids_limit = 38;
     string runtime_handler = 39;
+    string apparmor_profile = 40;
 }
 
 message ResourceContainerActionListResponseDTO {

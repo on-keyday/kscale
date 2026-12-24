@@ -1140,6 +1140,16 @@ resources:
               - name: runtime_handler
                 type: string
                 policy_verbatim: apply refuses every spelling but a lowercase DNS label, and the node compares it with == against its handlers' names
+              # apparmor_profile: name of an AppArmor profile that is loaded on the
+              # node, in place of the container runtime's default one. It must start
+              # with "kscale-", so that no profile made for something else is taken by
+              # mistake. "" = the runtime's default, where the node has AppArmor.
+              # kscale does not load profiles: without the named one the container is
+              # not created, and apply and container diff say so. Changing it recreates the container.
+              # docs/container-apparmor.md.
+              - name: apparmor_profile
+                type: string
+                policy_verbatim: the kernel's name of the profile, compared byte for byte
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

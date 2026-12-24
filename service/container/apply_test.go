@@ -69,6 +69,7 @@ func TestApplySecurityFields(t *testing.T) {
 	for _, bad := range []*pbaccess.ResourceContainerActionApplyArgsDTO{
 		{Name: "caps", Node: "*", Image: "x", Capabilities: []string{"SYS_ADMIN"}},
 		{Name: "seccomp", Node: "*", Image: "x", Seccomp: "none"},
+		{Name: "apparmor", Node: "*", Image: "x", ApparmorProfile: "unconfined"},
 		{Name: "userns", Node: "*", Image: "x", UserNamespace: "private"},
 		{Name: "usernscap", Node: "*", Image: "x", UserNamespace: "pod", Capabilities: []string{"IPC_LOCK"}},
 		{Name: "runasname", Node: "*", Image: "x", RunAs: "app"},
@@ -90,13 +91,14 @@ func TestApplySecurityFields(t *testing.T) {
 	if _, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
 		Name: "strata", Node: "*", Image: "x", Capabilities: []string{"IPC_LOCK"}, Seccomp: "unconfined",
 		EnvFiles: []string{"API_KEY=strata-secrets/api_key"}, StopTimeout: 30,
-		RunAs: "1000:0", NoNewPrivs: "false", ReadonlyRootfs: true, RuntimeHandler: "runsc",
+		RunAs: "1000:0", NoNewPrivs: "false", ReadonlyRootfs: true, RuntimeHandler: "runsc", ApparmorProfile: "kscale-nested",
 	}); err != nil {
 		t.Fatalf("valid spec rejected: %v", err)
 	}
 	got, err := s.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "strata"})
 	if err != nil || len(got.Capabilities) != 1 || len(got.EnvFiles) != 1 || got.StopTimeout != 30 || got.Seccomp != "unconfined" ||
-		got.RunAs != "1000:0" || got.NoNewPrivs != "false" || !got.ReadonlyRootfs || got.RuntimeHandler != "runsc" {
+		got.RunAs != "1000:0" || got.NoNewPrivs != "false" || !got.ReadonlyRootfs || got.RuntimeHandler != "runsc" ||
+		got.ApparmorProfile != "kscale-nested" {
 		t.Fatalf("not stored intact: %+v, %v", got, err)
 	}
 }

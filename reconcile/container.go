@@ -267,6 +267,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO, group
 		PeerGroupMembers:   peerGroupMembers,
 		PidsLimit:          item.PidsLimit,
 		RuntimeHandler:     item.RuntimeHandler,
+		ApparmorProfile:    item.ApparmorProfile,
 	}
 	// Only with update_deadline: on every container, the field would withhold
 	// all of them from an agent that does not know it.

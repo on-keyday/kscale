@@ -173,6 +173,9 @@ type Spec struct {
 	// RuntimeHandler is the CRI runtime handler of the container's sandbox ("" = the
 	// node's default; runtimehandler.go).
 	RuntimeHandler string `json:"runtime_handler,omitempty"`
+	// ApparmorProfile names an AppArmor profile loaded on the node, for the container
+	// in place of the runtime's default ("" = that default; apparmor.go).
+	ApparmorProfile string `json:"apparmor_profile,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -283,6 +286,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := validateRuntimeHandler(s.RuntimeHandler); err != nil {
+		return err
+	}
+	if err := validateApparmorProfile(s.ApparmorProfile); err != nil {
 		return err
 	}
 	if err := validateUserNamespace(s); err != nil {
@@ -439,6 +445,8 @@ type Status struct {
 type Engine struct {
 	rt     Runtime
 	logger *slog.Logger
+	// sysRoot is /sys but in tests (apparmor.go), set at construction.
+	sysRoot string
 
 	mu      sync.Mutex
 	desired map[string]Spec
@@ -571,7 +579,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		pulls: map[pullKey]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 		identityKeys: map[string]ed25519.PrivateKey{}, volumeUses: map[string]volumeUse{}, removals: map[string]string{},
 		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
-		procRoot: defaultProcRoot, cgroupRoot: defaultCgroupRoot,
+		procRoot: defaultProcRoot, cgroupRoot: defaultCgroupRoot, sysRoot: defaultSysRoot,
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -869,6 +877,9 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 	injected := append(fileEnv, secretEnv...)
 	if err := e.checkRuntimeHandler(ctx, spec); err != nil {
 		return keepRunning(ReasonRuntimeHandlerFailed, err)
+	}
+	if err := e.checkApparmorProfile(spec); err != nil {
+		return keepRunning(ReasonApparmorProfileFailed, err)
 	}
 	handler, err := e.checkUserns(ctx, spec)
 	if err != nil {
@@ -1469,6 +1480,11 @@ func specHash(s Spec) string {
 		// "" and the name of the node's default run alike but hash apart: which one
 		// is the default is the node's configuration.
 		write("runtime_handler", s.RuntimeHandler)
+	}
+	if s.ApparmorProfile != "" {
+		// The name, not the rules: the kernel applies a profile loaded again under the
+		// same name to what already runs.
+		write("apparmor_profile", s.ApparmorProfile)
 	}
 	// A field left out here must be taken from the current declaration by
 	// rollbackSpec (rollout.go).

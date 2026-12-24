@@ -33,6 +33,9 @@
 #   - a container runs under the runtime's seccomp profile by default (Seccomp: 2
 #     in /proc/self/status), and one declared unconfined does not; changing the
 #     mode recreates the container; an unknown mode is refused at apply.
+#   - an apparmor_profile that is not a kscale- name is refused at apply; one that the
+#     node does not have is refused there with the reason, on a host with AppArmor or
+#     without, and the container that runs stays if the agent can tell.
 #   - a workload_secret reaches a secret_files container as a read-only file; its
 #     value is not in containerd's database on the node, where a secret_env value
 #     is; updating it recreates the container; deleting the container removes
@@ -362,6 +365,42 @@ seccomp_apply --seccomp runtime-default
 wait_seccomp runtime-default 2
 must --resource container --op delete --name scmp-sim
 
+echo "=== apparmor_profile: another name than kscale-... refused at apply ==="
+out=$(cli --resource container --op apply --name bad --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --apparmor_profile unconfined)
+echo "$out" | grep -q 'matching ^kscale-' || { echo "$out" >&2; fail "apparmor_profile unconfined was not refused"; }
+echo "refused as expected"
+echo "=== apparmor_profile: none declared, runs as ever ==="
+aa_apply() {
+	cli --resource container --op apply --name aa-sim --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --volumes '["aaout:/out"]' \
+		--command '["sh","-c","cat /proc/sys/kernel/random/uuid > /out/boot; exec sleep 3600"]' "$@"
+}
+out=$(aa_apply)
+echo "$out" | grep -q '^ALLOWED' || { echo "$out" >&2; fail "apply without apparmor_profile failed"; }
+i=0
+while boot=$(ex workloadnode 'cat /volumes/aaout/boot 2>/dev/null' || true); [ -z "$boot" ]; do
+	i=$((i+1)); [ $i -gt 40 ] && fail "aa-sim did not start"
+	sleep 3
+done
+echo "=== apparmor_profile: one the node does not have is refused, with the reason ==="
+# Which reason depends on the host's kernel. Where the agent can tell, the container that
+# runs stays; else containerd refuses the new one.
+out=$(aa_apply --apparmor_profile kscale-e2e-absent)
+echo "$out"
+echo "$out" | grep -qE 'kscale-e2e-absent.*(runs without AppArmor|not loaded)|apparmor profile not found kscale-e2e-absent|apparmor is not supported' \
+	|| fail "apply did not say why the profile cannot be used"
+sleep 15 # a few 5s converges
+diff_out=$(cli --resource container --op diff)
+echo "$diff_out"
+if echo "$diff_out" | grep -q 'aa-sim: .*Container/ApparmorProfileFailed: .*kscale-e2e-absent'; then
+	[ "$(ex workloadnode 'cat /volumes/aaout/boot; pgrep -f "^sleep 3600" | wc -l' | tr '\n' ' ')" = "$boot 1 " ] || fail "the container that ran did not stay"
+	echo "the container that ran stayed"
+else
+	echo "$diff_out" | grep -q 'aa-sim: .*Container/CreateFailed: .*apparmor' || fail "container diff does not say why aa-sim is not as declared"
+fi
+must --resource container --op delete --name aa-sim
+
 echo "=== user_namespace: refused with a capability ==="
 out=$(cli --resource container --op apply --name bad --node workload/node1 \
 	--image docker.io/library/busybox:1.37 --user_namespace pod --capabilities '["IPC_LOCK"]')
@@ -429,4 +468,4 @@ wait_runas rorout "0:0 ro 0"
 must --resource container --op delete --name ra-sim
 
 echo "=== result ==="
-echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place, oom_score_adj 1000 throughout), pids_limit (300 processes stop at 64, raised and lifted in place), usage (working set, CPU, throttling, a child's OOM kill in /metrics), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"
+echo "PASS: capabilities (allowlist + IPC_LOCK effective), env_files (injected, not declared), stop grace (TERM trap ran), CPU / memory limits (in cgroup, resized and lifted in place, oom_score_adj 1000 throughout), pids_limit (300 processes stop at 64, raised and lifted in place), usage (working set, CPU, throttling, a child's OOM kill in /metrics), workload_secret (by name, write-only, rotation recreates, referenced delete refused; as a file, not in the database of the runtime), seccomp (filtered by default, unconfined by declaration), apparmor_profile (kscale- names only; one the node does not have refused there), user_namespace (root is an unprivileged uid of the node, by declaration), run_as (uid, no_new_privs, a volume it can write to), readonly_rootfs under $E2E_OCI_RUNTIME"

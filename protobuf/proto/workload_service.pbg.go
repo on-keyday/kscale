@@ -50,6 +50,7 @@ type WorkloadServiceContainerSpec struct {
 	PeerGroupMembers   []string `json:"peer_group_members,omitempty"`
 	PidsLimit          uint32   `json:"pids_limit,omitempty"`
 	RuntimeHandler     string   `json:"runtime_handler,omitempty"`
+	ApparmorProfile    string   `json:"apparmor_profile,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -347,6 +348,12 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field RuntimeHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.RuntimeHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 37:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -648,6 +655,12 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field RuntimeHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.RuntimeHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 37:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -946,6 +959,12 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field RuntimeHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.RuntimeHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 37:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1278,6 +1297,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(37)
+	if len(p.ApparmorProfile) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
+		field.SetValueData([]byte(p.ApparmorProfile))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1600,6 +1628,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeHandler))})
 		field.SetValueData([]byte(p.RuntimeHandler))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(37)
+	if len(p.ApparmorProfile) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
+		field.SetValueData([]byte(p.ApparmorProfile))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1996,6 +2033,17 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeHandler))})
 		field.SetValueData([]byte(p.RuntimeHandler))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(37)
+	if len(p.ApparmorProfile) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
+		field.SetValueData([]byte(p.ApparmorProfile))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

@@ -94,6 +94,9 @@ message WorkloadServiceContainerSpec {
     // Name of the CRI runtime handler the sandbox runs under ("runsc"); "" = the node's
     // default. The agent creates nothing on a node without a handler of that name.
     string runtime_handler = 36;
+    // Name of an AppArmor profile loaded on the node ("kscale-..."), for the
+    // container in place of the runtime's default one. "" = the runtime's default.
+    string apparmor_profile = 37;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

@@ -40,24 +40,25 @@ var areaOrder = []string{AreaContainer, AreaPodNetwork, AreaLocalPorts}
 // Problem.Reason values.
 const (
 	// AreaContainer: the step of ensure that failed.
-	ReasonSpecInvalid          = "SpecInvalid"
-	ReasonStatusFailed         = "StatusFailed" // the runtime did not say how the last run ended
-	ReasonImageStatusFailed    = "ImageStatusFailed"
-	ReasonVolumeFailed         = "VolumeFailed"
-	ReasonEnvFileFailed        = "EnvFileFailed"
-	ReasonSecretMissing        = "SecretMissing"
-	ReasonPullSecretInvalid    = "PullSecretInvalid"    // no login for the image's registry in it
-	ReasonRuntimeHandlerFailed = "RuntimeHandlerFailed" // the node has no handler of the declared name
-	ReasonUserNamespaceFailed  = "UserNamespaceFailed"
-	ReasonLogDirFailed         = "LogDirFailed"
-	ReasonSecretFileFailed     = "SecretFileFailed"
-	ReasonIdentityMissing      = "IdentityMissing"
-	ReasonHostsFileFailed      = "HostsFileFailed"
-	ReasonRemoveFailed         = "RemoveFailed" // the old container or sandbox, or one no longer declared
-	ReasonSandboxFailed        = "SandboxFailed"
-	ReasonCreateFailed         = "CreateFailed"
-	ReasonStartFailed          = "StartFailed"
-	ReasonConvergeFailed       = "ConvergeFailed" // any other step
+	ReasonSpecInvalid           = "SpecInvalid"
+	ReasonStatusFailed          = "StatusFailed" // the runtime did not say how the last run ended
+	ReasonImageStatusFailed     = "ImageStatusFailed"
+	ReasonVolumeFailed          = "VolumeFailed"
+	ReasonEnvFileFailed         = "EnvFileFailed"
+	ReasonSecretMissing         = "SecretMissing"
+	ReasonPullSecretInvalid     = "PullSecretInvalid"     // no login for the image's registry in it
+	ReasonRuntimeHandlerFailed  = "RuntimeHandlerFailed"  // the node has no handler of the declared name
+	ReasonApparmorProfileFailed = "ApparmorProfileFailed" // the node does not have the declared profile
+	ReasonUserNamespaceFailed   = "UserNamespaceFailed"
+	ReasonLogDirFailed          = "LogDirFailed"
+	ReasonSecretFileFailed      = "SecretFileFailed"
+	ReasonIdentityMissing       = "IdentityMissing"
+	ReasonHostsFileFailed       = "HostsFileFailed"
+	ReasonRemoveFailed          = "RemoveFailed" // the old container or sandbox, or one no longer declared
+	ReasonSandboxFailed         = "SandboxFailed"
+	ReasonCreateFailed          = "CreateFailed"
+	ReasonStartFailed           = "StartFailed"
+	ReasonConvergeFailed        = "ConvergeFailed" // any other step
 
 	// AreaPodNetwork.
 	ReasonNotInDatapath = "NotInDatapath"
