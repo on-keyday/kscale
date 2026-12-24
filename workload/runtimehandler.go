@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
@@ -49,5 +50,6 @@ func (e *Engine) checkRuntimeHandler(ctx context.Context, spec Spec) error {
 	if len(names) == 0 {
 		return fmt.Errorf("runtime handler %q: this node's container runtime does not say which handlers it has (containerd does from 2.0)", spec.RuntimeHandler)
 	}
+	slices.Sort(names) // containerd lists them in any order
 	return fmt.Errorf("runtime handler %q: not configured in this node's container runtime, which has %s", spec.RuntimeHandler, strings.Join(names, ", "))
 }

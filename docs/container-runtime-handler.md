@@ -36,6 +36,13 @@ The control plane does not choose nodes by what they have: name nodes that have 
 handler in `node`. With `*`, each node without it reports the error above. The agent
 needs containerd 2.0 or later for this field; earlier ones do not say what they have.
 
+An agent that does not know the field is not sent the container, as with any new field:
+it removes the one that runs. Update the agents before the field is declared.
+
+Only the name is checked. If the handler is there and does not work (its binary is
+missing, say), the old container is already gone when the new one fails; declare
+`update_deadline` to have it back.
+
 `update_deadline` goes back to what was healthy, under the runtime that had. If that was
 the default, the container is out of the sandbox again, and `container diff` says that the
 update was rolled back.
