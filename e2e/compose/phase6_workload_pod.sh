@@ -230,14 +230,15 @@ sleep 3 # one host-metrics tick (2s) so the exported values include the requests
 scrape=$($DC run --rm cli cli --addr 10.5.0.2:9443 --data /data --role admin --resource stats --op scrape-metrics --common_name $WL 2>/tmp/scrape.err) || true
 prom=$(printf '%s\n' "$scrape" | # sh's echo would expand the \n in it
 	python3 -c "import json,re,sys; t=sys.stdin.read(); print(json.loads(t[re.search(r'^[{]', t, re.M).start():])['metrics'])" |
-	grep -E '^ksdk_workload_netdp_(in_steered_total|in_not_lb_src_total|out_snat_total|steered_ports)') || {
+	grep -E '^ksdk_workload_netdp_(in_steered_total|in_not_lb_src_total|out_snat_total|steered_ports|egress_sessions_capacity)') || {
 	echo "cannot read the metrics; stdout:"; printf '%s\n' "$scrape" | head -20 | cut -c1-300; echo "stderr:"; tail -20 /tmp/scrape.err
 }
 echo "$prom"
 prom_ok=0
 echo "$prom" | grep -qE '^ksdk_workload_netdp_in_steered_total\{[^}]*\} [1-9]' &&
 	echo "$prom" | grep -qE '^ksdk_workload_netdp_out_snat_total\{[^}]*\} [1-9]' &&
-	echo "$prom" | grep -qE '^ksdk_workload_netdp_steered_ports\{[^}]*\} 1$' && prom_ok=1
+	echo "$prom" | grep -qE '^ksdk_workload_netdp_steered_ports\{[^}]*\} 1$' &&
+	echo "$prom" | grep -qE '^ksdk_workload_netdp_egress_sessions_capacity\{[^}]*\} 65536$' && prom_ok=1
 
 echo "=== the container's oom_score_adj in /metrics ==="
 i=0

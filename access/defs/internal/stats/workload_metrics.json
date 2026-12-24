@@ -178,7 +178,7 @@
         },
         {
             "metric_name": "ksdk_workload_netdp_out_egress_full_total",
-            "help": "New egress sessions dropped: no free SNAT source port for the destination, a full session table, or the pod over its session quota.",
+            "help": "New egress sessions dropped: no free SNAT source port for the destination, no room for it in the session table (docs/egress-sessions.md), or the pod over its session quota.",
             "long_name": "WorkloadNetdpOutEgressFullTotal",
             "value_type": "counter",
             "hold_type": "uint64",
@@ -554,6 +554,102 @@
             "optional": true,
             "optional_condtition": "$self.WorkloadNetdpEnabled",
             "to_prometheus": "$dst = uint64($src.EgressUnrecordedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_egress_sessions",
+            "help": "Egress sessions that the node's session table held after the last sweep. The pods share the table (docs/egress-sessions.md).",
+            "long_name": "WorkloadNetdpEgressSessions",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.EgressSessions)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_egress_sessions_capacity",
+            "help": "How many egress sessions the node's session table can hold (0 = the datapath object has no table, or it was not swept yet).",
+            "long_name": "WorkloadNetdpEgressSessionsCapacity",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.EgressSessionsCapacity)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_egress_shared",
+            "help": "Egress sessions in the part of the session table that is for all pods: those beyond a pod's own room.",
+            "long_name": "WorkloadNetdpEgressShared",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.EgressShared)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_egress_shared_capacity",
+            "help": "How many sessions that part can hold. When it is full, a pod can open no more than its own room allows, though the table is not full.",
+            "long_name": "WorkloadNetdpEgressSharedCapacity",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.EgressSharedCapacity)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_egress_remote_ports",
+            "help": "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most.",
+            "long_name": "WorkloadNetdpEgressRemotePorts",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.EgressRemotePorts)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_egress_remote_ports_capacity",
+            "help": "How many SNAT source ports there are for each remote endpoint.",
+            "long_name": "WorkloadNetdpEgressRemotePortsCapacity",
+            "value_type": "gauge",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.EgressRemotePortsCapacity)",
             "labels": [
                 {
                     "name": "instance"

@@ -188,8 +188,9 @@ type snatRev struct {
 }
 
 // Egress session quotas, enforced by the sweep (netdp_snat_over): a pod over
-// either opens no new session until it is back under. The tables hold 65536
-// sessions, a remote endpoint has as many ports as the SNAT range.
+// either opens no new session until it is back under. A remote endpoint has as many
+// ports as the SNAT range. snatQuotaPod also holds between sweeps, and how the pods
+// share the table is in snat_share.go.
 var (
 	snatQuotaPod      = 4096
 	snatQuotaEndpoint = 1024
@@ -345,6 +346,8 @@ type Datapath struct {
 	// snat is the egress SNAT source and port range; SNATIP follows the bound
 	// NIC's primary IPv4 address (zero: no egress SNAT).
 	snat snatCfg
+	// snatUse is how full the session table was at the last sweep.
+	snatUse SNATUse
 	// xcfg is how packets between nodes travel (wg.go): IPIP, or only the
 	// WireGuard device, listening on UDP port wgPort with the public key wgKey.
 	xcfg   xpeerConfig
@@ -556,12 +559,13 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 
 // flowTables are the maps the programs fill as traffic arrives: the VIP flows
 // (ingress), the egress SNAT sessions, the addresses learned from DNS answers
-// (ingress) and the peer connections (both).
-// Carrying them keeps the pods' connections alive across a swap. The last two are
-// what was dropped lately (drops.go), carried so that it can still be seen.
+// (ingress), the peer connections (both), and how much of the session table each pod
+// may still use (egress; snat_share.go).
+// Carrying them keeps the pods' connections alive across a swap. mapDrops and
+// mapDropsN are what was dropped lately (drops.go), carried so that it can still be seen.
 var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn",
 	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", "netdp_flows6", "netdp_flows6_syn", mapLearned, mapLearnedN,
-	mapDrops, mapDropsN}
+	mapDrops, mapDropsN, mapSNATLimit, mapSNATOpened, mapSNATShared}
 
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
@@ -577,6 +581,9 @@ func (d *Datapath) carryFlows(spec *ebpf.CollectionSpec) ebpf.CollectionOptions 
 		old, ms := running.Maps[name], spec.Maps[name]
 		if old == nil || ms == nil {
 			continue
+		}
+		if (name == mapSNATLimit || name == mapSNATOpened || name == mapSNATShared) && opts.MapReplacements["netdp_snat"] == nil {
+			continue // they are about the sessions of a table that stays behind
 		}
 		if err := ms.Compatible(old); err != nil {
 			d.logger.Warn("netdp: flow table not carried over (new object declares it differently)", "map", name, "err", err)
@@ -1976,6 +1983,7 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 	} else if ok {
 		confirmed = uint64(at.Unix())
 	}
+	use, _ := d.SNATUse()
 	return netdpmetrics.NetdpMetrics{
 		InSteeredTotal:         c["in_steered"],
 		InNotLbSrcTotal:        c["in_not_lb_src"],
@@ -2012,6 +2020,13 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		ConfirmedTimestamp:     confirmed,
 		EgressUnrecordedTotal:  d.egressLog.Lost(),
 		SteeredPorts:           uint64(len(ports)),
+
+		EgressSessions:            uint64(use.Sessions),
+		EgressSessionsCapacity:    uint64(use.SessionsMax),
+		EgressShared:              uint64(use.Shared),
+		EgressSharedCapacity:      uint64(use.SharedMax),
+		EgressRemotePorts:         uint64(use.RemotePorts),
+		EgressRemotePortsCapacity: uint64(use.RemotePortsMax),
 	}, nil
 }
 

@@ -223,7 +223,7 @@ enum counter {
   C_OUT_DENIED,     // anything else the pod sent (dropped)
   C_OUT_NO_FLOW,    // from a VIP port, but to no client steered in recently (dropped)
   C_OUT_EGRESS,     // a pod's own outbound packet, SNATed to the node + redirected out
-  C_OUT_EGRESS_FULL,  // allowed, but no free SNAT port for a new session (dropped)
+  C_OUT_EGRESS_FULL,  // allowed, but no free SNAT port or no room for a new session (dropped)
   C_IN_EGRESS,      // a reply to an egress session, DNATed + redirected into the pod
   C_IN_EGRESS_STALE,  // to a reserved SNAT port whose session expired or moved (left alone)
   C_PEER_OUT,       // a pod's packet to a peer port of another pod, DNATed + redirected into it
@@ -565,14 +565,57 @@ struct {
 } netdp_snat_rev SEC(".maps");
 
 // Pods that may open no new session for now, set by the agent's sweep when a
-// pod holds more sessions than its quota (in all, or to one remote endpoint):
-// one pod cannot use up the shared tables or a remote endpoint's ports.
+// pod holds more sessions than its quota (in all, or to one remote endpoint).
+// For the table as a whole see also netdp_snat_limit.
 struct {
   __uint(type, BPF_MAP_TYPE_HASH);
   __uint(max_entries, 1024);
   __type(key, __u32);  // pod IPv4, network order
   __type(value, __u8);
 } netdp_snat_over SEC(".maps");
+
+// How the pods share netdp_snat (netdp/snat_share.go). Each pod with egress has
+// room of its own that no other pod can take, and beyond it, up to its quota, uses
+// what is left of a part for all. Decided here for each new session: the agent
+// looks every half minute, and one pod can fill the table in less.
+//
+// The programs only count the sessions opened, and the agent only writes up to
+// which count they may go on, from the sessions its sweep found: neither writes
+// what the other does, so no session is lost from the count. Two CPUs may open one
+// too many at the same time; the agent leaves some of the table out for that.
+// Without a sweep the counts reach any limit in time, whatever is still open. So a
+// limit lapses (valid), and then, as without an entry in netdp_snat_limit, a pod has
+// no limit but the table's size: while the agent is down, or is one from before this map.
+struct snat_limit {
+  __u64 own;   // sessions opened (netdp_snat_opened) up to which its own room lasts
+  __u64 most;  // and up to which it may take from the shared part
+  __u64 valid;  // until when this holds (bpf_ktime_get_coarse_ns)
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // pod IPv4, network order
+  __type(value, struct snat_limit);
+} netdp_snat_limit SEC(".maps");
+
+// Made by the agent, before the pod's limit.
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // pod IPv4, network order
+  __type(value, __u64);
+} netdp_snat_opened SEC(".maps");
+
+#define SNAT_SHARED_OPENED 0  // sessions opened in the shared part, counted here
+#define SNAT_SHARED_MOST 1    // up to which count there is room, set by the agent
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 2);
+  __type(key, __u32);
+  __type(value, __u64);
+} netdp_snat_shared SEC(".maps");
 
 // ---- egress by DNS name ----
 
@@ -1253,6 +1296,38 @@ static __always_inline int snat_alloc(struct snat_rev_key *rk, struct snat_rev *
   return -1;
 }
 
+#define SNAT_NO_ROOM 0
+#define SNAT_ROOM_OWN 1
+#define SNAT_ROOM_SHARED 2
+
+// snat_room says where in netdp_snat a new session of the pod has room.
+static __noinline int snat_room(__u32 pod_ip) {
+  struct snat_limit *l = bpf_map_lookup_elem(&netdp_snat_limit, &pod_ip);
+  if (!l || (__s64)(l->valid - bpf_ktime_get_coarse_ns()) <= 0) return SNAT_ROOM_OWN;
+  __u64 own = l->own, most = l->most;
+  __u64 *opened = bpf_map_lookup_elem(&netdp_snat_opened, &pod_ip);
+  if (!opened || *opened < own) return SNAT_ROOM_OWN;
+  if (*opened >= most) return SNAT_NO_ROOM;
+  __u32 i = SNAT_SHARED_OPENED;
+  __u64 *shared = bpf_map_lookup_elem(&netdp_snat_shared, &i);
+  i = SNAT_SHARED_MOST;
+  __u64 *shared_most = bpf_map_lookup_elem(&netdp_snat_shared, &i);
+  if (!shared || !shared_most || *shared >= *shared_most) return SNAT_NO_ROOM;
+  return SNAT_ROOM_SHARED;
+}
+
+// snat_opened counts a session that netdp_snat now holds in addition. Only then:
+// what a pod is refused must not use up the room of the others.
+static __noinline int snat_opened(__u32 pod_ip, int room) {
+  __u64 *opened = bpf_map_lookup_elem(&netdp_snat_opened, &pod_ip);
+  if (opened) __sync_fetch_and_add(opened, 1);
+  if (room != SNAT_ROOM_SHARED) return 0;
+  __u32 i = SNAT_SHARED_OPENED;
+  opened = bpf_map_lookup_elem(&netdp_snat_shared, &i);
+  if (opened) __sync_fetch_and_add(opened, 1);
+  return 0;
+}
+
 // egress_snat lets a pod's own TCP/UDP packet out when its egress declaration
 // allows the destination: SNAT pod IP:port -> node IP:port of the session
 // (a new one for a pure TCP SYN or any UDP), out of the bound NIC. It gets the
@@ -1344,6 +1419,9 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
       return DROP(C_OUT_EGRESS_FULL);
     }
     int replaces = nv.snat_port || nv.moved;
+    // One that replaces another takes no more of the table.
+    int room = SNAT_ROOM_OWN;
+    if (!replaces && !(room = snat_room(pod_ip))) return DROP(C_OUT_EGRESS_FULL);
     if (nv.snat_port) {
       // An expired session that begins again: on its own port, so that the
       // record of it, which this replaces, stays true.
@@ -1366,6 +1444,8 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
       fv = bpf_map_lookup_elem(&netdp_snat, &fk);
       if (!fv) return DROP(C_OUT_EGRESS_FULL);
       snat_port = fv->snat_port;
+    } else if (!replaces) {
+      snat_opened(pod_ip, room);
     }
   }
 

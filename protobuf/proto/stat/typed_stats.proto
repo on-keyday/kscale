@@ -210,6 +210,12 @@ message WorkloadStat {
     uint64 out_egress_lapsed_total = 33;
     uint64 confirmed_timestamp = 34;
     uint64 egress_unrecorded_total = 35;
+    uint64 egress_sessions = 36;
+    uint64 egress_sessions_capacity = 37;
+    uint64 egress_shared = 38;
+    uint64 egress_shared_capacity = 39;
+    uint64 egress_remote_ports = 40;
+    uint64 egress_remote_ports_capacity = 41;
 }
 
 message DpObjectStat {

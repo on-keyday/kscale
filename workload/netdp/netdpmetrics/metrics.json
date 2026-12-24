@@ -59,7 +59,7 @@
         {
             "name": "out_egress_full_total",
             "type": "uint64",
-            "help": "New egress sessions dropped: no free SNAT source port for the destination, a full session table, or the pod over its session quota."
+            "help": "New egress sessions dropped: no free SNAT source port for the destination, no room for it in the session table (docs/egress-sessions.md), or the pod over its session quota."
         },
         {
             "name": "in_egress_total",
@@ -176,6 +176,42 @@
             "name": "egress_unrecorded_total",
             "type": "uint64",
             "help": "Egress sessions known to be missing from the record that container egress_owner reads (docs/egress-owner.md): lost with the datapath, for example when the node restarted, or not written. Since the agent started."
+        },
+        {
+            "name": "egress_sessions",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "Egress sessions that the node's session table held after the last sweep. The pods share the table (docs/egress-sessions.md)."
+        },
+        {
+            "name": "egress_sessions_capacity",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "How many egress sessions the node's session table can hold (0 = the datapath object has no table, or it was not swept yet)."
+        },
+        {
+            "name": "egress_shared",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "Egress sessions in the part of the session table that is for all pods: those beyond a pod's own room."
+        },
+        {
+            "name": "egress_shared_capacity",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "How many sessions that part can hold. When it is full, a pod can open no more than its own room allows, though the table is not full."
+        },
+        {
+            "name": "egress_remote_ports",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most."
+        },
+        {
+            "name": "egress_remote_ports_capacity",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "How many SNAT source ports there are for each remote endpoint."
         }
     ]
 }

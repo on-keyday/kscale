@@ -3,6 +3,7 @@ package netdp
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -14,7 +15,7 @@ type SweepStats struct {
 	Live       int // sessions still valid
 	Expired    int // sessions removed
 	Orphans    int // reservations removed (no session, or the session moved to another port)
-	OverQuota  int // pods that may open no new session until the next sweep
+	OverQuota  int // pods that may open no new session until the next sweep, for their own quotas
 	Learned    int // addresses learned from DNS answers still held
 	Forgotten  int // those removed: expired, and no session uses them
 	LearnFull  int // pods that hold as many as they may
@@ -22,7 +23,8 @@ type SweepStats struct {
 }
 
 // SweepSNAT removes the egress sessions that are over and the port reservations
-// they leave behind, and marks the pods over their session quota. The session
+// they leave behind, marks the pods over their session quota, and shares what is free
+// of the table among the pods (snat_share.go). The session
 // tables are plain hashes (an entry is never pushed out by others' traffic), so
 // this sweep is what frees them; the datapath itself only takes over an expired
 // port it happens to draw. It runs after every endpoint sync.
@@ -58,6 +60,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	}
 	fwd, rev, overQuota := d.coll.Maps["netdp_snat"], d.coll.Maps["netdp_snat_rev"], d.coll.Maps["netdp_snat_over"]
 	if fwd == nil || rev == nil || overQuota == nil {
+		d.snatUse = SNATUse{}
 		return st, errors.Join(errs...) // an object built before egress SNAT
 	}
 	st.SNATLoaded = true
@@ -71,7 +74,12 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		port        [2]byte
 		proto       uint8
 	}
+	opened, err := readOpened(d.coll) // before the scan, see shareSNATLocked
+	if err != nil {
+		errs = append(errs, err)
+	}
 	perPod := map[[4]byte]int{}
+	perRemote := map[endpoint]int{}
 	perEndpoint := map[endpoint]int{}
 	live := map[sessionEnd]bool{}
 	var stale []snatKey
@@ -91,11 +99,13 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		open.add(v)
 		perPod[k.PodIP]++
 		perEndpoint[endpoint{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}]++
+		perRemote[endpoint{remote: k.RemoteIP, port: k.RemotePort, proto: k.Proto}]++
 		live[sessionEnd{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}] = true
 		live[sessionEnd{k.PodIP, k.RemoteIP, [2]byte{}, k.Proto}] = true
 	}
-	if err := it.Err(); err != nil {
-		errs = append(errs, fmt.Errorf("scan netdp_snat: %w", err))
+	scanErr := it.Err()
+	if scanErr != nil {
+		errs = append(errs, fmt.Errorf("scan netdp_snat: %w", scanErr))
 	} else if st.Learned, st.Forgotten, st.LearnFull, err = sweepLearned(d.coll, now, d.dnsCfg.PodMax, live); err != nil {
 		// Only after a whole scan: a session it missed would lose its address.
 		errs = append(errs, fmt.Errorf("sweep netdp_egress_learned: %w", err))
@@ -119,6 +129,21 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		errs = append(errs, err)
 	}
 	d.checkpointLocked(open)
+	if scanErr == nil {
+		held := maps.Clone(perPod)
+		for _, k := range stale { // used again since the scan, or not removed
+			if fwd.Lookup(k, &v) == nil {
+				held[k.PodIP]++
+			}
+		}
+		most := 0
+		for _, n := range perRemote {
+			most = max(most, n)
+		}
+		if err := d.shareSNATLocked(held, most, opened); err != nil {
+			errs = append(errs, err)
+		}
+	}
 
 	// A reservation whose session is gone, or points at another port.
 	orphan := func(rk snatRevKey, rv snatRev) bool {
@@ -164,6 +189,11 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		}
 	}
 	st.OverQuota = len(want)
+	for pod, n := range perPod {
+		if n == snatQuotaPod && !want[pod] {
+			st.OverQuota++ // held there by the programs (snat_share.go)
+		}
+	}
 	if err := syncSet(overQuota, want, uint8(1)); err != nil {
 		errs = append(errs, fmt.Errorf("netdp_snat_over: %w", err))
 	}

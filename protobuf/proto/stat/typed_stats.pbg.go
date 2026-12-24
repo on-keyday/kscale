@@ -7727,41 +7727,47 @@ func (p *DnsSpecStat) Append(w []byte) ([]byte, error) {
 }
 
 type WorkloadStat struct {
-	InSteeredTotal         uint64 `json:"in_steered_total,omitempty"`
-	InNotLbSrcTotal        uint64 `json:"in_not_lb_src_total,omitempty"`
-	InNoPortTotal          uint64 `json:"in_no_port_total,omitempty"`
-	InErrTotal             uint64 `json:"in_err_total,omitempty"`
-	OutSnatTotal           uint64 `json:"out_snat_total,omitempty"`
-	OutErrTotal            uint64 `json:"out_err_total,omitempty"`
-	SteeredPorts           uint64 `json:"steered_ports,omitempty"`
-	OutLocalTotal          uint64 `json:"out_local_total,omitempty"`
-	OutDeniedTotal         uint64 `json:"out_denied_total,omitempty"`
-	OutNoFlowTotal         uint64 `json:"out_no_flow_total,omitempty"`
-	OutEgressTotal         uint64 `json:"out_egress_total,omitempty"`
-	OutEgressFullTotal     uint64 `json:"out_egress_full_total,omitempty"`
-	InEgressTotal          uint64 `json:"in_egress_total,omitempty"`
-	InEgressStaleTotal     uint64 `json:"in_egress_stale_total,omitempty"`
-	PeerOutTotal           uint64 `json:"peer_out_total,omitempty"`
-	PeerReplyTotal         uint64 `json:"peer_reply_total,omitempty"`
-	InEgressIcmpTotal      uint64 `json:"in_egress_icmp_total,omitempty"`
-	InEgressIcmpStaleTotal uint64 `json:"in_egress_icmp_stale_total,omitempty"`
-	XpeerOutTotal          uint64 `json:"xpeer_out_total,omitempty"`
-	XpeerReplyTotal        uint64 `json:"xpeer_reply_total,omitempty"`
-	XpeerInTotal           uint64 `json:"xpeer_in_total,omitempty"`
-	XpeerInReplyTotal      uint64 `json:"xpeer_in_reply_total,omitempty"`
-	XpeerInDeniedTotal     uint64 `json:"xpeer_in_denied_total,omitempty"`
-	XpeerTooBigTotal       uint64 `json:"xpeer_too_big_total,omitempty"`
-	InVipIcmpTotal         uint64 `json:"in_vip_icmp_total,omitempty"`
-	InVipIcmpStaleTotal    uint64 `json:"in_vip_icmp_stale_total,omitempty"`
-	DnsLearnedTotal        uint64 `json:"dns_learned_total,omitempty"`
-	DnsRefusedTotal        uint64 `json:"dns_refused_total,omitempty"`
-	DnsFullTotal           uint64 `json:"dns_full_total,omitempty"`
-	OutEgressExpiredTotal  uint64 `json:"out_egress_expired_total,omitempty"`
-	InNoPodIp6Total        uint64 `json:"in_no_pod_ip6_total,omitempty"`
-	DropUnrecordedTotal    uint64 `json:"drop_unrecorded_total,omitempty"`
-	OutEgressLapsedTotal   uint64 `json:"out_egress_lapsed_total,omitempty"`
-	ConfirmedTimestamp     uint64 `json:"confirmed_timestamp,omitempty"`
-	EgressUnrecordedTotal  uint64 `json:"egress_unrecorded_total,omitempty"`
+	InSteeredTotal            uint64 `json:"in_steered_total,omitempty"`
+	InNotLbSrcTotal           uint64 `json:"in_not_lb_src_total,omitempty"`
+	InNoPortTotal             uint64 `json:"in_no_port_total,omitempty"`
+	InErrTotal                uint64 `json:"in_err_total,omitempty"`
+	OutSnatTotal              uint64 `json:"out_snat_total,omitempty"`
+	OutErrTotal               uint64 `json:"out_err_total,omitempty"`
+	SteeredPorts              uint64 `json:"steered_ports,omitempty"`
+	OutLocalTotal             uint64 `json:"out_local_total,omitempty"`
+	OutDeniedTotal            uint64 `json:"out_denied_total,omitempty"`
+	OutNoFlowTotal            uint64 `json:"out_no_flow_total,omitempty"`
+	OutEgressTotal            uint64 `json:"out_egress_total,omitempty"`
+	OutEgressFullTotal        uint64 `json:"out_egress_full_total,omitempty"`
+	InEgressTotal             uint64 `json:"in_egress_total,omitempty"`
+	InEgressStaleTotal        uint64 `json:"in_egress_stale_total,omitempty"`
+	PeerOutTotal              uint64 `json:"peer_out_total,omitempty"`
+	PeerReplyTotal            uint64 `json:"peer_reply_total,omitempty"`
+	InEgressIcmpTotal         uint64 `json:"in_egress_icmp_total,omitempty"`
+	InEgressIcmpStaleTotal    uint64 `json:"in_egress_icmp_stale_total,omitempty"`
+	XpeerOutTotal             uint64 `json:"xpeer_out_total,omitempty"`
+	XpeerReplyTotal           uint64 `json:"xpeer_reply_total,omitempty"`
+	XpeerInTotal              uint64 `json:"xpeer_in_total,omitempty"`
+	XpeerInReplyTotal         uint64 `json:"xpeer_in_reply_total,omitempty"`
+	XpeerInDeniedTotal        uint64 `json:"xpeer_in_denied_total,omitempty"`
+	XpeerTooBigTotal          uint64 `json:"xpeer_too_big_total,omitempty"`
+	InVipIcmpTotal            uint64 `json:"in_vip_icmp_total,omitempty"`
+	InVipIcmpStaleTotal       uint64 `json:"in_vip_icmp_stale_total,omitempty"`
+	DnsLearnedTotal           uint64 `json:"dns_learned_total,omitempty"`
+	DnsRefusedTotal           uint64 `json:"dns_refused_total,omitempty"`
+	DnsFullTotal              uint64 `json:"dns_full_total,omitempty"`
+	OutEgressExpiredTotal     uint64 `json:"out_egress_expired_total,omitempty"`
+	InNoPodIp6Total           uint64 `json:"in_no_pod_ip6_total,omitempty"`
+	DropUnrecordedTotal       uint64 `json:"drop_unrecorded_total,omitempty"`
+	OutEgressLapsedTotal      uint64 `json:"out_egress_lapsed_total,omitempty"`
+	ConfirmedTimestamp        uint64 `json:"confirmed_timestamp,omitempty"`
+	EgressUnrecordedTotal     uint64 `json:"egress_unrecorded_total,omitempty"`
+	EgressSessions            uint64 `json:"egress_sessions,omitempty"`
+	EgressSessionsCapacity    uint64 `json:"egress_sessions_capacity,omitempty"`
+	EgressShared              uint64 `json:"egress_shared,omitempty"`
+	EgressSharedCapacity      uint64 `json:"egress_shared_capacity,omitempty"`
+	EgressRemotePorts         uint64 `json:"egress_remote_ports,omitempty"`
+	EgressRemotePortsCapacity uint64 `json:"egress_remote_ports_capacity,omitempty"`
 }
 
 func (p *WorkloadStat) Read(data io.Reader) error {
@@ -7985,6 +7991,42 @@ func (p *WorkloadStat) Read(data io.Reader) error {
 				return fmt.Errorf("field EgressUnrecordedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressUnrecordedTotal = uint64((*val).Value)
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSessions unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSessions = uint64((*val).Value)
+		case 37:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSessionsCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSessionsCapacity = uint64((*val).Value)
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressShared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressShared = uint64((*val).Value)
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSharedCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSharedCapacity = uint64((*val).Value)
+		case 40:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressRemotePorts unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressRemotePorts = uint64((*val).Value)
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressRemotePortsCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressRemotePortsCapacity = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8212,6 +8254,42 @@ func (p *WorkloadStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field EgressUnrecordedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressUnrecordedTotal = uint64((*val).Value)
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSessions unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSessions = uint64((*val).Value)
+		case 37:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSessionsCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSessionsCapacity = uint64((*val).Value)
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressShared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressShared = uint64((*val).Value)
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSharedCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSharedCapacity = uint64((*val).Value)
+		case 40:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressRemotePorts unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressRemotePorts = uint64((*val).Value)
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressRemotePortsCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressRemotePortsCapacity = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8436,6 +8514,42 @@ func (p *WorkloadStat) Decode(data []byte) error {
 				return fmt.Errorf("field EgressUnrecordedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressUnrecordedTotal = uint64((*val).Value)
+		case 36:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSessions unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSessions = uint64((*val).Value)
+		case 37:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSessionsCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSessionsCapacity = uint64((*val).Value)
+		case 38:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressShared unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressShared = uint64((*val).Value)
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressSharedCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressSharedCapacity = uint64((*val).Value)
+		case 40:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressRemotePorts unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressRemotePorts = uint64((*val).Value)
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field EgressRemotePortsCapacity unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.EgressRemotePortsCapacity = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8726,6 +8840,54 @@ func (p *WorkloadStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(36)
+	if p.EgressSessions != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSessions)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(37)
+	if p.EgressSessionsCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSessionsCapacity)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.EgressShared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressShared)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(39)
+	if p.EgressSharedCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSharedCapacity)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(40)
+	if p.EgressRemotePorts != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressRemotePorts)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.EgressRemotePortsCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressRemotePortsCapacity)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -9006,6 +9168,54 @@ func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.EgressUnrecordedTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.EgressUnrecordedTotal)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(36)
+	if p.EgressSessions != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSessions)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(37)
+	if p.EgressSessionsCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSessionsCapacity)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.EgressShared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressShared)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(39)
+	if p.EgressSharedCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSharedCapacity)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(40)
+	if p.EgressRemotePorts != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressRemotePorts)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.EgressRemotePortsCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressRemotePortsCapacity)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -9358,6 +9568,66 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 	if p.EgressUnrecordedTotal != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.EgressUnrecordedTotal)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(36)
+	if p.EgressSessions != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSessions)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(37)
+	if p.EgressSessionsCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSessionsCapacity)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(38)
+	if p.EgressShared != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressShared)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(39)
+	if p.EgressSharedCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressSharedCapacity)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(40)
+	if p.EgressRemotePorts != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressRemotePorts)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.EgressRemotePortsCapacity != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.EgressRemotePortsCapacity)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

@@ -161,6 +161,12 @@ type PromMetrics struct {
 	WorkloadNetdpOutEgressLapsedTotal       uint64
 	WorkloadNetdpConfirmedTimestamp         uint64
 	WorkloadNetdpEgressUnrecordedTotal      uint64
+	WorkloadNetdpEgressSessions             uint64
+	WorkloadNetdpEgressSessionsCapacity     uint64
+	WorkloadNetdpEgressShared               uint64
+	WorkloadNetdpEgressSharedCapacity       uint64
+	WorkloadNetdpEgressRemotePorts          uint64
+	WorkloadNetdpEgressRemotePortsCapacity  uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -350,6 +356,12 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpOutEgressLapsedTotal = uint64(stat.NetdpStats.OutEgressLapsedTotal)
 	s.WorkloadNetdpConfirmedTimestamp = uint64(stat.NetdpStats.ConfirmedTimestamp)
 	s.WorkloadNetdpEgressUnrecordedTotal = uint64(stat.NetdpStats.EgressUnrecordedTotal)
+	s.WorkloadNetdpEgressSessions = uint64(stat.NetdpStats.EgressSessions)
+	s.WorkloadNetdpEgressSessionsCapacity = uint64(stat.NetdpStats.EgressSessionsCapacity)
+	s.WorkloadNetdpEgressShared = uint64(stat.NetdpStats.EgressShared)
+	s.WorkloadNetdpEgressSharedCapacity = uint64(stat.NetdpStats.EgressSharedCapacity)
+	s.WorkloadNetdpEgressRemotePorts = uint64(stat.NetdpStats.EgressRemotePorts)
+	s.WorkloadNetdpEgressRemotePortsCapacity = uint64(stat.NetdpStats.EgressRemotePortsCapacity)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -806,7 +818,7 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_total", "Packets a pod started to a destination its egress declaration allows, SNATed to the node's address and sent out of the bound interface.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_full_total", "New egress sessions dropped: no free SNAT source port for the destination, a full session table, or the pod over its session quota.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressFullTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_out_egress_full_total", "New egress sessions dropped: no free SNAT source port for the destination, no room for it in the session table (docs/egress-sessions.md), or the pod over its session quota.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpOutEgressFullTotal), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_in_egress_total", "Replies to a pod's egress session, DNATed back to the pod and redirected into it.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpInEgressTotal), s.CommonName)
@@ -876,6 +888,24 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_unrecorded_total", "Egress sessions known to be missing from the record that container egress_owner reads (docs/egress-owner.md): lost with the datapath, for example when the node restarted, or not written. Since the agent started.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpEgressUnrecordedTotal), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_sessions", "Egress sessions that the node's session table held after the last sweep. The pods share the table (docs/egress-sessions.md).", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressSessions), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_sessions_capacity", "How many egress sessions the node's session table can hold (0 = the datapath object has no table, or it was not swept yet).", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressSessionsCapacity), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_shared", "Egress sessions in the part of the session table that is for all pods: those beyond a pod's own room.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressShared), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_shared_capacity", "How many sessions that part can hold. When it is full, a pod can open no more than its own room allows, though the table is not full.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressSharedCapacity), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_remote_ports", "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressRemotePorts), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_remote_ports_capacity", "How many SNAT source ports there are for each remote endpoint.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressRemotePortsCapacity), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

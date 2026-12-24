@@ -568,6 +568,12 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.OutEgressLapsedTotal = s.NetdpStats.OutEgressLapsedTotal
 	out.ConfirmedTimestamp = s.NetdpStats.ConfirmedTimestamp
 	out.EgressUnrecordedTotal = s.NetdpStats.EgressUnrecordedTotal
+	out.EgressSessions = s.NetdpStats.EgressSessions
+	out.EgressSessionsCapacity = s.NetdpStats.EgressSessionsCapacity
+	out.EgressShared = s.NetdpStats.EgressShared
+	out.EgressSharedCapacity = s.NetdpStats.EgressSharedCapacity
+	out.EgressRemotePorts = s.NetdpStats.EgressRemotePorts
+	out.EgressRemotePortsCapacity = s.NetdpStats.EgressRemotePortsCapacity
 	return out
 }
 
@@ -610,6 +616,12 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.OutEgressLapsedTotal = in.OutEgressLapsedTotal
 	s.NetdpStats.ConfirmedTimestamp = in.ConfirmedTimestamp
 	s.NetdpStats.EgressUnrecordedTotal = in.EgressUnrecordedTotal
+	s.NetdpStats.EgressSessions = in.EgressSessions
+	s.NetdpStats.EgressSessionsCapacity = in.EgressSessionsCapacity
+	s.NetdpStats.EgressShared = in.EgressShared
+	s.NetdpStats.EgressSharedCapacity = in.EgressSharedCapacity
+	s.NetdpStats.EgressRemotePorts = in.EgressRemotePorts
+	s.NetdpStats.EgressRemotePortsCapacity = in.EgressRemotePortsCapacity
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

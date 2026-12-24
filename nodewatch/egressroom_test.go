@@ -1,0 +1,58 @@
+package nodewatch
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func roomExposition(metric string, used, capacity int) string {
+	return fmt.Sprintf("# TYPE up_x gauge\nup_x{instance=\"g1.net\"} 1\n"+
+		"# TYPE %[1]s gauge\n%[1]s{instance=\"s1.net\"} %[2]d\n# TYPE %[1]s_capacity gauge\n%[1]s_capacity{instance=\"s1.net\"} %[3]d\n",
+		metric, used, capacity)
+}
+
+// Each thing egress sessions can run out of is a finding from 80 % on.
+func TestEgressRoom(t *testing.T) {
+	call := fakeCaller(map[string]string{"node_list": metricsNodes}, nil)
+	check := func(metric string, used, capacity int) []Finding {
+		return CheckMetrics(context.Background(), call, scrapeOf(roomExposition(metric, used, capacity), nil))
+	}
+	for metric, key := range map[string]string{
+		"ksdk_workload_netdp_egress_sessions":     "egress_room:s1.net:sessions",
+		"ksdk_workload_netdp_egress_shared":       "egress_room:s1.net:shared",
+		"ksdk_workload_netdp_egress_remote_ports": "egress_room:s1.net:ports",
+	} {
+		f := check(metric, 800, 1000)
+		if len(f) != 1 || f[0].Key != key || f[0].Settling || f[0].Level != 0 || !strings.Contains(f[0].Text, "800 of 1000 (80%)") {
+			t.Errorf("%s at 80%%: %+v", metric, f)
+		}
+		if f := check(metric, 960, 1000); len(f) != 1 || f[0].Level != 1 {
+			t.Errorf("%s at 96%%: %+v, want a worse one", metric, f)
+		}
+		if f := check(metric, 699, 1000); len(f) != 0 {
+			t.Errorf("%s at 69.9%%: %+v", metric, f)
+		}
+		if f := check(metric, 0, 0); len(f) != 0 {
+			t.Errorf("%s of a node without a table: %+v", metric, f)
+		}
+	}
+
+	// Just below the line nobody is told, but what was told is not over yet.
+	const m = "ksdk_workload_netdp_egress_sessions"
+	a, now := NewAlerter(), time.Now()
+	plan := func(used int) int {
+		n := a.Plan(now, check(m, used, 1000))
+		for _, x := range n {
+			a.Delivered(x)
+		}
+		return len(n)
+	}
+	for i, c := range []struct{ used, notices int }{{790, 0}, {810, 1}, {790, 0}, {810, 0}, {600, 1}} {
+		if n := plan(c.used); n != c.notices {
+			t.Errorf("step %d, %d of 1000: %d notices, want %d", i, c.used, n, c.notices)
+		}
+	}
+}

@@ -45,6 +45,12 @@ type NetdpMetrics struct {
     OutEgressLapsedTotal uint64
     ConfirmedTimestamp uint64
     EgressUnrecordedTotal uint64
+    EgressSessions uint64
+    EgressSessionsCapacity uint64
+    EgressShared uint64
+    EgressSharedCapacity uint64
+    EgressRemotePorts uint64
+    EgressRemotePortsCapacity uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -732,6 +738,66 @@ func (p *NetdpMetricsWithLock) IncrementEgressUnrecordedTotal() {
     p.metrics.IncrementEgressUnrecordedTotal()
 }
 
+func (p *NetdpMetrics) SetEgressSessions(v uint64) {
+    atomic.StoreUint64(&p.EgressSessions, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetEgressSessions(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetEgressSessions(v)
+}
+
+func (p *NetdpMetrics) SetEgressSessionsCapacity(v uint64) {
+    atomic.StoreUint64(&p.EgressSessionsCapacity, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetEgressSessionsCapacity(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetEgressSessionsCapacity(v)
+}
+
+func (p *NetdpMetrics) SetEgressShared(v uint64) {
+    atomic.StoreUint64(&p.EgressShared, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetEgressShared(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetEgressShared(v)
+}
+
+func (p *NetdpMetrics) SetEgressSharedCapacity(v uint64) {
+    atomic.StoreUint64(&p.EgressSharedCapacity, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetEgressSharedCapacity(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetEgressSharedCapacity(v)
+}
+
+func (p *NetdpMetrics) SetEgressRemotePorts(v uint64) {
+    atomic.StoreUint64(&p.EgressRemotePorts, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetEgressRemotePorts(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetEgressRemotePorts(v)
+}
+
+func (p *NetdpMetrics) SetEgressRemotePortsCapacity(v uint64) {
+    atomic.StoreUint64(&p.EgressRemotePortsCapacity, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetEgressRemotePortsCapacity(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetEgressRemotePortsCapacity(v)
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -801,6 +867,12 @@ type NetdpMetricsMetricsInterface interface {
     SetConfirmedTimestamp(v uint64)
     AddEgressUnrecordedTotal(v uint64)
     IncrementEgressUnrecordedTotal()
+    SetEgressSessions(v uint64)
+    SetEgressSessionsCapacity(v uint64)
+    SetEgressShared(v uint64)
+    SetEgressSharedCapacity(v uint64)
+    SetEgressRemotePorts(v uint64)
+    SetEgressRemotePortsCapacity(v uint64)
 }
 
 func (p *NetdpMetrics) String() string {
@@ -945,6 +1017,30 @@ func (p *NetdpMetrics) String() string {
  if p.EgressUnrecordedTotal != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("EgressUnrecordedTotal: %v", p.EgressUnrecordedTotal))
+ }
+ if p.EgressSessions != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressSessions: %v", p.EgressSessions))
+ }
+ if p.EgressSessionsCapacity != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressSessionsCapacity: %v", p.EgressSessionsCapacity))
+ }
+ if p.EgressShared != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressShared: %v", p.EgressShared))
+ }
+ if p.EgressSharedCapacity != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressSharedCapacity: %v", p.EgressSharedCapacity))
+ }
+ if p.EgressRemotePorts != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressRemotePorts: %v", p.EgressRemotePorts))
+ }
+ if p.EgressRemotePortsCapacity != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressRemotePortsCapacity: %v", p.EgressRemotePortsCapacity))
  }
     buf.WriteString("}")
     return buf.String()

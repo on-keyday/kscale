@@ -20,6 +20,8 @@ import (
 // blanked every node's metrics and nothing noticed
 // (notes/bugs/bug_2026_12_03_metrics_down_since_g1.md). Nodes that are not
 // Running are the node rule's business, not this one's.
+//
+// It also reports the nodes whose egress sessions are about to run out (egressRoom).
 func CheckMetrics(ctx context.Context, call ToolCaller, scrape func(context.Context) (string, error)) []Finding {
 	text, err := scrape(ctx)
 	if err != nil {
@@ -30,6 +32,7 @@ func CheckMetrics(ctx context.Context, call ToolCaller, scrape func(context.Cont
 	if err != nil {
 		return []Finding{{Key: "metrics:parse", Text: fmt.Sprintf("metrics: metricsgw's exposition does not parse, so Prometheus records nothing at all: %v", err)}}
 	}
+	out := egressRoom(fams)
 	seen := map[string]bool{}
 	for _, f := range fams {
 		for _, m := range f.GetMetric() {
@@ -42,7 +45,7 @@ func CheckMetrics(ctx context.Context, call ToolCaller, scrape func(context.Cont
 	}
 	raw, err := call(ctx, "node_list")
 	if err != nil {
-		return nil // the node rule reports check:node_list
+		return out // the node rule reports check:node_list
 	}
 	var nodes struct {
 		Items []struct {
@@ -51,9 +54,8 @@ func CheckMetrics(ctx context.Context, call ToolCaller, scrape func(context.Cont
 		} `json:"items"`
 	}
 	if json.Unmarshal([]byte(raw), &nodes) != nil {
-		return nil
+		return out
 	}
-	var out []Finding
 	for _, n := range nodes.Items {
 		if n.AppStatus == "Running" && !seen[n.CommonName] {
 			out = append(out, Finding{Key: "metrics:" + n.CommonName,

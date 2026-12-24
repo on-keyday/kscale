@@ -1085,6 +1085,9 @@ func (h *workloadHooks) MetricsCollectors() []prometheus.Collector {
 	if h.guards != nil {
 		out = append(out, h.guards)
 	}
+	if h.dp != nil {
+		out = append(out, egressUse{use: h.dp.SNATUse})
+	}
 	return out
 }
 
