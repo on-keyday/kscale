@@ -66,7 +66,12 @@ A caller on 127.0.0.1 sees its connection opened and then closed or reset, witho
   it could not tell the uid. It has at most one such line per port in 10 seconds;
   `not_logged` counts the ones left out before it.
 - The metric `ksdk_workload_local_port_refused_total` counts them by `reason`:
-  `not_allowed` or `unidentified`.
+  `not_allowed`, `unidentified` or `too_many`.
+
+`too_many`: at most 1024 connections are open per host port, with or without uids, and in
+all ports together as many as fit in half of the agent's file descriptors (6 for each). A
+caller that opens and keeps that many keeps the others out, so name the callers if you do not
+trust everybody on the node. Quiet connections are not closed to make room.
 
 ## Agents that do not know `uid=`
 

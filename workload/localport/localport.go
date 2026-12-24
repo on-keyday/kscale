@@ -29,11 +29,35 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/on-keyday/kscale/workload"
 )
 
 // DialTimeout bounds the relay's connect to the pod; past it the client is closed.
 const DialTimeout = 5 * time.Second
+
+// maxConns is how many connections one port relays at a time. One more is closed; those
+// that are there stay, however quiet they are.
+const maxConns = 1024
+
+// connFDs is how many file descriptors a relayed connection takes: its two sockets, and
+// the pipe that io.Copy splices each direction through.
+const connFDs = 6
+
+// maxAllConns is how many connections all ports together may relay: what fits in half of
+// the process's file descriptors. The rest is for everything else the agent does.
+func maxAllConns() int64 {
+	var fds unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &fds); err != nil {
+		return maxConns
+	}
+	return int64(min(fds.Cur/2/connFDs, 1<<20))
+}
+
+// deadCheckEvery is how often a connection with one direction finished is checked for
+// its other end being gone.
+const deadCheckEvery = 15 * time.Second
 
 // Target is one pod endpoint with the ports to publish.
 type Target struct {
@@ -47,19 +71,26 @@ type Manager struct {
 	logger    *slog.Logger
 	callerUID func(net.Conn) (uint32, error) // who owns the other end; a test replaces it
 	refused   refusals
+	open      openConns
+	maxConns  int           // per port
+	deadCheck time.Duration // deadCheckEvery
 
 	mu        sync.Mutex
 	listeners map[uint16]*listener
 	closed    bool
 }
 
-// refusals counts the connections closed because of who made them.
-type refusals struct{ notAllowed, unidentified atomic.Uint64 }
+// openConns counts the relayed connections of all ports, of which there are at most max.
+type openConns struct{ n, max atomic.Int64 }
+
+// refusals counts the connections closed without being relayed.
+type refusals struct{ notAllowed, unidentified, tooMany atomic.Uint64 }
 
 // Refused is how many connections were closed since the start because their caller
-// is not one of the port's, and because it could not be told who the caller is.
-func (m *Manager) Refused() (notAllowed, unidentified uint64) {
-	return m.refused.notAllowed.Load(), m.refused.unidentified.Load()
+// is not one of the port's, because it could not be told who the caller is, and
+// because the port, or all of them together, had as many as they may.
+func (m *Manager) Refused() (notAllowed, unidentified, tooMany uint64) {
+	return m.refused.notAllowed.Load(), m.refused.unidentified.Load(), m.refused.tooMany.Load()
 }
 
 // refusalLogEvery bounds the log lines about refused connections of one port:
@@ -72,10 +103,14 @@ type listener struct {
 	logger    *slog.Logger
 	callerUID func(net.Conn) (uint32, error)
 	refused   *refusals
+	open      *openConns
+	maxConns  int
+	deadCheck time.Duration
 
 	mu       sync.Mutex
 	want     want // where new connections go, and whose
 	conns    map[*conn]struct{}
+	admitted int // of conns
 	closing  bool
 	loggedAt time.Time // the last line about a refused connection
 	unlogged int       // refused since then
@@ -103,7 +138,9 @@ func New(logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Manager{logger: logger, callerUID: callerUID, listeners: map[uint16]*listener{}}
+	m := &Manager{logger: logger, callerUID: callerUID, maxConns: maxConns, deadCheck: deadCheckEvery, listeners: map[uint16]*listener{}}
+	m.open.max.Store(maxAllConns())
+	return m
 }
 
 // PortError is one declared port that Set could not publish.
@@ -172,7 +209,8 @@ func (m *Manager) Set(targets []Target) []PortError {
 			errs = append(errs, PortError{Name: w.owner, HostPort: port, Reason: workload.ReasonListenFailed, Err: err})
 			continue
 		}
-		l := &listener{ln: ln, logger: m.logger, callerUID: m.callerUID, refused: &m.refused, want: w, conns: map[*conn]struct{}{}}
+		l := &listener{ln: ln, logger: m.logger, callerUID: m.callerUID, refused: &m.refused, open: &m.open,
+			maxConns: m.maxConns, deadCheck: m.deadCheck, want: w, conns: map[*conn]struct{}{}}
 		m.listeners[port] = l
 		l.wg.Add(1)
 		go l.serve()
@@ -305,32 +343,44 @@ func (l *listener) admit(c *conn) (dest netip.AddrPort, ok bool) {
 	c.uid, c.known = uid, check && err == nil
 	// The callers of now: they may have changed during the lookup.
 	if !l.want.allows(c) {
-		l.refuseLocked(c, err)
-		return netip.AddrPort{}, false
-	}
-	c.admitted = true
-	return l.want.dest, true
-}
-
-// refuseLocked counts a refused connection and logs it, at most once per
-// refusalLogEvery.
-func (l *listener) refuseLocked(c *conn, err error) {
-	reason := []any{"uid", c.uid}
-	if c.known {
-		l.refused.notAllowed.Add(1)
-	} else {
+		if c.known {
+			l.refused.notAllowed.Add(1)
+			l.logRefusedLocked(c, "uid", c.uid)
+			return netip.AddrPort{}, false
+		}
 		l.refused.unidentified.Add(1)
 		if err == nil {
 			err = errors.New("the port got callers while the connection was accepted")
 		}
-		reason = []any{"error", err}
+		l.logRefusedLocked(c, "error", err)
+		return netip.AddrPort{}, false
 	}
+	// After the callers: those who may not connect cannot use the port up.
+	if l.admitted >= l.maxConns {
+		l.refused.tooMany.Add(1)
+		l.logRefusedLocked(c, "error", fmt.Errorf("the port relays %d connections already", l.admitted))
+		return netip.AddrPort{}, false
+	}
+	if n := l.open.n.Add(1); n > l.open.max.Load() {
+		l.open.n.Add(-1)
+		l.refused.tooMany.Add(1)
+		l.logRefusedLocked(c, "error", fmt.Errorf("all ports together relay %d connections already", n-1))
+		return netip.AddrPort{}, false
+	}
+	c.admitted = true
+	l.admitted++
+	return l.want.dest, true
+}
+
+// logRefusedLocked logs a refused connection with why, at most once per
+// refusalLogEvery.
+func (l *listener) logRefusedLocked(c *conn, why ...any) {
 	if !l.loggedAt.IsZero() && time.Since(l.loggedAt) < refusalLogEvery {
 		l.unlogged++
 		return
 	}
 	l.logger.Warn("localport: connection refused", append([]any{"listen", l.ln.Addr().String(), "container", l.want.owner,
-		"callers", l.want.callersString(), "from", c.client.RemoteAddr().String(), "not_logged", l.unlogged}, reason...)...)
+		"callers", l.want.callersString(), "from", c.client.RemoteAddr().String(), "not_logged", l.unlogged}, why...)...)
 	l.loggedAt, l.unlogged = time.Now(), 0
 }
 
@@ -352,6 +402,10 @@ func (l *listener) relay(c *conn) {
 	defer func() {
 		l.mu.Lock()
 		delete(l.conns, c)
+		if c.admitted {
+			l.admitted--
+			l.open.n.Add(-1)
+		}
 		l.mu.Unlock()
 	}()
 	defer client.Close()
@@ -369,16 +423,65 @@ func (l *listener) relay(c *conn) {
 		return
 	}
 
-	done := make(chan struct{}, 2)
-	pipe := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, src)
-		if tc, ok := dst.(*net.TCPConn); ok {
-			_ = tc.CloseWrite() // pass the EOF on; the other direction stays open
-		}
-		done <- struct{}{}
+	l.splice(client, pod)
+}
+
+// splice relays between a and b until both directions are finished, or one is and
+// nobody is left to read the other. If a side was reset, so is the other: an EOF would
+// tell it that it had been sent everything.
+func (l *listener) splice(a, b net.Conn) {
+	type end struct {
+		src, dst net.Conn
+		err      error
 	}
-	go pipe(pod, client)
-	go pipe(client, pod)
-	<-done
-	<-done
+	done := make(chan end, 2)
+	pipe := func(dst, src net.Conn) {
+		_, err := io.Copy(dst, src)
+		done <- end{src, dst, err}
+	}
+	go pipe(b, a)
+	go pipe(a, b)
+
+	first := <-done
+	// The relay has not finished sending to first.src: if it is gone after an EOF, it was
+	// reset, and the other direction got the error.
+	reset := first.err != nil || gone(first.src)
+	if !reset {
+		closeWrite(first.dst) // pass the EOF on; the other direction stays open
+	}
+	// What is still relayed goes to first.src. If that is gone, only a write would tell,
+	// and first.dst may never send anything. (If first.dst is gone, reading from it ends.)
+	// A side that has finished sending but still reads is not gone, however long it waits.
+	check := time.NewTicker(l.deadCheck)
+	defer check.Stop()
+	left := 1
+	for left > 0 && !gone(first.src) {
+		select {
+		case second := <-done:
+			left = 0
+			reset = reset || second.err != nil
+			if !reset {
+				closeWrite(second.dst)
+			}
+		case <-check.C:
+		}
+	}
+	if reset {
+		for _, c := range []net.Conn{a, b} {
+			if tc, ok := c.(*net.TCPConn); ok {
+				_ = tc.SetLinger(0)
+			}
+		}
+	}
+	_ = a.Close()
+	_ = b.Close()
+	if left > 0 {
+		<-done
+	}
+}
+
+func closeWrite(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
 }

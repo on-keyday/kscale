@@ -122,16 +122,17 @@ func (l *localSync) close() {
 	}
 }
 
-var localPortRefusedDesc = prometheus.NewDesc("ksdk_workload_local_port_refused_total", "Connections to local_ports with uid= that were closed without reaching the pod. not_allowed: the caller has another uid; unidentified: the node could not tell whose the connection is (the caller had closed it already, for one).", []string{"reason"}, nil)
+var localPortRefusedDesc = prometheus.NewDesc("ksdk_workload_local_port_refused_total", "Connections to local_ports that were closed without reaching the pod. not_allowed: the port has uid= and the caller has another uid; unidentified: it has uid= and the node could not tell whose the connection is (the caller had closed it already, for one); too_many: the port relays as many as it may already.", []string{"reason"}, nil)
 
 // Describe implements prometheus.Collector.
 func (l *localSync) Describe(ch chan<- *prometheus.Desc) { ch <- localPortRefusedDesc }
 
 // Collect implements prometheus.Collector.
 func (l *localSync) Collect(ch chan<- prometheus.Metric) {
-	notAllowed, unidentified := l.relay.Refused()
+	notAllowed, unidentified, tooMany := l.relay.Refused()
 	ch <- prometheus.MustNewConstMetric(localPortRefusedDesc, prometheus.CounterValue, float64(notAllowed), "not_allowed")
 	ch <- prometheus.MustNewConstMetric(localPortRefusedDesc, prometheus.CounterValue, float64(unidentified), "unidentified")
+	ch <- prometheus.MustNewConstMetric(localPortRefusedDesc, prometheus.CounterValue, float64(tooMany), "too_many")
 }
 
 var _ prometheus.Collector = (*localSync)(nil)

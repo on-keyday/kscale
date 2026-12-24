@@ -56,8 +56,8 @@ func TestLocalPortRefusedMetric(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(l)
 	fams, err := reg.Gather()
-	if err != nil || len(fams) != 1 || fams[0].GetName() != "ksdk_workload_local_port_refused_total" || len(fams[0].Metric) != 2 {
-		t.Fatalf("%v, %v, want the two reasons, at 0 too", fams, err)
+	if err != nil || len(fams) != 1 || fams[0].GetName() != "ksdk_workload_local_port_refused_total" || len(fams[0].Metric) != 3 {
+		t.Fatalf("%v, %v, want the three reasons, at 0 too", fams, err)
 	}
 	if got := (&workloadHooks{local: l}).MetricsCollectors(); len(got) != 1 {
 		t.Fatalf("collectors %v, want the relay's", got)

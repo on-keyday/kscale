@@ -38,7 +38,8 @@ func refusedBy(t *testing.T, m *Manager, port uint16) (notAllowed, unidentified 
 	if len(b) != 0 || err != nil && !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("got %q, %v, want the connection closed", b, err)
 	}
-	return m.Refused()
+	notAllowed, unidentified, _ = m.Refused()
+	return notAllowed, unidentified
 }
 
 // counted is echo that counts the connections the pod's side accepted.
@@ -55,7 +56,7 @@ func TestCallerAllowed(t *testing.T) {
 	if got := ask(t, host, "hello"); got != "hello" { // half-closed right away: still known
 		t.Fatalf("got %q", got)
 	}
-	if a, u := m.Refused(); a != 0 || u != 0 {
+	if a, u, _ := m.Refused(); a != 0 || u != 0 {
 		t.Fatalf("refused %d, %d", a, u)
 	}
 }
@@ -168,7 +169,7 @@ func TestCallersChangeDuringLookup(t *testing.T) {
 	if b, _ := io.ReadAll(c); len(b) != 0 {
 		t.Fatalf("got %q", b)
 	}
-	if a, _ := m.Refused(); a != 1 {
+	if a, _, _ := m.Refused(); a != 1 {
 		t.Fatalf("refused %d, want 1", a)
 	}
 }
