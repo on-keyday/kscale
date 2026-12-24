@@ -62,7 +62,20 @@ func (s *EdgeCertificateGated) Apply(ctx context.Context, req *pbaccess.Resource
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *EdgeCertificateGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionApplyArgsDTO) (*pbaccess.ResourceEdgeCertificateActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *EdgeCertificateGated) Get(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionGetArgsDTO) (*pbaccess.ResourceEdgeCertificateActionGetResponseDTO, error) {
@@ -89,6 +102,16 @@ func (s *EdgeCertificateGated) Delete(ctx context.Context, req *pbaccess.Resourc
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *EdgeCertificateGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionDeleteArgsDTO) (*pbaccess.ResourceEdgeCertificateActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }
 
 func (s *EdgeCertificateGated) Diff(ctx context.Context, req *pbaccess.ResourceEdgeCertificateActionDiffArgsDTO) (*pbaccess.ResourceEdgeCertificateActionDiffResponseDTO, error) {

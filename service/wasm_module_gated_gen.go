@@ -62,7 +62,20 @@ func (s *WasmModuleGated) Apply(ctx context.Context, req *pbaccess.ResourceWasmM
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *WasmModuleGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceWasmModuleActionApplyArgsDTO) (*pbaccess.ResourceWasmModuleActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *WasmModuleGated) List(ctx context.Context, req *pbaccess.ResourceWasmModuleActionListArgsDTO) (*pbaccess.ResourceWasmModuleActionListResponseDTO, error) {
@@ -82,6 +95,16 @@ func (s *WasmModuleGated) Delete(ctx context.Context, req *pbaccess.ResourceWasm
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *WasmModuleGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceWasmModuleActionDeleteArgsDTO) (*pbaccess.ResourceWasmModuleActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }
 
 func (s *WasmModuleGated) Get(ctx context.Context, req *pbaccess.ResourceWasmModuleActionGetArgsDTO) (*pbaccess.ResourceWasmModuleActionGetResponseDTO, error) {

@@ -427,3 +427,35 @@ func TestChangeIsRecordedBeforeItRuns(t *testing.T) {
 		}
 	}
 }
+
+// ApplyIf and DeleteIf are apply and delete to the policy and in the change log, and
+// refuse a request without a precondition.
+func TestConditionalRPCsPassTheSameGate(t *testing.T) {
+	for _, role := range []string{"admin", "viewer"} {
+		root, ctx, _ := caller(t, role)
+		inner, rec := &fakeNodeFile{}, newRecorder()
+		g := nodeFileGate(root, inner, rec)
+		want := audit.ChangeAllowed
+		if role == "viewer" {
+			want = audit.ChangeDenied
+		}
+		_, err := g.ApplyIf(ctx, &pbaccess.ResourceNodeFileActionApplyArgsDTO{Name: "motd", ExpectAbsent: true})
+		if c := rec.last(t); c.Action != "apply" || c.Outcome != want || !c.ExpectAbsent || (err == nil) != (role == "admin") {
+			t.Errorf("%s: ApplyIf: %v, recorded %+v", role, err, c)
+		}
+		_, err = g.DeleteIf(ctx, &pbaccess.ResourceNodeFileActionDeleteArgsDTO{Name: "motd", ExpectRevision: 41})
+		if c := rec.last(t); c.Action != "delete" || c.Outcome != want || c.ExpectRevision != 41 || (err == nil) != (role == "admin") {
+			t.Errorf("%s: DeleteIf: %v, recorded %+v", role, err, c)
+		}
+		calls := inner.calls
+		if _, err := g.ApplyIf(ctx, &pbaccess.ResourceNodeFileActionApplyArgsDTO{Name: "motd"}); err == nil {
+			t.Errorf("%s: ApplyIf without a precondition was accepted", role)
+		}
+		if _, err := g.DeleteIf(ctx, &pbaccess.ResourceNodeFileActionDeleteArgsDTO{Name: "motd"}); err == nil {
+			t.Errorf("%s: DeleteIf without a precondition was accepted", role)
+		}
+		if inner.calls != calls {
+			t.Errorf("%s: a refused conditional RPC ran", role)
+		}
+	}
+}

@@ -62,7 +62,20 @@ func (s *ContainerGated) Apply(ctx context.Context, req *pbaccess.ResourceContai
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *ContainerGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceContainerActionApplyArgsDTO) (*pbaccess.ResourceContainerActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *ContainerGated) Get(ctx context.Context, req *pbaccess.ResourceContainerActionGetArgsDTO) (*pbaccess.ResourceContainerActionGetResponseDTO, error) {
@@ -89,6 +102,16 @@ func (s *ContainerGated) Delete(ctx context.Context, req *pbaccess.ResourceConta
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *ContainerGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceContainerActionDeleteArgsDTO) (*pbaccess.ResourceContainerActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }
 
 func (s *ContainerGated) Diff(ctx context.Context, req *pbaccess.ResourceContainerActionDiffArgsDTO) (*pbaccess.ResourceContainerActionDiffResponseDTO, error) {

@@ -68,7 +68,20 @@ func (s *NetServiceGated) Apply(ctx context.Context, req *pbaccess.ResourceNetSe
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *NetServiceGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceNetServiceActionApplyArgsDTO) (*pbaccess.ResourceNetServiceActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *NetServiceGated) Get(ctx context.Context, req *pbaccess.ResourceNetServiceActionGetArgsDTO) (*pbaccess.ResourceNetServiceActionGetResponseDTO, error) {
@@ -95,6 +108,16 @@ func (s *NetServiceGated) Delete(ctx context.Context, req *pbaccess.ResourceNetS
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *NetServiceGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceNetServiceActionDeleteArgsDTO) (*pbaccess.ResourceNetServiceActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }
 
 func (s *NetServiceGated) Diff(ctx context.Context, req *pbaccess.ResourceNetServiceActionDiffArgsDTO) (*pbaccess.ResourceNetServiceActionDiffResponseDTO, error) {

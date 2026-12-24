@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -398,6 +399,9 @@ func emitClientDispatch(w *Writer, r *ResourceTemplate) {
 			w.Printf("%q\n", "time")
 		}
 		w.Printf("\n")
+		if slices.ContainsFunc(r.rpcActions(), func(a Action) bool { return a.conditionExpr("dto") != "" }) {
+			w.Printf("%q\n", "github.com/on-keyday/kscale/desiredstate")
+		}
 		w.Printf("pb %q\n", "github.com/on-keyday/kscale/protobuf/proto")
 		w.Printf("pbaccess %q\n", "github.com/on-keyday/kscale/protobuf/proto/access")
 	})
@@ -545,7 +549,18 @@ func emitClientDispatchCase(w *Writer, svc string, a *Action) {
 			w.Printf("return \"\", nil\n")
 			return
 		}
-		w.Printf("resp, err := c.%s(ctx, dto)\n", method)
+		if cond := a.conditionExpr("dto"); cond != "" {
+			w.Printf("call := c.%s\n", method)
+			w.Printf("if %s {\n", cond)
+			w.Indented(func(w *Writer) { w.Printf("call = c.%s%s\n", method, conditionalSuffix) })
+			w.Printf("}\n")
+			w.Printf("resp, err := call(ctx, dto)\n")
+			w.Printf("if %s {\n", cond)
+			w.Indented(func(w *Writer) { w.Printf("err = desiredstate.ConditionalWriteError(err)\n") })
+			w.Printf("}\n")
+		} else {
+			w.Printf("resp, err := c.%s(ctx, dto)\n", method)
+		}
 		w.Printf("if err != nil {\n")
 		w.Indented(func(w *Writer) { w.Printf("return \"\", err\n") })
 		w.Printf("}\n")

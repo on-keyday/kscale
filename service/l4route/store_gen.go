@@ -19,9 +19,11 @@ type Handlers struct {
 	mu    sync.Mutex
 	store map[string]*pbaccess.ResourceL4RouteActionGetResponseDTO
 	// rev is the last object revision issued (desiredstate.NextRevision), under mu.
-	rev      uint64
-	onChange []func()
-	gen      uint64 // desired-state generation, bumped under mu with every change
+	rev uint64
+	// restamped: Restore gave an entry a revision the snapshot does not hold.
+	restamped bool
+	onChange  []func()
+	gen       uint64 // desired-state generation, bumped under mu with every change
 	// ConfirmPush, set by the control plane, returns the per-node reconcile push
 	// errors of generation gen or later (nil if all good); called right after
 	// notify() with the generation of apply's own change, so apply reports its
@@ -201,9 +203,18 @@ func (h *Handlers) Restore(raw json.RawMessage) error {
 	for _, o := range m {
 		if o != nil && o.Revision == 0 {
 			o.Revision = h.rev
+			h.restamped = true
 		}
 	}
 	h.gen = desiredstate.NextGeneration(h.gen)
 	h.store = m
 	return nil
+}
+
+// Restamped reports whether Restore gave an entry a revision of its own, which is
+// to be saved (desiredstate.Restamper).
+func (h *Handlers) Restamped() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.restamped
 }

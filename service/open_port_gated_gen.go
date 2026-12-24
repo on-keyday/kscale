@@ -68,7 +68,20 @@ func (s *OpenPortGated) Apply(ctx context.Context, req *pbaccess.ResourceOpenPor
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *OpenPortGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceOpenPortActionApplyArgsDTO) (*pbaccess.ResourceOpenPortActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *OpenPortGated) List(ctx context.Context, req *pbaccess.ResourceOpenPortActionListArgsDTO) (*pbaccess.ResourceOpenPortActionListResponseDTO, error) {
@@ -88,6 +101,16 @@ func (s *OpenPortGated) Delete(ctx context.Context, req *pbaccess.ResourceOpenPo
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *OpenPortGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceOpenPortActionDeleteArgsDTO) (*pbaccess.ResourceOpenPortActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }
 
 func (s *OpenPortGated) Get(ctx context.Context, req *pbaccess.ResourceOpenPortActionGetArgsDTO) (*pbaccess.ResourceOpenPortActionGetResponseDTO, error) {

@@ -62,7 +62,20 @@ func (s *EdgeSiteGated) Apply(ctx context.Context, req *pbaccess.ResourceEdgeSit
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *EdgeSiteGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionApplyArgsDTO) (*pbaccess.ResourceEdgeSiteActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *EdgeSiteGated) Get(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionGetArgsDTO) (*pbaccess.ResourceEdgeSiteActionGetResponseDTO, error) {
@@ -89,6 +102,16 @@ func (s *EdgeSiteGated) Delete(ctx context.Context, req *pbaccess.ResourceEdgeSi
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *EdgeSiteGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionDeleteArgsDTO) (*pbaccess.ResourceEdgeSiteActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }
 
 func (s *EdgeSiteGated) Diff(ctx context.Context, req *pbaccess.ResourceEdgeSiteActionDiffArgsDTO) (*pbaccess.ResourceEdgeSiteActionDiffResponseDTO, error) {

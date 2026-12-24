@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +13,10 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/desiredstate"
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/objtrsf/trsf/mock"
 )
 
 // fakeMemoryStore is an in-memory agent_memory that, like the CP's policy, refuses
@@ -346,6 +351,7 @@ func TestVerifyRefreshesWithoutNotice(t *testing.T) {
 	tools := m.Tools()
 	ctx := withCallLog(context.Background())
 	recordCall(ctx, "node_list")
+	recordGiven(ctx, m.PromptBlock(ctx))
 
 	ev := "node_list: all 11 nodes Running"
 	if _, err := execToolCtx(t, ctx, tools, "verify", map[string]string{"name": "base", "evidence": ev}); err != nil {
@@ -424,6 +430,7 @@ func TestVerifyThroughAgentRun(t *testing.T) {
 		{Role: "assistant", Content: "done"},
 	}}}
 	agent := NewAgent(model, reg, 8, testLogger())
+	agent.Preamble = mem.PromptBlock
 	if err := agent.RunWith(context.Background(), "sys", "user"); err != nil {
 		t.Fatal(err)
 	}
@@ -442,6 +449,7 @@ func TestVerifyDoesNotOverwriteConcurrentRemember(t *testing.T) {
 	m := newTestMemory(store)
 	ctx := withCallLog(context.Background())
 	recordCall(ctx, "node_list")
+	recordGiven(ctx, m.PromptBlock(ctx))
 
 	once := false
 	store.beforePut = func() {
@@ -467,6 +475,7 @@ func TestVerifyRetriesOnceOnStampOnlyConflict(t *testing.T) {
 	m := newTestMemory(store)
 	ctx := withCallLog(context.Background())
 	recordCall(ctx, "node_list")
+	recordGiven(ctx, m.PromptBlock(ctx))
 
 	puts := 0
 	store.beforePut = func() {
@@ -526,5 +535,155 @@ func TestRememberReportsWhatItReplacedUnderRace(t *testing.T) {
 	}
 	if c := m.TakeChanges(); len(c) != 1 || !strings.Contains(c[0], "(was: edge's note)") {
 		t.Fatalf("notice %q does not show the replaced text", c)
+	}
+}
+
+// The evidence of a verify is about the text the model read. A note rewritten during the
+// run, before the verify, is not stamped with evidence about its old text; the refusal
+// gives the new text, and with that read the note can be verified. The same for a note
+// the run was given by name only, or whose text only begins like one it read.
+func TestVerifyIsAboutTheTextTheModelRead(t *testing.T) {
+	store := newFakeMemory(MemoryEntry{Name: "agent/base", Text: "all nodes run A, and B", Writer: "nodewatch", VerifiedAt: "2026-11-01T00:00:00Z"})
+	mem := newTestMemory(store)
+	reg := NewRegistry()
+	reg.AddAll(mem.Tools())
+	reg.Add(&recordTool{name: "node_list"})
+	agent := NewAgent(nil, reg, 8, testLogger())
+	ctx := withCallLog(context.Background())
+	recordGiven(ctx, mem.PromptBlock(ctx))
+	// One message with three calls: what recall gives, the model has not read when it
+	// writes the evidence beside it.
+	verify := func() string {
+		t.Helper()
+		calls := toolTurn("node_list", nil).ToolCalls
+		calls = append(calls, toolTurn("recall", map[string]string{"names": "agent/base"}).ToolCalls...)
+		calls = append(calls, toolTurn("verify", map[string]string{"name": "base", "evidence": "node_list: 11 Running"}).ToolCalls...)
+		msgs, _, _, err := agent.processTools(ctx, nil, calls, noEmit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msgs[2].Content
+	}
+	for _, text := range []string{"all nodes run B", "all nodes run A"} {
+		store.write(MemoryEntry{Name: "agent/base", Text: text, Writer: "edge", VerifiedAt: "2026-12-02T22:00:00Z", VerifiedBy: "written"})
+		if out := verify(); !strings.Contains(out, "not verified") || !strings.Contains(out, text) {
+			t.Fatalf("verify of a text the run has not read: %q", out)
+		}
+		if e, _ := store.get("agent/base"); e.VerifiedBy != "written" {
+			t.Fatalf("stamped all the same: %+v", e)
+		}
+		if out := verify(); !strings.Contains(out, "verified agent/base") {
+			t.Fatalf("verify after the refusal showed the text: %q", out)
+		}
+	}
+}
+
+// A control plane from before revisions lists the notes without one. A write over such a
+// note could not be made conditional, so it is refused, not made blindly.
+func TestMemoryWritesNeedRevisions(t *testing.T) {
+	store := newFakeMemory()
+	store.entries["agent/base"] = MemoryEntry{Name: "agent/base", Text: "baseline"}
+	m := newTestMemory(store)
+	ctx := withCallLog(context.Background())
+	recordCall(ctx, "node_list")
+	recordGiven(ctx, m.PromptBlock(ctx))
+	for tool, args := range map[string]map[string]string{
+		"verify":   {"name": "base", "evidence": "node_list: ok"},
+		"remember": {"name": "base", "text": "other"},
+		"forget":   {"name": "base"},
+	} {
+		if _, err := execToolCtx(t, ctx, m.Tools(), tool, args); !errors.Is(err, desiredstate.ErrNoPreconditions) {
+			t.Errorf("%s: %v, want ErrNoPreconditions", tool, err)
+		}
+	}
+	if e, ok := store.get("agent/base"); !ok || e.Text != "baseline" || e.VerifiedAt != "" {
+		t.Errorf("written all the same: %+v, %v", e, ok)
+	}
+}
+
+// memoryCP records the RPCs of the agent_memory service that reach it.
+type memoryCP struct {
+	pb.UnimplementedAgentMemoryServiceServer
+	calls []string
+}
+
+func (c *memoryCP) Apply(context.Context, *pbaccess.ResourceAgentMemoryActionApplyArgsDTO) (*pbaccess.ResourceAgentMemoryActionApplyResponseDTO, error) {
+	c.calls = append(c.calls, "Apply")
+	return &pbaccess.ResourceAgentMemoryActionApplyResponseDTO{}, nil
+}
+
+func (c *memoryCP) ApplyIf(context.Context, *pbaccess.ResourceAgentMemoryActionApplyArgsDTO) (*pbaccess.ResourceAgentMemoryActionApplyResponseDTO, error) {
+	c.calls = append(c.calls, "ApplyIf")
+	return &pbaccess.ResourceAgentMemoryActionApplyResponseDTO{}, nil
+}
+
+func (c *memoryCP) Delete(context.Context, *pbaccess.ResourceAgentMemoryActionDeleteArgsDTO) (*pbaccess.ResourceAgentMemoryActionDeleteResponseDTO, error) {
+	c.calls = append(c.calls, "Delete")
+	return &pbaccess.ResourceAgentMemoryActionDeleteResponseDTO{}, nil
+}
+
+func (c *memoryCP) DeleteIf(context.Context, *pbaccess.ResourceAgentMemoryActionDeleteArgsDTO) (*pbaccess.ResourceAgentMemoryActionDeleteResponseDTO, error) {
+	c.calls = append(c.calls, "DeleteIf")
+	return &pbaccess.ResourceAgentMemoryActionDeleteResponseDTO{}, nil
+}
+
+type withoutConditional struct{ *rpc.RPCManager }
+
+func (o withoutConditional) RegisterMethod(service, method string, h rpc.MethodHandler) {
+	if !strings.HasSuffix(method, "If") {
+		o.RPCManager.RegisterMethod(service, method, h)
+	}
+}
+
+// The store sends a conditional write by the RPC that only a control plane with write
+// preconditions has: another one refuses it.
+func TestKscaleMemoryStoreConditionalWrites(t *testing.T) {
+	for _, older := range []bool{false, true} {
+		logger := slog.New(slog.DiscardHandler)
+		clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
+		mock.BackgroundIO(t, clientT, serverT)
+		mgr, cp := rpc.NewRPCManager(), &memoryCP{}
+		var reg rpc.Registry = mgr
+		if older {
+			reg = withoutConditional{mgr}
+		}
+		pb.RegisterAgentMemoryServiceServer(reg, cp)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		go func() {
+			for {
+				conn, err := serverT.AcceptBidirectionalStream(ctx)
+				if err != nil {
+					return
+				}
+				if magic, err := rpc.DecodeMagic(ctx, conn); err != nil || magic != rpc.StreamMagicRPCS {
+					conn.CloseBoth()
+					continue
+				}
+				mgr.HandleService(ctx, logger, conn)
+			}
+		}()
+		s := &KscaleMemoryStore{}
+		s.SetSource(rpc.NewTrsfStreamSource(clientT, logger))
+		conditional := []error{
+			s.Put(ctx, MemoryEntry{Name: "agent/a"}, PutCondition{Revision: 3}),
+			s.Put(ctx, MemoryEntry{Name: "agent/a"}, PutCondition{Absent: true}),
+			s.Delete(ctx, "agent/a", 3),
+		}
+		for i, err := range conditional {
+			if older != errors.Is(err, desiredstate.ErrNoPreconditions) || (!older && err != nil) {
+				t.Errorf("older=%v: conditional write %d: %v", older, i, err)
+			}
+		}
+		if err := errors.Join(s.Put(ctx, MemoryEntry{Name: "agent/a"}, PutCondition{}), s.Delete(ctx, "agent/a", 0)); err != nil {
+			t.Errorf("older=%v: unconditional writes: %v", older, err)
+		}
+		want := "ApplyIf ApplyIf DeleteIf Apply Delete"
+		if older {
+			want = "Apply Delete"
+		}
+		if got := strings.Join(cp.calls, " "); got != want {
+			t.Errorf("older=%v: calls %q, want %q", older, got, want)
+		}
 	}
 }

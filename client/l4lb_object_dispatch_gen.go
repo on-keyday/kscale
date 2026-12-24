@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -35,7 +36,14 @@ func DispatchL4LbObject(ctx context.Context, c pb.L4LbObjectServiceClient, actio
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
-		resp, err := c.Apply(ctx, dto)
+		call := c.Apply
+		if dto.ExpectRevision != 0 || dto.ExpectAbsent {
+			call = c.ApplyIf
+		}
+		resp, err := call(ctx, dto)
+		if dto.ExpectRevision != 0 || dto.ExpectAbsent {
+			err = desiredstate.ConditionalWriteError(err)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -77,7 +85,14 @@ func DispatchL4LbObject(ctx context.Context, c pb.L4LbObjectServiceClient, actio
 			}
 			dto.ExpectRevision = uint64(n)
 		}
-		resp, err := c.Delete(ctx, dto)
+		call := c.Delete
+		if dto.ExpectRevision != 0 {
+			call = c.DeleteIf
+		}
+		resp, err := call(ctx, dto)
+		if dto.ExpectRevision != 0 {
+			err = desiredstate.ConditionalWriteError(err)
+		}
 		if err != nil {
 			return "", err
 		}

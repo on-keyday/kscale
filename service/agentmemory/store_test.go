@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/desiredstate"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -158,3 +161,39 @@ func TestRestoreContinuesRevisions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A revision Restore gives an entry from before revisions is saved although nothing else
+// changes, so it is the same after the next restart.
+func TestRestampedRevisionOutlivesRestarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.dat")
+	keys := desiredstate.Keys{Current: desiredstate.Key{Secret: make([]byte, 32), Source: "test"}}
+	run := func(s desiredstate.Store) {
+		t.Helper()
+		m := desiredstate.NewManager(path, keys, slog.New(slog.DiscardHandler))
+		m.Register("agent_memory", s)
+		if err := m.Load(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		m.Run(ctx, time.Hour) // the final save only
+	}
+	run(legacySnapshot(`{"agent/old":{"name":"agent/old","text":"t"}}`))
+	first, second := New(), New()
+	run(first)
+	if !first.Restamped() {
+		t.Fatal("the entry had a revision already")
+	}
+	run(second)
+	if a, b := mustGet(t, first, "agent/old").Revision, mustGet(t, second, "agent/old").Revision; a != b {
+		t.Fatalf("revision %d became %d over a restart without a change", a, b)
+	}
+	if second.Restamped() {
+		t.Fatal("restamped again")
+	}
+}
+
+type legacySnapshot string
+
+func (s legacySnapshot) Snapshot() (json.RawMessage, error) { return json.RawMessage(s), nil }
+func (legacySnapshot) Restore(json.RawMessage) error        { return nil }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/rpc"
+	framewire "github.com/on-keyday/kscale/rpc/wire"
 )
 
 // Object revisions and write preconditions of the generated declarative stores.
@@ -22,13 +23,18 @@ import (
 //
 // A failed precondition changes nothing and returns a *ConflictError. The revision is
 // never 0 for a stored object, so 0 can mean "no precondition".
+//
+// A client sends a write with a precondition by an RPC of its own (ApplyIf, DeleteIf):
+// a control plane from before preconditions does not have it, and so refuses the write
+// instead of ignoring the condition. See ConditionalWriteError.
 
 // ErrConflict matches (errors.Is) every *ConflictError.
 var ErrConflict = errors.New("conflict")
 
 // ConflictPrefix starts the message of every conflict. The RPC frame
 // (rpc/wire/frame.bgn RPCStatus) has no conflict status yet, so a conflict crosses
-// the wire as RPCStatus_Unknown with this prefix, and IsConflict recognizes it there.
+// the wire as RPCStatus_Unknown, the status of every handler's error, with this prefix,
+// and IsConflict recognizes it there.
 const ConflictPrefix = "conflict: "
 
 // ConflictError is a write whose precondition did not hold.
@@ -91,7 +97,24 @@ func IsConflict(err error) bool {
 		return true
 	}
 	var rpcErr *rpc.RPCError
-	return errors.As(err, &rpcErr) && strings.HasPrefix(rpcErr.Message, ConflictPrefix)
+	return errors.As(err, &rpcErr) && rpcErr.Status == framewire.RPCStatus_Unknown &&
+		strings.HasPrefix(rpcErr.Message, ConflictPrefix)
+}
+
+// ErrNoPreconditions matches the error of a conditional write to a control plane without
+// the RPC for it (or, for a client that saw no revision, without revisions). Nothing was
+// written. It may check preconditions all the same: the first ones did, by Apply and
+// Delete, but no client can tell them from those that ignore the condition.
+var ErrNoPreconditions = errors.New("the control plane is older than this client and may ignore the condition of this write (expect_*), so nothing was written; update the control plane first")
+
+// ConditionalWriteError gives the error of a conditional write's RPC (ApplyIf, DeleteIf)
+// its meaning: Unimplemented becomes ErrNoPreconditions; any other, and nil, stay.
+func ConditionalWriteError(err error) error {
+	var rpcErr *rpc.RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Status == framewire.RPCStatus_Unimplemented {
+		return fmt.Errorf("%w (%w)", ErrNoPreconditions, err)
+	}
+	return err
 }
 
 // NextRevision returns the revision a store issues next, given the last one:

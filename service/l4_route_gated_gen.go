@@ -62,7 +62,20 @@ func (s *L4RouteGated) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteA
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *L4RouteGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceL4RouteActionApplyArgsDTO) (*pbaccess.ResourceL4RouteActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *L4RouteGated) Get(ctx context.Context, req *pbaccess.ResourceL4RouteActionGetArgsDTO) (*pbaccess.ResourceL4RouteActionGetResponseDTO, error) {
@@ -89,6 +102,16 @@ func (s *L4RouteGated) Delete(ctx context.Context, req *pbaccess.ResourceL4Route
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *L4RouteGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceL4RouteActionDeleteArgsDTO) (*pbaccess.ResourceL4RouteActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }
 
 func (s *L4RouteGated) Diff(ctx context.Context, req *pbaccess.ResourceL4RouteActionDiffArgsDTO) (*pbaccess.ResourceL4RouteActionDiffResponseDTO, error) {

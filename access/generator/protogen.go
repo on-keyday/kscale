@@ -195,6 +195,11 @@ func emitProtoService(writer *Writer, r *ResourceTemplate) {
 			writer.Printf("    rpc %s(%s) returns (stream %s);\n", toCamelCase(a.Name), reqType, responseType(svc, &a))
 		} else {
 			writer.Printf("    rpc %s(%s) returns (%s);\n", toCamelCase(a.Name), reqType, responseType(svc, &a))
+			if a.conditionExpr("") != "" {
+				writer.Printf("    // %s with a precondition (expect_*). An older control plane without this RPC answers\n", toCamelCase(a.Name))
+				writer.Printf("    // Unimplemented and writes nothing; by %s one that lacks the field would skip it and write.\n", toCamelCase(a.Name))
+				writer.Printf("    rpc %s%s(%s) returns (%s);\n", toCamelCase(a.Name), conditionalSuffix, reqType, responseType(svc, &a))
+			}
 		}
 	}
 	writer.Printf("}\n\n")

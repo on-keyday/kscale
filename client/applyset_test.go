@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -9,10 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/access"
+	"github.com/on-keyday/kscale/access/audit"
+	"github.com/on-keyday/kscale/access/predefined"
+	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/wire"
 	"github.com/on-keyday/kscale/rpc"
+	"github.com/on-keyday/kscale/service"
 	"github.com/on-keyday/kscale/service/agentmemory"
 	"github.com/on-keyday/kscale/service/applyset"
 	"github.com/on-keyday/kscale/service/expectednode"
@@ -37,8 +43,41 @@ type setStores struct {
 }
 
 // startSetCP serves the generated stores a set apply touches over the mock
-// transport, as the CP does (without the policy gate).
+// transport behind the generated gates, as the CP does, to an admin.
 func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
+	return startSetCPWith(t, false)
+}
+
+// olderCP registers what a control plane from before write preconditions has: no
+// conditional RPC, and handlers that never see an expect_* field.
+type olderCP struct{ *rpc.RPCManager }
+
+func (o olderCP) RegisterMethod(service, method string, h rpc.MethodHandler) {
+	if !strings.HasSuffix(method, "If") {
+		o.RPCManager.RegisterMethod(service, method, h)
+	}
+}
+
+type olderMemory struct{ *agentmemory.Handlers }
+
+func (o olderMemory) Apply(ctx context.Context, r *pbaccess.ResourceAgentMemoryActionApplyArgsDTO) (*pbaccess.ResourceAgentMemoryActionApplyResponseDTO, error) {
+	r.ExpectRevision, r.ExpectAbsent = 0, false
+	return o.Handlers.Apply(ctx, r)
+}
+
+func (o olderMemory) Delete(ctx context.Context, r *pbaccess.ResourceAgentMemoryActionDeleteArgsDTO) (*pbaccess.ResourceAgentMemoryActionDeleteResponseDTO, error) {
+	r.ExpectRevision = 0
+	return o.Handlers.Delete(ctx, r)
+}
+
+type olderSets struct{ *applyset.Handlers }
+
+func (o olderSets) Apply(ctx context.Context, r *pbaccess.ResourceApplySetActionApplyArgsDTO) (*pbaccess.ResourceApplySetActionApplyResponseDTO, error) {
+	r.ExpectRevision, r.ExpectAbsent = 0, false
+	return o.Handlers.Apply(ctx, r)
+}
+
+func startSetCPWith(t *testing.T, older bool) (context.Context, *wire.StreamSource, setStores) {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
@@ -48,17 +87,38 @@ func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
 		RevokeCertificate: func(string) error { st.revoked.Add(1); return nil },
 		Connected:         func(string) bool { return false }}
 	mgr := rpc.NewRPCManager()
-	pb.RegisterMtuServiceServer(mgr, st.mtu)
-	pb.RegisterAgentMemoryServiceServer(mgr, st.memory)
-	pb.RegisterRouterConfigServiceServer(mgr, st.routers)
-	pb.RegisterPopcacheConfigServiceServer(mgr, st.caches)
-	pb.RegisterApplySetServiceServer(mgr, st.sets)
-	pb.RegisterPodSubnetServiceServer(mgr, st.subnets)
-	pb.RegisterExpectedNodeServiceServer(mgr, st.nodes)
-	pb.RegisterImagePolicyServiceServer(mgr, st.images)
-	pb.RegisterContainerServiceServer(mgr, &listedContainers{})
+	root := access.NewRootAuthority("kscale.local")
+	if older {
+		reg := olderCP{mgr}
+		pb.RegisterMtuServiceServer(reg, st.mtu)
+		pb.RegisterAgentMemoryServiceServer(reg, olderMemory{st.memory})
+		pb.RegisterApplySetServiceServer(reg, olderSets{st.sets})
+	} else {
+		gd := service.GateDeps{Controller: access.NewAccessController(predefined.PolicyMap), Root: root,
+			Audit: audit.NewLoggerAudit(io.Discard), Resources: predefined.ResourceMap()}
+		service.RegisterMtu(mgr, gd, st.mtu)
+		service.RegisterAgentMemory(mgr, gd, st.memory)
+		service.RegisterRouterConfig(mgr, gd, st.routers)
+		service.RegisterPopcacheConfig(mgr, gd, st.caches)
+		service.RegisterApplySet(mgr, gd, st.sets)
+		service.RegisterPodSubnet(mgr, gd, st.subnets)
+		service.RegisterExpectedNode(mgr, gd, st.nodes)
+		service.RegisterImagePolicy(mgr, gd, st.images)
+		service.RegisterContainer(mgr, gd, &listedContainers{})
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
+	fn, err := access.ParseCommonNameToFullNameStrict("admin.manager.ca.admin.kscale.local", "kscale.local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := root.CreateLeafDescendant(fn, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := peer.NewPeer(nil, access.NewContextCollector().CollectUser(access.NewUserContext(leaf, []access.Attribute{
+		access.NewAttribute("application", "admin"), access.NewAttribute("roles", []string{"admin"}),
+	})))
 	go func() {
 		for {
 			conn, err := serverT.AcceptBidirectionalStream(ctx)
@@ -71,7 +131,7 @@ func startSetCP(t *testing.T) (context.Context, *wire.StreamSource, setStores) {
 					conn.CloseBoth()
 					return
 				}
-				mgr.HandleService(ctx, logger, conn)
+				mgr.HandleService(peer.WithPeer(ctx, admin), logger, conn)
 			}()
 		}
 	}()

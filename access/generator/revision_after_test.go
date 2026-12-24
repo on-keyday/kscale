@@ -43,3 +43,28 @@ func TestRevisionAfter(t *testing.T) {
 	}()
 	objectFields(s)
 }
+
+// Every arg named expect_* is a precondition: the action gets a second RPC, which an
+// older control plane refuses. Another action gets none.
+func TestConditionalRPC(t *testing.T) {
+	r := ResourceTemplate{Name: "thing", Actions: []Action{
+		{Name: "put", Args: []ActionArg{{Name: "name", Type: "string"}, {Name: "expect_digest", Type: "string"}, {Name: "expect_absent", Type: "bool"}}, Response: &ActionResponse{}},
+		{Name: "get", Args: []ActionArg{{Name: "name", Type: "string"}}, Response: &ActionResponse{}},
+	}, RpcService: true}
+	if got, want := r.Actions[0].conditionExpr("req"), `req.ExpectDigest != "" || req.ExpectAbsent`; got != want {
+		t.Errorf("condition %s, want %s", got, want)
+	}
+	var b strings.Builder
+	emitProtoService(&Writer{W: &b}, &r)
+	if got := b.String(); !strings.Contains(got, "rpc PutIf(ksdk.access.ResourceThingActionPutArgsDTO)") || strings.Contains(got, "GetIf") {
+		t.Errorf("service:\n%s", got)
+	}
+
+	r.Actions[0].Args = []ActionArg{{Name: "expect_tags", Type: "[]string"}}
+	defer func() {
+		if recover() == nil {
+			t.Error("a precondition of a type without a condition did not panic")
+		}
+	}()
+	r.Actions[0].conditionExpr("req")
+}

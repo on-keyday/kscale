@@ -48,6 +48,9 @@ func TestIsConflictOverRPC(t *testing.T) {
 	if IsConflict(other) {
 		t.Fatalf("%v read as a conflict", other)
 	}
+	if err := error(&rpc.RPCError{Status: framewire.RPCStatus_Internal, Message: ce.Error()}); IsConflict(err) {
+		t.Fatalf("%v read as a conflict", err)
+	}
 	if IsConflict(errors.New(ce.Error())) {
 		t.Fatal("a local error that merely reads like a conflict was taken for one")
 	}

@@ -62,6 +62,16 @@ func (s *CplaneFileGated) Upload(ctx context.Context, req *pbaccess.ResourceCpla
 	return resp, err
 }
 
+// UploadIf is Upload for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *CplaneFileGated) UploadIf(ctx context.Context, req *pbaccess.ResourceCplaneFileActionUploadArgsDTO) (*pbaccess.ResourceCplaneFileActionUploadResponseDTO, error) {
+	if !(req.ExpectDigest != "" || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Upload(ctx, req)
+}
+
 func (s *CplaneFileGated) Get(ctx context.Context, req *pbaccess.ResourceCplaneFileActionGetArgsDTO) (*pbaccess.ResourceCplaneFileActionGetResponseDTO, error) {
 	if err := s.authorize(ctx, "get", []access.Attribute{access.NewAttribute("file_name", req.FileName)}); err != nil {
 		return nil, err
@@ -79,6 +89,16 @@ func (s *CplaneFileGated) Restore(ctx context.Context, req *pbaccess.ResourceCpl
 	resp, err = s.Inner.Restore(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// RestoreIf is Restore for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *CplaneFileGated) RestoreIf(ctx context.Context, req *pbaccess.ResourceCplaneFileActionRestoreArgsDTO) (*pbaccess.ResourceCplaneFileActionRestoreResponseDTO, error) {
+	if !(req.ExpectDigest != "") {
+		return nil, errNoPrecondition
+	}
+	return s.Restore(ctx, req)
 }
 
 func (s *CplaneFileGated) List(ctx context.Context, req *pbaccess.ResourceCplaneFileActionListArgsDTO) (*pbaccess.ResourceCplaneFileActionListResponseDTO, error) {

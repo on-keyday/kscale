@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -75,7 +76,14 @@ func DispatchPopcacheConfig(ctx context.Context, c pb.PopcacheConfigServiceClien
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
-		resp, err := c.Apply(ctx, dto)
+		call := c.Apply
+		if dto.ExpectRevision != 0 || dto.ExpectAbsent {
+			call = c.ApplyIf
+		}
+		resp, err := call(ctx, dto)
+		if dto.ExpectRevision != 0 || dto.ExpectAbsent {
+			err = desiredstate.ConditionalWriteError(err)
+		}
 		if err != nil {
 			return "", err
 		}

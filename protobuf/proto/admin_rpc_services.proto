@@ -50,46 +50,79 @@ service AcmeService {
 
 service WasmModuleService {
     rpc Apply(ksdk.access.ResourceWasmModuleActionApplyArgsDTO) returns (ksdk.access.ResourceWasmModuleActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceWasmModuleActionApplyArgsDTO) returns (ksdk.access.ResourceWasmModuleActionApplyResponseDTO);
     rpc List(ksdk.access.ResourceWasmModuleActionListArgsDTO) returns (ksdk.access.ResourceWasmModuleActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceWasmModuleActionDeleteArgsDTO) returns (ksdk.access.ResourceWasmModuleActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceWasmModuleActionDeleteArgsDTO) returns (ksdk.access.ResourceWasmModuleActionDeleteResponseDTO);
     rpc Get(ksdk.access.ResourceWasmModuleActionGetArgsDTO) returns (ksdk.access.ResourceWasmModuleActionGetResponseDTO);
     rpc Diff(ksdk.access.ResourceWasmModuleActionDiffArgsDTO) returns (ksdk.access.ResourceWasmModuleActionDiffResponseDTO);
 }
 
 service PopcacheConfigService {
     rpc Apply(ksdk.access.ResourcePopcacheConfigActionApplyArgsDTO) returns (ksdk.access.ResourcePopcacheConfigActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourcePopcacheConfigActionApplyArgsDTO) returns (ksdk.access.ResourcePopcacheConfigActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourcePopcacheConfigActionGetArgsDTO) returns (ksdk.access.ResourcePopcacheConfigActionGetResponseDTO);
     rpc List(ksdk.access.ResourcePopcacheConfigActionListArgsDTO) returns (ksdk.access.ResourcePopcacheConfigActionListResponseDTO);
 }
 
 service EdgeSiteService {
     rpc Apply(ksdk.access.ResourceEdgeSiteActionApplyArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceEdgeSiteActionApplyArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceEdgeSiteActionGetArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionGetResponseDTO);
     rpc List(ksdk.access.ResourceEdgeSiteActionListArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceEdgeSiteActionDeleteArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceEdgeSiteActionDeleteArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceEdgeSiteActionDiffArgsDTO) returns (ksdk.access.ResourceEdgeSiteActionDiffResponseDTO);
 }
 
 service EdgeCertificateService {
     rpc Apply(ksdk.access.ResourceEdgeCertificateActionApplyArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceEdgeCertificateActionApplyArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceEdgeCertificateActionGetArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionGetResponseDTO);
     rpc List(ksdk.access.ResourceEdgeCertificateActionListArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceEdgeCertificateActionDeleteArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceEdgeCertificateActionDeleteArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceEdgeCertificateActionDiffArgsDTO) returns (ksdk.access.ResourceEdgeCertificateActionDiffResponseDTO);
 }
 
 service OpenPortService {
     rpc Apply(ksdk.access.ResourceOpenPortActionApplyArgsDTO) returns (ksdk.access.ResourceOpenPortActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceOpenPortActionApplyArgsDTO) returns (ksdk.access.ResourceOpenPortActionApplyResponseDTO);
     rpc List(ksdk.access.ResourceOpenPortActionListArgsDTO) returns (ksdk.access.ResourceOpenPortActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceOpenPortActionDeleteArgsDTO) returns (ksdk.access.ResourceOpenPortActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceOpenPortActionDeleteArgsDTO) returns (ksdk.access.ResourceOpenPortActionDeleteResponseDTO);
     rpc Get(ksdk.access.ResourceOpenPortActionGetArgsDTO) returns (ksdk.access.ResourceOpenPortActionGetResponseDTO);
     rpc Diff(ksdk.access.ResourceOpenPortActionDiffArgsDTO) returns (ksdk.access.ResourceOpenPortActionDiffResponseDTO);
 }
 
 service NodeFileService {
     rpc Apply(ksdk.access.ResourceNodeFileActionApplyArgsDTO) returns (ksdk.access.ResourceNodeFileActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceNodeFileActionApplyArgsDTO) returns (ksdk.access.ResourceNodeFileActionApplyResponseDTO);
     rpc List(ksdk.access.ResourceNodeFileActionListArgsDTO) returns (ksdk.access.ResourceNodeFileActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceNodeFileActionDeleteArgsDTO) returns (ksdk.access.ResourceNodeFileActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceNodeFileActionDeleteArgsDTO) returns (ksdk.access.ResourceNodeFileActionDeleteResponseDTO);
     rpc Get(ksdk.access.ResourceNodeFileActionGetArgsDTO) returns (ksdk.access.ResourceNodeFileActionGetResponseDTO);
 }
 
@@ -102,16 +135,28 @@ service WorkloadSecretService {
 
 service ImagePolicyService {
     rpc Apply(ksdk.access.ResourceImagePolicyActionApplyArgsDTO) returns (ksdk.access.ResourceImagePolicyActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceImagePolicyActionApplyArgsDTO) returns (ksdk.access.ResourceImagePolicyActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceImagePolicyActionGetArgsDTO) returns (ksdk.access.ResourceImagePolicyActionGetResponseDTO);
     rpc List(ksdk.access.ResourceImagePolicyActionListArgsDTO) returns (ksdk.access.ResourceImagePolicyActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceImagePolicyActionDeleteArgsDTO) returns (ksdk.access.ResourceImagePolicyActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceImagePolicyActionDeleteArgsDTO) returns (ksdk.access.ResourceImagePolicyActionDeleteResponseDTO);
 }
 
 service ContainerService {
     rpc Apply(ksdk.access.ResourceContainerActionApplyArgsDTO) returns (ksdk.access.ResourceContainerActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceContainerActionApplyArgsDTO) returns (ksdk.access.ResourceContainerActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceContainerActionGetArgsDTO) returns (ksdk.access.ResourceContainerActionGetResponseDTO);
     rpc List(ksdk.access.ResourceContainerActionListArgsDTO) returns (ksdk.access.ResourceContainerActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceContainerActionDeleteArgsDTO) returns (ksdk.access.ResourceContainerActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceContainerActionDeleteArgsDTO) returns (ksdk.access.ResourceContainerActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceContainerActionDiffArgsDTO) returns (ksdk.access.ResourceContainerActionDiffResponseDTO);
     rpc Logs(ksdk.access.ResourceContainerActionLogsArgsDTO) returns (ksdk.access.ResourceContainerActionLogsResponseDTO);
     rpc Drops(ksdk.access.ResourceContainerActionDropsArgsDTO) returns (ksdk.access.ResourceContainerActionDropsResponseDTO);
@@ -122,76 +167,136 @@ service ContainerService {
 
 service L4RouteService {
     rpc Apply(ksdk.access.ResourceL4RouteActionApplyArgsDTO) returns (ksdk.access.ResourceL4RouteActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceL4RouteActionApplyArgsDTO) returns (ksdk.access.ResourceL4RouteActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceL4RouteActionGetArgsDTO) returns (ksdk.access.ResourceL4RouteActionGetResponseDTO);
     rpc List(ksdk.access.ResourceL4RouteActionListArgsDTO) returns (ksdk.access.ResourceL4RouteActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceL4RouteActionDeleteArgsDTO) returns (ksdk.access.ResourceL4RouteActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceL4RouteActionDeleteArgsDTO) returns (ksdk.access.ResourceL4RouteActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceL4RouteActionDiffArgsDTO) returns (ksdk.access.ResourceL4RouteActionDiffResponseDTO);
 }
 
 service SourceBlockService {
     rpc Apply(ksdk.access.ResourceSourceBlockActionApplyArgsDTO) returns (ksdk.access.ResourceSourceBlockActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceSourceBlockActionApplyArgsDTO) returns (ksdk.access.ResourceSourceBlockActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceSourceBlockActionGetArgsDTO) returns (ksdk.access.ResourceSourceBlockActionGetResponseDTO);
     rpc List(ksdk.access.ResourceSourceBlockActionListArgsDTO) returns (ksdk.access.ResourceSourceBlockActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceSourceBlockActionDeleteArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceSourceBlockActionDeleteArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceSourceBlockActionDiffArgsDTO) returns (ksdk.access.ResourceSourceBlockActionDiffResponseDTO);
     rpc Verdicts(ksdk.access.ResourceSourceBlockActionVerdictsArgsDTO) returns (ksdk.access.ResourceSourceBlockActionVerdictsResponseDTO);
 }
 
 service NetServiceService {
     rpc Apply(ksdk.access.ResourceNetServiceActionApplyArgsDTO) returns (ksdk.access.ResourceNetServiceActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceNetServiceActionApplyArgsDTO) returns (ksdk.access.ResourceNetServiceActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceNetServiceActionGetArgsDTO) returns (ksdk.access.ResourceNetServiceActionGetResponseDTO);
     rpc List(ksdk.access.ResourceNetServiceActionListArgsDTO) returns (ksdk.access.ResourceNetServiceActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceNetServiceActionDeleteArgsDTO) returns (ksdk.access.ResourceNetServiceActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceNetServiceActionDeleteArgsDTO) returns (ksdk.access.ResourceNetServiceActionDeleteResponseDTO);
     rpc Diff(ksdk.access.ResourceNetServiceActionDiffArgsDTO) returns (ksdk.access.ResourceNetServiceActionDiffResponseDTO);
 }
 
 service ConnectorService {
     rpc Apply(ksdk.access.ResourceConnectorActionApplyArgsDTO) returns (ksdk.access.ResourceConnectorActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceConnectorActionApplyArgsDTO) returns (ksdk.access.ResourceConnectorActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceConnectorActionGetArgsDTO) returns (ksdk.access.ResourceConnectorActionGetResponseDTO);
     rpc List(ksdk.access.ResourceConnectorActionListArgsDTO) returns (ksdk.access.ResourceConnectorActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceConnectorActionDeleteArgsDTO) returns (ksdk.access.ResourceConnectorActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceConnectorActionDeleteArgsDTO) returns (ksdk.access.ResourceConnectorActionDeleteResponseDTO);
 }
 
 service BgpSpeakerService {
     rpc Apply(ksdk.access.ResourceBgpSpeakerActionApplyArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceBgpSpeakerActionApplyArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceBgpSpeakerActionGetArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionGetResponseDTO);
     rpc List(ksdk.access.ResourceBgpSpeakerActionListArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceBgpSpeakerActionDeleteArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceBgpSpeakerActionDeleteArgsDTO) returns (ksdk.access.ResourceBgpSpeakerActionDeleteResponseDTO);
 }
 
 service L4LbObjectService {
     rpc Apply(ksdk.access.ResourceL4LbObjectActionApplyArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceL4LbObjectActionApplyArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceL4LbObjectActionGetArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionGetResponseDTO);
     rpc List(ksdk.access.ResourceL4LbObjectActionListArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceL4LbObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceL4LbObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceL4LbObjectActionDeleteResponseDTO);
 }
 
 service WorkloadNetdpObjectService {
     rpc Apply(ksdk.access.ResourceWorkloadNetdpObjectActionApplyArgsDTO) returns (ksdk.access.ResourceWorkloadNetdpObjectActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceWorkloadNetdpObjectActionApplyArgsDTO) returns (ksdk.access.ResourceWorkloadNetdpObjectActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceWorkloadNetdpObjectActionGetArgsDTO) returns (ksdk.access.ResourceWorkloadNetdpObjectActionGetResponseDTO);
     rpc List(ksdk.access.ResourceWorkloadNetdpObjectActionListArgsDTO) returns (ksdk.access.ResourceWorkloadNetdpObjectActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceWorkloadNetdpObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceWorkloadNetdpObjectActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceWorkloadNetdpObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceWorkloadNetdpObjectActionDeleteResponseDTO);
 }
 
 service PodSubnetService {
     rpc Apply(ksdk.access.ResourcePodSubnetActionApplyArgsDTO) returns (ksdk.access.ResourcePodSubnetActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourcePodSubnetActionApplyArgsDTO) returns (ksdk.access.ResourcePodSubnetActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourcePodSubnetActionGetArgsDTO) returns (ksdk.access.ResourcePodSubnetActionGetResponseDTO);
     rpc List(ksdk.access.ResourcePodSubnetActionListArgsDTO) returns (ksdk.access.ResourcePodSubnetActionListResponseDTO);
     rpc Delete(ksdk.access.ResourcePodSubnetActionDeleteArgsDTO) returns (ksdk.access.ResourcePodSubnetActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourcePodSubnetActionDeleteArgsDTO) returns (ksdk.access.ResourcePodSubnetActionDeleteResponseDTO);
 }
 
 service DpObjectService {
     rpc Apply(ksdk.access.ResourceDpObjectActionApplyArgsDTO) returns (ksdk.access.ResourceDpObjectActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceDpObjectActionApplyArgsDTO) returns (ksdk.access.ResourceDpObjectActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceDpObjectActionGetArgsDTO) returns (ksdk.access.ResourceDpObjectActionGetResponseDTO);
     rpc List(ksdk.access.ResourceDpObjectActionListArgsDTO) returns (ksdk.access.ResourceDpObjectActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceDpObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceDpObjectActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceDpObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceDpObjectActionDeleteResponseDTO);
 }
 
 service AgentMemoryService {
     rpc Apply(ksdk.access.ResourceAgentMemoryActionApplyArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceAgentMemoryActionApplyArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceAgentMemoryActionGetArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionGetResponseDTO);
     rpc List(ksdk.access.ResourceAgentMemoryActionListArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceAgentMemoryActionDeleteArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceAgentMemoryActionDeleteArgsDTO) returns (ksdk.access.ResourceAgentMemoryActionDeleteResponseDTO);
 }
 
 service BootstrapTokenService {
@@ -203,8 +308,14 @@ service BootstrapTokenService {
 
 service ExpectedNodeService {
     rpc Apply(ksdk.access.ResourceExpectedNodeActionApplyArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceExpectedNodeActionApplyArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionApplyResponseDTO);
     rpc List(ksdk.access.ResourceExpectedNodeActionListArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceExpectedNodeActionDeleteArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceExpectedNodeActionDeleteArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionDeleteResponseDTO);
     rpc Get(ksdk.access.ResourceExpectedNodeActionGetArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionGetResponseDTO);
     rpc Retire(ksdk.access.ResourceExpectedNodeActionRetireArgsDTO) returns (ksdk.access.ResourceExpectedNodeActionRetireResponseDTO);
 }
@@ -225,22 +336,40 @@ service InterfaceService {
 
 service RouterConfigService {
     rpc Apply(ksdk.access.ResourceRouterConfigActionApplyArgsDTO) returns (ksdk.access.ResourceRouterConfigActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceRouterConfigActionApplyArgsDTO) returns (ksdk.access.ResourceRouterConfigActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceRouterConfigActionGetArgsDTO) returns (ksdk.access.ResourceRouterConfigActionGetResponseDTO);
     rpc List(ksdk.access.ResourceRouterConfigActionListArgsDTO) returns (ksdk.access.ResourceRouterConfigActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceRouterConfigActionDeleteArgsDTO) returns (ksdk.access.ResourceRouterConfigActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceRouterConfigActionDeleteArgsDTO) returns (ksdk.access.ResourceRouterConfigActionDeleteResponseDTO);
 }
 
 service DnsConfigService {
     rpc Apply(ksdk.access.ResourceDnsConfigActionApplyArgsDTO) returns (ksdk.access.ResourceDnsConfigActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceDnsConfigActionApplyArgsDTO) returns (ksdk.access.ResourceDnsConfigActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceDnsConfigActionGetArgsDTO) returns (ksdk.access.ResourceDnsConfigActionGetResponseDTO);
     rpc List(ksdk.access.ResourceDnsConfigActionListArgsDTO) returns (ksdk.access.ResourceDnsConfigActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceDnsConfigActionDeleteArgsDTO) returns (ksdk.access.ResourceDnsConfigActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceDnsConfigActionDeleteArgsDTO) returns (ksdk.access.ResourceDnsConfigActionDeleteResponseDTO);
 }
 
 service MtuService {
     rpc Apply(ksdk.access.ResourceMtuActionApplyArgsDTO) returns (ksdk.access.ResourceMtuActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceMtuActionApplyArgsDTO) returns (ksdk.access.ResourceMtuActionApplyResponseDTO);
     rpc List(ksdk.access.ResourceMtuActionListArgsDTO) returns (ksdk.access.ResourceMtuActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceMtuActionDeleteArgsDTO) returns (ksdk.access.ResourceMtuActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceMtuActionDeleteArgsDTO) returns (ksdk.access.ResourceMtuActionDeleteResponseDTO);
     rpc Get(ksdk.access.ResourceMtuActionGetArgsDTO) returns (ksdk.access.ResourceMtuActionGetResponseDTO);
 }
 
@@ -278,8 +407,14 @@ service AlertService {
 
 service CplaneFileService {
     rpc Upload(ksdk.access.ResourceCplaneFileActionUploadArgsDTO) returns (ksdk.access.ResourceCplaneFileActionUploadResponseDTO);
+    // Upload with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Upload one that lacks the field would skip it and write.
+    rpc UploadIf(ksdk.access.ResourceCplaneFileActionUploadArgsDTO) returns (ksdk.access.ResourceCplaneFileActionUploadResponseDTO);
     rpc Get(ksdk.access.ResourceCplaneFileActionGetArgsDTO) returns (ksdk.access.ResourceCplaneFileActionGetResponseDTO);
     rpc Restore(ksdk.access.ResourceCplaneFileActionRestoreArgsDTO) returns (ksdk.access.ResourceCplaneFileActionRestoreResponseDTO);
+    // Restore with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Restore one that lacks the field would skip it and write.
+    rpc RestoreIf(ksdk.access.ResourceCplaneFileActionRestoreArgsDTO) returns (ksdk.access.ResourceCplaneFileActionRestoreResponseDTO);
     rpc List(ksdk.access.ResourceCplaneFileActionListArgsDTO) returns (ksdk.access.ResourceCplaneFileActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceCplaneFileActionDeleteArgsDTO) returns (ksdk.access.ResourceCplaneFileActionDeleteResponseDTO);
 }
@@ -299,15 +434,27 @@ service StatsService {
 
 service ApplySetService {
     rpc Apply(ksdk.access.ResourceApplySetActionApplyArgsDTO) returns (ksdk.access.ResourceApplySetActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceApplySetActionApplyArgsDTO) returns (ksdk.access.ResourceApplySetActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceApplySetActionGetArgsDTO) returns (ksdk.access.ResourceApplySetActionGetResponseDTO);
     rpc List(ksdk.access.ResourceApplySetActionListArgsDTO) returns (ksdk.access.ResourceApplySetActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceApplySetActionDeleteArgsDTO) returns (ksdk.access.ResourceApplySetActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceApplySetActionDeleteArgsDTO) returns (ksdk.access.ResourceApplySetActionDeleteResponseDTO);
 }
 
 service RoleBindingService {
     rpc Apply(ksdk.access.ResourceRoleBindingActionApplyArgsDTO) returns (ksdk.access.ResourceRoleBindingActionApplyResponseDTO);
+    // Apply with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Apply one that lacks the field would skip it and write.
+    rpc ApplyIf(ksdk.access.ResourceRoleBindingActionApplyArgsDTO) returns (ksdk.access.ResourceRoleBindingActionApplyResponseDTO);
     rpc Get(ksdk.access.ResourceRoleBindingActionGetArgsDTO) returns (ksdk.access.ResourceRoleBindingActionGetResponseDTO);
     rpc List(ksdk.access.ResourceRoleBindingActionListArgsDTO) returns (ksdk.access.ResourceRoleBindingActionListResponseDTO);
     rpc Delete(ksdk.access.ResourceRoleBindingActionDeleteArgsDTO) returns (ksdk.access.ResourceRoleBindingActionDeleteResponseDTO);
+    // Delete with a precondition (expect_*). An older control plane without this RPC answers
+    // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
+    rpc DeleteIf(ksdk.access.ResourceRoleBindingActionDeleteArgsDTO) returns (ksdk.access.ResourceRoleBindingActionDeleteResponseDTO);
 }
 

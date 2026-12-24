@@ -62,7 +62,20 @@ func (s *PodSubnetGated) Apply(ctx context.Context, req *pbaccess.ResourcePodSub
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *PodSubnetGated) ApplyIf(ctx context.Context, req *pbaccess.ResourcePodSubnetActionApplyArgsDTO) (*pbaccess.ResourcePodSubnetActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *PodSubnetGated) Get(ctx context.Context, req *pbaccess.ResourcePodSubnetActionGetArgsDTO) (*pbaccess.ResourcePodSubnetActionGetResponseDTO, error) {
@@ -89,4 +102,14 @@ func (s *PodSubnetGated) Delete(ctx context.Context, req *pbaccess.ResourcePodSu
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *PodSubnetGated) DeleteIf(ctx context.Context, req *pbaccess.ResourcePodSubnetActionDeleteArgsDTO) (*pbaccess.ResourcePodSubnetActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }

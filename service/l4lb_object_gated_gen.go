@@ -62,7 +62,20 @@ func (s *L4LbObjectGated) Apply(ctx context.Context, req *pbaccess.ResourceL4LbO
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *L4LbObjectGated) ApplyIf(ctx context.Context, req *pbaccess.ResourceL4LbObjectActionApplyArgsDTO) (*pbaccess.ResourceL4LbObjectActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *L4LbObjectGated) Get(ctx context.Context, req *pbaccess.ResourceL4LbObjectActionGetArgsDTO) (*pbaccess.ResourceL4LbObjectActionGetResponseDTO, error) {
@@ -89,4 +102,14 @@ func (s *L4LbObjectGated) Delete(ctx context.Context, req *pbaccess.ResourceL4Lb
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
+}
+
+// DeleteIf is Delete for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *L4LbObjectGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceL4LbObjectActionDeleteArgsDTO) (*pbaccess.ResourceL4LbObjectActionDeleteResponseDTO, error) {
+	if !(req.ExpectRevision != 0) {
+		return nil, errNoPrecondition
+	}
+	return s.Delete(ctx, req)
 }

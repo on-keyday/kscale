@@ -62,7 +62,20 @@ func (s *PopcacheConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceP
 	if resp != nil {
 		change.Revision = resp.Revision
 	}
+	if err != nil && resp != nil && (req.ExpectRevision != 0 || req.ExpectAbsent) {
+		err = storedAnyway(err, resp.Revision)
+	}
 	return resp, err
+}
+
+// ApplyIf is Apply for a request with a precondition: the same action to the policy and
+// the change log. Clients send one by this RPC, which a control plane that would
+// ignore the precondition does not have.
+func (s *PopcacheConfigGated) ApplyIf(ctx context.Context, req *pbaccess.ResourcePopcacheConfigActionApplyArgsDTO) (*pbaccess.ResourcePopcacheConfigActionApplyResponseDTO, error) {
+	if !(req.ExpectRevision != 0 || req.ExpectAbsent) {
+		return nil, errNoPrecondition
+	}
+	return s.Apply(ctx, req)
 }
 
 func (s *PopcacheConfigGated) Get(ctx context.Context, req *pbaccess.ResourcePopcacheConfigActionGetArgsDTO) (*pbaccess.ResourcePopcacheConfigActionGetResponseDTO, error) {

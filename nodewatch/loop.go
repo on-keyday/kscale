@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -160,7 +162,9 @@ func (a *Agent) runWith(ctx context.Context, system, user, preamble string) (fin
 		a.systemMessage(system, preamble),
 		{Role: "user", Content: user},
 	}
-	_, final, _, err := a.runTurn(withCallLog(ctx), msgs, nil)
+	ctx = withCallLog(ctx)
+	recordGiven(ctx, preamble)
+	_, final, _, err := a.runTurn(ctx, msgs, nil)
 	return final != nil, err
 }
 
@@ -278,6 +282,14 @@ func (a *Agent) modelLoop(ctx context.Context, msgs []chatMessage, emit emitFunc
 // pending[0] (with the rest of the calls as pending[1:]) after emitting tool_request
 // so the frontend can run it. pending == nil means every call was handled.
 func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []toolCall, emit emitFunc) (updated []chatMessage, pending []toolCall, retries int, err error) {
+	// The model reads the results only once all calls of its message have run: a call must
+	// not take the result of one beside it for something the model knew.
+	var results []string
+	defer func() {
+		for _, r := range results {
+			recordGiven(ctx, r)
+		}
+	}()
 	for i, tc := range tcs {
 		if a.registry.isClientSide(tc.Function.Name) {
 			// Hand off to the frontend: announce the request and suspend with this
@@ -296,6 +308,7 @@ func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []tool
 			retries++
 		}
 		result := truncate(raw, a.maxToolResult)
+		results = append(results, result)
 		a.logger.Info("nodewatch tool call", "tool", tc.Function.Name,
 			"args", string(tc.Function.Arguments), "result_len", len(result))
 		if err := emit("tool_result", result, tc.Function.Name, ""); err != nil {
@@ -306,11 +319,13 @@ func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []tool
 	return msgs, nil, retries, nil
 }
 
-// callLog records which tools a run has called, so a tool can check a claim
-// against them (verify's evidence must name one).
+// callLog records which tools a run has called and what the model was given to read, so
+// a tool can check a claim against them (verify's evidence must name a tool, and be about
+// a text the model has read).
 type callLog struct {
 	mu    sync.Mutex
 	names map[string]bool
+	given []string // the preamble and the tool results, as the model got them
 }
 
 type callLogKey struct{}
@@ -341,4 +356,23 @@ func calledTools(ctx context.Context) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func recordGiven(ctx context.Context, text string) {
+	if l, ok := ctx.Value(callLogKey{}).(*callLog); ok {
+		l.mu.Lock()
+		l.given = append(l.given, text+"\n")
+		l.mu.Unlock()
+	}
+}
+
+// modelWasGiven reports whether text is in what the model of this run was given to read.
+func modelWasGiven(ctx context.Context, text string) bool {
+	l, ok := ctx.Value(callLogKey{}).(*callLog)
+	if !ok {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.ContainsFunc(l.given, func(g string) bool { return strings.Contains(g, text) })
 }

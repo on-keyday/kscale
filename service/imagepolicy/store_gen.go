@@ -20,6 +20,8 @@ type Handlers struct {
 	store map[string]*pbaccess.ResourceImagePolicyActionGetResponseDTO
 	// rev is the last object revision issued (desiredstate.NextRevision), under mu.
 	rev uint64
+	// restamped: Restore gave an entry a revision the snapshot does not hold.
+	restamped bool
 }
 
 var _ pb.ImagePolicyServiceServer = (*Handlers)(nil)
@@ -146,8 +148,17 @@ func (h *Handlers) Restore(raw json.RawMessage) error {
 	for _, o := range m {
 		if o != nil && o.Revision == 0 {
 			o.Revision = h.rev
+			h.restamped = true
 		}
 	}
 	h.store = m
 	return nil
+}
+
+// Restamped reports whether Restore gave an entry a revision of its own, which is
+// to be saved (desiredstate.Restamper).
+func (h *Handlers) Restamped() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.restamped
 }

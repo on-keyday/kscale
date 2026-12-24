@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	"github.com/on-keyday/kscale/protobuf/wire"
 )
 
@@ -462,10 +463,18 @@ func ApplySetConfig(ctx context.Context, src *wire.StreamSource, set string, dat
 		}
 		spec, _ := SpecFor(it.Resource)
 		args := map[string]string{spec.Key: it.Key}
-		if it.Revision != 0 && hasArg(it.Resource, "delete", "expect_revision") {
+		var out string
+		var err error
+		if hasArg(it.Resource, "delete", "expect_revision") {
 			args["expect_revision"] = strconv.FormatUint(it.Revision, 10)
+			if it.Revision == 0 {
+				// Every object of such a resource has one, unless the CP predates them.
+				err = desiredstate.ErrNoPreconditions
+			}
 		}
-		out, err := DispatchResource(ctx, src, it.Resource, "delete", args)
+		if err == nil {
+			out, err = DispatchResource(ctx, src, it.Resource, "delete", args)
+		}
 		r.Deleted = append(r.Deleted, ApplyResult{Resource: it.Member(), Output: out, Err: err})
 		if err != nil {
 			delErr = fmt.Errorf("delete %s: %w (it and the deletes after it stay in the set)", it.Member(), err)

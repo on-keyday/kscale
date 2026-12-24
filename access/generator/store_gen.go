@@ -114,6 +114,8 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 		if rev {
 			w.Printf("// rev is the last object revision issued (desiredstate.NextRevision), under mu.\n")
 			w.Printf("rev uint64\n")
+			w.Printf("// restamped: Restore gave an entry a revision the snapshot does not hold.\n")
+			w.Printf("restamped bool\n")
 		}
 		if reconciled {
 			w.Printf("onChange []func()\n")
@@ -576,7 +578,10 @@ func emitStorePersist(w *Writer, mapType string, reconciled, rev bool) {
 			w.Printf("for _, o := range m {\n")
 			w.Indented(func(w *Writer) {
 				w.Printf("if o != nil && o.Revision == 0 {\n")
-				w.Indented(func(w *Writer) { w.Printf("o.Revision = h.rev\n") })
+				w.Indented(func(w *Writer) {
+					w.Printf("o.Revision = h.rev\n")
+					w.Printf("h.restamped = true\n")
+				})
 				w.Printf("}\n")
 			})
 			w.Printf("}\n")
@@ -588,4 +593,15 @@ func emitStorePersist(w *Writer, mapType string, reconciled, rev bool) {
 		w.Printf("return nil\n")
 	})
 	w.Printf("}\n")
+	if rev {
+		w.Printf("\n// Restamped reports whether Restore gave an entry a revision of its own, which is\n")
+		w.Printf("// to be saved (desiredstate.Restamper).\n")
+		w.Printf("func (h *Handlers) Restamped() bool {\n")
+		w.Indented(func(w *Writer) {
+			w.Printf("h.mu.Lock()\n")
+			w.Printf("defer h.mu.Unlock()\n")
+			w.Printf("return h.restamped\n")
+		})
+		w.Printf("}\n")
+	}
 }

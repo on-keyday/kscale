@@ -584,6 +584,39 @@ var (
 // (generated_store: false) do not, yet.
 func (s *ResourceSchema) hasRevision() bool { return s.Declarative && s.GeneratedStore }
 
+// conditionalSuffix names the second RPC of an action that takes a precondition:
+// Apply and ApplyIf. Both take the same message and are the same action to the policy
+// and the change log. A client sends a write with a precondition by the second: a
+// control plane from before the precondition would skip the field it does not know and
+// write unconditionally, but it refuses an RPC it does not have (docs/version-skew.md).
+const conditionalSuffix = "If"
+
+// conditionExpr is the Go expression for "dto states a precondition", "" when a takes
+// none. A precondition is an arg named expect_*, whose zero value means none.
+func (a *Action) conditionExpr(dto string) string {
+	var parts []string
+	for _, arg := range a.Args {
+		if !strings.HasPrefix(arg.Name, "expect_") {
+			continue
+		}
+		field := dto + "." + toCamelCase(arg.Name)
+		switch arg.Type {
+		case "bool":
+			parts = append(parts, field)
+		case "string":
+			parts = append(parts, field+` != ""`)
+		case "uint32", "uint64":
+			parts = append(parts, field+" != 0")
+		default:
+			panic(fmt.Errorf("action %q: precondition %q has type %q: want bool, string, uint32 or uint64", a.Name, arg.Name, arg.Type))
+		}
+	}
+	if len(parts) > 0 && (a.isStreamingResponse() || a.Response == nil) {
+		panic(fmt.Errorf("action %q: a precondition needs a unary action with a response", a.Name))
+	}
+	return strings.Join(parts, " || ")
+}
+
 // objectFields is the object shape returned by get/list/apply: the declared fields
 // plus, for a store with revisions, the revision.
 func objectFields(s *ResourceSchema) []ActionArg {

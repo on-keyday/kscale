@@ -105,6 +105,14 @@ type Pruner interface {
 	Prune(raw json.RawMessage) (json.RawMessage, error)
 }
 
+// Restamper is a Store whose Restore may give entries a value that the file lacks and
+// that has to be the same after the next restart: an object revision, which a client may
+// hold as a precondition. Restamped reports, after Restore, whether it did; the next
+// save then writes the file though nobody changed the state.
+type Restamper interface {
+	Restamped() bool
+}
+
 type entry struct {
 	name  string
 	store Store
@@ -306,6 +314,12 @@ func (m *Manager) Load() error {
 		}
 		restored++
 	}
+	restamped := false
+	for _, e := range m.entries {
+		if r, ok := e.store.(Restamper); ok && r.Restamped() {
+			restamped = true
+		}
+	}
 	// After every Restore: a store may read another's restored state.
 	m.unknownResources, m.carry = nil, nil
 	var unknownFields []string
@@ -355,14 +369,15 @@ func (m *Manager) Load() error {
 	// Anchor lastHash to what save would write now (not the file bytes): an unchanged
 	// state writes nothing, even when the file's bytes differ from it (an older form a
 	// Restore converts, a file written before the format marker). Not after a Prune: the
-	// next save must take what it left out from the file. Nor when the file has another
-	// key than the current one.
+	// next save must take what it left out from the file. Nor after a Restore that gave
+	// entries values to keep (Restamper), nor when the file has another key than the
+	// current one.
 	m.rekey = !current
 	if current && len(m.keys.Old) > 0 {
 		// The process that wrote it may have ended before it said so.
 		m.logCurrentKey()
 	}
-	if cur, err := m.snapshot(); err == nil && !pruned && current {
+	if cur, err := m.snapshot(); err == nil && !pruned && !restamped && current {
 		m.lastHash = sha256.Sum256(cur)
 	}
 	m.logger.Info("restored desired state", "resources", restored, "path", m.path)

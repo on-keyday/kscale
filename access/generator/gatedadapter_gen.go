@@ -349,6 +349,10 @@ func emitGatedMethod(w *Writer, r *ResourceTemplate, svc, gated string, a *Actio
 	}
 
 	record := r.recordsChange(a)
+	cond := a.conditionExpr("req")
+	if cond != "" && !record {
+		panic(fmt.Errorf("resource %q action %q has a precondition, but is not a change", r.Name, a.Name))
+	}
 	results := fmt.Sprintf("*%s, error", retType)
 	if record {
 		// Named, so that the deferred record sees the error.
@@ -382,7 +386,26 @@ func emitGatedMethod(w *Writer, r *ResourceTemplate, svc, gated string, a *Actio
 			})
 			w.Printf("}\n")
 		}
+		if cond != "" && a.returnsRevision() {
+			w.Printf("if err != nil && resp != nil && (%s) {\n", cond)
+			w.Indented(func(w *Writer) { w.Printf("err = storedAnyway(err, resp.Revision)\n") })
+			w.Printf("}\n")
+		}
 		w.Printf("return resp, err\n")
+	})
+	w.Printf("}\n\n")
+	if cond == "" {
+		return
+	}
+	w.Printf("// %s%s is %s for a request with a precondition: the same action to the policy and\n", method, conditionalSuffix, method)
+	w.Printf("// the change log. Clients send one by this RPC, which a control plane that would\n")
+	w.Printf("// ignore the precondition does not have.\n")
+	w.Printf("func (s *%s) %s%s(ctx context.Context, req *%s) (*%s, error) {\n", gated, method, conditionalSuffix, reqProto, retType)
+	w.Indented(func(w *Writer) {
+		w.Printf("if !(%s) {\n", cond)
+		w.Indented(func(w *Writer) { w.Printf("return nil, errNoPrecondition\n") })
+		w.Printf("}\n")
+		w.Printf("return s.%s(ctx, req)\n", method)
 	})
 	w.Printf("}\n\n")
 }

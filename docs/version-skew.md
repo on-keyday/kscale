@@ -76,6 +76,11 @@ does not send reads as zero. So:
   receiver has it. Ask first, as [ContainerSpec](../protobuf/proto/workload_service.md)
   does, or put it in a new RPC, which an older agent refuses.
 
+An argument named `expect_*` in `resource.yaml` is a precondition of a write, and is of that
+last kind. The generator gives its action a second RPC (`ApplyIf`, `DeleteIf`), and the
+generated clients use it when a precondition is set. A client that calls the RPCs itself has
+to do the same.
+
 **Security.** A field that restricts, authenticates or protects is always of that last kind:
 without it the receiver must not get the request. Do not make a check lenient because an
 older peer lacks something ("no signature: accept"), since anybody can claim to be older.
@@ -123,7 +128,12 @@ see the package comment of `desiredstate`.
   from before that kind refuses to connect. Update the control plane first; a rollback of it
   disconnects such clients until the upgrade ([node-key.md](node-key.md)).
 - **A newer cli or katui.** An older control plane drops the arguments it does not know and
-  answers `ALLOWED`. Update the control plane before using a new argument.
+  answers `ALLOWED`. Update the control plane before using a new argument. Preconditions
+  (`expect_revision`, `expect_absent`, `expect_digest`) are no exception: a control plane
+  without `ApplyIf` and its like refuses them, and nothing is written. Until it is updated,
+  `--apply --set` fails, and so does nodewatch when it changes or verifies a note of its memory.
+- **A cli, katui or nodewatch from before `ApplyIf`** sends preconditions by `Apply`. A control
+  plane from before preconditions ignores them.
 - **An older cli or katui, and the sources of an l4_route.** `apply` replaces the whole
   declaration. A client from before `allow_sources` and `deny_sources` does not send them, so
   applying a route with it opens the route to every source. Apply such a route only with a

@@ -6,13 +6,15 @@ import (
 	"strings"
 	"testing"
 
+	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
 
 // fakeExpectedNode is a typed ExpectedNodeService client that records what apply
 // received instead of reaching the control plane.
 type fakeExpectedNode struct {
-	applied *pbaccess.ResourceExpectedNodeActionApplyArgsDTO
+	pb.ExpectedNodeServiceClient // the RPCs not faked below
+	applied                      *pbaccess.ResourceExpectedNodeActionApplyArgsDTO
 }
 
 func (f *fakeExpectedNode) Apply(_ context.Context, dto *pbaccess.ResourceExpectedNodeActionApplyArgsDTO) (*pbaccess.ResourceExpectedNodeActionApplyResponseDTO, error) {

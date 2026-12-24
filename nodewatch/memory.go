@@ -268,6 +268,13 @@ func memoryLine(e MemoryEntry) string {
 	return strings.Join(strings.Fields(fmt.Sprintf("- [agent %s, verified %s%s] %s: %s", who, verified, by, e.Name, e.Text)), " ") + "\n"
 }
 
+// wasGiven reports whether the run of ctx has shown the model e with the text it has
+// now, whole: in the system prompt or in a tool result.
+func wasGiven(ctx context.Context, e MemoryEntry) bool {
+	// The end of its memoryLine, without the stamp, which moves while the text stays.
+	return modelWasGiven(ctx, "] "+strings.Join(strings.Fields(e.Name+": "+e.Text), " ")+"\n")
+}
+
 // agentName maps a model-given name to agent/<name>, refusing anything else —
 // in particular the operator's op/ namespace.
 func agentName(raw string) (string, error) {
@@ -471,8 +478,16 @@ func (t *verifyTool) Exec(ctx context.Context, raw json.RawMessage) (string, err
 		if !ok {
 			return "", &RetryableError{Msg: fmt.Sprintf("no note %s to verify", name)}
 		}
+		if prev.Revision == 0 {
+			return "", desiredstate.ErrNoPreconditions
+		}
 		if attempt == 0 {
 			first = prev.Text
+			// The evidence is about the text the model was given, which may be older than
+			// this one: the note may have been rewritten during the run.
+			if !wasGiven(ctx, prev) {
+				return "", &RetryableError{Msg: fmt.Sprintf("not verified: this run has not read the text %s has now (below). Verify it again if your evidence confirms this text.\n%s", name, memoryLine(prev))}
+			}
 		} else if prev.Text != first {
 			return "", &RetryableError{Msg: fmt.Sprintf("%s was rewritten by another writer while being verified (now: %s); verify it again only if the new text holds", name, prev.Text)}
 		}
@@ -549,6 +564,8 @@ func (t *rememberTool) Exec(ctx context.Context, raw json.RawMessage) (string, e
 		case lerr != nil:
 			// Listing failed: still write the note (unconditionally); only the
 			// notice wording is affected.
+		case had && prev.Revision == 0:
+			return "", desiredstate.ErrNoPreconditions
 		case had:
 			cond.Revision = prev.Revision
 		default:
@@ -653,6 +670,9 @@ func (t *forgetTool) Exec(ctx context.Context, raw json.RawMessage) (string, err
 	if !ok {
 		return "", &RetryableError{Msg: "no note " + name}
 	}
+	if prev.Revision == 0 {
+		return "", desiredstate.ErrNoPreconditions
+	}
 	if err := t.m.Store.Delete(ctx, name, prev.Revision); err != nil {
 		if desiredstate.IsConflict(err) {
 			return "", &RetryableError{Msg: name + " was changed by another writer meanwhile; recall it before you forget it"}
@@ -712,11 +732,17 @@ func (s *KscaleMemoryStore) Put(ctx context.Context, e MemoryEntry, cond PutCond
 	if err != nil {
 		return err
 	}
-	_, err = c.Apply(ctx, &pbaccess.ResourceAgentMemoryActionApplyArgsDTO{
+	dto := &pbaccess.ResourceAgentMemoryActionApplyArgsDTO{
 		Name: e.Name, Text: e.Text, Writer: e.Writer, VerifiedAt: e.VerifiedAt, VerifiedBy: e.VerifiedBy,
 		ExpectRevision: cond.Revision, ExpectAbsent: cond.Absent,
-	})
-	return err
+	}
+	if cond == (PutCondition{}) {
+		_, err = c.Apply(ctx, dto)
+		return err
+	}
+	// An RPC that a control plane which would ignore the condition does not have.
+	_, err = c.ApplyIf(ctx, dto)
+	return desiredstate.ConditionalWriteError(err)
 }
 
 func (s *KscaleMemoryStore) Delete(ctx context.Context, name string, revision uint64) error {
@@ -724,8 +750,13 @@ func (s *KscaleMemoryStore) Delete(ctx context.Context, name string, revision ui
 	if err != nil {
 		return err
 	}
-	_, err = c.Delete(ctx, &pbaccess.ResourceAgentMemoryActionDeleteArgsDTO{Name: name, ExpectRevision: revision})
-	return err
+	dto := &pbaccess.ResourceAgentMemoryActionDeleteArgsDTO{Name: name, ExpectRevision: revision}
+	if revision == 0 {
+		_, err = c.Delete(ctx, dto)
+		return err
+	}
+	_, err = c.DeleteIf(ctx, dto)
+	return desiredstate.ConditionalWriteError(err)
 }
 
 // clipEvidence keeps a verify's evidence to a line.

@@ -192,6 +192,22 @@ func TestPersistFiltered(t *testing.T) {
 	}
 }
 
+// The second Restore, which finds a revision on every open route, does not hide that the
+// first one gave it to them: it has to be saved.
+func TestRestampedOverBothEntries(t *testing.T) {
+	h := New()
+	if err := (OpenPersist{h}).Restore(json.RawMessage(`{"a":{"name":"a","port":"tcp:22"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := (FilteredPersist{h}).Restore(json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	var s desiredstate.Store = OpenPersist{h}
+	if r, ok := s.(desiredstate.Restamper); !ok || !r.Restamped() {
+		t.Fatal("the revision given to the open route is not reported")
+	}
+}
+
 // TestPersistDroppedRouteLeavesFile: a route with a policy whose name or port another
 // route took under an older control plane is gone for good once this one has loaded the
 // file: also from the file, and also after the route that took it is deleted. What a

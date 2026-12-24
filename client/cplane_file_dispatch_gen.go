@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/on-keyday/kscale/desiredstate"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -33,7 +34,14 @@ func DispatchCplaneFile(ctx context.Context, c pb.CplaneFileServiceClient, actio
 				return "", fmt.Errorf("arg expect_absent: %w", err)
 			}
 		}
-		resp, err := c.Upload(ctx, dto)
+		call := c.Upload
+		if dto.ExpectDigest != "" || dto.ExpectAbsent {
+			call = c.UploadIf
+		}
+		resp, err := call(ctx, dto)
+		if dto.ExpectDigest != "" || dto.ExpectAbsent {
+			err = desiredstate.ConditionalWriteError(err)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -59,7 +67,14 @@ func DispatchCplaneFile(ctx context.Context, c pb.CplaneFileServiceClient, actio
 		dto.FileName = args["file_name"]
 		dto.Sha256 = args["sha256"]
 		dto.ExpectDigest = args["expect_digest"]
-		resp, err := c.Restore(ctx, dto)
+		call := c.Restore
+		if dto.ExpectDigest != "" {
+			call = c.RestoreIf
+		}
+		resp, err := call(ctx, dto)
+		if dto.ExpectDigest != "" {
+			err = desiredstate.ConditionalWriteError(err)
+		}
 		if err != nil {
 			return "", err
 		}
