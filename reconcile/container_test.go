@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -559,5 +560,43 @@ func TestDiskLimitActionIsLeftOutForAnOlderAgent(t *testing.T) {
 	item.UpdateDeadline = 60 // needs the revision itself
 	if req, _ := containerRequest(desired, all, nil, fieldsUpTo(diskLimitSpecField)); req.Containers[0].Revision != 7 {
 		t.Error("the revision of update_deadline was left out")
+	}
+}
+
+// DNS names in egress are values that an agent from before them refuses, with the whole
+// container: it gets the container without them.
+func TestEgressNamesAreLeftOutForAnOlderAgent(t *testing.T) {
+	if name := containerSpecFieldNames()[identityDirSpecField]; name != "identity_dir" {
+		t.Fatalf("field %d is %q", identityDirSpecField, name)
+	}
+	all := func(*pbaccess.ResourceContainerActionGetResponseDTO) bool { return true }
+	egress := []string{"dns:198.51.100.53", "tcp:api.example.com:443", "tcp:203.0.113.0/24:443"}
+	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Node: "*", Image: "img", Network: workload.NetworkPod,
+		Ports: []string{"tcp:8080"}, Egress: slices.Clone(egress)}
+	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{item}
+	for _, known := range []ContainerSpecFields{LegacyContainerSpecFields(), fieldsUpTo(identityDirSpecField - 1)} {
+		req, withheld := containerRequest(desired, all, nil, known)
+		if len(withheld) != 0 || len(req.Containers) != 1 {
+			t.Fatalf("withheld %q", withheld)
+		}
+		want := []string{"tcp:203.0.113.0/24:443", "udp:198.51.100.53:53", "tcp:198.51.100.53:53"}
+		if got := req.Containers[0]; !slices.Equal(got.Egress, want) || len(got.Ports) != 1 {
+			t.Errorf("older agent got egress %q, ports %q; want %q", got.Egress, got.Ports, want)
+		}
+		plain := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "plain", Egress: want}
+		elsewhere := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "elsewhere", Egress: egress}
+		if got := namesLeftOut(req, append(desired, plain, elsewhere), known); len(got) != 1 || got["a"] != NoEgressNames {
+			t.Errorf("names left out: %q, want those of a", got)
+		}
+	}
+	for _, known := range []ContainerSpecFields{fieldsUpTo(identityDirSpecField), AllContainerSpecFields()} {
+		if req, _ := containerRequest(desired, all, nil, known); !slices.Equal(req.Containers[0].Egress, egress) {
+			t.Errorf("an agent that knows names got egress %q", req.Containers[0].Egress)
+		} else if got := namesLeftOut(req, desired, known); len(got) != 0 {
+			t.Errorf("an agent that knows names: left out %q", got)
+		}
+	}
+	if !slices.Equal(item.Egress, egress) {
+		t.Errorf("the declaration was changed: %q", item.Egress)
 	}
 }

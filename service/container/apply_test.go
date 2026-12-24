@@ -205,6 +205,22 @@ func TestApplyReportsWithheldContainer(t *testing.T) {
 	}
 }
 
+// The apply of a container that a node was sent without its DNS names says so.
+func TestApplyReportsNamesLeftOut(t *testing.T) {
+	s := &container.Service{Handlers: container.New(), NamesLeftOut: func(name string) []string {
+		if name == "named" {
+			return []string{"workload/n1: E"}
+		}
+		return nil
+	}}
+	for name, want := range map[string]string{"named": "sent to 1 node(s) without the DNS names in its egress: workload/n1: E", "plain": ""} {
+		_, err := s.Apply(context.Background(), &pbaccess.ResourceContainerActionApplyArgsDTO{Name: name, Node: "*", Image: "img"})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
+}
+
 // Get hands out a copy: the drift it adds must not reach the stored entry, which
 // is pushed to the nodes and persisted.
 func TestGetReturnsACopy(t *testing.T) {

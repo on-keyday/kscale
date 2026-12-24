@@ -84,6 +84,11 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		resp.PushedTo = withoutWithheld(resp.PushedTo, s.Withheld(req.Name))
 		return resp, withPending(resp, err)
 	}
+	if s.NamesLeftOut != nil {
+		if w := s.NamesLeftOut(req.Name); len(w) > 0 {
+			return resp, withPending(resp, fmt.Errorf("container %q is stored, and sent to %d node(s) without the DNS names in its egress: %s", req.Name, len(w), strings.Join(w, "; ")))
+		}
+	}
 	resp.CapacityNotes = s.capacityNotes(req.Node)
 	return resp, nil
 }

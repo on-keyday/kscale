@@ -411,6 +411,9 @@ type Datapath struct {
 	egressLog *egresslog.Log
 	// unmarked is the table (tableID) that is without recordMark by this process.
 	unmarked string
+
+	// afterScan, when not nil, runs in SweepSNAT after the scan of the sessions (tests).
+	afterScan func()
 }
 
 // New returns a Datapath with no object loaded: it records state until
@@ -1474,6 +1477,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
 	d.names, d.dns, d.podIP6, d.maxAge, d.gateErr = names, dns, podIP6, maxAge, gateErr
+	d.dnsCfg.Marked = 1 // claimEgress marked the servers
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
@@ -1954,7 +1958,10 @@ func claimEgress(egress map[egressAllowKey]uint8, name string, podIP [4]byte, ru
 				Prefixlen: egressAllowFixedBits + uint32(p.Bits()),
 				PodIP:     podIP, Proto: proto, Port: be16(r.Port), Dst: p.Addr().As4(),
 			}
-			add[k] = uint8(p.Bits())
+			add[k] |= uint8(p.Bits()) // the same key has the same bits
+			if r.Proto == workload.EgressDNS && proto == ipprotoUDP {
+				add[k] |= egressAllowTrusted
+			}
 		}
 	}
 	if len(egress)+len(add) > egressAllowMax {

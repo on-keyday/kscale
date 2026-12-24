@@ -350,15 +350,12 @@ func TestNameExpiry(t *testing.T) {
 func TestSweepForgetsExpiredNames(t *testing.T) {
 	d := loadNamesForTest(t)
 	answer(t, d, podIP3, remoteDNS, 53, dnsMsg(t, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr2}))
-	setTTLBounds(t, d, 20*time.Millisecond)
 	answer(t, d, podIP, remoteDNS, 53, dnsMsg(t, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr}))
-	if !dials(t, d, podIP, namedAddr, 6, 443) {
-		t.Fatal("not reached")
+	expireLearned(t, d, podIP, namedAddr, learnedGrace/2)
+	if st, err := d.SweepSNAT(); err != nil || st.Forgotten != 0 || st.Learned != 2 {
+		t.Fatalf("sweep right after the TTL: %+v, %v; want both addresses kept", st, err)
 	}
-	if err := d.setSNATTimeouts(20*time.Millisecond, 20*time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(60 * time.Millisecond)
+	expireLearned(t, d, podIP, namedAddr, learnedGrace)
 	st, err := d.SweepSNAT()
 	if err != nil || st.Forgotten != 1 || st.Learned != 1 {
 		t.Fatalf("sweep: %+v, %v; want the expired address gone and the other pod's kept", st, err)
@@ -369,6 +366,145 @@ func TestSweepForgetsExpiredNames(t *testing.T) {
 	}
 	if err := d.coll.Maps[mapLearnedN].Lookup(podIP3.As4(), &n); err != nil || n != 1 {
 		t.Errorf("count of the other pod: %d, %v, want 1", n, err)
+	}
+}
+
+// expireLearned makes the TTL of the address that pod learned for tcp:443 end ago.
+func expireLearned(t *testing.T, d *Datapath, pod, addr netip.Addr, ago time.Duration) {
+	t.Helper()
+	k := learnedKey{PodIP: pod.As4(), Dst: addr.As4(), Port: be16(443), Proto: ipprotoTCP}
+	now, err := ktimeCoarse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v learnedVal
+	if err := d.coll.Maps[mapLearned].Lookup(k, &v); err != nil {
+		t.Fatal(err)
+	}
+	v.Expires = now - uint64(ago)
+	if err := d.coll.Maps[mapLearned].Put(k, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session that the datapath records or refreshes behind the sweep's scan keeps its
+// address: the packet passed the check before the scan, and was recorded after it.
+func TestSweepKeepsAddressOfSessionBehindScan(t *testing.T) {
+	const hour = uint64(time.Hour)
+	key := snatKey{PodIP: podIP.As4(), RemoteIP: namedAddr.As4(), PodPort: be16(40001), RemotePort: be16(443), Proto: ipprotoTCP}
+	for _, c := range []struct {
+		what    string
+		before  bool // the session is there at the scan, but over
+		expired time.Duration
+	}{
+		{"opened in the last moment of the TTL", false, 10 * time.Millisecond},
+		{"used again in the last moment of its timeout", true, 2 * time.Hour},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			d := loadNamesForTest(t)
+			answer(t, d, podIP, remoteDNS, 53, dnsMsg(t, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr}))
+			ret, port := sendOut(t, d, podSend(podIP, namedAddr, 6, 40001, 443, 0x02, false))
+			if ret != tcActRedirect {
+				t.Fatal("not reached")
+			}
+			if ret, _ := run(t, d.coll.Programs["netdp_ingress"], remoteSend(namedAddr, 6, 443, port, 0x12)); ret != tcActRedirect {
+				t.Fatal("SYN-ACK not returned")
+			}
+			fwd := d.coll.Maps["netdp_snat"]
+			var live snatVal
+			if err := fwd.Lookup(key, &live); err != nil {
+				t.Fatal(err)
+			}
+			if c.before {
+				over := live
+				over.Seen -= 3 * hour
+				if err := fwd.Put(key, over); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := fwd.Delete(key); err != nil {
+				t.Fatal(err)
+			}
+			expireLearned(t, d, podIP, namedAddr, c.expired)
+			d.afterScan = func() {
+				if err := fwd.Put(key, live); err != nil {
+					t.Error(err)
+				}
+			}
+			st, err := d.SweepSNAT()
+			if err != nil || st.Forgotten != 0 || st.Learned != 1 {
+				t.Fatalf("sweep: %+v, %v; want the address kept", st, err)
+			}
+			if ret, _ := sendOut(t, d, podSend(podIP, namedAddr, 6, 40001, 443, 0x10, false)); ret != tcActRedirect {
+				t.Fatalf("the connection was cut: verdict %d", ret)
+			}
+		})
+	}
+}
+
+// olderAgentSync is what SetEndpoints of an agent from before egress by name leaves in
+// the maps it took over: the allows as it knows them, and the names, the servers and
+// what was learned as they were.
+func olderAgentSync(t *testing.T, d *Datapath, pod netip.Addr, rules ...string) {
+	t.Helper()
+	allows := map[egressAllowKey]uint8{}
+	if err := claimEgress(allows, "p", pod.As4(), egressRules(t, rules...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncEgress(d.coll, allows); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An agent from before egress by name takes the datapath over: nothing is learned any
+// more, and what was learned is allowed to nobody, whoever has the pod IP then. With
+// this agent back, the names work again.
+func TestOlderAgentEndsNames(t *testing.T) {
+	d := loadNamesForTest(t)
+	msg := dnsMsg(t, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr})
+	msg2 := dnsMsg(t, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr2})
+	answer(t, d, podIP, remoteDNS, 53, msg)
+	if ret, _ := sendOut(t, d, podSend(podIP, namedAddr, 6, 40001, 443, 0x02, false)); ret != tcActRedirect {
+		t.Fatal("not reached")
+	}
+	// What the control plane sends it, or what the next pod with that IP declares.
+	plain, _ := workload.EgressWithoutNames(namedRules)
+	olderAgentSync(t, d, podIP, plain...)
+	if ret, _ := sendOut(t, d, podSend(podIP, namedAddr, 6, 40001, 443, 0x10, false)); ret != tcActShot {
+		t.Errorf("the open connection goes on: verdict %d", ret)
+	}
+	if dials(t, d, podIP, namedAddr, 6, 443) {
+		t.Error("the learned address is still reached")
+	}
+	answer(t, d, podIP, remoteDNS, 53, msg2) // the pod still resolves
+	if n := learned(t, d); n != 1 {
+		t.Errorf("%d addresses learned, want only the one from before", n)
+	}
+
+	d.mu.Lock()
+	err := d.fillMaps(d.coll)
+	d.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer(t, d, podIP, remoteDNS, 53, msg2)
+	if !dials(t, d, podIP, namedAddr2, 6, 443) {
+		t.Error("not reached with this agent back")
+	}
+}
+
+// An agent that has the names but not the mark on the servers (its dns_cfg says 0) works
+// on this object.
+func TestUnmarkedServersOfAnOlderAgent(t *testing.T) {
+	d := loadNamesForTest(t)
+	d.dnsCfg.Marked = 0
+	if err := d.fillNames(d.coll); err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := workload.EgressWithoutNames(namedRules)
+	olderAgentSync(t, d, podIP, plain...)
+	answer(t, d, podIP, remoteDNS, 53, dnsMsg(t, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr}))
+	if !dials(t, d, podIP, namedAddr, 6, 443) {
+		t.Fatal("not reached")
 	}
 }
 
@@ -585,7 +721,7 @@ func TestRemovedServerForgetsItsAnswers(t *testing.T) {
 		defer d.mu.Unlock()
 		d.names, d.dns = map[egressNameKey]egressName{}, map[egressDNSKey]bool{}
 		declareNames(t, d, podIP, rules...)
-		if err := errors.Join(d.pruneNamesLocked(d.coll), d.fillNames(d.coll)); err != nil {
+		if err := errors.Join(d.pruneNamesLocked(d.coll), syncEgress(d.coll, d.egress), d.fillNames(d.coll)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -703,6 +839,11 @@ func TestOldObjectWithoutNames(t *testing.T) {
 // The next agent takes over the declared names and what was learned for them, and
 // an established connection to a learned address goes on through the restart.
 func TestPinnedNamesTakenOver(t *testing.T) {
+	t.Run("marked", func(t *testing.T) { testPinnedNamesTakenOver(t, true) })
+	t.Run("unmarked", func(t *testing.T) { testPinnedNamesTakenOver(t, false) })
+}
+
+func testPinnedNamesTakenOver(t *testing.T, marked bool) {
 	e := newPinEnv(t)
 	d := loadPinned(t, e, nil)
 	ep := pinEndpoint(t)
@@ -728,6 +869,16 @@ func TestPinnedNamesTakenOver(t *testing.T) {
 		t.Fatalf("SYN: verdict %d", ret)
 	}
 	names, dns := fmt.Sprint(d.names), fmt.Sprint(d.dns)
+	if !marked {
+		// As an agent that has the names but not the mark leaves the maps.
+		d.dnsCfg.Marked = 0
+		for k := range d.egress {
+			d.egress[k] &^= egressAllowTrusted
+		}
+		if err := errors.Join(syncEgress(d.coll, d.egress), d.fillNames(d.coll)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	d.Close()
 
 	d, err := NewPinned(nil, e.dir)
@@ -753,6 +904,10 @@ func TestPinnedNamesTakenOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	goesOn("synced")
+	var cfg dnsCfg
+	if err := d.coll.Maps[mapDNSCfg].Lookup(uint32(0), &cfg); err != nil || cfg != defaultDNSCfg {
+		t.Fatalf("dns_cfg after the sync: %+v, %v; want %+v", cfg, err, defaultDNSCfg)
+	}
 	if err := d.SetEndpoints([]workload.Endpoint{pinEndpoint(t)}); err != nil {
 		t.Fatal(err)
 	}
@@ -790,5 +945,16 @@ func TestClaimNamesAllOrNothing(t *testing.T) {
 	egress := map[egressAllowKey]uint8{}
 	if err := claimEgress(egress, "a", podIP.As4(), rules); err != nil || len(egress) != 3 {
 		t.Fatalf("static allows: %v, %v", egress, err)
+	}
+	// The server is marked whichever of the two entries for it comes first.
+	for _, rules := range [][]string{{"udp:198.51.100.53:53", "dns:198.51.100.53"}, {"dns:198.51.100.53", "udp:198.51.100.53:53"}} {
+		egress := map[egressAllowKey]uint8{}
+		if err := claimEgress(egress, "a", podIP.As4(), egressRules(t, rules...)); err != nil {
+			t.Fatal(err)
+		}
+		k := egressAllowKey{Prefixlen: egressAllowFixedBits + 32, PodIP: podIP.As4(), Proto: ipprotoUDP, Port: be16(53), Dst: remoteDNS.As4()}
+		if egress[k] != 32|egressAllowTrusted {
+			t.Errorf("%v: %#x, want the server marked", rules, egress[k])
+		}
 	}
 }

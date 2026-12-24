@@ -134,6 +134,9 @@ see the package comment of `desiredstate`.
   that is rolled back does the same if it restarts while no control plane is reachable. The
   upgrade brings the route back, unless a route declared meanwhile has its name or port; then
   the control plane drops it and logs that.
+- **DNS names in a container's `egress`.** A workload agent from before them is sent the
+  container without them. Before the control plane goes back as well, take the names out
+  ([egress-by-name.md](egress-by-name.md#older-versions)).
 
 An l4lb agent or balancer object (`lb.o`) from before `allow_sources` and `deny_sources` is no
 exception: under a control plane that has them it drops everything sent to the port of such a

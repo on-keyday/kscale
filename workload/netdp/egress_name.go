@@ -66,7 +66,7 @@ type dnsCfg struct {
 	MinTTLNs uint64
 	MaxTTLNs uint64
 	PodMax   uint32
-	Pad      uint32
+	Marked   uint32 // 1: egressAllowTrusted is on the allows of the trusted servers
 }
 
 // How long an address in an answer is allowed: its TTL, but at least a minute,
@@ -77,7 +77,14 @@ var defaultDNSCfg = dnsCfg{
 	MinTTLNs: uint64(time.Minute.Nanoseconds()),
 	MaxTTLNs: uint64((24 * time.Hour).Nanoseconds()),
 	PodMax:   1024,
+	Marked:   1,
 }
+
+// egressAllowTrusted is EGRESS_ALLOW_TRUSTED: on the allow of UDP port 53 of a DNS server
+// that the pod's declaration trusts. Without it the datapath believes nothing the server
+// says or has said. An agent from before egress by name, which knows neither the names
+// nor what was learned in the maps it takes over, writes the allows without it.
+const egressAllowTrusted = 0x80
 
 const (
 	egressNamesMax = 4096 // netdp_egress_names
@@ -306,17 +313,22 @@ type sessionEnd struct {
 	proto    uint8
 }
 
-// sweepLearned removes the learned addresses that have expired and that no live
+// learnedGrace is how long the sweep leaves an expired address. The datapath looks at
+// the address first and records the session after it: one opened in the last moment may
+// be recorded behind the scan that found the live ones. An expired address opens nothing.
+const learnedGrace = time.Second
+
+// sweepLearned removes the learned addresses that have expired (learnedGrace ago) and that no live
 // session uses (an established connection outlives the TTL of the answer that
 // allowed it), and recounts what each pod holds (full: how many pods hold podMax
 // and learn nothing more). live are the ends of the
-// sessions seen since now.
+// sessions seen since now, which was read before them.
 func sweepLearned(coll *ebpf.Collection, now uint64, podMax uint32, live map[sessionEnd]bool) (held, removed, full int, err error) {
 	if !hasNames(coll) {
 		return 0, 0, 0, nil
 	}
 	m := coll.Maps[mapLearned]
-	expired := func(v learnedVal) bool { return int64(v.Expires-now) <= 0 }
+	expired := func(v learnedVal) bool { return int64(now-v.Expires) >= int64(learnedGrace) }
 	perPod := map[[4]byte]uint32{}
 	var stale []learnedKey
 	var k learnedKey

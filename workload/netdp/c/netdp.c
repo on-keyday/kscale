@@ -409,7 +409,8 @@ struct {
 // declaration: (pod IP, proto, destination port, destination prefix). A rule
 // for every port is stored with port 0, so a packet takes two lookups (its port,
 // then 0). The pod IP, proto and port are always matched whole: prefixlen is
-// 64 + the destination prefix length. Value: the destination prefix length.
+// 64 + the destination prefix length. Value: the destination prefix length, with
+// EGRESS_ALLOW_TRUSTED on UDP port 53 of a server whose answers are believed.
 struct egress_allow_key {
   __u32 prefixlen;
   __u32 pod_ip;  // network order
@@ -420,6 +421,10 @@ struct egress_allow_key {
 };
 
 #define EGRESS_ALLOW_FIXED_BITS 64
+
+// See dns_cfg.marked. An object from before this bit takes the value for a prefix
+// longer than 32, which passes the same checks as the 32 it stands on.
+#define EGRESS_ALLOW_TRUSTED 0x80
 
 struct {
   __uint(type, BPF_MAP_TYPE_LPM_TRIE);
@@ -712,11 +717,17 @@ struct {
 } netdp_egress_learned_n SEC(".maps");
 
 // Bounds on what is learned, set by the agent. All zero: nothing (fail closed).
+// marked: the agent puts EGRESS_ALLOW_TRUSTED on the allows of the servers it
+// trusts, and a server without it is not believed, nor what it said before. An agent
+// from before egress by name that takes these maps over knows neither the names nor
+// what was learned, and would leave both in force for whoever has the pod IP next. But
+// it writes the allows at each sync, without the mark. 0: an agent that has the names
+// but not the mark (this was padding).
 struct dns_cfg {
   __u64 min_ttl_ns;
   __u64 max_ttl_ns;
   __u32 pod_max;  // entries of netdp_egress_learned per pod
-  __u32 pad;
+  __u32 marked;
 };
 
 struct {
@@ -1236,6 +1247,19 @@ static __always_inline __u64 session_timeout(struct snat_val *v, __u8 proto, str
 #define EGRESS_ALLOWED 1
 #define EGRESS_EXPIRED 2  // learned from DNS, its TTL passed: only a session that exists goes on
 
+// server_trusted reports whether the agent that keeps the maps now trusts the DNS
+// server for the pod (dns_cfg.marked).
+static __always_inline int server_trusted(__u32 pod_ip, __u32 server_ip) {
+  __u32 zero = 0;
+  struct dns_cfg *cfg = bpf_map_lookup_elem(&netdp_dns_cfg, &zero);
+  if (!cfg) return 0;
+  if (!cfg->marked) return 1;
+  struct egress_allow_key k = {
+      .prefixlen = EGRESS_ALLOW_FIXED_BITS + 32, .pod_ip = pod_ip, .proto = IPPROTO_UDP, .port = bpf_htons(53), .dst = server_ip};
+  __u8 *b = bpf_map_lookup_elem(&netdp_egress_allow, &k);
+  return b && (*b & EGRESS_ALLOW_TRUSTED);
+}
+
 // learned_allowed looks for an address learned from DNS: for this port, then
 // for every port.
 static __always_inline int learned_allowed(__u32 pod_ip, __u8 proto, __u16 port, __u32 dst) {
@@ -1243,13 +1267,13 @@ static __always_inline int learned_allowed(__u32 pod_ip, __u8 proto, __u16 port,
   __u64 now = bpf_ktime_get_coarse_ns();
   int found = EGRESS_DENIED;
   struct learned *l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
-  if (l) {
+  if (l && server_trusted(pod_ip, l->server_ip)) {
     if ((__s64)(l->expires - now) > 0) return EGRESS_ALLOWED;
     found = EGRESS_EXPIRED;
   }
   k.port = 0;
   l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
-  if (l) {
+  if (l && server_trusted(pod_ip, l->server_ip)) {
     if ((__s64)(l->expires - now) > 0) return EGRESS_ALLOWED;
     found = EGRESS_EXPIRED;
   }
@@ -1268,10 +1292,10 @@ static __always_inline int egress_allowed(__u32 pod_ip, __u8 proto, __u16 port, 
       .prefixlen = EGRESS_ALLOW_FIXED_BITS + 32, .pod_ip = pod_ip, .proto = proto, .port = port, .dst = dst};
   int bits = -1;
   __u8 *b = bpf_map_lookup_elem(&netdp_egress_allow, &ak);
-  if (b) bits = *b;
+  if (b) bits = *b & ~EGRESS_ALLOW_TRUSTED;
   ak.port = 0;
   b = bpf_map_lookup_elem(&netdp_egress_allow, &ak);
-  if (b && (int)*b > bits) bits = *b;
+  if (b && (int)*b > bits) bits = *b;  // never marked: the mark is on port 53
   // The longest except range decides (the agent marks a range inside a hard
   // one hard too).
   struct egress_except_key ek = {.prefixlen = 32, .dst = dst};
@@ -1676,7 +1700,7 @@ static long dns_answer(__u32 i, struct dns_ctx *c) {
 // place on the stack would be refused without CAP_PERFMON (see the Makefile).
 static __noinline void dns_learn(struct __sk_buff *skb, __u32 pod_ip, __u32 server_ip, __u32 ip_end) {
   struct egress_dns_key dk = {.pod_ip = pod_ip, .server_ip = server_ip};
-  if (!bpf_map_lookup_elem(&netdp_egress_dns, &dk)) return;
+  if (!bpf_map_lookup_elem(&netdp_egress_dns, &dk) || !server_trusted(pod_ip, server_ip)) return;
   __u32 zero = 0;
   struct dns_cfg *cfg = bpf_map_lookup_elem(&netdp_dns_cfg, &zero);
   if (!cfg) return;

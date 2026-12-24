@@ -324,7 +324,7 @@ func checkVeth(name string, ifindex uint32) error {
 // the maps checkPinnedSet requires the running programs to use.
 var readBackMaps = []string{"netdp_config", "netdp_flow_cfg", "netdp_snat_cfg", "netdp_lb_srcs", "netdp_ports_in", "netdp_ports_out",
 	"netdp_local_out", "netdp_local_addrs", "netdp_pod_veth", "netdp_egress_allow", "netdp_peer_ports", "netdp_peer_allow",
-	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg, mapNames, mapDNS, "netdp_vip6", "netdp_pod_ip6",
+	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg, mapNames, mapDNS, mapDNSCfg, "netdp_vip6", "netdp_pod_ip6",
 	mapMaxAge, mapConfirmed}
 
 // wgProgMaps are those of readBackMaps that netdp_wg_ingress reads.
@@ -433,6 +433,8 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	readArray(coll, mapConfirmed, &s.confirmed, &errs)
 	readHash(coll, mapNames, &s.names, &errs)
 	readSet(coll, mapDNS, &s.dns, &errs)
+	dns := s.dnsCfg // the bounds are this agent's
+	readArray(coll, mapDNSCfg, &dns, &errs)
 	readHash(coll, "netdp_peer_ports", &s.peerIn, &errs)
 	readSet(coll, "netdp_peer_allow", &s.peerAllow, &errs)
 	readHash(coll, "netdp_xpeer_ports", &s.xpeerIn, &errs)
@@ -444,6 +446,9 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	d.cfg, d.flow, d.snat, d.lbSrcs = s.cfg, s.flow, s.snat, s.lbSrcs
 	d.in, d.out, d.local, d.localAddrs, d.podVeth, d.egress = s.in, s.out, s.local, s.localAddrs, s.podVeth, s.egress
 	d.names, d.dns = s.names, s.dns
+	// The allows just read may be without the mark, from an agent that did not know it:
+	// they go so into the next object, until SetEndpoints makes them.
+	d.dnsCfg.Marked = dns.Marked
 	d.maxAge, d.confirmed = s.maxAge, s.confirmed
 	d.vip6, d.podIP6 = s.vip6, s.podIP6
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = s.peerIn, s.peerAllow, s.xpeerIn, s.xpeerPods

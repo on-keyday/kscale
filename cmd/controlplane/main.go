@@ -858,8 +858,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// directly below for reconcile, desired-state, and ConfirmPush.
 	// Nodes and Reached are set below, with the store's Delivery hook.
 	containerSvc := &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
-		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) },
-		HostSpec: statCache.HostSpec, Reserved: stores.expectedNode.Reserved, CheckImage: stores.imagePolicy.Check,
+		Withheld:     func(name string) []string { return reconcileStatus.Withheld("container", name) },
+		NamesLeftOut: func(name string) []string { return reconcileStatus.Withheld(reconcile.ContainerNamesResource, name) },
+		HostSpec:     statCache.HostSpec, Reserved: stores.expectedNode.Reserved, CheckImage: stores.imagePolicy.Check,
 		CheckVIPPorts: routeSource.CheckContainer}
 	service.RegisterContainer(mgr, gd, containerSvc)
 	// image_policy: which images container apply accepts (CP-only).

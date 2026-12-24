@@ -71,7 +71,35 @@ Counters of the node (`ksdk_workload_netdp_*`):
 | `dns_full_total` | the pod's 1024 or the node's 32768 are used up |
 | `out_egress_expired_total` | the program uses an address past its TTL |
 
-Update the agents and load the new `netdp.o` before declaring a name. An older
-agent refuses the container, and on an older `netdp.o` the agent logs that nothing
-is reachable by name. Before going back to an older agent, take the names out of
-the declarations: it would leave what was learned in a `netdp.o` it takes over.
+## Older versions
+
+Update the agents and load the new `netdp.o` before declaring a name. On an older
+`netdp.o` the agent logs that nothing is reachable by name.
+
+An agent from before egress by name, after a rollback for example, cannot take
+names. The control plane leaves them out for it and sends each `dns:` server as
+`udp:` and `tcp:` port 53:
+
+- The container keeps running, with its VIP ports and its other destinations, and
+  can still resolve names.
+- Nothing is reachable by name on that node, and open connections to learned
+  addresses end. `container diff` says so, and so does the container's next
+  `container apply`. The names work again after the update.
+- If the container also declares a field that the agent lacks (`dns` is newer than
+  names), it is withheld as a whole and removed from that node, as for any such field
+  ([workload_service.md](../protobuf/proto/workload_service.md)).
+
+Take the names out of the declarations before the rollback, and wait until that has
+reached the nodes, in these two cases:
+
+- **The control plane goes back too**, to one that does not leave the names out. The
+  older agent then refuses the container: one that runs loses its VIP ports as well.
+  The same happens on a node whose older agent cannot reach the control plane and
+  restores the last declarations by itself.
+- **The agent or the `netdp.o` that the node runs before the rollback was built before the
+  servers were marked** (`EGRESS_ALLOW_TRUSTED` in `netdp.c`). There the names and what
+  was learned stay in force under an older agent that takes a pinned datapath over
+  (`--netdp-pin-dir`), also for another pod that gets the same IP, until it loads an
+  object itself. It does that when the control plane connects; without a control plane,
+  or if the load fails, they stay. With both newer, the datapath stops believing them at
+  the older agent's first sync.

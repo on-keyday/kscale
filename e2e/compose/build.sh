@@ -59,6 +59,14 @@ make -s -C workload/netdp/c
 # that was built on another machine.
 CGO_ENABLED=0 go test -c -o "$out/speaker.test" ./bgp/speaker
 
+# The working tree's workloadagent beside the ref's, for a phase that changes from one to
+# the other while the pods run (phase26_workload_egress_name_rollback.sh).
+if [ -n "${E2E_AGENTS_REF:-}" ]; then
+	mkdir -p "$out/tree"
+	CGO_ENABLED=0 go build -o "$out/tree/workloadagent" ./cmd/workloadagent
+	cp workload/netdp/c/netdp.o "$out/tree/"
+fi
+
 source_of "${E2E_AGENTS_REF:-}"
 # The l4lb objects first: dpagent embeds them (a ref from before that has no such target).
 if grep -q '^embed:' "$src/l4lb/c/Makefile"; then

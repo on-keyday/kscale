@@ -3,6 +3,7 @@ package workload
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -93,6 +94,36 @@ func EgressNameRules(rules []EgressRule) map[string][]EgressRule {
 		}
 	}
 	return out
+}
+
+// EgressWithoutNames is rules for an agent from before egress by name, which refuses a
+// name and a "dns:" entry: without the names, and with the servers as ordinary
+// destinations, so that the pod still resolves. It opens nothing that rules does not.
+// changed: rules has such entries. A rule that does not parse stays as it is.
+func EgressWithoutNames(rules []string) (out []string, changed bool) {
+	var servers []string
+	for _, s := range rules {
+		r, err := parseEgressRule(s)
+		switch {
+		case err != nil || r.Name == "" && r.Proto != EgressDNS:
+			out = append(out, s)
+		case r.Proto == EgressDNS:
+			servers = append(servers, r.Prefix.Addr().String())
+		}
+	}
+	if len(out) == len(rules) {
+		return rules, false
+	}
+	// One entry becomes two. UDP first: where MaxEgressRules leaves no room for all, only
+	// the TCP retry of a long answer is missing.
+	for _, proto := range []string{"udp", "tcp"} {
+		for _, a := range servers {
+			if e := proto + ":" + a + ":53"; len(out) < MaxEgressRules && !slices.Contains(out, e) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out, true
 }
 
 // egressNameCovers reports whether every name that name stands for is one that

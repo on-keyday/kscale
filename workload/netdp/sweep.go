@@ -83,6 +83,10 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	perRemote := map[endpoint]int{}
 	perEndpoint := map[endpoint]int{}
 	live := map[sessionEnd]bool{}
+	inUse := func(k snatKey) {
+		live[sessionEnd{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}] = true
+		live[sessionEnd{k.PodIP, k.RemoteIP, [2]byte{}, k.Proto}] = true
+	}
 	var stale []snatKey
 	open := openSessions{at: at, now: now}
 	var k snatKey
@@ -101,21 +105,21 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		perPod[k.PodIP]++
 		perEndpoint[endpoint{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}]++
 		perRemote[endpoint{remote: k.RemoteIP, port: k.RemotePort, proto: k.Proto}]++
-		live[sessionEnd{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}] = true
-		live[sessionEnd{k.PodIP, k.RemoteIP, [2]byte{}, k.Proto}] = true
+		inUse(k)
 	}
 	scanErr := it.Err()
 	if scanErr != nil {
 		errs = append(errs, fmt.Errorf("scan netdp_snat: %w", scanErr))
-	} else if st.Learned, st.Forgotten, st.LearnFull, err = sweepLearned(d.coll, now, d.dnsCfg.PodMax, live); err != nil {
-		// Only after a whole scan: a session it missed would lose its address.
-		errs = append(errs, fmt.Errorf("sweep netdp_egress_learned: %w", err))
+	}
+	if d.afterScan != nil {
+		d.afterScan()
 	}
 	goesOn := func(k snatKey, v snatVal) bool {
 		if expired(k, v) {
 			return false
 		}
 		open.add(v)
+		inUse(k)
 		return true
 	}
 	var over []snatEntry
@@ -128,6 +132,13 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	st.Expired = n
 	if err != nil {
 		errs = append(errs, err)
+	}
+	if scanErr == nil {
+		// Only after a whole scan: a session it missed would lose its address. And after
+		// the second look at the sessions: one that goes on needs its address.
+		if st.Learned, st.Forgotten, st.LearnFull, err = sweepLearned(d.coll, now, d.dnsCfg.PodMax, live); err != nil {
+			errs = append(errs, fmt.Errorf("sweep netdp_egress_learned: %w", err))
+		}
 	}
 	d.checkpointLocked(open)
 	if scanErr == nil {

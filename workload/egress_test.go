@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -199,5 +200,39 @@ func TestEndpointsCarryEgress(t *testing.T) {
 	}
 	if eps[0].EgressMaxAge != 90*time.Second {
 		t.Fatalf("EgressMaxAge %v, want 90s", eps[0].EgressMaxAge)
+	}
+}
+
+func TestEgressWithoutNames(t *testing.T) {
+	many := []string{"tcp:api.example.com:443"}
+	for i := range MaxEgressRules - 1 {
+		many = append(many, fmt.Sprintf("dns:198.51.100.%d", i+1))
+	}
+	for _, c := range []struct {
+		in, want []string
+		changed  bool
+	}{
+		{nil, nil, false},
+		{[]string{"tcp:203.0.113.0/24:443", "udp:0.0.0.0/0:53"}, []string{"tcp:203.0.113.0/24:443", "udp:0.0.0.0/0:53"}, false},
+		{[]string{"dns:198.51.100.53", "tcp:203.0.113.0/24:443", "tcp:*.example.com", "udp:198.51.100.53:53"},
+			[]string{"tcp:203.0.113.0/24:443", "udp:198.51.100.53:53", "tcp:198.51.100.53:53"}, true},
+	} {
+		if got, changed := EgressWithoutNames(c.in); !slices.Equal(got, c.want) || changed != c.changed {
+			t.Errorf("%v: %v, %v; want %v, %v", c.in, got, changed, c.want, c.changed)
+		}
+	}
+	got, _ := EgressWithoutNames(many)
+	rules, err := ParseEgress(got)
+	if err != nil || len(rules) != MaxEgressRules {
+		t.Fatalf("%d rules, %v; want as many as fit", len(rules), err)
+	}
+	udp := 0
+	for _, r := range rules {
+		if r.Proto == "udp" {
+			udp++
+		}
+	}
+	if udp != MaxEgressRules-1 {
+		t.Errorf("%d servers can be asked over UDP, want all %d", udp, MaxEgressRules-1)
 	}
 }

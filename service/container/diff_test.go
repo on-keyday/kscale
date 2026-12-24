@@ -169,3 +169,23 @@ func TestNodeDiffShowsProblems(t *testing.T) {
 		t.Fatalf("diff:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A node that was sent a container without its DNS names has a line that says so.
+func TestDiffEgressNamesOnAnOlderAgent(t *testing.T) {
+	st := ran("n1", "r/web:1", "", "")
+	st.reported[0].State = "RUNNING"
+	diff := func(known reconcile.ContainerSpecFields) []string {
+		return nodeDiff("n1", st.desired, st.reported, known)
+	}
+	st.desired["web"].Egress = []string{"tcp:203.0.113.0/24:443"}
+	if got := diff(reconcile.LegacyContainerSpecFields()); len(got) != 0 {
+		t.Errorf("without names: %q", got)
+	}
+	st.desired["web"].Egress = []string{"dns:198.51.100.53", "tcp:api.example.com:443"}
+	if got := diff(reconcile.AllContainerSpecFields()); len(got) != 0 {
+		t.Errorf("an agent that knows names: %q", got)
+	}
+	if got := diff(reconcile.LegacyContainerSpecFields()); len(got) != 1 || !strings.HasPrefix(got[0], "n1 web egress: nothing is reachable by DNS name") {
+		t.Errorf("an older agent: %q", got)
+	}
+}

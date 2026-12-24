@@ -92,6 +92,12 @@ effect on that node.
   `disk_limit_action`: without it a container over its limit is only reported. Another field
   that changes nothing in what runs needs both parts too: leaving it out, and saying so.
   This is the ext4 compat / incompat split.
+- **A new kind of value in an old field is not detected**, because only field numbers
+  are compared. DNS names in `egress` are one: an agent from before them refuses the
+  whole container. They are left out for it (`reconcile.ContainerSpecFields.ReadsEgressNames`,
+  which goes by a field that was added right after them), and `container diff` and that
+  container's `container apply` say so.
+  Give a new kind of value a field of its own instead.
 - **Only top-level fields are checked.** A field added inside a nested message
   would not be detected. Add a top-level field instead, or extend the check.
 - **Fields 1–20 are assumed for an agent without `Features`.** An agent built
