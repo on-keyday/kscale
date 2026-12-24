@@ -261,3 +261,40 @@ func TestVipsOutliveAControlPlaneThatLostThem(t *testing.T) {
 	startAgent(t, dir, 50*time.Millisecond)
 	waitAnswer(t, port, "zone.example", "192.0.2.1")
 }
+
+// A config with one wrong field changes nothing, neither what is served nor the record.
+func TestAWrongConfigIsNotAppliedInPart(t *testing.T) {
+	dir, ctx := t.TempDir(), t.Context()
+	port := freePort(t)
+	a, svc, stop := startAgent(t, dir, time.Hour)
+	a.Connect()
+	e, err := a.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: "192.0.2.1"})
+	ok(t, e, err)
+	e, err = svc.ApplyConfig(ctx, &pb.DnsControlServiceApplyConfigRequest{Port: port, Domain: "old.example", Nameservers: []string{"ns1.old.example=192.0.2.53"}})
+	ok(t, e, err)
+	for _, bad := range []*pb.DnsControlServiceApplyConfigRequest{
+		{Port: freePort(t), Domain: "new.example", Nameservers: []string{"ns1.new.example=192.0.2.300"}},
+		{Port: freePort(t), Domain: "new..example"},
+		{Port: 65536 + port, Domain: "new.example"},
+	} {
+		if _, err := svc.ApplyConfig(ctx, bad); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+	e, err = a.StartDataplane(ctx, &wkt.Empty{}) // a server that runs refuses another port anyway
+	ok(t, e, err)
+	waitAnswer(t, port, "old.example", "192.0.2.1")
+	waitAnswer(t, port, "ns1.old.example", "192.0.2.53")
+	stop()
+
+	startAgent(t, dir, 50*time.Millisecond)
+	waitAnswer(t, port, "ns1.old.example", "192.0.2.53")
+}
+
+// The Cloudflare backend ignores the port and the nameservers, right or wrong.
+func TestCloudflareTakesAWrongNameserver(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	svc := newDnsControl(control.New(logger, server.NewCloudflareDNS(logger)))
+	e, err := svc.ApplyConfig(t.Context(), &pb.DnsControlServiceApplyConfigRequest{Domain: "example.com", Nameservers: []string{"ns1.example.com=192.0.2.300"}})
+	ok(t, e, err)
+}

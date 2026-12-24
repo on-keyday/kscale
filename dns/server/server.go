@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/dns/dnsmetrics"
+	"github.com/on-keyday/kscale/dns/zoneconf"
 )
 
 // server is the built-in backend, authoritative for one zone. The zone is built anew
@@ -17,6 +18,7 @@ import (
 type server struct {
 	logger  *slog.Logger
 	tcpIdle time.Duration
+	udpRate uint32
 
 	confLock   sync.RWMutex
 	cfg        zoneConfig // slices in it are not modified in place
@@ -25,6 +27,10 @@ type server struct {
 	canceller  func() // nil: not running
 	metrics    dnsmetrics.DNSMetricsMetricsInterface
 }
+
+// maxAcmeTokens bounds the tokens that stay when nobody removes them: the control plane
+// may be gone before it does. An order has at most two for the domain.
+const maxAcmeTokens = 8
 
 // change applies f to the config and rebuilds the zone.
 func (s *server) change(f func(*zoneConfig)) {
@@ -48,8 +54,15 @@ type Server interface {
 	Start(ctx context.Context) error
 	Stop() error
 	IsRunning() bool
+	// CheckConfig returns why the server would refuse one of the fields, before any of
+	// them is set. One that is empty or zero is not looked at, nor one that the server
+	// ignores.
+	CheckConfig(port uint32, domain string, nameservers []string) error
 	SetPort(port uint16) error
+	// SetAcmeToken adds a token to those of domain: one certificate for a name and its
+	// wildcard is validated with two at once.
 	SetAcmeToken(domain string, token string) error
+	// ClearAcmeToken removes one token. One that is not there is no error.
 	ClearAcmeToken(domain string, token string) error
 	ResetAcmeToken(domain string) error
 	// SetV4VIPs has the domain resolve to vips, and no longer to those of withdrawn
@@ -107,8 +120,8 @@ func (s *server) SetZoneID(zoneID string) error {
 }
 
 func (s *server) AddSubdomain(subdomain string, addrs []netip.Addr) error {
-	subdomain = canonicalName(subdomain)
-	if err := checkName(subdomain); err != nil {
+	subdomain = zoneconf.CanonicalName(subdomain)
+	if err := zoneconf.CheckName(subdomain); err != nil {
 		return fmt.Errorf("dns server: %w", err)
 	}
 	s.change(func(cfg *zoneConfig) { cfg.subdomains[subdomain] = slices.Clone(addrs) })
@@ -116,7 +129,7 @@ func (s *server) AddSubdomain(subdomain string, addrs []netip.Addr) error {
 }
 
 func (s *server) RemoveSubdomain(subdomain string, addrs []netip.Addr) error {
-	s.change(func(cfg *zoneConfig) { delete(cfg.subdomains, canonicalName(subdomain)) })
+	s.change(func(cfg *zoneConfig) { delete(cfg.subdomains, zoneconf.CanonicalName(subdomain)) })
 	return nil
 }
 
@@ -126,7 +139,7 @@ func (s *server) SetMailAddress(mail string) error {
 }
 
 func (s *server) SetNameservers(entries []string) error {
-	servers, err := parseNameservers(entries)
+	servers, err := zoneconf.ParseNameservers(entries)
 	if err != nil {
 		return fmt.Errorf("dns server: %w", err)
 	}
@@ -141,6 +154,13 @@ func (s *server) NameserversWithoutAddress() []string {
 		return nil
 	}
 	return slices.Clone(s.zone.noAddress)
+}
+
+func (s *server) CheckConfig(port uint32, domain string, nameservers []string) error {
+	if err := zoneconf.Check(port, domain, nameservers); err != nil {
+		return fmt.Errorf("dns server: %w", err)
+	}
+	return nil
 }
 
 func (s *server) SetPort(port uint16) error {
@@ -159,33 +179,38 @@ func (s *server) SetPort(port uint16) error {
 func (s *server) SetAcmeToken(domain string, token string) error {
 	s.confLock.Lock()
 	defer s.confLock.Unlock()
-	if canonicalName(domain) != s.cfg.domain {
+	if zoneconf.CanonicalName(domain) != s.cfg.domain {
 		return fmt.Errorf("dns server: domain mismatch: got %s, want %s", domain, s.cfg.domain)
 	}
-	s.changeLocked(func(cfg *zoneConfig) { cfg.acmeToken = token })
+	if slices.Contains(s.cfg.acmeTokens, token) {
+		return nil
+	}
+	s.changeLocked(func(cfg *zoneConfig) {
+		tokens := append(slices.Clone(cfg.acmeTokens), token)
+		cfg.acmeTokens = tokens[max(0, len(tokens)-maxAcmeTokens):]
+	})
 	return nil
 }
 
 func (s *server) ClearAcmeToken(domain string, token string) error {
 	s.confLock.Lock()
 	defer s.confLock.Unlock()
-	if canonicalName(domain) != s.cfg.domain {
+	if zoneconf.CanonicalName(domain) != s.cfg.domain {
 		return fmt.Errorf("dns server: domain mismatch: got %s, want %s", domain, s.cfg.domain)
 	}
-	if s.cfg.acmeToken != token {
-		return fmt.Errorf("dns server: token mismatch")
-	}
-	s.changeLocked(func(cfg *zoneConfig) { cfg.acmeToken = "" })
+	s.changeLocked(func(cfg *zoneConfig) {
+		cfg.acmeTokens = slices.DeleteFunc(slices.Clone(cfg.acmeTokens), func(t string) bool { return t == token })
+	})
 	return nil
 }
 
 func (s *server) ResetAcmeToken(domain string) error {
 	s.confLock.Lock()
 	defer s.confLock.Unlock()
-	if canonicalName(domain) != s.cfg.domain {
+	if zoneconf.CanonicalName(domain) != s.cfg.domain {
 		return fmt.Errorf("dns server: domain mismatch: got %s, want %s", domain, s.cfg.domain)
 	}
-	s.changeLocked(func(cfg *zoneConfig) { cfg.acmeToken = "" })
+	s.changeLocked(func(cfg *zoneConfig) { cfg.acmeTokens = nil })
 	return nil
 }
 
@@ -221,13 +246,13 @@ func (s *server) PublishedVIPs() []netip.Addr {
 }
 
 func (s *server) SetDomain(domain string, nameservers ...string) error {
-	domain = canonicalName(domain)
+	domain = zoneconf.CanonicalName(domain)
 	if domain != "" {
-		if err := checkName(domain); err != nil {
+		if err := zoneconf.CheckName(domain); err != nil {
 			return fmt.Errorf("dns server: %w", err)
 		}
 	}
-	servers, err := parseNameservers(nameservers)
+	servers, err := zoneconf.ParseNameservers(nameservers)
 	if err != nil {
 		return fmt.Errorf("dns server: %w", err)
 	}
@@ -244,6 +269,7 @@ func NewServer(l *slog.Logger) Server {
 	return &server{
 		logger:     l,
 		tcpIdle:    tcpIdleTimeout,
+		udpRate:    udpRate,
 		portNumber: 53,
 		cfg:        zoneConfig{subdomains: map[string][]netip.Addr{}},
 		metrics:    &dnsmetrics.DNSMetrics{},
@@ -259,7 +285,7 @@ func (s *server) Start(ctx context.Context) error {
 	if s.canceller != nil {
 		return fmt.Errorf("dns server: server is already running")
 	}
-	l, err := listen(s.portNumber, s.tcpIdle, s.logger, s.respond)
+	l, err := listen(s.portNumber, s.tcpIdle, s.udpRate, s.logger, s.respond)
 	if err != nil {
 		return fmt.Errorf("dns server: failed to start listening: %w", err)
 	}

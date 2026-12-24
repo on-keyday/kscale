@@ -89,7 +89,7 @@ func skipName(s *cryptobyte.String) bool {
 
 // respond returns the response to query, nil if there is none to give: to what is not a
 // query, which might be another server's response.
-func (s *server) respond(query []byte, tcp bool) []byte {
+func (s *server) respond(query []byte, via transport) []byte {
 	s.confLock.RLock()
 	z, metrics := s.zone, s.metrics
 	s.confLock.RUnlock()
@@ -129,8 +129,11 @@ func (s *server) respond(query []byte, tcp bool) []byte {
 		}
 	}
 	limit := dns.MaxMsgSize
-	if !tcp {
+	if via != viaTCP {
 		limit = min(info.udpSize, maxUDPSize)
+	}
+	if via == viaUDPOver {
+		limit = min(limit, len(query))
 	}
 	data, err := packWithin(resp, limit)
 	if err != nil {

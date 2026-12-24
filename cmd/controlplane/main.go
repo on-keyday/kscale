@@ -70,6 +70,7 @@ import (
 	"github.com/on-keyday/kscale/service/controlplane"
 	"github.com/on-keyday/kscale/service/cplanefile"
 	"github.com/on-keyday/kscale/service/dataplanenode"
+	"github.com/on-keyday/kscale/service/dnsconfig"
 	"github.com/on-keyday/kscale/service/dpfile"
 	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/edgesite"
@@ -718,7 +719,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// edge_certificate: public certificates obtained and renewed by ACME. The
 	// Renewer decides when; reconcile.EdgeCertificates delivers (both started below).
 	edgeCertStore, edgeCertRenewer := stores.edgeCert, stores.edgeCertRenewer
-	edgeCertRenewer.Issuer = &acme.Issuer{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx}
+	acmeChallenges := acme.NewChallenges(ctx, broker, logger)
+	edgeCertRenewer.Issuer = &acme.Issuer{CA: caObj, Broker: broker, Logger: logger, Challenges: acmeChallenges}
 	edgeCertRenewer.Logger = logger
 	service.RegisterEdgeCertificate(mgr, gd, &edgecertificate.Service{
 		Handlers: edgeCertStore,
@@ -740,7 +742,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	routerConfigStore := stores.routerConfig
 	service.RegisterRouterConfig(mgr, gd, routerConfigStore)
 	dnsConfigStore := stores.dnsConfig
-	service.RegisterDnsConfig(mgr, gd, dnsConfigStore)
+	service.RegisterDnsConfig(mgr, gd, &dnsconfig.Service{Handlers: dnsConfigStore})
 	mtuStore := stores.mtu
 	service.RegisterMtu(mgr, gd, mtuStore)
 	// declaredNodes is the declared inventory, common_name -> dp_type.
@@ -890,7 +892,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, Tokens: caObj.ListBootstrapTokens, Token: caObj.BootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
-	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx, SiteUses: edgeSiteStore.UsesFiles, ManagedBy: edgeCertStore.ManagedBy, FileOwner: fileOwner})
+	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Challenges: acmeChallenges, SiteUses: edgeSiteStore.UsesFiles, ManagedBy: edgeCertStore.ManagedBy, FileOwner: fileOwner})
 
 	// Vip's desired-state store is shared with the reconcile loop (M3); its status
 	// (applied_on) is observed from the actual VIP set the dataplane reports.

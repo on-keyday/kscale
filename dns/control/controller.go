@@ -294,6 +294,12 @@ func (c *Controller) setZones(zones []string) {
 
 // --- live config, called from the dnsagent's DnsControlService handlers ---
 
+// CheckConfig returns why the server would refuse one of the fields; call it before
+// setting several of them, so that none is set if one is wrong.
+func (c *Controller) CheckConfig(port uint32, domain string, nameservers []string) error {
+	return c.srv.CheckConfig(port, domain, nameservers)
+}
+
 // SetPort sets the listen port (built-in server only) and records it in metrics.
 // A running server refuses another port, except one that a restore started: the
 // port it listens on may be out of date, and the control plane, which sees it

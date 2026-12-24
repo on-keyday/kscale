@@ -126,7 +126,14 @@ func (s *dnsControl) ApplyConfig(ctx context.Context, req *pb.DnsControlServiceA
 	}))
 }
 
+// apply sets port, domain, nameservers and mail, or none of them if one is wrong. The port
+// comes first: a running server refuses another one. What can still fail after it is a field
+// that the backend does not have: API token and zone ID for the built-in server, mail for
+// Cloudflare. Those before it stay applied then.
 func (s *dnsControl) apply(req *pb.DnsControlServiceApplyConfigRequest) error {
+	if err := s.c.CheckConfig(uint32(req.Port), req.Domain, req.Nameservers); err != nil {
+		return err
+	}
 	if req.Port != 0 {
 		if err := s.c.SetPort(uint16(req.Port)); err != nil {
 			return err

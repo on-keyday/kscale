@@ -6,13 +6,14 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"runtime"
 	"sync"
 	"time"
 
 	"codeberg.org/miekg/dns"
 )
 
-// The limits that RFC 9210 (4.2 to 4.4) gives for a server that is mostly asked over UDP.
+// The limits that RFC 9210 (4.5) gives for a server that is mostly asked over UDP.
 const (
 	maxTCPConns        = 150
 	maxTCPConnsPerHost = 25
@@ -21,7 +22,8 @@ const (
 
 // listener answers DNS queries on one port, over UDP and TCP.
 type listener struct {
-	respond func(query []byte, tcp bool) []byte
+	respond func(query []byte, via transport) []byte
+	rate    *rateLimiter
 	logger  *slog.Logger
 	udp     *net.UDPConn
 	tcp     net.Listener
@@ -29,10 +31,25 @@ type listener struct {
 
 	mu     sync.Mutex
 	closed bool
-	conns  map[net.Conn]netip.Prefix
+	conns  map[net.Conn]*connInfo
 }
 
-func listen(port uint16, idle time.Duration, logger *slog.Logger, respond func([]byte, bool) []byte) (*listener, error) {
+// connInfo is what decides which connection has to go when there are too many.
+type connInfo struct {
+	host netip.Prefix
+	used time.Time // when it was opened, or its last whole query came
+}
+
+// transport is the way a query came.
+type transport uint8
+
+const (
+	viaUDP     transport = iota
+	viaUDPOver           // from a network that is over its rate (udpRate)
+	viaTCP
+)
+
+func listen(port uint16, idle time.Duration, rate uint32, logger *slog.Logger, respond func([]byte, transport) []byte) (*listener, error) {
 	udp, err := net.ListenUDP("udp", &net.UDPAddr{Port: int(port)})
 	if err != nil {
 		return nil, err
@@ -42,8 +59,13 @@ func listen(port uint16, idle time.Duration, logger *slog.Logger, respond func([
 		udp.Close()
 		return nil, err
 	}
-	l := &listener{respond: respond, logger: logger, udp: udp, tcp: tcp, idle: idle, conns: map[net.Conn]netip.Prefix{}}
-	go l.serveUDP()
+	l := &listener{respond: respond, logger: logger, udp: udp, tcp: tcp, idle: idle, rate: newRateLimiter(rate), conns: map[net.Conn]*connInfo{}}
+	// One query waits for neither the answer to another nor its sending. All of them use
+	// the one socket: with a socket each (SO_REUSEPORT) a second server could take the
+	// port unnoticed.
+	for range runtime.GOMAXPROCS(0) {
+		go l.serveUDP()
+	}
 	go l.serveTCP()
 	return l, nil
 }
@@ -84,7 +106,11 @@ func (l *listener) serveUDP() {
 			}
 			continue
 		}
-		if resp := l.respond(buf[:n], false); resp != nil {
+		via := viaUDP
+		if l.rate.over(addr.Addr(), time.Now()) {
+			via = viaUDPOver
+		}
+		if resp := l.respond(buf[:n], via); resp != nil {
 			if _, err := l.udp.WriteToUDPAddrPort(resp, addr); err != nil {
 				l.logger.Debug("dns server: failed to write a UDP response", "error", err)
 			}
@@ -109,25 +135,59 @@ func (l *listener) serveTCP() {
 	}
 }
 
-// admit registers c unless there are too many connections, in all or from its host.
+// admit registers c unless its host has too many connections. If there are too many in
+// all, another one is closed for it (makeRoom).
 func (l *listener) admit(c net.Conn) bool {
 	host := hostOf(c.RemoteAddr())
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed || len(l.conns) >= maxTCPConns {
+	if l.closed {
 		return false
 	}
 	n := 0
-	for _, h := range l.conns {
-		if h == host {
+	for _, i := range l.conns {
+		if i.host == host {
 			n++
 		}
 	}
-	if n >= maxTCPConnsPerHost {
+	if n >= maxTCPConnsPerHost || len(l.conns) >= maxTCPConns && !l.makeRoomLocked(n) {
 		return false
 	}
-	l.conns[c] = host
+	l.conns[c] = &connInfo{host: host, used: time.Now()}
 	return true
+}
+
+// makeRoomLocked closes a connection for a host that has n: of the hosts with the most
+// connections, the one that has gone without a query for the longest. It returns false if
+// no host has more than n. So a few hosts cannot keep the others out, however busy they
+// keep their connections.
+func (l *listener) makeRoomLocked(n int) bool {
+	hosts := map[netip.Prefix]int{}
+	for _, i := range l.conns {
+		hosts[i.host]++
+	}
+	var victim net.Conn
+	var v *connInfo
+	for c, i := range l.conns {
+		if v == nil || hosts[i.host] > hosts[v.host] || hosts[i.host] == hosts[v.host] && i.used.Before(v.used) {
+			victim, v = c, i
+		}
+	}
+	if v == nil || hosts[v.host] <= n {
+		return false
+	}
+	delete(l.conns, victim)
+	victim.Close()
+	return true
+}
+
+// used notes that a whole query came on c.
+func (l *listener) used(c net.Conn) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if i := l.conns[c]; i != nil {
+		i.used = time.Now()
+	}
 }
 
 // hostOf is the address, for IPv6 the /64: one host has all of it.
@@ -160,7 +220,8 @@ func (l *listener) serveConn(c net.Conn) {
 		if _, err := q.ReadFrom(c); err != nil { // takes the length prefix off
 			return
 		}
-		resp := l.respond(q.Data, true)
+		l.used(c)
+		resp := l.respond(q.Data, viaTCP)
 		if resp == nil {
 			return
 		}

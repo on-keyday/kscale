@@ -27,4 +27,16 @@ func NewServerWithIdle(idle time.Duration, logger *slog.Logger) Server {
 	return s
 }
 
-func Respond(s Server, query []byte, tcp bool) []byte { return s.(*server).respond(query, tcp) }
+const UDPRate = udpRate
+
+// SetUDPRate sets another udpRate, for before the start.
+func SetUDPRate(s Server, perSecond uint32) { s.(*server).udpRate = perSecond }
+
+func Respond(s Server, query []byte, tcp bool) []byte {
+	if tcp {
+		return s.(*server).respond(query, viaTCP)
+	}
+	return s.(*server).respond(query, viaUDP)
+}
+
+func RespondOverRate(s Server, query []byte) []byte { return s.(*server).respond(query, viaUDPOver) }

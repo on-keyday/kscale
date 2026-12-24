@@ -40,9 +40,8 @@ type Handlers struct {
 	CA     *ca.CA
 	Broker *dpbroker.Broker
 	Logger *slog.Logger
-	// Ctx bounds the DNS-01 challenge fan-out RPCs (lego's provider interface
-	// carries no context); set to the control plane's lifetime context.
-	Ctx context.Context
+	// Challenges answers the DNS-01 challenges.
+	Challenges *Challenges
 	// SiteUses reports whether a declared edge_site uses these files. Obtain then
 	// only delivers them: making them the default certificate too would replace
 	// the one of every other host.
@@ -178,8 +177,7 @@ func (h *Handlers) getCertificate(ctx context.Context, domains []string, req *pb
 	if err := ctx.Err(); err != nil {
 		return nil, err // the caller left while another order ran
 	}
-	provider := &dnsProvider{broker: h.Broker, logger: h.Logger, ctx: h.Ctx}
-	agent, err := encrypt.SetupAcme(h.CA, provider, req.Email, req.CaDirUrl)
+	agent, err := encrypt.SetupAcme(h.CA, h.Challenges, req.Email, req.CaDirUrl)
 	if err != nil {
 		return nil, fmt.Errorf("acme setup: %w", err)
 	}
@@ -194,8 +192,7 @@ func (h *Handlers) getCertificate(ctx context.Context, domains []string, req *pb
 // loaded from CA storage (created on the first obtain); reconstructing it is cheap, so
 // each op is stateless (matching obtain's auto-setup). caDirURL selects the account.
 func (h *Handlers) setup(caDirURL string) (*encrypt.AcmeAgent, error) {
-	provider := &dnsProvider{broker: h.Broker, logger: h.Logger, ctx: h.Ctx}
-	return encrypt.SetupAcme(h.CA, provider, "", caDirURL)
+	return encrypt.SetupAcme(h.CA, h.Challenges, "", caDirURL)
 }
 
 func (h *Handlers) List(ctx context.Context, req *pbaccess.ResourceAcmeActionListArgsDTO) (*pbaccess.ResourceAcmeActionListResponseDTO, error) {

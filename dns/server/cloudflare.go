@@ -310,9 +310,12 @@ func (c *cloudflareServer) SetPort(port uint16) error {
 	return nil
 }
 
+// SetAcmeToken adds a TXT record to those of the challenge. One that the zone has already
+// is no error: another agent of the zone may have made it, or this one before it connected
+// again.
 func (c *cloudflareServer) SetAcmeToken(domain string, token string) error {
 	cfg := c.config()
-	api, rootDomain, _, err := c.listRecords(context.Background(), cfg)
+	api, rootDomain, records, err := c.listRecords(context.Background(), cfg)
 	if err != nil {
 		return err
 	}
@@ -324,6 +327,14 @@ func (c *cloudflareServer) SetAcmeToken(domain string, token string) error {
 		return fmt.Errorf("cloudflare dns server: acme domain %s is not a subdomain of managed domain %s", domain, cfg.domain)
 	}
 	acmeRecordName := "_acme-challenge." + domain
+	isThere := func(records []cloudflare.DNSRecord) bool {
+		return slices.ContainsFunc(records, func(r cloudflare.DNSRecord) bool {
+			return r.Type == "TXT" && r.Name == acmeRecordName && r.Content == token
+		})
+	}
+	if isThere(records) {
+		return nil
+	}
 	// add record for token
 	newRecord := cloudflare.CreateDNSRecordParams{
 		Type:    "TXT",
@@ -335,6 +346,10 @@ func (c *cloudflareServer) SetAcmeToken(domain string, token string) error {
 	}
 	_, err = api.CreateDNSRecord(context.Background(), cloudflare.ZoneIdentifier(cfg.zoneID), newRecord)
 	if err != nil {
+		// Cloudflare refuses an identical record, which somebody may have made just now.
+		if _, _, records, listErr := c.listRecords(context.Background(), cfg); listErr == nil && isThere(records) {
+			return nil
+		}
 		return fmt.Errorf("cloudflare dns server: failed to create ACME challenge DNS record: %w", err)
 	}
 	return nil
@@ -491,6 +506,10 @@ func (c *cloudflareServer) SetZoneID(zoneID string) error {
 func (c *cloudflareServer) SetMailAddress(mail string) error {
 	return fmt.Errorf("dns server: SetMailAddress is not supported for Cloudflare DNS")
 }
+
+// CheckConfig finds nothing wrong: the port and the nameservers are ignored, and
+// Cloudflare is the one to judge the domain.
+func (c *cloudflareServer) CheckConfig(uint32, string, []string) error { return nil }
 
 // SetNameservers is a no-op for the same reason as SetPort: the zone's nameservers are
 // Cloudflare's, and dns_config goes to the nodes of either backend.

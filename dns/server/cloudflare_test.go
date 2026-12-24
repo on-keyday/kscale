@@ -649,3 +649,29 @@ func TestCloudflareLosingTheControlPlaneEndsASync(t *testing.T) {
 		t.Errorf("writes = %q, want no deletion", w)
 	}
 }
+
+// The control plane gives a challenge to every agent, and again to one that reconnects.
+func TestCloudflareTakesAChallengeTwice(t *testing.T) {
+	f := &fakeCloudflare{}
+	c := newCloudflare(t, f)
+	for range 2 {
+		if err := c.SetAcmeToken(cfDomain, "token"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SetAcmeToken(cfDomain, "another"); err != nil { // the wildcard's
+		t.Fatal(err)
+	}
+	// Another agent is faster, between the look at the zone and the write.
+	f.mu.Lock()
+	f.onWrite = func(f *fakeCloudflare) {
+		f.addLocked(cfRecord{Type: "TXT", Name: "_acme-challenge." + cfDomain, Content: "raced"})
+	}
+	f.mu.Unlock()
+	if err := c.SetAcmeToken(cfDomain, "raced"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.takeWrites(); got != "create TXT token, create TXT another" {
+		t.Errorf("writes: %s", got)
+	}
+}

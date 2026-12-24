@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"net"
 	"net/netip"
 	"reflect"
@@ -9,29 +8,24 @@ import (
 	"strings"
 
 	"codeberg.org/miekg/dns"
+
+	"github.com/on-keyday/kscale/dns/zoneconf"
 )
 
 const recordTTL = 60
 
 // zoneConfig is what the zone of the built-in server is made from.
 type zoneConfig struct {
-	domain      string // canonicalName; "" = none yet
+	domain      string // zoneconf.CanonicalName; "" = none yet
 	mail        string
 	vips        []netip.Addr
-	acmeToken   string
-	nameservers []nameserver
-	subdomains  map[string][]netip.Addr // canonicalName, relative to domain
-}
-
-// nameserver is one NS record of the zone, with the addresses it is given for a name
-// inside the zone.
-type nameserver struct {
-	name  string // canonicalName
-	addrs []netip.Addr
+	acmeTokens  []string // the oldest first
+	nameservers []zoneconf.Nameserver
+	subdomains  map[string][]netip.Addr // CanonicalName, relative to domain
 }
 
 // zone is the data the built-in server is authoritative for. It is not modified once
-// built. Names are canonicalName plus the final dot.
+// built. Names are zoneconf.CanonicalName plus the final dot.
 type zone struct {
 	apex string
 	// nodes has every name that exists, by RR type. A name that exists only because
@@ -42,57 +36,6 @@ type zone struct {
 	noAddress []string
 }
 
-// canonicalName is name in lower case, as names compare without regard to the case of
-// ASCII letters alone (RFC 4343), and without the final dot.
-func canonicalName(name string) string {
-	b := []byte(strings.TrimSuffix(name, "."))
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c + 'a' - 'A'
-		}
-	}
-	return string(b)
-}
-
-// checkName reports whether name, without the final dot, can be put into a message.
-func checkName(name string) error {
-	if len(name) > 253 {
-		return fmt.Errorf("name %q is longer than 253 bytes", name)
-	}
-	for label := range strings.SplitSeq(name, ".") {
-		if label == "" || len(label) > 63 {
-			return fmt.Errorf("name %q has a label that is empty or longer than 63 bytes", name)
-		}
-	}
-	return nil
-}
-
-// parseNameservers parses dns_config's nameservers: "name=address" or "name". Several
-// entries of one name add up.
-func parseNameservers(entries []string) ([]nameserver, error) {
-	var out []nameserver
-	for _, e := range entries {
-		name, addr, hasAddr := strings.Cut(strings.TrimSpace(e), "=")
-		name = canonicalName(strings.TrimSpace(name))
-		if err := checkName(name); err != nil {
-			return nil, fmt.Errorf("nameserver %q: %w", e, err)
-		}
-		i := slices.IndexFunc(out, func(n nameserver) bool { return n.name == name })
-		if i < 0 {
-			i = len(out)
-			out = append(out, nameserver{name: name})
-		}
-		if hasAddr {
-			a, err := netip.ParseAddr(strings.TrimSpace(addr))
-			if err != nil || a.Zone() != "" {
-				return nil, fmt.Errorf("nameserver %q: %q is not an IP address", e, addr)
-			}
-			out[i].addrs = append(out[i].addrs, a.Unmap())
-		}
-	}
-	return out, nil
-}
-
 // buildZone returns the zone of cfg with serial 0, or nil if cfg has no domain.
 func buildZone(cfg zoneConfig) *zone {
 	if cfg.domain == "" {
@@ -101,36 +44,36 @@ func buildZone(cfg zoneConfig) *zone {
 	z := &zone{apex: cfg.domain + ".", nodes: map[string]map[uint16][]dns.RR{}}
 	servers := cfg.nameservers
 	if len(servers) == 0 {
-		servers = []nameserver{{name: "ns1." + cfg.domain}}
+		servers = []zoneconf.Nameserver{{Name: "ns1." + cfg.domain}}
 	}
-	mail := canonicalName(strings.ReplaceAll(cfg.mail, "@", "."))
-	if checkName(mail) != nil { // unset too; it must not take every negative answer with it
+	mail := zoneconf.CanonicalName(strings.ReplaceAll(cfg.mail, "@", "."))
+	if zoneconf.CheckName(mail) != nil { // unset too; it must not take every negative answer with it
 		mail = "hostmaster." + cfg.domain
 	}
 	z.soa = &dns.SOA{
-		Ns: servers[0].name + ".", Mbox: mail + ".",
+		Ns: servers[0].Name + ".", Mbox: mail + ".",
 		Refresh: 3600, Retry: 600, Expire: 86400,
 		Minttl: recordTTL, // how long a negative answer is kept (RFC 2308)
 	}
 	z.add(z.apex, z.soa)
 	z.addAddrs(z.apex, cfg.vips)
 	for _, ns := range servers {
-		name := ns.name + "."
+		name := ns.Name + "."
 		z.add(z.apex, &dns.NS{Ns: name})
 		// The apex has the VIPs, and data from outside the zone is not ours to serve.
 		if name != z.apex && z.contains(name) {
-			z.addAddrs(name, ns.addrs)
+			z.addAddrs(name, ns.Addrs)
 		}
 	}
 	for sub, addrs := range cfg.subdomains {
 		z.addAddrs(sub+"."+z.apex, addrs)
 	}
-	if cfg.acmeToken != "" {
-		z.add("_acme-challenge."+z.apex, &dns.TXT{Txt: []string{cfg.acmeToken}})
+	for _, token := range cfg.acmeTokens {
+		z.add("_acme-challenge."+z.apex, &dns.TXT{Txt: []string{token}})
 	}
 	for _, ns := range servers {
-		if name := ns.name + "."; z.contains(name) && len(z.addrs(name)) == 0 {
-			z.noAddress = append(z.noAddress, ns.name)
+		if name := ns.Name + "."; z.contains(name) && len(z.addrs(name)) == 0 {
+			z.noAddress = append(z.noAddress, ns.Name)
 			z.addNode(name)
 		}
 	}
@@ -213,7 +156,7 @@ func (z *zone) addrs(name string) []dns.RR {
 // lookup fills the sections and rcode of resp for the question (qname as it was asked,
 // class IN). z may be nil.
 func (z *zone) lookup(resp *dns.Msg, qname string, qtype uint16) {
-	name := canonicalName(qname) + "."
+	name := zoneconf.CanonicalName(qname) + "."
 	if z == nil || !z.contains(name) || qtype == dns.TypeAXFR || qtype == dns.TypeIXFR {
 		resp.Rcode = dns.RcodeRefused
 		return

@@ -1,7 +1,6 @@
 package acme
 
 import (
-	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -17,7 +16,8 @@ import (
 )
 
 // orderMu lets one ACME order run at a time, from obtain or from the renewal
-// loop: the built-in DNS server holds a single challenge token.
+// loop. An agent from before the built-in DNS server could hold several challenge tokens
+// has one alone, which another order would replace.
 var orderMu sync.Mutex
 
 // Issuer is edge_certificate's way to the ACME CA. Certificates and keys live in
@@ -26,7 +26,8 @@ type Issuer struct {
 	CA     *ca.CA
 	Broker *dpbroker.Broker
 	Logger *slog.Logger
-	Ctx    context.Context // bounds the DNS-01 fan-out, as Handlers.Ctx
+	// Challenges answers the DNS-01 challenges; the same one as Handlers.Challenges.
+	Challenges *Challenges
 }
 
 var _ edgecertificate.Issuer = (*Issuer)(nil)
@@ -66,7 +67,7 @@ func (i *Issuer) Order(spec edgecertificate.Spec, replaces *x509.Certificate) er
 }
 
 func (i *Issuer) agent(spec edgecertificate.Spec) (*encrypt.AcmeAgent, error) {
-	agent, err := encrypt.SetupAcme(i.CA, &dnsProvider{broker: i.Broker, logger: i.Logger, ctx: i.Ctx}, spec.Email, spec.CADirURL)
+	agent, err := encrypt.SetupAcme(i.CA, i.Challenges, spec.Email, spec.CADirURL)
 	if err != nil {
 		return nil, fmt.Errorf("acme setup: %w", err)
 	}

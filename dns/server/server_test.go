@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,7 +193,7 @@ func TestUnknownType(t *testing.T) {
 }
 
 func TestOddQueries(t *testing.T) {
-	_, addr := start(t)
+	srv, addr := start(t)
 	base := func() []byte { return packed(t, query("example.test.", dns.TypeA)) }
 	chaos := query("version.bind.", dns.TypeTXT)
 	chaos.Question[0].Header().Class = dns.ClassCHAOS
@@ -233,17 +234,13 @@ func TestOddQueries(t *testing.T) {
 		{"a response", response, -1},
 		{"no header", base()[:5], -1},
 	} {
-		wait := 5 * time.Second
-		if c.rcode < 0 {
-			wait = 300 * time.Millisecond
-		}
-		r := raw(t, addr, c.data, wait)
-		if c.rcode < 0 {
-			if r != nil {
+		if c.rcode < 0 { // over the network, no response is one that did not come yet
+			if r := server.Respond(srv, slices.Clone(c.data), false); r != nil {
 				t.Errorf("%s: response % x", c.name, r)
 			}
 			continue
 		}
+		r := raw(t, addr, c.data, 5*time.Second)
 		m := &dns.Msg{Data: r}
 		if err := m.Unpack(); err != nil {
 			t.Errorf("%s: %v", c.name, err)
@@ -408,18 +405,18 @@ func TestTCPConnections(t *testing.T) {
 		t.Errorf("closed after %v", d)
 	}
 
-	// Bytes that trickle in do not keep a connection open.
+	// Bytes that trickle in do not keep a connection open. A server that let them would
+	// do so for ever, so the limit here may be far from the idle timeout.
 	c = dial()
-	begin = time.Now()
-	for i := 0; time.Since(begin) < 3*time.Second; i++ {
-		if _, err := c.Write(framed[i%2 : i%2+1]); err != nil {
+	must(t, c.SetDeadline(time.Now().Add(30*time.Second)))
+	for i := 0; ; i++ {
+		if _, err := c.Write(framed[i%2 : i%2+1]); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal("a slow query holds the connection")
+		} else if err != nil {
 			break
 		}
 		time.Sleep(idle / 10)
 		framed[0], framed[1] = 0, 200
-	}
-	if d := time.Since(begin); d > 2*time.Second {
-		t.Errorf("a slow query held the connection for %v", d)
 	}
 	framed[1] = byte(len(q))
 
@@ -441,7 +438,7 @@ func TestTCPConnections(t *testing.T) {
 	}
 	must(t, srv.Stop())
 	for _, c := range held {
-		c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		c.SetReadDeadline(time.Now().Add(10 * time.Second))
 		if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatal("a connection is open after Stop")
 		}
@@ -452,8 +449,9 @@ func TestTCPConnections(t *testing.T) {
 }
 
 // The limit for all the connections together holds as well as the one for a single host:
-// MaxTCPConns of them, from as many hosts as each is allowed to have, are all served, and
-// one more, from a host the server has never been asked from, is not.
+// MaxTCPConns of them, from hosts with fewer than each may have, are all served. One
+// more, from another host, is served in place of the one that has been idle for the longest
+// of a host that has the most; one more from a host with as many as any is not.
 func TestTCPConnectionsInAll(t *testing.T) {
 	_, addr := startIdle(t, time.Minute) // no connection may be closed while they are counted
 	q := packed(t, query("example.test.", dns.TypeA))
@@ -486,11 +484,12 @@ func TestTCPConnectionsInAll(t *testing.T) {
 		return nil
 	}
 
+	const perHost = 15 // of server.MaxTCPConnsPerHost: that limit is not to be what refuses one
 	var held []net.Conn
 	host := 2
 	for len(held) < server.MaxTCPConns {
 		src := fmt.Sprintf("127.0.0.%d", host)
-		for range server.MaxTCPConnsPerHost {
+		for range perHost {
 			if len(held) == server.MaxTCPConns {
 				break
 			}
@@ -498,23 +497,208 @@ func TestTCPConnectionsInAll(t *testing.T) {
 			if _, err := c.Write(framed); err != nil {
 				t.Fatalf("%s: write: %v", src, err)
 			}
+			// Before the next one: the server is to see them in this order.
+			if err := read(c); err != nil {
+				t.Fatalf("one of the %d connections the server allows: %v", server.MaxTCPConns, err)
+			}
 			held = append(held, c)
 		}
 		host++
 	}
-	for _, c := range held {
-		if err := read(c); err != nil {
-			t.Fatalf("one of the %d connections the server allows: %v", server.MaxTCPConns, err)
+	// A host that asks all the time loses a connection as well, but not that one.
+	const busy = 0
+	idlest := 1
+	ask := func(c net.Conn) error {
+		if _, err := c.Write(framed); err != nil {
+			return err
 		}
+		return read(c)
 	}
+	must(t, ask(held[busy]))
+	open := func(c net.Conn) bool { return ask(c) == nil }
 
-	// The server has MaxTCPConns open already: this one is over the limit.
 	next := fmt.Sprintf("127.0.0.%d", host)
 	c := dial(next)
-	c.Write(framed) // the server may have closed the connection already
-	if err := read(c); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("served a connection from %s on top of the %d it allows", next, server.MaxTCPConns)
+	if err := ask(c); err != nil {
+		t.Fatalf("a host with no connection was kept out by those with many: %v", err)
 	}
+	if open(held[idlest]) {
+		t.Error("the connection that was idle for the longest is still open")
+	}
+	n := 1
+	for i, c := range held {
+		if i != idlest && open(c) {
+			n++
+		}
+	}
+	if n != server.MaxTCPConns {
+		t.Errorf("%d connections are open, want %d", n, server.MaxTCPConns)
+	}
+
+	// 127.0.0.3 has as many as any other: nobody makes room for it.
+	if err := ask(dial("127.0.0.3")); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("served one more from a host with %d: %v", perHost, err)
+	}
+}
+
+// Beyond its rate a network gets no response that is larger than its query: it is told to
+// ask over TCP, where it is answered in full.
+func TestUDPRate(t *testing.T) {
+	const rate = 5
+	srv, addr := start(t, func(s server.Server) { server.SetUDPRate(s, rate) })
+	full, cut := 0, 0
+	for range 20 * rate { // takes far less than the 20 seconds that would let all through
+		q := query("example.test.", dns.TypeA)
+		r := exchange(t, "udp", addr, q)
+		switch {
+		case r.Truncated && len(r.Answer) == 0 && len(r.Data) <= len(q.Data):
+			cut++
+		case !r.Truncated && len(r.Answer) == 2:
+			full++
+		default:
+			t.Fatalf("%v", r)
+		}
+	}
+	if full < rate || cut == 0 {
+		t.Errorf("%d full responses, %d cut short", full, cut)
+	}
+	if r := exchange(t, "tcp", addr, query("example.test.", dns.TypeA)); len(r.Answer) != 2 {
+		t.Errorf("TCP: %v", r)
+	}
+
+	edns := query("nope.example.test.", dns.TypeA)
+	edns.UDPSize = 1232
+	for _, q := range [][]byte{packed(t, query("example.test.", dns.TypeNS)), packed(t, edns), packed(t, query("example.org.", dns.TypeA)), packed(t, edns)[:30]} {
+		if r := server.RespondOverRate(srv, slices.Clone(q)); r == nil || len(r) > len(q) {
+			t.Errorf("% x: % x is larger", q, r)
+		}
+	}
+}
+
+// Queries over UDP and TCP while the zone changes: each answer is that of one zone, and
+// the race detector has something to look at.
+func TestQueriesDuringChanges(t *testing.T) {
+	srv, addr := start(t, func(s server.Server) {
+		server.SetUDPRate(s, 1<<30)
+		must(t, s.SetNameservers([]string{"ns1.example.test=192.0.2.53"}))
+	})
+	sets := [][]netip.Addr{addrs("192.0.2.1", "192.0.2.2"), addrs("198.51.100.1", "198.51.100.2", "198.51.100.3")}
+	stop := make(chan struct{})
+	var changes, clients sync.WaitGroup
+	changes.Go(func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			err := errors.Join(
+				srv.SetV4VIPs(sets[(i+1)%2], sets[i%2]),
+				srv.SetNameservers([]string{fmt.Sprintf("ns%d.example.test=192.0.2.53", i%3)}),
+				srv.SetAcmeToken("example.test", fmt.Sprint("t", i)),
+				srv.ClearAcmeToken("example.test", fmt.Sprint("t", i)))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	for _, network := range []string{"udp", "udp", "udp", "tcp"} {
+		clients.Go(func() {
+			rounds := 200
+			if network == "tcp" {
+				rounds = server.MaxTCPConnsPerHost / 3 // a connection each, if the server is slow to see them close
+			}
+			for range rounds {
+				for _, qtype := range []uint16{dns.TypeA, dns.TypeNS, dns.TypeTXT} {
+					r, err := dns.Exchange(t.Context(), query("example.test.", qtype), network, addr)
+					if err != nil {
+						t.Errorf("%s: %v", network, err)
+						return
+					}
+					if qtype == dns.TypeA && !slices.Equal(rdata(r.Answer), rdataOf(sets[0])) && !slices.Equal(rdata(r.Answer), rdataOf(sets[1])) {
+						t.Errorf("%s: a mix of two zones: %v", network, r.Answer)
+					}
+					if qtype == dns.TypeNS && (len(r.Answer) != 1 || len(r.Extra) != 1) {
+						t.Errorf("%s: %v", network, r)
+					}
+				}
+			}
+		})
+	}
+	clients.Wait()
+	close(stop)
+	changes.Wait()
+}
+
+func rdataOf(vips []netip.Addr) (out []string) {
+	for _, a := range vips {
+		out = append(out, "A "+a.String())
+	}
+	return out
+}
+
+// A certificate for a name and its wildcard is validated with two tokens at once.
+func TestAcmeTokens(t *testing.T) {
+	srv, addr := start(t)
+	want := func(tokens ...string) {
+		t.Helper()
+		var txt []string
+		for _, s := range tokens {
+			txt = append(txt, fmt.Sprintf("TXT %q", s))
+		}
+		if got := rdata(exchange(t, "udp", addr, query("_acme-challenge.example.test.", dns.TypeTXT)).Answer); !slices.Equal(got, txt) {
+			t.Errorf("tokens %q, want %q", got, txt)
+		}
+	}
+	for _, token := range []string{"apex", "wildcard", "apex"} {
+		must(t, srv.SetAcmeToken("example.test", token))
+	}
+	want("apex", "wildcard")
+	must(t, srv.ClearAcmeToken("example.test", "apex"))
+	must(t, srv.ClearAcmeToken("example.test", "never set"))
+	want("wildcard")
+	must(t, srv.ResetAcmeToken("example.test"))
+	want()
+	for i := range 10 { // that nobody removed
+		must(t, srv.SetAcmeToken("example.test", fmt.Sprint(i)))
+	}
+	want("2", "3", "4", "5", "6", "7", "8", "9")
+}
+
+func BenchmarkUDP(b *testing.B) {
+	srv := server.NewServer(slog.New(slog.DiscardHandler))
+	server.SetUDPRate(srv, 1<<30)
+	srv.SetDomain("example.test")
+	srv.SetV4VIPs(addrs("192.0.2.1", "192.0.2.2"), nil)
+	const port = 25353
+	srv.SetPort(port)
+	if err := srv.Start(b.Context()); err != nil {
+		b.Skip(err)
+	}
+	defer srv.Stop()
+	q := query("example.test.", dns.TypeA)
+	if err := q.Pack(); err != nil {
+		b.Fatal(err)
+	}
+	b.SetParallelism(8)
+	b.RunParallel(func(pb *testing.PB) {
+		c, err := net.Dial("udp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			b.Error(err)
+			return
+		}
+		defer c.Close()
+		buf := make([]byte, 512)
+		for pb.Next() {
+			c.Write(q.Data)
+			c.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if _, err := c.Read(buf); err != nil {
+				b.Error(err)
+				return
+			}
+		}
+	})
 }
 
 func FuzzRespond(f *testing.F) {

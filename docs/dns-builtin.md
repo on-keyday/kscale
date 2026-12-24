@@ -31,6 +31,9 @@ registrar, or in the parent zone, enter the same names and addresses.
 - Emptying the field leaves the nameservers as they are until the agent restarts. Another
   domain without the field drops them.
 - An agent with the Cloudflare backend ignores the field.
+- `apply` refuses an entry that is not of this form, a domain that is no name and a port
+  above 65535, whatever the backend. An agent that is sent such a config all the same (it
+  was stored by an older control plane) applies nothing of it and reports the error.
 - An agent from before this field does not read a record with nameservers in it: after
   going back to one, a node that restarts without the control plane does not answer
   ([restart-without-control-plane.md](restart-without-control-plane.md)).
@@ -39,3 +42,16 @@ Without a declaration, the zone names `ns1.<domain>` and has no address for it. 
 nameserver is listed in the node's stats as `nameservers_without_address`, and the agent
 logs a warning. Queries for its address get SERVFAIL: to say that the name has none would,
 once cached, make resolvers forget the address that the parent zone gives.
+
+## Limits
+
+- **UDP**: 200 queries a second in full for each IPv4 /24 or IPv6 /64. Beyond that, a
+  response that would be larger than its query is sent empty with the truncation flag
+  (TC), which has a resolver ask again over TCP. This bounds how much the server amplifies
+  a flood against somebody whose address is put on the queries.
+- **TCP**: 150 connections, 25 for each IPv4 address or IPv6 /64, and 10 seconds without a
+  whole query. When there are 150, a new one replaces the one that has been idle for the
+  longest of a host that has the most, unless its own host has as many.
+
+Each node makes the serial in the SOA record from its own clock, so the nodes' serials
+differ. Do not compare them to see whether the nodes agree.
