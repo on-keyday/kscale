@@ -140,6 +140,16 @@ func TestPressureOfAnotherResource(t *testing.T) {
 	}
 }
 
+// firingKinds is the kinds of the alerts an evaluator holds, sorted and joined.
+func firingKinds(e *Evaluator) string {
+	var out []string
+	for _, a := range e.Active() {
+		out = append(out, a.Kind)
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
 // Stats that stopped coming neither start an alert nor end one, and that they stopped is one.
 func TestStaleStatsAreNotJudged(t *testing.T) {
 	bad := host(100, 1, map[string]float64{"cpu some": 90})
@@ -148,14 +158,7 @@ func TestStaleStatsAreNotJudged(t *testing.T) {
 	good.DiskUsage, good.DiskAvailable, good.MemoryUsage = 1, 99*gib, 1
 	spec := &pbstat.HostSpecStat{DiskTotal: 100 * gib, MemoryTotal: 16 * gib}
 	stale := func() time.Time { return time.Now().Add(statMaxAge + time.Second) }
-	kinds := func(e *Evaluator) string {
-		var out []string
-		for _, a := range e.Active() {
-			out = append(out, a.Kind)
-		}
-		slices.Sort(out)
-		return strings.Join(out, " ")
-	}
+	kinds := firingKinds
 
 	e := resourceEnv(t, "n")
 	e.tick(time.Now())
@@ -193,6 +196,53 @@ func TestFailedReadingDoesNotEndResourceHigh(t *testing.T) {
 		e.tick(time.Now())
 		if got := e.Active(); len(got) != 1 {
 			t.Errorf("step %d: %+v", i, got)
+		}
+	}
+}
+
+// A disk or memory reading the agent did not take — its usage is 0, the node's capacity is not
+// known, or the usage does not fit the capacity — says nothing about now: it neither starts an
+// alert nor ends one that is firing, as a batch that did not come at all does not. Only a
+// reading that is back and good ends it. While one reading is missing the other is judged.
+func TestUnreadableReadingDoesNotEndDiskOrMemoryLow(t *testing.T) {
+	spec := &pbstat.HostSpecStat{DiskTotal: 100 * gib, MemoryTotal: 16 * gib}
+	// Both readings say little is left.
+	shortage := &pbstat.HostRealtimeStat{DiskUsage: 95 * gib, DiskAvailable: 5 * gib, MemoryUsage: 15 * gib}
+	// Both readings are back and say plenty is.
+	enough := &pbstat.HostRealtimeStat{DiskUsage: 5 * gib, DiskAvailable: 95 * gib, MemoryUsage: gib}
+	readsWell := &pbstat.HostRealtimeStat{DiskUsage: 5 * gib, DiskAvailable: 95 * gib, MemoryUsage: gib}
+	for _, c := range []struct {
+		name string
+		spec *pbstat.HostSpecStat
+		hr   *pbstat.HostRealtimeStat // the report with the reading missing
+		want string                 // what is still firing while it is missing
+	}{
+		{"no spec", nil, readsWell, "disk_low memory_low"},
+		{"spec without the totals", &pbstat.HostSpecStat{CpuCount: 4}, readsWell, "disk_low memory_low"},
+		{"disk not read", spec, &pbstat.HostRealtimeStat{MemoryUsage: gib}, "disk_low"},
+		{"memory not read", spec, &pbstat.HostRealtimeStat{DiskUsage: 5 * gib, DiskAvailable: 95 * gib}, "memory_low"},
+		{"memory over the total", spec, &pbstat.HostRealtimeStat{DiskUsage: 5 * gib, DiskAvailable: 95 * gib, MemoryUsage: 40 * gib}, "memory_low"},
+	} {
+		e := resourceEnv(t, "n")
+		e.report("n", c.spec, c.hr)
+		e.tick(time.Now())
+		if got := firingKinds(e); got != "" {
+			t.Errorf("%s: started an alert where none was firing: %s", c.name, got)
+		}
+		e.report("n", spec, shortage)
+		e.tick(time.Now())
+		if got := firingKinds(e); got != "disk_low memory_low" {
+			t.Fatalf("%s: firing both: %s", c.name, got)
+		}
+		e.report("n", c.spec, c.hr)
+		e.tick(time.Now())
+		if got := firingKinds(e); got != c.want {
+			t.Errorf("%s: ended by a reading that says nothing: %s, want %s", c.name, got, c.want)
+		}
+		e.report("n", spec, enough)
+		e.tick(time.Now())
+		if got := firingKinds(e); got != "" {
+			t.Errorf("%s: the readings are back and good: %s", c.name, got)
 		}
 	}
 }

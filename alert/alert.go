@@ -416,16 +416,24 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				}
 			}
 			if st.HostRealtime != nil && fresh {
-				// A usage of 0 is a reading that is missing (an older agent, a failed read).
-				if hr := st.HostRealtime; spec != nil {
-					if hr.DiskUsage > 0 {
-						low(KindDiskLow, "disk /", hr.DiskAvailable, spec.DiskTotal, e.DiskLowPct, e.DiskLowBytes)
-					}
-					// memory_usage is the total less what is available (MemAvailable): the
-					// page cache is not in it.
-					if hr.MemoryUsage > 0 && hr.MemoryUsage <= spec.MemoryTotal {
-						low(KindMemoryLow, "memory", spec.MemoryTotal-hr.MemoryUsage, spec.MemoryTotal, e.MemoryLowPct, e.MemoryLowBytes)
-					}
+				// A total that is not known, or a usage of 0, is a reading the agent did not
+				// take (an older agent, a failed read). It says nothing about now: it neither
+				// starts an alert nor ends one that is firing, which is what a batch that did
+				// not come at all does (the `keep` for stale stats above). Only a reading that
+				// is back, and good, ends it. One unreadable reading does not stop the other
+				// from being judged.
+				if hr := st.HostRealtime; spec != nil && spec.DiskTotal > 0 && hr.DiskUsage > 0 {
+					low(KindDiskLow, "disk /", hr.DiskAvailable, spec.DiskTotal, e.DiskLowPct, e.DiskLowBytes)
+				} else {
+					keep(KindDiskLow)
+				}
+				// memory_usage is the total less what is available (MemAvailable): the page
+				// cache is not in it. A usage over the total is a reading that does not make
+				// sense, so it is as unread as none.
+				if hr := st.HostRealtime; spec != nil && spec.MemoryTotal > 0 && hr.MemoryUsage > 0 && hr.MemoryUsage <= spec.MemoryTotal {
+					low(KindMemoryLow, "memory", spec.MemoryTotal-hr.MemoryUsage, spec.MemoryTotal, e.MemoryLowPct, e.MemoryLowBytes)
+				} else {
+					keep(KindMemoryLow)
 				}
 				if hr := st.HostRealtime; len(hr.CpuUsages) == 0 && len(hr.Pressure) == 0 {
 					keep(KindResourceHigh) // the agent could not read them
