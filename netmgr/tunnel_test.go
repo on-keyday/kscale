@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,7 @@ func TestPlanTunnels(t *testing.T) {
 		del     []string
 		keep    []string
 		add     []string
+		dropped []string
 	}{
 		{
 			// A restarted agent: nothing in memory, {r1, r2} in the kernel,
@@ -129,17 +131,30 @@ func TestPlanTunnels(t *testing.T) {
 			name:    "duplicate address in desired applies the lowest MAC",
 			desired: []RemoteInfo{r1, {Address: addrR1, MacAddress: macR2}},
 			add:     []string{n1},
+			dropped: []string{n2},
+		},
+		{
+			name:    "duplicate MAC in desired applies the lowest address",
+			desired: []RemoteInfo{{Address: addrR2, MacAddress: macR1}, r1},
+			actual:  []tunnel{marked(macR1, testLocal, addrR1, 10)},
+			keep:    []string{n1},
+			dropped: []string{n1},
 		},
 		{
 			name:    "duplicate address in desired does not depend on order",
 			actual:  []tunnel{marked(macR1, testLocal, addrR1, 10)},
 			desired: []RemoteInfo{{Address: addrR1, MacAddress: macR2}, r1},
 			keep:    []string{n1},
+			dropped: []string{n2},
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := planTunnels(c.actual, c.desired, testLocal)
+			desired, dropped := uniqueFronts(c.desired)
+			if got := remoteNames(dropped); !reflect.DeepEqual(got, c.dropped) {
+				t.Errorf("dropped = %v, want %v", got, c.dropped)
+			}
+			p := planTunnels(c.actual, desired, testLocal)
 			if got := names(p.Del); !reflect.DeepEqual(got, c.del) {
 				t.Errorf("del = %v, want %v", got, c.del)
 			}
@@ -159,7 +174,13 @@ type fakeOps struct {
 	listErr error
 	addErr  map[string]error
 	delErr  map[string]error
+	stepErr map[string]error // by the call as recorded: "group x", "up x", "rpf x"
 	calls   []string
+}
+
+func (f *fakeOps) step(call string) error {
+	f.calls = append(f.calls, call)
+	return f.stepErr[call]
 }
 
 func (f *fakeOps) list() ([]tunnel, error) {
@@ -175,16 +196,13 @@ func (f *fakeOps) del(t tunnel) error {
 	return f.delErr[t.Name]
 }
 func (f *fakeOps) setGroup(t tunnel) error {
-	f.calls = append(f.calls, "group "+t.Name)
-	return nil
+	return f.step("group " + t.Name)
 }
 func (f *fakeOps) setUp(name string) error {
-	f.calls = append(f.calls, "up "+name)
-	return nil
+	return f.step("up " + name)
 }
 func (f *fakeOps) sysctls(name string) error {
-	f.calls = append(f.calls, "rpf "+name)
-	return nil
+	return f.step("rpf " + name)
 }
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -264,5 +282,96 @@ func TestUpdateRemoteUnbound(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Fatalf("calls = %v, want none", f.calls)
+	}
+}
+
+// A step that fails ends the work on its tunnel only, and is returned.
+func TestReconcileTunnelsStepFailures(t *testing.T) {
+	n1, n2 := tunnelName(macR1), tunnelName(macR2)
+	legacy := []tunnel{{Name: n1, Index: 10, Local: testLocal, Remote: addrR1}}
+	for _, c := range []struct {
+		fail  string
+		links []tunnel
+		n1    []string // the calls for r1's tunnel
+	}{
+		{"group " + n1, legacy, []string{"group " + n1}},
+		{"up " + n1, legacy, []string{"group " + n1, "up " + n1}},
+		{"rpf " + n1, legacy, []string{"group " + n1, "up " + n1, "rpf " + n1}},
+		{"up " + n1, nil, []string{"add " + n1, "up " + n1}},
+		{"rpf " + n1, nil, []string{"add " + n1, "up " + n1, "rpf " + n1}},
+	} {
+		failed := errors.New("no")
+		f := &fakeOps{links: c.links, stepErr: map[string]error{c.fail: failed}}
+		if err := reconcileTunnels(f, []RemoteInfo{r1, r2}, testLocal, 1, discard()); !errors.Is(err, failed) {
+			t.Errorf("%s: error = %v", c.fail, err)
+		}
+		want := append(append([]string{"list"}, c.n1...), "add "+n2, "up "+n2, "rpf "+n2)
+		if !reflect.DeepEqual(f.calls, want) {
+			t.Errorf("%s: calls = %v, want %v", c.fail, f.calls, want)
+		}
+	}
+}
+
+// Converge applies the last fronts again: on the address the device has now, and after a
+// failure, which keeps the IPv4 VIP out of the applied ones meanwhile.
+func TestConverge(t *testing.T) {
+	n1 := tunnelName(macR1)
+	f := &fakeOps{}
+	addr, devErr := testOldLocal, error(nil)
+	m := &VIPManager{ops: f, sit: &fakeOps{}, VIP: netip.MustParsePrefix("192.0.2.10/32"),
+		device: func(string) (netip.Addr, int, error) { return addr, 1, devErr }}
+	var log strings.Builder
+	logger := slog.New(slog.NewTextHandler(&log, nil))
+	converge := func(when string, want ...string) {
+		t.Helper()
+		f.calls = nil
+		m.Converge(logger)
+		if !reflect.DeepEqual(f.calls, want) {
+			t.Fatalf("%s: calls = %v, want %v", when, f.calls, want)
+		}
+	}
+
+	converge("not bound")
+	if err := m.BindToDevice("eth0", logger); err != nil {
+		t.Fatal(err)
+	}
+	converge("no fronts known")
+	if err := m.UpdateRemote([]RemoteInfo{r1}, logger); err != nil {
+		t.Fatal(err)
+	}
+	converge("the tunnel was deleted", "list", "add "+n1, "up "+n1, "rpf "+n1)
+
+	f.links = []tunnel{marked(macR1, testOldLocal, addrR1, 10)}
+	log.Reset()
+	converge("nothing changed", "list", "up "+n1, "rpf "+n1)
+	if log.Len() != 0 {
+		t.Fatalf("nothing changed, but logged:\n%s", &log)
+	}
+	devErr = errors.New("no address")
+	addr = netip.Addr{}
+	converge("the device has no address", "list", "up "+n1, "rpf "+n1)
+	if got := m.AppliedVIPs(); len(got) != 0 {
+		t.Fatalf("applied VIPs %v without an address", got)
+	}
+	addr, devErr = testLocal, nil
+	converge("the device has another address", "list", "del "+n1, "add "+n1, "up "+n1, "rpf "+n1)
+	if got := m.AppliedVIPs(); len(got) != 1 {
+		t.Fatalf("applied VIPs %v with an address again", got)
+	}
+
+	f.links, f.addErr = nil, map[string]error{n1: errors.New("file exists")}
+	log.Reset()
+	converge("another link is in the way", "list", "add "+n1)
+	converge("still", "list", "add "+n1)
+	if n := strings.Count(log.String(), "file exists"); n != 1 {
+		t.Fatalf("the same error was logged %d times:\n%s", n, &log)
+	}
+	if got := m.AppliedVIPs(); len(got) != 0 {
+		t.Fatalf("applied VIPs %v without the tunnel", got)
+	}
+	f.addErr = nil
+	converge("it is gone", "list", "add "+n1, "up "+n1, "rpf "+n1)
+	if got := m.AppliedVIPs(); len(got) != 1 {
+		t.Fatalf("applied VIPs %v after the repair", got)
 	}
 }

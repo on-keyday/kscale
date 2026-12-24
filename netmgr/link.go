@@ -26,14 +26,19 @@ type VIPManager struct {
 	VIPv6                     netip.Prefix
 	LocalAddr                 netip.Addr
 	PhyDev                    int
+	dev                       string // the device LocalAddr and PhyDev are of ("": not bound)
+
+	// device reads a device's address and index (bindDevice; a test has its own).
+	device func(dev string) (netip.Addr, int, error)
 
 	ops tunnelOps // the IPIP tunnels, for the IPv4 VIP
 	// sit is for the IPv6 VIP; its tunnels are only made once the node has one,
 	// so a node without needs neither the sit module nor IPv6.
-	sit       tunnelOps
-	sitFailed bool // the last reconcile of the sit tunnels failed
-	// desired is the last remote list UpdateRemote was given (nil until the
-	// first call), re-applied when BindToDevice changes the local address.
+	sit tunnelOps
+	// How the last reconcile of each kind, and Converge's last look at dev, ended.
+	ipipErr, sitErr, devErr error
+	// desired is the last remote list UpdateRemote was given, without its duplicates
+	// (nil until the first call). Converge applies it again.
 	desired []RemoteInfo
 }
 
@@ -42,58 +47,101 @@ func DisableRPFilter(ifName string) error {
 }
 
 func NewVIPManager() (*VIPManager, error) {
-	return &VIPManager{VIPDevice: "lo", ops: netlinkOps{}, sit: sitOps{}}, nil
+	return &VIPManager{VIPDevice: "lo", device: bindDevice, ops: netlinkOps{}, sit: sitOps{}}, nil
 }
 
-// BindToDevice makes dev's first IPv4 address the local end of the tunnels.
-// If UpdateRemote has been called, the tunnels are reconciled at once: those
-// bound to another local address are recreated on the new one.
+// BindToDevice makes dev's first IPv4 address the local end of the tunnels, or fails and
+// changes nothing. Tunnels bound to another local address are recreated on this one by
+// the next UpdateRemote or Converge.
 func (m *VIPManager) BindToDevice(dev string, logger *slog.Logger) error {
 	m.mgrLock.Lock()
 	defer m.mgrLock.Unlock()
+	addr, index, err := m.device(dev)
+	if err != nil {
+		return err
+	}
+	m.dev, m.LocalAddr, m.PhyDev, m.devErr = dev, addr, index, nil
+	logger.Info("Bound VIP manager to device", "device", dev, "index", m.PhyDev, "address", m.LocalAddr)
+	return nil
+}
+
+// bindDevice returns dev's first IPv4 address, which is the one l4lb sends to
+// (stat.GetDestEntry), and its index, and turns its rp_filter off.
+func bindDevice(dev string) (netip.Addr, int, error) {
 	link, err := netlink.LinkByName(dev)
 	if err != nil {
-		return fmt.Errorf("failed to find device %s: %w", dev, err)
+		return netip.Addr{}, 0, fmt.Errorf("failed to find device %s: %w", dev, err)
 	}
 	// IPv4 only: a tunnel's local end is an IPv4 address.
 	addresses, err := netlink.AddrList(link, netlink.FAMILY_V4)
 	if err != nil {
-		return fmt.Errorf("failed to list addresses on device %s: %w", dev, err)
+		return netip.Addr{}, 0, fmt.Errorf("failed to list addresses on device %s: %w", dev, err)
 	}
-	var boundAddr netip.Addr
 	for _, addr := range addresses {
 		if a := addrFromIP(addr.IP); a.IsValid() {
-			boundAddr = a
-			break
+			if err := DisableRPFilter(dev); err != nil {
+				return netip.Addr{}, 0, fmt.Errorf("failed to disable rp_filter on %s: %w", dev, err)
+			}
+			return a, link.Attrs().Index, nil
 		}
 	}
-	if !boundAddr.IsValid() {
-		return fmt.Errorf("no IPv4 address found on device %s", dev)
+	return netip.Addr{}, 0, fmt.Errorf("no IPv4 address found on device %s", dev)
+}
+
+// Converge makes the kernel match what the manager was last told, whatever changed there
+// since: the device got another address, a tunnel was deleted or set down, or an earlier
+// reconcile failed for a cause that is gone. The control plane sends the fronts again only
+// when they change or the agent reconnects. To be called periodically; it logs what it
+// changes, and an error only when it differs from the last one.
+func (m *VIPManager) Converge(logger *slog.Logger) {
+	m.mgrLock.Lock()
+	defer m.mgrLock.Unlock()
+	if m.dev == "" {
+		return
 	}
-	if err := DisableRPFilter(dev); err != nil {
-		return fmt.Errorf("failed to disable rp_filter on %s: %w", dev, err)
-	}
-	m.LocalAddr = boundAddr
-	m.PhyDev = link.Attrs().Index
-	logger.Info("Bound VIP manager to device", "device", dev, "index", m.PhyDev, "address", m.LocalAddr)
-	if m.desired != nil {
-		if err := m.reconcile(logger); err != nil {
-			return fmt.Errorf("failed to reconcile tunnels on %s: %w", dev, err)
+	devErr, ipipErr, sitErr := m.devErr, m.ipipErr, m.sitErr
+	addr, index, err := m.device(m.dev)
+	m.devErr = err
+	logOutcome(logger, "the bound device", devErr, err)
+	// Without an address (it may be about to get the next one) the tunnels stay.
+	if err == nil {
+		if addr != m.LocalAddr {
+			logger.Info("The bound device has another address", "device", m.dev, "was", m.LocalAddr, "address", addr)
 		}
+		m.LocalAddr, m.PhyDev = addr, index
 	}
-	return nil
+	if m.desired == nil {
+		return
+	}
+	logOutcome(logger, "the IPIP tunnels", ipipErr, m.reconcileIPIP(logger))
+	logOutcome(logger, "the tunnels of the IPv6 VIP", sitErr, m.reconcileSit(logger))
+}
+
+// logOutcome logs err unless the last outcome was the same, and the end of an error.
+func logOutcome(logger *slog.Logger, what string, last, err error) {
+	switch {
+	case err != nil && (last == nil || last.Error() != err.Error()):
+		logger.Error("Failed to converge; will retry", "what", what, "error", err)
+	case err == nil && last != nil:
+		logger.Info("Converged after a failure", "what", what)
+	}
 }
 
 // reconcile converges the IPIP tunnels on the desired fronts and returns their
-// error. It does the same for the sit tunnels, whose failure is only logged and
-// takes the IPv6 VIP out of AppliedVIPs: what the IPv4 VIP needs is then in place,
-// and must be recorded as such.
+// error. It does the same for the sit tunnels, whose failure is only logged: what the
+// IPv4 VIP needs is then in place. Either failure takes the VIP of its family out of
+// AppliedVIPs until Converge has repaired it.
 func (m *VIPManager) reconcile(logger *slog.Logger) error {
-	err := reconcileTunnels(m.ops, m.desired, m.LocalAddr, m.PhyDev, logger.With("kind", "ipip"))
+	err := m.reconcileIPIP(logger)
 	if serr := m.reconcileSit(logger); serr != nil {
 		logger.Error("Failed to reconcile the tunnels of the IPv6 VIP", "error", serr)
 	}
 	return err
+}
+
+func (m *VIPManager) reconcileIPIP(logger *slog.Logger) error {
+	m.ipipErr = reconcileTunnels(m.ops, m.desired, m.LocalAddr, m.PhyDev, logger.With("kind", "ipip"))
+	return m.ipipErr
 }
 
 // reconcileSit converges the sit tunnels on the desired fronts. While the node has
@@ -104,7 +152,8 @@ func (m *VIPManager) reconcileSit(logger *slog.Logger) error {
 	if !m.VIPv6.IsValid() {
 		have, err := m.sit.list()
 		if err != nil {
-			return fmt.Errorf("list tunnel links: %w", err)
+			m.sitErr = fmt.Errorf("list tunnel links: %w", err)
+			return m.sitErr
 		}
 		desired = nil
 		for _, r := range m.desired {
@@ -113,37 +162,24 @@ func (m *VIPManager) reconcileSit(logger *slog.Logger) error {
 			}
 		}
 	}
-	err := reconcileTunnels(m.sit, desired, m.LocalAddr, m.PhyDev, logger.With("kind", "sit"))
-	m.sitFailed = err != nil
-	return err
-}
-
-// RetrySit reconciles the tunnels of the IPv6 VIP again if that failed the last time, for
-// a cause that may have gone, as a missing sit module. The control plane sends the fronts
-// again only when they change or the agent reconnects.
-func (m *VIPManager) RetrySit(logger *slog.Logger) {
-	m.mgrLock.Lock()
-	defer m.mgrLock.Unlock()
-	if !m.sitFailed || !m.LocalAddr.IsValid() || m.desired == nil {
-		return
-	}
-	if err := m.reconcileSit(logger); err != nil {
-		logger.Warn("The tunnels of the IPv6 VIP still fail", "error", err)
-		return
-	}
-	logger.Info("The tunnels of the IPv6 VIP are in place after a retry")
+	m.sitErr = reconcileTunnels(m.sit, desired, m.LocalAddr, m.PhyDev, logger.With("kind", "sit"))
+	return m.sitErr
 }
 
 // AppliedVIPs returns the VIPs the node takes packets for: those put on the VIP
-// device, the IPv6 one only if the last reconcile of its tunnels succeeded.
+// device, each only if the last reconcile of its family's tunnels succeeded, and none
+// while the bound device is gone or has no address.
 func (m *VIPManager) AppliedVIPs() []netip.Addr {
 	m.mgrLock.Lock()
 	defer m.mgrLock.Unlock()
+	if m.devErr != nil {
+		return nil
+	}
 	var out []netip.Addr
-	if m.VIP.IsValid() {
+	if m.VIP.IsValid() && m.ipipErr == nil {
 		out = append(out, m.VIP.Addr())
 	}
-	if m.VIPv6.IsValid() && !m.sitFailed {
+	if m.VIPv6.IsValid() && m.sitErr == nil {
 		out = append(out, m.VIPv6.Addr())
 	}
 	return out
@@ -154,15 +190,20 @@ func (m *VIPManager) AppliedVIPs() []netip.Addr {
 // this package owns (see TunnelGroup): it reads the tunnels from the kernel, so
 // tunnels a previous run of the agent left for fronts no longer listed are
 // deleted, and a tunnel that already matches is kept (same ifindex, no decap
-// gap). Links it does not own are never touched.
-// The manager must be bound (BindToDevice) first.
+// gap). Links it does not own are never touched. Of two fronts with one MAC or address
+// only one gets a tunnel (uniqueFronts). What fails is returned, and tried again
+// by Converge. The manager must be bound (BindToDevice) first.
 func (m *VIPManager) UpdateRemote(remotes []RemoteInfo, logger *slog.Logger) error {
 	m.mgrLock.Lock()
 	defer m.mgrLock.Unlock()
 	if !m.LocalAddr.IsValid() {
 		return errors.New("VIP manager is not bound to a device")
 	}
-	m.desired = append([]RemoteInfo{}, remotes...)
+	var dropped []RemoteInfo
+	m.desired, dropped = uniqueFronts(remotes)
+	for _, r := range dropped {
+		logger.Warn("Duplicate front in remote list, skipped", "address", r.Address, "mac", net.HardwareAddr(r.MacAddress[:]).String())
+	}
 	return m.reconcile(logger)
 }
 
@@ -278,7 +319,7 @@ func (m *VIPManager) RemoveVIP(vip netip.Addr, logger *slog.Logger) error {
 		if err := reconcileTunnels(m.sit, nil, m.LocalAddr, m.PhyDev, logger.With("kind", "sit")); err != nil {
 			return fmt.Errorf("tunnels of the IPv6 VIP: %w", err)
 		}
-		m.sitFailed = false
+		m.sitErr = nil
 	}
 	return nil
 }

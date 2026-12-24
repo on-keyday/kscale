@@ -62,10 +62,10 @@ func emitPeering(w *Writer, s *PeeringSpec) {
 	w.Printf("// %s reconciles the %q->%q peering: derive the %s nodes that pass the\n", fn, s.Source, s.Target, s.Source)
 	w.Printf("// membership gate (running + bound + ServerID, or held: see peeringMembers) and push\n")
 	w.Printf("// them to every %s node via %s.%s on a tick and on node connect.\n", s.Target, s.Service, s.Method)
-	w.Printf("func %s(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {\n", fn)
+	w.Printf("func %s(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, dir string, logger *slog.Logger) {\n", fn)
 	w.Indented(func(w *Writer) {
 		w.Printf("var mu sync.Mutex\n")
-		w.Printf("members := newPeeringMembers(cache, logger)\n")
+		w.Printf("members := newPeeringMembers(cache, peeringMembersPath(dir, %q, %q), logger)\n", s.Source, s.Target)
 		w.Printf("mgrs := map[string]*stat.DestManager{}\n")
 		w.Printf("// seen: when each target (re)appeared, the start of its startup grace.\n")
 		w.Printf("seen := map[string]time.Time{}\n\n")
@@ -172,11 +172,12 @@ func emitPeering(w *Writer, s *PeeringSpec) {
 // control plane calls this one entry point, so a new `peering:` entry in
 // resource.yaml is live without a matching hand edit in cmd/controlplane.
 func emitStartPeerings(w *Writer, specs []PeeringSpec) {
-	w.Printf("// StartPeerings starts every peering controller declared in resource.yaml.\n")
-	w.Printf("func StartPeerings(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {\n")
+	w.Printf("// StartPeerings starts every peering controller declared in resource.yaml. dir is where\n")
+	w.Printf("// they keep their held members over a restart (see peeringMembersPath; \"\": they do not).\n")
+	w.Printf("func StartPeerings(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, dir string, logger *slog.Logger) {\n")
 	w.Indented(func(w *Writer) {
 		for i := range specs {
-			w.Printf("Peering%s%s(ctx, cache, broker, logger)\n", toCamelCase(specs[i].Source), toCamelCase(specs[i].Target))
+			w.Printf("Peering%s%s(ctx, cache, broker, dir, logger)\n", toCamelCase(specs[i].Source), toCamelCase(specs[i].Target))
 		}
 	})
 	w.Printf("}\n\n")

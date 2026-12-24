@@ -19,6 +19,9 @@ is"), so its restored value stays until the agent restarts. Nor is the deletion 
 - Only a node that was started (`node start`) starts again. A stopped one stays stopped.
 - A popcache node behind an l4lb needs both popcacheagent and netagent: a reboot
   removes the VIP and the tunnels as well.
+- netagent records the fronts even if a tunnel to one cannot be made, and tries that one
+  again every 10 seconds. An IPv6 VIP whose tunnels failed when it was pushed is not in the
+  record until it is pushed again.
 - Certificates and wasm binaries are read from the file store as they are at the
   restore. If popcache's default certificate or a wasm module is missing, the node does not
   start; the restore is tried again every `--restore-after`.

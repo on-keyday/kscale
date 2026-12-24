@@ -1174,7 +1174,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Membership-driven peering, every binding in resource.yaml's peering: section
 	// (popcache backends -> l4lb dest table; l4lb fronts -> popcache decap tunnels and
 	// -> workload decap allowlist). Generated, so a new binding needs no edit here.
-	reconcile.StartPeerings(ctx, statCache, broker, logger)
+	reconcile.StartPeerings(ctx, statCache, broker, *dataDir, logger)
 
 	// Drift detection: for each resource with an observed status, periodically diff
 	// the nodes' actual reported set against desired and warn + gauge on undesired

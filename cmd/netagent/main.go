@@ -17,7 +17,9 @@
 // tunnels carry an owner mark (netmgr.TunnelGroup) and every UpdateRemote
 // reconciles the kernel's marked tunnels against the pushed fronts, so a
 // restarted agent removes the tunnels of fronts dropped while it was down and
-// keeps the others as they are.
+// keeps the others as they are. It does so again every convergeInterval: the control
+// plane does not push what has not changed there, while the interface's address or a
+// tunnel may have changed here.
 package main
 
 import (
@@ -45,10 +47,20 @@ import (
 // It MUST match the control plane's --ca-domain (it forms this node's cert CommonName).
 var domain = "kscale.local"
 
+// vipManager is what netHooks uses of netmgr.VIPManager.
+type vipManager interface {
+	BindToDevice(dev string, logger *slog.Logger) error
+	UpdateRemote(remotes []netmgr.RemoteInfo, logger *slog.Logger) error
+	UpdateVIP(vip netip.Prefix, logger *slog.Logger) error
+	RemoveVIP(vip netip.Addr, logger *slog.Logger) error
+	AppliedVIPs() []netip.Addr
+	Converge(logger *slog.Logger)
+}
+
 // netHooks implements dataplane.Hooks over a netmgr.VIPManager.
 type netHooks struct {
 	logger      *slog.Logger
-	mgr         *netmgr.VIPManager
+	mgr         vipManager
 	lc          *stat.AppLifecycle
 	promMetrics *stat.PromMetrics
 
@@ -119,7 +131,7 @@ func (h *netHooks) RemoveVip(v netip.Addr) error {
 }
 
 // BindInterface arms the tunnels on iface, then applies the fronts that arrived
-// before it.
+// before it. It fails only if iface cannot be bound (see applyRemotes).
 func (h *netHooks) BindInterface(iface string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -133,11 +145,20 @@ func (h *netHooks) BindInterface(iface string) error {
 	// nil until the first UpdateRemote; an empty list received before the
 	// bind is still applied, so the tunnels a previous run left are removed.
 	if h.remotes != nil {
-		if err := h.mgr.UpdateRemote(h.remotes, h.logger); err != nil {
-			return fmt.Errorf("net: tunnels: %w", err)
-		}
+		h.applyRemotes()
 	}
 	return nil
+}
+
+// applyRemotes makes the tunnels of h.remotes. A failure is no error of the push that
+// led here: the fronts are known, and what is missing is tried again every
+// convergeInterval. As an error it would keep the push out of the checkpoint, and the
+// control plane would send UpdateRemote every 3 s and BindInterface never again. The
+// control plane sees it by the VIP that is missing in Stats.
+func (h *netHooks) applyRemotes() {
+	if err := h.mgr.UpdateRemote(h.remotes, h.logger); err != nil {
+		h.logger.Error("Failed to set up the tunnels; will retry", "error", err)
+	}
 }
 
 // UpdateRemote keeps one tunnel per l4lb front and VIP family (peering l4lb -> net):
@@ -156,24 +177,23 @@ func (h *netHooks) UpdateRemote(remotes []stat.DestEntry) error {
 	if h.iface == "" {
 		return nil
 	}
-	if err := h.mgr.UpdateRemote(infos, h.logger); err != nil {
-		return fmt.Errorf("net: tunnels: %w", err)
-	}
+	h.applyRemotes()
 	return nil
 }
 
-// sitRetryInterval is how often tunnels of the IPv6 VIP that failed are tried again.
-const sitRetryInterval = time.Minute
+// convergeInterval is how often the tunnels are compared with the kernel's. After a
+// change of the interface's address the VIP is not served for up to this long.
+const convergeInterval = 10 * time.Second
 
-func (h *netHooks) retrySit(ctx context.Context) {
-	t := time.NewTicker(sitRetryInterval)
+func (h *netHooks) keepConverged(ctx context.Context) {
+	t := time.NewTicker(convergeInterval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.mgr.RetrySit(h.logger)
+			h.mgr.Converge(h.logger)
 		}
 	}
 }
@@ -218,7 +238,7 @@ func main() {
 	defer stop()
 
 	hooks := newNetHooks(logger)
-	safe.Go(logger, "net-retry-sit", func() { hooks.retrySit(ctx) })
+	safe.Go(logger, "net-converge", func() { hooks.keepConverged(ctx) })
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,
 		DataDir:      *dataDir,

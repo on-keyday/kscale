@@ -16,6 +16,30 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ownNetns runs the rest of the test in a network namespace of its own, or skips it.
+// KSCALE_BPF_TEST is what the runner of the privileged tests sets.
+func ownNetns(t *testing.T) {
+	t.Helper()
+	if os.Getenv("KSCALE_NETNS_TEST") != "1" && os.Getenv("KSCALE_BPF_TEST") != "1" {
+		t.Skip("set KSCALE_NETNS_TEST=1 under `unshare -rn` (needs CAP_NET_ADMIN, ipip, sit)")
+	}
+	runtime.LockOSThread()
+	home, err := netns.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns, err := netns.New() // and enters it
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = netns.Set(home)
+		home.Close()
+		ns.Close()
+		runtime.UnlockOSThread()
+	})
+}
+
 // TestUpdateRemoteAcrossRestart drives the real VIPManager.UpdateRemote against
 // the kernel: one IPIP decap tunnel per front (the setup the l4lb -> net
 // peering reconcile pushes), reconciled against the kernel's own list, so a
@@ -28,9 +52,7 @@ import (
 //
 //	unshare -rn env KSCALE_NETNS_TEST=1 go test -run TestUpdateRemote ./netmgr/
 func TestUpdateRemoteAcrossRestart(t *testing.T) {
-	if os.Getenv("KSCALE_NETNS_TEST") != "1" {
-		t.Skip("set KSCALE_NETNS_TEST=1 under `unshare -rn` (needs CAP_NET_ADMIN + ipip)")
-	}
+	ownNetns(t)
 	logger := discard()
 
 	// A veth stands in for the physical NIC the VIP manager binds the tunnels to.
@@ -79,7 +101,10 @@ func TestUpdateRemoteAcrossRestart(t *testing.T) {
 		t.Fatalf("A: %d marked tunnels, want 2: %v", len(got), got)
 	}
 	r1Index := linkIndex(t, tunnelName(macR1))
-	t.Logf("r1 tunnel IFLA_LINK as read back: %d (bound dev %d)", mustLink(t, tunnelName(macR1)).Attrs().ParentIndex, a.PhyDev)
+	// Why planTunnels does not compare the parent.
+	if p := mustLink(t, tunnelName(macR1)).Attrs().ParentIndex; p != 0 {
+		t.Fatalf("A: r1's tunnel reads back with parent %d, want 0 (bound device %d)", p, a.PhyDev)
+	}
 
 	// The agent restarts: a new manager with empty memory; r2 left the
 	// desired set while it was down.
@@ -146,26 +171,41 @@ func TestUpdateRemoteAcrossRestart(t *testing.T) {
 		t.Fatalf("B: legacy tunnel was recreated instead of adopted")
 	}
 
-	// The bound device's address changes: rebinding recreates the tunnels on
-	// the new local address.
+	// Someone deletes one tunnel and sets the other down: without a push, the next
+	// Converge repairs both.
+	if err := netlink.LinkDel(mustLink(t, tunnelName(macR1b))); err != nil {
+		t.Fatal(err)
+	}
+	if err := netlink.LinkSetDown(mustLink(t, tunnelName(macR2))); err != nil {
+		t.Fatal(err)
+	}
+	b.Converge(logger)
+	if got := markedTunnels(t); len(got) != 2 || mustLink(t, tunnelName(macR2)).Attrs().Flags&net.FlagUp == 0 {
+		t.Fatalf("B: not repaired: %v", got)
+	}
+
+	// The bound device's address changes: Converge recreates the tunnels on the new
+	// local address, and leaves them while the device has none.
 	newLocal := netip.MustParseAddr("198.51.100.3")
 	if err := netlink.AddrDel(phys, addr); err != nil {
 		t.Fatalf("AddrDel: %v", err)
+	}
+	b.Converge(logger)
+	if got := markedTunnels(t); len(got) != 2 {
+		t.Fatalf("B: without an address: marked tunnels %v, want 2", got)
 	}
 	addr2, _ := netlink.ParseAddr(newLocal.String() + "/24")
 	if err := netlink.AddrAdd(phys, addr2); err != nil {
 		t.Fatalf("AddrAdd: %v", err)
 	}
-	if err := b.BindToDevice("kphys", logger); err != nil {
-		t.Fatalf("B: rebind: %v", err)
-	}
+	b.Converge(logger)
 	got = markedTunnels(t)
 	if len(got) != 2 {
-		t.Fatalf("B: after rebind marked tunnels %v, want 2", got)
+		t.Fatalf("B: after the address change marked tunnels %v, want 2", got)
 	}
 	for _, l := range got {
 		if local := l.(*netlink.Iptun).Local; !local.Equal(net.IP(newLocal.AsSlice())) {
-			t.Fatalf("B: after rebind %s has local %v, want %v", l.Attrs().Name, local, newLocal)
+			t.Fatalf("B: after the address change %s has local %v, want %v", l.Attrs().Name, local, newLocal)
 		}
 	}
 
@@ -213,22 +253,7 @@ func linkIndex(t *testing.T, name string) int { return mustLink(t, name).Attrs()
 // leave the IPIP ones alone. Run like TestUpdateRemoteAcrossRestart (needs the sit
 // module too).
 func TestVIPFamilies(t *testing.T) {
-	if os.Getenv("KSCALE_NETNS_TEST") != "1" {
-		t.Skip("set KSCALE_NETNS_TEST=1 under `unshare -rn` (needs CAP_NET_ADMIN + ipip + sit)")
-	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	home, err := netns.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer home.Close()
-	ns, err := netns.New() // and enters it
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ns.Close()
-	defer func() { _ = netns.Set(home) }()
+	ownNetns(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -347,12 +372,12 @@ func TestVIPFamilies(t *testing.T) {
 		t.Fatal("UpdateVIP says nothing of the missing tunnel")
 	}
 	// A retry puts them there once the kernel can, without a push.
-	m.RetrySit(discard())
+	m.Converge(discard())
 	if got := m.AppliedVIPs(); len(got) != 0 {
 		t.Fatalf("applied VIPs %v after a retry that failed", got)
 	}
 	m.sit = sit
-	m.RetrySit(discard())
+	m.Converge(discard())
 	if got := m.AppliedVIPs(); len(got) != 1 || got[0] != a || len(sits()) != 2 {
 		t.Fatalf("after the retry: applied VIPs %v, %d sit tunnels", got, len(sits()))
 	}

@@ -18,9 +18,9 @@ import (
 // PeeringPopcacheL4Lb reconciles the "popcache"->"l4lb" peering: derive the popcache nodes that pass the
 // membership gate (running + bound + ServerID, or held: see peeringMembers) and push
 // them to every l4lb node via DataplaneService.UpdateDestinations on a tick and on node connect.
-func PeeringPopcacheL4Lb(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {
+func PeeringPopcacheL4Lb(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, dir string, logger *slog.Logger) {
 	var mu sync.Mutex
-	members := newPeeringMembers(cache, logger)
+	members := newPeeringMembers(cache, peeringMembersPath(dir, "popcache", "l4lb"), logger)
 	mgrs := map[string]*stat.DestManager{}
 	// seen: when each target (re)appeared, the start of its startup grace.
 	seen := map[string]time.Time{}
@@ -100,9 +100,9 @@ func PeeringPopcacheL4Lb(ctx context.Context, cache DestStatSource, broker *dpbr
 // PeeringL4LbNet reconciles the "l4lb"->"net" peering: derive the l4lb nodes that pass the
 // membership gate (running + bound + ServerID, or held: see peeringMembers) and push
 // them to every net node via DataplaneService.UpdateRemote on a tick and on node connect.
-func PeeringL4LbNet(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {
+func PeeringL4LbNet(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, dir string, logger *slog.Logger) {
 	var mu sync.Mutex
-	members := newPeeringMembers(cache, logger)
+	members := newPeeringMembers(cache, peeringMembersPath(dir, "l4lb", "net"), logger)
 	mgrs := map[string]*stat.DestManager{}
 	// seen: when each target (re)appeared, the start of its startup grace.
 	seen := map[string]time.Time{}
@@ -175,9 +175,9 @@ func PeeringL4LbNet(ctx context.Context, cache DestStatSource, broker *dpbroker.
 // PeeringL4LbWorkload reconciles the "l4lb"->"workload" peering: derive the l4lb nodes that pass the
 // membership gate (running + bound + ServerID, or held: see peeringMembers) and push
 // them to every workload node via DataplaneService.UpdateRemote on a tick and on node connect.
-func PeeringL4LbWorkload(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {
+func PeeringL4LbWorkload(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, dir string, logger *slog.Logger) {
 	var mu sync.Mutex
-	members := newPeeringMembers(cache, logger)
+	members := newPeeringMembers(cache, peeringMembersPath(dir, "l4lb", "workload"), logger)
 	mgrs := map[string]*stat.DestManager{}
 	// seen: when each target (re)appeared, the start of its startup grace.
 	seen := map[string]time.Time{}
@@ -247,11 +247,12 @@ func PeeringL4LbWorkload(ctx context.Context, cache DestStatSource, broker *dpbr
 	}()
 }
 
-// StartPeerings starts every peering controller declared in resource.yaml.
-func StartPeerings(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, logger *slog.Logger) {
-	PeeringPopcacheL4Lb(ctx, cache, broker, logger)
-	PeeringL4LbNet(ctx, cache, broker, logger)
-	PeeringL4LbWorkload(ctx, cache, broker, logger)
+// StartPeerings starts every peering controller declared in resource.yaml. dir is where
+// they keep their held members over a restart (see peeringMembersPath; "": they do not).
+func StartPeerings(ctx context.Context, cache DestStatSource, broker *dpbroker.Broker, dir string, logger *slog.Logger) {
+	PeeringPopcacheL4Lb(ctx, cache, broker, dir, logger)
+	PeeringL4LbNet(ctx, cache, broker, dir, logger)
+	PeeringL4LbWorkload(ctx, cache, broker, dir, logger)
 }
 
 func pushUpdateDestinations(ctx context.Context, p *peer.Peer, dests []stat.DestEntry, logger *slog.Logger) error {

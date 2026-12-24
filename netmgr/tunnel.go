@@ -2,6 +2,7 @@ package netmgr
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ const TunnelGroup uint32 = 107
 type tunnel struct {
 	Name   string
 	Index  int
-	Local  netip.Addr // invalid when the tunnel has no fixed local address
+	Local  netip.Addr // 0.0.0.0 when the tunnel has no fixed local address
 	Remote netip.Addr
 	Group  uint32
 }
@@ -76,48 +77,53 @@ type tunnelPlan struct {
 	Del  []tunnel
 	Keep []tunnel
 	Add  []RemoteInfo
-	// Dropped are desired entries that repeat another entry's name (MAC) or
-	// remote address; the kernel holds one IPIP tunnel per (local, remote),
-	// so only one is applied.
-	Dropped []RemoteInfo
 }
 
-// planTunnels diffs the kernel's IPIP links (actual) against the desired
-// fronts for a manager bound to local. Only owned links are deleted or kept.
-// Where two desired entries share a MAC or an address, the one with the
-// lowest (address, MAC) is applied.
-// An owned tunnel is kept as is when its name, local and remote all match a
-// desired front; one whose local or remote differ (local address changed, or
-// the front's address changed under the same MAC) is deleted and recreated,
-// and one whose name is not desired (front gone, or the same address now
-// under a different MAC) is deleted. Deletions run before creations so a new
-// tunnel can take a (local, remote) pair a deleted one held: the kernel
-// refuses a second IPIP tunnel with the same pair regardless of name.
-func planTunnels(actual []tunnel, desired []RemoteInfo, local netip.Addr) tunnelPlan {
-	var p tunnelPlan
-	// Sorted so which of two entries sharing an address wins does not depend
-	// on the push's order (else alternating pushes would flap the tunnel).
-	sorted := append([]RemoteInfo(nil), desired...)
+// uniqueFronts returns fronts sorted by (address, MAC), without those that repeat the name
+// (MAC) or the address of an earlier one: the kernel holds one tunnel of a kind per
+// (local, remote). Sorted so that which one stays does not depend on the push's order
+// (else alternating pushes would flap the tunnel).
+func uniqueFronts(fronts []RemoteInfo) (unique, dropped []RemoteInfo) {
+	sorted := make([]RemoteInfo, 0, len(fronts))
+	for _, r := range fronts {
+		r.Address = r.Address.Unmap()
+		sorted = append(sorted, r)
+	}
 	sort.SliceStable(sorted, func(i, j int) bool {
-		if c := sorted[i].Address.Unmap().Compare(sorted[j].Address.Unmap()); c != 0 {
+		if c := sorted[i].Address.Compare(sorted[j].Address); c != 0 {
 			return c < 0
 		}
 		return bytes.Compare(sorted[i].MacAddress[:], sorted[j].MacAddress[:]) < 0
 	})
-	want := make(map[string]RemoteInfo, len(desired))
-	seenAddr := make(map[netip.Addr]bool, len(desired))
-	var order []string
+	unique = make([]RemoteInfo, 0, len(sorted))
+	seenMAC, seenAddr := map[[6]byte]bool{}, map[netip.Addr]bool{}
 	for _, r := range sorted {
-		name := tunnelName(r.MacAddress)
-		addr := r.Address.Unmap()
-		if _, dup := want[name]; dup || seenAddr[addr] {
-			p.Dropped = append(p.Dropped, r)
+		if seenMAC[r.MacAddress] || seenAddr[r.Address] {
+			dropped = append(dropped, r)
 			continue
 		}
-		r.Address = addr
-		want[name] = r
-		seenAddr[addr] = true
-		order = append(order, name)
+		seenMAC[r.MacAddress], seenAddr[r.Address] = true, true
+		unique = append(unique, r)
+	}
+	return unique, dropped
+}
+
+// planTunnels diffs the kernel's links of one kind (actual) against the desired
+// fronts (no duplicates: see uniqueFronts) for a manager bound to local. Only owned
+// links are deleted or kept.
+// An owned tunnel is kept as is when its name, local and remote all match a
+// desired front; one whose local or remote differ (local address changed, or
+// the front's address changed under the same MAC) is deleted and recreated,
+// and one whose name is not desired (front gone, or the same address now
+// under a different MAC) is deleted. TTL and path MTU discovery are not compared:
+// they are for sending, and these tunnels only receive. Deletions run before
+// creations so a new tunnel can take a (local, remote) pair a deleted one held: the
+// kernel refuses a second IPIP tunnel with the same pair regardless of name.
+func planTunnels(actual []tunnel, desired []RemoteInfo, local netip.Addr) tunnelPlan {
+	var p tunnelPlan
+	want := make(map[string]RemoteInfo, len(desired))
+	for _, r := range desired {
+		want[tunnelName(r.MacAddress)] = r
 	}
 	kept := make(map[string]bool, len(desired))
 	for _, t := range actual {
@@ -132,9 +138,9 @@ func planTunnels(actual []tunnel, desired []RemoteInfo, local netip.Addr) tunnel
 		}
 		p.Del = append(p.Del, t)
 	}
-	for _, name := range order {
-		if !kept[name] {
-			p.Add = append(p.Add, want[name])
+	for _, r := range desired {
+		if !kept[tunnelName(r.MacAddress)] {
+			p.Add = append(p.Add, r)
 		}
 	}
 	return p
@@ -167,9 +173,6 @@ func reconcileTunnels(ops tunnelOps, desired []RemoteInfo, local netip.Addr, par
 		return fmt.Errorf("list tunnel links: %w", err)
 	}
 	p := planTunnels(actual, desired, local)
-	for _, r := range p.Dropped {
-		logger.Warn("Duplicate front in remote list, skipped", "address", r.Address, "mac", net.HardwareAddr(r.MacAddress[:]).String())
-	}
 	var errs []error
 	for _, t := range p.Del {
 		if err := ops.del(t); err != nil {
@@ -215,7 +218,11 @@ func reconcileTunnels(ops tunnelOps, desired []RemoteInfo, local netip.Addr, par
 		}
 		logger.Info("Created iptun link", "link", name, "remote", r.Address, "local", local)
 	}
-	logger.Info("Reconciled iptun links", "kept", len(p.Keep), "added", len(p.Add), "deleted", len(p.Del), "errors", len(errs))
+	level := slog.LevelInfo
+	if len(p.Add)+len(p.Del) == 0 || len(errs) > 0 {
+		level = slog.LevelDebug // the caller has the errors
+	}
+	logger.Log(context.Background(), level, "Reconciled iptun links", "kept", len(p.Keep), "added", len(p.Add), "deleted", len(p.Del), "errors", len(errs))
 	return errors.Join(errs...)
 }
 

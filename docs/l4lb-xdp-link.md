@@ -31,15 +31,16 @@ The VIP needs more than the program: each node behind the l4lb takes its packets
 while the control plane lists the l4lb as a front (netagent's tunnel, workloadagent's
 allowlist). It lists an l4lb for 10 minutes after it last reported a running balancer,
 whether dpagent restarts, stays down or fails to start the balancer. An l4lb that reports
-`Stopped` is taken out within seconds.
+`Stopped` is taken out within seconds. A restart of the control plane begins the 10
+minutes anew: it keeps the list in `peering.l4lb-*.json` in its data directory. If such a
+file is lost, the l4lbs that have not reported since the restart are not listed.
 
 The VIP is then not served by this l4lb, although its program is still there:
 
 - from 10 minutes after dpagent went away, until the balancer runs again;
-- if the control plane restarted while dpagent was away (it keeps the list in memory):
-  from when the nodes have reconnected if another l4lb is up, otherwise from 10 minutes
-  after that. When the balancer starts, it also has no popcache backends for about 5
-  seconds; ports with a route are not affected by that part.
+- if the control plane restarted while dpagent was away: for about 5 seconds from when the
+  balancer starts, because it has no popcache backends yet. Ports with a route are not
+  affected.
 
 To take an l4lb out of service, give `node stop` and wait until `node list` says
 `Stopped`, and a few seconds more, before you stop dpagent. Otherwise it stays listed for

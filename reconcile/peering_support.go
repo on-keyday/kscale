@@ -5,12 +5,22 @@
 package reconcile
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/on-keyday/kscale/consts"
+	"github.com/on-keyday/kscale/internal/privfile"
 	"github.com/on-keyday/kscale/peer"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/stat"
@@ -69,7 +79,7 @@ func destFromBatch(batch *pbstat.StatBatch) (stat.DestEntry, error) {
 // back; what an l4lb forwards meanwhile is lost at the nodes without their tunnel to it.
 // The price is small: for this long after an l4lb is gone, the nodes still decapsulate
 // packets from its address. (memberHold, 20s, is short because a pool member that died
-// is sent connections.)
+// is sent connections.) A start of the control plane begins it anew (peeringMembersPath).
 const peeringHold = 10 * time.Minute
 
 // peeringMembers gives a peering controller the entries of its nodes: those that pass
@@ -84,6 +94,10 @@ type peeringMembers struct {
 	logger *slog.Logger
 	now    func() time.Time
 	last   map[string]peeringMember // by CommonName; agentlessDatapath only
+
+	path       string // where last outlives the control plane ("": it does not)
+	saved      []byte // what path has
+	saveFailed bool
 }
 
 type peeringMember struct {
@@ -92,8 +106,102 @@ type peeringMember struct {
 	at     time.Time // when it last passed the gate
 }
 
-func newPeeringMembers(cache DestStatSource, logger *slog.Logger) *peeringMembers {
-	return &peeringMembers{cache: cache, logger: logger, now: time.Now, last: map[string]peeringMember{}}
+func newPeeringMembers(cache DestStatSource, path string, logger *slog.Logger) *peeringMembers {
+	m := &peeringMembers{cache: cache, logger: logger, now: time.Now, last: map[string]peeringMember{}, path: path}
+	m.load()
+	return m
+}
+
+// peeringMembersPath is the file in the control plane's data directory with the members
+// of a peering whose sources are held (agentlessDatapath). Without it a restarted control
+// plane knows only the sources that have reported since, and the first set it sends takes
+// the others away from the targets: net deletes their tunnels, workload stops
+// taking their packets, although they forward. "" for the other peerings, and without a dir.
+func peeringMembersPath(dir, source, target string) string {
+	if dir == "" || !agentlessDatapath[source] {
+		return ""
+	}
+	return filepath.Join(dir, "peering."+source+"-"+target+".json")
+}
+
+// savedPeering is the content of that file: observed state, which the agents report
+// again. A file that is lost or refused costs what is described above, nothing more.
+type savedPeering struct {
+	Version int                    `json:"version"`
+	Members map[string]savedMember `json:"members"` // by CommonName
+}
+
+type savedMember struct {
+	DpType   string     `json:"dp_type"`
+	ServerID uint32     `json:"server_id"`
+	MAC      string     `json:"mac"`
+	IP       netip.Addr `json:"ip"`
+}
+
+const savedPeeringVersion = 1
+
+func (m *peeringMembers) load() {
+	if m.path == "" {
+		return
+	}
+	privfile.RemoveTemps(m.path)
+	f, err := privfile.Open(m.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var raw []byte
+	if err == nil {
+		raw, err = io.ReadAll(f)
+		f.Close()
+	}
+	var s savedPeering
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+	if err == nil && s.Version != savedPeeringVersion {
+		err = fmt.Errorf("version %d, want %d", s.Version, savedPeeringVersion)
+	}
+	if err != nil {
+		m.logger.Warn("peering: the members from before the restart are not known", "path", m.path, "error", err)
+		return
+	}
+	m.saved = raw
+	for cn, e := range s.Members {
+		mac, err := net.ParseMAC(e.MAC)
+		if err != nil || !e.IP.IsValid() || e.ServerID == 0 {
+			m.logger.Warn("peering: a member from before the restart is unusable", "path", m.path, "node", cn, "member", e)
+			continue
+		}
+		// Held from now on: its agent has had no control plane to report to.
+		m.last[cn] = peeringMember{dpType: e.DpType, entry: stat.DestEntry{ServerID: e.ServerID, HardwareAddr: mac, IPAddr: e.IP}, at: m.now()}
+	}
+}
+
+// save writes last if its members or their addresses changed. One that fails is tried
+// again with the next pass.
+func (m *peeringMembers) save() {
+	if m.path == "" {
+		return
+	}
+	s := savedPeering{Version: savedPeeringVersion, Members: map[string]savedMember{}}
+	for cn, l := range m.last {
+		s.Members[cn] = savedMember{DpType: l.dpType, ServerID: l.entry.ServerID, MAC: l.entry.HardwareAddr.String(), IP: l.entry.IPAddr}
+	}
+	raw, err := json.Marshal(s) // sorts the keys
+	if err == nil && bytes.Equal(raw, m.saved) || len(m.last) == 0 && m.saved == nil {
+		return
+	}
+	if err == nil {
+		err = privfile.WriteDurable(m.path, raw, 0o600)
+	}
+	if err == nil {
+		m.saved, m.saveFailed = raw, false
+		return
+	}
+	if !m.saveFailed {
+		m.logger.Error("peering: members not saved; a restart of the control plane would forget them", "path", m.path, "error", err)
+	}
+	m.saveFailed = true
 }
 
 // entry returns cn's entry, or why it has none.
@@ -161,6 +269,7 @@ func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.D
 		out = append(out, h)
 	}
 	slices.SortFunc(out, func(a, b stat.DestEntry) int { return cmp.Compare(a.ServerID, b.ServerID) })
+	m.save()
 	return out
 }
 

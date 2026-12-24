@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -120,7 +121,7 @@ func TestPeeringOverAnL4lbAgentRestart(t *testing.T) {
 	cache.report(peerL1, 1, consts.AppStatusRunning)
 	cache.report(peerL2, 2, consts.AppStatusRunning) // stays: an empty set waits for the startup grace
 	cache.report(peerPop, 7, consts.AppStatusRunning)
-	StartPeerings(t.Context(), cache, b, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	StartPeerings(t.Context(), cache, b, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	// Every connect runs a pass of each controller before it returns.
 	pass := func() { servePeeringAgent(t, b, "dns", "d1.dns.dp.system.example", &peerAgent{}) }
 	leave := func(dpType, cn string) {
@@ -167,7 +168,7 @@ func TestPeeringMembersHold(t *testing.T) {
 	var cache *peerStats
 	setup := func(t *testing.T) *peeringMembers {
 		cache = &peerStats{m: map[string]*pbstat.StatBatch{}}
-		m := newPeeringMembers(cache, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		m := newPeeringMembers(cache, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
 		m.now = func() time.Time { return now }
 		cache.report(peerL1, 1, consts.AppStatusRunning)
 		cache.report(peerPop, 7, consts.AppStatusRunning)
@@ -260,5 +261,79 @@ func TestPeeringEmptySetReachesANewTarget(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("an empty first set was pushed %d times, want once", n)
+	}
+}
+
+// The control plane restarts with two l4lbs. Of these one has reported when the first node
+// connects, or none: the nodes are sent both, and lose neither their tunnel nor their
+// allowlist entry. One that stopped is forgotten for good.
+func TestPeeringOverAControlPlaneRestart(t *testing.T) {
+	const peerWl = "p1.workload.dp.system.example"
+	dir := t.TempDir()
+	// start is a control plane's life: the l4lbs in running report before a node connects.
+	start := func(running map[string]consts.AppStatus, want ...string) {
+		t.Helper()
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		b, cache := dpbroker.New(), &peerStats{m: map[string]*pbstat.StatBatch{}}
+		for cn, st := range running {
+			cache.report(cn, map[string]int{peerL1: 1, peerL2: 2}[cn], st)
+		}
+		StartPeerings(ctx, cache, b, dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		for _, cn := range []string{peerL1, peerL2} {
+			if _, ok := running[cn]; ok {
+				servePeeringAgent(t, b, "l4lb", cn, &peerAgent{})
+			}
+		}
+		net, wl := &peerAgent{}, &peerAgent{}
+		servePeeringAgent(t, b, "net", peerNet, net)
+		servePeeringAgent(t, b, "workload", peerWl, wl)
+		net.want(t, fmt.Sprintf("net, %v", running), want...)
+		wl.want(t, fmt.Sprintf("workload, %v", running), want...)
+	}
+	const run, stopped = consts.AppStatusRunning, consts.AppStatusStopped
+	start(map[string]consts.AppStatus{peerL1: run, peerL2: run}, "1,2")
+	start(map[string]consts.AppStatus{peerL1: run}, "1,2")
+	start(nil, "1,2")
+	start(map[string]consts.AppStatus{peerL1: run, peerL2: stopped}, "1")
+	start(nil, "1")
+}
+
+// A file that cannot be used costs the memory, not the start; the next change replaces it.
+func TestPeeringMembersFile(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if p := peeringMembersPath("/d", "popcache", "l4lb"); p != "" {
+		t.Errorf("popcache is not held, but has the file %s", p)
+	}
+	path := peeringMembersPath(t.TempDir(), "l4lb", "net")
+	for _, c := range []struct {
+		name, content string
+		perm          os.FileMode
+		members       int
+	}{
+		{"damaged", `{"version":1,`, 0o600, 0},
+		{"another version", `{"version":2,"members":{"a":{"dp_type":"l4lb","server_id":1,"mac":"02:00:00:00:00:01","ip":"198.51.100.1"}}}`, 0o600, 0},
+		{"one of two without a MAC", `{"version":1,"members":{"a":{"dp_type":"l4lb","server_id":2,"mac":"","ip":"198.51.100.2"},"` + peerL1 + `":{"dp_type":"l4lb","server_id":1,"mac":"02:00:00:00:00:01","ip":"198.51.100.1"}}}`, 0o600, 1},
+		{"readable by others", `{"version":1,"members":{"a":{"dp_type":"l4lb","server_id":1,"mac":"02:00:00:00:00:01","ip":"198.51.100.1"}}}`, 0o644, 0},
+	} {
+		if err := os.WriteFile(path, []byte(c.content), c.perm); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, c.perm); err != nil {
+			t.Fatal(err)
+		}
+		cache := &peerStats{m: map[string]*pbstat.StatBatch{}}
+		m := newPeeringMembers(cache, path, logger)
+		if len(m.last) != c.members {
+			t.Errorf("%s: members %v, want %d", c.name, m.last, c.members)
+		}
+		cache.report(peerL1, 1, consts.AppStatusRunning)
+		m.entries("l4lb", l4Peers(t, peerL1))
+		if again := newPeeringMembers(cache, path, logger); len(again.last) != 1 {
+			t.Errorf("%s: not replaced: %v", c.name, again.last)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
