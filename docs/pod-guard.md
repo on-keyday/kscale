@@ -50,4 +50,9 @@ Every pod that is created on the node does the same for the others. Run the comm
 - from a timer, on a node where pods are seldom created.
 
 If the node's CNI config sets `dataDir`, give the same directory as `-data-dir`: the lock that
-keeps the command apart from a pod being created or deleted is there.
+keeps the command apart from a pod being created or deleted is there. With another one, a pod
+created at the same moment can lose its guard; the next run puts it back.
+
+A `kscale-cni` from before `ensure-guards` does not see that a guard is another build's. Going
+back to one leaves the newer programs on the pods that run. To get its own back, remove the
+files in `/sys/fs/bpf/kscale-cni/guard` and create a pod: until then the pods have no guard.
