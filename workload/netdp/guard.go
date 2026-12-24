@@ -19,8 +19,8 @@ import (
 //
 // It sees less than podnet.CheckGuard, which needs root: with CAP_NET_ADMIN the
 // kernel gives the IDs of what is attached, not the programs. So any program
-// behind netdp's own on the ingress, and any on the egress, where netdp attaches
-// none, counts as the guard. Which program it is, kscale-cni ensure-guards checks.
+// behind netdp's own (the egress program on the ingress, the local port gate on the
+// egress) counts as the guard. Which program it is, kscale-cni ensure-guards checks.
 //
 // A veth that is not up is left out: the plugin attaches the guard before it
 // brings the veth up. The error lists what could not be looked at.
@@ -68,7 +68,13 @@ func (d *Datapath) guardedLocked(veth string, ifindex int, attach ebpf.AttachTyp
 		return false, nil
 	}
 	own := d.vethLinks[veth]
-	if own == nil || attach != ebpf.AttachTCXIngress {
+	if attach == ebpf.AttachTCXEgress {
+		own = nil
+		if g := d.gates[veth]; g != nil && g.ifindex == ifindex {
+			own = g.link
+		}
+	}
+	if own == nil {
 		return true, nil
 	}
 	info, err := own.Info()

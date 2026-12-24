@@ -32,7 +32,9 @@ const BPFFSRoot = "/sys/fs/bpf"
 //   - <veth>_fwd: the no-forward program (NewNoForwardProgram) on the veth's tcx
 //     egress, toward the pod: nothing the node routes from another interface
 //     reaches the pod (one-way traffic from the LAN where the node forwards),
-//     with or without workloadagent. netdp attaches nothing there.
+//     with or without workloadagent. netdp attaches its local port gate
+//     (NewLocalGateProgram) at the head of that chain for some pods; it passes
+//     what it does not drop on to this one.
 var GuardPinDir = filepath.Join(BPFFSRoot, "kscale-cni", "guard")
 
 // Program names of the pod guard (bpftool net show).

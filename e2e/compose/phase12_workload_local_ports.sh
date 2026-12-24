@@ -25,6 +25,8 @@
 #     shows in the agent's log and as ksdk_workload_pod_guard_missing 2 within
 #     60 s; kscale-cni ensure-guards puts the guard back and the metric returns
 #     to 0; a second run finds nothing to repair;
+#   - with uid= on the entry only that user of the node gets an answer from
+#     127.0.0.1:18090, and nobody reaches the pod's own address past the relay;
 #   - podnet's privileged unit tests (the fence program's verdicts, the pinned
 #     guard at the tail of the tcx chain, EnsureGuards healing and
 #     replacing the program of another build) pass in the node;
@@ -88,10 +90,13 @@ must --resource interface --op apply --node $WL --interface eth0
 
 CLIENT_IP=$(ex client "hostname -i" | tr -d '\r' | cut -d' ' -f1)
 echo "=== container apply: busybox httpd :8080 (local_ports tcp:$HOSTPORT:8080) and :$VIPPORT (VIP), network pod (no datapath object yet) ==="
-must --resource container --op apply --name lp --node workload/node1 \
-	--image docker.io/library/busybox:1.37 --restart always --network pod --local-ports tcp:$HOSTPORT:8080 --ports tcp:$VIPPORT \
-	--egress "udp:$CLIENT_IP/32:9999" \
-	--command '["sh","-c","mkdir -p /www && echo local-ok > /www/index.html && httpd -p '$VIPPORT' -h /www && exec httpd -f -p 8080 -h /www"]'
+apply_lp() { # $1 local_ports
+	must --resource container --op apply --name lp --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --network pod --local-ports "$1" --ports tcp:$VIPPORT \
+		--egress "udp:$CLIENT_IP/32:9999" \
+		--command '["sh","-c","mkdir -p /www && echo local-ok > /www/index.html && httpd -p '$VIPPORT' -h /www && exec httpd -f -p 8080 -h /www"]'
+}
+apply_lp tcp:$HOSTPORT:8080
 waitlog 'localport: not published.*container=lp .*local_ports not published' "the fail-closed report"
 closed_ok=1
 if listening; then echo "FAIL: :$HOSTPORT listens before the datapath fences the pod" >&2; closed_ok=0; fi
@@ -213,10 +218,13 @@ echo "forwarded path blocked: $([ $fwd_ok -eq 1 ] && echo yes || echo no) (ip_fo
 echo "=== guard pins removed while the agent runs: log and /metrics say so; ensure-guards repairs ==="
 GUARD_DIR=/sys/fs/bpf/kscale-cni/guard
 progs_on() { ex workloadnode "bpftool net show dev $VETH" | grep -cE "kscale_guard|kscale_nofwd" || true; }
+node_metrics() {
+	cli --resource stats --op scrape-metrics --common_name $WL |
+		python3 -c "import json,re,sys; t=sys.stdin.read(); print(json.loads(t[re.search(r'^[{]', t, re.M).start():])['metrics'])" 2>/dev/null
+}
 missing_is() { # $1 value: until ksdk_workload_pod_guard_missing has it, 60 s at most
 	end=$(($(date +%s) + 60))
-	until cli --resource stats --op scrape-metrics --common_name $WL |
-		python3 -c "import json,re,sys; t=sys.stdin.read(); print(json.loads(t[re.search(r'^[{]', t, re.M).start():])['metrics'])" 2>/dev/null |
+	until node_metrics |
 		grep -E "^ksdk_workload_pod_guard_missing([{][^}]*[}])? $1\$"; do
 		[ "$(date +%s)" -ge "$end" ] && { echo "FAIL: ksdk_workload_pod_guard_missing is not $1 within 60 s" >&2; return 1; }
 		sleep 2
@@ -377,6 +385,35 @@ done
 [ $i -le 40 ] && restart_ok=1
 POD_IP=$($DC logs workloadnode 2>&1 | grep 'localport: published ports' | tail -1 | grep -oE "127.0.0.1:$HOSTPORT->10\.200\.0\.[0-9]+" | sed 's/.*->//')
 
+echo "=== uid=: only the named user of the node gets through, by the relay and by nothing else ==="
+# as UID ADDRESS -> what that user of the node gets from the pod's httpd there
+as() { $DC exec -T -u "$1" workloadnode curl -s -m 3 "http://$2/" 2>/dev/null || true; }
+uid_ok=1
+check() { # $1 uid, $2 address, $3 body wanted, $4 what
+	got=$(as "$1" "$2")
+	echo "$4: uid $1 -> $2: ${got:-<no response>}"
+	[ "$got" = "$3" ] || { echo "FAIL: $4: want ${3:-<no response>}" >&2; uid_ok=0; }
+}
+check 1234 "127.0.0.1:$HOSTPORT" local-ok "everybody's port"
+check 1235 "127.0.0.1:$HOSTPORT" local-ok "everybody's port"
+check 1235 "$POD_IP:8080" local-ok "everybody's port, past the relay (control)"
+apply_lp tcp:$HOSTPORT:8080:uid=1234
+waitlog 'localport: retargeted.*callers="uid 1234"' "the relay to take the callers"
+check 1234 "127.0.0.1:$HOSTPORT" local-ok "uid=1234"
+check 1235 "127.0.0.1:$HOSTPORT" "" "uid=1234"
+check 0 "127.0.0.1:$HOSTPORT" "" "uid=1234"
+check 0 "$POD_IP:8080" local-ok "uid=1234, past the relay as the agent's user (root here)"
+check 1234 "$POD_IP:8080" "" "uid=1234, past the relay"
+check 1235 "$POD_IP:8080" "" "uid=1234, past the relay"
+$DC logs workloadnode 2>&1 | grep -q 'localport: connection refused.*uid=1235' || { echo "FAIL: the refused uid is not in the log" >&2; uid_ok=0; }
+refused=$(node_metrics | grep -E '^ksdk_workload_local_port_refused_total[{].*reason="not_allowed"' || true)
+echo "metric: ${refused:-<none>}"
+echo "$refused" | grep -qE ' [1-9][0-9]*$' || { echo "FAIL: no refused connection in /metrics" >&2; uid_ok=0; }
+apply_lp tcp:$HOSTPORT:8080
+i=0
+until [ "$(as 1235 "$POD_IP:8080")" = local-ok ]; do i=$((i+1)); [ $i -gt 10 ] && { echo "FAIL: the gate was not removed" >&2; uid_ok=0; break; }; sleep 1; done
+check 1235 "127.0.0.1:$HOSTPORT" local-ok "everybody's port again"
+
 echo "=== delete the container: listener and host route go away ==="
 must --resource container --op delete --name lp
 i=0
@@ -412,5 +449,6 @@ fail=0
 [ "$back_ok" -eq 1 ] && echo "PASS: agent back: relay and VIP steering work again" || { echo "FAIL: relay/VIP not back after the agent restart"; fail=1; }
 [ "$stop_ok" -eq 1 ] && echo "PASS: agent stop removed its host routes" || { echo "FAIL: routes outlived the agent"; fail=1; }
 [ "$restart_ok" -eq 1 ] && echo "PASS: restarted agent published the port again" || { echo "FAIL: port not back after restart"; fail=1; }
+[ "$uid_ok" -eq 1 ] && echo "PASS: with uid= only that user reaches the pod, and only through the relay" || { echo "FAIL: uid= lets the wrong callers through, or not the right one"; fail=1; }
 [ "$gone_ok" -eq 1 ] && echo "PASS: delete removed the listener and the host route" || { echo "FAIL: leftovers after delete"; fail=1; }
 exit $fail

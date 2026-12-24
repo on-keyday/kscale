@@ -5,17 +5,28 @@
 // can never publish a port beyond the node. The caller (workloadagent) only
 // hands over targets whose pod is fenced by the datapath (netdp LocalReady) and
 // installs the host route to the pod (route_linux.go).
+//
+// Loopback keeps other machines out, not the node's own processes, and the pod
+// sees every connection come from the node. A port declared with callers
+// ("...:uid=<uid>") is therefore relayed only for those users of the node: the
+// relay looks up who owns the other end (caller_linux.go) before it dials the pod,
+// and netdp keeps everybody else from dialling the pod directly (netdp/localgate.go).
+// See docs/local-ports.md.
 // See notes/ai/2026_12_05_container_local_ports_design.md.
 package localport
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/on-keyday/kscale/workload"
@@ -33,24 +44,58 @@ type Target struct {
 
 // Manager keeps one loopback listener per published host port.
 type Manager struct {
-	logger *slog.Logger
+	logger    *slog.Logger
+	callerUID func(net.Conn) (uint32, error) // who owns the other end; a test replaces it
+	refused   refusals
 
 	mu        sync.Mutex
 	listeners map[uint16]*listener
 	closed    bool
 }
 
+// refusals counts the connections closed because of who made them.
+type refusals struct{ notAllowed, unidentified atomic.Uint64 }
+
+// Refused is how many connections were closed since the start because their caller
+// is not one of the port's, and because it could not be told who the caller is.
+func (m *Manager) Refused() (notAllowed, unidentified uint64) {
+	return m.refused.notAllowed.Load(), m.refused.unidentified.Load()
+}
+
+// refusalLogEvery bounds the log lines about refused connections of one port:
+// anybody on the node can cause them.
+const refusalLogEvery = 10 * time.Second
+
 // listener is one 127.0.0.1:<host port> and the connections it is relaying.
 type listener struct {
-	ln     net.Listener
-	logger *slog.Logger
+	ln        net.Listener
+	logger    *slog.Logger
+	callerUID func(net.Conn) (uint32, error)
+	refused   *refusals
 
-	mu      sync.Mutex
-	dest    netip.AddrPort // where new connections go
-	owner   string
-	conns   map[net.Conn]struct{}
-	closing bool
-	wg      sync.WaitGroup
+	mu       sync.Mutex
+	want     want // where new connections go, and whose
+	conns    map[*conn]struct{}
+	closing  bool
+	loggedAt time.Time // the last line about a refused connection
+	unlogged int       // refused since then
+	wg       sync.WaitGroup
+}
+
+// conn is one accepted connection. Its fields are under listener.mu, except client.
+type conn struct {
+	client   net.Conn
+	pod      net.Conn // nil until dialled
+	admitted bool     // passed on to the pod's side
+	known    bool     // uid was looked up: the port had callers
+	uid      uint32
+}
+
+func (c *conn) close() {
+	_ = c.client.Close()
+	if c.pod != nil {
+		_ = c.pod.Close()
+	}
 }
 
 // New returns a Manager with nothing published.
@@ -58,7 +103,7 @@ func New(logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Manager{logger: logger, listeners: map[uint16]*listener{}}
+	return &Manager{logger: logger, callerUID: callerUID, listeners: map[uint16]*listener{}}
 }
 
 // PortError is one declared port that Set could not publish.
@@ -73,14 +118,20 @@ func (p PortError) Error() string { return fmt.Sprintf("localport: %s: %v", p.Na
 func (p PortError) Unwrap() error { return p.Err }
 
 type want struct {
-	owner string
-	dest  netip.AddrPort
+	owner   string
+	dest    netip.AddrPort
+	callers []uint32 // the uids whose connections are relayed; nil = everybody's
+}
+
+func (w want) allows(c *conn) bool {
+	return w.callers == nil || c.known && slices.Contains(w.callers, c.uid)
 }
 
 // Set makes the published ports match targets. A host port claimed by two
 // targets goes to the first by name and the other claim is reported. A host
 // port whose target changed keeps its listener and sends new connections to the
-// new destination (connections already relaying stay where they are). A port
+// new destination (connections already relaying stay where they are, unless the
+// port's callers changed and theirs is not among them: those are closed). A port
 // that cannot be listened on is reported; the others are still published.
 func (m *Manager) Set(targets []Target) []PortError {
 	sorted := append([]Target(nil), targets...)
@@ -94,7 +145,7 @@ func (m *Manager) Set(targets []Target) []PortError {
 					Err: fmt.Errorf("host port %d already published by %s", p.HostPort, prev.owner)})
 				continue
 			}
-			desired[p.HostPort] = want{owner: t.Name, dest: netip.AddrPortFrom(t.PodIP, p.ContainerPort)}
+			desired[p.HostPort] = want{owner: t.Name, dest: netip.AddrPortFrom(t.PodIP, p.ContainerPort), callers: p.Callers}
 		}
 	}
 
@@ -121,11 +172,11 @@ func (m *Manager) Set(targets []Target) []PortError {
 			errs = append(errs, PortError{Name: w.owner, HostPort: port, Reason: workload.ReasonListenFailed, Err: err})
 			continue
 		}
-		l := &listener{ln: ln, logger: m.logger, dest: w.dest, owner: w.owner, conns: map[net.Conn]struct{}{}}
+		l := &listener{ln: ln, logger: m.logger, callerUID: m.callerUID, refused: &m.refused, want: w, conns: map[*conn]struct{}{}}
 		m.listeners[port] = l
 		l.wg.Add(1)
 		go l.serve()
-		m.logger.Info("localport: published", "listen", addr, "to", w.dest.String(), "container", w.owner)
+		m.logger.Info("localport: published", "listen", addr, "to", w.dest.String(), "container", w.owner, "callers", w.callersString())
 	}
 	sort.Slice(errs, func(i, j int) bool {
 		return errs[i].Name < errs[j].Name || errs[i].Name == errs[j].Name && errs[i].HostPort < errs[j].HostPort
@@ -140,7 +191,7 @@ func (m *Manager) Listening() []string {
 	out := make([]string, 0, len(m.listeners))
 	for _, l := range m.listeners {
 		l.mu.Lock()
-		out = append(out, l.ln.Addr().String()+"->"+l.dest.String())
+		out = append(out, l.ln.Addr().String()+"->"+l.want.dest.String())
 		l.mu.Unlock()
 	}
 	sort.Strings(out)
@@ -159,13 +210,35 @@ func (m *Manager) Close() error {
 	return nil
 }
 
+func (w want) callersString() string {
+	if w.callers == nil {
+		return "every user of the node"
+	}
+	return "uid " + strings.Trim(fmt.Sprint(w.callers), "[]")
+}
+
 func (l *listener) retarget(w want) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.dest != w.dest || l.owner != w.owner {
-		l.logger.Info("localport: retargeted", "listen", l.ln.Addr().String(), "to", w.dest.String(), "container", w.owner)
+	newCallers := !slices.Equal(l.want.callers, w.callers)
+	if l.want.dest != w.dest || l.want.owner != w.owner || newCallers {
+		l.logger.Info("localport: retargeted", "listen", l.ln.Addr().String(), "to", w.dest.String(), "container", w.owner, "callers", w.callersString())
 	}
-	l.dest, l.owner = w.dest, w.owner
+	l.want = w
+	if !newCallers {
+		return
+	}
+	cut := 0
+	for c := range l.conns {
+		// One not admitted yet is checked against the new callers when it is.
+		if c.admitted && !w.allows(c) {
+			c.close()
+			cut++
+		}
+	}
+	if cut > 0 {
+		l.logger.Info("localport: closed connections of callers that are not allowed any more", "listen", l.ln.Addr().String(), "container", w.owner, "connections", cut)
+	}
 }
 
 // close stops accepting, closes every relayed connection and waits for the
@@ -175,7 +248,7 @@ func (l *listener) close() {
 	l.mu.Lock()
 	l.closing = true
 	for c := range l.conns {
-		_ = c.Close()
+		c.close()
 	}
 	l.mu.Unlock()
 	l.wg.Wait()
@@ -183,7 +256,7 @@ func (l *listener) close() {
 
 // track registers c so close can reach it; false once the listener is closing
 // (the caller then drops c itself).
-func (l *listener) track(c net.Conn) bool {
+func (l *listener) track(c *conn) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closing {
@@ -193,21 +266,21 @@ func (l *listener) track(c net.Conn) bool {
 	return true
 }
 
-func (l *listener) untrack(c net.Conn) {
-	l.mu.Lock()
-	delete(l.conns, c)
-	l.mu.Unlock()
-}
-
 func (l *listener) serve() {
 	defer l.wg.Done()
 	for {
-		c, err := l.ln.Accept()
-		if err != nil {
-			return // closed
+		client, err := l.ln.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
 		}
+		if err != nil { // out of file descriptors, say: the port must not die of it
+			l.logger.Warn("localport: accept", "listen", l.ln.Addr().String(), "error", err)
+			time.Sleep(time.Second)
+			continue
+		}
+		c := &conn{client: client}
 		if !l.track(c) {
-			_ = c.Close()
+			_ = client.Close()
 			return
 		}
 		l.wg.Add(1)
@@ -215,23 +288,86 @@ func (l *listener) serve() {
 	}
 }
 
-func (l *listener) relay(client net.Conn) {
-	defer l.wg.Done()
-	defer l.untrack(client)
-	defer client.Close()
+// admit decides whether c is relayed, and to where. Only a port with callers has
+// its connections looked up.
+func (l *listener) admit(c *conn) (dest netip.AddrPort, ok bool) {
 	l.mu.Lock()
-	dest := l.dest
+	check := l.want.callers != nil
 	l.mu.Unlock()
+	var uid uint32
+	var err error
+	if check {
+		uid, err = l.callerUID(c.client)
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c.uid, c.known = uid, check && err == nil
+	// The callers of now: they may have changed during the lookup.
+	if !l.want.allows(c) {
+		l.refuseLocked(c, err)
+		return netip.AddrPort{}, false
+	}
+	c.admitted = true
+	return l.want.dest, true
+}
+
+// refuseLocked counts a refused connection and logs it, at most once per
+// refusalLogEvery.
+func (l *listener) refuseLocked(c *conn, err error) {
+	reason := []any{"uid", c.uid}
+	if c.known {
+		l.refused.notAllowed.Add(1)
+	} else {
+		l.refused.unidentified.Add(1)
+		if err == nil {
+			err = errors.New("the port got callers while the connection was accepted")
+		}
+		reason = []any{"error", err}
+	}
+	if !l.loggedAt.IsZero() && time.Since(l.loggedAt) < refusalLogEvery {
+		l.unlogged++
+		return
+	}
+	l.logger.Warn("localport: connection refused", append([]any{"listen", l.ln.Addr().String(), "container", l.want.owner,
+		"callers", l.want.callersString(), "from", c.client.RemoteAddr().String(), "not_logged", l.unlogged}, reason...)...)
+	l.loggedAt, l.unlogged = time.Now(), 0
+}
+
+// attach records the pod's side of c; false if c was closed meanwhile (the caller
+// then drops pod itself).
+func (l *listener) attach(c *conn, pod net.Conn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closing || !l.want.allows(c) {
+		return false
+	}
+	c.pod = pod
+	return true
+}
+
+func (l *listener) relay(c *conn) {
+	client := c.client
+	defer l.wg.Done()
+	defer func() {
+		l.mu.Lock()
+		delete(l.conns, c)
+		l.mu.Unlock()
+	}()
+	defer client.Close()
+	dest, ok := l.admit(c)
+	if !ok {
+		return
+	}
 	pod, err := net.DialTimeout("tcp", dest.String(), DialTimeout)
 	if err != nil {
 		l.logger.Warn("localport: dial pod", "to", dest.String(), "error", err)
 		return
 	}
 	defer pod.Close()
-	if !l.track(pod) {
+	if !l.attach(c, pod) {
 		return
 	}
-	defer l.untrack(pod)
 
 	done := make(chan struct{}, 2)
 	pipe := func(dst, src net.Conn) {

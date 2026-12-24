@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -89,9 +90,10 @@ type Spec struct {
 	EnvFiles []string `json:"env_files,omitempty"`
 	// StopTimeout is the SIGTERM grace in seconds (0 = DefaultStopTimeout).
 	StopTimeout uint32 `json:"stop_timeout,omitempty"`
-	// LocalPorts are "tcp:<host port>:<container port>": the container port is
+	// LocalPorts are "tcp:<host port>:<container port>[:uid=<uid>]...": the container port is
 	// published on the node's 127.0.0.1:<host port> only, relayed by the agent
-	// (workload/localport). Only for Network "pod". Not part of the spec hash.
+	// (workload/localport), for the named users of the node only if there are
+	// any (docs/local-ports.md). Only for Network "pod". Not part of the spec hash.
 	LocalPorts []string `json:"local_ports,omitempty"`
 	// Egress are "proto:<IPv4 CIDR or DNS name>[:port]" and, for the names,
 	// "dns:<IPv4 address>": what the container may start on
@@ -217,32 +219,68 @@ func ParsePorts(ports []string) ([]Port, error) {
 type LocalPort struct {
 	HostPort      uint16 // on the node's 127.0.0.1
 	ContainerPort uint16 // inside the pod
+	// Callers are the uids whose connections are relayed, as the node numbers
+	// them; nil: those of every process on the node.
+	Callers []uint32
 }
 
-// ParseLocalPorts parses "tcp:<host port>:<container port>" entries. Only tcp:
+// maxLocalPortCallers bounds the uids of one entry.
+const maxLocalPortCallers = 64
+
+// ParseLocalPorts parses "tcp:<host port>:<container port>[:uid=<uid>]..." entries.
+// The callers are part of the entry, not a field of their own: an agent, a control
+// plane or a client that does not know them then refuses the entry or passes it on
+// whole, and none of them opens the port to everybody. Only tcp:
 // the agent relays TCP streams, and the host side is always 127.0.0.1, so a
 // declaration can never publish beyond the node itself.
 func ParseLocalPorts(ports []string) ([]LocalPort, error) {
 	out := make([]LocalPort, 0, len(ports))
 	for _, s := range ports {
-		parts := strings.SplitN(s, ":", 3)
-		if len(parts) != 3 {
-			return nil, fmt.Errorf("local port %q: want tcp:<host port>:<container port>", s)
+		parts := strings.Split(s, ":")
+		if len(parts) < 3 {
+			return nil, fmt.Errorf("local port %q: want tcp:<host port>:<container port>[:uid=<uid>]...", s)
 		}
 		if parts[0] != "tcp" {
 			return nil, fmt.Errorf("local port %q: only tcp is supported", s)
 		}
 		var nums [2]uint16
-		for i, num := range parts[1:] {
+		for i, num := range parts[1:3] {
 			n, err := strconv.ParseUint(num, 10, 16)
 			if err != nil || n == 0 {
 				return nil, fmt.Errorf("local port %q: bad port number", s)
 			}
 			nums[i] = uint16(n)
 		}
-		out = append(out, LocalPort{HostPort: nums[0], ContainerPort: nums[1]})
+		callers, err := parseLocalPortCallers(parts[3:])
+		if err != nil {
+			return nil, fmt.Errorf("local port %q: %w", s, err)
+		}
+		out = append(out, LocalPort{HostPort: nums[0], ContainerPort: nums[1], Callers: callers})
 	}
 	return out, nil
+}
+
+// parseLocalPortCallers parses the "uid=<uid>" parts of a local port; nil for none.
+func parseLocalPortCallers(parts []string) ([]uint32, error) {
+	var uids []uint32
+	for _, p := range parts {
+		num, ok := strings.CutPrefix(p, "uid=")
+		if !ok {
+			return nil, fmt.Errorf("%q: want uid=<uid>", p)
+		}
+		n, err := strconv.ParseUint(num, 10, 32)
+		if err != nil || n == math.MaxUint32 { // (uid_t)-1 is no uid
+			return nil, fmt.Errorf("%q: want a uid as a number", p)
+		}
+		if slices.Contains(uids, uint32(n)) {
+			return nil, fmt.Errorf("uid %d is there twice", n)
+		}
+		uids = append(uids, uint32(n))
+	}
+	if len(uids) > maxLocalPortCallers {
+		return nil, fmt.Errorf("%d uids, at most %d", len(uids), maxLocalPortCallers)
+	}
+	return uids, nil
 }
 
 // validateLocalPorts checks Spec.LocalPorts against the rest of a pod spec: no

@@ -104,6 +104,66 @@ func TestNoForwardProgramVerdicts(t *testing.T) {
 	}
 }
 
+// The local port gate stops what opens a TCP connection unless its user's socket sent
+// it, and leaves the rest to the next program. BPF_PROG_TEST_RUN's socket is uid 0's.
+func TestLocalGateProgramVerdicts(t *testing.T) {
+	newFenceOrSkip(t)
+	const next = 0xffffffff
+	tcp := func(flags byte, options int, frag uint16) []byte {
+		b := frame(0x0800)
+		b[14] = 0x45 + byte(options/4)
+		b[14+6], b[14+7] = byte(frag>>8), byte(frag)
+		b[14+9] = 6
+		b[14+20+options+13] = flags
+		return b
+	}
+	udp := tcp(0x02, 0, 0)
+	udp[14+9] = 17
+	for _, uid := range []uint32{0, 1000} {
+		prog, err := NewLocalGateProgram(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer prog.Close()
+		for _, tc := range []struct {
+			name  string
+			frame []byte
+			drop  bool // but for uid 0
+		}{
+			{"SYN", tcp(0x02, 0, 0), true},
+			{"SYN with ECN bits", tcp(0xc2, 0, 0), true},
+			{"SYN behind IPv4 options", tcp(0x02, 12, 0), true},
+			{"SYN, don't fragment", tcp(0x02, 0, 0x4000), true},
+			{"SYN-ACK", tcp(0x12, 0, 0), false},
+			{"ACK", tcp(0x10, 0, 0), false},
+			{"RST", tcp(0x04, 0, 0), false},
+			{"first fragment", tcp(0x10, 0, 0x2000), true},
+			{"later fragment", tcp(0x10, 0, 0x0001), true},
+			{"UDP", udp, false},
+			{"ARP", frame(0x0806), false},
+			{"IPv6", frame(0x86dd), false},
+			{"VLAN tag", frame(0x8100), true},
+			{"service VLAN tag", frame(0x88a8), true},
+		} {
+			ret, _, err := prog.Test(tc.frame)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			want := uint32(next)
+			if tc.drop && uid != 0 {
+				want = tcActShot
+			}
+			if ret != want {
+				t.Errorf("gate for uid %d, %s: verdict %d, want %d", uid, tc.name, ret, want)
+			}
+		}
+	}
+	if prog, err := NewLocalGateProgram(65534); err == nil {
+		prog.Close()
+		t.Error("a gate for the uid of packets without a socket")
+	}
+}
+
 // inTestNetns runs the test on a locked thread in a fresh netns with a pin
 // directory of its own, and gives back a "ksc"+12-hex veth's host end there.
 func inTestNetns(t *testing.T, hostVeth string) netlink.Link {

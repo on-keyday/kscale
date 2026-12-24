@@ -1052,13 +1052,35 @@ func TestParseVolumesRejects(t *testing.T) {
 
 func TestParseLocalPorts(t *testing.T) {
 	got, err := ParseLocalPorts([]string{"tcp:8090:8080", "tcp:9000:9000"})
-	if err != nil || len(got) != 2 || got[0] != (LocalPort{8090, 8080}) || got[1] != (LocalPort{9000, 9000}) {
+	if err != nil || len(got) != 2 || !reflect.DeepEqual(got, []LocalPort{{HostPort: 8090, ContainerPort: 8080}, {HostPort: 9000, ContainerPort: 9000}}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
-	for _, bad := range []string{"8090:8080", "udp:8090:8080", "tcp:0:80", "tcp:80:0", "tcp:70000:80", "tcp:80", "tcp:a:80"} {
+	for _, bad := range []string{"8090:8080", "udp:8090:8080", "tcp:0:80", "tcp:80:0", "tcp:70000:80", "tcp:80", "tcp:a:80",
+		"tcp:80:80:", "tcp:80:80:1000", "tcp:80:80:uid=", "tcp:80:80:uid=alice", "tcp:80:80:uid=-1", "tcp:80:80:uid=4294967295",
+		"tcp:80:80:uid=1,2", "tcp:80:80:uid=1:uid=1", "tcp:80:80:gid=1", "tcp:80:80:uid=1:"} {
 		if _, err := ParseLocalPorts([]string{bad}); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// The callers of a local port. No uid= must stay nil: nil is what opens the port to
+// everybody, so an entry that names somebody may never come out as nil.
+func TestParseLocalPortCallers(t *testing.T) {
+	got, err := ParseLocalPorts([]string{"tcp:8090:8080:uid=0:uid=1000", "tcp:9000:9000"})
+	want := []LocalPort{{HostPort: 8090, ContainerPort: 8080, Callers: []uint32{0, 1000}}, {HostPort: 9000, ContainerPort: 9000}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v, want %+v", got, err, want)
+	}
+	many := "tcp:80:80"
+	for i := range maxLocalPortCallers {
+		many += fmt.Sprintf(":uid=%d", i)
+	}
+	if _, err := ParseLocalPorts([]string{many}); err != nil {
+		t.Errorf("%d callers refused: %v", maxLocalPortCallers, err)
+	}
+	if _, err := ParseLocalPorts([]string{many + ":uid=5000"}); err == nil {
+		t.Errorf("%d callers accepted", maxLocalPortCallers+1)
 	}
 }
 
@@ -1105,7 +1127,7 @@ func TestEndpointsCarryLocalPorts(t *testing.T) {
 	f := newFake()
 	e := NewEngine(f, nil)
 	ctx := context.Background()
-	pod := Spec{Name: "llm", Image: "a:1", Network: NetworkPod, LocalPorts: []string{"tcp:8090:8080"}}
+	pod := Spec{Name: "llm", Image: "a:1", Network: NetworkPod, LocalPorts: []string{"tcp:8090:8080:uid=1000"}}
 	if err := applySettled(ctx, e, []Spec{pod}); err != nil {
 		t.Fatal(err)
 	}
@@ -1119,7 +1141,7 @@ func TestEndpointsCarryLocalPorts(t *testing.T) {
 	if len(eps[0].Ports) != 0 {
 		t.Errorf("VIP ports %+v, want none", eps[0].Ports)
 	}
-	if len(eps[0].LocalPorts) != 1 || eps[0].LocalPorts[0] != (LocalPort{8090, 8080}) {
+	if len(eps[0].LocalPorts) != 1 || !reflect.DeepEqual(eps[0].LocalPorts[0], LocalPort{HostPort: 8090, ContainerPort: 8080, Callers: []uint32{1000}}) {
 		t.Fatalf("local ports %+v", eps[0].LocalPorts)
 	}
 }

@@ -9,8 +9,9 @@ that the CNI plugin (`kscale-cni`) attaches to the host end of the pod's veth.
   interface.
 
 While `workloadagent` is down, and its datapath is not pinned (`--netdp-pin-dir`), the guard is
-all that fences the pods. `kscale_nofwd` is needed all the time: the datapath has nothing in
-that place.
+all that fences the pods. `kscale_nofwd` is needed all the time: the datapath does not
+do that. The agent's `kscale_lgate`, which some pods have ahead of it, is another thing
+([local-ports.md](local-ports.md)).
 
 The guard hangs on two files per pod in `/sys/fs/bpf/kscale-cni/guard`, and is gone when they are
 removed. Without `<veth>`, what the pod can send does not change until the agent stops.

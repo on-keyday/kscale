@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"sync"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/vishvananda/netlink"
 
 	"github.com/on-keyday/kscale/workload"
@@ -42,6 +44,11 @@ func skipEndpointSync(eps []workload.Endpoint, err error) bool {
 // Routes are reconciled from the kernel (tagged localport.RouteProtocol), not
 // from memory, so a restarted agent prunes what the last run left.
 type localSync struct {
+	// mu: the agent's stop does not wait for a running sync, which must not put a
+	// route back after close removed them.
+	mu     sync.Mutex
+	closed bool
+
 	relay  *localport.Manager
 	logger *slog.Logger
 	last   string
@@ -58,6 +65,11 @@ func newLocalSync(logger *slog.Logger) *localSync {
 // run returns, by container name, why local_ports are not published
 // (workload.Engine.ReportLocalPorts).
 func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) error) map[string]workload.Problem {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil
+	}
 	targets, failing := localTargets(eps, ready)
 	for name, p := range failing {
 		l.logger.Warn("localport: not published", "container", name, "error", p.Message)
@@ -97,15 +109,32 @@ func (l *localSync) run(eps []workload.Endpoint, ready func(sandboxID string) er
 	return failing
 }
 
-// close stops the relay and removes the host routes: the egress fence (tcx
-// links, not pinned) goes away with the agent, and a route without the fence
-// would let the pod reach the node.
+// close stops the relay and removes the host routes: unless it is pinned, the egress
+// fence (tcx links) goes away with the agent, and a route without the fence would let
+// the pod reach the node.
 func (l *localSync) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
 	_ = l.relay.Close()
 	if err := l.pruneRoutes(nil); err != nil {
 		l.logger.Warn("localport: remove host routes", "error", err)
 	}
 }
+
+var localPortRefusedDesc = prometheus.NewDesc("ksdk_workload_local_port_refused_total", "Connections to local_ports with uid= that were closed without reaching the pod. not_allowed: the caller has another uid; unidentified: the node could not tell whose the connection is (the caller had closed it already, for one).", []string{"reason"}, nil)
+
+// Describe implements prometheus.Collector.
+func (l *localSync) Describe(ch chan<- *prometheus.Desc) { ch <- localPortRefusedDesc }
+
+// Collect implements prometheus.Collector.
+func (l *localSync) Collect(ch chan<- prometheus.Metric) {
+	notAllowed, unidentified := l.relay.Refused()
+	ch <- prometheus.MustNewConstMetric(localPortRefusedDesc, prometheus.CounterValue, float64(notAllowed), "not_allowed")
+	ch <- prometheus.MustNewConstMetric(localPortRefusedDesc, prometheus.CounterValue, float64(unidentified), "unidentified")
+}
+
+var _ prometheus.Collector = (*localSync)(nil)
 
 // nodeIPv4Addrs lists the node's own IPv4 addresses (every interface, loopback
 // and VIPs included): the only destinations a local_ports reply may have.

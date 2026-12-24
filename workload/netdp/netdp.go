@@ -295,6 +295,13 @@ type Datapath struct {
 	// accepts that IP as a source only on that veth.
 	podVeth map[[4]byte]uint32
 	veths   map[string]int // host veth name -> ifindex
+	// gates are the pods, by host veth name, that only gateUID, the agent's user, may
+	// have connections to from the node (localgate.go).
+	gates   map[string]*localGate
+	gateUID uint32
+	// gateErr says, by host veth name, why a pod that needs a gate has none: its
+	// local_ports are not in local.
+	gateErr map[string]error
 	// vethPod is the endpoint of each host veth, by ifindex, also of one that is
 	// gone while a recorded drop came in on it (sweepDropsLocked).
 	vethPod map[uint32]vethPod
@@ -443,6 +450,8 @@ func blank(logger *slog.Logger) *Datapath {
 		},
 		vethLinks: map[string]link.Link{},
 		vethIdx:   map[string]int{},
+		gates:     map[string]*localGate{},
+		gateUID:   agentUID(),
 		pins:      map[string]pinner{},
 	}
 }
@@ -1015,8 +1024,9 @@ func (d *Datapath) SetLocalAddrs(addrs []netip.Addr) error {
 
 // LocalReady reports whether the pod of sandboxID is fenced: an object with
 // netdp_local_out is loaded and its egress program is attached to the pod's host
-// veth. Until then the node must not route to the pod or relay to it — the
-// relay's host route would otherwise let the pod reach the node unfiltered.
+// veth, and so is the gate if the pod's local_ports name their callers. Until then
+// the node must not route to the pod or relay to it — the relay's host route would
+// otherwise let the pod reach the node unfiltered.
 func (d *Datapath) LocalReady(sandboxID string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1026,8 +1036,14 @@ func (d *Datapath) LocalReady(sandboxID string) error {
 	if d.coll.Maps["netdp_local_out"] == nil || d.coll.Maps["netdp_local_addrs"] == nil {
 		return fmt.Errorf("netdp: object %s has no netdp_local_out (built before local_ports)", d.object)
 	}
-	_, _, err := d.attachedLocked(sandboxID)
-	return err
+	name, _, err := d.attachedLocked(sandboxID)
+	if err != nil {
+		return err
+	}
+	if err := d.gateErr[name]; err != nil {
+		return fmt.Errorf("their callers cannot be restricted: %w", err)
+	}
+	return nil
 }
 
 // attachedLocked returns the host veth of sandboxID and its ifindex when the
@@ -1112,6 +1128,9 @@ func (d *Datapath) closeLocked() error {
 	}
 	for _, l := range d.vethLinks {
 		errs = append(errs, l.Close())
+	}
+	for _, g := range d.gates { // after the egress, which lets the pods answer
+		errs = append(errs, g.link.Close())
 	}
 	if d.pinDir == "" {
 		d.recordAllLocked(d.coll) // the sessions go with the maps
@@ -1260,6 +1279,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	in := map[portKey]podDest{}
 	out := map[outKey]bool{}
 	local := map[outKey]bool{}
+	gated, gateErr := map[string]bool{}, map[string]error{} // by host veth name
 	podVeth := map[[4]byte]uint32{}
 	podIP6 := map[[4]byte][16]byte{}
 	ipOwner := map[[4]byte]string{}
@@ -1310,7 +1330,17 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			peers = append(peers, peerClaim{name: ep.Name, dest: dest, ports: ep.PeerPorts})
 		}
 		errs = append(errs, claimPorts(in, out, owner, ep.Name, dest, ep.Ports)...)
-		for _, lp := range ep.LocalPorts {
+		answers := ep.LocalPorts
+		if namesCallers(answers) {
+			// Before the maps let the pod answer the node (localgate.go).
+			gated[name] = true
+			if err := d.gateLocked(name, l.Attrs().Index); err != nil {
+				gateErr[name] = err
+				errs = append(errs, fmt.Errorf("%s: local_ports not let through: %w", ep.Name, err))
+				answers = nil
+			}
+		}
+		for _, lp := range answers {
 			local[outKey{PodIP: dest.PodIP, Proto: ipprotoTCP, Port: be16(lp.ContainerPort)}] = true
 		}
 		err = nil
@@ -1354,11 +1384,14 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, err)
 	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
-	d.names, d.dns, d.podIP6, d.maxAge = names, dns, podIP6, maxAge
+	d.names, d.dns, d.podIP6, d.maxAge, d.gateErr = names, dns, podIP6, maxAge, gateErr
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
 		if d.fence != nil { // unloaded: new pod veths get the fence
 			errs = append(errs, d.attachVethsLocked())
+		}
+		if d.frozen == nil { // a frozen object has entries that this agent cannot remove
+			errs = append(errs, d.ungateLocked(gated))
 		}
 		return errors.Join(errs...)
 	}
@@ -1399,6 +1432,8 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, err)
 	}
 	if err := syncLocal(d.coll, d.local, d.localAddrs); err != nil {
+		errs = append(errs, err)
+	} else if err := d.ungateLocked(gated); err != nil {
 		errs = append(errs, err)
 	}
 	if err := syncPodVeth(d.coll, d.podVeth); err != nil {

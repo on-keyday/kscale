@@ -38,7 +38,7 @@ message WorkloadServiceContainerSpec {
     repeated string capabilities = 12; // added Linux capabilities (allowlist: IPC_LOCK, SYS_RESOURCE)
     repeated string env_files = 13; // "KEY=volume/path", read on the node at create time
     uint32 stop_timeout = 14; // SIGTERM grace in seconds (0 = the agent's default)
-    repeated string local_ports = 15; // "tcp:H:C"; node loopback only; network "pod" only
+    repeated string local_ports = 15; // "tcp:H:C[:uid=<uid>]..."; node loopback only; network "pod" only
     uint32 cpu_limit_millicores = 16; // 0 = no CPU limit; a CFS quota over a 100ms period
     uint64 memory_limit_bytes = 17; // 0 = no memory limit; memory.max, swap held at 0
     repeated string secret_env = 18; // "KEY=<secret name>", resolved against the request's secrets

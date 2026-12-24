@@ -260,7 +260,7 @@ func main() {
 
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, disk: disk, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, disk: disk, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo, local: local}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -1040,6 +1040,8 @@ type workloadHooks struct {
 	imageGC *workload.ImageGC
 	// guards looks for pods without the CNI plugin's guard.
 	guards *guardWatch
+	// local is the relay of the local_ports.
+	local *localSync
 	// runtimeInfo knows the versions and the readiness of the container runtime.
 	runtimeInfo *workload.RuntimeInfo
 }
@@ -1115,6 +1117,9 @@ func (h *workloadHooks) MetricsCollectors() []prometheus.Collector {
 	}
 	if h.dp != nil {
 		out = append(out, egressUse{use: h.dp.SNATUse})
+	}
+	if h.local != nil {
+		out = append(out, h.local)
 	}
 	return out
 }

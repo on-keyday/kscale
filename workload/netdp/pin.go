@@ -27,6 +27,8 @@ import (
 //   - link_nic, link_wg, link_veth_<host veth>: the tcx links (the ingress of
 //     the NIC and of the WireGuard device, each pod veth's egress program). A pinned link stays attached when the
 //     process that made it exits.
+//   - link_gate_<host veth>: the gate of a pod whose local_ports name their
+//     callers (localgate.go), whether or not an object is loaded.
 //   - prog_netdp_ingress, prog_netdp_egress, prog_netdp_wg_ingress: the programs those links run, so
 //     a restarted agent can put them back if swapping in a new object fails.
 //   - map_<name>: every map of the object. The flow tables (flowTables) are
@@ -194,6 +196,8 @@ func (d *Datapath) adoptLocked() error {
 			d.vethLinks[veth], d.vethIdx[veth], d.veths[veth] = l, int(idx), int(idx)
 			linkProgs[name] = prog
 			d.pins[path] = l
+		case strings.HasPrefix(name, pinGatePfx):
+			d.adoptGateLocked(name)
 		default:
 			d.logger.Warn("netdp: unknown pin left alone", "pin", path)
 		}

@@ -941,6 +941,9 @@ resources:
               # local_ports: "tcp:<host port>:<container port>" — publish a pod
               # container's port on the node's 127.0.0.1 only (the agent relays it;
               # notes/ai/2026_12_05_container_local_ports_design.md). network "pod" only.
+              # Every process of the node may connect, unless ":uid=<uid>" follows, once
+              # per uid: then only the node's processes of those uids
+              # (docs/local-ports.md).
               - name: local_ports
                 type: "[]string"
               # cpu_limit_millicores / memory_limit_bytes: the container's CPU and
