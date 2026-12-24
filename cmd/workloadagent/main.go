@@ -186,7 +186,7 @@ func main() {
 	}
 	local := newLocalSync(logger)
 	defer local.close()
-	epSync := &endpointSync{engine: engine, dp: dp, local: local, logger: logger}
+	epSync := &endpointSync{engine: engine, dp: dp, local: local, logger: logger, endpointsSet: objects.endpointsSet}
 	remote := &remoteSync{dp: dp, logger: logger}
 
 	// Periodic converge: honour restart=always + heal crashed sandboxes using the
@@ -461,6 +461,9 @@ type endpointSync struct {
 	dp     endpointDatapath
 	local  *localSync
 	logger *slog.Logger
+	// endpointsSet (nil: nothing) runs after each SetEndpoints, before the containers
+	// that wait for the datapath start.
+	endpointsSet func()
 
 	mu   sync.Mutex // run is called from the converge loop and the RPC handler
 	last string
@@ -525,6 +528,9 @@ func (s *endpointSync) run(ctx context.Context) {
 	err = s.dp.SetEndpoints(eps)
 	if err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
+	}
+	if s.endpointsSet != nil {
+		s.endpointsSet()
 	}
 	// Any other error is about what single pods declare and did not get, and may stay
 	// for as long as they declare it. It must not cost every pod of the node its

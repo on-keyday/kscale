@@ -10,8 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -20,6 +22,7 @@ import (
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/kscale/workload/podnet"
 )
@@ -458,6 +461,86 @@ func TestPinnedDatapathTakenOverFrozen(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.dir, "map_netdp_ports_in")); err != nil {
 		t.Fatalf("the new object's maps are not pinned: %v", err)
+	}
+}
+
+// An agent rolled back on a node whose pinned datapath it cannot read, and which refuses
+// the selected object too: the embedded object takes the links over, with the sessions,
+// and what it cannot know of the replaced one is named.
+func TestEmbeddedReplacesAFrozenDatapath(t *testing.T) {
+	e := newPinEnv(t)
+	d1 := loadPinned(t, e, nil)
+	snatPort := openSession(t, d1, e)
+	d1.Close()
+	if err := os.Remove(filepath.Join(e.dir, "map_netdp_ports_in")); err != nil {
+		t.Fatal(err)
+	}
+	future, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Array, KeySize: 4, ValueSize: 4, MaxEntries: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer future.Close()
+	futurePin := filepath.Join(e.dir, "map_netdp_future")
+	if err := future.Pin(futurePin); err != nil {
+		t.Fatal(err)
+	}
+	own, err := os.ReadFile(objPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := embedded
+	embedded = fstest.MapFS{"objects/netdp.o": {Data: own}}
+	t.Cleanup(func() { embedded = before })
+
+	d, err := NewPinned(nil, e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	running := attachedProg(t, e.vethIdx)
+	bad := filepath.Join(t.TempDir(), "newer.o")
+	if err := os.WriteFile(bad, []byte("not an object"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var refusal *ebpfobj.Error
+	if err := d.LoadObject(bad); !errors.As(err, &refusal) {
+		t.Fatalf("LoadObject = %v, want a refusal", err)
+	}
+	if !d.Undriven() || attachedProg(t, e.vethIdx) != running {
+		t.Fatal("the refused object changed what runs")
+	}
+	if got := d.UnknownMaps(); !slices.Equal(got, []string{"netdp_future"}) {
+		t.Fatalf("UnknownMaps = %v, want netdp_future alone", got)
+	}
+	if d.EndpointsKnown() {
+		t.Fatal("EndpointsKnown before SetEndpoints")
+	}
+	if err := errors.Join(d.SetVIP(vip), d.SetLBSources([]netip.Addr{lbIP}), d.BindInterface("nic0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetEndpoints([]workload.Endpoint{pinEndpoint(t)}); !errors.Is(err, ErrNotWithdrawn) {
+		t.Fatalf("SetEndpoints = %v, want ErrNotWithdrawn", err)
+	}
+	if !d.EndpointsKnown() {
+		t.Fatal("EndpointsKnown is false after SetEndpoints")
+	}
+	if err := d.LoadEmbedded(); err != nil {
+		t.Fatal(err)
+	}
+	if name, _ := d.LoadedObject(); name != EmbeddedName+":netdp.o" || d.Undriven() || d.Adopted() || d.UnknownMaps() != nil {
+		t.Fatalf("loaded %q, undriven %v, adopted %v", name, d.Undriven(), d.Adopted())
+	}
+	if attachedProg(t, e.vethIdx) != progID(t, d.coll.Programs["netdp_egress"]) || attachedProg(t, e.nicIdx) != progID(t, d.coll.Programs["netdp_ingress"]) {
+		t.Fatal("the links do not run the embedded object")
+	}
+	if err := d.PodReady(pinSandbox, podIP); err != nil {
+		t.Fatal(err)
+	}
+	if !replyReturns(t, d.coll.Programs["netdp_ingress"], snatPort) {
+		t.Fatal("the session was not carried over")
+	}
+	if _, err := os.Stat(futurePin); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the replaced object's map is still pinned: %v", err)
 	}
 }
 

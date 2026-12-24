@@ -28,6 +28,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -402,6 +403,8 @@ type Datapath struct {
 	adoptedRemote *adoptedRemote
 	// adopted: what runs was taken over from pins (Adopted).
 	adopted bool
+	// endpointsKnown: SetEndpoints has run (EndpointsKnown).
+	endpointsKnown bool
 
 	// egressLog records whose the egress sessions were (session_log.go; nil: not
 	// recorded).
@@ -1231,6 +1234,33 @@ func (d *Datapath) Undriven() bool {
 	return d.frozen != nil
 }
 
+// UnknownMaps are the maps of an Undriven datapath that this package does not know: those
+// of a newer agent's object. What they limit ends when an object of this agent's age
+// replaces it.
+func (d *Datapath) UnknownMaps() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.frozen == nil {
+		return nil
+	}
+	var out []string
+	for name := range d.frozen.Maps {
+		if !knownMap(name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// EndpointsKnown reports whether this process was told the node's pods (SetEndpoints). An
+// object that replaces an Undriven datapath before that cuts every pod off.
+func (d *Datapath) EndpointsKnown() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.endpointsKnown
+}
+
 // SetVIP sets the address of the VIP's family that the datapath steers (and
 // SNATs replies to); the other family's stays. The IPv6 VIP reaches the pods
 // that have an IPv6 address (workload.Endpoint.PodIP6), once an object that
@@ -1333,6 +1363,7 @@ func notWithdrawn(err error) error {
 func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.endpointsKnown = true
 	var errs []error
 	in := map[portKey]podDest{}
 	out := map[outKey]bool{}

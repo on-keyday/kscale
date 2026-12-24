@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -27,6 +29,8 @@ import (
 //go:embed objects
 var embeddedFS embed.FS
 
+var embedded fs.FS = embeddedFS // a test sets its own
+
 // EmbeddedName is how the embedded object is named where an object's name goes.
 const EmbeddedName = "embedded"
 
@@ -35,11 +39,28 @@ var ErrNoEmbeddedObject = errors.New("no eBPF object embedded in this binary (bu
 
 // EmbeddedObject returns the object embedded in this binary, or ErrNoEmbeddedObject.
 func EmbeddedObject() (ebpfobj.Object, error) {
-	b, err := embeddedFS.ReadFile("objects/netdp.o")
+	b, err := fs.ReadFile(embedded, "objects/netdp.o")
 	if err != nil {
 		return ebpfobj.Object{}, ErrNoEmbeddedObject
 	}
 	return ebpfobj.Object{Name: EmbeddedName + ":netdp.o", Data: b}, nil
+}
+
+// CheckEmbedded returns the embedded object if it was built from this binary's source, as
+// far as its maps tell: CheckObject passes one from before a feature, and this does not.
+func CheckEmbedded() (ebpfobj.Object, error) {
+	o, err := EmbeddedObject()
+	if err != nil {
+		return o, err
+	}
+	spec, err := objectSpec(o)
+	if err == nil {
+		err = checkWhole(spec)
+	}
+	if err != nil {
+		return o, fmt.Errorf("%w (run `make -C workload/netdp/c embed`, then go build)", err)
+	}
+	return o, nil
 }
 
 // CheckObject reports whether this binary can drive o, from the file alone (no kernel, no
@@ -116,7 +137,25 @@ var drivenMaps = map[string]mapTypes{
 // checkSpec reports whether this package can drive an object of spec: it has the programs
 // and maps that every object has, and each map that this package drives holds the types it
 // is read and written with. It names every difference.
-func checkSpec(spec *ebpf.CollectionSpec) error {
+func checkSpec(spec *ebpf.CollectionSpec) error { return compareSpec(spec, false) }
+
+// checkWhole is checkSpec for an object of this source: nothing may be missing.
+func checkWhole(spec *ebpf.CollectionSpec) error { return compareSpec(spec, true) }
+
+// knownMap reports whether an object of this source has the map.
+func knownMap(name string) bool {
+	_, driven := drivenMaps[name]
+	return driven || slices.Contains(flowTables, name) || name == "netdp_dns_scratch"
+}
+
+func compareSpec(spec *ebpf.CollectionSpec, whole bool) error {
+	requiredProgs, requiredMaps := requiredProgs, requiredMaps
+	if whole {
+		requiredProgs = append(slices.Clone(requiredProgs), wgProg)
+		requiredMaps = append(slices.Collect(maps.Keys(drivenMaps)), flowTables...)
+		slices.Sort(requiredMaps)
+		requiredMaps = slices.Compact(requiredMaps)
+	}
 	var errs []error
 	for _, p := range requiredProgs {
 		if spec.Programs[p] == nil {
@@ -138,10 +177,10 @@ func checkSpec(spec *ebpf.CollectionSpec) error {
 		if m == nil {
 			continue
 		}
-		if err := checkType(m.KeySize, m.Key, want.key); err != nil {
+		if err := checkType(m.KeySize, m.Key, want.key, whole); err != nil {
 			errs = append(errs, fmt.Errorf("map %s: key: %w", name, err))
 		}
-		if err := checkType(m.ValueSize, m.Value, want.value); err != nil {
+		if err := checkType(m.ValueSize, m.Value, want.value, whole); err != nil {
 			errs = append(errs, fmt.Errorf("map %s: value: %w", name, err))
 		}
 	}
@@ -152,15 +191,16 @@ func checkSpec(spec *ebpf.CollectionSpec) error {
 }
 
 // checkType compares a key or value of the object, size bytes of the C type c (nil: the
-// object does not say), with the Go type it is marshalled as.
-func checkType(size uint32, c btf.Type, g reflect.Type) error {
+// object does not say), with the Go type it is marshalled as. whole: c must have every
+// member of g.
+func checkType(size uint32, c btf.Type, g reflect.Type, whole bool) error {
 	if want := goSize(g); int(size) != want {
 		return fmt.Errorf("%d bytes, this binary has %d", size, want)
 	}
 	if c == nil {
 		return nil
 	}
-	return checkMembers(c, g)
+	return checkMembers(c, g, whole)
 }
 
 // goSize is the size of g as cilium/ebpf marshals it.
@@ -180,13 +220,14 @@ func (s span) overlaps(o span) bool { return s.off < o.off+o.sz && o.off < s.off
 // both have (memberName) must be in the same place. One that only one side has must lie in
 // what is padding on the other: that is how a struct grows without its map being renamed,
 // and 0 there means "not known" (snat_val.created). Types that are not structs on both
-// sides are plain bytes, and their size says all.
-func checkMembers(c btf.Type, g reflect.Type) error {
+// sides are plain bytes, of which only the size is compared: netdp.c declares network and
+// host order alike (__u16), so the object does not tell them apart.
+func checkMembers(c btf.Type, g reflect.Type, whole bool) error {
 	if arr, ok := btf.As[*btf.Array](c); ok && g.Kind() == reflect.Array && g.Elem().Kind() == reflect.Struct {
 		if int(arr.Nelems) != g.Len() {
 			return fmt.Errorf("%d elements, this binary has %d", arr.Nelems, g.Len())
 		}
-		return checkMembers(arr.Type, g.Elem())
+		return checkMembers(arr.Type, g.Elem(), whole)
 	}
 	cs, ok := btf.As[*btf.Struct](c)
 	if !ok || g.Kind() != reflect.Struct {
@@ -199,12 +240,15 @@ func checkMembers(c btf.Type, g reflect.Type) error {
 	ours := goSpans(g)
 	var errs []error
 	for _, o := range ours {
+		if whole && !slices.ContainsFunc(theirs, func(t span) bool { return memberName(t.name) == memberName(o.name) }) {
+			errs = append(errs, fmt.Errorf("struct %s: no member for this binary's %s", cs.Name, o.name))
+		}
 		for _, t := range theirs {
 			switch same := memberName(o.name) == memberName(t.name); {
 			case same && (o.off != t.off || o.sz != t.sz):
 				errs = append(errs, fmt.Errorf("struct %s: %s is %d bytes at offset %d, this binary has %d at %d", cs.Name, t.name, t.sz, t.off, o.sz, o.off))
 			case same:
-				if err := checkMembers(t.c, o.g); err != nil {
+				if err := checkMembers(t.c, o.g, whole); err != nil {
 					errs = append(errs, fmt.Errorf("struct %s: %s: %w", cs.Name, t.name, err))
 				}
 			case o.overlaps(t):
@@ -215,10 +259,25 @@ func checkMembers(c btf.Type, g reflect.Type) error {
 	return errors.Join(errs...)
 }
 
-// cSpans are the members of s, without padding.
+// cSpans are the members of s, without padding. Those of an unnamed struct count as s's
+// own, as in C; an unnamed union is one member, which no Go field has.
 func cSpans(s *btf.Struct) ([]span, error) {
 	var out []span
 	for _, m := range s.Members {
+		if inner, ok := btf.As[*btf.Struct](m.Type); ok && m.Name == "" {
+			spans, err := cSpans(inner)
+			if err != nil {
+				return nil, err
+			}
+			for _, sp := range spans {
+				sp.off += int(m.Offset.Bytes())
+				out = append(out, sp)
+			}
+			continue
+		}
+		if _, ok := btf.As[*btf.Union](m.Type); ok && m.Name == "" {
+			m.Name = "(unnamed union)"
+		}
 		if isPad(m.Name) {
 			continue
 		}

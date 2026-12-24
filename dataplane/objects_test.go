@@ -272,6 +272,7 @@ func TestLoadedItemsReportsSlotRoleNameAndDigest(t *testing.T) {
 type adoptedSlot struct {
 	fakeSlot
 	adopted bool
+	keep    bool // Unload answers ErrKept
 }
 
 func (s *adoptedSlot) Load(files map[string]string) error {
@@ -280,6 +281,9 @@ func (s *adoptedSlot) Load(files map[string]string) error {
 }
 
 func (s *adoptedSlot) Unload() error {
+	if s.keep {
+		return ErrKept
+	}
 	s.adopted = false
 	return s.fakeSlot.Unload()
 }
@@ -309,5 +313,18 @@ func TestSyncObjectsUnloadsUndeclaredAdoptedSlot(t *testing.T) {
 	}
 	if gone.unloads != 1 {
 		t.Fatalf("unloaded again: %d", gone.unloads)
+	}
+}
+
+// A slot that keeps what runs is no failure of the sync, and is asked again by the next.
+func TestSyncObjectsTakesKeptForAnAnswer(t *testing.T) {
+	s := &adoptedSlot{adopted: true, keep: true}
+	m, _ := newTestManager(t, map[string]ObjectSlot{"s": s})
+	if err := m.Sync(nil); err != nil || s.unloads != 0 {
+		t.Fatalf("Sync = %v, %d unloads; want nil and none", err, s.unloads)
+	}
+	s.keep = false
+	if err := m.Sync(nil); err != nil || s.unloads != 1 {
+		t.Fatalf("Sync = %v, %d unloads; want nil and one", err, s.unloads)
 	}
 }

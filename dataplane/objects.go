@@ -30,12 +30,18 @@ type ObjectSlot interface {
 	Unload() error
 }
 
+// ErrKept is what the Unload of an AdoptedSlot returns when what runs there is not, or
+// not yet, known to be undeclared: dp_object loaded nothing into the slot, and something
+// else may select what runs. The slot then sees to it itself.
+var ErrKept = errors.New("kept: what runs was not selected by a dp_object, or that is not known yet")
+
 // AdoptedSlot is an optional ObjectSlot capability: a slot that, when the agent
 // started, took over objects an earlier run of the agent left running (pinned),
 // before any set was loaded into it. A sync whose set does not declare such a
 // slot unloads it, as it unloads a slot it loaded itself: the declaration may
 // have been deleted while the agent was down. A slot that runs something of its own in
 // place of a set it refused reports true as well: no set was loaded there either.
+// Its Unload may answer ErrKept.
 type AdoptedSlot interface {
 	Adopted() bool
 }
@@ -286,7 +292,12 @@ func (m *ObjectManager) syncLocked(objects []*pb.DesiredObject, trials map[strin
 		if a, ok := s.(AdoptedSlot); !ok || !a.Adopted() {
 			continue
 		}
-		if err := s.Unload(); err != nil {
+		err := s.Unload()
+		if errors.Is(err, ErrKept) {
+			m.logger.Info("dp_object: slot not declared; what an earlier run left, or a stand-in, runs on for now", "slot", slot)
+			continue
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("dp_object slot %q: unload what an earlier run left: %w", slot, err))
 			continue
 		}

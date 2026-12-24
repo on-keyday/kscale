@@ -9,15 +9,14 @@ import (
 )
 
 // runCheckObject is --check-object: 0 when this binary can drive the object, 1 when it
-// cannot. A binary without the flag exits 2 (package flag's usage error), so a caller can
+// cannot; the embedded one must also be this source's (netdp.CheckEmbedded). A binary without the flag exits 2 (package flag's usage error), so a caller can
 // tell "too old to ask" from "no". The output is dpagent's.
 func runCheckObject(out, errOut io.Writer, path string) int {
-	read := func() (ebpfobj.Object, error) { return ebpfobj.Read(path) }
+	var o ebpfobj.Object
+	var err error
 	if path == netdp.EmbeddedName {
-		read = netdp.EmbeddedObject
-	}
-	o, err := read()
-	if err == nil {
+		o, err = netdp.CheckEmbedded()
+	} else if o, err = ebpfobj.Read(path); err == nil {
 		err = netdp.CheckObject(o)
 	}
 	if err != nil {

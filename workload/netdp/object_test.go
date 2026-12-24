@@ -22,8 +22,43 @@ func TestEmbeddedObjectMatches(t *testing.T) {
 	if errors.Is(err, ErrNoEmbeddedObject) {
 		t.Skip(err)
 	}
-	if err := CheckObject(o); err != nil {
-		t.Fatalf("run `make -C workload/netdp/c embed`: %v", err)
+	if _, err := CheckEmbedded(); err != nil {
+		t.Fatalf("%s: %v", o.Name, err)
+	}
+}
+
+// TestCheckWhole: an object from before a feature can be driven, but is not this source's.
+func TestCheckWhole(t *testing.T) {
+	if err := checkWhole(currentSpec(t)); err != nil {
+		t.Fatalf("this source's object: %v", err)
+	}
+	for _, c := range []struct {
+		name   string
+		change func(*ebpf.CollectionSpec)
+		want   string
+	}{
+		{"map", func(s *ebpf.CollectionSpec) { delete(s.Maps, mapSNATShared) }, "no map " + mapSNATShared},
+		{"flow table", func(s *ebpf.CollectionSpec) { delete(s.Maps, "netdp_xpeer_flows") }, "no map netdp_xpeer_flows"},
+		{"program", func(s *ebpf.CollectionSpec) { delete(s.Programs, wgProg) }, "no program " + wgProg},
+		{"member", func(s *ebpf.CollectionSpec) {
+			v, _ := btf.As[*btf.Struct](s.Maps["netdp_snat"].Value)
+			for i := range v.Members {
+				if v.Members[i].Name == "created" {
+					v.Members[i].Name = "pad"
+				}
+			}
+		}, "no member for this binary's Created"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			spec := currentSpec(t).Copy()
+			c.change(spec)
+			if err := checkSpec(spec); err != nil {
+				t.Errorf("checkSpec = %v, want it to pass", err)
+			}
+			if err := checkWhole(spec); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("checkWhole = %v, want %q", err, c.want)
+			}
+		})
 	}
 }
 
@@ -59,6 +94,9 @@ func TestDrivenMapsCoverTheObject(t *testing.T) {
 		want, driven := drivenMaps[name]
 		if driven == slices.Contains(notDriven, name) {
 			t.Errorf("map %s: want it in one of drivenMaps and notDriven", name)
+		}
+		if !knownMap(name) {
+			t.Errorf("map %s: knownMap does not know it", name)
 		}
 		if !driven {
 			continue
@@ -174,11 +212,14 @@ func TestCheckMembers(t *testing.T) {
 		{"moved", st(16, m("created", 0, u32), m("snat_port", 4, u16), m("state", 6, u8), m("moved", 7, u8), m("seen", 8, u64)), reflect.TypeFor[snatVal](), "seen is 8 bytes at offset 8, this binary has 8 at 0"},
 		{"another member in its place", st(8, m("vip", 0, u32), m("mtu", 4, u32)), reflect.TypeFor[config](), "mtu is at offset 4, where this binary has NICIfindex"},
 		{"another size", st(4, m("proto", 0, u16), m("port", 2, u16)), reflect.TypeFor[portKey](), "proto is 2 bytes"},
+		{"in an unnamed struct, same", st(8, m("", 0, st(8, m("vip", 0, u32), m("nic_ifindex", 4, u32)))), reflect.TypeFor[config](), ""},
+		{"in an unnamed struct, another member", st(8, m("vip", 0, u32), m("", 4, st(4, m("mtu", 0, u32)))), reflect.TypeFor[config](), "mtu is at offset 4, where this binary has NICIfindex"},
+		{"an unnamed union in a member's place", st(8, m("vip", 0, u32), m("", 4, &btf.Union{Size: 4, Members: []btf.Member{m("mtu", 0, u32)}})), reflect.TypeFor[config](), "(unnamed union) is at offset 4"},
 		{"nested, same", rules(0, 2), reflect.TypeFor[egressName](), ""},
 		{"nested, moved", rules(2, 0), reflect.TypeFor[egressName](), "struct s: r: struct s: port"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			err := checkType(uint32(goSize(c.g)), c.c, c.g)
+			err := checkType(uint32(goSize(c.g)), c.c, c.g, false)
 			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 				t.Errorf("err = %v, want %q", err, c.want)
 			}

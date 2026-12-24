@@ -151,16 +151,35 @@ The object of the pod datapath is delivered through the control plane (`dp_objec
 loads it (`workload/netdp/object.go`):
 
 - An object from before a feature loads, without that feature.
-- An object whose maps hold other types than the agent reads and writes is refused. The error
-  of the push names the map and the member, and what the pods run on stays.
+- An object is refused if a key or value that the agent reads or writes has another size, or a
+  struct in it has a member in another place. The error of the push names the map and the
+  member, and what the pods run on stays. A member that keeps its name, size and place but
+  means something else (host instead of network order, another unit) passes: the object does
+  not say so. Such a change needs a new map name.
 - If the agent drives no datapath then (after a reboot, or when it cannot read what an earlier
   agent pinned), the object embedded in it runs instead. The push still fails, and every
   further push tries the selected object again.
 
-`workloadagent --check-object <file>` makes the same check without loading anything, and
+`workloadagent --check-object <file>` makes the same check without loading anything.
 `--check-object embedded` checks the embedded one, which is there if
-`make -C workload/netdp/c embed` ran before `go build`. `<data>/status.workload.json` says
-what the agent runs and, while no selected object runs, which one it refused. The kernel's verifier has the last word on both.
+`make -C workload/netdp/c embed` ran before `go build`, and also fails if that one was built
+from older source and lacks a map, a program or a member. The kernel's verifier has the last
+word on both. `<data>/status.workload.json` says what the agent runs. While no selected object
+runs, its `refused_objects` has the one that did not load last, and why. That may be a passing
+failure such as too little memory; the next push tries it again.
+
+**Rolling the agent back.** If the older agent cannot read the pinned datapath of the newer
+one and refuses the selected object too, its embedded object replaces that datapath. It waits
+until the agent was told the node's containers, which it would otherwise all cut off; until
+then no new container gets a network. Limits that only the newer object enforced end there:
+`refused_objects` names the maps they were in, and so does the error of a push that made or
+follows the replacement. To avoid it, select the older object before the rollback.
+
+**`workload_netdp_object`** (deprecated) is not part of the `dp_object` set, and the agent is
+not told when it is deleted. What runs for it, the object itself or the embedded one in its
+place, runs on until a `dp_object` replaces it or the agent restarts. A restarted agent that
+finds a pinned datapath and neither declaration fences the pods after ten minutes, the time it
+leaves for a `workload_netdp_object` to arrive.
 
 A struct of a map may gain a member in its padding, where 0 means "not known". Any other
 change of its layout needs a new map name: a restarted agent takes pinned maps over by name

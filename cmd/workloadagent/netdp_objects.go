@@ -9,11 +9,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/ebpfobj"
 	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
+	"github.com/on-keyday/kscale/workload/netdp"
 )
 
 // netdpLoader is the part of netdp.Datapath the object sources drive.
@@ -25,6 +27,10 @@ type netdpLoader interface {
 	LoadedObject() (name, sum string)
 	// Undriven: the pods run on what an earlier agent pinned and this one cannot read.
 	Undriven() bool
+	// UnknownMaps are those of the Undriven datapath that this agent does not know.
+	UnknownMaps() []string
+	// EndpointsKnown: this process was told the node's pods.
+	EndpointsKnown() bool
 	// Adopted: what runs was taken over from an earlier agent.
 	Adopted() bool
 }
@@ -46,7 +52,8 @@ type netdpLoader interface {
 // this binary's, a verifier refusal) and the agent drives no datapath, the
 // object embedded in this binary stands in for it: without one no pod gets its network,
 // until somebody replaces the agent or the object. It replaces a pinned datapath that this
-// agent cannot read, too (netdp.NewPinned), as the selected object would have. The load
+// agent cannot read, too (netdp.NewPinned), as the selected object would have, but not
+// before this process knows the node's pods, which it would cut off (endpointsSet). The load
 // still fails, so the control plane records the error and the selection is tried again on
 // its next push. With nothing selected nothing stands in: that is fenced, by declaration.
 type netdpObjects struct {
@@ -63,7 +70,26 @@ type netdpObjects struct {
 	refused     string
 	refusedSlot bool
 	standIn     bool // the embedded object runs in place of the refused one
+	// lost are the maps, unknown to this agent, of the datapath the stand-in replaced.
+	lost []string
+	// standInDue: the embedded object waits for the node's pods (endpointsSet).
+	standInDue bool
+
+	// The slot was found undeclared while an earlier agent's datapath runs: grace counts
+	// the waits begun or ended for a workload_netdp_object (netdpSlot.Unload), stopGrace
+	// ends the one that runs (nil: none), graceOver: one ran out.
+	grace     int
+	stopGrace func() bool
+	graceOver bool
+	afterFunc func(time.Duration, func()) (stop func() bool) // nil: time.AfterFunc
 }
+
+// legacyGrace is how long an undeclared slot keeps what an earlier agent left running, for
+// a workload_netdp_object to be pushed. On connect that push comes before dp_object's, so
+// it is missing only when it failed or when a dp_object changed during the connect. The
+// pushes before it may wait for the container runtime, whose calls time out after 5 minutes.
+// Waiting opens nothing: the datapath goes on enforcing what was declared last.
+const legacyGrace = 10 * time.Minute
 
 // load runs the object at path, selected by the dp_object slot or (slot false) by another
 // source, or the embedded one if the agent would drive none. It returns nil only if the
@@ -73,7 +99,7 @@ func (o *netdpObjects) load(path string, slot bool) error {
 	var own *ebpfobj.Error
 	refused := errors.As(err, &own)
 	if name, _ := o.dp.LoadedObject(); err == nil || name == path && !refused {
-		o.standIn, o.refused, o.refusedSlot = false, "", false // it runs, perhaps not attached everywhere yet
+		o.standIn, o.standInDue, o.lost, o.refused, o.refusedSlot = false, false, nil, "", false // it runs, perhaps not attached everywhere yet
 		return err
 	}
 	if o.slotLoaded || o.current != "" {
@@ -82,15 +108,58 @@ func (o *netdpObjects) load(path string, slot bool) error {
 	o.refused = objectName(path) + ": " + err.Error()
 	o.refusedSlot = o.refusedSlot || slot
 	if name, _ := o.dp.LoadedObject(); name != "" || !refused {
+		if o.standIn {
+			return o.standInError(err)
+		}
 		return err
 	}
+	return o.runEmbedded(err)
+}
+
+// runEmbedded has the embedded object stand in for one that was refused with err, and
+// returns err with what came of it. Caller holds o.mu; the agent drives no datapath.
+func (o *netdpObjects) runEmbedded(err error) error {
+	if o.dp.Undriven() && !o.dp.EndpointsKnown() {
+		o.standInDue = true
+		return fmt.Errorf("%w (what an earlier agent pinned runs on until the node's containers are known; then the object embedded in the agent, if there is one, replaces it)", err)
+	}
+	lost := o.dp.UnknownMaps()
 	embErr := o.dp.LoadEmbedded()
 	if name, _ := o.dp.LoadedObject(); name == "" {
 		return errors.Join(err, fmt.Errorf("the embedded object: %w", embErr))
 	}
-	o.standIn = true
-	o.logger.Error("netdp: the selected object cannot run; the embedded one stands in for it", "refused", o.refused, "error", embErr)
-	return fmt.Errorf("%w (the object embedded in the agent runs instead)", err)
+	o.standIn, o.lost = true, lost
+	o.logger.Error("netdp: the selected object cannot run; the embedded one stands in for it", "refused", o.refused, "lost_maps", lost, "error", embErr)
+	return o.standInError(err)
+}
+
+func (o *netdpObjects) standInError(err error) error {
+	return fmt.Errorf("%w (the object embedded in the agent runs instead%s)", err, o.lostNote())
+}
+
+// lostNote says what ended when the stand-in replaced a newer agent's datapath ("" = nothing
+// that this agent can tell).
+func (o *netdpObjects) lostNote() string {
+	if len(o.lost) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; it replaced a newer agent's datapath, and what that one enforced with %s is not enforced", strings.Join(o.lost, ", "))
+}
+
+// endpointsSet runs after the node's pods went into the datapath: an embedded object that
+// waited for them replaces the pinned datapath now.
+func (o *netdpObjects) endpointsSet() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.standInDue || !o.dp.EndpointsKnown() {
+		return
+	}
+	o.standInDue = false
+	if err := o.runEmbedded(errors.New(o.refused)); !o.standIn {
+		var own *ebpfobj.Error
+		o.standInDue = !errors.As(err, &own) && !errors.Is(err, netdp.ErrNoEmbeddedObject) // may work at the next sync
+		o.logger.Error("netdp: no object stands in for the selected one", "error", err, "retried", o.standInDue)
+	}
 }
 
 // objectName is the name the object at path was selected by: the dp_object store puts the
@@ -133,7 +202,7 @@ func (o *netdpObjects) localStatus() dataplane.LocalStatus {
 		}
 	}
 	if o.refused != "" {
-		st.RefusedObjects = []string{"netdp: " + o.refused}
+		st.RefusedObjects = []string{"netdp: " + o.refused + o.lostNote()}
 	}
 	return st
 }
@@ -208,16 +277,12 @@ func (o *netdpObjects) loadLocked(name string) error {
 
 // Adopted reports whether the datapath runs what a pinned earlier run left, or the
 // embedded object in place of the slot's (dataplane.AdoptedSlot): dp_object loaded
-// neither, and must unload both when the slot is not declared any more. Not while the
-// refused selection is a workload_netdp_object: the empty dp_object set that comes with
-// every connect would fence the pods of a node that declares its object.
+// neither, and unloads both when the slot is not declared, unless Unload keeps them. One
+// in place of a workload_netdp_object is not the slot's: a recorded dp_object replaces it.
 func (s netdpSlot) Adopted() bool {
 	s.o.mu.Lock()
 	defer s.o.mu.Unlock()
-	if s.o.refused != "" && !s.o.refusedSlot {
-		return false
-	}
-	return s.o.standIn || s.o.dp.Adopted()
+	return s.o.standIn && s.o.refusedSlot || s.o.dp.Adopted()
 }
 
 // netdpSlotRole is the one role a dp_object set for slot "netdp" has.
@@ -242,6 +307,7 @@ func (s netdpSlot) Load(files map[string]string) error {
 	o := s.o
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.endGrace()
 	if err := o.load(path, true); err != nil {
 		return err
 	}
@@ -263,14 +329,74 @@ func (s netdpSlot) Load(files map[string]string) error {
 // just before the SyncObjects that unloads the slot (then until the next change
 // or reconnect). Fenced is the safe side; migration deletes the
 // workload_netdp_object, not the dp_object.
+//
+// What this process did not load for the slot may be a workload_netdp_object's, which the
+// dp_object set does not mention: once one was pushed, what runs is kept
+// (dataplane.ErrKept; not if a dp_object was refused since: its withdrawal fences), and an
+// earlier agent's datapath is kept for legacyGrace, in case the push is still to come.
+// Without it the pods are fenced then: undeclared.
 func (s netdpSlot) Unload() error {
 	o := s.o
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if !o.slotLoaded && !o.refusedSlot {
+		if o.want != "" {
+			return dataplane.ErrKept
+		}
+		if o.dp.Adopted() && !o.graceOver {
+			o.beginGrace()
+			return dataplane.ErrKept
+		}
+	}
+	return o.unload()
+}
+
+// unload fences the pods and forgets every selection. Caller holds o.mu.
+func (o *netdpObjects) unload() error {
 	if err := o.dp.Unload(); err != nil {
 		return err
 	}
+	o.endGrace()
 	o.slotLoaded, o.current, o.want = false, "", ""
-	o.standIn, o.refused, o.refusedSlot = false, "", false
+	o.standIn, o.standInDue, o.lost, o.refused, o.refusedSlot = false, false, nil, "", false
 	return nil
+}
+
+// beginGrace fences the pods in legacyGrace unless an object is selected by then. Caller
+// holds o.mu.
+func (o *netdpObjects) beginGrace() {
+	if o.stopGrace != nil {
+		return
+	}
+	after := o.afterFunc
+	if after == nil {
+		after = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+	}
+	o.grace++
+	n := o.grace
+	o.logger.Warn("netdp: no dp_object declares slot netdp; the pods are fenced unless a workload_netdp_object arrives", "within", legacyGrace)
+	o.stopGrace = after(legacyGrace, func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if n != o.grace {
+			return // ended
+		}
+		o.endGrace()
+		if o.want != "" || !o.dp.Adopted() {
+			return
+		}
+		o.graceOver = true // should this fail, the next sync does it
+		if err := o.unload(); err != nil {
+			o.logger.Error("netdp: unload what an earlier agent left", "error", err)
+		}
+	})
+}
+
+// endGrace ends the wait, if one runs. Caller holds o.mu.
+func (o *netdpObjects) endGrace() {
+	if o.stopGrace != nil {
+		o.stopGrace()
+		o.stopGrace = nil
+		o.grace++
+	}
 }

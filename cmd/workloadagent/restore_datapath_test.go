@@ -33,9 +33,11 @@ func (d *rebootDatapath) LoadObject(path string) error {
 	return nil
 }
 
-func (d *rebootDatapath) LoadEmbedded() error { return netdp.ErrNoEmbeddedObject }
-func (d *rebootDatapath) Undriven() bool      { return false }
-func (d *rebootDatapath) Adopted() bool       { return false }
+func (d *rebootDatapath) LoadEmbedded() error   { return netdp.ErrNoEmbeddedObject }
+func (d *rebootDatapath) Undriven() bool        { return false }
+func (d *rebootDatapath) Adopted() bool         { return false }
+func (d *rebootDatapath) UnknownMaps() []string { return nil }
+func (d *rebootDatapath) EndpointsKnown() bool  { return true }
 func (d *rebootDatapath) LoadedObject() (string, string) {
 	if !d.attached {
 		return "", ""
@@ -54,6 +56,28 @@ func (d *rebootDatapath) SetEndpoints(eps []workload.Endpoint) error {
 		d.egress = append(d.egress, ep.Egress...)
 	}
 	return d.gateDatapath.SetEndpoints(eps)
+}
+
+// A stand-in that waits for the node's pods hears of them from the endpoint sync, and not
+// before there is a container set.
+func TestEndpointSyncTellsOfTheEndpoints(t *testing.T) {
+	ctx := context.Background()
+	dp := &rebootDatapath{}
+	engine := newEngine(&gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}, dp, nil)
+	defer engine.Close()
+	told := 0
+	epSync := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler), endpointsSet: func() { told++ }}
+	epSync.run(ctx)
+	if told != 0 {
+		t.Fatal("told of endpoints before the container set is known")
+	}
+	if err := engine.Apply(ctx, []workload.Spec{{Name: "web", Image: "a:1", Network: workload.NetworkPod}}); err != nil {
+		t.Fatal(err)
+	}
+	epSync.run(ctx)
+	if told != 1 {
+		t.Fatalf("told %d times, want once", told)
+	}
 }
 
 // A node that reboots while the control plane is out of reach: from the two

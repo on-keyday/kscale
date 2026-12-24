@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/internal/ebpfobj"
@@ -29,11 +30,25 @@ type fakeLoader struct {
 	embedded string // content of the embedded object ("" = none)
 	path     string // of the loaded object
 	undriven bool   // an earlier agent's datapath runs that this one cannot read
+	unknown  []string
+	noPods   bool  // the node's pods are not known yet
+	embErr   error // LoadEmbedded fails with it
 }
+
+func (f *fakeLoader) UnknownMaps() []string {
+	if !f.undriven {
+		return nil
+	}
+	return f.unknown
+}
+func (f *fakeLoader) EndpointsKnown() bool { return !f.noPods }
 
 func (f *fakeLoader) LoadEmbedded() error {
 	if f.embedded == "" {
 		return netdp.ErrNoEmbeddedObject
+	}
+	if f.embErr != nil {
+		return f.embErr
 	}
 	f.running, f.path, f.undriven = f.embedded, "embedded:netdp.o", false
 	return nil
@@ -380,6 +395,9 @@ func TestStandInForWorkloadNetdpObject(t *testing.T) {
 	if f.dp.running != "own" {
 		t.Fatalf("running %q, want the embedded object", f.dp.running)
 	}
+	if (netdpSlot{f.objects}).Adopted() {
+		t.Fatal("reported as the slot's: a recorded dp_object would not be restored over it")
+	}
 }
 
 // Nor does that set fence a node that runs what an earlier agent pinned while its
@@ -404,6 +422,159 @@ func TestPinnedStaysWhileWorkloadNetdpObjectIsRefused(t *testing.T) {
 	if err := f.mgr.Sync(nil); err != nil || f.dp.running != "fence" {
 		t.Fatalf("%v, running %q; want fenced", err, f.dp.running)
 	}
+}
+
+// An agent rolled back under a newer datapath: that one runs until the node's pods are
+// known, and what ends with it is told, by every push.
+func TestStandInForANewerDatapath(t *testing.T) {
+	f := newSlotFixture(t)
+	f.dp.embedded, f.dp.failOn, f.dp.undriven = "own", "new", true
+	f.dp.running, f.dp.unknown, f.dp.noPods = "pinned", []string{"netdp_future"}, true
+	f.objects.endpointsSet() // nothing waits yet
+	if err := f.mgr.Sync(netdpSet("netdp.o", "new")); err == nil || !strings.Contains(err.Error(), "runs on") {
+		t.Fatalf("Sync = %v", err)
+	}
+	f.objects.endpointsSet()
+	if st := f.objects.localStatus(); f.dp.running != "pinned" || st.Degraded == "" || st.Error == "" {
+		t.Fatalf("running %q, status %+v; want the pinned datapath kept", f.dp.running, st)
+	}
+	// A failure that may pass, of another push or of the embedded object, ends no wait.
+	f.dp.failErr = errors.New("no memory")
+	if err := f.mgr.Sync(netdpSet("netdp.o", "new")); err == nil {
+		t.Fatal("no error")
+	}
+	f.dp.noPods, f.dp.embErr = false, errors.New("no memory")
+	f.objects.endpointsSet()
+	if f.dp.running != "pinned" {
+		t.Fatalf("running %q", f.dp.running)
+	}
+	f.dp.failErr, f.dp.embErr = nil, nil
+	f.objects.endpointsSet()
+	if st := f.objects.localStatus(); f.dp.running != "own" || len(st.RefusedObjects) != 1 || !strings.Contains(st.RefusedObjects[0], "netdp_future") {
+		t.Fatalf("running %q, status %+v", f.dp.running, st)
+	}
+	if err := f.mgr.Sync(netdpSet("netdp.o", "new")); err == nil || !strings.Contains(err.Error(), "netdp_future is not enforced") {
+		t.Fatalf("the next push: %v", err)
+	}
+	if err := f.mgr.Sync(netdpSet("netdp.o", "fixed")); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.objects.localStatus(); f.dp.running != "fixed" || len(st.RefusedObjects) != 0 {
+		t.Fatalf("running %q, status %+v", f.dp.running, st)
+	}
+}
+
+// A selection that loads, or is withdrawn, while the embedded object waits leaves nothing
+// for endpointsSet to do.
+func TestStandInNoLongerDue(t *testing.T) {
+	for _, next := range [][]*pb.DesiredObject{netdpSet("netdp.o", "good"), nil} {
+		f := newSlotFixture(t)
+		f.dp.embedded, f.dp.failOn, f.dp.undriven, f.dp.noPods = "own", "bad", true, true
+		if err := f.mgr.Sync(netdpSet("netdp.o", "bad")); err == nil {
+			t.Fatal("no error")
+		}
+		if err := f.mgr.Sync(next); err != nil {
+			t.Fatal(err)
+		}
+		was := f.dp.running
+		f.dp.noPods = false
+		f.objects.endpointsSet()
+		if f.dp.running != was || was == "own" {
+			t.Fatalf("running %q, then %q", was, f.dp.running)
+		}
+	}
+}
+
+// The empty dp_object set does not mention a workload_netdp_object. One that overtakes its
+// push must not fence what an earlier agent left running.
+func TestEmptySetBeforeWorkloadNetdpObject(t *testing.T) {
+	type fixture struct {
+		*slotFixture
+		expire  func() // runs the last wait out
+		waits   int
+		stopped int
+	}
+	start := func(t *testing.T) *fixture {
+		f := &fixture{slotFixture: newSlotFixture(t)}
+		f.dp.running, f.dp.path = "pinned", "pinned:/x"
+		f.objects.afterFunc = func(d time.Duration, fn func()) func() bool {
+			f.waits++
+			f.expire = fn
+			return func() bool { f.stopped++; return true }
+		}
+		for range 2 { // the second begins no second wait
+			if err := f.mgr.Sync(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if f.dp.running != "pinned" || f.waits != 1 {
+			t.Fatalf("running %q, %d waits; want what was pinned, and one", f.dp.running, f.waits)
+		}
+		return f
+	}
+	want := func(t *testing.T, f *fixture, running string) {
+		t.Helper()
+		if f.dp.running != running {
+			t.Fatalf("running %q, want %q", f.dp.running, running)
+		}
+	}
+	t.Run("it arrives", func(t *testing.T) {
+		f := start(t)
+		f.nodeFile(t, "netdp.o", "v1")
+		if err := f.objects.set("netdp.o"); err != nil {
+			t.Fatal(err)
+		}
+		f.expire()
+		want(t, f, "v1")
+	})
+	t.Run("it is refused", func(t *testing.T) {
+		f := start(t)
+		f.dp.failOn = "v1"
+		f.nodeFile(t, "netdp.o", "v1")
+		if err := f.objects.set("netdp.o"); err == nil {
+			t.Fatal("no error")
+		}
+		f.expire()
+		if err := f.mgr.Sync(nil); err != nil {
+			t.Fatal(err)
+		}
+		want(t, f, "pinned")
+	})
+	t.Run("its file is still to come", func(t *testing.T) {
+		f := start(t)
+		if err := f.objects.set("netdp.o"); err != nil {
+			t.Fatal(err)
+		}
+		f.expire()
+		if err := f.mgr.Sync(nil); err != nil {
+			t.Fatal(err)
+		}
+		want(t, f, "pinned")
+		f.nodeFile(t, "netdp.o", "v1")
+		f.objects.fileReceived("netdp.o")
+		want(t, f, "v1")
+	})
+	t.Run("there is none", func(t *testing.T) {
+		f := start(t)
+		f.expire()
+		want(t, f, "fence")
+	})
+	t.Run("a dp_object is declared", func(t *testing.T) {
+		f := start(t)
+		f.dp.failOn = "bad" // refused: what was pinned runs on, and is declared
+		if err := f.mgr.Sync(netdpSet("netdp.o", "bad")); err == nil {
+			t.Fatal("no error")
+		}
+		if f.stopped != 1 {
+			t.Fatalf("%d waits stopped, want 1", f.stopped)
+		}
+		f.expire() // had fired already
+		want(t, f, "pinned")
+		if err := f.mgr.Sync(nil); err != nil {
+			t.Fatal(err)
+		}
+		want(t, f, "fence")
+	})
 }
 
 func TestNothingStandsIn(t *testing.T) {
