@@ -234,6 +234,89 @@ func TestRefusedPolicyValueIsRecorded(t *testing.T) {
 	}
 }
 
+type fakeImagePolicy struct {
+	pb.ImagePolicyServiceServer
+	err   error
+	calls int
+}
+
+func (f *fakeImagePolicy) Apply(_ context.Context, req *pbaccess.ResourceImagePolicyActionApplyArgsDTO) (*pbaccess.ResourceImagePolicyActionApplyResponseDTO, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &pbaccess.ResourceImagePolicyActionApplyResponseDTO{Name: req.Name, Allow: req.Allow, Revision: 42}, nil
+}
+
+func (f *fakeImagePolicy) Delete(_ context.Context, req *pbaccess.ResourceImagePolicyActionDeleteArgsDTO) (*pbaccess.ResourceImagePolicyActionDeleteResponseDTO, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &pbaccess.ResourceImagePolicyActionDeleteResponseDTO{Name: req.Name}, nil
+}
+
+func (f *fakeImagePolicy) List(context.Context, *pbaccess.ResourceImagePolicyActionListArgsDTO) (*pbaccess.ResourceImagePolicyActionListResponseDTO, error) {
+	return &pbaccess.ResourceImagePolicyActionListResponseDTO{}, nil
+}
+
+func imagePolicyGate(root access.RootAuthority, inner *fakeImagePolicy, rec *recorder) *service.ImagePolicyGated {
+	return &service.ImagePolicyGated{
+		Inner:      inner,
+		Controller: access.NewAccessController(predefined.PolicyMap),
+		Resource:   predefined.ResourceMap()[predefined.ResourceImagePolicy],
+		Root:       root,
+		Audit:      rec,
+	}
+}
+
+// An image_policy is worth finding in the change log after the fact: a re-apply may widen
+// what containers may run with, and a delete takes the limit away whole. Neither shows up
+// as a change to a container, so the record of the policy action is the trace.
+func TestImagePolicyChangesAreRecorded(t *testing.T) {
+	for _, c := range []struct {
+		role    string
+		outcome audit.ChangeOutcome
+	}{
+		{"admin", audit.ChangeAllowed},
+		{"viewer", audit.ChangeDenied},
+		{"monitor", audit.ChangeDenied},
+	} {
+		t.Run(c.role, func(t *testing.T) {
+			root, ctx, cn := caller(t, c.role)
+			inner, rec := &fakeImagePolicy{}, newRecorder()
+			g := imagePolicyGate(root, inner, rec)
+			denied := c.outcome == audit.ChangeDenied
+			revision := uint64(42)
+			if denied {
+				revision = 0
+			}
+			check := func(action string, wantRevision uint64, err error) {
+				t.Helper()
+				got := rec.last(t)
+				if (err == nil) != (c.outcome == audit.ChangeAllowed) {
+					t.Errorf("%s: err = %v", action, err)
+				}
+				if got.Err != err {
+					t.Errorf("%s: recorded error %v, returned %v", action, got.Err, err)
+				}
+				got.Err = nil
+				want := audit.ChangeRecord{Caller: cn, Resource: "image_policy", Action: action, Key: "team", ExpectRevision: 41, Outcome: c.outcome, Revision: wantRevision}
+				if got != want {
+					t.Errorf("%s: recorded %+v, want %+v", action, got, want)
+				}
+			}
+			_, err := g.Apply(ctx, &pbaccess.ResourceImagePolicyActionApplyArgsDTO{Name: "team", Allow: []string{"registry.example/team/*"}, ExpectRevision: 41})
+			check("apply", revision, err)
+			_, err = g.Delete(ctx, &pbaccess.ResourceImagePolicyActionDeleteArgsDTO{Name: "team", ExpectRevision: 41})
+			check("delete", 0, err)
+			if ran := inner.calls > 0; ran == denied {
+				t.Errorf("inner ran %d times", inner.calls)
+			}
+		})
+	}
+}
+
 type fakeVolumeDeleter struct {
 	pb.ContainerServiceServer
 	err   error
