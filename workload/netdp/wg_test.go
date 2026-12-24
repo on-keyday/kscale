@@ -1,6 +1,7 @@
 package netdp
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/cilium/ebpf"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 	"github.com/on-keyday/kscale/workload"
 )
 
@@ -136,11 +138,13 @@ func TestXPeerEncryptionRefusesOldObject(t *testing.T) {
 	delete(spec.Programs, wgProg)
 	d.xcfg.Required = 1
 	running := d.coll
-	if err := d.loadSpec(spec, "old.o"); err == nil || d.coll != running {
+	if err := d.loadSpec(spec, "old.o", ""); err == nil || d.coll != running {
 		t.Fatalf("loadSpec of an object that cannot encrypt: %v, want it refused and the running one kept", err)
+	} else if own := new(ebpfobj.Error); !errors.As(err, &own) {
+		t.Errorf("%v: not told as the object's own fault", err)
 	}
 	d.xcfg.Required = 0
-	if err := d.loadSpec(spec, "old.o"); err != nil {
+	if err := d.loadSpec(spec, "old.o", ""); err != nil {
 		t.Fatalf("the same object when encryption is not required: %v", err)
 	}
 	if _, err := d.RequireEncryption(51820); err == nil {

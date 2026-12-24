@@ -28,7 +28,7 @@ func TestSNATShares(t *testing.T) {
 func loadSmallTable(t *testing.T) *Datapath {
 	t.Helper()
 	d := loadEgressForTest(t)
-	if err := d.loadSpec(smallTable(t), objPath); err != nil {
+	if err := d.loadSpec(smallTable(t), objPath, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.SweepSNAT(); err != nil {
@@ -225,7 +225,7 @@ func TestSNATRoomAcrossReload(t *testing.T) {
 	if n := openMany(t, d, podIP, 40000, 200); n != 48 {
 		t.Fatalf("opened %d, want 48", n)
 	}
-	if err := d.loadSpec(smallTable(t), objPath); err != nil {
+	if err := d.loadSpec(smallTable(t), objPath, ""); err != nil {
 		t.Fatal(err)
 	}
 	if n := openMany(t, d, podIP, 41000, 10); n != 0 {

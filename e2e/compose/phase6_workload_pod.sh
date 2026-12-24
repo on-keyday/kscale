@@ -15,6 +15,8 @@
 #     serving (programs swapped under the live tcx links, maps refilled); the
 #     replaced object's file is collected from the node, and the CP refuses to
 #     delete the cplane-file the running entry references;
+#   - with an object selected that the agent cannot run, the one embedded in the
+#     agent runs until a usable one is selected (status.workload.json);
 #   - a workload-netdp-object (deprecated) declared beside it is ignored;
 #   - deleting the dp_object fences the pods (fail closed): VIP:8080 stops, the
 #     pod's veth runs the built-in fence instead of the object's programs, and
@@ -78,10 +80,28 @@ echo "workload node joined: $WL"
 # attached once the object loads).
 must --resource interface --op apply --node $WL --interface eth0
 
+replaced=false
+if [ -z "${E2E_AGENTS_REF:-}" ]; then # an agent of another commit may have no object of its own
+	echo "=== an object the agent cannot run: the embedded one stands in ==="
+	must --resource cplane-file --op upload --file-name bad.o --content /objs/lb.o
+	# The declaration stays, and the push reports the refusal.
+	out=$(cli --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=bad.o)
+	echo "$out" | grep -q 'the object embedded in the agent runs instead' || { echo "FAIL: apply of an unusable object: $out" >&2; exit 1; }
+	waitlog 'the embedded one stands in for it.*bad\.o.*no program netdp_ingress' "the embedded object to stand in"
+	i=0
+	until ex workloadnode 'cat /data/status.workload.json' | tr -d ' \n' |
+		grep -q '"app_status":"Running","loaded_objects":\["netdp/main=embedded:netdp.o@sha256:[0-9a-f]*"\],"refused_objects":\["netdp:bad.o:'; do
+		i=$((i+1)); [ $i -gt 10 ] && { echo "status file:" >&2; ex workloadnode 'cat /data/status.workload.json' >&2; exit 1; }
+		sleep 2
+	done
+	replaced=true
+	echo "ok: the embedded object runs, and the status file says so"
+fi
+
 echo "=== datapath object from the CP: dp_object slot netdp ==="
 must --resource cplane-file --op upload --file-name netdp.o --content /objs/netdp.o
 must --resource dp-object --op apply --name netdp-wl --node $WL --slot netdp --files main=netdp.o
-waitlog 'netdp: object loaded.*dp_objects-workload/[0-9a-f]{16}-netdp\.o.*replaced=false' "the dp_object to load"
+waitlog "netdp: object loaded.*dp_objects-workload/[0-9a-f]{16}-netdp\.o.*replaced=$replaced" "the dp_object to load"
 echo "ok: loaded from dp_object"
 
 echo "=== workload-netdp-object (deprecated) beside the dp_object is ignored ==="

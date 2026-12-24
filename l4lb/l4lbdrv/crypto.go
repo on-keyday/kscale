@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"github.com/cilium/ebpf"
+
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 )
 
 // sharedKeyLen is the length of the QUIC-LB key (AES-128).
@@ -50,7 +52,7 @@ func InitCrypto(logger *slog.Logger, obj Object, cryptoMap, cryptoMapDir string,
 				slog.Error("Full verifier log", slog.String("line", line))
 			}
 		}
-		return fmt.Errorf("failed to bind spec: %w", loadError(err))
+		return fmt.Errorf("failed to bind spec: %w", ebpfobj.LoadError(err))
 	}
 	// fail closes what was loaded: a failing reload is retried on every reconnect.
 	fail := func(err error) error {

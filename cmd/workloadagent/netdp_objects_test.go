@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -9,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/on-keyday/kscale/dataplane"
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
+	"github.com/on-keyday/kscale/workload/netdp"
 )
 
 // fakeLoader records what the datapath was asked to run; the content of each
@@ -19,8 +23,31 @@ type fakeLoader struct {
 	tries   int
 	unloads int
 	failOn  string // a load of this content fails
+	failErr error  // with this (nil: a refusal that is the object's own)
 	running string // content of what runs ("" = nothing; "fence" after Unload)
+
+	embedded string // content of the embedded object ("" = none)
+	path     string // of the loaded object
+	undriven bool   // an earlier agent's datapath runs that this one cannot read
 }
+
+func (f *fakeLoader) LoadEmbedded() error {
+	if f.embedded == "" {
+		return netdp.ErrNoEmbeddedObject
+	}
+	f.running, f.path, f.undriven = f.embedded, "embedded:netdp.o", false
+	return nil
+}
+
+func (f *fakeLoader) LoadedObject() (string, string) {
+	if f.path == "" {
+		return "", ""
+	}
+	return f.path, fmt.Sprintf("%x", sha256.Sum256([]byte(f.running)))
+}
+
+func (f *fakeLoader) Undriven() bool { return f.undriven }
+func (f *fakeLoader) Adopted() bool  { return f.undriven || strings.HasPrefix(f.path, "pinned:") }
 
 func (f *fakeLoader) LoadObject(path string) error {
 	f.tries++
@@ -29,16 +56,19 @@ func (f *fakeLoader) LoadObject(path string) error {
 		return err
 	}
 	if string(b) == f.failOn {
-		return errors.New("verifier says no")
+		if f.failErr != nil {
+			return f.failErr
+		}
+		return &ebpfobj.Error{Err: errors.New("verifier says no")}
 	}
 	f.loads = append(f.loads, string(b))
-	f.running = string(b)
+	f.running, f.path, f.undriven = string(b), path, false
 	return nil
 }
 
 func (f *fakeLoader) Unload() error {
 	f.unloads++
-	f.running = "fence"
+	f.running, f.path, f.undriven = "fence", "", false
 	return nil
 }
 
@@ -283,4 +313,135 @@ func TestBootObjectIsReplacedByDpObject(t *testing.T) {
 	if f.dp.running != "dp" {
 		t.Fatalf("running %q, want the dp_object's", f.dp.running)
 	}
+}
+
+// A node whose selected object cannot run gets the embedded one; the control plane still
+// hears of the refusal, and the selection replaces the stand-in once it loads.
+func TestEmbeddedStandsInForARefusedObject(t *testing.T) {
+	for _, undriven := range []bool{false, true} { // true: a pinned datapath this agent cannot read
+		f := newSlotFixture(t)
+		f.dp.embedded, f.dp.failOn, f.dp.undriven = "own", "old", undriven
+		if err := f.mgr.Sync(netdpSet("netdp.o", "old")); err == nil || !strings.Contains(err.Error(), "verifier says no") {
+			t.Fatalf("Sync = %v, want the refusal", err)
+		}
+		if f.dp.running != "own" {
+			t.Fatalf("running %q, want the embedded object", f.dp.running)
+		}
+		st := f.objects.localStatus()
+		if st.AppStatus != "Running" || len(st.LoadedObjects) != 1 || !strings.HasPrefix(st.LoadedObjects[0], "netdp/main=embedded:netdp.o@sha256:") ||
+			len(st.RefusedObjects) != 1 || !strings.HasPrefix(st.RefusedObjects[0], "netdp: netdp.o: ") || st.Error != "" {
+			t.Fatalf("status %+v", st)
+		}
+		if e := f.objects.standInStat(); e == nil || e.DpObject.LoadedObjects.Items[0] != st.LoadedObjects[0] {
+			t.Fatalf("stat %+v, want the embedded object as loaded", e)
+		}
+		// Every push tries the selection again.
+		tries := f.dp.tries
+		if err := f.mgr.Sync(netdpSet("netdp.o", "old")); err == nil || f.dp.tries != tries+1 || f.dp.running != "own" {
+			t.Fatalf("second push: %v, %d tries, running %q", err, f.dp.tries-tries, f.dp.running)
+		}
+		if err := f.mgr.Sync(netdpSet("netdp.o", "new")); err != nil {
+			t.Fatal(err)
+		}
+		st = f.objects.localStatus()
+		if f.dp.running != "new" || len(st.RefusedObjects) != 0 || !strings.HasPrefix(st.LoadedObjects[0], "netdp/main=netdp.o@sha256:") || f.objects.standInStat() != nil {
+			t.Fatalf("running %q, status %+v", f.dp.running, st)
+		}
+	}
+}
+
+// The embedded object does not outlive the declaration it stands in for.
+func TestStandInIsUnloadedWithTheSlot(t *testing.T) {
+	f := newSlotFixture(t)
+	f.dp.embedded, f.dp.failOn = "own", "old"
+	if err := f.mgr.Sync(netdpSet("netdp.o", "old")); err == nil {
+		t.Fatal("no error")
+	}
+	if err := f.mgr.Sync(nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.objects.localStatus(); f.dp.running != "fence" || st.AppStatus != "Stopped" || len(st.RefusedObjects) != 0 || st.Error != "" {
+		t.Fatalf("running %q, status %+v; want fenced", f.dp.running, st)
+	}
+}
+
+// One that stands in for a workload_netdp_object is not the slot's: the empty dp_object
+// set, which every connect brings, leaves it.
+func TestStandInForWorkloadNetdpObject(t *testing.T) {
+	f := newSlotFixture(t)
+	f.dp.embedded, f.dp.failOn = "own", "old"
+	f.nodeFile(t, "netdp.o", "old")
+	if err := f.objects.set("netdp.o"); err == nil {
+		t.Fatal("no error")
+	}
+	if err := f.mgr.Sync(nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.dp.running != "own" {
+		t.Fatalf("running %q, want the embedded object", f.dp.running)
+	}
+}
+
+// Nor does that set fence a node that runs what an earlier agent pinned while its
+// workload_netdp_object is refused.
+func TestPinnedStaysWhileWorkloadNetdpObjectIsRefused(t *testing.T) {
+	f := newSlotFixture(t)
+	f.dp.embedded, f.dp.failOn, f.dp.running, f.dp.path = "own", "old", "pinned", "pinned:/x"
+	f.nodeFile(t, "netdp.o", "old")
+	if err := f.objects.set("netdp.o"); err == nil {
+		t.Fatal("no error")
+	}
+	if err := f.mgr.Sync(nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.objects.localStatus(); f.dp.running != "pinned" || len(st.RefusedObjects) != 1 {
+		t.Fatalf("running %q, status %+v; want what was pinned", f.dp.running, st)
+	}
+	// A refused object of the slot itself does not keep it.
+	if err := f.mgr.Sync(netdpSet("netdp.o", "old")); err == nil {
+		t.Fatal("no error")
+	}
+	if err := f.mgr.Sync(nil); err != nil || f.dp.running != "fence" {
+		t.Fatalf("%v, running %q; want fenced", err, f.dp.running)
+	}
+}
+
+func TestNothingStandsIn(t *testing.T) {
+	t.Run("while a selected object runs", func(t *testing.T) {
+		f := newSlotFixture(t)
+		f.dp.embedded, f.dp.failOn = "own", "bad"
+		if err := f.mgr.Sync(netdpSet("netdp.o", "v1")); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.mgr.Sync(netdpSet("netdp.o", "bad")); err == nil {
+			t.Fatal("no error")
+		}
+		// Declared as before again: dp_object does not load what it already runs.
+		if err := f.mgr.Sync(netdpSet("netdp.o", "v1")); err != nil {
+			t.Fatal(err)
+		}
+		if st := f.objects.localStatus(); f.dp.running != "v1" || len(st.RefusedObjects) != 0 {
+			t.Fatalf("running %q, status %+v", f.dp.running, st)
+		}
+	})
+	t.Run("for a failure that is not the object's", func(t *testing.T) {
+		f := newSlotFixture(t)
+		f.dp.embedded, f.dp.failOn, f.dp.failErr = "own", "v1", errors.New("no memory")
+		if err := f.mgr.Sync(netdpSet("netdp.o", "v1")); err == nil {
+			t.Fatal("no error")
+		}
+		if st := f.objects.localStatus(); f.dp.running != "" || st.AppStatus != "Stopped" || !strings.Contains(st.Error, "no memory") {
+			t.Fatalf("running %q, status %+v", f.dp.running, st)
+		}
+	})
+	t.Run("in a binary without one", func(t *testing.T) {
+		f := newSlotFixture(t)
+		f.dp.failOn, f.dp.undriven = "old", true
+		if err := f.mgr.Sync(netdpSet("netdp.o", "old")); !errors.Is(err, netdp.ErrNoEmbeddedObject) || !strings.Contains(err.Error(), "verifier says no") {
+			t.Fatalf("Sync = %v", err)
+		}
+		if st := f.objects.localStatus(); st.AppStatus != "Stopped" || st.Degraded == "" || st.Error == "" {
+			t.Fatalf("status %+v", st)
+		}
+	})
 }

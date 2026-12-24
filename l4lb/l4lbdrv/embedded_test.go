@@ -2,7 +2,6 @@ package l4lbdrv
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -11,7 +10,8 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
-	"golang.org/x/sys/unix"
+
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 )
 
 // TestEmbeddedPairMatches: objects left in objects/ by an older checkout must not
@@ -53,45 +53,7 @@ func TestCheckRefusesOtherObjects(t *testing.T) {
 	}
 }
 
-// TestLoadErrorClasses: only what the same objects would meet again is their fault.
-func TestLoadErrorClasses(t *testing.T) {
-	log := []string{"R1 type=ctx expected=fp"}
-	for _, c := range []struct {
-		name    string
-		err     error
-		objects bool
-	}{
-		{"verifier refusal", &ebpf.VerifierError{Cause: unix.EACCES, Log: log}, true},
-		{"verifier refusal, EINVAL", &ebpf.VerifierError{Cause: unix.EINVAL, Log: log}, true},
-		{"pinned map of another size", fmt.Errorf("map: %w", ebpf.ErrMapIncompatible), true},
-		{"no memory for the program", &ebpf.VerifierError{Cause: unix.ENOMEM, Log: log}, false},
-		{"no privilege", &ebpf.VerifierError{Cause: unix.EPERM, Log: log}, false},
-		{"refused without a word from the verifier", &ebpf.VerifierError{Cause: unix.EINVAL}, false},
-		{"no memory for a map", fmt.Errorf("map create: %w", unix.ENOMEM), false},
-		{"pin failure", fmt.Errorf("pin map: %w", unix.EINVAL), false},
-	} {
-		var oe *ObjectError
-		got := loadError(fmt.Errorf("load: %w", c.err))
-		if errors.As(got, &oe) != c.objects || !errors.Is(got, c.err) {
-			t.Errorf("%s: %v (ObjectError %v), want ObjectError %v", c.name, got, oe != nil, c.objects)
-		}
-	}
-}
-
-// TestReadErrorClasses: a missing file is the selection's fault, one that cannot be
-// read now is not.
-func TestReadErrorClasses(t *testing.T) {
-	var oe *ObjectError
-	dir := t.TempDir()
-	if _, err := ReadObject(dir + "/missing.o"); !errors.As(err, &oe) {
-		t.Errorf("missing file: %v is no ObjectError", err)
-	}
-	if _, err := ReadObject(dir); err == nil || errors.As(err, &oe) {
-		t.Errorf("unreadable path: %v, want an error that is no ObjectError", err)
-	}
-}
-
-// TestKernelErrorClasses is TestLoadErrorClasses with the kernel's own errors: a
+// TestKernelErrorClasses is ebpfobj's TestLoadErrorClasses with the kernel's own errors: a
 // program the verifier refuses, and a pin dir that is not on bpffs.
 func TestKernelErrorClasses(t *testing.T) {
 	if os.Getenv("KSCALE_BPF_TEST") != "1" {
@@ -99,7 +61,7 @@ func TestKernelErrorClasses(t *testing.T) {
 	}
 	var oe *ObjectError
 	_, err := ebpf.NewProgram(&ebpf.ProgramSpec{Type: ebpf.XDP, License: "GPL", Instructions: asm.Instructions{asm.Return()}}) // R0 unset
-	if err == nil || !errors.As(loadError(err), &oe) {
+	if err == nil || !errors.As(ebpfobj.LoadError(err), &oe) {
 		t.Errorf("verifier refusal: %v is no ObjectError", err)
 	}
 	fix := &FixedConfig{BinPath: "../c/lb.o", CryptoBin: "../c/init_crypto.o", EBPFPinDir: t.TempDir()}

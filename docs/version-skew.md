@@ -133,6 +133,28 @@ had source policies did both: refuse the object, and fall back at a start.) If o
 must stay up meanwhile, remove its sources first, which opens it to everybody. The dropped
 packets count as `buggy_dest_ip_zero_total`, not as source policy drops.
 
+## The workload agent and netdp.o
+
+The object of the pod datapath is delivered through the control plane (`dp_object`, slot
+`netdp`), so it can come from another commit than the agent. The agent checks it before it
+loads it (`workload/netdp/object.go`):
+
+- An object from before a feature loads, without that feature.
+- An object whose maps hold other types than the agent reads and writes is refused. The error
+  of the push names the map and the member, and what the pods run on stays.
+- If the agent drives no datapath then (after a reboot, or when it cannot read what an earlier
+  agent pinned), the object embedded in it runs instead. The push still fails, and every
+  further push tries the selected object again.
+
+`workloadagent --check-object <file>` makes the same check without loading anything, and
+`--check-object embedded` checks the embedded one, which is there if
+`make -C workload/netdp/c embed` ran before `go build`. `<data>/status.workload.json` says
+what the agent runs and, while no selected object runs, which one it refused. The kernel's verifier has the last word on both.
+
+A struct of a map may gain a member in its padding, where 0 means "not known". Any other
+change of its layout needs a new map name: a restarted agent takes pinned maps over by name
+and size, and cannot see that a member moved.
+
 ## Testing it
 
 The compose e2e builds one side from another commit:

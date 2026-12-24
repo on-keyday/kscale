@@ -403,12 +403,12 @@ func checkPinnedSet(coll *ebpf.Collection, linkProgs map[string]ebpf.ProgramID) 
 // not then drive the pinned object. A map the object does not declare (one
 // built before it) leaves its part of the state empty, as fillMaps does.
 func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
-	for _, p := range []string{"netdp_ingress", "netdp_egress"} {
+	for _, p := range requiredProgs {
 		if coll.Programs[p] == nil {
 			return fmt.Errorf("program %s is not pinned", p)
 		}
 	}
-	for _, m := range []string{"netdp_config", "netdp_lb_srcs", "netdp_ports_in", "netdp_ports_out", "netdp_counters"} {
+	for _, m := range requiredMaps {
 		if coll.Maps[m] == nil {
 			return fmt.Errorf("map %s is not pinned", m)
 		}

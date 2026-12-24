@@ -33,7 +33,8 @@ type ObjectSlot interface {
 // started, took over objects an earlier run of the agent left running (pinned),
 // before any set was loaded into it. A sync whose set does not declare such a
 // slot unloads it, as it unloads a slot it loaded itself: the declaration may
-// have been deleted while the agent was down.
+// have been deleted while the agent was down. A slot that runs something of its own in
+// place of a set it refused reports true as well: no set was loaded there either.
 type AdoptedSlot interface {
 	Adopted() bool
 }
@@ -686,7 +687,7 @@ func (m *ObjectManager) restore() error {
 			continue
 		}
 		if a, ok := s.(AdoptedSlot); ok && a.Adopted() {
-			m.logger.Info("dp_object: slot not restored: it runs what an earlier run left", "slot", slot)
+			m.logger.Info("dp_object: slot not restored: it runs what an earlier run left, or a stand-in", "slot", slot)
 			continue
 		}
 		if err := m.restoreSlotLocked(slot, s, set); err != nil {

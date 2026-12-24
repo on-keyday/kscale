@@ -66,8 +66,13 @@ if grep -q '^embed:' "$src/l4lb/c/Makefile"; then
 else
 	make -s -C "$src/l4lb/c"
 fi
+# Likewise workloadagent and netdp.o.
+if grep -q '^embed:' "$src/workload/netdp/c/Makefile"; then
+	make -s -C "$src/workload/netdp/c" embed
+else
+	make -s -C "$src/workload/netdp/c"
+fi
 build dpagent popcacheagent netagent metricsgw katui workloadagent kscale-cni dnsagent
-make -s -C "$src/workload/netdp/c"
 cp "$src/l4lb/c/lb.o" "$src/l4lb/c/init_crypto.o" "$src/l4lb/c/dummy.o" "$src/workload/netdp/c/netdp.o" "$out/objs/"
 
 echo "staged: $(ls "$out/bin") + objs"

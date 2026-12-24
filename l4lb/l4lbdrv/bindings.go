@@ -14,6 +14,8 @@ import (
 
 	"github.com/cilium/ebpf"
 	"go.uber.org/multierr"
+
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 )
 
 const (
@@ -282,7 +284,7 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 			}
 			slog.Error("Full verifier", slog.String("error", ve.Error()))
 		}
-		return nil, fmt.Errorf("Failed to bind spec: %w", loadError(err))
+		return nil, fmt.Errorf("Failed to bind spec: %w", ebpfobj.LoadError(err))
 	}
 
 	if xdpcapHookPath != "" {

@@ -2,17 +2,15 @@ package l4lbdrv
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"unsafe"
 
 	"github.com/cilium/ebpf"
-	"golang.org/x/sys/unix"
+
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 )
 
 // The Go bindings (bindings_generated.go) and the objects are generated from the
@@ -34,18 +32,11 @@ const EmbeddedName = "embedded"
 // ErrNoEmbeddedObjects: this binary was built without `make -C l4lb/c embed`.
 var ErrNoEmbeddedObjects = errors.New("no eBPF objects embedded in this binary (built without `make -C l4lb/c embed`)")
 
-// Object is one eBPF object file. Name is for messages: its path, or
-// "embedded:<file>".
-type Object struct {
-	Name string
-	Data []byte
-}
+// Object is one eBPF object file (ebpfobj.Object).
+type Object ebpfobj.Object
 
 // Sum is the hex SHA-256 of the object.
-func (o Object) Sum() string {
-	s := sha256.Sum256(o.Data)
-	return hex.EncodeToString(s[:])
-}
+func (o Object) Sum() string { return ebpfobj.Object(o).Sum() }
 
 // ObjectPair is the balancer (lb.o) and the crypto init (init_crypto.o) that
 // share the crypto context map.
@@ -53,39 +44,9 @@ type ObjectPair struct {
 	LB, Crypto Object
 }
 
-// ObjectError wraps a failure that is the objects' own: missing files, another
-// layout, a verifier refusal, a declaration that does not fit the pinned crypto map.
-// The same objects fail the same way again, and another pair may load. Every other
-// failure (memory, privilege, the pin dir, the key, map sync, attach) is returned
-// without it: trying the same objects again may succeed.
-type ObjectError struct{ Err error }
-
-func (e *ObjectError) Error() string { return e.Err.Error() }
-func (e *ObjectError) Unwrap() error { return e.Err }
-
-// notTheObjects are the causes of a refused program load that say nothing about the
-// program, even when the verifier had already written to its log.
-var notTheObjects = []error{unix.ENOMEM, unix.EPERM, unix.EAGAIN, unix.EINTR, unix.ENOSPC, unix.EMFILE, unix.ENFILE, unix.EBUSY}
-
-// loadError classifies a failure to load a collection: an ObjectError when the
-// kernel's verifier refused a program (it says why in its log) or a map does not fit
-// the pinned one, else err. What it cannot tell counts as not the objects' fault: the
-// start fails and is retried with them, as without an embedded pair.
-func loadError(err error) error {
-	if errors.Is(err, ebpf.ErrMapIncompatible) {
-		return &ObjectError{Err: err}
-	}
-	var ve *ebpf.VerifierError
-	if !errors.As(err, &ve) || len(ve.Log) == 0 {
-		return err
-	}
-	for _, cause := range notTheObjects {
-		if errors.Is(ve.Cause, cause) {
-			return err
-		}
-	}
-	return &ObjectError{Err: err}
-}
+// ObjectError wraps a failure that is the objects' own (ebpfobj.Error): another pair may
+// load where this one fails.
+type ObjectError = ebpfobj.Error
 
 // EmbeddedObjects returns the pair embedded in this binary, or
 // ErrNoEmbeddedObjects.
@@ -142,15 +103,8 @@ func (f *FixedConfig) Objects() (*ObjectPair, error) {
 
 // ReadObject reads the object file at path.
 func ReadObject(path string) (Object, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		err = fmt.Errorf("read eBPF object: %w", err)
-		if errors.Is(err, os.ErrNotExist) {
-			err = &ObjectError{Err: err}
-		}
-		return Object{}, err
-	}
-	return Object{Name: path, Data: b}, nil
+	o, err := ebpfobj.Read(path)
+	return Object(o), err
 }
 
 // Check reports whether this binary can drive the pair, from the files alone (no

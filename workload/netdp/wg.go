@@ -18,6 +18,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 	"github.com/on-keyday/kscale/workload"
 )
 
@@ -211,7 +212,7 @@ func (d *Datapath) writeXPeerCfgLocked() error {
 func syncXPeerCfg(coll *ebpf.Collection, xc xpeerConfig) error {
 	if xc.Required != 0 {
 		if err := canEncrypt(coll); err != nil {
-			return fmt.Errorf("netdp: encryption is required: %w", err)
+			return &ebpfobj.Error{Err: fmt.Errorf("netdp: encryption is required: %w", err)}
 		}
 	}
 	m := coll.Maps[xpeerCfg]

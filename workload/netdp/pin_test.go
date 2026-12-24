@@ -132,7 +132,7 @@ func loadPinned(t *testing.T, e *pinEnv, spec *ebpf.CollectionSpec, opts ...Opti
 	if spec == nil {
 		err = d.LoadObject(objPath)
 	} else {
-		err = d.loadSpec(spec, objPath)
+		err = d.loadSpec(spec, objPath, "")
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {

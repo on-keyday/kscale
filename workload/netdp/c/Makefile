@@ -11,6 +11,16 @@ all: netdp.o
 netdp.o: netdp.c
 	clang ${CFLAGS} -c -o $@ $<
 
-.PHONY: all clean
+# embed puts this source's object where go build embeds it into workloadagent
+# (workload/netdp/object.go). Run it before every go build of a workloadagent that is to be
+# deployed: go build does not know the C source, and embeds whatever object is there. The
+# one there goes first, so a failed build leaves none rather than an older one.
+EMBED_DIR=../objects
+embed:
+	rm -f $(EMBED_DIR)/*.o
+	$(MAKE) all
+	cp netdp.o $(EMBED_DIR)/
+
+.PHONY: all clean embed
 clean:
-	rm -f *.o
+	rm -f *.o $(EMBED_DIR)/*.o

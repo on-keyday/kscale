@@ -33,6 +33,16 @@ func (d *rebootDatapath) LoadObject(path string) error {
 	return nil
 }
 
+func (d *rebootDatapath) LoadEmbedded() error { return netdp.ErrNoEmbeddedObject }
+func (d *rebootDatapath) Undriven() bool      { return false }
+func (d *rebootDatapath) Adopted() bool       { return false }
+func (d *rebootDatapath) LoadedObject() (string, string) {
+	if !d.attached {
+		return "", ""
+	}
+	return "test", ""
+}
+
 func (d *rebootDatapath) Unload() error {
 	d.attached = false
 	return nil

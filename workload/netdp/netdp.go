@@ -38,6 +38,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
+	"github.com/on-keyday/kscale/internal/ebpfobj"
 	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/kscale/workload/egresslog"
 	"github.com/on-keyday/kscale/workload/netdp/netdpmetrics"
@@ -367,6 +368,7 @@ type Datapath struct {
 	// Loaded object (nil until LoadObject and after Unload) and its attachments.
 	coll      *ebpf.Collection
 	object    string
+	objectSum string // hex SHA-256 of the object ("": taken over from pins)
 	nicLink   link.Link
 	vethLinks map[string]link.Link // host veth name -> egress tcx link
 	vethIdx   map[string]int       // host veth name -> ifindex its link is attached to
@@ -484,6 +486,17 @@ func (d *Datapath) Loaded() (bool, string) {
 	return d.coll != nil, d.object
 }
 
+// LoadedObject names the loaded object and gives its hex SHA-256 ("" for one taken over
+// from pins). Both are empty when none is loaded.
+func (d *Datapath) LoadedObject() (name, sum string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.coll == nil {
+		return "", ""
+	}
+	return d.object, d.objectSum
+}
+
 // LoadObject loads the object at objPath and makes it the live datapath: its maps
 // are filled from the current state, then its programs replace the running ones
 // under the existing tcx links (or get attached, on the first load). On any
@@ -495,27 +508,43 @@ func (d *Datapath) Loaded() (bool, string) {
 // swap; otherwise it starts empty and each flow comes back with its client's
 // next packet. The running object may be one a previous agent pinned
 // (NewPinned); a pinned Datapath pins the new object in its place.
+//
+// An error that is an ebpfobj.Error is the object's own fault: it fails the same way
+// again, and another object may load.
 func (d *Datapath) LoadObject(objPath string) error {
-	spec, err := ebpf.LoadCollectionSpec(objPath)
+	o, err := ebpfobj.Read(objPath)
 	if err != nil {
-		return fmt.Errorf("netdp: load %s: %w", objPath, err)
+		return fmt.Errorf("netdp: load: %w", err)
 	}
-	return d.loadSpec(spec, objPath)
+	return d.load(o)
 }
 
-func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
+// LoadEmbedded is LoadObject with the object embedded in this binary, or
+// ErrNoEmbeddedObject.
+func (d *Datapath) LoadEmbedded() error {
+	o, err := EmbeddedObject()
+	if err != nil {
+		return fmt.Errorf("netdp: load: %w", err)
+	}
+	return d.load(o)
+}
+
+func (d *Datapath) load(o ebpfobj.Object) error {
+	spec, err := objectSpec(o)
+	if err != nil {
+		return fmt.Errorf("netdp: load: %w", err)
+	}
+	return d.loadSpec(spec, o.Name, o.Sum())
+}
+
+// loadSpec loads spec, which checkSpec passes. objPath and sum name the object.
+func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath, sum string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.checkWGLocked()
 	coll, err := ebpf.NewCollectionWithOptions(spec, d.carryFlows(spec))
 	if err != nil {
-		return fmt.Errorf("netdp: create collection from %s: %w", objPath, err)
-	}
-	for _, p := range []string{"netdp_ingress", "netdp_egress"} {
-		if coll.Programs[p] == nil {
-			coll.Close()
-			return fmt.Errorf("netdp: %s has no program %s", objPath, p)
-		}
+		return fmt.Errorf("netdp: create collection from %s: %w", objPath, ebpfobj.LoadError(err))
 	}
 	if err := d.fillMaps(coll); err != nil {
 		coll.Close()
@@ -528,7 +557,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 		coll.Close()
 		return err
 	}
-	d.coll, d.object, d.mapsErr = coll, objPath, nil // fillMaps wrote the whole state
+	d.coll, d.object, d.objectSum, d.mapsErr = coll, objPath, sum, nil // fillMaps wrote the whole state
 	d.adopted = false
 	d.recordReplacedLocked(running)
 	d.warnNoVIP6Locked()
@@ -582,7 +611,8 @@ var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
 // Compatible compares type and sizes only: the C side renames a table whose
-// key layout changes.
+// layout changes. (An object that this process loaded has the layouts of the Go
+// mirrors, checkSpec; what a pinned map holds cannot be asked without CAP_SYS_ADMIN.)
 func (d *Datapath) carryFlows(spec *ebpf.CollectionSpec) ebpf.CollectionOptions {
 	var opts ebpf.CollectionOptions
 	running := d.runningLocked()
@@ -740,7 +770,7 @@ func (d *Datapath) Unload() error {
 	if d.frozen != nil {
 		d.frozen.Close()
 	}
-	d.coll, d.frozen, d.object, d.fence = nil, nil, "", fence
+	d.coll, d.frozen, d.object, d.objectSum, d.fence = nil, nil, "", "", fence
 	d.adopted = false
 	if err := d.attachVethsLocked(); err != nil {
 		d.logger.Warn("netdp: unload: fence new veths", "error", err)
@@ -1190,6 +1220,15 @@ func (d *Datapath) attachNICLocked() error {
 		d.logger.Warn("netdp: ingress link not pinned: it will not outlive this agent", "error", err)
 	}
 	return nil
+}
+
+// Undriven reports whether what runs is a pinned datapath that this agent took over but
+// could not read back (NewPinned): it carries the pods' traffic, but no change reaches it,
+// and no new pod gets its network, until an object loads.
+func (d *Datapath) Undriven() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.frozen != nil
 }
 
 // SetVIP sets the address of the VIP's family that the datapath steers (and
