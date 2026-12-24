@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
-	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
 	"github.com/on-keyday/kscale/protobuf/wire"
 )
 
@@ -17,7 +19,9 @@ import (
 //     vip: 192.0.2.10
 //   - resource: secret
 //     value: 0123456789abcdef
-type ApplyEntry map[string]any
+//
+// A value is read by its arg's type, not by the type yaml resolves it to (applyValue).
+type ApplyEntry map[string]applyValue
 
 // ApplyResult is the per-entry outcome of ApplyConfig.
 type ApplyResult struct {
@@ -95,30 +99,28 @@ func deliveryResource(command string) bool {
 // driven entirely by the generated ResourceSpecs: each entry must name a resource
 // with an `apply` action, and its keys are validated against that action's args.
 // No per-resource code — a new declarative resource is appliable for free.
+// The whole document is checked first: nothing is sent from one with an invalid entry.
 func ApplyConfig(ctx context.Context, src *wire.StreamSource, data []byte) ([]ApplyResult, error) {
-	entries, err := parseEntries(data)
+	entries, err := ParseApplyEntries(data)
 	if err != nil {
 		return nil, err
 	}
 	var results []ApplyResult
 	for i, e := range entries {
-		res, args, err := validateEntry(i, e)
+		out, err := DispatchResource(ctx, src, e.Resource, "apply", e.Args)
+		results = append(results, ApplyResult{Resource: e.Resource, Output: out, Err: err})
 		if err != nil {
-			return results, err
-		}
-		out, err := DispatchResource(ctx, src, res, "apply", args)
-		results = append(results, ApplyResult{Resource: res, Output: out, Err: err})
-		if err != nil {
-			return results, fmt.Errorf("entry %d (%s) apply: %w", i, res, err)
+			return results, fmt.Errorf("entry %d (%s) apply: %w", i, e.Resource, err)
 		}
 	}
 	return results, nil
 }
 
 // ValidateConfig checks a yaml-apply config OFFLINE (no connection): the document
-// shape plus each entry's resource + arg names against the generated ResourceSpecs.
-// Returns one message per problem (empty slice = valid). Same checks ApplyConfig
-// runs, so a clean ValidateConfig means apply won't be rejected for shape/args.
+// shape plus each entry's resource, arg names and arg values (by ArgSpec.Type) against
+// the generated ResourceSpecs. Returns one message per invalid entry (empty slice =
+// valid). Same checks ApplyConfig runs, so a clean ValidateConfig means apply won't be
+// rejected for shape/args.
 func ValidateConfig(data []byte) []string {
 	entries, err := parseEntries(data)
 	if err != nil {
@@ -134,15 +136,13 @@ func ValidateConfig(data []byte) []string {
 }
 
 func parseEntries(data []byte) ([]ApplyEntry, error) {
-	var entries []ApplyEntry
-	if err := yaml.Unmarshal(data, &entries); err != nil {
+	entries, err := readApplyDoc(data)
+	if err != nil {
 		return nil, fmt.Errorf("parse yaml: %w", err)
 	}
 	return entries, nil
 }
 
-// validateEntry checks one entry against ResourceSpecs (resource present, has an
-// `apply` action, all keys are valid apply args) and returns its (resource, args).
 // ParsedEntry is one validated yaml-apply entry: the resource (command_name) and its
 // apply args as strings.
 type ParsedEntry struct {
@@ -170,28 +170,39 @@ func ParseApplyEntries(data []byte) ([]ParsedEntry, error) {
 	return out, nil
 }
 
+// validateEntry checks one entry against ResourceSpecs (resource present, has an
+// `apply` action, all keys are valid apply args, each value is one of its arg's type)
+// and returns its (resource, args).
 func validateEntry(i int, e ApplyEntry) (string, map[string]string, error) {
-	res, _ := e["resource"].(string)
-	if res == "" {
+	res, err := e["resource"].text()
+	if err != nil || res == "" {
 		return "", nil, fmt.Errorf("entry %d: missing `resource`", i)
 	}
 	spec, ok := ActionSpecFor(res, "apply")
 	if !ok {
 		return "", nil, fmt.Errorf("entry %d: resource %q has no `apply` action (not declarative?)", i, res)
 	}
-	allowed := map[string]bool{}
+	byName := make(map[string]ArgSpec, len(spec.Args))
 	for _, a := range spec.Args {
-		allowed[a.Name] = true
+		byName[a.Name] = a
 	}
 	args := map[string]string{}
-	for k, v := range e {
+	for _, k := range slices.Sorted(maps.Keys(e)) {
 		if k == "resource" {
 			continue
 		}
-		if !allowed[k] {
+		a, ok := byName[k]
+		if !ok {
+			if e[k].node.Type() == ast.NullType {
+				return "", nil, fmt.Errorf("entry %d (%s): %w (apply accepts %v)", i, res, errBareKey, argNames(spec))
+			}
 			return "", nil, fmt.Errorf("entry %d (%s): unknown arg %q (apply accepts %v)", i, res, k, argNames(spec))
 		}
-		args[k] = fmt.Sprint(v)
+		v, err := e[k].arg(a)
+		if err != nil {
+			return "", nil, fmt.Errorf("entry %d (%s): %w", i, res, err)
+		}
+		args[k] = v
 	}
 	return res, args, nil
 }

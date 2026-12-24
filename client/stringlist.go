@@ -23,9 +23,17 @@ func parseStringList(v string) ([]string, error) {
 		return nil, nil
 	}
 	if strings.HasPrefix(s, "[") {
-		var out []string
-		if err := json.Unmarshal([]byte(s), &out); err != nil {
-			return nil, fmt.Errorf("bad JSON string list %q: %w", v, err)
+		// The errors do not repeat the value: an env item may hold a secret.
+		var items []*string
+		if err := json.Unmarshal([]byte(s), &items); err != nil {
+			return nil, fmt.Errorf("bad JSON string list: %w", err)
+		}
+		out := make([]string, len(items))
+		for i, it := range items {
+			if it == nil { // into a []string it would become ""
+				return nil, fmt.Errorf("bad JSON string list: item %d is null", i)
+			}
+			out[i] = *it
 		}
 		return out, nil
 	}

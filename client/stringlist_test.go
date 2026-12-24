@@ -21,6 +21,7 @@ func TestParseStringList(t *testing.T) {
 		{"json array", `["a","b,with,commas"]`, []string{"a", "b,with,commas"}, false},
 		{"json empty array", `[]`, []string{}, false},
 		{"json with leading space", ` ["a"]`, []string{"a"}, false},
+		{"json null item", `["a",null]`, nil, true},
 		{"malformed json errors, no fallback", `["a",`, nil, true},
 	}
 	for _, tc := range cases {

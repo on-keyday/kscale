@@ -8,7 +8,7 @@ import (
 // ApplyEntryYAML formats one FILLED declarative resource as a yaml-apply list entry
 // (the same shape as ApplyExample), so values collected from a form re-parse cleanly
 // via ApplyConfig. String / duration / list values are double-quoted (so ":", leading
-// digits, and JSON arrays survive as strings rather than re-parsing as yaml sequences);
+// digits, and JSON arrays survive as strings);
 // numeric / bool values are emitted bare. Returns "" if resourceCmd has no apply action.
 // Empty fields fall back to the typed placeholder.
 func ApplyEntryYAML(resourceCmd string, args map[string]string) string {
@@ -35,9 +35,9 @@ func yamlValue(a ArgSpec, v string) string {
 		return v
 	default:
 		// string, time.Duration, and JSON-bound args ([]string, structured) are emitted
-		// as a QUOTED yaml string so they round-trip verbatim. A bare yaml sequence
-		// (ports: ["80","443"]) would re-parse to a []any and fmt.Sprint back to
-		// "[80 443]", which then fails json.Unmarshal at apply.
+		// as a QUOTED yaml string so they round-trip verbatim. A yaml sequence would be
+		// read back the same (applyValue), but not by a client from before that: a
+		// --dump stays appliable by those.
 		return strconv.Quote(v)
 	}
 }
@@ -53,6 +53,8 @@ func ApplyExample() string {
 	b.WriteString("# kscale declarative apply config: a YAML list of resources.\n")
 	b.WriteString("# Apply with:  cli --apply <file>.yaml   (keep only the entries you need)\n")
 	b.WriteString("# Each item is `resource: <name>` plus that resource's apply args.\n")
+	b.WriteString("# A list may also be a yaml sequence (ports: [tcp:80, udp:53]). null is refused:\n")
+	b.WriteString("# leave the arg out, or write \"\" for an empty string or list.\n")
 	for _, r := range ResourceSpecs {
 		spec, ok := ActionSpecFor(r.Command, "apply")
 		if !ok {

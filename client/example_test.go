@@ -64,9 +64,8 @@ func TestParseApplyEntries_RoundTrip(t *testing.T) {
 }
 
 // TestApplyEntryYAML_ListRoundTrips asserts a []string arg survives the doc round-trip:
-// it must be emitted as a quoted JSON string (not a bare yaml sequence), so ParseApplyEntries
-// recovers the exact JSON the dispatch's json.Unmarshal needs — a bare list would come back
-// as "[80 443]" and fail at apply.
+// it is emitted as a quoted JSON string (not a yaml sequence, which clients from before
+// applyValue cannot read), and ParseApplyEntries recovers that exact JSON.
 func TestApplyEntryYAML_ListRoundTrips(t *testing.T) {
 	entry := ApplyEntryYAML("open-port", map[string]string{"acl_name": "web", "ports": `["80","443"]`})
 	if entry == "" {
