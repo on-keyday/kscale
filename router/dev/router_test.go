@@ -2,7 +2,9 @@ package dev
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -357,41 +359,112 @@ permit icmp any host 192.168.0.4 echo (5 matches)
 	}
 }
 
-// fakeRouter runs the commands of SyncACL: the ACL in use, the saved one, and whether a
-// reload is scheduled.
+// fakeRouter answers the commands of SyncACL as IOS does: the ACLs in use and the saved
+// ones, and the reload that is scheduled.
 type fakeRouter struct {
-	acl, saved []string
-	reload     bool
-	fail       string // the command that breaks the connection (after its effect)
-	sent       []string
+	acl, saved map[string][]string
+	reload     string // the reason of the scheduled reload, "" = none
+	configs    int    // how often SendConfigs was called
+	saves      int
+
+	fail     string // the command (a prefix of it) at which the connection breaks, after its effect
+	cutAfter int    // break the connection after so many lines of a change (0: never)
+	noReason bool   // it does not take "reason"
+	ignore   bool   // it does not schedule a reload, and says nothing
+	mute     bool   // show reload prints something else
+	noSave   bool   // write memory fails, and says so in its output only
+	reject   bool   // it refuses the last line of a change
+	locked   bool   // someone holds the configuration lock
+	lockout  bool   // a change keeps new logins out, but not the open connection
+	theirs   string // the reason of a reload that someone schedules during the change
+}
+
+func newFakeRouter() *fakeRouter {
+	return &fakeRouter{acl: map[string][]string{}, saved: map[string][]string{}}
+}
+
+func same(a, b map[string][]string) bool {
+	return maps.EqualFunc(a, b, func(x, y []string) bool { return slices.Equal(x, y) })
+}
+
+func clone(m map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for k, v := range m {
+		out[k] = slices.Clone(v)
+	}
+	return out
+}
+
+// reboot is the scheduled reload coming due.
+func (r *fakeRouter) reboot(t *testing.T) {
+	t.Helper()
+	if r.reload == "" {
+		t.Fatal("no reload is scheduled: the router stays as it is")
+	}
+	r.acl, r.reload = clone(r.saved), ""
 }
 
 func (r *fakeRouter) SendCommand(cmd string, _ ...util.Option) (*response.Response, error) {
 	cmd = strings.TrimSpace(cmd)
-	r.sent = append(r.sent, cmd)
+	out := ""
 	switch {
+	case cmd == "write memory" && r.noSave:
+		out = "startup-config file open failed (Device or resource busy)"
 	case cmd == "write memory":
-		r.saved = slices.Clone(r.acl)
+		out = "Building configuration...\n[OK]"
+		r.saved = clone(r.acl)
+		r.saves++
 	case cmd == "reload cancel":
-		r.reload = false
-	case strings.HasPrefix(cmd, "reload in"):
-		r.reload = true
+		r.reload = ""
+	case strings.HasPrefix(cmd, "reload in 5"):
+		reason, given := strings.CutPrefix(cmd, "reload in 5 reason ")
+		switch {
+		case given && r.noReason:
+			out = "% Invalid input detected at '^' marker."
+		case !same(r.acl, r.saved):
+			return nil, errors.New("timeout at: System configuration has been modified. Save? [yes/no]:")
+		case r.ignore:
+		case given:
+			r.reload = reason
+		default:
+			r.reload = "Reload Command"
+		}
+	case cmd == "show reload" && r.mute:
+		out = "something else"
+	case cmd == "show reload" && r.reload == "":
+		out = "No reload is scheduled."
+	case cmd == "show reload":
+		out = "Reload scheduled for 12:00:00 UTC Thu Jan 1 2026 (in 4 minutes) by admin on vty0 (203.0.113.1)\nReload reason: " + r.reload + "\n"
+	case strings.HasPrefix(cmd, "show access-lists "):
+		out = strings.Join(r.acl[strings.TrimPrefix(cmd, "show access-lists ")], "\n")
+		out = strings.ReplaceAll(out, "eq 53", "eq domain")
 	}
-	if r.fail == cmd {
+	if r.fail != "" && strings.HasPrefix(cmd, r.fail) {
 		return nil, errors.New("connection lost")
 	}
-	return &response.Response{Result: strings.Join(r.acl, "\n")}, nil
+	return &response.Response{Result: out}, nil
 }
 
 func (r *fakeRouter) SendConfigs(lines []string, _ ...util.Option) (*response.MultiResponse, error) {
-	for _, l := range lines[1:] {
-		if r.fail == l {
-			return nil, errors.New("connection lost")
+	if r.locked {
+		return nil, fmt.Errorf("%w: configure terminal", util.ErrPrivilegeError)
+	}
+	r.configs++
+	acl := strings.TrimPrefix(lines[0], "ip access-list extended ")
+	if r.theirs != "" {
+		r.reload = r.theirs
+	}
+	for i, l := range lines[1:] {
+		if r.reject && i == len(lines)-2 {
+			return &response.MultiResponse{Failed: errors.New("% Invalid input detected")}, nil
 		}
 		if gone, ok := strings.CutPrefix(l, "no "); ok {
-			r.acl = slices.DeleteFunc(r.acl, func(s string) bool { return s == gone })
+			r.acl[acl] = slices.DeleteFunc(r.acl[acl], func(s string) bool { return s == gone })
 		} else {
-			r.acl = append(r.acl, l)
+			r.acl[acl] = append(r.acl[acl], l)
+		}
+		if i+1 == r.cutAfter {
+			return nil, errors.New("connection lost")
 		}
 	}
 	return &response.MultiResponse{}, nil
@@ -399,68 +472,365 @@ func (r *fakeRouter) SendConfigs(lines []string, _ ...util.Option) (*response.Mu
 
 func (r *fakeRouter) Close() error { return nil }
 
-// A sync that lost the connection after it changed the ACL leaves a reload scheduled,
-// which takes the change back. The next one finds nothing to change, and must call the
-// reload off instead of reporting a success that is undone minutes later.
-func TestSyncACLCancelsReloadLeftByFailure(t *testing.T) {
-	r := &fakeRouter{fail: "show privilege"}
+func permit(port string) string { return "permit tcp any host 203.0.113.10 eq " + port }
+
+func newTestClient(r *fakeRouter) *Client {
 	c := NewClient("", "", "")
 	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
-	c.dial = func() (session, error) { return r, nil }
-	ports := []*pb.PortInfo{{Port: 8443, Protocol: "tcp"}}
-	sync := func(dryRun bool) error {
-		_, err := c.SyncACL("edge", ports, dryRun, slog.New(slog.DiscardHandler))
-		return err
+	c.dial = func() (session, error) {
+		if r.lockout && r.configs > 0 {
+			return nil, errors.New("connection refused")
+		}
+		return r, nil
 	}
-	if err := sync(false); err == nil || !r.reload {
-		t.Fatalf("err = %v, reload scheduled = %v", err, r.reload)
+	return c
+}
+
+func syncACL(c *Client, acl string, ports ...uint16) error {
+	var infos []*pb.PortInfo
+	for _, p := range ports {
+		infos = append(infos, &pb.PortInfo{Port: p, Protocol: "tcp"})
 	}
-	r.fail = ""
-	if err := sync(true); err != nil || !r.reload {
-		t.Errorf("a dry run: err = %v, reload scheduled = %v; it must change nothing", err, r.reload)
-	}
-	r.fail = "reload cancel"
-	if err := sync(false); err == nil {
-		t.Error("the reload could not be called off, and no error says so")
-	}
-	r.fail, r.reload = "", true
-	if err := sync(false); err != nil {
-		t.Fatal(err)
-	}
-	if r.reload || !slices.Equal(r.saved, r.acl) || len(r.acl) != 1 {
-		t.Errorf("reload scheduled = %v, saved %q, in use %q", r.reload, r.saved, r.acl)
-	}
-	r.sent = nil
-	if err := sync(false); err != nil || slices.Contains(r.sent, "reload cancel") {
-		t.Errorf("in sync: err = %v, sent %q", err, r.sent)
-	}
-	ports = nil
-	if err := sync(false); err != nil || r.reload || len(r.acl) != 0 || len(r.saved) != 0 {
-		t.Errorf("closing the port: err = %v, reload scheduled = %v, saved %q, in use %q", err, r.reload, r.saved, r.acl)
+	_, err := c.SyncACL(acl, infos, false, slog.New(slog.DiscardHandler))
+	return err
+}
+
+func wantErr(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want one with %q", err, want)
 	}
 }
 
-// A sync cut off halfway leaves part of its lines. The next one completes them, and until
-// it has, the saved configuration stays the one from before the first.
-func TestSyncACLAfterPartialChange(t *testing.T) {
-	const from, to = "permit tcp any host 203.0.113.10 eq 80", "permit tcp any host 203.0.113.10 eq 8443"
-	r := &fakeRouter{acl: []string{from}, fail: to}
-	c := NewClient("", "", "")
-	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
-	c.dial = func() (session, error) { return r, nil }
-	sync := func() error {
-		_, err := c.SyncACL("edge", []*pb.PortInfo{{Port: 8443, Protocol: "tcp"}}, false, slog.New(slog.DiscardHandler))
-		return err
+// want checks what the router has in use and saved for an ACL, and its scheduled reload.
+func (r *fakeRouter) want(t *testing.T, what, acl string, inUse, saved []string, reload string) {
+	t.Helper()
+	if !slices.Equal(r.acl[acl], inUse) || !slices.Equal(r.saved[acl], saved) || r.reload != reload {
+		t.Errorf("%s: %s in use %q, saved %q, reload %q; want %q, %q, %q", what, acl, r.acl[acl], r.saved[acl], r.reload, inUse, saved, reload)
 	}
-	for range 2 {
-		if err := sync(); err == nil || !r.reload || len(r.acl) != 0 || !slices.Equal(r.saved, []string{from}) {
-			t.Fatalf("cut off: err = %v, reload scheduled = %v, saved %q, in use %q", err, r.reload, r.saved, r.acl)
+}
+
+func TestSyncACL(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	if err := syncACL(c, "edge", 80, 8443); err != nil {
+		t.Fatal(err)
+	}
+	both := []string{permit("80"), permit("8443")}
+	r.want(t, "opened", "edge", both, both, "")
+	saves := r.saves
+	if err := syncACL(c, "edge", 8443, 80); err != nil || r.saves != saves || r.configs != 1 {
+		t.Errorf("in sync: err = %v, %d saves, %d changes", err, r.saves-saves, r.configs)
+	}
+	if err := syncACL(c, "edge"); err != nil {
+		t.Fatal(err)
+	}
+	r.want(t, "closed", "edge", nil, nil, "")
+}
+
+// A sync that lost the connection after the whole change leaves a reload that takes it
+// back. The next one finds nothing to change, and calls the reload off instead of
+// reporting a success that is undone minutes later; also when the agent restarted.
+func TestSyncACLSettlesCompleteChange(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		r := newFakeRouter()
+		c := newTestClient(r)
+		r.fail = "show privilege"
+		wantErr(t, syncACL(c, "edge", 8443), "lost the connection")
+		r.want(t, "cut off", "edge", []string{permit("8443")}, nil, "kscale-acl-edge")
+		if restarted {
+			c = newTestClient(r)
+		}
+		r.fail = ""
+		if _, err := c.SyncACL("edge", []*pb.PortInfo{{Port: 8443, Protocol: "tcp"}}, true, slog.New(slog.DiscardHandler)); err != nil {
+			t.Error(err)
+		}
+		r.want(t, "a dry run changes nothing", "edge", []string{permit("8443")}, nil, "kscale-acl-edge")
+		if err := syncACL(c, "edge", 8443); err != nil {
+			t.Error(err)
+		}
+		r.want(t, "settled", "edge", []string{permit("8443")}, []string{permit("8443")}, "")
+	}
+}
+
+// The reload was called off, but the connection broke before the change was saved: the
+// next sync saves it.
+func TestSyncACLSavesAfterCancel(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.fail = "reload cancel"
+	wantErr(t, syncACL(c, "edge", 8443), "not for good")
+	r.want(t, "not saved", "edge", []string{permit("8443")}, nil, "")
+	r.fail = ""
+	if err := syncACL(c, "edge", 8443); err != nil {
+		t.Error(err)
+	}
+	r.want(t, "saved", "edge", []string{permit("8443")}, []string{permit("8443")}, "")
+}
+
+// A change cut off halfway is neither completed nor saved: the router goes back. Another
+// ACL that is in sync does not touch the reload meanwhile, and one that is not waits.
+func TestSyncACLLeavesPartialChangeToReload(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		r := newFakeRouter()
+		c := newTestClient(r)
+		if err := syncACL(c, "edge", 80); err != nil {
+			t.Fatal(err)
+		}
+		if err := syncACL(c, "mgmt", 22); err != nil {
+			t.Fatal(err)
+		}
+		r.cutAfter = 1 // the removal of 80
+		wantErr(t, syncACL(c, "edge", 8443), "was cut off")
+		r.cutAfter = 0
+		if restarted {
+			c = newTestClient(r)
+		}
+		old := []string{permit("80")}
+		if err := syncACL(c, "mgmt", 22); err != nil {
+			t.Errorf("another ACL, in sync: %v", err)
+		}
+		r.want(t, "after another ACL in sync", "edge", nil, old, "kscale-acl-edge")
+		wantErr(t, syncACL(c, "mgmt", 23), "a reload is scheduled")
+		wantErr(t, syncACL(c, "edge", 8443), "goes back to its saved configuration")
+		wantErr(t, syncACL(c, "edge", 9000), "goes back to its saved configuration")
+		r.want(t, "after the retries", "edge", nil, old, "kscale-acl-edge")
+		r.reboot(t)
+		r.want(t, "after the reload", "edge", old, old, "")
+		if err := syncACL(c, "mgmt", 23); err != nil {
+			t.Errorf("another ACL after the reload: %v", err)
+		}
+		if !restarted {
+			wantErr(t, syncACL(c, "edge", 9000), `"no permit tcp any host 203.0.113.10 eq 80" failed before`)
+		}
+		if err := syncACL(c, "edge", 80, 9000); err != nil {
+			t.Errorf("a change without a line of the cut-off one: %v", err)
 		}
 	}
-	r.fail = ""
-	if err := sync(); err != nil || r.reload || !slices.Equal(r.acl, []string{to}) || !slices.Equal(r.saved, r.acl) {
-		t.Errorf("err = %v, reload scheduled = %v, saved %q, in use %q", err, r.reload, r.saved, r.acl)
+}
+
+// A change that cuts the connection to the router is made once, however often it is
+// tried again, and not again after another declaration came in between.
+func TestSyncACLDoesNotRepeatCutOffChange(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.cutAfter = 1
+	wantErr(t, syncACL(c, "edge", 8443, 80), "was cut off")
+	r.reboot(t)
+	saves := r.saves
+	for range 3 {
+		wantErr(t, syncACL(c, "edge", 80, 8443), "not tried again by itself")
 	}
+	if r.configs != 1 || r.saves != saves || r.reload != "" {
+		t.Errorf("%d changes, %d saves, reload %q", r.configs, r.saves-saves, r.reload)
+	}
+	r.cutAfter = 0
+	if err := syncACL(c, "edge", 9000); err != nil {
+		t.Errorf("another declaration: %v", err)
+	}
+	wantErr(t, syncACL(c, "edge", 9000, 8443), "not tried again by itself")
+	r.acl["edge"] = []string{permit("80"), permit("8443")} // made by hand
+	if err := syncACL(c, "edge", 80, 8443); err != nil {
+		t.Errorf("made by hand: %v", err)
+	}
+	r.acl["edge"] = nil
+	if err := syncACL(c, "edge", 80, 8443); err != nil {
+		t.Errorf("known to do no harm: %v", err)
+	}
+}
+
+// A reload that someone scheduled for their own work is neither called off nor used, and
+// their unsaved work is not saved, also after a change of ours was cut off.
+func TestSyncACLLeavesForeignReloadAlone(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.fail = "show privilege"
+	wantErr(t, syncACL(c, "edge", 8443), "lost the connection")
+	r.fail = ""
+	r.reload = "maintenance"
+	r.acl["work"] = []string{permit("1")}
+	saves := r.saves
+	wantErr(t, syncACL(c, "edge", 8443), "not known to be this agent's")
+	wantErr(t, syncACL(c, "edge", 9000), `reason "maintenance"`)
+	c = newTestClient(r)
+	if err := syncACL(c, "edge", 8443); err != nil {
+		t.Errorf("in sync: %v", err)
+	}
+	if r.reload != "maintenance" || r.saves != saves || r.configs != 1 {
+		t.Errorf("reload %q, %d saves, %d changes", r.reload, r.saves-saves, r.configs)
+	}
+}
+
+// Nothing is changed unless show reload confirms the reload that would take it back.
+func TestSyncACLNeedsScheduledReload(t *testing.T) {
+	for name, set := range map[string]func(*fakeRouter){
+		"not scheduled":    func(r *fakeRouter) { r.ignore = true },
+		"cannot tell":      func(r *fakeRouter) { r.mute = true },
+		"connection lost":  func(r *fakeRouter) { r.fail = "reload in" },
+		"cannot be saved":  func(r *fakeRouter) { r.fail = "write memory" },
+		"not saved":        func(r *fakeRouter) { r.noSave = true },
+		"someone's reload": func(r *fakeRouter) { r.reload = "maintenance" },
+		"cannot be asked ": func(r *fakeRouter) { r.fail = "show reload" },
+	} {
+		r := newFakeRouter()
+		set(r)
+		wantErr(t, syncACL(newTestClient(r), "edge", 8443), "ACL edge not changed")
+		if r.configs != 0 {
+			t.Errorf("%s: the ACL was changed", name)
+		}
+	}
+
+	// Unsaved changes: the router asks "Save?" and schedules nothing.
+	r := newFakeRouter()
+	r.acl["edge"] = []string{permit("80")}
+	_, err := newTestClient(r).setReloadTimer(r, 5, "edge")
+	wantErr(t, err, "Save?")
+
+	// One that does not take a reason still gets a reload.
+	r = newFakeRouter()
+	r.noReason = true
+	if err := syncACL(newTestClient(r), "edge", 8443); err != nil {
+		t.Errorf("without a reason: %v", err)
+	}
+	r.want(t, "without a reason", "edge", []string{permit("8443")}, []string{permit("8443")}, "")
+
+	// The reload cannot be called off: the change is not saved, and no success reported.
+	r = newFakeRouter()
+	c := newTestClient(r)
+	r.reload = "kscale-acl-edge"
+	r.acl["edge"] = []string{permit("8443")}
+	c.dial = func() (session, error) { return stuckReload{r}, nil }
+	wantErr(t, syncACL(c, "edge", 8443), "still scheduled after reload cancel")
+	r.want(t, "cannot be called off", "edge", []string{permit("8443")}, nil, "kscale-acl-edge")
+}
+
+// The connection broke right after the reload was scheduled, before any change: the next
+// sync calls the reload off, instead of letting the router reload for nothing.
+func TestSyncACLCutOffBeforeChange(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.fail = "reload in"
+	wantErr(t, syncACL(c, "edge", 8443), "could not schedule the reload")
+	r.want(t, "cut off", "edge", nil, nil, "kscale-acl-edge")
+	r.fail = ""
+	if err := syncACL(c, "edge", 8443); err != nil {
+		t.Error(err)
+	}
+	r.want(t, "tried again", "edge", []string{permit("8443")}, []string{permit("8443")}, "")
+}
+
+// A half-made change whose reload someone called off is not saved for any ACL.
+func TestSyncACLNeverSavesHalfMadeChange(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.cutAfter = 1
+	wantErr(t, syncACL(c, "edge", 80, 8443), "was cut off")
+	r.cutAfter = 0
+	r.reload = ""
+	wantErr(t, syncACL(c, "mgmt", 22), "a change of ACL edge was cut off halfway")
+	wantErr(t, syncACL(c, "edge", 80, 9000), "a change of ACL edge was cut off halfway")
+	r.want(t, "refused", "edge", []string{permit("80")}, nil, "")
+	r.acl["edge"] = nil // put back by hand
+	if err := syncACL(c, "mgmt", 22); err != nil {
+		t.Error(err)
+	}
+}
+
+// The router says that it refused a line, or did not save, in its output only.
+func TestSyncACLReadsRefusals(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.reject = true
+	wantErr(t, syncACL(c, "edge", 80, 8443), "Invalid input")
+	r.want(t, "a refused line", "edge", []string{permit("80")}, nil, "kscale-acl-edge")
+
+	r = newFakeRouter()
+	c = newTestClient(r)
+	r.fail = "show privilege"
+	wantErr(t, syncACL(c, "edge", 8443), "lost the connection")
+	r.fail, r.noSave = "", true
+	for range 2 {
+		wantErr(t, syncACL(c, "edge", 8443), "did not answer [OK]")
+	}
+	r.noSave = false
+	if err := syncACL(c, "edge", 8443); err != nil {
+		t.Error(err)
+	}
+	r.want(t, "saved at last", "edge", []string{permit("8443")}, []string{permit("8443")}, "")
+}
+
+// The open connection survives a change that keeps every new login out: it is not saved.
+func TestSyncACLChecksNewLogin(t *testing.T) {
+	r := newFakeRouter()
+	r.lockout = true
+	wantErr(t, syncACL(newTestClient(r), "edge", 8443), "no new login")
+	r.want(t, "locked out", "edge", []string{permit("8443")}, nil, "kscale-acl-edge")
+}
+
+// A change of which the router took nothing leaves no reload and can be tried again.
+func TestSyncACLNothingTaken(t *testing.T) {
+	for name, set := range map[string]func(*fakeRouter, bool){
+		"locked":   func(r *fakeRouter, on bool) { r.locked = on },
+		"rejected": func(r *fakeRouter, on bool) { r.reject = on },
+	} {
+		r := newFakeRouter()
+		c := newTestClient(r)
+		set(r, true)
+		wantErr(t, syncACL(c, "edge", 8443), "the router did not take the change")
+		r.want(t, name, "edge", nil, nil, "")
+		set(r, false)
+		if err := syncACL(c, "edge", 8443); err != nil {
+			t.Errorf("%s: tried again: %v", name, err)
+		}
+	}
+}
+
+// After the reload took a change back, that ACL holds up no other, also when someone
+// edits it by hand later.
+func TestSyncACLForgetsHalfMadeAfterReload(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	r.cutAfter = 1
+	wantErr(t, syncACL(c, "edge", 80, 8443), "was cut off")
+	r.cutAfter = 0
+	r.reboot(t)
+	wantErr(t, syncACL(c, "edge", 80, 8443), "not tried again by itself")
+	r.acl["edge"] = []string{permit("9443")}
+	if err := syncACL(c, "mgmt", 22); err != nil {
+		t.Error(err)
+	}
+}
+
+// Someone scheduled a reload during the change: it is not called off, nothing is saved.
+func TestSyncACLReloadReplaced(t *testing.T) {
+	r := newFakeRouter()
+	r.theirs = "maintenance"
+	wantErr(t, syncACL(newTestClient(r), "edge", 8443), "another reload took the place")
+	r.want(t, "replaced", "edge", []string{permit("8443")}, nil, "maintenance")
+}
+
+// IOS shows port 53 as "domain": it is there, and is not added again at every sync.
+func TestSyncACLNamedPort(t *testing.T) {
+	r := newFakeRouter()
+	c := newTestClient(r)
+	for range 2 {
+		if err := syncACL(c, "edge", 53); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.configs != 1 {
+		t.Errorf("%d changes, want 1", r.configs)
+	}
+}
+
+// stuckReload is a router whose "reload cancel" does nothing.
+type stuckReload struct{ *fakeRouter }
+
+func (r stuckReload) SendCommand(cmd string, opts ...util.Option) (*response.Response, error) {
+	if cmd == "reload cancel" {
+		return &response.Response{}, nil
+	}
+	return r.fakeRouter.SendCommand(cmd, opts...)
 }
 
 // A sync that waited behind another one while a newer one for its ACL arrived is dropped.
@@ -475,11 +845,9 @@ func TestSyncACLDropsSuperseded(t *testing.T) {
 		t.Error("the older sync of the ACL, and only it, is superseded")
 	}
 
-	r := &fakeRouter{}
+	r := newFakeRouter()
 	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
-	c.dial = func() (session, error) {
-		return r, nil
-	}
+	c.dial = func() (session, error) { return r, nil }
 	c.mu.Lock() // a sync under way
 	done := make(chan error)
 	go func() {

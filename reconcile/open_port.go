@@ -31,14 +31,19 @@ const (
 	openPortTick = 5 * time.Second
 	// A failed push is tried again after openPortRetryMin, then after twice as long each
 	// time, up to openPortRetryMax: every try logs in to the router. The first ones come
-	// well before the reload by which the router takes back a change that was cut off;
-	// SyncACL (router/dev) then calls it off, unless the router's agent restarted in
-	// between: it does not remember the reload then.
+	// well before the reload by which the router takes back a change that was cut off: if
+	// the change is there in full, the agent then calls the reload off. It does not make a
+	// change a second time that was cut off (router/dev.SyncACL): one that cuts the
+	// connection to the router would reload it at every try.
 	openPortRetryMin = 10 * time.Second
 	openPortRetryMax = 5 * time.Minute
 	// openPortPushTimeout bounds one ACL's push. The agent saves the router's
 	// configuration twice in it, which takes a router many seconds.
 	openPortPushTimeout = 2 * time.Minute
+	// openPortLateMax is after how many pushes that ran into that timeout, since the last
+	// good one or change, no more are tried until the next change. An agent that repeats a cut-off
+	// change (cutOffByOldAgent) may not get to say so in time.
+	openPortLateMax = 2
 )
 
 // OpenPort wires the open_port reconcile loop: push every desired ACL's ports to every
@@ -71,6 +76,17 @@ type openPortSent struct {
 	set      string // the set it sent (openPortSet)
 	failures int    // pushes that failed since the last good one
 	retryAt  time.Time
+	late     int  // of those, the ones that ran into openPortPushTimeout
+	stop     bool // not to be tried again (cutOffByOldAgent, openPortLateMax)
+}
+
+// cutOffByOldAgent reports whether err is that of a router agent that does make a change
+// a second time, after it began one. Such a push is not retried: it is left to the next
+// change, as it was before there were retries.
+func cutOffByOldAgent(err error) bool {
+	return slices.ContainsFunc([]string{
+		"router will reload in 5 min", "failed to set safety reload timer", "failed to cancel reload or save",
+	}, func(s string) bool { return strings.Contains(err.Error(), s) })
 }
 
 func openPortLoop(ctx context.Context, store OpenPortDesired, unplaced func() []string, broker *dpbroker.Broker, status *Status, startupGrace time.Duration,
@@ -105,6 +121,7 @@ func openPortLoop(ctx context.Context, store OpenPortDesired, unplaced func() []
 		acls, held := next()
 		var pushErr error
 		failed := false // for a reason another try can mend
+		stop, late := false, false
 		for _, item := range acls {
 			ports, err := openport.ParsePorts(item.Ports)
 			if err != nil {
@@ -114,11 +131,15 @@ func openPortLoop(ctx context.Context, store OpenPortDesired, unplaced func() []
 			}
 			pctx, cancel := context.WithTimeout(ctx, openPortPushTimeout)
 			err = push(pctx, p, &pb.RouterServiceDesireOpenPortRequest{AclName: item.AclName, Ports: ports})
-			late := pctx.Err() != nil
+			late = pctx.Err() != nil
 			cancel()
 			if err != nil {
 				logger.Error("reconcile open_port: DesireOpenPort failed", "node", p.CommonName(), "acl", item.AclName, "error", err)
 				pushErr, failed = err, true
+			}
+			if err != nil && cutOffByOldAgent(err) {
+				stop = true
+				break // the next ACL's push would save what this one left
 			}
 			if err != nil && late {
 				break // the router does not answer: do not wait as long for each ACL
@@ -129,6 +150,16 @@ func openPortLoop(ctx context.Context, store OpenPortDesired, unplaced func() []
 		now := openPortSent{set: openPortSet(acls)}
 		if failed {
 			now.failures = was.failures + 1
+			if was.set == now.set {
+				now.late = was.late
+			}
+			if late {
+				now.late++
+			}
+			now.stop = stop || now.late >= openPortLateMax
+			if now.stop {
+				logger.Error("reconcile open_port: a change may have cut the router off; none of its ACLs is pushed again until one changes or its agent reconnects", "node", p.CommonName())
+			}
 			now.retryAt = time.Now().Add(openPortBackoff(now.failures))
 		}
 		sent[p] = now
@@ -169,7 +200,7 @@ func openPortLoop(ctx context.Context, store OpenPortDesired, unplaced func() []
 			last, ok := sent[p]
 			switch {
 			case !ok || running[p]: // !ok: its push on connect has not finished
-			case last.set != set || last.failures > 0 && !time.Now().Before(last.retryAt):
+			case last.set != set || last.failures > 0 && !last.stop && !time.Now().Before(last.retryAt):
 				due = append(due, p)
 			}
 		}

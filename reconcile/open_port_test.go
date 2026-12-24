@@ -204,3 +204,53 @@ func TestOpenPortStartupHold(t *testing.T) {
 		}
 	})
 }
+
+// A router agent from before the brake (router/dev.SyncACL) repeats a change that was cut
+// off, and with it the router's reload: such a push waits for the next change.
+func TestOpenPortOldAgentCutOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newOPFixture(t, 0)
+		f.b.Add("router", l4Peer(t, opRouter))
+		for _, msg := range []string{
+			"failed to apply config (router will reload in 5 min): EOF",
+			"lost connection after config (router will reload in 5 min): EOF",
+			"failed to set safety reload timer: EOF",
+			"failed to cancel reload or save: EOF",
+		} {
+			f.set(func() { f.err = errors.New(msg) })
+			f.apply(t, "edge", "tcp:80")
+			f.want(t, msg, "edge tcp")
+			time.Sleep(time.Hour)
+			f.want(t, msg+": later")
+			if err := f.status.ResourceError("open_port"); err == nil {
+				t.Error("the failure is not in the status")
+			}
+		}
+		f.set(func() { f.err = nil })
+		f.apply(t, "edge", "udp:53")
+		f.want(t, "the next change", "edge udp")
+	})
+}
+
+// Such an agent may also be too late to say it: a push that ran into its timeout twice
+// waits for the next change, also when the tries in between failed for another reason.
+func TestOpenPortStopsAfterTimeouts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newOPFixture(t, 0)
+		f.b.Add("router", l4Peer(t, opRouter))
+		f.set(func() { f.hang = true })
+		f.apply(t, "edge", "tcp:80")
+		f.want(t, "too late", "edge tcp")
+		f.set(func() { f.hang, f.err = false, errors.New("failed to connect") })
+		time.Sleep(openPortRetryMin + openPortTick)
+		f.want(t, "a retry", "edge tcp")
+		f.set(func() { f.hang = true })
+		time.Sleep(time.Hour)
+		f.want(t, "too late again, then none", "edge tcp")
+		f.set(func() { f.hang, f.err = false, errors.New("failed to connect") })
+		f.apply(t, "edge", "udp:53")
+		f.want(t, "the next change", "edge udp")
+		time.Sleep(openPortBackoff(4) + openPortTick) // the fourth failure in a row
+		f.want(t, "which is retried as any", "edge udp")
+	})
+}
