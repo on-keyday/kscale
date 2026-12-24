@@ -55,6 +55,10 @@ The CP needs the same for `ca_state.dat` and `desired.dat`. Where it cannot writ
   itself with (`failed to save CA state to file`, or `failed to save the caught-up CA state`).
   A full disk does the same. The CA and the nodes' certificates stay as they are: make the
   directory writable, or make room, and start the CP again.
+- `storage/`: nothing new is issued. A certificate or a token can still be revoked on a full
+  disk, by writing into the existing `index.dat`. If that write fails part way, the CP logs
+  `a write to the CA storage's index failed part way` every minute until it has written the file
+  again. Make room before you restart it: it may not start from the damaged file.
 - `desired.dat`: the CP logs `desired state save failed`, and a restart loses the changes made
   since the last save that worked.
 

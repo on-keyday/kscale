@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"syscall"
 
 	"github.com/on-keyday/kscale/ca/storage/index"
@@ -28,7 +29,9 @@ import (
 // opens it. The cost is a copy of the index (some hundred bytes per record) for each change.
 //
 // Two cases still see the two writes: an index that such an older control plane left between
-// them, which openIndex and finishCutRewrite repair, and a full disk (rewriteInPlace).
+// them, which openIndex and finishCutRewrite repair, and a full disk (rewriteInPlace). The
+// repairs need no space either. The control plane as a whole does: it saves its CA state at
+// every start (docs/cp-data-dir.md).
 
 const (
 	indexName = "index.dat"
@@ -112,7 +115,7 @@ func openHeader(data []byte, size int, secret []byte) (uint64, error) {
 }
 
 // writeIndexFile makes data the content of index.dat in dir and returns the open file. The
-// file is not nil when index.dat was replaced, also with an error (errIndexInDoubt).
+// file is not nil when index.dat was replaced. With an error, that may then not be on the disk.
 func writeIndexFile(dir *os.Root, data []byte) (_ *os.File, err error) {
 	f, err := dir.OpenFile(indexTempName, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0600)
 	if err != nil {
@@ -131,47 +134,143 @@ func writeIndexFile(dir *os.Root, data []byte) (_ *os.File, err error) {
 		return nil, err
 	}
 	if err := syncStorageDir(dir); err != nil {
-		return f, fmt.Errorf("%w: %w", errIndexInDoubt, err)
+		return f, err
 	}
 	return f, nil
 }
 
-// writeIndexAt is a write of rewriteInPlace. Tests replace it.
-var writeIndexAt = (*os.File).WriteAt
+// writeIndexAt and syncIndexInPlace are what rewriteInPlace does to the file. Tests replace them.
+var (
+	writeIndexAt     = (*os.File).WriteAt
+	syncIndexInPlace = (*os.File).Sync
+)
 
-// replaceIndex seals data with counter and makes it the index. certFileLock held.
-func (c *dirStorage) replaceIndex(data []byte, counter uint64) error {
+// currentIndex returns a copy of the index to make the next change to. certFileLock held.
+func (c *dirStorage) currentIndex() ([]byte, error) {
+	if c.intactIndex != nil {
+		return bytes.Clone(c.intactIndex), nil
+	}
+	return readIndex(c.certIndex)
+}
+
+// replaceIndex makes data, a whole index with its header, the index. replaced with an error:
+// the index is data, but may not be on the disk. certFileLock held.
+func (c *dirStorage) replaceIndex(data []byte) (replaced bool, _ error) {
+	f, err := writeIndexFile(c.dir, data)
+	if f == nil {
+		return false, err
+	}
+	c.certIndex.Close()
+	c.certIndex = f
+	if err == nil {
+		c.intactIndex = nil
+	} else if c.intactIndex != nil {
+		c.intactIndex = data // a power loss may bring the damaged file back
+	}
+	return true, err
+}
+
+// appendIndex replaces the index old with data, which has one record more.
+//
+// When that is left in doubt, old is put back. Nobody is told that the record was saved, so
+// the storage does not know it, and every new try would append one more. (One still does when
+// old cannot be put back at all, for example because the disk is full by then.) A rewritten record
+// is not put back: it may be a revocation, which is better kept than lost. certFileLock held.
+func (c *dirStorage) appendIndex(old, data []byte, counter uint64) error {
 	if err := sealHeader(data, counter, c.storageMasterKey); err != nil {
 		return err
 	}
-	f, err := writeIndexFile(c.dir, data)
-	if f != nil {
-		c.certIndex.Close()
-		c.certIndex = f
+	replaced, err := c.replaceIndex(data)
+	if err == nil || !replaced {
+		return err
+	}
+	// With its own header: after a rewrite in doubt that is ahead of c.recordCounter.
+	if _, undoErr := c.replaceIndex(old); undoErr != nil {
+		return fmt.Errorf("%w: %w", errIndexInDoubt, errors.Join(err, undoErr))
+	}
+	return fmt.Errorf("the record was not saved: %w", err)
+}
+
+// changeIndex replaces the index old with data, which differ in the n bytes at offset and in
+// the header. certFileLock held.
+func (c *dirStorage) changeIndex(old, data []byte, offset int64, n int) error {
+	replaced, err := c.replaceIndex(data)
+	if replaced && err != nil {
+		return fmt.Errorf("%w: %w", errIndexInDoubt, err)
+	}
+	if noSpace(err) {
+		// A full disk must not keep a certificate or a token from being revoked. This needs
+		// no new space, except on a file system that copies on write (btrfs, ZFS).
+		return c.rewriteInPlace(old, data, offset, n)
 	}
 	return err
 }
 
-// rewriteInPlace changes the index f from old to data, which differ in the n bytes at offset
+// rewriteInPlace changes index.dat from old to data, which differ in the n bytes at offset
 // and in the header. After a stop between the two the next start repairs the index
 // (finishCutRewrite). A stop that cuts the record itself leaves an index that does not open.
-// A write that fails is undone, or the next change would copy the cut record.
-func rewriteInPlace(f *os.File, old, data []byte, offset int64, n int) error {
+//
+// A write that fails is undone. When that fails too, or the sync does, index.dat may hold a
+// cut record on the disk, and then does not open: what it should hold is kept as intactIndex,
+// from which the next change, or repairIndex, writes all of it. (Syncing again would not do: a
+// file system may drop what it could not write.) certFileLock held.
+func (c *dirStorage) rewriteInPlace(old, data []byte, offset int64, n int) error {
+	if c.intactIndex != nil { // index.dat is not old
+		offset, n = index.IndexFileHeaderSize, len(data)-index.IndexFileHeaderSize
+	}
 	write := func(b []byte) error {
-		if _, err := writeIndexAt(f, b[offset:offset+int64(n)], offset); err != nil {
+		if _, err := writeIndexAt(c.certIndex, b[offset:offset+int64(n)], offset); err != nil {
 			return err
 		}
-		_, err := writeIndexAt(f, b[:index.IndexFileHeaderSize], 0)
+		_, err := writeIndexAt(c.certIndex, b[:index.IndexFileHeaderSize], 0)
 		return err
 	}
-	err := write(data)
+	want, err := data, write(data)
+	var undoErr error
 	if err != nil {
-		err = errors.Join(err, write(old))
+		want, undoErr = old, write(old)
 	}
-	if err = errors.Join(err, f.Sync()); err != nil {
+	syncErr := syncIndexInPlace(c.certIndex)
+	c.intactIndex = nil
+	if undoErr != nil || syncErr != nil {
+		c.intactIndex = want
+	}
+	if err = errors.Join(err, undoErr, syncErr); err != nil {
 		return fmt.Errorf("%w: %w", errIndexInDoubt, err)
 	}
 	return nil
+}
+
+// repairIndex writes index.dat again when rewriteInPlace may have left it damaged. DeleteExpired
+// calls it, so the control plane does every minute.
+func (c *dirStorage) repairIndex() error {
+	c.certFileLock.Lock()
+	defer c.certFileLock.Unlock()
+	if c.intactIndex == nil {
+		return nil
+	}
+	data := c.intactIndex
+	if err := c.changeIndex(data, data, index.IndexFileHeaderSize, len(data)-index.IndexFileHeaderSize); err != nil {
+		return fmt.Errorf("a write to the CA storage's index failed part way, and writing it again did too; until that works, a restarted control plane may refuse to start: %w", err)
+	}
+	return nil
+}
+
+// blankIndex reports whether data is an index that never held a record: an empty file, or
+// the zeros an older control plane wrote before the first header.
+func blankIndex(data []byte) bool {
+	return len(data) == 0 || bytes.Equal(data, make([]byte, index.IndexFileHeaderSize))
+}
+
+// hasRecordFiles reports whether dir has the file of a record.
+func hasRecordFiles(dir *os.Root) (bool, error) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		return e.Name() != indexName && IsStorageFile(e.Name())
+	}), nil
 }
 
 // openIndex opens index.dat in dir, makes an empty one when there is none, and returns the
@@ -196,21 +295,23 @@ func openIndex(dir *os.Root, secret []byte) (_ *os.File, counter uint64, err err
 	if err != nil {
 		return nil, 0, err
 	}
-	replace := func(data []byte) error {
+	if blankIndex(data) {
+		// The index is on the disk before the first record's file.
+		if lost, err := hasRecordFiles(dir); err != nil {
+			return nil, 0, err
+		} else if lost {
+			return nil, 0, errors.New("the index (index.dat) is missing or empty, but there are files of records: it was lost, and a new one would hide them")
+		}
+		data = make([]byte, index.IndexFileHeaderSize)
+		if err := sealHeader(data, 0, secret); err != nil {
+			return nil, 0, err
+		}
 		nf, err := writeIndexFile(dir, data)
 		if nf != nil {
 			f.Close()
 			f = nf
 		}
-		return err
-	}
-	// Zeros only: an older control plane stopped while it made the index.
-	if len(data) == 0 || bytes.Equal(data, make([]byte, index.IndexFileHeaderSize)) {
-		data = make([]byte, index.IndexFileHeaderSize)
-		if err := sealHeader(data, 0, secret); err != nil {
-			return nil, 0, err
-		}
-		if err := replace(data); err != nil {
+		if err != nil {
 			return nil, 0, fmt.Errorf("failed to write index header: %w", err)
 		}
 		return f, 0, nil
@@ -239,7 +340,7 @@ func openIndex(dir *os.Root, secret []byte) (_ *os.File, counter uint64, err err
 		return nil, 0, fmt.Errorf("failed to read index header: %w", headerErr)
 	}
 	slog.Warn("the CA storage's index had a record whose write was cut off; it is dropped", "offset", size, "bytes", int64(len(data))-size)
-	if err := replace(data[:size]); err != nil {
+	if err := errors.Join(f.Truncate(size), f.Sync()); err != nil {
 		return nil, 0, fmt.Errorf("failed to repair the index: %w", err)
 	}
 	return f, counter, nil
@@ -248,8 +349,8 @@ func openIndex(dir *os.Root, secret []byte) (_ *os.File, counter uint64, err err
 // finishCutRewrite is for an index whose records, all readable, are ahead of its header. By
 // one, a record was rewritten in place and the write of the header after it did not happen.
 // The record's previous content is gone, so the change is completed: finishCutRewrite writes the
-// header and returns the file that replaces f, which it closes. By more, no single stop
-// leaves that, and the header is from an older index.
+// header and returns the open index, which may be another file than f; then f is closed. By
+// more, no single stop leaves that, and the header is from an older index.
 func finishCutRewrite(dir *os.Root, f *os.File, headerCounter, recordCounter uint64, secret []byte) (*os.File, error) {
 	if recordCounter != headerCounter+1 {
 		return nil, fmt.Errorf("record counter mismatch: the index's header has %d, its records %d", headerCounter, recordCounter)
@@ -258,18 +359,30 @@ func finishCutRewrite(dir *os.Root, f *os.File, headerCounter, recordCounter uin
 	if err != nil {
 		return nil, err
 	}
+	header := bytes.Clone(data[:index.IndexFileHeaderSize])
 	if err := sealHeader(data, recordCounter, secret); err != nil {
 		return nil, err
 	}
 	nf, err := writeIndexFile(dir, data)
+	if nf == nil && noSpace(err) {
+		// The disk that made rewriteInPlace necessary may still be full.
+		nf = f
+		if _, err = writeIndexAt(f, data[:index.IndexFileHeaderSize], 0); err != nil {
+			_, undoErr := writeIndexAt(f, header, 0) // the next start repairs that one
+			err = errors.Join(err, undoErr)
+		}
+		err = errors.Join(err, f.Sync())
+	}
 	if err != nil {
-		if nf != nil {
+		if nf != nil && nf != f {
 			nf.Close()
 		}
 		return nil, fmt.Errorf("failed to repair the index: %w", err)
 	}
 	slog.Warn("the CA storage's index had a rewritten record without the header that belongs to it; the change is completed", "record_counter", recordCounter)
-	f.Close()
+	if nf != f {
+		f.Close()
+	}
 	return nf, nil
 }
 

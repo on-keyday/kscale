@@ -174,6 +174,28 @@ func TestSetupCAMakesNoSecretOrIndexForAnExistingCA(t *testing.T) {
 	}
 }
 
+// The index has only the zeros a creation writes first, but the records' files are there. A
+// new CA used to be made when ca_state.dat was missing too.
+func TestSetupCARefusesBlankIndexOverRecords(t *testing.T) {
+	src := populated(t)
+	want := entries(t, filepath.Join(src.dir, "storage"))
+	if err := os.WriteFile(filepath.Join(src.dir, "storage", "index.dat"), make([]byte, 36), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []bool{true, false} {
+		if !state {
+			rename(t, src.dir, "ca_state.dat", "state-elsewhere")
+		}
+		if _, err := setupCA(src.dir); err == nil || !strings.Contains(err.Error(), "index.dat") {
+			t.Errorf("with a state %v: got %v, want an error that names the index", state, err)
+		}
+	}
+	missing(t, src.dir, "ca_state.dat")
+	if got := entries(t, filepath.Join(src.dir, "storage")); !slices.Equal(got, want) {
+		t.Errorf("have %v, want %v", got, want)
+	}
+}
+
 // The records of a CA in use need not be a token's: certificates alone count, also when all of
 // them are revoked. ca/storage's TestHoldsMoreThanNewCAs has the expired ones.
 func TestSetupCARefusesStorageWithOnlyCertificates(t *testing.T) {

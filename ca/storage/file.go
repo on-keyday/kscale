@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -185,8 +186,11 @@ type dirStorage struct {
 	dir          *os.Root
 	certFileLock sync.Locker
 	certIndex    *os.File
-	fileCounter  uint64
-	now          func() time.Time
+	// intactIndex, when not nil, is the index, and certIndex perhaps a damaged copy of it
+	// (rewriteInPlace). Under certFileLock.
+	intactIndex []byte
+	fileCounter uint64
+	now         func() time.Time
 	// certRetention keeps a certificate record this long past its NotAfter, in the loader
 	// and in DeleteExpired. See DirStorageOptions.
 	certRetention time.Duration
@@ -752,7 +756,7 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetent
 func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.ManagerID) (offset int64, err error) {
 	c.certFileLock.Lock()
 	defer c.certFileLock.Unlock()
-	data, err := readIndex(c.certIndex)
+	data, err := c.currentIndex()
 	if err != nil {
 		return 0, err
 	}
@@ -762,7 +766,7 @@ func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.
 	if err != nil {
 		return 0, err
 	}
-	if err := c.replaceIndex(append(data, rec...), counter); err != nil {
+	if err := c.appendIndex(data, slices.Concat(data, rec), counter); err != nil {
 		return 0, err
 	}
 	c.recordCounter = counter
@@ -773,7 +777,7 @@ func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.
 func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID) error {
 	c.certFileLock.Lock()
 	defer c.certFileLock.Unlock()
-	data, err := readIndex(c.certIndex)
+	data, err := c.currentIndex()
 	if err != nil {
 		return err
 	}
@@ -790,13 +794,10 @@ func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKin
 	}
 	old := bytes.Clone(data)
 	copy(data[offset:], rec)
-	err = c.replaceIndex(data, counter)
-	if noSpace(err) && !errors.Is(err, errIndexInDoubt) {
-		// A full disk must not keep a certificate or a token from being revoked. This needs
-		// no new space, except on a file system that copies on write (btrfs, ZFS).
-		err = rewriteInPlace(c.certIndex, old, data, offset, len(rec))
+	if err := sealHeader(data, counter, c.storageMasterKey); err != nil {
+		return err
 	}
-	if err != nil {
+	if err := c.changeIndex(old, data, offset, len(rec)); err != nil {
 		return err
 	}
 	c.recordCounter = counter
@@ -1325,7 +1326,7 @@ func (c *dirStorage) DeleteExpired(at time.Time) error {
 	c.certMapLock.Lock()
 	defer c.certMapLock.Unlock()
 	var errs []error
-	errs = append(errs, c.revokeStaleCerts())
+	errs = append(errs, c.repairIndex(), c.revokeStaleCerts())
 	for mgrID, certs := range c.certs {
 		for name, entry := range certs {
 			validity := &ValidityInfo{

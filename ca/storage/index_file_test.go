@@ -50,6 +50,25 @@ func (e *indexEnv) setIndex(t *testing.T, b []byte) {
 	}
 }
 
+// wantHeader checks index.dat as an older control plane does, which repairs nothing.
+func (e *indexEnv) wantHeader(t *testing.T) {
+	t.Helper()
+	b := e.index(t)
+	header, err := openHeader(b, len(b), testKey())
+	if err != nil {
+		t.Fatalf("header: %v", err)
+	}
+	f, err := os.Open(filepath.Join(e.dir, indexName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	_, _, _, _, _, _, records, _, err := loadIndex(f, testKey(), time.Now(), 0, serialsPerManager{})
+	if err != nil || header < records {
+		t.Fatalf("header with counter %d, records up to %d, %v", header, records, err)
+	}
+}
+
 // failIndexWrites makes every write of a whole index stop half way with err.
 func failIndexWrites(t *testing.T, err error) (restore func()) {
 	prev := writeTemp
@@ -316,3 +335,226 @@ func TestRemoveUnreferencedFiles(t *testing.T) {
 }
 
 var expiredBlob = ValidityInfo{NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour)}
+
+// An empty index beside the files of records was lost. A new one would hide them.
+func TestOpenIndexRefusesBlankBesideRecords(t *testing.T) {
+	e := newIndexEnv(t)
+	for _, b := range [][]byte{nil, make([]byte, index.IndexFileHeaderSize)} {
+		e.setIndex(t, b)
+		if found, lost, err := RecordFiles(e.dir); !found || !lost || err != nil {
+			t.Errorf("%d bytes: found %v, lost %v, %v", len(b), found, lost, err)
+		}
+		if _, err := NewDirStorage(e.dir, time.Now, testKey()); err == nil {
+			t.Errorf("%d bytes: opened", len(b))
+		}
+		if !bytes.Equal(e.index(t), b) {
+			t.Errorf("%d bytes: the refused index was changed", len(b))
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, indexName), make([]byte, index.IndexFileHeaderSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found, lost, err := RecordFiles(dir); found || lost || err != nil {
+		t.Errorf("a creation that was cut: found %v, lost %v, %v", found, lost, err)
+	}
+}
+
+// A save that is left in doubt again and again does not make the index longer.
+func TestSaveInDoubtDoesNotGrowIndex(t *testing.T) {
+	for _, undone := range []bool{true, false} {
+		e := newIndexEnv(t)
+		size, counter := len(e.index(t)), e.st.GetRecordCounter()
+		prev, syncs := syncStorageDir, 0
+		t.Cleanup(func() { syncStorageDir = prev })
+		syncStorageDir = func(d *os.Root) error { // of the content, the index, the index put back
+			if syncs++; syncs%3 == 2 || (syncs%3 == 0 && !undone) {
+				return errors.New("I/O error")
+			}
+			return prev(d)
+		}
+		for range 3 {
+			if err := e.st.SaveBlob(e.id, "c", indexTestValid, []byte("x")); err == nil || errors.Is(err, errIndexInDoubt) == undone {
+				t.Fatalf("undone %v: %v", undone, err)
+			}
+			if got := len(e.index(t)); got != size || e.st.GetRecordCounter() != counter {
+				t.Fatalf("undone %v: the index has %d bytes, want %d", undone, got, size)
+			}
+		}
+		if got := len(names(t, e.dir)); undone && got != 3 {
+			t.Fatalf("%d files", got)
+		}
+		syncStorageDir = prev
+		if err := e.st.SaveBlob(e.id, "c", indexTestValid, []byte("saved")); err != nil {
+			t.Fatal(err)
+		}
+		wantBlob(t, openContentTest(t, e.dir), e.id, "c", "saved")
+	}
+}
+
+// The repair of an index at the start needs no space.
+func TestRepairIndexOnFullDisk(t *testing.T) {
+	for name, change := range map[string]func(*indexEnv) error{
+		"append":  func(e *indexEnv) error { return e.st.SaveBlob(e.id, "c", indexTestValid, []byte("x")) },
+		"rewrite": func(e *indexEnv) error { return e.st.DeleteBlob(e.id, "a") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newIndexEnv(t)
+			header := e.index(t)[:index.IndexFileHeaderSize]
+			if err := change(e); err != nil {
+				t.Fatal(err)
+			}
+			e.setIndex(t, append(header, e.index(t)[index.IndexFileHeaderSize:]...))
+			failIndexWrites(t, syscall.ENOSPC)
+			for range 2 {
+				st := openContentTest(t, e.dir)
+				if _, err := st.GetBlobRawIndex(e.id, "a"); errors.Is(err, ErrNotExist) != (name == "rewrite") {
+					t.Fatalf("record a: %v", err)
+				}
+				wantBlob(t, st, e.id, "b", "first")
+			}
+		})
+	}
+}
+
+// A write in place is cut and cannot be undone, or its sync fails. The next change, or the
+// cleanup, does not carry the damage on, and a backup does not take it.
+func TestRewriteInPlaceLeavesDamage(t *testing.T) {
+	next := map[string]func(*indexEnv) error{
+		"update":  func(e *indexEnv) error { return e.st.UpdateBlob(e.id, "b", indexTestValid, []byte("second")) },
+		"save":    func(e *indexEnv) error { return e.st.SaveBlob(e.id, "c", indexTestValid, []byte("x")) },
+		"cleanup": func(e *indexEnv) error { return e.st.DeleteExpired(time.Now()) },
+		"delete":  func(e *indexEnv) error { return e.st.DeleteBlob(e.id, "b") },
+	}
+	for name, change := range next {
+		for _, full := range []bool{false, true} { // the disk, still, at that change
+			for _, syncFails := range []bool{false, true} {
+				if full && (name == "update" || name == "save") {
+					continue // needs space for the content
+				}
+				e := newIndexEnv(t)
+				restore := failIndexWrites(t, syscall.ENOSPC)
+				prevWrite, prevSync, writes := writeIndexAt, syncIndexInPlace, 0
+				if syncFails {
+					syncIndexInPlace = func(f *os.File) error {
+						// What the disk may be left with.
+						f.WriteAt(make([]byte, 20), index.IndexFileHeaderSize+50)
+						return errors.New("I/O error")
+					}
+				} else {
+					writeIndexAt = func(f *os.File, b []byte, off int64) (int, error) {
+						if writes++; writes == 1 {
+							f.WriteAt(b[:len(b)/2], off)
+						}
+						return 0, errors.New("I/O error")
+					}
+				}
+				err := e.st.DeleteBlob(e.id, "a")
+				writeIndexAt, syncIndexInPlace = prevWrite, prevSync
+				if !full {
+					restore()
+				}
+				what := name
+				if !errors.Is(err, errIndexInDoubt) {
+					t.Fatalf("%s: delete: %v", what, err)
+				}
+				if _, err := NewDirStorage(copyWithIndex(t, e, e.index(t)), time.Now, testKey()); err == nil {
+					t.Fatalf("%s: index.dat is not damaged, so this tests nothing", what)
+				}
+				files, err := SnapshotDir(e.st)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantBlob(t, openContentTest(t, copyWithIndex(t, e, files[indexName])), e.id, "b", "first")
+
+				if err := change(e); err != nil {
+					t.Fatalf("%s, full %v: %v", what, full, err)
+				}
+				restore()
+				e.wantHeader(t)
+				st := openContentTest(t, e.dir)
+				_, err = st.LoadBlob(e.id, "a")
+				if syncFails != errors.Is(err, ErrNotExist) {
+					t.Fatalf("%s, sync fails %v: record a: %v", what, syncFails, err)
+				}
+				if name == "delete" {
+					if _, err := st.LoadBlob(e.id, "b"); !errors.Is(err, ErrNotExist) {
+						t.Fatalf("%s, full %v: record b: %v", what, full, err)
+					}
+					continue
+				}
+				want := "first"
+				if name == "update" {
+					want = "second"
+				}
+				wantBlob(t, st, e.id, "b", want)
+			}
+		}
+	}
+}
+
+// copyWithIndex copies the files of e's storage and puts index beside them.
+func copyWithIndex(t *testing.T, e *indexEnv, index []byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(e.dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, indexName), index, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The repair counts only once its directory is synced: until then a power loss may bring the
+// damaged file back.
+func TestRepairIndexIsRetriedUntilSynced(t *testing.T) {
+	e := newIndexEnv(t)
+	restore := failIndexWrites(t, syscall.ENOSPC)
+	prevSync := syncIndexInPlace
+	syncIndexInPlace = func(*os.File) error { return errors.New("I/O error") }
+	err := e.st.DeleteBlob(e.id, "a")
+	syncIndexInPlace = prevSync
+	restore()
+	if !errors.Is(err, errIndexInDoubt) {
+		t.Fatalf("delete: %v", err)
+	}
+	prev, syncs := syncStorageDir, 0
+	t.Cleanup(func() { syncStorageDir = prev })
+	syncStorageDir = func(d *os.Root) error {
+		if syncs++; syncs <= 2 {
+			return errors.New("I/O error")
+		}
+		return prev(d)
+	}
+	for i := range 4 {
+		if err := e.st.DeleteExpired(time.Now()); (err != nil) != (i < 2) {
+			t.Fatalf("cleanup %d: %v", i, err)
+		}
+	}
+	if syncs != 3 {
+		t.Fatalf("%d repairs, want 3", syncs)
+	}
+	e.wantHeader(t)
+}
+
+// A save is undone after an update was left in doubt, whose record is ahead of the counter.
+func TestUndoneSaveAfterUpdateInDoubt(t *testing.T) {
+	e := newIndexEnv(t)
+	prev, syncs := syncStorageDir, 0
+	t.Cleanup(func() { syncStorageDir = prev })
+	syncStorageDir = func(d *os.Root) error { // each time of the content, then of the index
+		if syncs++; syncs == 2 || syncs == 4 {
+			return errors.New("I/O error")
+		}
+		return prev(d)
+	}
+	if err := e.st.UpdateBlob(e.id, "a", indexTestValid, []byte("second")); !errors.Is(err, errIndexInDoubt) {
+		t.Fatalf("update: %v", err)
+	}
+	if err := e.st.SaveBlob(e.id, "c", indexTestValid, []byte("x")); err == nil || errors.Is(err, errIndexInDoubt) {
+		t.Fatalf("save: %v", err)
+	}
+	e.wantHeader(t)
+	wantBlob(t, openContentTest(t, e.dir), e.id, "a", "second")
+}

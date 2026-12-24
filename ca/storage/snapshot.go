@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,6 +54,11 @@ func SnapshotDir(st CertificateStorage) (map[string][]byte, error) {
 		}
 		files[e.Name()] = b
 	}
+	s.certFileLock.Lock()
+	if s.intactIndex != nil {
+		files["index.dat"] = bytes.Clone(s.intactIndex)
+	}
+	s.certFileLock.Unlock()
 	if _, ok := files["index.dat"]; !ok {
 		return nil, errors.New("the storage has no index.dat")
 	}
@@ -72,11 +78,11 @@ func RecordFiles(dir string) (found, lost bool, err error) {
 		switch {
 		case !IsStorageFile(e.Name()):
 		case e.Name() == "index.dat":
-			fi, err := os.Stat(filepath.Join(dir, e.Name()))
+			b, err := os.ReadFile(filepath.Join(dir, e.Name()))
 			if err != nil {
 				return false, false, err
 			}
-			indexed = fi.Size() > 0
+			indexed = !blankIndex(b)
 		default:
 			records = true
 		}
