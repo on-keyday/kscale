@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/on-keyday/kscale/access/predefined"
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/peer"
 	pbexec "github.com/on-keyday/kscale/protobuf/proto/exec"
 	"github.com/on-keyday/kscale/remoteexec"
@@ -39,6 +41,44 @@ func TestIssuancesAreRecorded(t *testing.T) {
 			t.Errorf("%+v: recorded %s, want %s", c.i, buf.String(), c.want)
 		}
 	}
+}
+
+// The renewal of a certificate is kept apart from the enrollment of one: the holder of a
+// certificate can renew as often as it likes, and that must not make the enrollment — and
+// the other records kept with it — disappear from the log's memory. logbuf/rings_test.go
+// covers the rings themselves; this is the wiring recordIssuance gives them.
+func TestRenewalsDoNotPushOutEnrollments(t *testing.T) {
+	const cn = "node1.workload.dp.system.kscale.local"
+	b := &logbuf.Buffer{}
+	logger := slog.New(logbuf.NewHandler(slog.NewTextHandler(io.Discard, nil), b))
+	issuance := recordIssuance(logger)
+	issuance(ca.Issuance{CommonName: cn, TokenID: "t1", From: "203.0.113.1:4000"})
+	logbuf.Changes(logger).Info("another change")
+	// As many renewals, and as many lines of what a peer causes, as the holder of a
+	// certificate and an unauthenticated packet can each cause at will.
+	for range 10 * logbuf.MaxTail {
+		issuance(ca.Issuance{CommonName: cn, From: "203.0.113.1:4000"})
+		logbuf.FromPeers(logger).Error("refused handshake")
+	}
+	all := b.Tail(0, false, "", 0)
+	if len(all) < 2 {
+		t.Fatalf("%d records retained, want the first 2 at least", len(all))
+	}
+	if all[0].Message != audit.ChangeMessage || !recordHasAttr(all[0].Attrs, "action", "enroll") {
+		t.Errorf("the first record kept is %q %+v, want the enrollment", all[0].Message, all[0].Attrs)
+	}
+	if all[1].Message != "another change" {
+		t.Errorf("the second record kept is %q, want the record logged with the enrollment", all[1].Message)
+	}
+}
+
+func recordHasAttr(attrs []logbuf.Attr, key, value string) bool {
+	for _, a := range attrs {
+		if a.Key == key && a.Value == value {
+			return true
+		}
+	}
+	return false
 }
 
 // bufferStream is a stream whose peer has sent what was appended to it.
