@@ -71,7 +71,7 @@ func (s *BootstrapTokenGated) Issue(ctx context.Context, req *pbaccess.ResourceB
 	if err := s.authorize(ctx, "issue", []access.Attribute{access.NewAttribute("duration", req.Duration), access.NewAttribute("appName", req.AppName), access.NewAttribute("domain", req.Domain), access.NewAttribute("expires_period", req.ExpiresPeriod)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Issue(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -83,7 +83,7 @@ func (s *BootstrapTokenGated) Revoke(ctx context.Context, req *pbaccess.Resource
 	if err := s.authorize(ctx, "revoke", []access.Attribute{access.NewAttribute("id", req.Id)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Revoke(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

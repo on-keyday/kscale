@@ -56,7 +56,7 @@ func (s *WasmModuleGated) Apply(ctx context.Context, req *pbaccess.ResourceWasmM
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("module_id", int64(req.ModuleId)), access.NewAttribute("file_path", req.FilePath), access.NewAttribute("method", req.Method), access.NewAttribute("path", req.Path), access.NewAttribute("match_type", req.MatchType), access.NewAttribute("allowed_hosts", req.AllowedHosts), access.NewAttribute("compute_budget_ms", int64(req.ComputeBudgetMs)), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -78,7 +78,7 @@ func (s *WasmModuleGated) Delete(ctx context.Context, req *pbaccess.ResourceWasm
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("module_id", int64(req.ModuleId)), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

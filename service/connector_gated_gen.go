@@ -56,7 +56,7 @@ func (s *ConnectorGated) Apply(ctx context.Context, req *pbaccess.ResourceConnec
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("service", req.Service), access.NewAttribute("node", req.Node), access.NewAttribute("state", req.State), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("container", req.Container)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *ConnectorGated) Delete(ctx context.Context, req *pbaccess.ResourceConne
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

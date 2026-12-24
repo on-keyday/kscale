@@ -56,7 +56,7 @@ func (s *L4LbObjectGated) Apply(ctx context.Context, req *pbaccess.ResourceL4LbO
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("object", req.Object), access.NewAttribute("crypto_object", req.CryptoObject), access.NewAttribute("pin_dir", req.PinDir), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *L4LbObjectGated) Delete(ctx context.Context, req *pbaccess.ResourceL4Lb
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

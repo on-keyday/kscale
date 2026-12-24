@@ -70,7 +70,7 @@ func (s *LogsGated) SetLevel(ctx context.Context, req *pbaccess.ResourceLogsActi
 	if err := s.authorize(ctx, "set_level", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("level", req.Level)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.SetLevel(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

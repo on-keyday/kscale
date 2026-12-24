@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 
 	"github.com/on-keyday/kscale/access"
+	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/peer"
 	"github.com/on-keyday/kscale/remoteexec"
@@ -19,6 +22,9 @@ import (
 // preamble, runs the remote_shell ABAC check against the authenticated caller,
 // then either runs the command on the CP (cplane_execute_command, no address) or
 // relays the stream transparently to the target dataplane peer (dp_execute_command).
+// The session is recorded as a change, as the generated gates do: a shell can change
+// anything. The record names the command, not its arguments. "allowed" says that the session
+// was run or handed to the node, not how the command ended: the session's own log does.
 func handleExecStream(ctx context.Context, logger *slog.Logger, gd service.GateDeps, broker *dpbroker.Broker, stream trsf.BidirectionalStream) {
 	cmd, err := remoteexec.ReadCommand(stream)
 	if err != nil {
@@ -36,21 +42,42 @@ func handleExecStream(ctx context.Context, logger *slog.Logger, gd service.GateD
 		access.NewAttribute("address", cmd.Address),
 		access.NewAttribute("command", cmd.Cmd),
 	}
+	change := audit.ChangeRecord{Resource: "remote_shell", Action: action, Key: cmd.Cmd, Outcome: audit.ChangeDenied}
+	if cmd.Address != "" {
+		change.Key = cmd.DpType + "/" + cmd.Address + "/" + cmd.Cmd
+	}
+	if p := peer.GetPeer(ctx); p != nil {
+		change.Caller = p.CommonName()
+	}
+	defer func() { gd.Audit.RecordChange(&change) }()
 	if err := authorizeExec(ctx, gd, action, attrs); err != nil {
+		change.Err = err
 		logger.Warn("exec: authorization denied", "action", action, "error", err)
 		stream.CloseBoth()
 		return
 	}
 
+	started := change
+	started.Outcome = audit.ChangeStarted
+	gd.Audit.RecordChange(&started)
+	change.Outcome = audit.ChangeFailed // unless the session is run to its end
+
 	if cmd.Address == "" {
 		// cplane_execute_command: run on the control plane itself. The preamble is
 		// already consumed, so call objtrsf/exec directly (not remoteexec.ServeDp).
 		// The CP knows the caller here, so the audit record carries the identity.
-		audit := remoteexec.NewLogAuditor(logger, "cplane cn="+callerCN(ctx)+" cmd="+cmd.Cmd)
+		session := remoteexec.NewLogAuditor(logger, "cplane cn="+callerCN(ctx)+" cmd="+cmd.Cmd)
 		if err := execlib.ExecuteCommandWithOption(ctx, stream, logger, cmd.Cmd, cmd.Args, "", cmd.Pty, nil,
-			execlib.ExecuteOption{Audit: audit}); err != nil {
+			execlib.ExecuteOption{Audit: session}); err != nil {
 			logger.Warn("exec: control-plane shell", "error", err)
+			// A command that ran and exited with a status, or was ended with its session, is
+			// no failure of the operation.
+			if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) {
+				change.Err = err
+				return
+			}
 		}
+		change.Outcome = audit.ChangeAllowed
 		return
 	}
 
@@ -58,18 +85,21 @@ func handleExecStream(ctx context.Context, logger *slog.Logger, gd service.GateD
 	// (== the connection resource's connection_id) and relay.
 	target, ok := resolveByAddress(broker, cmd.DpType, cmd.Address)
 	if !ok {
+		change.Err = errors.New("target dataplane not connected")
 		logger.Warn("exec: target dataplane not connected", "dp_type", cmd.DpType, "address", cmd.Address)
 		stream.CloseBoth()
 		return
 	}
 	dpStream := target.Streams().CreateBidirectionalStream()
 	if err := remoteexec.WriteMagic(dpStream); err != nil {
+		change.Err = err
 		logger.Warn("exec: relay magic", "error", err)
 		stream.CloseBoth()
 		dpStream.CloseBoth()
 		return
 	}
 	if err := remoteexec.WriteCommand(dpStream, cmd); err != nil {
+		change.Err = err
 		logger.Warn("exec: relay command", "error", err)
 		stream.CloseBoth()
 		dpStream.CloseBoth()
@@ -83,6 +113,7 @@ func handleExecStream(ctx context.Context, logger *slog.Logger, gd service.GateD
 		"target", target.CommonName(), "dp_type", cmd.DpType, "address", cmd.Address,
 		"command", cmd.Cmd, "args", cmd.Args)
 	remoteexec.Relay(stream, dpStream)
+	change.Outcome = audit.ChangeAllowed
 }
 
 // callerCN returns the authenticated caller's certificate CommonName for the exec

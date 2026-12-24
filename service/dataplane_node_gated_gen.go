@@ -77,7 +77,7 @@ func (s *DataplaneNodeGated) Start(ctx context.Context, req *pbaccess.ResourceDa
 	if err := s.authorize(ctx, "start", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Start(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -89,7 +89,7 @@ func (s *DataplaneNodeGated) Stop(ctx context.Context, req *pbaccess.ResourceDat
 	if err := s.authorize(ctx, "stop", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Stop(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -101,7 +101,7 @@ func (s *DataplaneNodeGated) Drain(ctx context.Context, req *pbaccess.ResourceDa
 	if err := s.authorize(ctx, "drain", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Drain(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -113,7 +113,7 @@ func (s *DataplaneNodeGated) Undrain(ctx context.Context, req *pbaccess.Resource
 	if err := s.authorize(ctx, "undrain", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Undrain(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

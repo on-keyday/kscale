@@ -56,7 +56,7 @@ func (s *ApplySetGated) Apply(ctx context.Context, req *pbaccess.ResourceApplySe
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("members", req.Members), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *ApplySetGated) Delete(ctx context.Context, req *pbaccess.ResourceApplyS
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

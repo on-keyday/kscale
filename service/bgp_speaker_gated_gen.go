@@ -56,7 +56,7 @@ func (s *BgpSpeakerGated) Apply(ctx context.Context, req *pbaccess.ResourceBgpSp
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("peer", req.Peer), access.NewAttribute("local_as", int64(req.LocalAs)), access.NewAttribute("peer_as", int64(req.PeerAs)), access.NewAttribute("hold_time", int64(req.HoldTime)), access.NewAttribute("med", int64(req.Med)), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("bfd_interval", int64(req.BfdInterval)), access.NewAttribute("bfd_detect_mult", int64(req.BfdDetectMult)), access.NewAttribute("gtsm_hops", int64(req.GtsmHops)), access.NewAttribute("tcp_auth", req.TcpAuth)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -86,7 +86,7 @@ func (s *BgpSpeakerGated) Delete(ctx context.Context, req *pbaccess.ResourceBgpS
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

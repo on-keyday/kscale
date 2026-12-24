@@ -56,7 +56,7 @@ func (s *AcmeGated) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeAction
 	if err := s.authorize(ctx, "obtain", []access.Attribute{access.NewAttribute("domain", req.Domain), access.NewAttribute("email", req.Email), access.NewAttribute("ca_dir_url", req.CaDirUrl)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Obtain(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -82,7 +82,7 @@ func (s *AcmeGated) DeleteCert(ctx context.Context, req *pbaccess.ResourceAcmeAc
 	if err := s.authorize(ctx, "delete-cert", []access.Attribute{access.NewAttribute("domain", req.Domain), access.NewAttribute("ca_dir_url", req.CaDirUrl)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.DeleteCert(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -94,7 +94,7 @@ func (s *AcmeGated) DeleteAccount(ctx context.Context, req *pbaccess.ResourceAcm
 	if err := s.authorize(ctx, "delete-account", []access.Attribute{access.NewAttribute("ca_dir_url", req.CaDirUrl)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.DeleteAccount(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

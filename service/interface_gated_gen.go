@@ -56,7 +56,7 @@ func (s *InterfaceGated) Apply(ctx context.Context, req *pbaccess.ResourceInterf
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("interface", req.Interface)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -75,7 +75,7 @@ func (s *InterfaceGated) Delete(ctx context.Context, req *pbaccess.ResourceInter
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

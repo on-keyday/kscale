@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/peer"
@@ -32,8 +33,8 @@ const sourceBlockPushTimeout = 10 * time.Second
 // the declared list to what is in force.
 // A failed push is recorded as the l4lb's "source_block" status, which the
 // apply of a declaration returns (ConfirmPush). The whole loop runs under one
-// lock, so its pushes never overlap.
-func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected []netip.Prefix, broker *dpbroker.Broker, status *Status, logger *slog.Logger, now func() time.Time, tick time.Duration) {
+// lock, so its pushes never overlap. changes (nil = none) records the deletions.
+func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected []netip.Prefix, broker *dpbroker.Broker, status *Status, changes audit.ChangeAudit, logger *slog.Logger, now func() time.Time, tick time.Duration) {
 	if now == nil {
 		now = time.Now
 	}
@@ -95,8 +96,8 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *so
 				// explicit call covers a tick with nothing to delete (an entry
 				// that expired since the last push is left out of the set by
 				// sourceBlockRequest either way).
-				if removed := sourceblock.RemoveExpired(ctx, store, now()); len(removed) > 0 {
-					logger.Info("reconcile source_block: removed expired blocks", "prefixes", removed)
+				for _, prefix := range sourceblock.RemoveExpired(ctx, store, now()) {
+					audit.RecordUngated(changes, audit.ChangeRecord{Resource: "source_block", Action: "delete", Key: prefix, Cause: "expired"})
 				}
 				reconcile()
 			}

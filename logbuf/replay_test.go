@@ -9,7 +9,7 @@ import (
 func TestBufferReplaysBacklog(t *testing.T) {
 	b := &Buffer{}
 	for i := 0; i < 3; i++ {
-		b.dispatch(&Record{Message: fmt.Sprintf("m%d", i)})
+		b.dispatch(&Record{Message: fmt.Sprintf("m%d", i)}, ringOwn)
 	}
 	ch, cancel := b.Subscribe()
 	defer cancel()
@@ -23,7 +23,7 @@ func TestBufferReplaysBacklog(t *testing.T) {
 			t.Fatalf("missing backlog record %d", i)
 		}
 	}
-	b.dispatch(&Record{Message: "live"})
+	b.dispatch(&Record{Message: "live"}, ringOwn)
 	select {
 	case r := <-ch:
 		if r.Message != "live" {
@@ -34,11 +34,11 @@ func TestBufferReplaysBacklog(t *testing.T) {
 	}
 }
 
-// TestBufferRingCap: the ring keeps at most recentLimit (oldest dropped).
+// TestBufferRingCap: the ring keeps at most ringLimits[ringOwn] (oldest dropped).
 func TestBufferRingCap(t *testing.T) {
 	b := &Buffer{}
-	for i := 0; i < recentLimit+50; i++ {
-		b.dispatch(&Record{Message: fmt.Sprintf("m%d", i)})
+	for i := 0; i < ringLimits[ringOwn]+50; i++ {
+		b.dispatch(&Record{Message: fmt.Sprintf("m%d", i)}, ringOwn)
 	}
 	ch, cancel := b.Subscribe()
 	defer cancel()
@@ -52,7 +52,7 @@ func TestBufferRingCap(t *testing.T) {
 		}
 		break
 	}
-	if got != recentLimit {
-		t.Fatalf("backlog = %d, want %d", got, recentLimit)
+	if got != ringLimits[ringOwn] {
+		t.Fatalf("backlog = %d, want %d", got, ringLimits[ringOwn])
 	}
 }

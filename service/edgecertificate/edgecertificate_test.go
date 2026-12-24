@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/popcache/encrypt"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -378,5 +379,21 @@ func TestApplyValidates(t *testing.T) {
 	f := newFixture(t)
 	if resp, err := f.svc.Apply(t.Context(), &good); err != nil || resp.Domains[0] != "*.example.com" {
 		t.Errorf("a good one: %+v, %v", resp, err)
+	}
+}
+
+// Every order is recorded with how it ended, and a check that orders nothing is not.
+func TestOrdersAreRecorded(t *testing.T) {
+	f := newFixture(t)
+	var log strings.Builder
+	f.svc.Renewer.Changes = audit.NewLoggerAudit(&log)
+	f.orderErr = errors.New("refused")
+	f.run(time.Minute, time.Minute)
+	f.orderErr = nil
+	f.now = f.now.Add(retryBase)
+	f.run(3*time.Minute, time.Minute)
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "action=order key=site outcome=failed") || !strings.Contains(lines[1], "action=order key=site outcome=allowed") {
+		t.Errorf("records:\n%s", log.String())
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 	"unicode/utf8"
+
+	"github.com/on-keyday/kscale/logbuf"
 )
 
 // ChangeOutcome is how a mutating operation ended. The set is closed, so a reader
@@ -12,20 +14,22 @@ import (
 type ChangeOutcome string
 
 const (
+	ChangeStarted  ChangeOutcome = "started"  // authorized, and about to run; a second record says how it ended. Without one, it still runs or the process died in it
 	ChangeAllowed  ChangeOutcome = "allowed"  // authorized, and the operation returned no error (a response may still report nodes it did not reach)
 	ChangeDenied   ChangeOutcome = "denied"   // refused by the gate; the operation did not run
 	ChangeConflict ChangeOutcome = "conflict" // the caller's precondition (expect_revision, expect_absent) did not hold
 	ChangeFailed   ChangeOutcome = "failed"   // authorized, but the operation returned another error or panicked; it may have taken effect in part
 )
 
-// ChangeRecord is one mutating operation (apply, delete, ...) after it ended: who
-// changed what, and how it ended. It names the object but carries none of the
+// ChangeRecord is one mutating operation (apply, delete, ...) after it ended, or about
+// to run (ChangeStarted): who changed what, and how it ended. It names the object but carries none of the
 // request's other values, which may be secret.
 type ChangeRecord struct {
-	Caller         string // CommonName of the caller's certificate; "" = unauthenticated
+	Caller         string // CommonName of the caller's certificate; "" = unauthenticated, or no caller (Cause)
 	Resource       string // resource name in the access definitions, e.g. "node_file"
 	Action         string // action name in the access definitions, e.g. "apply"
 	Key            string // the object acted on, as the caller spelled it; "" = the action has no key
+	Cause          string // why it was made, when no caller asked for it through a gate, e.g. "expired"; else ""
 	ExpectRevision uint64 // the caller's precondition; 0 = none
 	ExpectAbsent   bool   // the caller's precondition: create only
 	Outcome        ChangeOutcome
@@ -37,6 +41,19 @@ type ChangeRecord struct {
 // ChangeAudit records mutating operations.
 type ChangeAudit interface {
 	RecordChange(record *ChangeRecord)
+}
+
+// RecordUngated records with a, if it is not nil, a change that ended with record.Err and
+// that no gate recorded: record.Cause says why it was made.
+func RecordUngated(a ChangeAudit, record ChangeRecord) {
+	if a == nil {
+		return
+	}
+	record.Outcome = ChangeAllowed
+	if record.Err != nil {
+		record.Outcome = ChangeFailed
+	}
+	a.RecordChange(&record)
 }
 
 // maxChangeText bounds the caller-controlled text in one logged record: a denied
@@ -64,6 +81,9 @@ func changeAttrs(r *ChangeRecord) []slog.Attr {
 		slog.String("key", truncateChangeText(r.Key)),
 		slog.String("outcome", string(r.Outcome)),
 	}
+	if r.Cause != "" {
+		attrs = append(attrs, slog.String("cause", truncateChangeText(r.Cause)))
+	}
 	if r.ExpectRevision != 0 {
 		attrs = append(attrs, slog.Uint64("expect_revision", r.ExpectRevision))
 	}
@@ -87,18 +107,39 @@ const ChangeMessage = "audit: change"
 
 type changeLogAudit struct {
 	Audit
-	handler slog.Handler
+	logger *slog.Logger
 }
 
-// WithChangeLog returns base with its change records written to logger instead,
-// one Info record each. They are written whatever the log level is: the level can
-// be changed at runtime, and must not turn the audit trail off.
+// WithChangeLog returns base with its change records written to logger instead.
+// They are written whatever the log level is: the level can be changed at runtime, and
+// must not turn the audit trail off. A denied or failed change is a Warn, so that a
+// reader who asks for warnings sees it; any other is an Info.
+//
+// The log's memory (logbuf) keeps a record apart from the process's other lines, by who
+// can cause it: a denied one with what peers cause, since any certificate can repeat it;
+// one a caller was allowed to make, however it ended, with the changes. (There, a caller
+// with the right to make many small changes can still push out the changes of others.) One
+// with a Cause is kept where logger keeps its lines. ChangeStarted is not kept: it is
+// meant for a crash, which ends that memory too.
 func WithChangeLog(base Audit, logger *slog.Logger) Audit {
-	return &changeLogAudit{Audit: base, handler: logger.Handler()}
+	return &changeLogAudit{Audit: base, logger: logger}
 }
 
 func (a *changeLogAudit) RecordChange(record *ChangeRecord) {
-	r := slog.NewRecord(time.Now(), slog.LevelInfo, ChangeMessage, 0)
+	level := slog.LevelInfo
+	if record.Outcome == ChangeDenied || record.Outcome == ChangeFailed {
+		level = slog.LevelWarn
+	}
+	logger := a.logger
+	switch {
+	case record.Outcome == ChangeStarted:
+		logger = logbuf.NotRetained(logger)
+	case record.Outcome == ChangeDenied:
+		logger = logbuf.FromPeers(logger)
+	case record.Cause == "":
+		logger = logbuf.Changes(logger)
+	}
+	r := slog.NewRecord(time.Now(), level, ChangeMessage, 0)
 	r.AddAttrs(changeAttrs(record)...)
-	_ = a.handler.Handle(context.Background(), r)
+	_ = logger.Handler().Handle(context.Background(), r)
 }

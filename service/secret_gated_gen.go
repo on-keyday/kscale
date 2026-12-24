@@ -56,7 +56,7 @@ func (s *SecretGated) Apply(ctx context.Context, req *pbaccess.ResourceSecretAct
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("length", int64(req.Length))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -75,7 +75,7 @@ func (s *SecretGated) Delete(ctx context.Context, req *pbaccess.ResourceSecretAc
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

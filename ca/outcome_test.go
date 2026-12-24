@@ -242,3 +242,44 @@ func TestResultsComplete(t *testing.T) {
 		}
 	}
 }
+
+// OnIssuance hears of enrollments and renewals and of failures on the CA's side, not of
+// what the peer was refused: that anyone can repeat.
+func TestOnIssuance(t *testing.T) {
+	e := newCountEnv(t, 0)
+	got := make(chan Issuance, 16)
+	e.ca.OnIssuance = func(i Issuance) { got <- i }
+	next := func() Issuance {
+		t.Helper()
+		<-e.done
+		if len(got) != 1 {
+			t.Fatalf("%d issuances told, want 1", len(got))
+		}
+		return <-got
+	}
+	const cn = "iss1.grace.test"
+	boot := e.enroll(t, cn, time.Hour)
+	if i := next(); i.CommonName != cn || i.TokenID == "" || i.From == "" || i.Err != nil {
+		t.Errorf("enrollment: %+v", i)
+	}
+	if _, err := e.renew(cn, boot); err != nil {
+		t.Fatal(err)
+	}
+	if i := next(); i.CommonName != cn || i.TokenID != "" || i.From == "" || i.Err != nil {
+		t.Errorf("renewal: %+v", i)
+	}
+	_ = e.bootstrap(t, cn, []byte("no such token"), "app", CAPinPolicy{})
+	<-e.done
+	if len(got) != 0 {
+		t.Errorf("a refused enrollment was told: %+v", <-got)
+	}
+
+	e.ca.noteIssuance(Issuance{Err: refuse(pbca.HandshakeRejectCode_REJECT_NAME_IN_USE, errors.New("in use"))})
+	if len(got) != 0 {
+		t.Errorf("a refusal was told: %+v", <-got)
+	}
+	e.ca.noteIssuance(Issuance{Err: errors.New("disk full")})
+	if len(got) != 1 {
+		t.Error("a failure on the CA's side was not told")
+	}
+}

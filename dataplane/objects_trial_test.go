@@ -1,11 +1,13 @@
 package dataplane
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/access/audit"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 )
 
@@ -116,7 +118,12 @@ func TestObjectTrialUnconfirmedRevertsToPreviousSet(t *testing.T) {
 		t.Fatalf("armed timers = %v, want one for the trial's deadline", ds)
 	}
 
+	var changes bytes.Buffer
+	m.changes = audit.NewLoggerAudit(&changes)
 	ft.fire()
+	if want := "resource=dp_object action=revert key=balancer/r2 outcome=allowed"; !strings.Contains(changes.String(), want) {
+		t.Errorf("the revert is not recorded (%s): %s", want, changes.String())
+	}
 
 	// The slot is loaded again from the previous set's files (fakeSlot reads them).
 	if len(lb.loads) != 3 || lastLoad(t, lb) != "LB1" {
@@ -229,6 +236,8 @@ func TestObjectTrialRevertFailureIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	lb.loadErr = errors.New("verifier rejected")
+	var changes bytes.Buffer
+	m.changes = audit.NewLoggerAudit(&changes)
 	ft.fire()
 
 	tr := m.Trials()
@@ -247,6 +256,9 @@ func TestObjectTrialRevertFailureIsReported(t *testing.T) {
 		t.Fatalf("object dir = %v, want the set to revert to kept for the retry", files)
 	}
 
+	if n := strings.Count(changes.String(), "action=revert key=balancer/r2 outcome=failed"); n != 1 {
+		t.Errorf("the failed revert is recorded %d times, want once:\n%s", n, changes.String())
+	}
 	lb.loadErr = nil
 	ft.fire() // the retry timer
 	if lastLoad(t, lb) != "LB1" {

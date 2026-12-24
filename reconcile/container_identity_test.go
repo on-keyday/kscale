@@ -159,6 +159,8 @@ func TestContainerIdentityLifecycle(t *testing.T) {
 		t.Fatalf("a container without an identity: %d keys, applied %v", e.keys, e.applied)
 	}
 
+	var changes changeRecorder
+	e.ids.Changes = &changes
 	e.declare("web", webWithIdentity("*"))
 	first, err := x509.ParseCertificate(e.installed["web"])
 	if err != nil {
@@ -196,6 +198,10 @@ func TestContainerIdentityLifecycle(t *testing.T) {
 	e.declare("web", nil)
 	if e.issued() {
 		t.Fatal("the certificate outlives the declaration")
+	}
+	issue := "issue " + webOnW1 + " allowed"
+	if got := changes.lines(); !slices.Equal(got, []string{issue, issue, issue, "revoke " + webOnW1 + " allowed"}) {
+		t.Errorf("recorded %q", got)
 	}
 	if _, ok := e.root.GetDescendant(access.ParseCommonNameToFullName(webOnW1, idDomain)); ok {
 		t.Fatal("the authority outlives the declaration")

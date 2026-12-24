@@ -17,7 +17,7 @@ func TestBufferTail(t *testing.T) {
 		{Time: time.Unix(4, 0), Level: slog.LevelInfo, Message: "served", Attrs: []Attr{{Key: "path", Value: "/b"}}},
 	} {
 		_ = i
-		b.dispatch(r)
+		b.dispatch(r, ringOwn)
 	}
 	if got := b.Tail(0, false, "", 0); len(got) != 4 || got[0].Message != "served" || got[3].Attrs[0].Value != "/b" {
 		t.Fatalf("unfiltered tail = %+v", got)

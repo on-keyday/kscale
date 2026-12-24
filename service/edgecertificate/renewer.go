@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/desiredstate"
 	"github.com/on-keyday/kscale/popcache/encrypt"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -109,6 +110,8 @@ type Renewer struct {
 	Now func() time.Time
 	// Flush, if set, returns when the state is on disk (desiredstate.Manager.Flush).
 	Flush func(context.Context) error
+	// Changes records every order that ended; nil = not recorded.
+	Changes audit.ChangeAudit
 
 	kick chan struct{}
 
@@ -249,6 +252,8 @@ func (r *Renewer) checkOne(ctx context.Context, name string, spec Spec) {
 			err = errors.New("the certificate obtained is not in the storage")
 		}
 	}
+	audit.RecordUngated(r.Changes, audit.ChangeRecord{Resource: "edge_certificate", Action: "order", Key: name,
+		Cause: "no usable certificate, or its renewal is due", Err: err})
 	now = r.now()
 	if err != nil {
 		st.LastError = err.Error()

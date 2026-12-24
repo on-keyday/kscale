@@ -19,7 +19,7 @@ import (
 
 const (
 	tailDefaultLines = 50
-	tailMaxLines     = 200 // one logbuf ring's worth — more can't exist per source
+	tailMaxLines     = logbuf.MaxTail
 	// tailPerSourceTimeout bounds one node's TailLogs call so a wedged node can't
 	// stall the whole fan-in (the healthy sources still answer).
 	tailPerSourceTimeout = 5 * time.Second
@@ -130,8 +130,8 @@ func (h *Handlers) Tail(ctx context.Context, req *pbaccess.ResourceLogsActionTai
 		entries = append(entries, formatTailEntry(t.label, t.rec))
 	}
 
-	note := fmt.Sprintf("%d matching lines from %d sources, NEWEST FIRST (capped at %d; each source retains only its ~%d most recent lines — narrow with level/contains/common_name rather than raising lines)",
-		len(entries), len(sources), lines, tailMaxLines)
+	note := fmt.Sprintf("%d matching lines from %d sources, NEWEST FIRST (capped at %d; each source retains only its most recent lines: ~200, and apart from those ~100 about peers' requests and ~150 change records; when there are more, at most half of a source's lines are about peers' requests — narrow with level/contains/common_name rather than raising lines)",
+		len(entries), len(sources), lines)
 	if len(failed) > 0 {
 		sort.Strings(failed)
 		note += "; sources unavailable: " + strings.Join(failed, ", ")

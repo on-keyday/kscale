@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/access"
+	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/peer"
@@ -99,7 +100,8 @@ type ContainerIdentities struct {
 	Domain  string
 	Desired func() []*pbaccess.ResourceContainerActionGetResponseDTO
 	Logger  *slog.Logger
-	Now     func() time.Time // nil = time.Now
+	Now     func() time.Time  // nil = time.Now
+	Changes audit.ChangeAudit // records what is issued and revoked; nil = not recorded
 
 	// mu makes "is it declared" and what follows from it one step, for issuing and for
 	// revoking: a certificate is never issued for a declaration Reap has seen gone.
@@ -159,7 +161,7 @@ func (c *ContainerIdentities) Reap() {
 	}
 	for _, cn := range names {
 		if IsContainerIdentity(cn, c.Domain) && !accounted(cn) {
-			if err := c.revokeLocked(cn); err != nil {
+			if err := c.revokeLocked(cn, "no declared container has this identity"); err != nil {
 				c.Logger.Error("container identities: revoke", "common_name", cn, "error", err)
 			}
 		}
@@ -171,13 +173,14 @@ func (c *ContainerIdentities) Reap() {
 	}
 }
 
-func (c *ContainerIdentities) revokeLocked(cn string) error {
-	if err := c.CA.RevokeCertificate(cn); err != nil {
+func (c *ContainerIdentities) revokeLocked(cn, cause string) error {
+	err := c.CA.RevokeCertificate(cn)
+	audit.RecordUngated(c.Changes, audit.ChangeRecord{Resource: "certificate", Action: "revoke", Key: cn, Cause: cause, Err: err})
+	if err != nil {
 		return err
 	}
 	// After the certificate: without one the authority admits nobody.
 	_ = c.Root.RemoveDescendant(access.ParseCommonNameToFullName(cn, c.Domain))
-	c.Logger.Info("container identity revoked", "common_name", cn)
 	return nil
 }
 
@@ -319,10 +322,10 @@ func (c *ContainerIdentities) issue(e *identityEntry, p *peer.Peer, cn, containe
 		return nil, fmt.Errorf("authority: %w", err)
 	}
 	cert, err := c.CA.ReplaceCertificate(cn, pub, ContainerIdentityApp, identityTTL, keep)
+	audit.RecordUngated(c.Changes, audit.ChangeRecord{Resource: "certificate", Action: "issue", Key: cn, Cause: "identity of a declared container", Err: err})
 	if err != nil {
 		return nil, err
 	}
-	c.Logger.Info("container identity issued", "common_name", cn, "valid_for", identityTTL.String())
 	return cert, nil
 }
 
@@ -340,7 +343,7 @@ func (c *ContainerIdentities) end(e *identityEntry, p *peer.Peer, cn string, dec
 	}
 	for _, have := range names {
 		if have == cn {
-			if err := c.revokeLocked(cn); err != nil {
+			if err := c.revokeLocked(cn, "the container ran to its end"); err != nil {
 				return err
 			}
 		}

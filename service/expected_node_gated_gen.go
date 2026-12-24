@@ -56,7 +56,7 @@ func (s *ExpectedNodeGated) Apply(ctx context.Context, req *pbaccess.ResourceExp
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("dp_type", req.DpType), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("memory_reserved_bytes", int64(req.MemoryReservedBytes)), access.NewAttribute("cpu_reserved_millicores", int64(req.CpuReservedMillicores))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -78,7 +78,7 @@ func (s *ExpectedNodeGated) Delete(ctx context.Context, req *pbaccess.ResourceEx
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -97,7 +97,7 @@ func (s *ExpectedNodeGated) Retire(ctx context.Context, req *pbaccess.ResourceEx
 	if err := s.authorize(ctx, "retire", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Retire(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

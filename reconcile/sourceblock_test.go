@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -113,7 +114,8 @@ func TestSourceBlocksReconcile(t *testing.T) {
 	status := NewStatus()
 	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("source_block", gen) }
 	svc := &sourceblock.Service{Handlers: store, Now: clock, Protected: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}
-	SourceBlocks(ctx, store, nil, svc.Protected, b, status, slog.New(slog.NewTextHandler(io.Discard, nil)), clock, 20*time.Millisecond)
+	var changes changeRecorder
+	SourceBlocks(ctx, store, nil, svc.Protected, b, status, &changes, slog.New(slog.NewTextHandler(io.Discard, nil)), clock, 20*time.Millisecond)
 
 	apply := func(prefix, expires string) error {
 		_, err := svc.Apply(ctx, &pbaccess.ResourceSourceBlockActionApplyArgsDTO{Prefix: prefix, ExpiresAt: expires, Reason: "test"})
@@ -165,6 +167,12 @@ func TestSourceBlocksReconcile(t *testing.T) {
 	if err := status.ResourceError("source_block"); err != nil {
 		t.Fatalf("status: %v", err)
 	}
+	for len(changes.lines()) == 0 && time.Now().Before(deadline) { // written after the deletion
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := changes.lines(); !slices.Equal(got, []string{"delete 203.0.113.0/24 allowed"}) {
+		t.Errorf("recorded %q", got)
+	}
 }
 
 // An l4lb that refuses the set is recorded, and apply returns the error.
@@ -176,7 +184,7 @@ func TestSourceBlocksPushErrorReachesApply(t *testing.T) {
 	status := NewStatus()
 	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("source_block", gen) }
 	svc := &sourceblock.Service{Handlers: store}
-	SourceBlocks(ctx, store, nil, svc.Protected, b, status, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, time.Hour)
+	SourceBlocks(ctx, store, nil, svc.Protected, b, status, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, time.Hour)
 	_, err := svc.Apply(ctx, &pbaccess.ResourceSourceBlockActionApplyArgsDTO{Prefix: "203.0.113.7", ExpiresAt: "1h", Reason: "test"})
 	if err == nil {
 		t.Fatal("apply succeeded although the l4lb refused the push")
@@ -194,7 +202,7 @@ func TestSourceBlocksOldAgent(t *testing.T) {
 	status := NewStatus()
 	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("source_block", gen) }
 	svc := &sourceblock.Service{Handlers: store}
-	SourceBlocks(ctx, store, nil, svc.Protected, b, status, slog.New(slog.DiscardHandler), nil, 10*time.Millisecond)
+	SourceBlocks(ctx, store, nil, svc.Protected, b, status, nil, slog.New(slog.DiscardHandler), nil, 10*time.Millisecond)
 	recorded := func() bool {
 		status.mu.Lock()
 		defer status.mu.Unlock()

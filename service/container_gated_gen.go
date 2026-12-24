@@ -56,7 +56,7 @@ func (s *ContainerGated) Apply(ctx context.Context, req *pbaccess.ResourceContai
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("image", req.Image), access.NewAttribute("command", req.Command), access.NewAttribute("args", req.Args), access.NewAttribute("env", req.Env), access.NewAttribute("mounts", req.Mounts), access.NewAttribute("restart", req.Restart), access.NewAttribute("network", req.Network), access.NewAttribute("ports", req.Ports), access.NewAttribute("volumes", req.Volumes), access.NewAttribute("devices", req.Devices), access.NewAttribute("capabilities", req.Capabilities), access.NewAttribute("env_files", req.EnvFiles), access.NewAttribute("stop_timeout", int64(req.StopTimeout)), access.NewAttribute("local_ports", req.LocalPorts), access.NewAttribute("cpu_limit_millicores", int64(req.CpuLimitMillicores)), access.NewAttribute("memory_limit_bytes", int64(req.MemoryLimitBytes)), access.NewAttribute("secret_env", req.SecretEnv), access.NewAttribute("egress", req.Egress), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("peer_ports", req.PeerPorts), access.NewAttribute("update_deadline", int64(req.UpdateDeadline)), access.NewAttribute("seccomp", req.Seccomp), access.NewAttribute("secret_files", req.SecretFiles), access.NewAttribute("user_namespace", req.UserNamespace), access.NewAttribute("run_as", req.RunAs), access.NewAttribute("no_new_privs", req.NoNewPrivs), access.NewAttribute("identity_dir", req.IdentityDir), access.NewAttribute("dns", req.Dns), access.NewAttribute("image_pull_secret", req.ImagePullSecret), access.NewAttribute("egress_max_age", int64(req.EgressMaxAge)), access.NewAttribute("peer_groups", req.PeerGroups), access.NewAttribute("pids_limit", int64(req.PidsLimit)), access.NewAttribute("runtime_handler", req.RuntimeHandler), access.NewAttribute("apparmor_profile", req.ApparmorProfile), access.NewAttribute("disk_limit_bytes", int64(req.DiskLimitBytes)), access.NewAttribute("disk_limit_action", req.DiskLimitAction)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *ContainerGated) Delete(ctx context.Context, req *pbaccess.ResourceConta
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -125,7 +125,7 @@ func (s *ContainerGated) DeleteVolume(ctx context.Context, req *pbaccess.Resourc
 	if err := s.authorize(ctx, "delete_volume", []access.Attribute{access.NewAttribute("volume", req.Volume), access.NewAttribute("node", req.Node)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.DeleteVolume(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

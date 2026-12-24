@@ -367,7 +367,7 @@ func emitGatedMethod(w *Writer, r *ResourceTemplate, svc, gated string, a *Actio
 			w.Printf("return s.Inner.%s(ctx, req)\n", method)
 			return
 		}
-		w.Printf("change.Outcome = audit.ChangeFailed // unless Inner returns\n")
+		w.Printf("startChange(ctx, s.Audit, &change)\n")
 		w.Printf("resp, err = s.Inner.%s(ctx, req)\n", method)
 		w.Printf("change.Outcome = changeOutcome(err)\n")
 		if a.returnsRevision() {

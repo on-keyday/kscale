@@ -62,7 +62,7 @@ func (s *UserHierarchyAuthorityGated) Create(ctx context.Context, req *pbaccess.
 	if err := s.authorize(ctx, "create", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Create(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -98,7 +98,7 @@ func (s *UserHierarchyAuthorityGated) Delete(ctx context.Context, req *pbaccess.
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -122,7 +122,7 @@ func (s *UserHierarchyAuthorityGated) Apply(ctx context.Context, req *pbaccess.R
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("authority_name", pvAuthorityName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

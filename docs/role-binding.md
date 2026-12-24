@@ -61,7 +61,7 @@ apply stops there. That also goes for an old `--dump`.
   Dataplane nodes cannot: the policies give the roles above nothing there.
 - Every apply is in the control plane's log (`audit: change`) with the binding's name,
   the identity, the role and the expiry as it was given; a delete with the binding's name.
-  An expiry is logged as `role binding expired`.
+  The deletion of an expired one is such a record too, with `cause=expired` and no caller.
 - A restored backup brings back the bindings it holds, those deleted since included.
 - A control plane from before this resource keeps the bindings in its file but gives no
   one the roles.

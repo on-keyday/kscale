@@ -6,9 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/ca"
 	"github.com/on-keyday/kscale/client"
 )
@@ -22,11 +24,15 @@ func TestRootIssuer_WritesCAPinBesideToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	var changes bytes.Buffer
 	cancel() // runRootIssuer ticks once at start, then returns on ctx
-	runRootIssuer(ctx, caObj, dir, time.Minute, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	runRootIssuer(ctx, caObj, dir, time.Minute, time.Hour, audit.NewLoggerAudit(&changes), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	if _, err := os.Stat(client.BootstrapTokenPath(dir, "admin")); err != nil {
 		t.Fatalf("no first-admin token: %v", err)
+	}
+	if want := "resource=bootstrap_token action=generate key=admin/"; !strings.Contains(changes.String(), want) || !strings.Contains(changes.String(), "outcome=allowed") {
+		t.Errorf("the token is not recorded (%s): %s", want, changes.String())
 	}
 	pin, err := client.ReadCAPinPolicy(client.CAPinPath(dir, "admin"), true)
 	if err != nil {
@@ -46,7 +52,7 @@ func TestRootIssuer_WritesCAPinBesideToken(t *testing.T) {
 func startRootIssuer(caObj *ca.CA, dir string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	runRootIssuer(ctx, caObj, dir, time.Minute, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	runRootIssuer(ctx, caObj, dir, time.Minute, time.Hour, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 // Tokens survive a restart: the one in the file is kept, and one whose file was never

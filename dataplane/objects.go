@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/internal/privfile"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 )
@@ -66,6 +67,9 @@ type ObjectManager struct {
 	dir    string
 	slots  map[string]ObjectSlot
 	logger *slog.Logger
+	// changes records the reverts, which this node makes by itself, in its own log: the
+	// control plane may be out of reach, and only reads the outcome later (Trials).
+	changes audit.ChangeAudit
 	// afterFunc runs f after d unless the returned stop is called first
 	// (time.AfterFunc; tests replace it to fire deadlines by hand).
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -152,6 +156,7 @@ func NewObjectManager(dir string, slots map[string]ObjectSlot, logger *slog.Logg
 		dir:         dir,
 		slots:       slots,
 		logger:      logger,
+		changes:     audit.WithChangeLog(audit.NewLoggerAudit(nil), logger),
 		afterFunc:   func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 		revertRetry: 30 * time.Second,
 		loaded:      map[string]map[string]objectFile{},
@@ -506,10 +511,14 @@ func (m *ObjectManager) revertLocked(slot string, tr *slotTrial) error {
 		err = s.Load(paths)
 	}
 	if err != nil {
+		first := tr.state != trialRevertFailed
 		tr.state = trialRevertFailed
 		tr.err = fmt.Errorf("dp_object slot %q: revert of trial %q, unconfirmed since %s: %w",
 			slot, tr.id, tr.deadline.Format(time.RFC3339), err)
 		m.logger.Error("dp_object: revert failed; retrying", "slot", slot, "trial", tr.id, "retry_in", m.revertRetry, "error", err)
+		if first { // not again for every retry
+			m.recordRevert(slot, tr.id, err)
+		}
 		m.armLocked(slot, tr, m.revertRetry)
 		return tr.err
 	}
@@ -523,7 +532,13 @@ func (m *ObjectManager) revertLocked(slot string, tr *slotTrial) error {
 	}
 	tr.state, tr.restore, tr.err, tr.stop = trialReverted, nil, nil, nil
 	m.logger.Warn("dp_object: trial not confirmed by its deadline; reverted", "slot", slot, "trial", tr.id)
+	m.recordRevert(slot, tr.id, nil)
 	return nil
+}
+
+func (m *ObjectManager) recordRevert(slot, trial string, err error) {
+	audit.RecordUngated(m.changes, audit.ChangeRecord{Resource: "dp_object", Action: "revert", Key: slot + "/" + trial,
+		Cause: "trial not confirmed by its deadline", Err: err})
 }
 
 // Confirm keeps the slot's pending trial named id: the set it would revert to is

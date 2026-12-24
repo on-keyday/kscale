@@ -56,7 +56,7 @@ func (s *DnsConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceDnsCon
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", int64(req.Port)), access.NewAttribute("domain", req.Domain), access.NewAttribute("mail", req.Mail), access.NewAttribute("api_zone_id", req.ApiZoneId), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("nameservers", req.Nameservers)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -86,7 +86,7 @@ func (s *DnsConfigGated) Delete(ctx context.Context, req *pbaccess.ResourceDnsCo
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

@@ -56,7 +56,7 @@ func (s *AgentMemoryGated) Apply(ctx context.Context, req *pbaccess.ResourceAgen
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("text", req.Text), access.NewAttribute("writer", req.Writer), access.NewAttribute("verified_at", req.VerifiedAt), access.NewAttribute("verified_by", req.VerifiedBy), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *AgentMemoryGated) Delete(ctx context.Context, req *pbaccess.ResourceAge
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

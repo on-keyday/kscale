@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/access"
+	"github.com/on-keyday/kscale/access/audit"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
@@ -59,6 +60,8 @@ type Service struct {
 	// control plane stops could be back after its restart.
 	Flush  func(context.Context) error
 	Logger *slog.Logger
+	// Changes records the deletion of expired bindings; nil = not recorded.
+	Changes audit.ChangeAudit
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
 
@@ -342,7 +345,8 @@ func (s *Service) removeExpired(ctx context.Context) {
 			continue
 		}
 		if _, err := s.Handlers.Delete(ctx, &pbaccess.ResourceRoleBindingActionDeleteArgsDTO{Name: b.Name, ExpectRevision: b.Revision}); err == nil {
-			s.logger().Info("role binding expired", "name", b.Name, "common_name", b.CommonName, "role", b.GrantRole, "expires_at", b.ExpiresAt)
+			audit.RecordUngated(s.Changes, audit.ChangeRecord{Resource: "role_binding", Action: "delete",
+				Key: b.Name + "/" + b.CommonName + "/" + b.GrantRole + "/" + b.ExpiresAt, Cause: "expired", ExpectRevision: b.Revision})
 		}
 	}
 }

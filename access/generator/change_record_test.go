@@ -49,7 +49,7 @@ func TestGateRecordsChanges(t *testing.T) {
 		"Poke":   {`Resource: "thing", Action: "poke", Key: req.Node + "/" + fmt.Sprint(req.Id)`},
 	} {
 		body := methodBody(t, src, method)
-		for _, w := range append(want, "defer func() { recordChange(ctx, s.Audit, &change, err) }()", "change.Outcome = changeOutcome(err)") {
+		for _, w := range append(want, "defer func() { recordChange(ctx, s.Audit, &change, err) }()", "startChange(ctx, s.Audit, &change)\n  resp, err = s.Inner.", "change.Outcome = changeOutcome(err)") {
 			if !strings.Contains(body, w) {
 				t.Errorf("%s lacks %q:\n%s", method, w, body)
 			}

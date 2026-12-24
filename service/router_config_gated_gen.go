@@ -56,7 +56,7 @@ func (s *RouterConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceRou
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("hostname", req.Hostname), access.NewAttribute("username", req.Username), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -86,7 +86,7 @@ func (s *RouterConfigGated) Delete(ctx context.Context, req *pbaccess.ResourceRo
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("node", req.Node), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

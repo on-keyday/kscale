@@ -56,7 +56,7 @@ func (s *SourceBlockGated) Apply(ctx context.Context, req *pbaccess.ResourceSour
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("prefix", req.Prefix), access.NewAttribute("expires_at", req.ExpiresAt), access.NewAttribute("reason", req.Reason), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *SourceBlockGated) Delete(ctx context.Context, req *pbaccess.ResourceSou
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("prefix", req.Prefix), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

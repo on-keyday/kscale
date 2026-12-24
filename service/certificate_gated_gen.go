@@ -70,7 +70,7 @@ func (s *CertificateGated) Delete(ctx context.Context, req *pbaccess.ResourceCer
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("common_name", req.CommonName)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -82,7 +82,7 @@ func (s *CertificateGated) GarbageCollect(ctx context.Context, req *pbaccess.Res
 	if err := s.authorize(ctx, "garbage_collect", nil); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.GarbageCollect(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

@@ -134,7 +134,12 @@ func TestApplyRefuses(t *testing.T) {
 		t.Fatal("the boundary binding was removed before its expiry")
 	}
 	c.t = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	var log strings.Builder
+	s.Changes = audit.NewLoggerAudit(&log)
 	s.removeExpired(context.Background())
+	if want := "resource=role_binding action=delete key=last/" + deploy + "/viewer/9999-12-31T23:59:59Z outcome=allowed cause=expired"; !strings.Contains(log.String(), want) {
+		t.Errorf("the record of the deletion lacks %q: %s", want, log.String())
+	}
 	if _, ok := s.Handlers.store["last"]; ok {
 		t.Error("the boundary binding did not end at its expiry")
 	}

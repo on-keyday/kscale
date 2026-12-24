@@ -63,7 +63,7 @@ func (s *DpFileGated) Send(ctx context.Context, req *pbaccess.ResourceDpFileActi
 	if err := s.authorize(ctx, "send", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("cplane_file", req.CplaneFile), access.NewAttribute("save_as", req.SaveAs)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Send(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -75,7 +75,7 @@ func (s *DpFileGated) Delete(ctx context.Context, req *pbaccess.ResourceDpFileAc
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("common_name", req.CommonName), access.NewAttribute("file", req.File)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

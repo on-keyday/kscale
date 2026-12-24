@@ -7,9 +7,11 @@
 package logbuf
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,23 +65,66 @@ type Record struct {
 }
 
 // subBuffer is how many records a slow subscriber may fall behind before records
-// are dropped for it (logging must never block on a subscriber).
-const subBuffer = 256
+// are dropped for it (logging must never block on a subscriber). Above the sum of
+// ringLimits, so the whole backlog fits a new subscriber's channel without blocking.
+const subBuffer = 512
 
-// recentLimit is how many of the most-recent records the buffer retains and replays to
-// a new subscriber, so a freshly-opened log stream shows recent history before live
-// output (mirroring ksdk's util.LogBuffer ring, which the first kscale rewrite dropped).
-// Kept below subBuffer so the whole backlog fits a new subscriber's channel without
-// blocking.
-const recentLimit = 200
+// ring is one of the rings a Buffer retains records in. A record only ever pushes out
+// older ones of its own ring, so whoever can cause many records of one kind cannot make
+// the others disappear.
+type ring int
+
+const (
+	ringOwn       ring = iota // any record not put elsewhere: what the process does by itself
+	ringPeers                 // what serving peers logs, which one can cause at will (FromPeers)
+	ringChanges               // the changes that callers with the right to make them made (Changes)
+	ringAutomatic             // the changes the process made by itself (Automatic)
+	numRings
+
+	ringNone ring = -1 // not retained, only sent to the live subscribers (NotRetained)
+)
+
+// ringLimits is how many of the most-recent records each ring retains and replays to a
+// new subscriber, so a freshly-opened log stream shows recent history before live output
+// (mirroring ksdk's util.LogBuffer ring, which the first kscale rewrite dropped).
+var ringLimits = [numRings]int{ringOwn: 200, ringPeers: 100, ringChanges: 100, ringAutomatic: 50}
+
+// MaxTail is the most lines worth asking of one process at a time.
+const MaxTail = 200
 
 // Buffer fans structured log records out to live subscribers AND retains the last
-// recentLimit records, which it replays to each new subscriber. The zero value is ready
+// records of each ring, which it replays to each new subscriber. The zero value is ready
 // to use; Default is the process-global instance the substrate captures into.
 type Buffer struct {
-	mu     sync.Mutex
-	subs   map[*subscription]struct{}
-	recent []*Record // ring (cap recentLimit) replayed on Subscribe
+	mu    sync.Mutex
+	subs  map[*subscription]struct{}
+	seq   uint64
+	rings [numRings][]retained
+}
+
+// retained is a record with its place in the order of all rings.
+type retained struct {
+	seq uint64
+	rec *Record
+}
+
+// recentLocked returns the retained records of all rings, oldest first.
+func (b *Buffer) recentLocked() []*Record {
+	return inOrder(b.rings)
+}
+
+// inOrder merges rings, oldest record first.
+func inOrder(rings [numRings][]retained) []*Record {
+	var all []retained
+	for _, r := range rings {
+		all = append(all, r...)
+	}
+	slices.SortFunc(all, func(x, y retained) int { return cmp.Compare(x.seq, y.seq) })
+	out := make([]*Record, len(all))
+	for i, r := range all {
+		out[i] = r.rec
+	}
+	return out
 }
 
 type subscription struct {
@@ -99,7 +144,7 @@ func (b *Buffer) Subscribe() (<-chan *Record, func()) {
 	// Replay the retained backlog first (recent history), THEN register for live records
 	// — all under the lock, so a record arriving mid-Subscribe is either in the backlog
 	// or delivered live, never both and never out of order.
-	for _, r := range b.recent {
+	for _, r := range b.recentLocked() {
 		select {
 		case s.ch <- r:
 		default:
@@ -128,16 +173,20 @@ func (b *Buffer) SubscriberCount() int {
 	return len(b.subs)
 }
 
-// dispatch delivers a record to every subscriber without blocking (a full
-// subscriber drops the record rather than stalling the logging goroutine).
-func (b *Buffer) dispatch(r *Record) {
+// dispatch retains a record in the ring to (dropping that ring's oldest past its limit)
+// and delivers it to every subscriber without blocking (a full subscriber drops the
+// record rather than stalling the logging goroutine).
+func (b *Buffer) dispatch(r *Record, to ring) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	// Retain in the ring (drop the oldest past recentLimit) for replay to new subscribers.
-	if len(b.recent) >= recentLimit {
-		b.recent = append(b.recent[:0], b.recent[1:]...)
+	if to != ringNone {
+		recent := b.rings[to]
+		if len(recent) >= ringLimits[to] {
+			recent = append(recent[:0], recent[1:]...)
+		}
+		b.seq++
+		b.rings[to] = append(recent, retained{b.seq, r})
 	}
-	b.recent = append(b.recent, r)
 	for s := range b.subs {
 		select {
 		case s.ch <- r:
@@ -151,6 +200,7 @@ func (b *Buffer) dispatch(r *Record) {
 type Handler struct {
 	inner  slog.Handler
 	buf    *Buffer
+	ring   ring
 	groups []string
 	attrs  []Attr
 }
@@ -161,6 +211,34 @@ var _ slog.Handler = (*Handler)(nil)
 func NewHandler(inner slog.Handler, buf *Buffer) *Handler {
 	return &Handler{inner: inner, buf: buf}
 }
+
+// toRing returns logger with its records retained in r instead; logger itself when it
+// does not write to a Buffer.
+func toRing(logger *slog.Logger, r ring) *slog.Logger {
+	h, ok := logger.Handler().(*Handler)
+	if !ok {
+		return logger
+	}
+	nh := h.clone()
+	nh.ring = r
+	return slog.New(nh)
+}
+
+// FromPeers returns logger for what a peer can make the process log as often as it
+// likes: refused handshakes, failed or refused requests. Its records are retained apart
+// from the others, so that they do not push them out.
+func FromPeers(logger *slog.Logger) *slog.Logger { return toRing(logger, ringPeers) }
+
+// Changes returns logger for the records of changes that callers made, retained apart too.
+func Changes(logger *slog.Logger) *slog.Logger { return toRing(logger, ringChanges) }
+
+// Automatic returns logger for the records of changes that the process made by itself,
+// retained apart too: many can come at once (a list that expires).
+func Automatic(logger *slog.Logger) *slog.Logger { return toRing(logger, ringAutomatic) }
+
+// NotRetained returns logger for records that are written and streamed, but not kept in
+// memory.
+func NotRetained(logger *slog.Logger) *slog.Logger { return toRing(logger, ringNone) }
 
 func (h *Handler) Enabled(ctx context.Context, lvl slog.Level) bool {
 	return h.inner.Enabled(ctx, lvl)
@@ -173,7 +251,7 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 		appendAttr(&rec.Attrs, h.groups, a)
 		return true
 	})
-	h.buf.dispatch(rec)
+	h.buf.dispatch(rec, h.ring)
 	return h.inner.Handle(ctx, r)
 }
 
@@ -200,6 +278,7 @@ func (h *Handler) clone() *Handler {
 	return &Handler{
 		inner:  h.inner,
 		buf:    h.buf,
+		ring:   h.ring,
 		groups: append([]string(nil), h.groups...),
 		attrs:  append([]Attr(nil), h.attrs...),
 	}

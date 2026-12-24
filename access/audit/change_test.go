@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/on-keyday/kscale/logbuf"
 )
 
 func wantAll(t *testing.T, out string, want ...string) {
@@ -65,4 +68,65 @@ func TestChangeTextIsEscapedAndBounded(t *testing.T) {
 		}
 		wantAll(t, buf.String(), "(truncated)", "outcome=denied")
 	}
+}
+
+// The cut never splits a character, wherever the limit falls in it.
+func TestTruncatedTextIsValidUTF8(t *testing.T) {
+	for pad := range utf8.UTFMax {
+		for _, char := range []string{"é", "あ", "😀"} {
+			got := truncateChangeText(strings.Repeat("a", pad) + strings.Repeat(char, maxChangeText))
+			if !utf8.ValidString(got) || !strings.HasSuffix(got, "...(truncated)") {
+				t.Errorf("%d bytes, then %s: %q", pad, char, got[len(got)-24:])
+			}
+		}
+	}
+}
+
+// Who can cause a record decides what it can push out of the log's memory; its level,
+// whether a reader of the warnings sees it.
+func TestChangeLogLevelAndRetention(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		rec      ChangeRecord
+		level    string
+		flooded  bool // a flood of it leaves the process's own lines
+		retained bool
+	}{
+		{"denied", ChangeRecord{Outcome: ChangeDenied}, "WARN", true, true},
+		{"allowed", ChangeRecord{Outcome: ChangeAllowed}, "INFO", true, true},
+		{"conflict", ChangeRecord{Outcome: ChangeConflict}, "INFO", true, true},
+		{"failed", ChangeRecord{Outcome: ChangeFailed}, "WARN", true, true},
+		{"started", ChangeRecord{Outcome: ChangeStarted}, "INFO", true, false},
+		{"without a caller", ChangeRecord{Outcome: ChangeAllowed, Cause: "expired"}, "INFO", false, true},
+	} {
+		var out bytes.Buffer
+		buf := &logbuf.Buffer{}
+		logger := slog.New(logbuf.NewHandler(slog.NewTextHandler(&out, nil), buf))
+		logger.Error("own error")
+		a := WithChangeLog(NewLoggerAudit(nil), logger)
+		a.RecordChange(&ChangeRecord{Key: "earlier", Outcome: ChangeAllowed})
+		a.RecordChange(&c.rec)
+		wantAll(t, out.String(), "level="+c.level+" msg=\""+ChangeMessage)
+		for range 1000 {
+			a.RecordChange(&c.rec)
+		}
+		if got := len(buf.Tail(0, false, "own error", 0)) == 1; got != c.flooded {
+			t.Errorf("%s: after a flood, own error retained = %v, want %v", c.name, got, c.flooded)
+		}
+		if got := len(buf.Tail(0, false, "earlier", 0)) == 1; got != (c.rec.Outcome == ChangeDenied || c.rec.Outcome == ChangeStarted || c.rec.Cause != "") {
+			t.Errorf("%s: after a flood, an earlier change is retained = %v", c.name, got)
+		}
+		if got := len(buf.Tail(0, false, ChangeMessage, 0)) > 1; got != c.retained {
+			t.Errorf("%s: retained = %v, want %v", c.name, got, c.retained)
+		}
+	}
+}
+
+func TestRecordUngated(t *testing.T) {
+	RecordUngated(nil, ChangeRecord{}) // no recorder: nothing to do
+	var buf bytes.Buffer
+	a := NewLoggerAudit(&buf)
+	RecordUngated(a, ChangeRecord{Key: "k1", Cause: "it expired"})
+	RecordUngated(a, ChangeRecord{Key: "k2", Err: errors.New("disk full")})
+	wantAll(t, buf.String(), `key=k1 outcome=allowed cause="it expired"`, `key=k2 outcome=failed error="disk full"`)
 }

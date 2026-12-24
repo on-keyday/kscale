@@ -56,7 +56,7 @@ func (s *PopcacheConfigGated) Apply(ctx context.Context, req *pbaccess.ResourceP
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("origin", req.Origin), access.NewAttribute("http_port", int64(req.HttpPort)), access.NewAttribute("https_port", int64(req.HttpsPort)), access.NewAttribute("http3_port", int64(req.Http3Port)), access.NewAttribute("wasm_compute_default_ms", int64(req.WasmComputeDefaultMs)), access.NewAttribute("wasm_compute_max_ms", int64(req.WasmComputeMaxMs)), access.NewAttribute("cert_path", req.CertPath), access.NewAttribute("key_path", req.KeyPath), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {

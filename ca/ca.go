@@ -64,6 +64,12 @@ type CA struct {
 	// Set it after construction, as RenewCertExp.
 	NoSelfRenewal func(app, commonName string) bool
 
+	// OnIssuance, when not nil, is told of every certificate issued in a handshake (an
+	// enrollment or a renewal), and of an attempt that failed on the CA's side, which may
+	// have taken effect in part. Not of a refused one, and not of a certificate the control
+	// plane issues itself. Called without caLock. Set it after construction, as RenewCertExp.
+	OnIssuance func(Issuance)
+
 	// now is the CA's clock; nil means time.Now. Tests set it to put the CA's clock ahead
 	// of or behind the client's.
 	now func() time.Time
@@ -78,6 +84,23 @@ type CA struct {
 
 	// outcomes counts how the CA's operations ended; see outcome.go.
 	outcomes outcomes
+}
+
+// Issuance is a certificate asked for in a handshake.
+type Issuance struct {
+	CommonName string
+	// TokenID is the id of the bootstrap token that enrolled the name; "" for a renewal,
+	// which the name's own certificate authenticated.
+	TokenID string
+	From    string // the peer's address
+	Err     error  // the failure on the CA's side; nil when the certificate was issued
+}
+
+func (ca *CA) noteIssuance(i Issuance) {
+	if ca.OnIssuance == nil || (i.Err != nil && rejectCodeOf(i.Err) != pbca.HandshakeRejectCode_REJECT_INTERNAL) {
+		return
+	}
+	ca.OnIssuance(i)
 }
 
 func (ca *CA) clock() time.Time {
@@ -1034,6 +1057,7 @@ func (ca *CA) bootStrapHandshake(
 		return "", refuse(pbca.HandshakeRejectCode_REJECT_NAME_NOT_ALLOWED, fmt.Errorf("common name validation failed: %w", err))
 	}
 	certDER, err := ca.enrollWithToken(token, commonName, pubKey, from)
+	ca.noteIssuance(Issuance{CommonName: commonName, TokenID: BootstrapTokenID(token), From: from, Err: err})
 	if err != nil {
 		logger.Error("failed to issue certificate", "error", err)
 		return "", err
@@ -1109,6 +1133,7 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 		}
 	}
 	updatedCertDER, serial, err := ca.renewCertificate(commonName, pubKey, app, expiresPeriod, oldCert)
+	ca.noteIssuance(Issuance{CommonName: commonName, From: active.ConnectionID().Addr.String(), Err: err})
 	if err != nil {
 		logger.Error("failed to update certificate", "error", err)
 		return err

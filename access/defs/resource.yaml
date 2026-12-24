@@ -124,7 +124,7 @@ resources:
       description: Stream structured logs from a dataplane node (or the control plane)
       command_name: logs
       monitor:
-          tail: "Tail the newest buffered log lines from the fleet's processes (each keeps ~200). Investigate errors, 'why did X happen', or recent events. Filter with level (minimum, e.g. warn), contains (substring), common_name (a node CN / '<type>/*' / 'cp'; empty = every source). Entries are NEWEST FIRST; older lines beyond the size cap are dropped, so narrow the filters instead of raising lines."
+          tail: "Tail the newest buffered log lines from the fleet's processes (each keeps ~200, and apart from those ~100 about peers' requests and ~150 change records). Investigate errors, 'why did X happen', or recent events. Filter with level (minimum, e.g. warn), contains (substring), common_name (a node CN / '<type>/*' / 'cp'; empty = every source). Entries are NEWEST FIRST; older lines beyond the size cap are dropped, so narrow the filters instead of raising lines."
       kind: resource
       rpc_service: true
       actions:
@@ -140,7 +140,7 @@ resources:
                 stream: true
                 use: pb.LogRecord
           # tail: the bounded companion to stream — the newest matching lines from the
-          # per-process retained log rings (~200 each), for consumers that need a
+          # per-process retained log rings (logbuf.ringLimits), for consumers that need a
           # returning call (the monitor LLM's tool loop; a quick CLI peek). Unlike
           # stream, common_name "" means EVERY source (control plane + all dataplane
           # nodes + monitor agents); "cp" is the control plane alone. Filters run on

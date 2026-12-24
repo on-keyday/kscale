@@ -56,7 +56,7 @@ func (s *VipGated) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApp
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("vip", req.Vip)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -75,7 +75,7 @@ func (s *VipGated) Delete(ctx context.Context, req *pbaccess.ResourceVipActionDe
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("vip", req.Vip)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

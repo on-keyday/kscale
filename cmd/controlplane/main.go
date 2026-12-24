@@ -308,6 +308,25 @@ const sessionGuardInterval = 15 * time.Second
 // the geoip databases, tens of MB.
 const fileCheckInterval = 10 * time.Minute
 
+// recordIssuance returns a ca.CA.OnIssuance that records enrollments and renewals: they are
+// asked for in the CA's handshake, not through a gate. An enrollment, which needs a token an
+// administrator issued, is kept with the changes; a renewal with what peers cause, since the
+// holder of a certificate can repeat it.
+func recordIssuance(logger *slog.Logger) func(ca.Issuance) {
+	enrollments := audit.WithChangeLog(audit.NewLoggerAudit(nil), logbuf.Changes(logger))
+	renewals := audit.WithChangeLog(audit.NewLoggerAudit(nil), logbuf.FromPeers(logger))
+	return func(i ca.Issuance) {
+		changes := renewals
+		r := audit.ChangeRecord{Resource: "certificate", Action: "renew", Key: i.CommonName, Caller: i.CommonName, Cause: "handshake from " + i.From, Err: i.Err}
+		if i.TokenID != "" {
+			// Nobody but the token vouches for the name.
+			changes = enrollments
+			r.Action, r.Caller, r.Cause = "enroll", "", "bootstrap token "+i.TokenID+" from "+i.From
+		}
+		audit.RecordUngated(changes, r)
+	}
+}
+
 // runRootIssuer is the production bootstrap of the trust chain: while the CA has no
 // admin (and no outstanding bootstrap token), it auto-issues a single first-admin
 // bootstrap token to <data>/bootstrap.admin.token, then stops once an admin enrolls
@@ -316,7 +335,7 @@ const fileCheckInterval = 10 * time.Minute
 // that admin. Ported from ksdk's agent/system/root_issuer.go. The admin is the first
 // management-tier cert to appear (the operator), since all other tokens require an
 // already-authenticated admin to mint.
-func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, certExp time.Duration, logger *slog.Logger) {
+func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, certExp time.Duration, changes audit.ChangeAudit, logger *slog.Logger) {
 	// The first-admin identity is exactly ClientCN("admin") = admin.manager.ca.admin.<domain>.
 	// We must match THIS, not the whole "manager.ca.admin.<domain>" management-tier suffix:
 	// viewer and monitor (nodewatch, metricsgw) enroll with CNs that share that suffix but
@@ -377,13 +396,20 @@ func runRootIssuer(ctx context.Context, caObj *ca.CA, dataDir string, tokenTTL, 
 			return
 		}
 		token, err := caObj.GenerateBootstrapToken(tokenTTL, "admin", demo.Domain, certExp)
+		record := audit.ChangeRecord{Resource: "bootstrap_token", Action: "generate", Key: "admin", Cause: "root issuer: no admin is enrolled", Err: err}
+		if err == nil {
+			record.Key = "admin/" + ca.BootstrapTokenID(token)
+		}
+		audit.RecordUngated(changes, record)
 		if err != nil {
 			logger.Error("root issuer: failed to generate token", "error", err)
 			return
 		}
 		if err := os.WriteFile(tokenPath, token, 0o600); err != nil {
 			logger.Error("root issuer: failed to write token", "error", err)
-			if _, err := caObj.RevokeBootstrapToken(ca.BootstrapTokenID(token)); err != nil {
+			_, err := caObj.RevokeBootstrapToken(ca.BootstrapTokenID(token))
+			audit.RecordUngated(changes, audit.ChangeRecord{Resource: "bootstrap_token", Action: "revoke", Key: ca.BootstrapTokenID(token), Cause: "root issuer: the token could not be written to its file", Err: err})
+			if err != nil {
 				logger.Error("root issuer: failed to revoke the token it could not write", "error", err)
 			}
 			return
@@ -462,6 +488,25 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return fmt.Errorf("setup CA: %w", err)
 	}
 	logCAExpiry(logger, caObj.CAInfo(), time.Now())
+	auditWriter := io.Writer(io.Discard)
+	if *auditTrace {
+		// Print the full ABAC evaluation (policy start, each attribute's resolved
+		// value, every condition's compare result, the decision) to stderr — the
+		// way to see WHY a request was allowed/denied and what an attribute like
+		// $env.authority.system.dp.popcache actually resolves to.
+		auditWriter = os.Stderr
+	}
+	// Changes (apply, delete, ...) are always recorded, in the CP's own log. The generated
+	// gates record what callers ask for; other changes are recorded where they are made
+	// (automaticLog, recordIssuance). Not recorded: the pruning of records that have expired
+	// (ca-gc), and the control plane's own certificate (ca/cp_identity.go).
+	auditLog := audit.WithChangeLog(audit.NewLoggerAudit(auditWriter), logger)
+	// peerLogger is for what a peer can cause as often as it likes, authenticated or not:
+	// those lines are kept in memory apart from the others (logs tail).
+	peerLogger := logbuf.FromPeers(logger)
+	automaticLog := audit.WithChangeLog(audit.NewLoggerAudit(nil), logbuf.Automatic(logger))
+	caObj.OnIssuance = recordIssuance(logger)
+
 	logCAPin(logger, caObj, caMade, len(expectedCA.Pins) > 0)
 	// Let a renewing machine (dataplane) cert pick up the currently configured lifetime.
 	// Without this the period is frozen at enrollment: on 2026-09-13 the fleet's 24h certs
@@ -572,6 +617,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			if err != nil {
 				return fmt.Errorf("generate %s token: %w", role, err)
 			}
+			audit.RecordUngated(automaticLog, audit.ChangeRecord{Resource: "bootstrap_token", Action: "generate", Key: role + "/" + ca.BootstrapTokenID(token), Cause: "demo mode"})
 			if err := client.WriteCAPin(client.CAPinPath(*dataDir, role), caObj.CACertificate()); err != nil {
 				return err
 			}
@@ -585,7 +631,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// while no admin exists) to <data>/bootstrap.admin.token, then stops once an
 		// admin enrolls; every other role's token is minted on demand by that admin.
 		// Mirrors ksdk's agent/system/root_issuer.
-		safe.Go(logger, "root-issuer", func() { runRootIssuer(ctx, caObj, *dataDir, *adminTokenTTL, *adminCertExp, logger) })
+		safe.Go(logger, "root-issuer", func() { runRootIssuer(ctx, caObj, *dataDir, *adminTokenTTL, *adminCertExp, automaticLog, logger) })
 	}
 
 	// Dual-stack endpoint: a single objproto endpoint served over BOTH UDP and (when
@@ -641,21 +687,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Connections stay up after the handshake that checked their certificate. A revoke
 	// closes the name's connections at once; the sweep closes a connection when its
 	// certificate passes NotAfter (and catches a name gone from the index any other way).
-	sessionGuard := caObj.NewSessionGuard(logger)
+	sessionGuard := caObj.NewSessionGuard(peerLogger)
 	safe.Go(logger, "ca-session-guard", func() { sessionGuard.Run(ctx, sessionGuardInterval) })
 
 	controller := access.NewAccessController(predefined.PolicyMap)
 	resources := predefined.ResourceMap()
-	auditWriter := io.Writer(io.Discard)
-	if *auditTrace {
-		// Print the full ABAC evaluation (policy start, each attribute's resolved
-		// value, every condition's compare result, the decision) to stderr — the
-		// way to see WHY a request was allowed/denied and what an attribute like
-		// $env.authority.system.dp.popcache actually resolves to.
-		auditWriter = os.Stderr
-	}
-	// Changes (apply, delete, ...) are always recorded, in the CP's own log.
-	auditLog := audit.WithChangeLog(audit.NewLoggerAudit(auditWriter), logger)
 
 	mgr := rpc.NewRPCManager()
 	// gd bundles the singletons every gated adapter needs; the generated
@@ -887,7 +923,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterApplySet(mgr, gd, applySetStore)
 	// role_binding: roles besides the one in the certificate (CP-only). SetAuthenticate
 	// below takes every connection's roles from it.
-	roleBindings := &rolebinding.Service{Handlers: stores.roleBinding, Domain: demo.Domain, Logger: logger}
+	roleBindings := &rolebinding.Service{Handlers: stores.roleBinding, Domain: demo.Domain, Changes: automaticLog, Logger: logger}
 	service.RegisterRoleBinding(mgr, gd, roleBindings)
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, Tokens: caObj.ListBootstrapTokens, Token: caObj.BootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
@@ -1146,6 +1182,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Deliver the managed public certificates to the popcache nodes, and renew them.
 	reconcile.EdgeCertificates(ctx, edgeCertRenewer, broker, reconcileStatus, logger, 30*time.Second, fileCheckInterval)
 	edgeCertRenewer.Flush = desiredMgr.Flush
+	edgeCertRenewer.Changes = automaticLog
 	safe.Go(logger, "edge-certificate-renewal", func() { edgeCertRenewer.Run(ctx, time.Minute) })
 	// Reconcile each router node's desired connection config (hostname/login) onto
 	// that node (replaces ksdk's GenericControl set-router-* ops).
@@ -1162,7 +1199,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Reconcile desired containers onto workload nodes via WorkloadService.ApplyContainers
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
 	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,
-		&reconcile.ContainerIdentities{CA: caObj, Root: root, Domain: demo.Domain, Desired: containerStore.Desired, Logger: logger})
+		&reconcile.ContainerIdentities{CA: caObj, Root: root, Domain: demo.Domain, Desired: containerStore.Desired, Changes: automaticLog, Logger: logger})
 	// Reconcile desired router ACLs (open_port, with the net_services' ports merged in)
 	// onto router nodes via RouterService.DesireOpenPort — hand-written
 	// (reconcile/open_port.go) to parse the "proto:port" strings into PortInfo. This is
@@ -1181,7 +1218,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	l4RouteGate := reconcile.L4Route(ctx, routeSource, statCache, portReadiness, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
 	// plus the popcache nodes' verdicts, and delete expired declarations.
-	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceVerdicts, sourceBlockProtected, broker, reconcileStatus, logger, nil, 5*time.Second)
+	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceVerdicts, sourceBlockProtected, broker, reconcileStatus, automaticLog, logger, nil, 5*time.Second)
 	reconcile.SourceVerdicts(ctx, sourceVerdicts, sourceBlockStore, broker, logger, nil, 5*time.Second)
 	// Push every l4lb its port filter (DataplaneService.SetPortFilter, B7): for each
 	// VIP with port_filter on, the TCP/UDP ports the router ACL declarations
@@ -1262,7 +1299,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	dpObjectStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("dp_object", gen) }
 
 	srv := peer.NewServer(ep, demo.PingInterval, access.NewContextCollector())
-	srv.SetAdmissionLimits(peer.AdmissionLimits{Total: *maxUnauth, PerSource: *maxUnauthPerSource}, logger)
+	srv.SetAdmissionLimits(peer.AdmissionLimits{Total: *maxUnauth, PerSource: *maxUnauthPerSource}, peerLogger)
 	cpMetrics.MustRegister(newAdmissionCollector(srv.AdmissionStats))
 	// Dataplane peers (app = a dp type) are registered in the broker for the
 	// reconcile loop to drive; admin peers fall through to the normal serving.
@@ -1281,7 +1318,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// recognized automatically without editing this switch.
 		if predefined.IsDataplaneType(s) {
 			broker.Add(s, p)
-			logger.Info("dataplane node joined", "dp_type", s, "common_name", p.CommonName())
+			peerLogger.Info("dataplane node joined", "dp_type", s, "common_name", p.CommonName())
 			return true
 		}
 		if s == "monitor" {
@@ -1293,7 +1330,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			cn := p.CommonName()
 			agents.Add(cn, p)
 			safe.Go(logger, "agent-cleanup", func() { <-p.Connection().Done(); agents.Remove(cn, p) })
-			logger.Info("monitor agent joined", "common_name", cn)
+			peerLogger.Info("monitor agent joined", "common_name", cn)
 		}
 		return false
 	})
@@ -1301,7 +1338,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// gets a cert issued (don't serve RPC over it); an authenticated request is
 	// resolved to a leaf authority + roles=[app, bound roles] UserContext for the ABAC gate.
 	srv.SetAuthenticate(func(ctx context.Context, conn objproto.Connection) (access.UserContext, bool, error) {
-		res, err := caObj.CAHandshake(ctx, logger, conn, "server", ca.EqualAppName, func(cn string) error { return nil })
+		res, err := caObj.CAHandshake(ctx, peerLogger, conn, "server", ca.EqualAppName, func(cn string) error { return nil })
 		if err != nil {
 			return nil, false, err
 		}
@@ -1363,5 +1400,5 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		logger.Warn("control plane build: no VCS stamp in the binary (revision unknown)")
 	}
 	fmt.Fprintf(os.Stderr, "serving on udp :%d\n", *port)
-	return srv.Serve(ctx, logger)
+	return srv.Serve(ctx, peerLogger)
 }

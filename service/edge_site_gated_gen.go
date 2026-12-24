@@ -56,7 +56,7 @@ func (s *EdgeSiteGated) Apply(ctx context.Context, req *pbaccess.ResourceEdgeSit
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("hostname", req.Hostname), access.NewAttribute("cert_path", req.CertPath), access.NewAttribute("key_path", req.KeyPath), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *EdgeSiteGated) Delete(ctx context.Context, req *pbaccess.ResourceEdgeSi
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("hostname", req.Hostname), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

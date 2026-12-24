@@ -56,7 +56,7 @@ func (s *L4RouteGated) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteA
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("port", req.Port), access.NewAttribute("node", req.Node), access.NewAttribute("nodes", req.Nodes), access.NewAttribute("expect_revision", int64(req.ExpectRevision)), access.NewAttribute("allow_sources", req.AllowSources), access.NewAttribute("deny_sources", req.DenySources)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	if resp != nil {
@@ -85,7 +85,7 @@ func (s *L4RouteGated) Delete(ctx context.Context, req *pbaccess.ResourceL4Route
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("expect_revision", int64(req.ExpectRevision))}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err

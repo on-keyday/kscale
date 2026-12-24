@@ -497,7 +497,7 @@ service DataplaneService {
     // its structured slog records until the CP closes it.
     rpc StreamLogs(google.protobuf.Empty) returns (stream LogRecord);
     // TailLogs is StreamLogs's bounded companion: the newest matching records from
-    // the process's retained ring (~200), filtered node-side. Backs the northbound
+    // the process's retained rings (logbuf), filtered node-side. Backs the northbound
     // logs tail action (the monitor LLM's log tool — a stream never returns within
     // its loop step).
     rpc TailLogs(DataplaneServiceTailLogsRequest) returns (DataplaneServiceTailLogsResponse);

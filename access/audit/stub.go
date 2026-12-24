@@ -93,7 +93,7 @@ func (a *stubAudit) RecordRemoteShellExit(code error) {
 func (a *stubAudit) RecordChange(record *ChangeRecord) {
 	if a.Writer != nil {
 		// The text handler quotes the caller-controlled values and writes the line at once.
-		(&changeLogAudit{handler: slog.NewTextHandler(a.Writer, nil)}).RecordChange(record)
+		(&changeLogAudit{logger: slog.New(slog.NewTextHandler(a.Writer, nil))}).RecordChange(record)
 	}
 }
 

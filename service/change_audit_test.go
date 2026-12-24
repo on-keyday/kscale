@@ -24,11 +24,18 @@ const domain = "kscale.local"
 type recorder struct {
 	audit.Audit
 	changes []audit.ChangeRecord
+	started []audit.ChangeRecord
 }
 
 func newRecorder() *recorder { return &recorder{Audit: audit.NewLoggerAudit(io.Discard)} }
 
-func (r *recorder) RecordChange(c *audit.ChangeRecord) { r.changes = append(r.changes, *c) }
+func (r *recorder) RecordChange(c *audit.ChangeRecord) {
+	if c.Outcome == audit.ChangeStarted {
+		r.started = append(r.started, *c)
+		return
+	}
+	r.changes = append(r.changes, *c)
+}
 
 // last returns the only record made since the previous call.
 func (r *recorder) last(t *testing.T) audit.ChangeRecord {
@@ -68,10 +75,14 @@ type fakeNodeFile struct {
 	stored bool // Apply returns the object next to err
 	panic  bool
 	calls  int
+	during func()
 }
 
 func (f *fakeNodeFile) Apply(_ context.Context, req *pbaccess.ResourceNodeFileActionApplyArgsDTO) (*pbaccess.ResourceNodeFileActionApplyResponseDTO, error) {
 	f.calls++
+	if f.during != nil {
+		f.during()
+	}
 	if f.panic {
 		panic("boom")
 	}
@@ -311,5 +322,25 @@ func TestApplyRecordsWhatHappenedToTheSecret(t *testing.T) {
 	}
 	if _, err := g.Delete(ctx, &pbaccess.ResourceRouterConfigActionDeleteArgsDTO{Node: "r1"}); err != nil {
 		t.Errorf("an admin cannot delete the entry: %v", err)
+	}
+}
+
+// The record that a change is about to run is there before it runs, and only for one that
+// the gate let through.
+func TestChangeIsRecordedBeforeItRuns(t *testing.T) {
+	for _, role := range []string{"admin", "viewer"} {
+		root, ctx, cn := caller(t, role)
+		rec := newRecorder()
+		inner := &fakeNodeFile{}
+		inner.during = func() {
+			want := audit.ChangeRecord{Caller: cn, Resource: "node_file", Action: "apply", Key: "motd", ExpectRevision: 41, Outcome: audit.ChangeStarted}
+			if len(rec.started) != 1 || rec.started[0] != want || len(rec.changes) != 0 {
+				t.Errorf("while it runs: started %+v, ended %+v", rec.started, rec.changes)
+			}
+		}
+		_, _ = nodeFileGate(root, inner, rec).Apply(ctx, &pbaccess.ResourceNodeFileActionApplyArgsDTO{Name: "motd", ExpectRevision: 41})
+		if inner.calls != len(rec.started) {
+			t.Errorf("%s: %d calls, %d started records", role, inner.calls, len(rec.started))
+		}
 	}
 }

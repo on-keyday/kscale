@@ -56,7 +56,7 @@ func (s *WorkloadSecretGated) Apply(ctx context.Context, req *pbaccess.ResourceW
 	if err := s.authorize(ctx, "apply", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Apply(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
@@ -82,7 +82,7 @@ func (s *WorkloadSecretGated) Delete(ctx context.Context, req *pbaccess.Resource
 	if err := s.authorize(ctx, "delete", []access.Attribute{access.NewAttribute("name", req.Name)}); err != nil {
 		return nil, err
 	}
-	change.Outcome = audit.ChangeFailed // unless Inner returns
+	startChange(ctx, s.Audit, &change)
 	resp, err = s.Inner.Delete(ctx, req)
 	change.Outcome = changeOutcome(err)
 	return resp, err
