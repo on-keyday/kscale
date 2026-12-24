@@ -250,7 +250,11 @@ func renewSaved(ctx context.Context, ep objproto.Endpoint, cid objproto.Connecti
 		return cur, false, nil
 	}
 	if savePath != "" {
-		if err := checkSavable(savePath); err != nil {
+		dumped, err := cur.DumpResult()
+		if err != nil {
+			return nil, false, fmt.Errorf("cert renewal: dump: %w", err)
+		}
+		if err := checkSavable(savePath, len(dumped)+renewProbeMargin); err != nil {
 			return nil, false, fmt.Errorf("cert renewal: the certificate could not be saved, so none is requested: %w", err)
 		}
 	}
@@ -324,17 +328,28 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// checkSavable writes a file next to savePath the way the certificate will be written, and
-// removes it. An enrollment that cannot be saved uses up one of the few certificates its
-// token may get, so a full or read-only disk has to show before it.
-func checkSavable(savePath string) error {
+// How much checkSavable writes. An enrollment has no certificate yet to go by, and one that is
+// not saved uses up one of the few its token may get: more than a certificate with its CAs
+// takes. A renewal goes by the certificate it replaces, plus one more CA (a rollover adds it):
+// asking for much more would let a certificate expire on a disk that has room for the new one.
+// Too little is not fatal there, since the save fails and the CA still accepts the old
+// certificate (ca/renew_grace.go).
+const (
+	enrollProbeSize  = 16 << 10
+	renewProbeMargin = 1 << 10
+)
+
+// checkSavable writes size bytes to a file next to savePath the way the certificate will be
+// written, and removes it, so that a full or read-only disk shows before a certificate is
+// requested.
+func checkSavable(savePath string, size int) error {
 	savePath, err := storage.ResolveLink(savePath) // the directory the certificate goes to
 	if err != nil {
 		return err
 	}
 	probe := savePath + ".probe"
 	defer os.Remove(probe)
-	return writeFileAtomic(probe, make([]byte, 16<<10), 0o600) // more than a certificate with its CAs takes
+	return writeFileAtomic(probe, make([]byte, size), 0o600)
 }
 
 // newerSaved returns the certificate saved at savePath when it expires later than boot's,

@@ -19,8 +19,19 @@ none. The CP also logs the pin (`ca_pin`) at every start. A restored
 [backup](cp-backup.md) has the same pin. If you replace the CA on purpose, start once without
 the flag, then set the new pin.
 
-Under systemd, also add `RequiresMountsFor=<dir>` to the CP's unit, so that it is started after
-the mount.
+A CP that makes a CA logs the warning `made a new root CA`. If it had one before, stop it, mount
+the volume and start it again: the old CA is still on the volume, and nodes that are enrolled
+kept their certificates.
+
+Under systemd, also add these to the `[Unit]` section of the CP's unit. They protect the first
+start too:
+
+    RequiresMountsFor=<dir>
+    AssertPathIsMountPoint=<mount point>
+
+The first starts the CP after the mount. It does nothing when systemd knows of no mount for the
+directory, for example because the line in `/etc/fstab` is gone; then the second keeps the CP
+from starting.
 
 ## Links
 
@@ -38,6 +49,14 @@ If you had such links, check whether they still are, before you rely on the volu
 A client whose certificate is a link into a directory it cannot write to did renew before,
 beside the link. Now it logs `cert renewal failed` and stops working when the certificate
 expires: give it a directory it can write to.
+The CP needs the same for `ca_state.dat` and `desired.dat`. Where it cannot write beside them:
+
+- `ca_state.dat`: after a restart no node or `cli` can connect: the CP cannot issue the
+  certificate it identifies itself with (`failed to save CA state to file`). The next start then
+  fails with `failed to save the caught-up CA state`. The CA and the nodes' certificates stay as
+  they are: make the directory writable and start the CP again.
+- `desired.dat`: the CP logs `desired state save failed`, and a restart loses the changes made
+  since the last save that worked.
 
 ## `ca_state.dat is not there, but ... has the records of a CA that was in use`
 

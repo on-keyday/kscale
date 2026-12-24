@@ -58,6 +58,47 @@ func TestNotThere(t *testing.T) {
 	}
 }
 
+// A file that another process saves between the read and the look at the path is read, also
+// behind a link; one that keeps disappearing ends in an error.
+func TestReadIfThere(t *testing.T) {
+	dir := t.TempDir()
+	path, link := filepath.Join(dir, "file"), filepath.Join(dir, "link")
+	symlink(t, "file", link)
+	if b, found, err := ReadIfThere(path, os.ReadFile); b != nil || found || err != nil {
+		t.Errorf("an absent file: %q, %v, %v", b, found, err)
+	}
+	if _, found, err := ReadIfThere(link, os.ReadFile); found || err == nil {
+		t.Errorf("a link that leads nowhere: %v, %v", found, err)
+	}
+	if _, found, err := ReadIfThere(dir, os.ReadFile); found || err == nil {
+		t.Errorf("a directory: %v, %v", found, err)
+	}
+	for _, p := range []string{path, link} {
+		reads := 0
+		b, found, err := ReadIfThere(p, func(p string) ([]byte, error) {
+			b, err := os.ReadFile(p)
+			if reads++; reads == 1 {
+				if err := SaveFile(path, []byte("saved")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return b, err
+		})
+		if string(b) != "saved" || !found || err != nil || reads != 2 {
+			t.Errorf("%s saved meanwhile: %q, %v, %v after %d reads", p, b, found, err, reads)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SaveFile(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := ReadIfThere(path, func(string) ([]byte, error) { return nil, fs.ErrNotExist }); found || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a file that is never read: %v, %v", found, err)
+	}
+}
+
 // A save through a link, relative and through a second link here, writes the file it leads
 // to. It used to replace the link, and the volume behind it kept the old content.
 func TestSaveThroughLink(t *testing.T) {
@@ -153,5 +194,21 @@ func TestHoldsMoreThanNewCAs(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopen(true, "a token")
+	st.Close()
+
+	// The load drops an expired certificate, and it counts all the same.
+	st, dir = nil, t.TempDir()
+	reopen(false, "empty")
+	if err := st.SaveKeyPair(id, "root", MustNewSerialNumber(1), valid, []byte("key"), []byte("cert")); err != nil {
+		t.Fatal(err)
+	}
+	expired := ValidityInfo{NotBefore: now.Add(-time.Hour), NotAfter: now.Add(-time.Minute)}
+	if err := st.SaveCertificate(id, "node", MustNewSerialNumber(2), expired, []byte("cert")); err != nil {
+		t.Fatal(err)
+	}
+	reopen(true, "an expired certificate")
+	if _, err := st.LoadCertificate(id, "node"); !errors.Is(err, ErrNotExist) {
+		t.Errorf("the expired certificate was loaded (%v), so this tested a live one", err)
+	}
 	st.Close()
 }

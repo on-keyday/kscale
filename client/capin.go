@@ -36,11 +36,11 @@ func CAPinPath(dataDir, role string) string {
 // not a missing file, storage.NotThere), and so is a file that
 // holds no pin, so that a damaged pin file never degrades to trust on first use.
 func ReadCAPinPolicy(path string, require bool) (ca.CAPinPolicy, error) {
-	data, err := os.ReadFile(path)
+	data, found, err := storage.ReadIfThere(path, readFile)
 	if err != nil {
-		if err := storage.NotThere(path, err); err != nil {
-			return ca.CAPinPolicy{}, fmt.Errorf("read CA pin: %w", err)
-		}
+		return ca.CAPinPolicy{}, fmt.Errorf("read CA pin: %w", err)
+	}
+	if !found {
 		return ca.CAPinPolicy{Require: require}, nil
 	}
 	p, err := ca.ParseCAPinPolicy(string(data), require)
@@ -90,10 +90,11 @@ func EnrollFromDataDir(ctx context.Context, ep objproto.Endpoint, cid objproto.C
 	savePath := ClientCertPath(dataDir, role)
 	var token []byte
 	var pin ca.CAPinPolicy
-	if _, err := os.Stat(savePath); err != nil {
-		if err := storage.NotThere(savePath, err); err != nil {
-			return nil, fmt.Errorf("%s cached cert: %w", role, err)
-		}
+	_, cached, err := storage.ReadIfThere(savePath, statFile)
+	if err != nil {
+		return nil, fmt.Errorf("%s cached cert: %w", role, err)
+	}
+	if !cached {
 		token, err = os.ReadFile(BootstrapTokenPath(dataDir, role))
 		if err != nil {
 			return nil, fmt.Errorf("read %s bootstrap token: %w", role, err)

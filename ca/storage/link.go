@@ -33,6 +33,33 @@ func NotThere(path string, readErr error) error {
 		"not happened yet. Nothing is made in its place: %w", path, target, readErr)
 }
 
+// ReadIfThere is read(path) for a caller that makes something new when there is no file, while
+// another process may be saving one: found false with a nil err means that the path is truly
+// not there (NotThere). A file that appears just after read missed it is read again, not reported as one
+// that is there but cannot be read.
+func ReadIfThere[T any](path string, read func(string) (T, error)) (v T, found bool, err error) {
+	for range readIfThereTries {
+		if v, err = read(path); err == nil {
+			return v, true, nil
+		}
+		missed := errors.Is(err, fs.ErrNotExist)
+		if err = NotThere(path, err); err == nil {
+			return v, false, nil
+		}
+		if !missed {
+			break
+		}
+		if _, serr := os.Stat(path); serr != nil {
+			break // a link that leads nowhere
+		}
+	}
+	return v, false, err
+}
+
+// readIfThereTries: a save is one rename, so one more read finds the file. More are needed
+// only when something keeps removing it.
+const readIfThereTries = 3
+
 // ResolveLink returns the path to rename a new version of the file at path to: path itself,
 // or, when that is a link, the file it leads to. A rename onto the link would replace the link
 // and leave the file it leads to, on another volume perhaps, at its old content for good. A

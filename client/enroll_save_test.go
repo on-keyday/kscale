@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -120,6 +123,115 @@ func TestEnrollWaitsForAnotherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wantToken(t, token, ca.BootstrapTokenUsed, 1)
+}
+
+// Another process saves its certificate just after this one found none, at each of the two
+// places that look. The saved one is used, and nothing more is asked of the control plane.
+func TestEnrollUsesACertificateSavedMeanwhile(t *testing.T) {
+	e := newExpiredCA(t, 0)
+	ctx := context.Background()
+	defer func() { readFile, statFile = os.ReadFile, os.Stat }()
+	for i, at := range []string{"stat", "read"} {
+		dir := t.TempDir()
+		path := ClientCertPath(dir, "app")
+		cn := []string{"meanwhile1.expired.test", "meanwhile2.expired.test"}[i]
+		token := e.token(t, time.Hour)
+		if err := os.WriteFile(BootstrapTokenPath(dir, "app"), token, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		first, err := ca.BootstrapProtocol(ctx, testCID(t), e.sess, "ed25519", cn, token, "app", ca.CAPinPolicy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dumped, err := first.DumpResult()
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := false
+		save := func(looked, p string) {
+			if looked != at || p != path || saved {
+				return
+			}
+			saved = true
+			if err := writeFileAtomic(path, dumped, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		statFile = func(p string) (os.FileInfo, error) {
+			fi, err := os.Stat(p)
+			save("stat", p)
+			return fi, err
+		}
+		readFile = func(p string) ([]byte, error) {
+			b, err := os.ReadFile(p)
+			save("read", p)
+			return b, err
+		}
+		boot, err := EnrollFromDataDir(ctx, e.sess, testCID(t), dir, "app", cn, false, nil)
+		if err != nil {
+			t.Fatalf("saved after the %s: %v", at, err)
+		}
+		if !saved || !bytes.Equal(boot.SelfCert, first.SelfCert) {
+			t.Errorf("saved after the %s (%v): not the certificate the other process saved", at, saved)
+		}
+		e.wantToken(t, token, ca.BootstrapTokenUnconfirmed, 1)
+	}
+}
+
+// A disk with room for the certificate and not for much more: the renewal goes through. With
+// less room none is requested. The limit on the size of a file stands in for the full disk;
+// the CA of this test writes under it too, and its files are smaller.
+func TestRenewOnANearlyFullDisk(t *testing.T) {
+	// The limit is the process's, and go test writes a log of its own from this one.
+	const child = "KSCALE_TEST_FILE_SIZE_LIMIT"
+	if os.Getenv(child) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRenewOnANearlyFullDisk$", "-test.v")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("--- PASS: TestRenewOnANearlyFullDisk")) {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	e := newExpiredCA(t, 0)
+	path := filepath.Join(t.TempDir(), "client.app.boot")
+	const cn = "full.expired.test"
+	ctx := context.Background()
+	boot, err := Enroll(ctx, e.sess, testCID(t), cn, e.token(t, time.Hour), "app", path, ca.CAPinPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signal.Ignore(syscall.SIGXFSZ)
+	defer signal.Reset(syscall.SIGXFSZ)
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatal(err)
+	}
+	renew := func(room int64) (*ca.BootstrapInfo, error) {
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: uint64(room), Max: old.Max}); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		got, _, err := RenewAndSave(ctx, e.sess, testCID(t), cn, "app", path, boot)
+		return got, err
+	}
+	if _, err := renew(fi.Size() - 1); err == nil || !strings.Contains(err.Error(), "none is requested") {
+		t.Errorf("without room for the certificate: %v", err)
+	}
+	got, err := renew(fi.Size() + renewProbeMargin)
+	if err != nil {
+		t.Fatalf("with room for the certificate: %v", err)
+	}
+	if bytes.Equal(got.SelfCert, boot.SelfCert) || !bytes.Equal(savedCert(t, path), got.SelfCert) {
+		t.Error("the renewed certificate is not the saved one")
+	}
 }
 
 // The cached certificate is a link to a volume that is not mounted: nothing is asked of the

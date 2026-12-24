@@ -25,6 +25,12 @@ import (
 	"github.com/on-keyday/objtrsf/objproto"
 )
 
+// Tests replace these to save a file just after it was found missing.
+var (
+	readFile = os.ReadFile
+	statFile = os.Stat
+)
+
 // Enroll returns the BootstrapInfo for commonName, reusing a cert previously
 // cached at savePath if present (so repeated calls share one identity and avoid
 // re-issuing the same CommonName), otherwise enrolling via the bootstrap token
@@ -71,7 +77,7 @@ func EnrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.Conn
 func enrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
 	var renewErr error
 	if savePath != "" {
-		if data, err := os.ReadFile(savePath); err == nil {
+		if data, found, err := storage.ReadIfThere(savePath, readFile); found {
 			cached, err := ca.LoadCertInfoWithKeys(data, keys)
 			if err != nil {
 				return nil, fmt.Errorf("cached certificate %s: %w", savePath, err)
@@ -116,9 +122,7 @@ func enrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.Conn
 		} else if errors.Is(err, fs.ErrNotExist) {
 			// Before the token is used: a link to a place that is not there is not "no
 			// certificate yet".
-			if err := storage.NotThere(savePath, err); err != nil {
-				return nil, fmt.Errorf("cached certificate: %w", err)
-			}
+			return nil, fmt.Errorf("cached certificate: %w", err)
 		}
 	}
 	if savePath != "" {
@@ -138,7 +142,7 @@ func enrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.Conn
 			slog.Info("using the certificate another process enrolled or renewed meanwhile", "common_name", commonName, "path", savePath)
 			return saved, nil
 		}
-		if err := checkSavable(savePath); err != nil {
+		if err := checkSavable(savePath, enrollProbeSize); err != nil {
 			return nil, fmt.Errorf("enroll: the certificate could not be saved, so none is requested: %w", err)
 		}
 	}

@@ -122,10 +122,11 @@ func main() {
 }
 
 func setupCA(dir string) (*ca.CA, error) {
-	return setupCAWith(dir, 0, nil)
+	c, _, err := setupCAWith(dir, 0, nil)
+	return c, err
 }
 
-// setupCAWith opens the CA in dir, or creates it when there is none.
+// setupCAWith opens the CA in dir, or creates it when there is none (made).
 //
 // Minting a new root invalidates every certificate issued under the old one: the agents then
 // fail the handshake with "x509: Ed25519 verification failure ... kscale Root CA" until each
@@ -142,77 +143,94 @@ func setupCA(dir string) (*ca.CA, error) {
 //
 // The storage keeps an expired certificate's record for expiredCertRetention past its
 // NotAfter (castorage.DirStorageOptions).
-func setupCAWith(dir string, expiredCertRetention time.Duration, pins [][sha256.Size]byte) (*ca.CA, error) {
+func setupCAWith(dir string, expiredCertRetention time.Duration, pins [][sha256.Size]byte) (_ *ca.CA, made bool, _ error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Before anything is written to dir.
 	statePath := filepath.Join(dir, cpbackup.StatePath)
 	encState, err := castorage.ReadFile(statePath)
 	if err != nil {
 		if err := castorage.NotThere(statePath, err); err != nil {
-			return nil, fmt.Errorf("load CA state %s: %w", statePath, err)
+			return nil, false, fmt.Errorf("load CA state %s: %w", statePath, err)
 		}
 		if len(pins) > 0 {
-			return nil, fmt.Errorf("--ca-pin names a CA, and %s has none (no %s): is its volume mounted? No CA was made. To make a new one on purpose, start without --ca-pin, on a directory without the old one's %s/ (docs/cp-data-dir.md)", dir, cpbackup.StatePath, cpbackup.StorageDir)
+			return nil, false, fmt.Errorf("--ca-pin names a CA, and %s has none (no %s): is its volume mounted? No CA was made. To make a new one on purpose, start without --ca-pin, on a directory without the old one's %s/ (docs/cp-data-dir.md)", dir, cpbackup.StatePath, cpbackup.StorageDir)
 		}
 	}
 	haveState := err == nil
 	storageDir := filepath.Join(dir, cpbackup.StorageDir)
 	if err := os.MkdirAll(storageDir, 0o700); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	haveStorage, indexLost, err := castorage.RecordFiles(storageDir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if indexLost {
-		return nil, fmt.Errorf("%s has the files of a CA's records but not their index (index.dat). No new CA was made: every node would have to enroll again. "+
+		return nil, false, fmt.Errorf("%s has the files of a CA's records but not their index (index.dat). No new CA was made: every node would have to enroll again. "+
 			"Restore the CA from a backup (docs/cp-backup.md)", storageDir)
 	}
 	secret, err := loadCASecret(dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if secret == nil {
 		if haveState || haveStorage {
-			return nil, fmt.Errorf("%s has a CA, but not the secret that opens it ($%s, or %s), and none was made: put back the one it had", dir, caSecretEnv, cpbackup.SecretPath)
+			return nil, false, fmt.Errorf("%s has a CA, but not the secret that opens it ($%s, or %s), and none was made: put back the one it had", dir, caSecretEnv, cpbackup.SecretPath)
 		}
 		if secret, err = loadOrCreateCASecret(dir); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	st, err := castorage.NewDirStorageWithOptions(storageDir, time.Now, secret, castorage.DirStorageOptions{ExpiredCertRetention: expiredCertRetention})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if haveState {
 		data, err := castorage.DecryptAESGCM(encState, secret)
 		if err != nil {
-			return nil, fmt.Errorf("load CA state %s: %w", statePath, err)
+			return nil, false, fmt.Errorf("load CA state %s: %w", statePath, err)
 		}
 		c, err := ca.NewFromCAState(data, st, statePath, secret)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := checkCAPin(c, pins); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return c, nil
+		return c, false, nil
 	}
 	used, err := castorage.HoldsMoreThanNewCAs(st)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if used {
-		return nil, fmt.Errorf("%s is not there, but %s has the records of a CA that was in use. No new CA was made: every node would have to enroll again. "+
+		return nil, false, fmt.Errorf("%s is not there, but %s has the records of a CA that was in use. No new CA was made: every node would have to enroll again. "+
 			"Put %s back, from a backup of this CA if need be, also an older one. To replace the CA on purpose, move %s away too (docs/cp-data-dir.md)", statePath, storageDir, cpbackup.StatePath, storageDir)
 	}
 	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return ca.NewSelfSignedCA(priv, "kscale Root CA", st, statePath, secret)
+	c, err := ca.NewSelfSignedCA(priv, "kscale Root CA", st, statePath, secret)
+	return c, err == nil, err
+}
+
+// logCAPin logs the pin an enrolling client checks this CA against. Printed at startup (as
+// kmgm's serve and kubeadm init do) so the operator can hand it out with tokens. Without
+// --ca-pin (pinned false) nothing tells a data directory whose volume is not mounted from a
+// first start, so a CA made just now is a warning, and an older one says what to set.
+func logCAPin(logger *slog.Logger, c *ca.CA, made, pinned bool) {
+	attrs := []any{"ca_pin", c.CAInfo().PublicKeyPin, "ca", c.CommonName()}
+	logger.Info("root CA public key pin: give it to an enrolling client as <data>/bootstrap.<role>.ca-pin", attrs...)
+	switch {
+	case made:
+		logger.Warn("made a new root CA, because the data directory had none. Right for a first start only: if this control plane had a CA before, "+
+			"stop it and look whether the volume is mounted (docs/cp-data-dir.md). From the next start on, give --ca-pin", attrs...)
+	case !pinned:
+		logger.Info("started without --ca-pin: should the data directory's volume be missing at a later start, a new root CA would be made. Give this pin as --ca-pin (docs/cp-data-dir.md)", attrs...)
+	}
 }
 
 // checkCAPin fails when there are pins and none names c.
@@ -438,15 +456,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	if *caPin != "" && len(expectedCA.Pins) == 0 {
 		return fmt.Errorf("--ca-pin: %q holds no CA pin", *caPin)
 	}
-	caObj, err := setupCAWith(*dataDir, *expiredRenewWindow, expectedCA.Pins)
+	caObj, caMade, err := setupCAWith(*dataDir, *expiredRenewWindow, expectedCA.Pins)
 	if err != nil {
 		return fmt.Errorf("setup CA: %w", err)
 	}
 	logCAExpiry(logger, caObj.CAInfo(), time.Now())
-	// The pin an enrolling client checks this CA against. Printed at startup (as
-	// kmgm's serve and kubeadm init do) so the operator can hand it out with tokens.
-	logger.Info("root CA public key pin: give it to an enrolling client as <data>/bootstrap.<role>.ca-pin",
-		"ca_pin", caObj.CAInfo().PublicKeyPin, "ca", caObj.CommonName())
+	logCAPin(logger, caObj, caMade, len(expectedCA.Pins) > 0)
 	// Let a renewing machine (dataplane) cert pick up the currently configured lifetime.
 	// Without this the period is frozen at enrollment: on 2026-09-13 the fleet's 24h certs
 	// had lapsed during a multi-week CP outage, and raising the lifetime would have meant

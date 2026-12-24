@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"log/slog"
@@ -172,6 +173,57 @@ func TestSetupCAMakesNoSecretOrIndexForAnExistingCA(t *testing.T) {
 	}
 }
 
+// The records of a CA in use need not be a token's: certificates alone count, also when all of
+// them are revoked. ca/storage's TestHoldsMoreThanNewCAs has the expired ones.
+func TestSetupCARefusesStorageWithOnlyCertificates(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	t.Setenv("KSCALE_DESIRED_SECRET", "")
+	for _, revoke := range []bool{false, true} {
+		c := openTestCP(t, t.TempDir())
+		c.issue(t, "node.test")
+		if revoke {
+			if err := c.ca.RevokeCertificate("node.test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		remove(t, c.dir, "ca_state.dat")
+		if _, err := setupCA(c.dir); err == nil || !strings.Contains(err.Error(), "ca_state.dat") {
+			t.Errorf("revoked %v: got %v, want an error that names the missing state", revoke, err)
+		}
+		missing(t, c.dir, "ca_state.dat")
+	}
+}
+
+// A start that makes a CA warns, with the pin to set; one that finds the CA says so only while
+// no pin is given.
+func TestLogCAPin(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	dir := t.TempDir()
+	start := func(pins [][sha256.Size]byte) (*ca.CA, string) {
+		t.Helper()
+		c, made, err := setupCAWith(dir, 0, pins)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		logCAPin(slog.New(slog.NewTextHandler(&buf, nil)), c, made, len(pins) > 0)
+		if !strings.Contains(buf.String(), c.CAInfo().PublicKeyPin) {
+			t.Errorf("the pin is not in the log: %s", buf.String())
+		}
+		return c, buf.String()
+	}
+	c, log := start(nil)
+	if !strings.Contains(log, "level=WARN") || !strings.Contains(log, "--ca-pin") {
+		t.Errorf("a new CA: %s", log)
+	}
+	if _, log = start(nil); strings.Contains(log, "level=WARN") || !strings.Contains(log, "--ca-pin") {
+		t.Errorf("without a pin: %s", log)
+	}
+	if _, log = start([][sha256.Size]byte{pinOf(t, c)}); strings.Contains(log, "--ca-pin") {
+		t.Errorf("with the pin: %s", log)
+	}
+}
+
 func TestSetupCAPin(t *testing.T) {
 	t.Setenv("KSCALE_CA_SECRET", "")
 	dir, empty, other := t.TempDir(), t.TempDir(), t.TempDir()
@@ -183,13 +235,13 @@ func TestSetupCAPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	pins := [][sha256.Size]byte{{1}, pinOf(t, c)}
-	if _, err := setupCAWith(dir, 0, pins); err != nil {
+	if _, _, err := setupCAWith(dir, 0, pins); err != nil {
 		t.Errorf("the CA that is named: %v", err)
 	}
-	if _, err := setupCAWith(other, 0, pins); err == nil {
+	if _, _, err := setupCAWith(other, 0, pins); err == nil {
 		t.Error("another CA was accepted")
 	}
-	if _, err := setupCAWith(empty, 0, pins); err == nil {
+	if _, _, err := setupCAWith(empty, 0, pins); err == nil {
 		t.Error("a CA was made though one is expected")
 	}
 	if got := entries(t, empty); got != nil {
