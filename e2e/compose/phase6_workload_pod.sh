@@ -150,7 +150,10 @@ done
 echo "=== interface applied_on is attributed per declaration ==="
 # popcache and the workload node share a netns and the NIC name (eth0); each must
 # show up only under its own interface declaration.
-iface_json=$(cli --resource interface --op list | sed -n '/^{/,$p')
+iface_out=$(cli --resource interface --op list)
+iface_json=$(echo "$iface_out" | sed -n '/^{/,/^}/p')
+# cli has stderr in it too: a warning there is no part of the JSON, but worth seeing.
+echo "$iface_out" | sed '/^{/,/^}/d' | grep -v '^ALLOWED' || true
 echo "$iface_json" | python3 -c "
 import json,sys
 items={i['node']: i.get('applied_on') or [] for i in json.load(sys.stdin)['items']}
