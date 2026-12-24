@@ -43,13 +43,12 @@ type DnsVipSource interface {
 // that predates SetVips keeps working from UpdateVip as it did: logged, not an
 // error, which would keep node_run from starting it.
 //
-// Of the VIPs that are not desired, only one whose deletion this process saw is
+// Of the VIPs that are not desired, only one that is known to have been deleted is
 // withdrawn; its mere absence is no reason: a
 // control plane that lost its state, or holds an entry that is not an address, must
-// not take the public name down. The cost: a VIP deleted while a dns node was away
-// or refusing keeps its record if the control plane restarts before that node took
-// the push. The node goes on reporting it, so drift (WatchDrift) shows it; applying
-// and deleting it again withdraws it.
+// not take the public name down. The cost: a VIP deleted before such a loss keeps its
+// record if the dns node had not taken the push by then. The node goes on reporting it,
+// so drift (WatchDrift) shows it; applying and deleting it again withdraws it.
 func DnsVips(ctx context.Context, vips DnsVipSource, health *VipHealth, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
 	var mu sync.Mutex // one round at a time
 	var pushedMu sync.Mutex

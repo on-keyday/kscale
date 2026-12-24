@@ -39,6 +39,8 @@ import (
 // (the real eBPF driver); StubDriver stands in on hosts without XDP.
 type Driver interface {
 	UpdateVIP(vip netip.Addr, icmpEcho bool) error
+	// RemoveVIP stops serving vip. After an error it still counts as the family's VIP.
+	RemoveVIP(vip netip.Addr) error
 	UpdateDestinations(dests l4lbdrv.DestinationEntries) error
 	SyncSecret(secret []byte, logger *slog.Logger) error
 	UpdatePortRoutes(routes []l4lbdrv.PortRoute, policies []l4lbdrv.SourcePolicy) error
@@ -966,6 +968,31 @@ func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 	return nil
 }
 
+// RemoveVip stops serving a deleted VIP: its packets go to the kernel like any that are
+// not to the VIP, it is not reported any more and its BGP route is withdrawn. A VIP that
+// another one of its family has replaced is not there any more, which is no error.
+func (c *Controller) RemoveVip(vip netip.Addr) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dyn.VIPDeleted = true // also if it is not here: an earlier process' program may serve it
+	cur, echo, serving := &c.dyn.VIPv6, &c.dyn.IcmpEchoV6, &c.servingV6
+	if vip.Is4() {
+		cur, echo, serving = &c.dyn.VIP, &c.dyn.IcmpEcho, &c.servingV4
+	}
+	if !vip.IsValid() || *cur != vip {
+		return nil
+	}
+	defer c.kickBGP()
+	*serving = netip.Addr{} // whether or not the driver manages: not to be announced
+	if c.drv != nil {
+		if err := c.drv.RemoveVIP(vip); err != nil {
+			return err
+		}
+	}
+	*cur, *echo = netip.Addr{}, false // the real driver shares c.dyn and has done it already
+	return nil
+}
+
 // SyncSecret stages or applies the active QUIC-LB config's key. The XDP program
 // holds one key and does not read the CID's config codepoint yet, so an accept-only
 // config is ignored: installing it would decrypt the active config's CIDs with the
@@ -1017,6 +1044,10 @@ type StubDriver struct{ logger *slog.Logger }
 
 func (s *StubDriver) UpdateVIP(vip netip.Addr, icmpEcho bool) error {
 	s.logger.Info("l4lb stub: UpdateVIP", "vip", vip)
+	return nil
+}
+func (s *StubDriver) RemoveVIP(vip netip.Addr) error {
+	s.logger.Info("l4lb stub: RemoveVIP", "vip", vip)
 	return nil
 }
 func (s *StubDriver) UpdateDestinations(dests l4lbdrv.DestinationEntries) error {

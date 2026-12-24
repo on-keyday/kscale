@@ -208,6 +208,9 @@ func (c *Controller) reopenRestored() {
 // See notes/ai/2026_11_18_netagent_design.md.
 func (c *Controller) UpdateVip(netip.Addr, bool) error { return nil }
 
+// RemoveVip is a no-op like UpdateVip.
+func (c *Controller) RemoveVip(netip.Addr) error { return nil }
+
 // UpdateMtu is l4lb-specific (XDP MTU re-sync) and has no meaning for popcache; it
 // is a no-op so the shared DataplaneService surface is uniform.
 func (c *Controller) UpdateMtu(_ uint16) error                    { return nil }

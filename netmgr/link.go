@@ -216,3 +216,53 @@ func (m *VIPManager) UpdateVIP(vip netip.Prefix, logger *slog.Logger) error {
 	}
 	return nil
 }
+
+// RemoveVIP takes vip off the VIP device, whether this manager or a previous run of the
+// agent put it there; one that is not there is no error. Without an IPv6 VIP left, the
+// tunnels its packets arrive by go too. The IPIP tunnels follow the fronts alone.
+func (m *VIPManager) RemoveVIP(vip netip.Addr, logger *slog.Logger) error {
+	m.mgrLock.Lock()
+	defer m.mgrLock.Unlock()
+	if !vip.IsValid() {
+		return errors.New("invalid VIP")
+	}
+	if vip.IsLoopback() {
+		return nil // was there before it was declared a VIP, and is needed
+	}
+	link, err := netlink.LinkByName(m.VIPDevice)
+	if err != nil {
+		return err
+	}
+	family := netlink.FAMILY_V4
+	if vip.Is6() {
+		family = netlink.FAMILY_V6
+	}
+	addrs, err := netlink.AddrList(link, family)
+	if err != nil {
+		return err
+	}
+	other := false // another address that can be a VIP this manager was not told of yet
+	for _, addr := range addrs {
+		if a, ok := netip.AddrFromSlice(addr.IP); !ok || a != vip {
+			other = other || ok && !a.IsLoopback() && !a.IsLinkLocalUnicast()
+			continue
+		}
+		if err := netlink.AddrDel(link, &netlink.Addr{IPNet: addr.IPNet}); err != nil {
+			return fmt.Errorf("failed to remove VIP %s from device %s: %w", vip, m.VIPDevice, err)
+		}
+		logger.Info("VIP removed", "vip", vip, "dev", m.VIPDevice)
+	}
+	if m.VIP.Addr() == vip {
+		m.VIP = netip.Prefix{}
+	}
+	if m.VIPv6.Addr() == vip {
+		m.VIPv6, other = netip.Prefix{}, false
+	}
+	if vip.Is6() && !m.VIPv6.IsValid() && !other {
+		if err := reconcileTunnels(m.sit, nil, m.LocalAddr, m.PhyDev, logger.With("kind", "sit")); err != nil {
+			return fmt.Errorf("tunnels of the IPv6 VIP: %w", err)
+		}
+		m.sitFailed = false
+	}
+	return nil
+}

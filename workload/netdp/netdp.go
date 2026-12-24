@@ -1215,6 +1215,28 @@ func (d *Datapath) SetVIP(vip netip.Addr) error {
 	return d.writeConfig()
 }
 
+// RemoveVIP stops steering vip to the pods, and their replies from it. Another VIP that
+// has taken its place stays.
+func (d *Datapath) RemoveVIP(vip netip.Addr) error {
+	vip = vip.Unmap()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// Compared with what was set last and written either way: the write may have failed.
+	if vip.Is6() {
+		if d.vip6 == vip.As16() {
+			d.vip6 = [16]byte{}
+		}
+		if d.coll == nil {
+			return nil
+		}
+		return writeVIP6(d.coll, d.vip6)
+	}
+	if vip.Is4() && d.cfg.VIP == vip.As4() {
+		d.cfg.VIP = [4]byte{}
+	}
+	return d.writeConfig()
+}
+
 // warnNoVIP6Locked says that the loaded object cannot steer the IPv6 VIP.
 func (d *Datapath) warnNoVIP6Locked() {
 	if d.vip6 != [16]byte{} && d.coll.Maps["netdp_vip6"] == nil {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,7 @@ func (h *restoreHooks) Stop() error                 { return h.call("Stop") }
 func (h *restoreHooks) UpdateVip(v netip.Addr, echo bool) error {
 	return h.call("UpdateVip", v, " ", echo)
 }
+func (h *restoreHooks) RemoveVip(v netip.Addr) error { return h.call("RemoveVip", v) }
 func (h *restoreHooks) SyncSecret(c SecretConfig) error {
 	return h.call("SyncSecret", c.ConfigID, " ", string(c.Key), " ", c.AcceptOnly)
 }
@@ -486,6 +488,55 @@ func TestCheckpointFailedHandlerLeavesItUnchanged(t *testing.T) {
 	}
 	if after := f.raw(t); !bytes.Equal(before, after) {
 		t.Fatalf("failed handlers changed the checkpoint:\n%s\n->\n%s", before, after)
+	}
+}
+
+// A deleted VIP leaves the checkpoint at once, not only when a later connection settles.
+// One that the node failed to remove stays, as it is still served.
+func TestCheckpointRemoveVips(t *testing.T) {
+	f := newCPFixture(t)
+	h := &restoreHooks{}
+	cp, s := f.process(h)
+	gen := cp.markConnected()
+	pushAll(t, s)
+	vips := func() string {
+		t.Helper()
+		ac, err := readCheckpoint(f.path, h.DpType())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, v := range ac.Vips {
+			out = append(out, v.Vip.String())
+		}
+		return strings.Join(out, " ")
+	}
+	remove := func(vips ...string) error {
+		_, err := s.RemoveVips(bg, &pb.DataplaneServiceRemoveVipsRequest{Vips: vips})
+		return err
+	}
+	if err := remove("203.0.113.10", "nonsense"); err == nil || vips() != "203.0.113.10 2001:db8::10" {
+		t.Fatalf("invalid request: error %v, checkpoint %q", err, vips())
+	}
+	h.fail, h.failOnce = "RemoveVip", true
+	if err := remove("203.0.113.10", "2001:db8::10"); err == nil || vips() != "203.0.113.10" {
+		t.Fatalf("first one refused: error %v, checkpoint %q; want an error and the refused one", err, vips())
+	}
+	cp.settle(gen)
+	if vips() != "203.0.113.10" {
+		t.Fatalf("settled: checkpoint %q, want the refused one", vips())
+	}
+	if err := remove("203.0.113.10", "203.0.113.77"); err != nil || vips() != "" {
+		t.Fatalf("again: error %v, checkpoint %q; want none", err, vips())
+	}
+
+	next := &restoreHooks{}
+	cp, _ = f.process(next)
+	if !f.restore(cp, next) {
+		t.Fatal("not restored")
+	}
+	if slices.ContainsFunc(next.calls, func(c string) bool { return strings.HasPrefix(c, "UpdateVip") }) {
+		t.Fatalf("replayed a deleted VIP: %q", next.calls)
 	}
 }
 

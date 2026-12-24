@@ -153,6 +153,10 @@ func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb
 	return c.setVipsLocked(v4Set(append(slices.Clone(c.vips), vip)), c.withdrawn)
 }
 
+// RemoveVip is a no-op: SetVips, which follows it, withdraws the deleted VIPs and
+// reports whether the zone took it.
+func (c *Controller) RemoveVip(netip.Addr) error { return nil }
+
 // addAnyway adds a withdrawn VIP if connection n is still there and had no SetVips.
 func (c *Controller) addAnyway(vip netip.Addr, n int) {
 	c.mu.Lock()

@@ -66,6 +66,7 @@ type Hooks interface {
 	Start(ctx context.Context) error                 // StartDataplane
 	Stop() error                                     // StopDataplane
 	UpdateVip(vip netip.Addr, icmpEcho bool) error   // l4lb: XDP VIP (+ICMP echo-reply mode); popcache: assign VIP to lo for IPIP decap; dns/router: real (icmpEcho ignored off-l4lb)
+	RemoveVip(vip netip.Addr) error                  // the VIP was deleted: stop serving it; one it does not have is no error
 	SyncSecret(cfg SecretConfig) error               // install one QUIC-LB config (see SecretConfig)
 	BindInterface(iface string) error                // l4lb: stage the XDP interface; popcache: record serving iface
 	UpdateMtu(mtu uint16) error                      // l4lb: re-sync MTU; popcache: no-op
@@ -1327,6 +1328,26 @@ func (s *dpService) UpdateVip(ctx context.Context, req *pb.DataplaneServiceUpdat
 		return nil, fmt.Errorf("dataplane: invalid vip %q: %w", req.Vip, err)
 	}
 	return &wkt.Empty{}, s.apply(fieldVips, func() error { return s.hooks.UpdateVip(vip, req.IcmpEcho) }, func(c *AppliedConfig) { c.setVip(vip, req.IcmpEcho) })
+}
+
+// RemoveVips takes deleted VIPs off the node and out of its checkpoint. One that fails
+// does not keep the others.
+func (s *dpService) RemoveVips(ctx context.Context, req *pb.DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error) {
+	vips := make([]netip.Addr, len(req.Vips))
+	for i, v := range req.Vips {
+		vip, err := netip.ParseAddr(v)
+		if err != nil {
+			return nil, fmt.Errorf("dataplane: invalid vip %q: %w", v, err)
+		}
+		vips[i] = vip
+	}
+	var errs []error
+	for _, vip := range vips {
+		if err := s.apply(fieldVips, func() error { return s.hooks.RemoveVip(vip) }, func(c *AppliedConfig) { c.removeVip(vip) }); err != nil {
+			errs = append(errs, fmt.Errorf("remove vip %s: %w", vip, err))
+		}
+	}
+	return &wkt.Empty{}, errors.Join(errs...)
 }
 
 func (s *dpService) UpdateDestinations(ctx context.Context, req *pb.DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error) {

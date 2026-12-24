@@ -342,6 +342,41 @@ func TestVIPFamilies(t *testing.T) {
 	if err := m.UpdateVIP(netip.PrefixFrom(a, 128), discard()); err == nil {
 		t.Fatal("UpdateVIP says nothing of the missing tunnel")
 	}
+
+	// Deleted VIPs, by an agent that started after they were put there: each goes alone,
+	// the IPv6 one with its tunnels. One that is not there is no error.
+	m = manager()
+	must(m.UpdateRemote([]RemoteInfo{r1}, discard()))
+	for _, c := range []struct {
+		vip, left string
+		sits      int
+	}{
+		{"2001:db8::99", "192.0.2.11 2001:db8::11", 1}, // the one that is left is not known yet: its tunnel stays
+		{"2001:db8::11", "192.0.2.11", 0},
+		{"192.0.2.99", "192.0.2.11", 0},
+		{"192.0.2.11", "", 0},
+		{"192.0.2.11", "", 0},
+	} {
+		must(m.RemoveVIP(netip.MustParseAddr(c.vip), discard()))
+		if got := vips(); got != c.left || len(sits()) != c.sits || len(markedTunnels(t)) != 1 {
+			t.Fatalf("without %s: VIPs %q, %d sit tunnels, %d IPIP; want %q, %d and 1", c.vip, got, len(sits()), len(markedTunnels(t)), c.left, c.sits)
+		}
+	}
+	must(m.RemoveVIP(netip.MustParseAddr("127.0.0.1"), discard()))
+	if addrs, err := netlink.AddrList(mustLink(t, "lo"), netlink.FAMILY_V4); err != nil || len(addrs) != 1 {
+		t.Fatalf("lo has %v (%v), want 127.0.0.1 left", addrs, err)
+	}
+
+	// Another one is left: its tunnels stay.
+	set(m, "2001:db8::12")
+	must(m.RemoveVIP(netip.MustParseAddr("2001:db8::11"), discard()))
+	if got := vips(); got != "2001:db8::12" || len(sits()) != 1 {
+		t.Fatalf("an earlier VIP deleted: VIPs %q, %d sit tunnels", got, len(sits()))
+	}
+	must(m.RemoveVIP(netip.MustParseAddr("2001:db8::12"), discard()))
+	if got := m.AppliedVIPs(); len(got) != 0 || len(sits()) != 0 {
+		t.Fatalf("all deleted: applied %v, %d sit tunnels", got, len(sits()))
+	}
 }
 
 // noSit is a kernel without the sit module.

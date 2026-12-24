@@ -152,13 +152,13 @@ struct {
 // lb_config contains the global configuration of the load balancer, which is
 // universal to all flows that it handles.
 struct lb_config { /* go: */
-  uint32_t vip_address;
+  uint32_t vip_address; // 0: no IPv4 VIP
   uint32_t num_dests;
   uint16_t mtu;
   uint16_t quic_dest_port;
   uint32_t flags;
   uint32_t server_id_hash_key; 
-  uint8_t vipv6_address[16];
+  uint8_t vipv6_address[16]; // all zero: no IPv6 VIP
 } PACKED;
 
 #define LB_CONFIG_FLAG_CONNID_CACHE_ENABLED (1 << 0)
@@ -1967,6 +1967,25 @@ __always_inline bool ipv6_addr_equal(const uint8_t* addr1, const uint8_t* addr2)
     }
     return true;
 }
+// Without a branch per byte, which the verifier would follow one by one.
+__always_inline bool ipv6_addr_is_zero(const uint8_t* addr) {
+    uint8_t any = 0;
+    for (int i = 0; i < 16; i++) {
+        any |= addr[i];
+    }
+    return any == 0;
+}
+
+// Whether an echo request from this source can be answered: not from an address that
+// is no single host's (RFC 1122 3.2.1.3, RFC 4291 2.5.2 and 2.7).
+__always_inline bool answerable_v4(uint32_t saddr) {
+    uint32_t a = ntohl(saddr);
+    return (a >> 24) != 0 && (a >> 28) != 0xe && a != 0xffffffff;
+}
+__always_inline bool answerable_v6(const uint8_t* saddr) {
+    return saddr[0] != 0xff && !ipv6_addr_is_zero(saddr);
+}
+
 __always_inline uint16_t get_dest_port(void* data,void* data_end, uint8_t protocol) {
    if ((void*)data + sizeof(struct transport_header) > data_end){
         return 0; // not enough data
@@ -2471,7 +2490,7 @@ int lb_main(struct xdp_md* ctx) {
         ++c->ip_option_packet_total;
         EXIT(XDP_PASS);
       }
-      if (ip->daddr != config->vip_address) {
+      if (config->vip_address == 0 || ip->daddr != config->vip_address) {
         int bfd = bfd_answer(eth, ip, data_end);
         if (bfd >= 0) {
           EXIT(bfd);
@@ -2509,12 +2528,12 @@ int lb_main(struct xdp_md* ctx) {
           EXIT(XDP_DROP);
         }
         struct icmphdr* icmp = (struct icmphdr*)(ip + 1);
-        if (icmp->type == ICMP_ECHO && (config->flags & LB_CONFIG_FLAG_ICMP_ECHO_REPLY)) {
+        if (icmp->type == ICMP_ECHO && (config->flags & LB_CONFIG_FLAG_ICMP_ECHO_REPLY) && answerable_v4(ip->saddr)) {
           send_icmp_echo_reply(ctx, config);
           ++c->icmp_echo_reply_total;
           EXIT(XDP_TX);
         }
-        // Of the rest (echo with reply mode off, any other type) only a
+        // Of the rest (echo not to be answered, any other type) only a
         // Fragmentation Needed goes on; the kernel has no VIP, so it cannot answer.
         bool frag_needed = icmp->type == ICMP_DEST_UNREACH && icmp->code == ICMP_FRAG_NEEDED;
         dest = frag_needed ? frag_needed_dest(ip, data_end, config) : NULL;
@@ -2566,7 +2585,7 @@ int lb_main(struct xdp_md* ctx) {
         ++c->non_ipv6_packet_total;
         EXIT(XDP_PASS);
       }
-      if (!ipv6_addr_equal(ipv6->daddr.s6_addr, config->vipv6_address)) {
+      if (ipv6_addr_is_zero(config->vipv6_address) || !ipv6_addr_equal(ipv6->daddr.s6_addr, config->vipv6_address)) {
         ++c->no_vip_match_total;
         EXIT(XDP_PASS);
       }
@@ -2574,6 +2593,18 @@ int lb_main(struct xdp_md* ctx) {
       // The QUIC long header of a VIP-bound UDP datagram, as for IPv4.
       if (ipv6->nexthdr == IPPROTO_UDP && (void*)(ipv6 + 1) + sizeof(struct udphdr) <= data_end) {
         count_quic_long(ipv6->saddr.s6_addr, true, (const struct udphdr*)(ipv6 + 1), data_end);
+      }
+
+      // Neighbor discovery about the VIP is left to the kernel, as ARP is, and like ARP
+      // also from a blocked source: a block that covers the router must not cost the
+      // router its neighbor entry. A hop limit of 255 says that it comes from this link
+      // (RFC 4861 7.1), so no source further away gets around its block.
+      if (ipv6->nexthdr == IPPROTO_ICMPV6 && ipv6->hop_limit == 255) {
+        struct icmp6hdr* nd = (struct icmp6hdr*)(ipv6 + 1);
+        if ((void*)(nd + 1) <= data_end &&
+            (nd->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION || nd->icmp6_type == NDISC_NEIGHBOUR_ADVERTISEMENT)) {
+          EXIT(XDP_PASS);
+        }
       }
 
       // Source blocks, as for IPv4 (VIP-destined only, whatever the protocol).
@@ -2590,13 +2621,8 @@ int lb_main(struct xdp_md* ctx) {
           ++c->too_short_packet_total;
           EXIT(XDP_DROP);
         }
-        // Neighbor discovery about the VIP is left to the kernel, as ARP is. A hop
-        // limit of 255 says that it comes from this link (RFC 4861 7.1).
-        if (ipv6->hop_limit == 255 &&
-            (icmp->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION || icmp->icmp6_type == NDISC_NEIGHBOUR_ADVERTISEMENT)) {
-          EXIT(XDP_PASS);
-        }
-        if (icmp->icmp6_type == ICMPV6_ECHO_REQUEST && (config->flags & LB_CONFIG_FLAG_ICMP_ECHO_REPLY_V6)) {
+        if (icmp->icmp6_type == ICMPV6_ECHO_REQUEST && (config->flags & LB_CONFIG_FLAG_ICMP_ECHO_REPLY_V6) &&
+            answerable_v6(ipv6->saddr.s6_addr)) {
           send_icmp6_echo_reply(eth, ipv6, icmp, config);
           ++c->icmp_echo_reply_total;
           EXIT(XDP_TX);

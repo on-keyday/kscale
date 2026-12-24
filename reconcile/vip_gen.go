@@ -3,6 +3,7 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -20,6 +21,8 @@ type VipDesired interface {
 	OnChange(func())
 	// Generation is the desired state's generation, bumped with every change.
 	Generation() uint64
+	// Deleted is the keys known to have been deleted and not applied again.
+	Deleted() []string
 }
 
 // Vip wires the reconcile loop: push the desired vip set to every "*"
@@ -30,12 +33,23 @@ func Vip(ctx context.Context, store VipDesired, broker *dpbroker.Broker, status 
 		// Read before Desired(): the set sent includes every change up to gen.
 		gen := store.Generation()
 		items := store.Desired()
+		// After Desired(): one applied again in between is in neither, and a push follows.
+		deleted := store.Deleted()
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
 		for _, item := range items {
 			if _, err := c.UpdateVip(ctx, &pb.DataplaneServiceUpdateVipRequest{Vip: item.Vip, IcmpEcho: item.IcmpEcho}); err != nil {
 				logger.Error("reconcile vip: UpdateVip failed", "item", item.Vip, "error", err)
 				pushErr = err
+			}
+		}
+		if len(deleted) > 0 {
+			_, err := c.RemoveVips(ctx, &pb.DataplaneServiceRemoveVipsRequest{Vips: deleted})
+			if isUnimplemented(err) {
+				logger.Warn("reconcile vip: the agent predates RemoveVips; it keeps what was deleted if it has it", "node", p.CommonName(), "deleted", deleted)
+			} else if err != nil {
+				logger.Error("reconcile vip: RemoveVips failed", "node", p.CommonName(), "deleted", deleted, "error", err)
+				pushErr = errors.Join(pushErr, err)
 			}
 		}
 		status.Record("vip", p.CommonName(), gen, time.Now(), pushErr)

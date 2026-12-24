@@ -2106,6 +2106,9 @@ resources:
               request_fields:
                   - {from: vip, to: vip}
                   - {from: icmp_echo, to: icmp_echo}
+              # deletion: UpdateVip only adds, so the VIPs known to have been deleted
+              # (the store's Deleted) go in a RemoveVips after them.
+              remove_deleted: {method: RemoveVips, request_field: vips}
               # status: observe the actual VIP set each node reports at this path
               # (pbstat.Stats.CdnAppRealtime.Vip), generating a VipObserver.
               status_observed_from: CdnAppRealtime.Vip

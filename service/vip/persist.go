@@ -2,6 +2,8 @@ package vip
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/on-keyday/kscale/desiredstate"
@@ -83,6 +85,40 @@ func (p PortFilterPersist) Restore(raw json.RawMessage) error {
 		}
 	}
 	p.Store.portFilter = m
+	p.Store.gen = desiredstate.NextGeneration(p.Store.gen)
+	return nil
+}
+
+// DeletedPersist persists the deleted VIPs as their own desired-state entry (a sorted
+// []string), so that a node that was away learns of a deletion also after the control
+// plane restarted. Register it after the Store: Restore leaves out the VIPs the Store
+// has, applied again by an older control plane that did not know this entry. Nothing
+// says that every node has heard of a deletion, so an entry stays until its VIP is
+// applied again.
+type DeletedPersist struct{ Store *Store }
+
+func (p DeletedPersist) Snapshot() (json.RawMessage, error) {
+	p.Store.mu.Lock()
+	out := slices.AppendSeq([]string{}, maps.Keys(p.Store.deleted))
+	p.Store.mu.Unlock()
+	slices.Sort(out)
+	return json.Marshal(out)
+}
+
+func (p DeletedPersist) Restore(raw json.RawMessage) error {
+	var vips []string
+	if err := json.Unmarshal(raw, &vips); err != nil {
+		return err
+	}
+	p.Store.mu.Lock()
+	defer p.Store.mu.Unlock()
+	m := make(map[string]bool, len(vips))
+	for _, v := range vips {
+		if _, ok := p.Store.vips[v]; !ok {
+			m[v] = true
+		}
+	}
+	p.Store.deleted = m
 	p.Store.gen = desiredstate.NextGeneration(p.Store.gen)
 	return nil
 }

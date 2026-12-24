@@ -317,6 +317,49 @@ func TestSetVIPPerFamily(t *testing.T) {
 	}
 }
 
+// A deleted VIP goes; one that another has replaced takes nothing with it.
+func TestRemoveVIP(t *testing.T) {
+	d := New(nil)
+	other, other6 := netip.MustParseAddr("192.0.2.77"), netip.MustParseAddr("2001:db8::77")
+	if err := errors.Join(d.SetVIP(vip), d.SetVIP(vip6), d.RemoveVIP(other), d.RemoveVIP(other6)); err != nil {
+		t.Fatal(err)
+	}
+	if d.cfg.VIP != vip.As4() || d.vip6 != vip6.As16() {
+		t.Fatalf("others removed: VIPs = %v, %v", d.cfg.VIP, d.vip6)
+	}
+	if err := d.RemoveVIP(vip6); err != nil || d.cfg.VIP != vip.As4() || d.vip6 != [16]byte{} {
+		t.Fatalf("IPv6 removed: %v, VIPs = %v, %v", err, d.cfg.VIP, d.vip6)
+	}
+	if err := d.RemoveVIP(vip); err != nil || d.cfg.VIP != [4]byte{} {
+		t.Fatalf("IPv4 removed: %v, VIP = %v", err, d.cfg.VIP)
+	}
+}
+
+// The programs steer nothing to a removed VIP, and let no reply out from it.
+func TestRemovedVIPIsNotSteered(t *testing.T) {
+	d := loadVIP6ForTest(t)
+	steer6(t, d, ipprotoTCP, 40000, 8080, 0x10)
+	if err := errors.Join(d.RemoveVIP(vip6), d.RemoveVIP(vip)); err != nil {
+		t.Fatal(err)
+	}
+	if ret := egress(t, d, pod6(podIP6, client6, ipprotoTCP, 8080, 40000, 0x10)); ret == tcActRedirect {
+		t.Error("a reply from the removed IPv6 VIP was sent")
+	}
+	var cfg config
+	var v6 [16]byte
+	if err := errors.Join(d.coll.Maps["netdp_config"].Lookup(uint32(0), &cfg), d.coll.Maps["netdp_vip6"].Lookup(uint32(0), &v6)); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.VIP != [4]byte{} || v6 != [16]byte{} {
+		t.Errorf("the programs still have %v, %v", cfg.VIP, v6)
+	}
+	// Applied again, it is steered again.
+	if err := d.SetVIP(vip6); err != nil {
+		t.Fatal(err)
+	}
+	steer6(t, d, ipprotoTCP, 40001, 8080, 0x10)
+}
+
 // An IPv6 address the datapath could not trace back to the pod is reported and
 // left out; the pod keeps its IPv4 ports.
 func TestSetEndpointsRefusesForeignPodIPv6(t *testing.T) {

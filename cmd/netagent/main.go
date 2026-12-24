@@ -107,6 +107,16 @@ func (h *netHooks) UpdateVip(v netip.Addr, _ bool) error { // icmpEcho: l4lb-onl
 	return nil
 }
 
+// RemoveVip takes a deleted VIP off lo, also one that a previous run put there.
+func (h *netHooks) RemoveVip(v netip.Addr) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.mgr.RemoveVIP(v, h.logger); err != nil {
+		return fmt.Errorf("net: VIP %s off lo: %w", v, err)
+	}
+	return nil
+}
+
 // BindInterface arms the tunnels on iface, then applies the fronts that arrived
 // before it.
 func (h *netHooks) BindInterface(iface string) error {

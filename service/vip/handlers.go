@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"sort"
 	"sync"
@@ -121,13 +122,27 @@ func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 	return gen
 }
 
-// Deleted returns the VIPs deleted in this process and not applied again (sorted).
-// That a VIP is not in Desired does not say that it was deleted: the desired state
-// may have been lost. Not persisted: a restart forgets it.
+// Deleted returns the VIPs that were deleted and not applied again (sorted; persisted
+// by DeletedPersist), without those whose address a desired VIP has in another
+// spelling. That a VIP is not in Desired does not say that it was deleted: the desired
+// state may have been lost.
 func (s *Store) Deleted() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Sorted(maps.Keys(s.deleted))
+	desired := map[netip.Addr]bool{}
+	for v := range s.vips {
+		if a, err := netip.ParseAddr(v); err == nil {
+			desired[a.Unmap()] = true
+		}
+	}
+	var out []string
+	for _, v := range slices.Sorted(maps.Keys(s.deleted)) {
+		// One that is not an address was never on a node.
+		if a, err := netip.ParseAddr(v); err == nil && !desired[a.Unmap()] {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Store) delete(vip string) uint64 {

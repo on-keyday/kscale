@@ -353,6 +353,16 @@ type ReconcileSpec struct {
 	// node and removes anything no longer desired. Without it the reconcile is
 	// additive (a deleted item lingers on the node).
 	Prune *ReconcilePrune `json:"prune,omitempty"`
+	// RemoveDeleted, when set (multi-field broadcast only), sends the node the keys the
+	// store knows to have been deleted (its Deleted() []string). Unlike Prune, what is
+	// merely not desired stays on the node: the control plane may have lost its state.
+	RemoveDeleted *ReconcileRemoveDeleted `json:"remove_deleted,omitempty"`
+}
+
+// ReconcileRemoveDeleted is the southbound binding for ReconcileSpec.RemoveDeleted.
+type ReconcileRemoveDeleted struct {
+	Method       string `json:"method"`        // rpc taking all deleted keys at once
+	RequestField string `json:"request_field"` // repeated string request field
 }
 
 // ReconcilePrune is the southbound binding for deletion: list the node's actual

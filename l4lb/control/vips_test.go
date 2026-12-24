@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +14,16 @@ import (
 // refusingDriver refuses one VIP.
 type refusingDriver struct {
 	StubDriver
-	refuse netip.Addr
+	refuse  netip.Addr
+	removed []netip.Addr
+}
+
+func (d *refusingDriver) RemoveVIP(vip netip.Addr) error {
+	if vip == d.refuse {
+		return errors.New("refused")
+	}
+	d.removed = append(d.removed, vip)
+	return nil
 }
 
 func (d *refusingDriver) UpdateVIP(vip netip.Addr, icmpEcho bool) error {
@@ -85,4 +95,72 @@ func TestIcmpEchoIsPerFamily(t *testing.T) {
 	}
 	apply(v6, true, true, true)
 	apply(v4, false, false, true)
+}
+
+// A deleted VIP leaves the balancer, the staged config and the report. One that another
+// of its family has replaced takes nothing with it, and one that the driver could not
+// remove can be removed again.
+func TestRemoveVip(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	drv := &refusingDriver{StubDriver: StubDriver{logger: logger}}
+	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) { return drv, nil }, logger)
+	a, b, v6 := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("2001:db8::1")
+	update := func(vips ...netip.Addr) {
+		t.Helper()
+		for _, v := range vips {
+			if err := c.UpdateVip(v, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	remove := func(vip netip.Addr) {
+		t.Helper()
+		if err := c.RemoveVip(vip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(when string, reported []string, dyn, dyn6 netip.Addr) {
+		t.Helper()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if got := c.vipsLocked(); !slices.Equal(got, reported) || c.dyn.VIP != dyn || c.dyn.VIPv6 != dyn6 ||
+			c.dyn.IcmpEcho != dyn.IsValid() || c.dyn.IcmpEchoV6 != dyn6.IsValid() {
+			t.Fatalf("%s: reported %v, config %v (echo %v) and %v (echo %v); want %v, %v, %v", when, got,
+				c.dyn.VIP, c.dyn.IcmpEcho, c.dyn.VIPv6, c.dyn.IcmpEchoV6, reported, dyn, dyn6)
+		}
+	}
+	none := netip.Addr{}
+
+	if c.dyn.VIPDeleted {
+		t.Fatal("a deletion that nobody told of")
+	}
+	remove(b) // never here: an earlier process may have served it
+	if !c.dyn.VIPDeleted {
+		t.Fatal("the driver is not told that a VIP was deleted")
+	}
+	update(a, v6)
+	remove(v6)
+	want("before the start", []string{"192.0.2.1"}, a, none)
+	update(v6)
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	update(b)
+	remove(a)
+	want("replaced before", []string{"192.0.2.2", "2001:db8::1"}, b, v6)
+	if len(drv.removed) != 0 {
+		t.Fatalf("the driver was told to remove %v", drv.removed)
+	}
+	drv.refuse = b
+	if err := c.RemoveVip(b); err == nil {
+		t.Fatal("no error from the driver")
+	}
+	want("refused", []string{"2001:db8::1"}, b, v6)
+	drv.refuse = none
+	remove(b)
+	want("removed", []string{"2001:db8::1"}, none, v6)
+	remove(b)
+	if !slices.Equal(drv.removed, []netip.Addr{b}) {
+		t.Fatalf("the driver removed %v, want %v once", drv.removed, b)
+	}
 }

@@ -84,10 +84,10 @@ func TestReplaceKeepsXDPOnFailure(t *testing.T) {
 		t.Fatalf("failed Replace changed the attached program: %d -> %d", first, got)
 	}
 
-	// Loads, but the initial map sync fails (no IPv4 VIP).
-	noVIP := *cfg
-	noVIP.VIP = netip.Addr{}
-	if _, err := Replace(slog.Default(), fix("../c/lb.o"), &noVIP, lb); err == nil {
+	// Loads, but the initial map sync fails (an IPv4 VIP that is none).
+	badVIP := *cfg
+	badVIP.VIP = netip.MustParseAddr("2001:db8::10")
+	if _, err := Replace(slog.Default(), fix("../c/lb.o"), &badVIP, lb); err == nil {
 		t.Fatal("Replace with an unsyncable config succeeded")
 	}
 	if got := progID(); got != first {

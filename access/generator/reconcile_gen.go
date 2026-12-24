@@ -62,6 +62,9 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 	w.Printf("import (\n")
 	w.Indented(func(w *Writer) {
 		w.Printf("%q\n", "context")
+		if rec.RemoveDeleted != nil {
+			w.Printf("%q\n", "errors")
+		}
 		w.Printf("%q\n", "log/slog")
 		w.Printf("%q\n", "time")
 		w.Printf("\n")
@@ -89,6 +92,10 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 		w.Printf("OnChange(func())\n")
 		w.Printf("// Generation is the desired state's generation, bumped with every change.\n")
 		w.Printf("Generation() uint64\n")
+		if rec.RemoveDeleted != nil {
+			w.Printf("// Deleted is the keys known to have been deleted and not applied again.\n")
+			w.Printf("Deleted() []string\n")
+		}
 	})
 	w.Printf("}\n\n")
 
@@ -110,6 +117,10 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 			w.Printf("// Read before Desired(): the set sent includes every change up to gen.\n")
 			w.Printf("gen := store.Generation()\n")
 			w.Printf("items := store.Desired()\n")
+			if rec.RemoveDeleted != nil {
+				w.Printf("// After Desired(): one applied again in between is in neither, and a push follows.\n")
+				w.Printf("deleted := store.Deleted()\n")
+			}
 			w.Printf("c := pb.New%sClient(rpc.NewTrsfStreamSource(p.Streams(), logger))\n", rec.Service)
 			itemExpr := "item"
 			if rec.RequestBytes {
@@ -138,6 +149,9 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 			w.Printf("}\n")
 			if rec.Prune != nil {
 				emitPrune(w, r, keyType)
+			}
+			if rec.RemoveDeleted != nil {
+				emitRemoveDeleted(w, r)
 			}
 			w.Printf("status.Record(%q, p.CommonName(), gen, time.Now(), pushErr)\n", r.Name)
 		})
@@ -263,6 +277,29 @@ func emitPrune(w *Writer, r *ResourceTemplate, keyType string) {
 				w.Printf("}\n")
 			})
 			w.Printf("}\n")
+		})
+		w.Printf("}\n")
+	})
+	w.Printf("}\n")
+}
+
+// emitRemoveDeleted generates the push of the deleted keys (inside push, after the
+// desired set is applied). An agent without the rpc is not an error: it would keep
+// node_run from starting the node for a deletion it may have nothing to do with.
+func emitRemoveDeleted(w *Writer, r *ResourceTemplate) {
+	rec := r.Schema.Reconcile
+	d := rec.RemoveDeleted
+	w.Printf("if len(deleted) > 0 {\n")
+	w.Indented(func(w *Writer) {
+		w.Printf("_, err := c.%s(ctx, &pb.%s%sRequest{%s: deleted})\n", d.Method, rec.Service, d.Method, toCamelCase(d.RequestField))
+		w.Printf("if isUnimplemented(err) {\n")
+		w.Indented(func(w *Writer) {
+			w.Printf("logger.Warn(%q, \"node\", p.CommonName(), \"deleted\", deleted)\n", "reconcile "+r.Name+": the agent predates "+d.Method+"; it keeps what was deleted if it has it")
+		})
+		w.Printf("} else if err != nil {\n")
+		w.Indented(func(w *Writer) {
+			w.Printf("logger.Error(%q, \"node\", p.CommonName(), \"deleted\", deleted, \"error\", err)\n", "reconcile "+r.Name+": "+d.Method+" failed")
+			w.Printf("pushErr = errors.Join(pushErr, err)\n")
 		})
 		w.Printf("}\n")
 	})

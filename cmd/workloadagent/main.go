@@ -1093,6 +1093,8 @@ func (h *workloadHooks) UpdateVip(vip netip.Addr, _ bool) error {
 	return h.dp.SetVIP(vip)
 }
 
+func (h *workloadHooks) RemoveVip(vip netip.Addr) error { return h.dp.RemoveVIP(vip) }
+
 func (h *workloadHooks) BindInterface(iface string) error {
 	return h.dp.BindInterface(iface)
 }

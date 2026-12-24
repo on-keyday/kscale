@@ -70,12 +70,15 @@ type DynamicConfig struct {
 	VIP           netip.Addr
 	VIPv6         netip.Addr // IPv6 VIP, if applicable
 	Dests         DestinationEntries
-	SharedKey     []byte      // Shared key for QUIC connection ID generation
-	MTU           uint16      // Maximum Transmission Unit
-	RoutingRandom [4]byte     // Random bytes for load balancing
-	IcmpEcho      bool        // answer ICMPv4 echo requests to VIP in XDP
-	IcmpEchoV6    bool        // answer ICMPv6 echo requests to VIPv6 in XDP
-	PortRoutes    []PortRoute // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
+	SharedKey     []byte  // Shared key for QUIC connection ID generation
+	MTU           uint16  // Maximum Transmission Unit
+	RoutingRandom [4]byte // Random bytes for load balancing
+	// VIPDeleted: a VIP is known to have been deleted, so having none is what was asked
+	// for, and New starts without one (see build).
+	VIPDeleted bool
+	IcmpEcho   bool        // answer ICMPv4 echo requests to VIP in XDP
+	IcmpEchoV6 bool        // answer ICMPv6 echo requests to VIPv6 in XDP
+	PortRoutes []PortRoute // (proto, port) sent to one node or a pool, on every VIP (portroute.go)
 	// SourcePolicies are which sources may send to a (proto, port), on every VIP,
 	// whether or not it is routed (sourcepolicy.go).
 	SourcePolicies []SourcePolicy
@@ -143,6 +146,11 @@ func Replace(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev 
 func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L4LB) (*L4LB, error) {
 	if err := PrepSystemForXDP(logger); err != nil {
 		return nil, fmt.Errorf("Failed to prep system for XDP: %w", err)
+	}
+	// The program that an earlier process left goes on serving its VIP if this one merely
+	// was told of none. If a VIP was deleted, that program must go: it may serve just that.
+	if prev == nil && !cfg.VIPDeleted && !cfg.VIP.IsValid() && !cfg.VIPv6.IsValid() {
+		return nil, errors.New("no VIP")
 	}
 	fix := *fixCfg // the caller's stays as it named the objects
 	fixCfg = &fix
@@ -273,6 +281,25 @@ func (lb *L4LB) UpdateVIP(newVIP netip.Addr, icmpEcho bool) error {
 	return nil
 }
 
+// RemoveVIP leaves the VIP's family without a VIP, if vip is the one it has. On error
+// vip stays configured, so that a later call or Sync does not take it for done.
+func (lb *L4LB) RemoveVIP(vip netip.Addr) error {
+	cur, echo := &lb.cfg.VIPv6, &lb.cfg.IcmpEchoV6
+	if vip.Is4() {
+		cur, echo = &lb.cfg.VIP, &lb.cfg.IcmpEcho
+	}
+	if !vip.IsValid() || *cur != vip {
+		return nil
+	}
+	hadEcho := *echo
+	*cur, *echo = netip.Addr{}, false
+	if err := lb.Sync(); err != nil {
+		*cur, *echo = vip, hadEcho
+		return fmt.Errorf("remove VIP %s: %w", vip, err)
+	}
+	return nil
+}
+
 func (lb *L4LB) UpdateDestinations(newDestIPs DestinationEntries) error {
 	if len(newDestIPs) == 0 {
 		slog.Warn("No destinations provided, skipping update.")
@@ -302,9 +329,16 @@ func (lb *L4LB) UpdateDestinations(newDestIPs DestinationEntries) error {
 // port table is written, and one that is gone ends after the port's route is deleted.
 // On an lb.o that cannot enforce them, a port that has one is closed.
 func (lb *L4LB) Sync() error {
-	vip4, err := IPToUint32(lb.cfg.VIP)
-	if err != nil {
-		return fmt.Errorf("vip: %w", err)
+	var vip4 uint32 // 0: none
+	if lb.cfg.VIP.IsValid() {
+		var err error
+		if vip4, err = IPToUint32(lb.cfg.VIP); err != nil {
+			return fmt.Errorf("vip: %w", err)
+		}
+	}
+	var vip6 [16]byte // zero: none
+	if lb.cfg.VIPv6.IsValid() {
+		vip6 = lb.cfg.VIPv6.As16()
 	}
 
 	policies, err := lb.putSourcePolicies()
@@ -327,7 +361,7 @@ func (lb *L4LB) Sync() error {
 
 	err = lb.bindings.ConfigMap.Update(uint32(0), &LbConfig{
 		VipAddress:      vip4,
-		Vipv6Address:    lb.cfg.VIPv6.As16(),
+		Vipv6Address:    vip6,
 		NumDests:        uint32(len(lb.cfg.Dests) - 1),
 		Mtu:             lb.cfg.MTU,
 		Flags:           configFlags(lb.cfg),

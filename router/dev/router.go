@@ -95,6 +95,13 @@ func (c *Client) SetVIP(vip []netip.Addr) {
 	c.VIP = vip
 }
 
+// RemoveVIP は vip が設定されていれば外します。
+func (c *Client) RemoveVIP(vip netip.Addr) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.VIP = slices.DeleteFunc(slices.Clone(c.VIP), func(a netip.Addr) bool { return a == vip })
+}
+
 // SyncACL は指定されたACLの中身を指定されたポートリストと同期させます
 // 失敗時の自動ロールバック機能(reload in 5)を含みます
 //

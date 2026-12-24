@@ -6,7 +6,9 @@
 # Checks:
 #   - before it, the node has no sit tunnel;
 #   - with it, popcache answers on the IPv6 VIP 3/3, and still on the IPv4 VIP;
-#   - the net agent reports both VIPs.
+#   - the net agent reports both VIPs;
+#   - after `vip delete` of the IPv6 one, no node reports it, has it in its checkpoint or
+#     on lo, its tunnel is gone, it does not answer, and the IPv4 VIP still does.
 # The compose network has no IPv6: the script gives the containers addresses. The
 # transport (TCP and UDP, full-size segments) is l4lbdrv's TestL4LBVIPFamilies.
 #
@@ -64,4 +66,32 @@ for v in $VIP $VIP6; do
 	done
 	[ $i -le 10 ] && echo "PASS: $v is applied on $NET" || { echo "FAIL: $v is not reported by $NET"; res=1; }
 done
+
+echo "=== vip delete ==="
+must --resource vip --op delete --vip $VIP6
+i=0
+while $DC exec -T popcache sh -c "ip -6 addr show dev lo" | grep -q $VIP6 || [ "$(sits)" != 0 ]; do
+	i=$((i+1)); [ $i -gt 10 ] && break
+	sleep 1
+done
+[ $i -le 10 ] && echo "PASS: the node has neither the deleted VIP nor its tunnel" || { echo "FAIL: the node kept the deleted VIP or its tunnel"; res=1; }
+code=$(get "[$VIP6]")
+[ -z "$code" ] || [ "$code" = 000 ] && echo "PASS: the deleted VIP does not answer" || { echo "FAIL: the deleted VIP answers (HTTP $code)"; res=1; }
+code=$(get $VIP)
+[ -n "$code" ] && [ "$code" != 000 ] && echo "PASS: the IPv4 VIP answers (HTTP $code)" || { echo "FAIL: after the delete the IPv4 VIP got '$code'"; res=1; }
+for c in l4lb net; do
+	# The files are there (the IPv4 VIP is in them) and do not name the deleted one.
+	if ex $c "cat /data/applied.$c.json" >/tmp/applied.$$ && grep -q "$VIP\"" /tmp/applied.$$ && ! grep -q "$VIP6" /tmp/applied.$$; then
+		echo "PASS: $c's checkpoint has the IPv4 VIP only"
+	else
+		echo "FAIL: $c's checkpoint:"; cat /tmp/applied.$$; res=1
+	fi
+	rm -f /tmp/applied.$$
+done
+i=0
+while cli --resource vip --op get --vip $VIP6 | grep -q "dp.system"; do
+	i=$((i+1)); [ $i -gt 10 ] && break
+	sleep 2
+done
+[ $i -le 10 ] && echo "PASS: no node reports the deleted VIP" || { echo "FAIL: still applied: $(cli --resource vip --op get --vip $VIP6)"; res=1; }
 exit $res

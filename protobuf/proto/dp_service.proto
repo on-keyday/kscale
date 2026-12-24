@@ -95,6 +95,15 @@ message DataplaneServiceUpdateVipRequest {
     bool icmp_echo = 2;
 }
 
+// RemoveVips names VIPs that were deleted (the vip resource): the node stops serving
+// those it still has. UpdateVip only adds, and a VIP that the control plane merely does
+// not name may be one it lost, so a node drops none for being absent. A VIP the node
+// does not have is no error, nor is one the control plane names again on every connect.
+// An agent that predates it answers Unimplemented and keeps the VIP.
+message DataplaneServiceRemoveVipsRequest {
+    repeated string vips = 1;
+}
+
 // Destination は l4lb の eBPF dest table 1 エントリ (backend popcache node)。
 // server_id=QUIC-LB routing index, hardware_addr=宛先 MAC, ip_addr=宛先 IP。
 message Destination {
@@ -452,6 +461,10 @@ service DataplaneService {
     rpc RemoveDir(DataplaneServiceRemoveDirRequest) returns (google.protobuf.Empty);
     rpc GetTransferState(google.protobuf.Empty) returns (DataplaneServiceGetTransferStateResponse);
     rpc UpdateVip(DataplaneServiceUpdateVipRequest) returns (google.protobuf.Empty);
+    // RemoveVips is sent after the UpdateVips of the desired VIPs, so a node that has
+    // one VIP per address family has moved to the one that is left by then. An older
+    // agent answers Unimplemented and keeps the VIP: logged, not an error.
+    rpc RemoveVips(DataplaneServiceRemoveVipsRequest) returns (google.protobuf.Empty);
     rpc UpdateDestinations(DataplaneServiceUpdateDestinationsRequest) returns (google.protobuf.Empty);
     rpc UpdateRemote(DataplaneServiceUpdateRemoteRequest) returns (google.protobuf.Empty);
     // StartDataplane / StopDataplane は signal-only (旧 AgentControl_Start/StopDataplane)。

@@ -12,10 +12,9 @@ With the Cloudflare backend (the default), a running `dnsagent` keeps an A recor
   the comment `Created via kscale`. Editing that comment takes a record out of
   kscale's hands.
 - **Otherwise only `vip delete` withdraws a VIP.** One that the control plane merely does not
-  know, because it lost its state, keeps its record. So does a VIP deleted while a
-  dns node was away or stopped, if the control plane restarts before that node has
-  withdrawn it. The drift warning for `vip` names such a VIP; apply it and delete it
-  again to withdraw it.
+  know, because it lost its state, keeps its record. The drift warning for `vip` names
+  such a VIP; apply it and delete it again to withdraw it. A dns node that was away or
+  stopped when a VIP was deleted withdraws it when it is back.
 - **Stopping the agent leaves the records.** To take the name down, delete the VIPs
   while the agent runs.
 - **An agent without a connection to the control plane writes nothing:** another

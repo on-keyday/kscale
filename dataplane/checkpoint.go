@@ -361,6 +361,11 @@ func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {
 	c.Vips = append(vips, AppliedVip{Vip: vip, IcmpEcho: icmpEcho})
 }
 
+// removeVip makes a new slice: a copy of the config may share the old one.
+func (c *AppliedConfig) removeVip(vip netip.Addr) {
+	c.Vips = slices.DeleteFunc(slices.Clone(c.Vips), func(v AppliedVip) bool { return v.Vip == vip })
+}
+
 // empty reports whether nothing is recorded.
 func (c *AppliedConfig) empty() bool {
 	return c.Interface == nil && c.MTU == nil && len(c.Secrets) == 0 && len(c.Vips) == 0 && c.Dests == nil &&

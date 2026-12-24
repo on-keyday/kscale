@@ -3037,6 +3037,132 @@ func (p *DataplaneServiceUpdateVipRequest) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type DataplaneServiceRemoveVipsRequest struct {
+	Vips []string `json:"vips,omitempty"`
+}
+
+func (p *DataplaneServiceRemoveVipsRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceRemoveVipsRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceRemoveVipsRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Vips unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Vips = append(p.Vips, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DataplaneServiceRemoveVipsRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceRemoveVipsRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DataplaneServiceRemoveVipsRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	for _, v := range p.Vips {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type Destination struct {
 	ServerId     uint32 `json:"server_id,omitempty"`
 	HardwareAddr []byte `json:"hardware_addr,omitempty"`
@@ -11329,6 +11455,7 @@ type DataplaneServiceServer interface {
 	RemoveDir(context.Context, *DataplaneServiceRemoveDirRequest) (*wkt.Empty, error)
 	GetTransferState(context.Context, *wkt.Empty) (*DataplaneServiceGetTransferStateResponse, error)
 	UpdateVip(context.Context, *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error)
+	RemoveVips(context.Context, *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error)
 	UpdateDestinations(context.Context, *DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error)
 	UpdateRemote(context.Context, *DataplaneServiceUpdateRemoteRequest) (*wkt.Empty, error)
 	StartDataplane(context.Context, *wkt.Empty) (*wkt.Empty, error)
@@ -11381,6 +11508,10 @@ func (s *UnimplementedDataplaneServiceServer) GetTransferState(context.Context, 
 
 func (s *UnimplementedDataplaneServiceServer) UpdateVip(context.Context, *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error) {
 	return nil, errors.New("method ksdk.rpc.DataplaneService.UpdateVip not implemented")
+}
+
+func (s *UnimplementedDataplaneServiceServer) RemoveVips(context.Context, *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error) {
+	return nil, errors.New("method ksdk.rpc.DataplaneService.RemoveVips not implemented")
 }
 
 func (s *UnimplementedDataplaneServiceServer) UpdateDestinations(context.Context, *DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error) {
@@ -11489,6 +11620,7 @@ type DataplaneServiceClient interface {
 	RemoveDir(context.Context, *DataplaneServiceRemoveDirRequest) (*wkt.Empty, error)
 	GetTransferState(context.Context, *wkt.Empty) (*DataplaneServiceGetTransferStateResponse, error)
 	UpdateVip(context.Context, *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error)
+	RemoveVips(context.Context, *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error)
 	UpdateDestinations(context.Context, *DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error)
 	UpdateRemote(context.Context, *DataplaneServiceUpdateRemoteRequest) (*wkt.Empty, error)
 	StartDataplane(context.Context, *wkt.Empty) (*wkt.Empty, error)
@@ -11538,6 +11670,10 @@ func (c *DefaultDataplaneServiceClient) GetTransferState(arg0 context.Context, a
 
 func (c *DefaultDataplaneServiceClient) UpdateVip(arg0 context.Context, arg1 *DataplaneServiceUpdateVipRequest) (*wkt.Empty, error) {
 	return wire.NewCall[DataplaneServiceUpdateVipRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "UpdateVip", c.stream, arg1)
+}
+
+func (c *DefaultDataplaneServiceClient) RemoveVips(arg0 context.Context, arg1 *DataplaneServiceRemoveVipsRequest) (*wkt.Empty, error) {
+	return wire.NewCall[DataplaneServiceRemoveVipsRequest, wkt.Empty](arg0, "ksdk.rpc.DataplaneService", "RemoveVips", c.stream, arg1)
 }
 
 func (c *DefaultDataplaneServiceClient) UpdateDestinations(arg0 context.Context, arg1 *DataplaneServiceUpdateDestinationsRequest) (*wkt.Empty, error) {
@@ -11700,6 +11836,18 @@ func RegisterDataplaneServiceServer(reg rpc.Registry, impl DataplaneServiceServe
 				return nil, err
 			}
 			resp, err := impl.UpdateVip(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DataplaneService", "RemoveVips",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &DataplaneServiceRemoveVipsRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.RemoveVips(ctx, req)
 			if err != nil {
 				return nil, err
 			}

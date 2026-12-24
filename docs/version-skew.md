@@ -100,6 +100,12 @@ see the package comment of `desiredstate`.
 - **VIPs in DNS.** A dns agent from before `SetVips` publishes one VIP, and only when it
   starts. The control plane records success and logs a warning, so a deleted VIP can stay in
   the zone.
+- **Deleted VIPs on the nodes.** An agent from before `RemoveVips` goes on serving a VIP that
+  `vip delete` removed. The control plane records success and logs a warning: every VIP ever
+  deleted is named again, and an error would keep such an agent from being started because of
+  one it never had. The drift warning for `vip` names the nodes that still report it. The VIP
+  goes when the agent is updated, if it was deleted under a control plane that remembers
+  deletions; if not, apply it and delete it again.
 - **Private files.** `SendFile.private` is a plain field too: an older agent writes a private
   key with the mode of any other file.
 - **A client whose key is in a TPM.** Its certificate has a P-256 key, which a control plane

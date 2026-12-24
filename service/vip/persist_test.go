@@ -2,6 +2,7 @@ package vip
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -74,5 +75,63 @@ func TestPortFilterPersist(t *testing.T) {
 	}
 	if raw, _ := (PortFilterPersist{Store: gone}).Snapshot(); string(raw) != `[]` {
 		t.Fatalf("port_filter kept for a VIP that is gone: %s", raw)
+	}
+}
+
+// The deletion of a VIP outlives a restart of the control plane, until the VIP is
+// applied again, also by an older control plane that keeps the entry unread.
+func TestDeletedPersist(t *testing.T) {
+	ctx := context.Background()
+	s := NewStore()
+	h := &Handlers{Store: s}
+	apply := func(v string) {
+		t.Helper()
+		if _, err := h.Apply(ctx, &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	del := func(v string) {
+		t.Helper()
+		if _, err := h.Delete(ctx, &pbaccess.ResourceVipActionDeleteArgsDTO{Vip: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if raw, err := (DeletedPersist{Store: s}).Snapshot(); err != nil || string(raw) != `[]` {
+		t.Fatalf("nothing deleted: %s, %v", raw, err)
+	}
+	for _, v := range []string{"192.0.2.10", "192.0.2.11", "2001:db8::10", "2001:db8:0::10", "::ffff:192.0.2.11", "not-an-address"} {
+		apply(v)
+	}
+	del("192.0.2.10")
+	del("192.0.2.11")
+	del("192.0.2.99") // never declared
+	del("not-an-address")
+	del("2001:db8:0::10") // the address is still declared, in another spelling
+	del("::ffff:192.0.2.11")
+	apply("192.0.2.11")
+	if got := s.Deleted(); !slices.Equal(got, []string{"192.0.2.10"}) {
+		t.Fatalf("deleted %v, want 192.0.2.10 only", got)
+	}
+	raw, err := DeletedPersist{Store: s}.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		vips string
+		want []string
+	}{
+		{`{"192.0.2.11":false}`, []string{"192.0.2.10", "2001:db8:0::10"}},
+		{`{"192.0.2.10":true,"192.0.2.11":false,"2001:db8::10":false}`, nil},
+	} {
+		r := NewStore()
+		if err := r.Restore([]byte(c.vips)); err != nil {
+			t.Fatal(err)
+		}
+		if err := (DeletedPersist{Store: r}).Restore(raw); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Deleted(); !slices.Equal(got, c.want) {
+			t.Fatalf("with %s: deleted %v, want %v", c.vips, got, c.want)
+		}
 	}
 }

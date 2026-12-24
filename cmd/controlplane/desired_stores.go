@@ -109,6 +109,7 @@ func newDesiredStores() *desiredStores {
 func (s *desiredStores) register(m *desiredstate.Manager) {
 	m.Register("vip", s.vip)
 	m.Register("vip_port_filter", vip.PortFilterPersist{Store: s.vip})
+	m.Register("vip_deleted", vip.DeletedPersist{Store: s.vip})
 	m.Register("secret", s.secret)
 	m.Register("interface", s.iface)
 	m.Register("mtu", s.mtu)

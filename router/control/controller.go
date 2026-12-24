@@ -83,6 +83,16 @@ func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb
 	return nil
 }
 
+// RemoveVip forgets a deleted VIP. If it is the one the ACLs are synced for, no ACL is
+// until another VIP is applied; the entries the device has stay.
+func (c *Controller) RemoveVip(vip netip.Addr) error {
+	c.mu.Lock()
+	delete(c.appliedVips, vip.String())
+	c.mu.Unlock()
+	c.client.RemoveVIP(vip)
+	return nil
+}
+
 // SyncSecret / BindInterface / UpdateMtu are l4lb-specific and have no meaning for
 // router; they are no-ops so the shared DataplaneService surface stays uniform.
 func (c *Controller) SyncSecret(dataplane.SecretConfig) error     { return nil }
