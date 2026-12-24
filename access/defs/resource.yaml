@@ -1130,6 +1130,16 @@ resources:
               # docs/container-pids-limit.md.
               - name: pids_limit
                 type: uint32
+              # runtime_handler: name of the CRI runtime handler the container runs under
+              # ("runsc" for gVisor); "" = the node's default. What there is to choose
+              # from is what the node's root has put into containerd's configuration. On
+              # a node without a handler of that name the container is not created, the
+              # one that runs stays, and apply and container diff say so. With
+              # user_namespace "pod" the handler must have ID-mapped mounts. Changing it
+              # recreates the container. docs/container-runtime-handler.md.
+              - name: runtime_handler
+                type: string
+                policy_verbatim: apply refuses every spelling but a lowercase DNS label, and the node compares it with == against its handlers' names
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

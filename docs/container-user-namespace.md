@@ -26,7 +26,9 @@ Changing between the two recreates the container.
   as the default. A wrapper around runc (for GPUs, say) counts as one
   that can. containerd reports which can: `crictl info`,
   `runtimeHandlers[].features.user_namespaces`. If none can, the container is not
-  created, the one that runs stays, and the apply's error says so.
+  created, the one that runs stays, and the apply's error says so. The same holds if the
+  container declares a [`runtime_handler`](container-runtime-handler.md) that cannot: the
+  agent takes no other in its place.
 - A volume root closed to other users. Root in the container can leave a setuid
   file of uid 0 in a volume, and a process that got out must not be able to run
   it. The agent creates the directory with mode 0700. One made by an earlier agent

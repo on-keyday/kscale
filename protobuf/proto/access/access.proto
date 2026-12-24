@@ -222,6 +222,7 @@ message ResourceContainerActionApplyArgsDTO {
     uint32 egress_max_age = 34;
     repeated string peer_groups = 35;
     uint32 pids_limit = 36;
+    string runtime_handler = 37;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1211,6 +1212,7 @@ message ResourceContainerActionApplyResponseDTO {
     uint32 egress_max_age = 38;
     repeated string peer_groups = 39;
     uint32 pids_limit = 40;
+    string runtime_handler = 41;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1268,6 +1270,7 @@ message ResourceContainerActionGetResponseDTO {
     uint32 egress_max_age = 36;
     repeated string peer_groups = 37;
     uint32 pids_limit = 38;
+    string runtime_handler = 39;
 }
 
 message ResourceContainerActionListResponseDTO {

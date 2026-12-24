@@ -110,6 +110,7 @@ func TestRestoreRunsRecordedSetAfterReboot(t *testing.T) {
 // nothing in the runtime (the recorded specs hash as the pushed ones did).
 func TestRestoreLeavesRunningContainers(t *testing.T) {
 	f := newFake()
+	f.handlers = nodeHandlers() // full declares one
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "record.json")
 	prev, _ := recordedEngine(t, f, path)
@@ -430,6 +431,7 @@ func fullSpec(t *testing.T) Spec {
 		RunAs: "1000:1000", NoNewPrivs: NoNewPrivsOff, ReadonlyRootfs: true, IdentityDir: "/run/kscale",
 		DNS: []string{"198.51.100.53"}, ImagePullSecret: "regcred", EgressMaxAge: 60,
 		PeerGroupPorts: []string{"tcp:8082:group:workers"}, PeerGroupMembers: []string{"workers:w1"}, PidsLimit: 512,
+		RuntimeHandler: "runsc",
 	}
 	v := reflect.ValueOf(s)
 	for i := 0; i < v.NumField(); i++ {

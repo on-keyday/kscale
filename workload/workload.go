@@ -170,6 +170,9 @@ type Spec struct {
 	// PidsLimit is how many processes and threads the container may have at once (0 =
 	// none declared; limits.go). Not part of the spec hash: a change is applied in place.
 	PidsLimit uint32 `json:"pids_limit,omitempty"`
+	// RuntimeHandler is the CRI runtime handler of the container's sandbox ("" = the
+	// node's default; runtimehandler.go).
+	RuntimeHandler string `json:"runtime_handler,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -277,6 +280,9 @@ func (s Spec) Validate() error {
 		return err
 	}
 	if err := ValidateSeccomp(s.Seccomp); err != nil {
+		return err
+	}
+	if err := validateRuntimeHandler(s.RuntimeHandler); err != nil {
 		return err
 	}
 	if err := validateUserNamespace(s); err != nil {
@@ -861,6 +867,9 @@ func (e *Engine) ensure(ctx context.Context, spec Spec, pod *criapi.PodSandbox, 
 		return keepRunning(ReasonSecretMissing, err)
 	}
 	injected := append(fileEnv, secretEnv...)
+	if err := e.checkRuntimeHandler(ctx, spec); err != nil {
+		return keepRunning(ReasonRuntimeHandlerFailed, err)
+	}
 	handler, err := e.checkUserns(ctx, spec)
 	if err != nil {
 		return keepRunning(ReasonUserNamespaceFailed, err)
@@ -1455,6 +1464,11 @@ func specHash(s Spec) string {
 	if len(s.DNS) > 0 {
 		write("dns")
 		write(s.DNS...)
+	}
+	if s.RuntimeHandler != "" {
+		// "" and the name of the node's default run alike but hash apart: which one
+		// is the default is the node's configuration.
+		write("runtime_handler", s.RuntimeHandler)
 	}
 	// A field left out here must be taken from the current declaration by
 	// rollbackSpec (rollout.go).

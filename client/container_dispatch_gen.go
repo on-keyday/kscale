@@ -201,6 +201,7 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.PidsLimit = uint32(n)
 		}
+		dto.RuntimeHandler = args["runtime_handler"]
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

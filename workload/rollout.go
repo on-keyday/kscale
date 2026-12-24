@@ -357,6 +357,9 @@ func (e *Engine) creatable(ctx context.Context, spec Spec) (bool, error) {
 	if err := e.ensureLogDir(spec.Name); err != nil {
 		return false, err
 	}
+	if err := e.checkRuntimeHandler(ctx, spec); err != nil {
+		return false, err
+	}
 	if _, err := e.checkUserns(ctx, spec); err != nil {
 		return false, err
 	}

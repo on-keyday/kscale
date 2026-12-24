@@ -49,6 +49,7 @@ type WorkloadServiceContainerSpec struct {
 	PeerGroupPorts     []string `json:"peer_group_ports,omitempty"`
 	PeerGroupMembers   []string `json:"peer_group_members,omitempty"`
 	PidsLimit          uint32   `json:"pids_limit,omitempty"`
+	RuntimeHandler     string   `json:"runtime_handler,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -340,6 +341,12 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.PidsLimit = uint32((*val).Value)
+		case 36:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -635,6 +642,12 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.PidsLimit = uint32((*val).Value)
+		case 36:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -927,6 +940,12 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field PidsLimit unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.PidsLimit = uint32((*val).Value)
+		case 36:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -1250,6 +1269,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(36)
+	if len(p.RuntimeHandler) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeHandler))})
+		field.SetValueData([]byte(p.RuntimeHandler))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1563,6 +1591,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 	if p.PidsLimit != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(36)
+	if len(p.RuntimeHandler) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeHandler))})
+		field.SetValueData([]byte(p.RuntimeHandler))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1948,6 +1985,17 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 	if p.PidsLimit != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.PidsLimit)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(36)
+	if len(p.RuntimeHandler) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeHandler))})
+		field.SetValueData([]byte(p.RuntimeHandler))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

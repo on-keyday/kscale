@@ -736,6 +736,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		PeerGroupPorts:     c.PeerGroupPorts,
 		PeerGroupMembers:   c.PeerGroupMembers,
 		PidsLimit:          c.PidsLimit,
+		RuntimeHandler:     c.RuntimeHandler,
 	}
 }
 

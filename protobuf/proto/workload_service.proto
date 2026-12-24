@@ -91,6 +91,9 @@ message WorkloadServiceContainerSpec {
     // Processes and threads the container may have at once (pids.max of its cgroup);
     // 0 = none declared: what the node's runtime sets.
     uint32 pids_limit = 35;
+    // Name of the CRI runtime handler the sandbox runs under ("runsc"); "" = the node's
+    // default. The agent creates nothing on a node without a handler of that name.
+    string runtime_handler = 36;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

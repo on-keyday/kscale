@@ -15,7 +15,7 @@ import (
 // malformed volumes / ports / network / devices, capabilities outside the
 // allowlist, malformed env file or secret references, CPU / memory / process limits below
 // their floors, an update deadline out of range, an unknown seccomp or
-// user namespace mode, a user that is not a uid), a DNS server that the container's
+// user namespace mode, a user that is not a uid, a malformed runtime handler), a DNS server that the container's
 // egress does not let it ask, an image that no image_policy allows (while there is one),
 // and a node selector that picks no declared or connected
 // workload node (checkNode), before it is stored, so the caller gets
@@ -35,7 +35,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		Seccomp: req.Seccomp, UserNamespace: req.UserNamespace,
 		RunAs: req.RunAs, NoNewPrivs: req.NoNewPrivs, ReadonlyRootfs: req.ReadonlyRootfs, IdentityDir: req.IdentityDir,
 		DNS: req.Dns, ImagePullSecret: req.ImagePullSecret, EgressMaxAge: req.EgressMaxAge,
-		PidsLimit: req.PidsLimit,
+		PidsLimit: req.PidsLimit, RuntimeHandler: req.RuntimeHandler,
 	}
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Phase 8: container devices (CDI) end to end, without a GPU.
+# Phase 8: container devices (CDI) and runtime_handler end to end, without a GPU.
 #   container apply --devices -> CP reconcile -> workloadagent -> CRI CDI_devices
 #   -> containerd resolves the name against /etc/cdi -> OCI runtime injects it.
 # The workload node carries a test CDI spec (workload-entrypoint.sh):
@@ -11,7 +11,10 @@
 #   - the device node and env reach the container, and the hook ran;
 #   - a well-formed name the node has no spec for never starts: apply reports
 #     containerd's reason, container diff reports it missing, and it does not
-#     disturb the other container.
+#     disturb the other container;
+#   - runtime_handler: a malformed name is refused at apply; runc by its name runs; the
+#     handler that is not the node's default runs the container; with one the node does
+#     not have, apply and container diff say why and the container that runs stays.
 #
 #   ./phase8_workload_cdi.sh [runc|youki]     (default runc; youki = production)
 #
@@ -87,5 +90,52 @@ if echo "$diff_out" | grep -q 'gpu-sim'; then fail "gpu-sim drifted while nodev-
 must --resource container --op delete --name nodev-sim
 must --resource container --op delete --name gpu-sim
 
+echo "=== runtime_handler: malformed name refused ==="
+out=$(cli --resource container --op apply --name bad --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --runtime_handler /usr/bin/runsc)
+echo "$out" | grep -q 'runtime_handler "/usr/bin/runsc": must match' || { echo "$out" >&2; fail "malformed runtime_handler was not refused"; }
+echo "refused as expected"
+
+rh_apply() {
+	cli --resource container --op apply --name rh-sim --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --volumes '["rh:/out"]' \
+		--command '["sh","-c","cat /proc/sys/kernel/random/uuid > /out/boot; exec sleep 3600"]' "$@"
+}
+# wait_boot <old token>: until a container that is not the old one has started.
+wait_boot() {
+	i=0
+	while boot=$(ex workloadnode 'cat /volumes/rh/boot 2>/dev/null' || true); [ -z "$boot" ] || [ "$boot" = "$1" ]; do
+		i=$((i+1)); [ $i -gt 40 ] && fail "rh-sim did not start"
+		sleep 3
+	done
+}
+# How many of the node's sandboxes and containers run under youki, by what containerd's
+# shim wrote down: 2 or 0, rh-sim being the only container.
+under_youki() { ex workloadnode 'cd /run/containerd/io.containerd.runtime.v2.task/k8s.io && ls -d */ >/dev/null && { grep -l youki */runtime */options.json 2>/dev/null | cut -d/ -f1 | sort -u | wc -l; }'; }
+if [ "$E2E_OCI_RUNTIME" = youki ]; then handlers="youki runc"; else handlers="runc youki"; fi
+boot=
+for h in $handlers; do
+	echo "=== runtime_handler $h ==="
+	out=$(rh_apply --runtime_handler $h)
+	echo "$out" | grep -q '^ALLOWED' || { echo "$out" >&2; fail "apply with runtime_handler $h failed"; }
+	wait_boot "$boot"
+	if [ $h = youki ]; then want=2; else want=0; fi
+	got=$(under_youki) || fail "cannot read what containerd's shims wrote down"
+	[ "$got" = $want ] || fail "runtime_handler $h: $got tasks under youki, want $want"
+	echo "runs under $h"
+done
+
+echo "=== runtime_handler the node does not have: the running container stays ==="
+out=$(rh_apply --runtime_handler nosuch)
+echo "$out"
+echo "$out" | grep -q 'runtime handler .*nosuch.*: not configured in this node.s container runtime, which has runc, youki' \
+	|| fail "apply did not say that the node has no such handler"
+sleep 15 # a few 5s converges
+diff_out=$(cli --resource container --op diff)
+echo "$diff_out"
+echo "$diff_out" | grep -q 'rh-sim: .*Container/RuntimeHandlerFailed: .*nosuch' || fail "container diff does not say why rh-sim is not as declared"
+[ "$(ex workloadnode 'cat /volumes/rh/boot; pgrep -f "^sleep 3600" | wc -l' | tr '\n' ' ')" = "$boot 1 " ] || fail "the container that ran did not stay"
+must --resource container --op delete --name rh-sim
+
 echo "=== result ==="
-echo "PASS: CDI device injection under $E2E_OCI_RUNTIME (device + env + createContainer hook; unknown device refused at create)"
+echo "PASS: CDI device injection under $E2E_OCI_RUNTIME (device + env + createContainer hook; unknown device refused at create); runtime_handler (picked by name, a missing one refused with the running container kept)"

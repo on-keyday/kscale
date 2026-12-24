@@ -72,7 +72,8 @@ effect on that node.
   spec sets, the container is withheld. No field is safe to drop at every value.
   The limits, `secret_env` and `secret_files` change what runs. Without
   `user_namespace` the container's root is the node's root, and without `run_as`,
-  `no_new_privs` or `readonly_rootfs` it runs with more rights than declared. `egress`, `peer_ports`,
+  `no_new_privs` or `readonly_rootfs` it runs with more rights than declared, as it may without
+  `runtime_handler`, under the node's default runtime. `egress`, `peer_ports`,
   `local_ports` and `dns` leave a container that cannot do what it declares, and nothing
   shows why. Without `image_pull_secret` the pull fails as if no login had been declared. Without `update_deadline` (and `revision`, sent only with it) a
   broken update stays, although its declaration says that it is rolled back. Without

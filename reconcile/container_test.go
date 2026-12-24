@@ -333,7 +333,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 35 {
+	if len(all) != 36 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {
@@ -407,6 +407,19 @@ func TestRevisionIsSentOnlyWithUpdateDeadline(t *testing.T) {
 		t.Fatalf("spec = %+v", spec)
 	}
 	if reason, withheld := ContainerWithheld(spec, LegacyContainerSpecFields()); !withheld || !strings.Contains(reason, "update_deadline") {
+		t.Fatalf("withheld %v: %q", withheld, reason)
+	}
+}
+
+// An agent that does not know runtime_handler would run the container under the node's
+// default runtime: it does not get it.
+func TestRuntimeHandlerIsNotSentToAnOlderAgent(t *testing.T) {
+	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Image: "img", RuntimeHandler: "runsc"}
+	spec := ContainerSpecOf(item, nil)
+	if spec.RuntimeHandler != "runsc" {
+		t.Fatalf("spec = %+v", spec)
+	}
+	if reason, withheld := ContainerWithheld(spec, LegacyContainerSpecFields()); !withheld || !strings.Contains(reason, "runtime_handler") {
 		t.Fatalf("withheld %v: %q", withheld, reason)
 	}
 }

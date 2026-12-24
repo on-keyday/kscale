@@ -28,7 +28,7 @@ import (
 //   - ID-mapped mounts need the OCI runtime's support, and one without it may start
 //     the container all the same, with volumes its root cannot write. So the agent
 //     uses only a runtime handler that says it can (usernsHandler), and creates
-//     nothing if the node has none.
+//     nothing if the node has none, or if the declared one does not say so.
 //   - ID-mapped, root in the container can leave a setuid file of the node's root
 //     in a volume. A process that got out must not reach it to run it: the volume
 //     root has to be closed to other users (openToOthers).
@@ -68,11 +68,12 @@ func validateUserNamespace(s Spec) error {
 }
 
 // checkUserns reports why spec's user namespace cannot be created on this node,
-// and otherwise the runtime handler for it ("" = the node's default). Called
-// after ensureVolumes.
+// and otherwise the runtime handler for spec's sandbox ("" = the node's default): the
+// declared one, else one that has user namespaces if spec needs that. Called after
+// ensureVolumes and checkRuntimeHandler.
 func (e *Engine) checkUserns(ctx context.Context, spec Spec) (string, error) {
 	if !spec.ownUserns() {
-		return "", nil
+		return spec.RuntimeHandler, nil
 	}
 	if len(spec.Volumes) > 0 {
 		open, err := usernsOpenPath(e.volumeRoot)
@@ -83,7 +84,7 @@ func (e *Engine) checkUserns(ctx context.Context, spec Spec) (string, error) {
 			return "", fmt.Errorf("user namespace: every user of the node gets to the volumes, so a process that got out of the container could run as root what it left in one: chmod o-rwx %s", e.volumeRoot)
 		}
 	}
-	return e.usernsHandler(ctx)
+	return e.usernsHandler(ctx, spec.RuntimeHandler)
 }
 
 // usernsOpenPath is openToOthers (a test replaces it; openVolume asks it too).
@@ -115,23 +116,27 @@ func openToOthers(dir string) (bool, error) {
 	}
 }
 
-// usernsHandler is the runtime handler for a sandbox with a user namespace: "",
+// usernsHandler is the runtime handler for a sandbox with a user namespace: declared if
+// that is not "" and supports it (never another one in its place), else "",
 // the node's default, if that supports it, else the first by name that does. containerd reports
 // the support only for handlers of the runc shim, so a VM or another sandbox is
 // never picked.
-func (e *Engine) usernsHandler(ctx context.Context) (string, error) {
+func (e *Engine) usernsHandler(ctx context.Context, declared string) (string, error) {
 	st, err := e.rt.Status(ctx, &criapi.StatusRequest{})
 	if err != nil {
 		return "", fmt.Errorf("user namespace: runtime status: %w", err)
 	}
 	found, handler := false, ""
 	for _, h := range st.RuntimeHandlers {
-		if h == nil || h.Features == nil || !h.Features.UserNamespaces {
+		if h == nil || h.Features == nil || !h.Features.UserNamespaces || declared != "" && h.Name != declared {
 			continue
 		}
 		if !found || h.Name < handler { // the default's name is ""
 			found, handler = true, h.Name
 		}
+	}
+	if !found && declared != "" {
+		return "", fmt.Errorf("user namespace: the declared runtime handler %q does not support user namespaces with ID-mapped mounts", declared)
 	}
 	if !found {
 		return "", errors.New("user namespace: no OCI runtime of this node's container runtime supports user namespaces with ID-mapped mounts (runc does from 1.2)")
