@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -138,7 +139,10 @@ func (n *edgeNode) ReloadTlsCert(context.Context, *wkt.Empty) (*wkt.Empty, error
 
 func (n *edgeNode) setFail(v bool) { n.mu.Lock(); n.fail = v; n.mu.Unlock() }
 
-// start runs the server on what the file store holds; again: a restart.
+// start runs the server on what the file store holds; again: a restart. The port is
+// taken again when the server cannot open it: another test of the package, running at
+// the same time, may have taken the number for TCP between closing it below and the
+// server opening it.
 func (n *edgeNode) start(t *testing.T) {
 	t.Helper()
 	n.mu.Lock()
@@ -151,25 +155,36 @@ func (n *edgeNode) start(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var taken error
+	for range 20 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := l.Addr().String()
+		l.Close()
+		srv, err := server.NewServer(server.Config{
+			OriginURL: "http://127.0.0.1:1", InsecureListenAddr: "127.0.0.1:0", SecureListenAddr: addr, HTTP3ListenAddr: "127.0.0.1:0",
+			FileDir: root, ServerCertFile: edgecertificate.FileName("site"), ServerKeyFile: edgecertificate.FileName("site"),
+		}, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		err = srv.Start(ctx)
+		if err == nil {
+			n.addr, n.srv = addr, srv
+			t.Cleanup(cancel)
+			n.stop = cancel
+			return
+		}
+		cancel()
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatalf("the server does not start: %v", err)
+		}
+		taken = err
 	}
-	n.addr = l.Addr().String()
-	l.Close()
-	n.srv, err = server.NewServer(server.Config{
-		OriginURL: "http://127.0.0.1:1", InsecureListenAddr: "127.0.0.1:0", SecureListenAddr: n.addr, HTTP3ListenAddr: "127.0.0.1:0",
-		FileDir: root, ServerCertFile: edgecertificate.FileName("site"), ServerKeyFile: edgecertificate.FileName("site"),
-	}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	n.stop = cancel
-	if err := n.srv.Start(ctx); err != nil {
-		t.Fatalf("the server does not start: %v", err)
-	}
+	t.Fatalf("no port the server could open: %v", taken)
 }
 
 // serves returns the serial number of the certificate a TLS client gets.

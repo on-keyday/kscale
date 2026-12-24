@@ -33,14 +33,30 @@ func startAgent(t *testing.T, dir string, after time.Duration) (d *dataplane.Det
 	return d, svc, func() { cancel(); ctrl.Stop() }
 }
 
+// freePort returns a number the dns server can open for UDP and for TCP: it listens
+// both while holding them, and takes another number when TCP is taken. The gap between
+// closing them and the server opening them again remains: another test may take the
+// number there.
 func freePort(t *testing.T) uint32 {
 	t.Helper()
-	c, err := net.ListenPacket("udp", ":0")
-	if err != nil {
-		t.Fatal(err)
+	var err error
+	for range 20 {
+		var u net.PacketConn
+		if u, err = net.ListenPacket("udp", ":0"); err != nil {
+			t.Fatal(err)
+		}
+		port := uint32(u.LocalAddr().(*net.UDPAddr).Port)
+		var l net.Listener
+		if l, err = net.Listen("tcp", fmt.Sprintf(":%d", port)); err != nil {
+			u.Close()
+			continue // another test has this number for TCP
+		}
+		l.Close()
+		u.Close()
+		return port
 	}
-	defer c.Close()
-	return uint32(c.LocalAddr().(*net.UDPAddr).Port)
+	t.Fatalf("no port was free for UDP and TCP both: %v", err)
+	return 0
 }
 
 // lookup asks for name's A records and returns the answers' text.
