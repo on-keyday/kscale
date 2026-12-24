@@ -49,13 +49,20 @@ type NodeFileContent interface {
 // store rather than copied from a DTO field. A re-push is harmless: it changes nothing
 // on a node that has the files.
 //
-// Every check, the nodes are pushed again, which finds a file that was removed or edited
-// on the node since: it is sent again, and the log says so (a node that cannot be
-// repaired has the error in its status). It also tries a failed push again. Left out are
-// a node whose agent predates HasFile, which would be sent every file, and one with two
-// entries for a save_as, where each push may replace the file with the other entry's.
-// So whatever else writes a declared file (dp-file send, acme obtain, an agent of
-// another app that shares the file store) is undone by the next check.
+// Two entries that name the same save_as on a node are resolved as everywhere else in
+// this package: the one with the more specific node selector applies. Two equally specific
+// ones that differ, and an entry for a file that an edge_certificate keeps on the node, are
+// an error of that file alone (nodeFilesFor): it is left as it is, the others are
+// delivered.
+//
+// Every times.Check, the nodes are pushed again, which finds a file that was removed or
+// edited on the node since: it is sent again, and the log says so (a node that cannot be
+// repaired has the error in its status). It also tries a failed push again; one that failed
+// because the node did not answer in time (times.Answer) is tried again every times.Retry.
+// Left out is a node whose agent predates HasFile, which would be sent every file.
+// So whatever else writes a declared file is undone by the next check. dp-file send and
+// acme obtain refuse to (FileOwner); an edit on the node, or an agent of another app that
+// shares the file store, is not told.
 //
 // Note: new bytes do NOT reload every consumer.
 // l4lb keeps its loaded objects until the next l4lb_object push finds their content
@@ -82,26 +89,17 @@ type NodeFileContent interface {
 // a reconnect runs an older connection's push and the new one at the same time, and the
 // failure the older one recorded at the generation this push read is not a stale leftover
 // for this push to drop.
-func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broker, files NodeFileContent, status *Status, logger *slog.Logger, check time.Duration) {
+func NodeFile(ctx context.Context, store NodeFileDesired, certs EdgeCertificateDesired, broker *dpbroker.Broker, files NodeFileContent, status *Status, logger *slog.Logger, times NodeFileTimes) {
 	conns := &fileConns{m: map[*peer.Peer]*fileConn{}}
 	q := newPushQueue("node_file", status, store.Generation, func(dpType string, p *peer.Peer) {
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
-		var fails []string
-		targeted := false
+		cn := p.CommonName()
 		conn := conns.of(p)
 		defer conn.pushed.Store(true)
-		c := &nodeFileClient{DataplaneServiceClient: pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger)), conn: conn, logger: logger.With("node", p.CommonName())}
-		for _, item := range store.Desired() {
-			if !nodeFileTargets(broker, item.Node, dpType, p) {
-				continue
-			}
-			targeted = true
-			if err := c.deliver(ctx, item, files); err != nil {
-				logger.Error("reconcile node_file: delivery failed", "node", p.CommonName(), "save_as", item.SaveAs, "cplane_file", item.CplaneFile, "error", err)
-				fails = append(fails, nodeFileFailure(item.SaveAs, err))
-			}
-		}
-		if !targeted {
+		c := &nodeFileClient{DataplaneServiceClient: pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger)), conn: conn, logger: logger.With("node", cn), answer: times.Answer}
+		defer func() { conn.timedOut.Store(c.timedOut) }()
+		declared := nodeFilesFor(store.Desired(), certs.Desired(), dpType, cn)
+		if len(declared) == 0 {
 			// Nothing targets this node (anymore): an outcome recorded for an older set
 			// is stale — replace a failed one with OK instead of leaving its error. The
 			// clear is a compare-and-set on the outcome just read, not a read and then a
@@ -114,9 +112,34 @@ func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broke
 			}
 			return
 		}
-		status.Record("node_file", p.CommonName(), gen, time.Now(), pushFailures(fails))
+		var fails []string
+		for _, name := range slices.Sorted(maps.Keys(declared)) {
+			f := declared[name]
+			err := f.conflict
+			if err == nil { // one declared since this push started
+				err = certificateConflict(f.item, certs.Desired(), dpType)
+			}
+			if err == nil {
+				err = c.deliver(ctx, f.item, files)
+			}
+			if err == nil {
+				continue
+			}
+			logger.Error("reconcile node_file: delivery failed", "node", cn, "save_as", f.item.SaveAs, "cplane_file", f.item.CplaneFile, "error", err)
+			fails = append(fails, nodeFileFailure(f.item.SaveAs, err))
+		}
+		status.Record("node_file", cn, gen, time.Now(), pushFailures(fails))
 	})
 	store.OnChange(func() { broker.ForEachNode(q.Push) })
+	certs.OnChange(func() {
+		// Which node_file entries an edge_certificate stands in the way of may have
+		// changed. Not waited for: it is not the edge_certificate's outcome.
+		broker.ForEachNode(func(dpType string, p *peer.Peer) {
+			if dpbroker.Matches("popcache", dpType) {
+				safe.Go(logger, "node_file-push", func() { q.Push(dpType, p) })
+			}
+		})
+	})
 	broker.OnConnect(q.Push) // converge the (re)connected node to its desired files
 	files.OnUpload(func(name string) {
 		// The staged cplane_file `name` was (re)uploaded; re-push every node with a
@@ -124,7 +147,7 @@ func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broke
 		items := store.Desired()
 		broker.ForEachNode(func(dpType string, p *peer.Peer) {
 			for _, item := range items {
-				if item.CplaneFile == name && nodeFileTargets(broker, item.Node, dpType, p) {
+				if item.CplaneFile == name && nodeFileTargets(item.Node, dpType, p) {
 					q.Push(dpType, p)
 					return
 				}
@@ -132,48 +155,55 @@ func NodeFile(ctx context.Context, store NodeFileDesired, broker *dpbroker.Broke
 		})
 	})
 	safe.Go(logger, "node_file-check", func() {
-		t := time.NewTicker(check)
+		tick := min(times.Check, times.Retry)
+		t := time.NewTicker(tick)
 		defer t.Stop()
+		checked := time.Now()
 		for {
+			var now time.Time
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
+			case now = <-t.C:
+			}
+			all := now.Sub(checked) >= times.Check-tick/2 // ticks are not exact
+			if all {
+				checked = now
 			}
 			conns.retain(func() []*peer.Peer { return broker.List("*") })
-			items := store.Desired()
+			items, held := store.Desired(), certs.Desired()
 			broker.ForEachNode(func(dpType string, p *peer.Peer) {
-				if conns.of(p).checkable() && nodeFilesCheckable(items, func(node string) bool { return nodeFileTargets(broker, node, dpType, p) }) {
-					safe.Go(logger, "node_file-push", func() { q.Push(dpType, p) }) // one that hangs must not hold up the others
+				conn := conns.of(p)
+				if conn.checkable() && (all || conn.timedOut.Load()) && len(nodeFilesFor(items, held, dpType, p.CommonName())) > 0 {
+					conn.goPush(logger, "node_file-push", func() { q.Push(dpType, p) })
 				}
 			})
 		}
 	})
 }
 
-// nodeFilesCheckable reports whether items has entries for a node, no two of them with
-// the same save_as (the agent stores a file under its last path element).
-func nodeFilesCheckable(items []*pbaccess.ResourceNodeFileActionGetResponseDTO, targets func(node string) bool) bool {
-	seen := map[string]bool{}
-	for _, item := range items {
-		if !targets(item.Node) {
-			continue
-		}
-		name := filepath.Base(item.SaveAs)
-		if seen[name] {
-			return false
-		}
-		seen[name] = true
-	}
-	return len(seen) > 0
+// NodeFileTimes is how often NodeFile does what, and how long it waits.
+type NodeFileTimes struct {
+	Check  time.Duration // between two checks of every node
+	Retry  time.Duration // between two pushes to a node that did not answer in time
+	Answer time.Duration // for an answer, the transfer of a content not counted
 }
+
+// minFileRate is the slowest transfer of a content, in bytes per second, that is waited
+// for: 64 MiB, the largest cplane_file by default, in just under 5 minutes (the agent
+// gives up on a request after rpc.DefaultRequestTimeout).
+const minFileRate = 256 << 10
 
 // fileConn is what the pushes on one connection learned about the node.
 type fileConn struct {
 	noHasFile atomic.Bool // the agent predates HasFile
 	pushed    atomic.Bool // a push has finished, so noHasFile is known if it asked
+	timedOut  atomic.Bool // the last push gave up waiting for an answer
+	waiting   atomic.Bool // a request has not been answered (nodeFileClient.call)
+	pushing   atomic.Bool // a push from goPush runs
 	mu        sync.Mutex
 	held      map[string]string // file name -> digest the node had, or was sent, last
+	loaded    map[string]string // edge_certificate: held, when the node last loaded its certificates
 }
 
 // checkable reports whether a push now would send only what the node lacks.
@@ -189,7 +219,42 @@ func (c *fileConn) hold(saveAs, digest string) (before string) {
 	name := filepath.Base(saveAs) // as the agent stores it
 	before = c.held[name]
 	c.held[name] = digest
+	if digest == "" {
+		delete(c.loaded, name) // whatever the node loaded since may be what replaced it
+	}
 	return before
+}
+
+// goPush runs push without waiting for it, unless one it started still runs: a node that
+// hangs neither holds up the others nor collects pushes.
+func (c *fileConn) goPush(logger *slog.Logger, name string, push func()) {
+	if !c.pushing.CompareAndSwap(false, true) {
+		return
+	}
+	safe.Go(logger, name, func() {
+		defer c.pushing.Store(false)
+		push()
+	})
+}
+
+// hasLoaded reports whether the node's last reload succeeded and had all of files (name ->
+// digest).
+func (c *fileConn) hasLoaded(files map[string]string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for name, digest := range files {
+		if c.loaded[name] != digest {
+			return false
+		}
+	}
+	return true
+}
+
+// setLoaded notes what a reload had; nil after one that failed.
+func (c *fileConn) setLoaded(files map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loaded = files
 }
 
 // fileConns keeps a fileConn per connection.
@@ -221,6 +286,44 @@ type nodeFileClient struct {
 	pb.DataplaneServiceClient
 	conn   *fileConn
 	logger *slog.Logger
+	answer time.Duration // NodeFileTimes.Answer; 0: as long as the caller's ctx
+
+	sent     bool // a content was sent
+	timedOut bool // a call ran into answer
+}
+
+// call runs f, a request to the node, and stops waiting after c.answer and the time size
+// bytes may take. The request itself goes on: the node may have it already and act on it
+// whenever it can. So until it is answered, no other one is made on the connection. A file
+// it writes late cannot replace a newer one then, and a node that hangs costs a push one
+// wait, not one for each file.
+//
+// An agent that predates HasFile is waited for without a limit: nothing would tell that a
+// late SendFile did arrive, and it would be sent every file again.
+func (c *nodeFileClient) call(ctx context.Context, size int, f func(context.Context) error) error {
+	if c.answer <= 0 || c.conn.noHasFile.Load() {
+		return f(ctx)
+	}
+	if !c.conn.waiting.CompareAndSwap(false, true) {
+		c.timedOut = true
+		return errors.New("not tried: the node has not answered an earlier request yet")
+	}
+	limit := c.answer + time.Duration(size/minFileRate)*time.Second
+	done := make(chan error, 1)
+	safe.Go(c.logger, "node_file-request", func() {
+		err := errors.New("the request panicked; see the log")
+		defer func() { c.conn.waiting.Store(false); done <- err }()
+		err = f(ctx)
+	})
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		c.timedOut = true
+		return fmt.Errorf("the node did not answer within %s", limit)
+	}
 }
 
 // deliver makes the node hold item's current content as save_as: it asks the node
@@ -228,8 +331,7 @@ type nodeFileClient struct {
 // predates HasFile is sent every file, as before.
 //
 // It asks for one file at a time, right before sending it, not for all of them at the
-// start of the push: two entries may name the same save_as, and then the answer for the
-// second depends on whether the first was sent.
+// start of the push: an answer is about the file as it is then.
 func (c *nodeFileClient) deliver(ctx context.Context, item *pbaccess.ResourceNodeFileActionGetResponseDTO, files NodeFileContent) error {
 	d, err := files.Current(item.CplaneFile)
 	if err != nil {
@@ -243,14 +345,22 @@ func (c *nodeFileClient) deliver(ctx context.Context, item *pbaccess.ResourceNod
 // descriptor.
 func (c *nodeFileClient) put(ctx context.Context, saveAs string, d cplanefile.Descriptor, private bool, read func() ([]byte, cplanefile.Descriptor, error)) error {
 	if !c.conn.noHasFile.Load() {
-		resp, err := c.HasFile(ctx, &pb.DataplaneServiceHasFileRequest{SaveAs: saveAs, Digest: d.Digest, Size: d.Size, Private: private})
+		var resp *pb.DataplaneServiceHasFileResponse
+		err := c.call(ctx, 0, func(ctx context.Context) (err error) {
+			resp, err = c.HasFile(ctx, &pb.DataplaneServiceHasFileRequest{SaveAs: saveAs, Digest: d.Digest, Size: d.Size, Private: private})
+			return err
+		})
 		switch {
 		case err == nil && resp.Present:
 			c.conn.hold(saveAs, d.Digest)
 			return nil
 		case err == nil:
 			if c.conn.hold(saveAs, "") == d.Digest {
-				c.logger.Warn("reconcile: a file on the node was removed or changed there; sending it again", "save_as", saveAs, "digest", d.Digest)
+				log := c.logger
+				if !private { // a digest tells whoever reads the log which nodes share a key
+					log = log.With("digest", d.Digest)
+				}
+				log.Warn("reconcile: a file on the node was removed or changed there; sending it again", "save_as", saveAs)
 			}
 		case !isUnimplemented(err):
 			return fmt.Errorf("ask the node for the file: %w", err)
@@ -262,18 +372,21 @@ func (c *nodeFileClient) put(ctx context.Context, saveAs string, d cplanefile.De
 	if err != nil {
 		return err
 	}
-	if _, err := c.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: saveAs, SaveAs: saveAs, Content: content, Digest: d.Digest, Private: private}); err != nil {
+	err = c.call(ctx, len(content), func(ctx context.Context) error {
+		_, err := c.SendFile(ctx, &pb.DataplaneServiceSendFileRequest{FileName: saveAs, SaveAs: saveAs, Content: content, Digest: d.Digest, Private: private})
+		return err
+	})
+	if err != nil {
 		return err
 	}
+	c.sent = true
 	c.conn.hold(saveAs, d.Digest)
 	return nil
 }
 
-// nodeFileTargets reports whether a node_file selector targets p. Besides the per-node
-// reconcile selectors it accepts "*/*", which broker.ResolveAll (what the change path
-// used before pushes were per node) treats as every node.
-func nodeFileTargets(broker *dpbroker.Broker, selector, dpType string, p *peer.Peer) bool {
-	return selector == "*/*" || broker.MatchSpecificity(selector, dpType, p) > 0
+// nodeFileTargets reports whether a node_file selector targets p.
+func nodeFileTargets(selector, dpType string, p *peer.Peer) bool {
+	return nodeFileSpecificity(selector, dpType, p.CommonName()) > 0
 }
 
 // How much of a push's failures the recorded outcome spells out: nodeFileErrEntries named

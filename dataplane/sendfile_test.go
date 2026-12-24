@@ -57,6 +57,10 @@ func TestSendFileDigest(t *testing.T) {
 			t.Errorf("content v2 with digest %q was accepted", digest)
 		}
 	}
+	// The error does not carry the digest of a key.
+	if _, err := s.SendFile(t.Context(), &pb.DataplaneServiceSendFileRequest{SaveAs: "a", Content: []byte("v2"), Digest: digestOf("v3"), Private: true}); err == nil || strings.Contains(err.Error(), "sha256") {
+		t.Errorf("a private file with another digest: %v", err)
+	}
 	entries, err := os.ReadDir(s.fileDir)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("file store = %v, %v; want only a", entries, err)

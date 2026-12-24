@@ -91,12 +91,14 @@ type edgeNode struct {
 	dir  string
 	addr string
 
-	mu   sync.Mutex
-	srv  *server.Server
-	stop context.CancelFunc
-	fail bool // the connection breaks before a file is written (dataplane writes it whole or not at all)
-	bad  bool // the TLS reload fails
-	sent int  // files received
+	mu      sync.Mutex
+	srv     *server.Server
+	stop    context.CancelFunc
+	fail    bool // the connection breaks before a file is written (dataplane writes it whole or not at all)
+	bad     bool // the TLS reload fails
+	sent    int  // files received
+	reloads int
+	hang    chan struct{} // HasFile waits for it to close
 }
 
 func (n *edgeNode) SendFile(_ context.Context, req *pb.DataplaneServiceSendFileRequest) (*wkt.Empty, error) {
@@ -119,6 +121,12 @@ func (n *edgeNode) HasFile(_ context.Context, req *pb.DataplaneServiceHasFileReq
 	if !req.Private {
 		return nil, errors.New("a key asked for as an ordinary file")
 	}
+	n.mu.Lock()
+	hang := n.hang
+	n.mu.Unlock()
+	if hang != nil {
+		<-hang
+	}
 	b, err := os.ReadFile(filepath.Join(n.dir, req.SaveAs))
 	return &pb.DataplaneServiceHasFileResponse{Present: err == nil && cplanefile.Digest(b) == req.Digest && int64(len(b)) == req.Size}, nil
 }
@@ -128,6 +136,7 @@ func (n *edgeNode) sends() int { n.mu.Lock(); defer n.mu.Unlock(); return n.sent
 func (n *edgeNode) ReloadTlsCert(context.Context, *wkt.Empty) (*wkt.Empty, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.reloads++
 	if n.bad {
 		return nil, errors.New("other.crt is missing")
 	}
@@ -136,6 +145,8 @@ func (n *edgeNode) ReloadTlsCert(context.Context, *wkt.Empty) (*wkt.Empty, error
 	}
 	return &wkt.Empty{}, n.srv.ReloadTlsCert()
 }
+
+func (n *edgeNode) reloaded() int { n.mu.Lock(); defer n.mu.Unlock(); return n.reloads }
 
 func (n *edgeNode) setFail(v bool) { n.mu.Lock(); n.fail = v; n.mu.Unlock() }
 
@@ -321,4 +332,68 @@ func TestEdgeCertificateWithheld(t *testing.T) {
 	if errs := status.ErrorsForNode(cn); len(errs) != 0 {
 		t.Errorf("the node would not be started: %v", errs)
 	}
+}
+
+// A node reloads its certificates after it was sent one, after a connect and after a
+// reload that failed, not at every check. One that hangs does not hold up the others.
+func TestEdgeCertificateReloadsWhenNeeded(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	b, status := dpbroker.New(), NewStatus()
+	store := edgecertificate.New()
+	issuer := &clockIssuer{now: time.Now()}
+	EdgeCertificates(t.Context(), edgecertificate.NewRenewer(store, issuer, logger), b, status, logger, 10*time.Millisecond, 20*time.Millisecond)
+	if err := issuer.Order(edgecertificate.Spec{Domains: []string{"www.example.com"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Apply(t.Context(), &pbaccess.ResourceEdgeCertificateActionApplyArgsDTO{Name: "site", Domains: []string{"www.example.com"}, CaDirUrl: "https://ca.example/dir"}); err != nil {
+		t.Fatal(err)
+	}
+	connect := func(n *edgeNode, cn string) {
+		servePeer(t, b, "popcache", cn, func(mgr *rpc.RPCManager) {
+			pb.RegisterDataplaneServiceServer(mgr, n)
+			pb.RegisterPopcacheControlServiceServer(mgr, n)
+		})
+	}
+	const cn1, cn2 = "p1.popcache.example", "p2.popcache.example"
+	p1, p2 := &edgeNode{dir: t.TempDir()}, &edgeNode{dir: t.TempDir()}
+	settled := func(when string, n *edgeNode, want int) {
+		t.Helper()
+		time.Sleep(150 * time.Millisecond) // several checks
+		if got := n.reloaded(); got != want {
+			t.Fatalf("%s: %d reloads, want %d", when, got, want)
+		}
+	}
+	connect(p1, cn1)
+	settled("sent on connect", p1, 1)
+	connect(p1, cn1)
+	settled("a reconnect that sends nothing", p1, 2)
+	file := filepath.Join(p1.dir, edgecertificate.FileName("site"))
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the check repairs the file", func() bool { return p1.sends() == 2 })
+	settled("repaired", p1, 3)
+
+	p1.mu.Lock()
+	p1.bad = true
+	p1.mu.Unlock()
+	connect(p1, cn1)
+	eventually(t, "a failed reload is tried again", func() bool { return p1.reloaded() >= 6 })
+	p1.mu.Lock()
+	p1.bad = false
+	p1.mu.Unlock()
+	eventually(t, "the reload succeeds", func() bool { return len(status.WithheldOn(EdgeCertificateResource, cn1)) == 0 })
+	settled("after the reload that succeeded", p1, p1.reloaded())
+
+	connect(p2, cn2)
+	hang := make(chan struct{})
+	defer close(hang)
+	p1.mu.Lock()
+	p1.hang = hang
+	p1.mu.Unlock()
+	time.Sleep(50 * time.Millisecond) // a check of p1 hangs now
+	if err := os.Remove(filepath.Join(p2.dir, edgecertificate.FileName("site"))); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "p2 is repaired while p1 hangs", func() bool { return p2.sends() == 2 })
 }

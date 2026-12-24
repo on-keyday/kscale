@@ -128,6 +128,9 @@ func (s *dpService) SendFile(ctx context.Context, req *pb.DataplaneServiceSendFi
 		if err != nil {
 			return nil, err
 		}
+		if got != want && req.Private { // the error reaches logs and the node's status
+			return nil, fmt.Errorf("dataplane: file %q: the content received (%d bytes) is not what its digest says; the file is left as it was", name, len(req.Content))
+		}
 		if got != want {
 			return nil, fmt.Errorf("dataplane: file %q: the content received (%d bytes) is %s%x, not %s; the file is left as it was", name, len(req.Content), digestPrefix, got, req.Digest)
 		}

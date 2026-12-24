@@ -50,6 +50,9 @@ type Handlers struct {
 	// ManagedBy returns the edge_certificate declared for these domains and CA, or
 	// "". Obtain and DeleteCert refuse those.
 	ManagedBy func(domains []string, caDirURL string) string
+	// FileOwner returns the declaration that keeps the file on the node, or "". Obtain
+	// refuses to write those: the declaration's next check would undo it.
+	FileOwner func(commonName, file string) string
 }
 
 var _ pb.AcmeServiceServer = (*Handlers)(nil)
@@ -66,12 +69,7 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 			return nil, fmt.Errorf("acme obtain %s: edge_certificate %s obtains and renews this certificate (see its last_error; delete and apply it to try again at once)", req.Domain, name)
 		}
 	}
-	res, err := h.getCertificate(ctx, domains, req)
-	if err != nil {
-		return nil, err
-	}
-
-	// Distribute the obtained cert/key to every popcache node over the transport. Written
+	// The obtained cert/key go to every popcache node over the transport, written
 	// to the data directory ROOT — NOT an "acme/" subdir, which the agent doesn't create
 	// and popcache doesn't look in. Named "<domain>.crt"/".key" after the first (sanitized)
 	// domain ("*" isn't filename-safe).
@@ -88,6 +86,20 @@ func (h *Handlers) Obtain(ctx context.Context, req *pbaccess.ResourceAcmeActionO
 				break
 			}
 		}
+	}
+	// Before the order: a CA limits how many it takes.
+	if h.FileOwner != nil {
+		for _, p := range h.Broker.List("popcache") {
+			for _, name := range []string{certName, keyName} {
+				if owner := h.FileOwner(p.CommonName(), name); owner != "" {
+					return nil, fmt.Errorf("acme obtain %s: %s on %s is declared by %s, whose next check would undo this; change or delete that first", req.Domain, name, p.CommonName(), owner)
+				}
+			}
+		}
+	}
+	res, err := h.getCertificate(ctx, domains, req)
+	if err != nil {
+		return nil, err
 	}
 	peers := h.Broker.List("popcache")
 	var distributed, failed []string

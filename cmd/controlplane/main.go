@@ -782,6 +782,10 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}})
 	nodeFileStore := stores.nodeFile
 	service.RegisterNodeFile(mgr, gd, nodeFileStore)
+	// What writes files on the nodes on request (dp-file, acme) leaves the declared ones alone.
+	fileOwner := func(commonName, file string) string {
+		return reconcile.FileOwner(broker, nodeFileStore, edgeCertStore, commonName, file)
+	}
 	// container: declarative container workloads reconciled to nodes over CRI. The
 	// store is live (admin CRUD) now; the reconcile consumer lands with the workload
 	// dp_type agent (reconcile/container.go).
@@ -887,7 +891,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	service.RegisterBootstrapToken(mgr, gd, &bootstraptoken.Handlers{Generate: caObj.GenerateBootstrapToken, Tokens: caObj.ListBootstrapTokens, Token: caObj.BootstrapToken, RevokeToken: caObj.RevokeBootstrapToken, Domain: demo.Domain, CAPin: func() string { return caObj.CAInfo().PublicKeyPin }})
 	// acme: obtain Let's Encrypt certs via DNS-01 (fanned to the dns dataplane) and
 	// distribute to popcache over the transport.
-	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx, SiteUses: edgeSiteStore.UsesFiles, ManagedBy: edgeCertStore.ManagedBy})
+	service.RegisterAcme(mgr, gd, &acme.Handlers{CA: caObj, Broker: broker, Logger: logger, Ctx: ctx, SiteUses: edgeSiteStore.UsesFiles, ManagedBy: edgeCertStore.ManagedBy, FileOwner: fileOwner})
 
 	// Vip's desired-state store is shared with the reconcile loop (M3); its status
 	// (applied_on) is observed from the actual VIP set the dataplane reports.
@@ -1027,7 +1031,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		}
 		return users
 	}})
-	service.RegisterDpFile(mgr, gd, &dpfile.Handlers{Broker: broker, CplaneFiles: cplaneFiles, Logger: logger})
+	service.RegisterDpFile(mgr, gd, &dpfile.Handlers{Broker: broker, CplaneFiles: cplaneFiles, Logger: logger, Owner: fileOwner})
 	service.RegisterStats(mgr, gd, &stats.Handlers{Cache: statCache, Broker: broker, Logger: logger, SelfGatherer: cpMetrics})
 	service.RegisterLogs(mgr, gd, &logs.Handlers{Broker: broker, Logger: logger, ResolveAgent: agents.Resolve, ListAgents: agents.List})
 	service.RegisterMonitorChat(mgr, gd, &monitorchat.Handlers{Logger: logger, ResolveAgent: agents.Resolve, ListAgents: agents.List})
@@ -1158,7 +1162,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Reconcile desired node files: ship each declared cplane_file to its node as save_as,
 	// unless the node holds that content already
 	// (the declarative counterpart of the imperative dp-file send).
-	reconcile.NodeFile(ctx, nodeFileStore, broker, cplaneFiles, reconcileStatus, logger, fileCheckInterval)
+	reconcile.NodeFile(ctx, nodeFileStore, edgeCertStore, broker, cplaneFiles, reconcileStatus, logger,
+		reconcile.NodeFileTimes{Check: fileCheckInterval, Retry: 30 * time.Second, Answer: time.Minute})
 	// Reconcile desired containers onto workload nodes via WorkloadService.ApplyContainers
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
 	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,

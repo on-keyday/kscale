@@ -18,6 +18,7 @@ import (
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/service/cplanefile"
+	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/nodefile"
 )
 
@@ -116,7 +117,7 @@ func nodeFileHarness(t *testing.T) (*nodefile.Handlers, *fakeCPFiles, *fakeFileN
 	node := &fakeFileNode{sent: map[string]int{}, held: map[string]string{}}
 	var nodeCN string
 	b.OnConnect(func(_ string, p *peer.Peer) { nodeCN = p.CommonName() })
-	NodeFile(t.Context(), store, b, cp, status, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour)
+	NodeFile(t.Context(), store, edgecertificate.New(), b, cp, status, slog.New(slog.NewTextHandler(io.Discard, nil)), fileTimes(time.Hour))
 	serveL4lb(t, b, "s1.l4lb.dp.system.kscale.local", node)
 	if nodeCN == "" {
 		t.Fatal("the node never connected")

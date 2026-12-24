@@ -743,7 +743,7 @@ resources:
     # SendFiles it to each node that does not hold it as save_as, on change + on node connect (content sourced
     # from the CP store, not a DTO field, so the generated field-copy emitter can't do it).
     - name: node_file
-      description: A file that should exist on a dataplane node (declarative; shipped from the CP file store)
+      description: A file that should exist on a dataplane node (declarative; shipped from the CP file store; whether its reader loaded it is not known here)
       command_name: node-file
       kind: resource
       rpc_service: true

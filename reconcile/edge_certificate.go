@@ -43,7 +43,9 @@ type EdgeCertificateSource interface {
 // every check all of them again, which finds a file removed or edited on the node. A
 // file the node holds already is not sent (nodeFileClient.put). An agent that predates
 // HasFile is sent all of them on each push, the tick's included, and is left out of the
-// check. After a push the node reloads its TLS certificates.
+// check. The node reloads its TLS certificates after a push that sent it a file, and
+// otherwise only if it has not loaded what it holds on this connection: the first push
+// after a connect (the file may have come another way), and after a reload that failed.
 //
 // A failed reload is recorded as withheld, not as a failed push: the files are on
 // the node, and the reload also fails when popcache_config or an edge_site names
@@ -64,7 +66,7 @@ func EdgeCertificates(ctx context.Context, src EdgeCertificateSource, broker *dp
 		if err != nil {
 			withheld[EdgeCertificateUnread] = err.Error()
 		}
-		delivered := false
+		delivered := map[string]string{} // name -> digest
 		conn := conns.of(p)
 		defer conn.pushed.Store(true)
 		streams := rpc.NewTrsfStreamSource(p.Streams(), logger)
@@ -75,12 +77,14 @@ func EdgeCertificates(ctx context.Context, src EdgeCertificateSource, broker *dp
 				errs = append(errs, fmt.Errorf("%s: %w", f.Name, err))
 				continue
 			}
-			delivered = true
+			delivered[f.Name] = d.Digest
 		}
-		if delivered {
+		if len(delivered) > 0 && (c.sent || !conn.hasLoaded(delivered)) {
 			if _, err := pb.NewPopcacheControlServiceClient(streams).ReloadTlsCert(ctx, &wkt.Empty{}); err != nil {
 				withheld[EdgeCertificateReload] = err.Error()
+				delivered = nil
 			}
+			conn.setLoaded(delivered)
 		}
 		err = errors.Join(errs...)
 		if err != nil {
@@ -91,20 +95,17 @@ func EdgeCertificates(ctx context.Context, src EdgeCertificateSource, broker *dp
 	})
 	// Each node on its own: one that hangs must not keep a renewed certificate from
 	// the others.
-	pushAll := func(due func(p *peer.Peer) bool) {
+	src.OnChange(func() {
 		var wg sync.WaitGroup
 		for _, p := range broker.List("popcache") {
-			if due(p) {
-				wg.Add(1)
-				safe.Go(logger, EdgeCertificateResource+"-push", func() {
-					defer wg.Done()
-					q.Push("popcache", p)
-				})
-			}
+			wg.Add(1)
+			safe.Go(logger, EdgeCertificateResource+"-push", func() {
+				defer wg.Done()
+				q.Push("popcache", p)
+			})
 		}
 		wg.Wait()
-	}
-	src.OnChange(func() { pushAll(func(*peer.Peer) bool { return true }) })
+	})
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpbroker.Matches("popcache", dpType) {
 			q.Push(dpType, p)
@@ -120,14 +121,16 @@ func EdgeCertificates(ctx context.Context, src EdgeCertificateSource, broker *dp
 				return
 			case now := <-t.C:
 				conns.retain(func() []*peer.Peer { return broker.List("popcache") })
-				all := now.Sub(checked) >= check
+				all := now.Sub(checked) >= check-tick/2 // ticks are not exact
 				if all {
 					checked = now
 				}
-				pushAll(func(p *peer.Peer) bool {
-					cn := p.CommonName()
-					return all && conns.of(p).checkable() || status.NodeError(EdgeCertificateResource, cn) != nil || len(status.WithheldOn(EdgeCertificateResource, cn)) > 0
-				})
+				for _, p := range broker.List("popcache") {
+					conn, cn := conns.of(p), p.CommonName()
+					if all && conn.checkable() || status.NodeError(EdgeCertificateResource, cn) != nil || len(status.WithheldOn(EdgeCertificateResource, cn)) > 0 {
+						conn.goPush(logger, EdgeCertificateResource+"-push", func() { q.Push("popcache", p) })
+					}
+				}
 			}
 		}
 	})

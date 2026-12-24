@@ -21,19 +21,42 @@ type Handlers struct {
 	Broker      *dpbroker.Broker
 	CplaneFiles *cplanefile.Store
 	Logger      *slog.Logger
+	// Owner returns the declaration that keeps the file on the node, or "". Send and
+	// Delete refuse those: the declaration's next check would undo them.
+	Owner func(commonName, file string) string
 }
 
 var _ pb.DpFileServiceServer = (*Handlers)(nil)
 
 func (h *Handlers) client(commonName string) (pb.DataplaneServiceClient, error) {
+	c, _, err := h.resolve(commonName)
+	return c, err
+}
+
+// clientToChange is client for a call that changes file on the node.
+func (h *Handlers) clientToChange(commonName, file string) (pb.DataplaneServiceClient, error) {
+	c, cn, err := h.resolve(commonName)
+	if err != nil {
+		return nil, err
+	}
+	if h.Owner != nil {
+		if owner := h.Owner(cn, file); owner != "" {
+			return nil, fmt.Errorf("%s on %s is declared by %s, whose next check would undo this; change or delete that instead", file, cn, owner)
+		}
+	}
+	return c, nil
+}
+
+// resolve returns the client to a connected node and the node's full CommonName.
+func (h *Handlers) resolve(commonName string) (pb.DataplaneServiceClient, string, error) {
 	// Resolve (not Find): accept the same short forms as start/stop/logs — a full CN, a
 	// bare node label ("s1"), or "<dp_type>/<node>" ("popcache/s1") — with Resolve's
 	// not-found / ambiguous errors (single-node only; dp-file ops aren't a fan-out).
 	p, err := h.Broker.Resolve(commonName)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), h.Logger)), nil
+	return pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), h.Logger)), p.CommonName(), nil
 }
 
 func (h *Handlers) List(ctx context.Context, req *pbaccess.ResourceDpFileActionListArgsDTO) (*pbaccess.ResourceDpFileActionListResponseDTO, error) {
@@ -57,7 +80,7 @@ func (h *Handlers) Send(ctx context.Context, req *pbaccess.ResourceDpFileActionS
 	if err != nil {
 		return nil, fmt.Errorf("staged file %q: %w", req.CplaneFile, err)
 	}
-	c, err := h.client(req.CommonName)
+	c, err := h.clientToChange(req.CommonName, req.SaveAs)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +93,7 @@ func (h *Handlers) Send(ctx context.Context, req *pbaccess.ResourceDpFileActionS
 }
 
 func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceDpFileActionDeleteArgsDTO) (*pbaccess.ResourceDpFileActionDeleteResponseDTO, error) {
-	c, err := h.client(req.CommonName)
+	c, err := h.clientToChange(req.CommonName, req.File)
 	if err != nil {
 		return nil, err
 	}

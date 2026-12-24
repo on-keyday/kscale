@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/service/cplanefile"
+	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/nodefile"
 )
 
@@ -86,8 +88,17 @@ type deliveryFixture struct {
 	sent      *sentFiles
 	arrived   *arrivals
 	reconnect func()
-	check     time.Duration // NodeFile's, and its logger; set before reconnect
-	logger    *slog.Logger
+	// Set before reconnect.
+	times        NodeFileTimes
+	logger       *slog.Logger
+	dpType, node string
+	certs        *edgecertificate.Handlers
+	broker       *dpbroker.Broker // the last reconnect's
+}
+
+// fileTimes checks every check; waiting for an answer is not cut short.
+func fileTimes(check time.Duration) NodeFileTimes {
+	return NodeFileTimes{Check: check, Retry: check, Answer: time.Minute}
 }
 
 const deliveryNode = "s1.l4lb.dp.system.kscale.local"
@@ -99,14 +110,15 @@ func newDeliveryFixture(t *testing.T, oldAgent bool) *deliveryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &deliveryFixture{files: files, entries: nodefile.New(), status: NewStatus(), dir: t.TempDir(), arrived: &arrivals{}, check: time.Hour, logger: logger}
+	f := &deliveryFixture{files: files, entries: nodefile.New(), status: NewStatus(), dir: t.TempDir(), arrived: &arrivals{}, times: fileTimes(time.Hour), logger: logger, dpType: "l4lb", node: deliveryNode, certs: edgecertificate.New()}
 	f.sent = &sentFiles{DataplaneServiceServer: dataplane.NewDetached(t.Context(), dataplane.Config{DataDir: t.TempDir(), FileDir: f.dir, App: "l4lb", Hooks: f.arrived}, logger)}
 	f.reconnect = func() {
 		t.Helper()
 		// A broker and loop of its own: what a restarted control plane has.
 		b := dpbroker.New()
-		NodeFile(t.Context(), f.entries, b, files, f.status, f.logger, f.check)
-		servePeer(t, b, "l4lb", deliveryNode, func(mgr *rpc.RPCManager) {
+		NodeFile(t.Context(), f.entries, f.certs, b, files, f.status, f.logger, f.times)
+		f.broker = b
+		servePeer(t, b, f.dpType, f.node, func(mgr *rpc.RPCManager) {
 			if oldAgent {
 				pb.RegisterDataplaneServiceServer(withoutHasFile{mgr}, f.sent)
 			} else {
@@ -241,7 +253,7 @@ func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 func TestNodeFileCheckRepairsTheNode(t *testing.T) {
 	f := newDeliveryFixture(t, false)
 	log := &syncBuffer{}
-	f.check, f.logger = 20*time.Millisecond, slog.New(slog.NewTextHandler(log, nil))
+	f.times, f.logger = fileTimes(20*time.Millisecond), slog.New(slog.NewTextHandler(log, nil))
 	f.upload(t, "a", "a1")
 	f.upload(t, "b", "b1")
 	applyNodeFile(t, f.entries, "a", deliveryNode, "a.bin", "a")
@@ -274,41 +286,258 @@ func TestNodeFileCheckRepairsTheNode(t *testing.T) {
 
 // The check leaves out a node it would send files to every time.
 func TestNodeFileCheckDoesNotResend(t *testing.T) {
-	old := newDeliveryFixture(t, true)
-	old.upload(t, "a", "a1")
-	applyNodeFile(t, old.entries, "a", deliveryNode, "a.bin", "a")
-	twice := newDeliveryFixture(t, false)
-	twice.upload(t, "a", "a1")
-	twice.upload(t, "b", "b1")
-	applyNodeFile(t, twice.entries, "a", deliveryNode, "x", "a")
-	applyNodeFile(t, twice.entries, "b", deliveryNode, "./x", "b")
-	for name, f := range map[string]*deliveryFixture{"an agent without HasFile": old, "two entries for a save_as": twice} {
-		f.check = 10 * time.Millisecond
-		f.reconnect()
-		f.sent.take()
-		time.Sleep(100 * time.Millisecond)
-		if got := f.sent.take(); len(got) != 0 {
-			t.Errorf("%s: the check sent %v", name, got)
+	f := newDeliveryFixture(t, true)
+	f.upload(t, "a", "a1")
+	applyNodeFile(t, f.entries, "a", deliveryNode, "a.bin", "a")
+	f.times = fileTimes(10 * time.Millisecond)
+	f.reconnect()
+	f.sent.take()
+	time.Sleep(100 * time.Millisecond)
+	if got := f.sent.take(); len(got) != 0 {
+		t.Errorf("the check sent %v to an agent without HasFile", got)
+	}
+}
+
+// Two entries for one file, equally specific: that file is left alone and reported, and
+// the check goes on for the others.
+func TestNodeFileTwoEntriesForAFile(t *testing.T) {
+	f := newDeliveryFixture(t, false)
+	f.times = fileTimes(20 * time.Millisecond)
+	for _, name := range []string{"a", "b", "c"} {
+		f.upload(t, name, name+"1")
+	}
+	applyNodeFile(t, f.entries, "a", deliveryNode, "x", "a")
+	applyNodeFile(t, f.entries, "b", deliveryNode, "./x", "b") // the agent stores it as x too
+	applyNodeFile(t, f.entries, "c", deliveryNode, "c.bin", "c")
+	f.reconnect()
+	if got := f.sent.take(); !slices.Equal(got, []string{"c.bin"}) {
+		t.Fatalf("sent %v, want c.bin alone", got)
+	}
+	if errs := f.status.ErrorsForNode(deliveryNode); len(errs) != 1 || !strings.Contains(errs[0], `x: node_file entries ["a" "b"]`) || strings.Contains(errs[0], "c.bin") {
+		t.Fatalf("ErrorsForNode = %v, want one that names x, a and b only", errs)
+	}
+	if err := os.Remove(filepath.Join(f.dir, "c.bin")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the check repairs c.bin", func() bool {
+		b, _ := os.ReadFile(filepath.Join(f.dir, "c.bin"))
+		return string(b) == "c1"
+	})
+	if _, err := f.entries.Delete(t.Context(), &pbaccess.ResourceNodeFileActionDeleteArgsDTO{Name: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	f.sent.take()
+	f.arrived.take()
+	f.expect(t, "one of the two deleted", nil, map[string]string{"x": "a1"})
+}
+
+func TestNodeFilesFor(t *testing.T) {
+	entry := func(name, node, saveAs, file string) *pbaccess.ResourceNodeFileActionGetResponseDTO {
+		return &pbaccess.ResourceNodeFileActionGetResponseDTO{Name: name, Node: node, SaveAs: saveAs, CplaneFile: file}
+	}
+	certs := []*pbaccess.ResourceEdgeCertificateActionGetResponseDTO{{Name: "site"}}
+	const cn = "s1.popcache.example"
+	for name, c := range map[string]struct {
+		items    []*pbaccess.ResourceNodeFileActionGetResponseDTO
+		dpType   string
+		want     string // the entry that applies
+		conflict string
+	}{
+		"every node < type":    {items: []*pbaccess.ResourceNodeFileActionGetResponseDTO{entry("a", "*/*", "x", "1"), entry("b", "popcache/*", "x", "2")}, want: "b"},
+		"type < node":          {items: []*pbaccess.ResourceNodeFileActionGetResponseDTO{entry("b", cn, "x", "2"), entry("a", "popcache/*", "x", "1")}, want: "b"},
+		"* and */* tie":        {items: []*pbaccess.ResourceNodeFileActionGetResponseDTO{entry("b", "*", "x", "2"), entry("a", "*/*", "x", "1")}, want: "a", conflict: `["a" "b"]`},
+		"a tie, the same file": {items: []*pbaccess.ResourceNodeFileActionGetResponseDTO{entry("b", "*", "x", "1"), entry("a", "*", "d/x", "./1")}, want: "a"},
+		"a certificate's":      {items: []*pbaccess.ResourceNodeFileActionGetResponseDTO{entry("a", "*", "edge-cert-site.pem", "1")}, want: "a", conflict: "edge_certificate site"},
+		"no certificate there": {items: []*pbaccess.ResourceNodeFileActionGetResponseDTO{entry("a", "*", "edge-cert-site.pem", "1")}, dpType: "l4lb", want: "a"},
+	} {
+		dpType := c.dpType
+		if dpType == "" {
+			dpType = "popcache"
+		}
+		got := nodeFilesFor(c.items, certs, dpType, cn)
+		if len(got) != 1 {
+			t.Errorf("%s: %d files, want 1", name, len(got))
+		}
+		for _, f := range got {
+			if f.item.Name != c.want || (f.conflict != nil) != (c.conflict != "") || f.conflict != nil && !strings.Contains(f.conflict.Error(), c.conflict) {
+				t.Errorf("%s: entry %s, conflict %v; want %s, %q", name, f.item.Name, f.conflict, c.want, c.conflict)
+			}
 		}
 	}
 }
 
-// Two entries with one save_as: the later one's content stays, also when the node
-// already held it before the push.
-func TestNodeFileDeliverTwoEntriesOneName(t *testing.T) {
+// A node_file entry for the file of an edge_certificate does not touch it, is reported as
+// soon as the certificate is declared, and applies once the certificate is gone.
+func TestNodeFileLeavesAnEdgeCertificateAlone(t *testing.T) {
 	f := newDeliveryFixture(t, false)
+	f.dpType, f.node = "popcache", "p1.popcache.example"
+	f.upload(t, "a", "a1")
+	f.reconnect()
+	applyNodeFile(t, f.entries, "a", f.node, "edge-cert-site.pem", "a")
+	if got := f.sent.take(); len(got) != 1 {
+		t.Fatalf("sent %v, want the file once", got)
+	}
+	if _, err := f.certs.Apply(t.Context(), &pbaccess.ResourceEdgeCertificateActionApplyArgsDTO{Name: "site"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the conflict is reported", func() bool {
+		errs := f.status.ErrorsForNode(f.node)
+		return len(errs) == 1 && strings.Contains(errs[0], "edge_certificate site")
+	})
+	path := filepath.Join(f.dir, "edge-cert-site.pem")
+	if err := os.WriteFile(path, []byte("cert and key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.upload(t, "a", "a2") // pushes the node
+	if b, _ := os.ReadFile(path); string(b) != "cert and key" {
+		t.Fatalf("node_file wrote %q over the certificate", b)
+	}
+	if _, err := f.certs.Delete(t.Context(), &pbaccess.ResourceEdgeCertificateActionDeleteArgsDTO{Name: "site"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "node_file applies again", func() bool {
+		b, _ := os.ReadFile(path)
+		return string(b) == "a2" && len(f.status.ErrorsForNode(f.node)) == 0
+	})
+}
+
+// hanging does not go on with SendFile, or HasFile, until the channel set for it closes.
+type hanging struct {
+	pb.DataplaneServiceServer
+	send, ask atomic.Pointer[chan struct{}]
+	calls     atomic.Int32
+}
+
+func (h *hanging) wait(on *atomic.Pointer[chan struct{}]) {
+	h.calls.Add(1)
+	if ch := on.Load(); ch != nil {
+		<-*ch
+	}
+}
+
+func (h *hanging) SendFile(ctx context.Context, req *pb.DataplaneServiceSendFileRequest) (*wkt.Empty, error) {
+	h.wait(&h.send)
+	return h.DataplaneServiceServer.SendFile(ctx, req)
+}
+
+func (h *hanging) HasFile(ctx context.Context, req *pb.DataplaneServiceHasFileRequest) (*pb.DataplaneServiceHasFileResponse, error) {
+	h.wait(&h.ask)
+	return h.DataplaneServiceServer.HasFile(ctx, req)
+}
+
+// A request the node does not answer ends in the node's status, for every file after one
+// wait. No other is made until it is answered, so that a file it writes late does not
+// replace a newer one; then the push is tried again soon, not at the next check.
+func TestNodeFilePushThatHangs(t *testing.T) {
+	for _, what := range []string{"SendFile", "HasFile"} {
+		t.Run(what, func(t *testing.T) {
+			f := newDeliveryFixture(t, false)
+			h := &hanging{DataplaneServiceServer: f.sent.DataplaneServiceServer}
+			f.sent.DataplaneServiceServer = h
+			const answer = 300 * time.Millisecond
+			f.times = NodeFileTimes{Check: time.Hour, Retry: 20 * time.Millisecond, Answer: answer}
+			names := []string{"a", "b", "c", "d", "e"}
+			for _, name := range names {
+				f.upload(t, name, name+"1")
+				applyNodeFile(t, f.entries, name, deliveryNode, name+".bin", name)
+			}
+			release := make(chan struct{})
+			free := sync.OnceFunc(func() { close(release) })
+			defer free()
+			if what == "SendFile" {
+				h.send.Store(&release)
+			} else {
+				h.ask.Store(&release)
+			}
+			start := time.Now()
+			f.reconnect() // returns after the push
+			if took := time.Since(start); took > 3*answer {
+				t.Errorf("the push took %s, want one wait of %s", took, answer)
+			}
+			errs := f.status.ErrorsForNode(deliveryNode)
+			if len(errs) != 1 || !strings.Contains(errs[0], "the node did not answer within 300ms") || !strings.Contains(errs[0], "e.bin: ") {
+				t.Fatalf("ErrorsForNode = %v, want one with every file", errs)
+			}
+			calls := h.calls.Load()
+			f.upload(t, "a", "a2")
+			time.Sleep(100 * time.Millisecond) // several retries
+			if got := h.calls.Load(); got != calls {
+				t.Fatalf("%d more requests while one is not answered", got-calls)
+			}
+			free()
+			eventually(t, "tried again", func() bool { return len(f.status.ErrorsForNode(deliveryNode)) == 0 })
+			for _, name := range names {
+				want := name + "1"
+				if name == "a" {
+					want = "a2"
+				}
+				if b, _ := os.ReadFile(filepath.Join(f.dir, name+".bin")); string(b) != want {
+					t.Errorf("%s.bin = %q, want %q", name, b, want)
+				}
+			}
+		})
+	}
+}
+
+// An agent without HasFile, which no check reaches, learns too that the certificate a
+// node_file stood behind is gone.
+func TestNodeFileOldAgentConflictClears(t *testing.T) {
+	f := newDeliveryFixture(t, true)
+	f.dpType, f.node = "popcache", "p1.popcache.example"
 	f.upload(t, "a", "a1")
 	f.upload(t, "b", "b1")
-	c := &nodeFileClient{DataplaneServiceClient: localNode{f.sent}, conn: &fileConn{}, logger: slog.New(slog.DiscardHandler)}
+	applyNodeFile(t, f.entries, "a", f.node, "edge-cert-site.pem", "a")
+	applyNodeFile(t, f.entries, "b", f.node, "b.bin", "b") // makes the agent known as an old one
+	if _, err := f.certs.Apply(t.Context(), &pbaccess.ResourceEdgeCertificateActionApplyArgsDTO{Name: "site"}); err != nil {
+		t.Fatal(err)
+	}
+	f.reconnect()
+	if errs := f.status.ErrorsForNode(f.node); len(errs) != 1 {
+		t.Fatalf("ErrorsForNode = %v, want the conflict", errs)
+	}
+	if _, err := f.certs.Delete(t.Context(), &pbaccess.ResourceEdgeCertificateActionDeleteArgsDTO{Name: "site"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the conflict is gone", func() bool { return len(f.status.ErrorsForNode(f.node)) == 0 })
+}
+
+// FileOwner names what would undo a write to a file, by any spelling of its name.
+func TestFileOwner(t *testing.T) {
+	f := newDeliveryFixture(t, false)
+	f.dpType, f.node = "popcache", "p1.popcache.example"
+	f.reconnect()
+	f.upload(t, "a", "a1")
+	applyNodeFile(t, f.entries, "a", "popcache/*", "a.bin", "a")
+	if _, err := f.certs.Apply(t.Context(), &pbaccess.ResourceEdgeCertificateActionApplyArgsDTO{Name: "site"}); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{"a.bin": "node_file a", "x/a.bin": "node_file a", "edge-cert-site.pem": "edge_certificate site", "b.bin": ""} {
+		if got := FileOwner(f.broker, f.entries, f.certs, f.node, file); got != want {
+			t.Errorf("%s: %q, want %q", file, got, want)
+		}
+	}
+	if got := FileOwner(f.broker, f.entries, f.certs, "p2.popcache.example", "a.bin"); got != "" {
+		t.Errorf("a node that is not connected: %q", got)
+	}
+}
+
+// The digest of a file with a key is not logged: it tells which nodes share the key.
+func TestPrivateDigestIsNotLogged(t *testing.T) {
+	f := newDeliveryFixture(t, false)
+	log := &syncBuffer{}
+	c := &nodeFileClient{DataplaneServiceClient: localNode{f.sent}, conn: &fileConn{}, logger: slog.New(slog.NewTextHandler(log, nil))}
+	content := []byte("key")
+	d := cplanefile.Descriptor{Digest: cplanefile.Digest(content), Size: int64(len(content))}
 	for range 2 {
-		for _, src := range []string{"a", "b"} {
-			if err := c.deliver(t.Context(), &pbaccess.ResourceNodeFileActionGetResponseDTO{SaveAs: "x", CplaneFile: src}, f.files); err != nil {
-				t.Fatal(err)
-			}
+		if err := c.put(t.Context(), "k.pem", d, true, func() ([]byte, cplanefile.Descriptor, error) { return content, d, nil }); err != nil {
+			t.Fatal(err)
 		}
-		if b, err := os.ReadFile(filepath.Join(f.dir, "x")); err != nil || string(b) != "b1" {
-			t.Fatalf("x = %q, %v; want the last entry's b1", b, err)
+		if err := os.Remove(filepath.Join(f.dir, "k.pem")); err != nil {
+			t.Fatal(err)
 		}
+	}
+	if got := log.String(); !strings.Contains(got, "k.pem") || strings.Contains(got, "sha256") {
+		t.Fatalf("log = %q, want k.pem named without its digest", got)
 	}
 }
 
