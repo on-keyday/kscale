@@ -272,7 +272,11 @@ func (d *Datapath) reservationLocked(coll *ebpf.Collection, k snatKey, v snatVal
 	if rev == nil {
 		return a, rv, false
 	}
-	for _, a := range d.egressLog.Addrs() {
+	addrs := d.egressLog.Addrs()
+	if d.snat.SNATIP != [4]byte{} { // the log is told of a new one after the old one's sessions went
+		addrs = append(addrs, netip.AddrFrom4(d.snat.SNATIP))
+	}
+	for _, a := range addrs {
 		rk := snatRevKey{RemoteIP: k.RemoteIP, SNATIP: a.As4(), RemotePort: k.RemotePort, SNATPort: v.SNATPort, Proto: k.Proto}
 		if rev.Lookup(rk, &rv) == nil && rv.PodIP == k.PodIP && rv.PodPort == k.PodPort {
 			return a, rv, true

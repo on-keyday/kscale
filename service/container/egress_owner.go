@@ -143,7 +143,7 @@ func egressOwnerLines(q *pb.WorkloadServiceFindEgressSessionsRequest, answers []
 		switch {
 		case !known:
 			found = []string{fmt.Sprintf("no node that answered is known to have sent from %s", q.Addr)}
-		case len(unknown) > 0:
+		case len(unknown) > 0 || len(failed) > 0: // another node may have had the address too
 			found = []string{fmt.Sprintf("no recorded session of a container on %s in that time, but the record is not complete", addr)}
 		default:
 			found = []string{fmt.Sprintf("no container sent from %s in that time", addr)}

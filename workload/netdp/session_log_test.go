@@ -375,6 +375,28 @@ func TestEgressSessionsRecordedBeforeTheyGo(t *testing.T) {
 	}
 }
 
+// A new object leaves from another address than the one before it, and has begun a
+// session by the time the previous address's are ended: that one goes on.
+func TestFirstSessionOfNewAddressStays(t *testing.T) {
+	d, _ := loadLoggedForTest(t)
+	if got := d.egressLog.Addr(); got != nodeIP {
+		t.Fatalf("the log has the address %v, want %v", got, nodeIP)
+	}
+	sendFrom(t, d, loIfindex, podIP, 40001)
+	d.snat.SNATIP = [4]byte{192, 0, 2, 77}
+	if err := writeSNATCfg(d.coll, d.snat); err != nil {
+		t.Fatal(err)
+	}
+	p := sendFrom(t, d, loIfindex, podIP3, 40002)
+	d.recordSNATIPLocked()
+	if n := countEntries(t, d, "netdp_snat"); n != 2 { // and recordMark
+		t.Errorf("%d entries left, want the new address's session and the mark", n)
+	}
+	if again := sendFrom(t, d, loIfindex, podIP3, 40002); again != p {
+		t.Errorf("the session went from port %d to %d", p, again)
+	}
+}
+
 // An agent that keeps no record runs in between on the same table.
 func TestSweptWithoutRecord(t *testing.T) {
 	d, _ := loadLoggedForTest(t)

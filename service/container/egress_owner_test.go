@@ -58,6 +58,8 @@ func TestEgressOwnerLines(t *testing.T) {
 		{"nobody", []egressAnswer{other, known(nil)}, []string{"no container sent from 192.0.2.9:61234 in that time"}},
 		{"not known", []egressAnswer{known([]string{"why"})}, []string{
 			"no recorded session of a container on 192.0.2.9:61234 in that time, but the record is not complete", "n1: UNKNOWN why"}},
+		{"nobody, but a node did not answer", []egressAnswer{known(nil), {node: "n2", err: errors.New("no record")}}, []string{
+			"no recorded session of a container on 192.0.2.9:61234 in that time, but the record is not complete", "n2: ERROR no record"}},
 		{"no such node", []egressAnswer{other, {node: "n2", err: errors.New("no record")}}, []string{
 			"no node that answered is known to have sent from 192.0.2.9", "n2: ERROR no record"}},
 	} {
