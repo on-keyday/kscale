@@ -63,7 +63,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
 	noticeMax := fs.Int("notice-max-bytes", nodewatch.MaxNoticeBytes, "cap on a notice body; keep it under what the --notify-cmd channel accepts. The model's message gets 3/4 of it (notify refuses longer and the model rewrites)")
-	memoryOn := fs.Bool("memory", true, "use the shared agent memory (CP agent_memory): its notes go into every pass's prompt, the model may recall any note and remember/forget agent/ notes, and what changed is sent as a notice")
+	memoryOn := fs.Bool("memory", true, "use the shared agent memory (CP agent_memory): its notes go into the prompt of every pass and chat turn, the model may recall any note and, in a pass, remember/forget agent/ notes, and what changed is sent as a notice")
 	consolidateEvery := fs.Duration("consolidate-every", 24*time.Hour, "run the memory consolidation (show the model every note, part by part, to tidy the agent/ ones against the live state) this often, at most 15m at a time; it sends one notice, also when nothing changed. 0 = never. --memory only")
 	edgeDSN := fs.String("edge-catalog-dsn-file", "", "file holding the request log database DSN of the reqlog_catalog role; when set, the edge pass keeps the attack catalog (notes/ai/2026_12_03_edge_catalog.md). Empty = no edge pass")
 	edgeEvery := fs.Duration("edge-every", time.Hour, "edge pass interval (after a monitoring pass, never alongside one); 0 = never")
@@ -227,6 +227,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return err
 	}
 	chatServer := nodewatch.NewChatServer(chatAgent)
+	if mem != nil {
+		chatServer.UseMemory(mem)
+	}
 
 	// Connection session loop (the resilience the dataplane substrate has and this
 	// agent lacked): connect, expose the tools + served RPC surface over the peer,

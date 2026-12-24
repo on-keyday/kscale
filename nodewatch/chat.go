@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -53,7 +54,9 @@ const (
 	// least-recently-used session is dropped (memory-only, nothing to clean up).
 	maxChatSessions = 8
 	// maxChatMessagesPerSession bounds one history so a long conversation can't
-	// outgrow the model's context window; oldest turns are dropped, system kept.
+	// outgrow the model's context window; oldest turns are dropped, system kept. The
+	// shared memory is in the system message, so it does not add up over the turns: it
+	// takes Memory.PromptBytes of the window at most, about two full tool results.
 	maxChatMessagesPerSession = 40
 )
 
@@ -90,6 +93,16 @@ func NewChatServer(agent *Agent) *ChatServer {
 
 var _ pb.MonitorChatServiceServer = (*ChatServer)(nil)
 
+// UseMemory lets the chat read the shared memory: its notes are in the system message
+// of every turn, as they are at the turn's start, and recall gives the text of those that
+// do not fit. There are no writing tools: a turn holds what probes and request logs
+// returned, which outsiders can shape, and a note goes into the prompt of every later
+// pass. Call it before the first Send.
+func (s *ChatServer) UseMemory(m *Memory) {
+	s.agent.Preamble = m.ChatPromptBlock
+	s.agent.registry.Add(&recallTool{m})
+}
+
 // EventSink receives a turn's streamed ChatEvents — the server-stream surface
 // narrowed to what the chat logic needs, so an in-process frontend (e.g. the
 // nodewatchmock harness) can drive a turn without the RPC stack. The generated
@@ -118,10 +131,13 @@ func (s *ChatServer) SendTo(ctx context.Context, req *pbaccess.ResourceMonitorCh
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 
-	msgs := sess.msgs
+	// The system message is made anew for each turn, for the memory as it is now. In a
+	// copy: a turn that fails leaves the session as it was.
+	msgs := slices.Clone(sess.msgs)
 	if len(msgs) == 0 {
-		msgs = []chatMessage{{Role: "system", Content: s.agent.systemContent(chatSystemPrompt + renderRecipes())}}
+		msgs = make([]chatMessage, 1, 2)
 	}
+	msgs[0] = s.agent.systemMessage(chatSystemPrompt+renderRecipes(), s.agent.preamble(ctx))
 	msgs = append(msgs, chatMessage{Role: "user", Content: "[" + nowStamp() + "] " + req.Message})
 
 	emit := emitTo(sink)

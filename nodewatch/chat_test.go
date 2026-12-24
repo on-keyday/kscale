@@ -337,3 +337,145 @@ func TestSendToInProcessSink(t *testing.T) {
 		t.Fatalf("events = %+v", evs)
 	}
 }
+
+// TestChatMemory: with the shared memory, the system message of every turn holds the
+// notes as they are when the turn starts, once, also after the history was trimmed.
+func TestChatMemory(t *testing.T) {
+	store := newFakeMemory(
+		MemoryEntry{Name: "op/n3-off", Text: "n3 is stopped on purpose"},
+		MemoryEntry{Name: "agent/cache", Text: "low hit rate is known", Writer: "nodewatch"},
+	)
+	model := &captureModel{}
+	s := NewChatServer(NewAgent(model, NewRegistry(), 5, testLogger()))
+	s.UseMemory(newTestMemory(store))
+	last := func() []chatMessage { return model.seen[len(model.seen)-1] }
+
+	send(t, s, "s1", "is n3 down?")
+	sys := last()[0]
+	if sys.Role != "system" || !strings.HasPrefix(sys.Content, chatSystemPrompt+renderRecipes()+"\n") ||
+		!strings.Contains(sys.Content, "- [operator] op/n3-off: n3 is stopped on purpose\n") || !strings.Contains(sys.Content, "low hit rate is known") {
+		t.Fatalf("system message without the notes:\n%s", sys.Content)
+	}
+
+	store.write(MemoryEntry{Name: "op/n3-off", Text: "n3 is back in service"})
+	for range maxChatMessagesPerSession {
+		send(t, s, "s1", "and now?")
+	}
+	if n := len(last()); n < maxChatMessagesPerSession-2 || n > maxChatMessagesPerSession+1 {
+		t.Fatalf("%d messages, want a trimmed history", n)
+	}
+	for i, m := range last() {
+		if (m.Role == "system") != (i == 0) {
+			t.Fatalf("message %d has role %q", i, m.Role)
+		}
+	}
+	sys = last()[0]
+	if !strings.Contains(sys.Content, "n3 is back in service") || strings.Contains(sys.Content, "stopped on purpose") {
+		t.Fatalf("system message not of the memory as it is now:\n%s", sys.Content)
+	}
+}
+
+// TestChatWithoutMemory: the system message is the prompt alone, and there is no recall.
+func TestChatWithoutMemory(t *testing.T) {
+	model := &captureModel{}
+	reg := NewRegistry()
+	s := NewChatServer(NewAgent(model, reg, 5, testLogger()))
+	for range 2 {
+		send(t, s, "s1", "hello")
+		if got := model.seen[len(model.seen)-1][0]; got.Role != "system" || got.Content != chatSystemPrompt+renderRecipes() {
+			t.Fatalf("system message = %+v", got)
+		}
+	}
+	if n := len(reg.specs()); n != 0 {
+		t.Fatalf("%d tools registered", n)
+	}
+}
+
+// TestChatMemoryReadOnly: the chat can recall, and has no tool that writes the memory,
+// not even when the model asks for one.
+func TestChatMemoryReadOnly(t *testing.T) {
+	call := func(name, args string) chatMessage {
+		return chatMessage{Role: "assistant", ToolCalls: []toolCall{{Function: toolCallFunc{Name: name, Arguments: json.RawMessage(args)}}}}
+	}
+	store := newFakeMemory(MemoryEntry{Name: "op/keep", Text: "operator note"}, MemoryEntry{Name: "agent/keep", Text: "agent note"})
+	store.agentOnly = false // the chat itself must refuse, not the CP
+	model := &captureModel{turns: []chatMessage{
+		call("recall", `{"names":["op/keep"]}`),
+		call("remember", `{"name":"op/keep","text":"forged"}`),
+		call("remember", `{"name":"fresh","text":"forged"}`),
+		call("verify", `{"name":"keep","evidence":"recall: it is there"}`),
+		call("forget", `{"name":"keep"}`),
+		{Role: "assistant", Content: "done"},
+	}}
+	reg := NewRegistry()
+	s := NewChatServer(NewAgent(model, reg, 10, testLogger()))
+	s.UseMemory(newTestMemory(store))
+	rev := store.rev
+	send(t, s, "s1", "note this")
+
+	var results []string
+	for _, m := range model.seen[len(model.seen)-1] {
+		if m.Role == "tool" {
+			results = append(results, m.Content)
+		}
+	}
+	if len(results) != 5 || !strings.Contains(results[0], "operator note") {
+		t.Fatalf("tool results = %q", results)
+	}
+	for _, r := range results[1:] {
+		if !strings.Contains(r, "unknown tool") {
+			t.Fatalf("a writing tool ran: %q", r)
+		}
+	}
+	if _, ok := store.get("agent/keep"); !ok || store.rev != rev {
+		t.Fatal("the chat changed the memory")
+	}
+}
+
+// failingMemory is a store the control plane does not answer for.
+type failingMemory struct{ MemoryStore }
+
+func (failingMemory) List(context.Context) ([]MemoryEntry, error) {
+	return nil, errors.New("no answer")
+}
+
+// TestChatMemoryUnavailable: the turn goes on, and the model is told.
+func TestChatMemoryUnavailable(t *testing.T) {
+	model := &captureModel{turns: []chatMessage{{Role: "assistant", Content: "ok"}}}
+	s := NewChatServer(NewAgent(model, NewRegistry(), 5, testLogger()))
+	s.UseMemory(newTestMemory(failingMemory{}))
+	evs := send(t, s, "s1", "hello")
+	if evs[len(evs)-1].Text != "ok" || !strings.Contains(model.seen[0][0].Content, "memory unavailable this run: no answer") {
+		t.Fatalf("events %+v, system message:\n%s", evs, model.seen[0][0].Content)
+	}
+}
+
+// TestChatMemoryShowsWhatAPassSees: of a memory over the budget, the chat gets every
+// note in full that a pass gets, within the same budget.
+func TestChatMemoryShowsWhatAPassSees(t *testing.T) {
+	store := newFakeMemory()
+	for i := range 60 {
+		prefix := agentPrefix
+		if i < 5 {
+			prefix = operatorPrefix
+		}
+		store.write(MemoryEntry{Name: fmt.Sprintf("%snote-%02d", prefix, i), Text: strings.Repeat("words ", 40), Writer: "nodewatch"})
+	}
+	m := newTestMemory(store)
+	pass, chat := m.PromptBlock(context.Background()), m.ChatPromptBlock(context.Background())
+	if len(chat) > m.PromptBytes {
+		t.Fatalf("chat block has %d bytes, over %d", len(chat), m.PromptBytes)
+	}
+	shown := 0
+	for line := range strings.Lines(pass) {
+		if strings.HasPrefix(line, "- [") {
+			shown++
+			if !strings.Contains(chat, line) {
+				t.Errorf("a pass is given this note, the chat is not: %s", line)
+			}
+		}
+	}
+	if shown < 5 || shown == 60 {
+		t.Fatalf("a pass is given %d of 60 notes in full; the test wants a part", shown)
+	}
+}

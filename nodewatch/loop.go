@@ -68,8 +68,8 @@ type Agent struct {
 	modelName string
 	think     bool
 	servedVia string
-	// Preamble, if set, is appended to the system prompt at the start of every run
-	// (the shared memory block, Memory.PromptBlock).
+	// Preamble, if set, is appended to the system prompt at the start of every run and
+	// chat turn (the shared memory block, Memory.PromptBlock or ChatPromptBlock).
 	Preamble func(ctx context.Context) string
 }
 
@@ -123,6 +123,23 @@ func (a *Agent) systemContent(base string) string {
 	return base + fmt.Sprintf("\nRuntime: you are running as the local model %q served via %s%s — a resource-constrained local model, not a large hosted one. Keep your reasoning and output tight, and rely on the tools for facts rather than assuming from prior knowledge.", a.modelName, a.servedVia, mode)
 }
 
+// systemMessage is the system message of a run or chat turn: systemContent, then preamble.
+func (a *Agent) systemMessage(base, preamble string) chatMessage {
+	content := a.systemContent(base)
+	if preamble != "" {
+		content += "\n" + preamble
+	}
+	return chatMessage{Role: "system", Content: content}
+}
+
+// preamble is what Preamble gives now, "" without one.
+func (a *Agent) preamble(ctx context.Context) string {
+	if a.Preamble == nil {
+		return ""
+	}
+	return a.Preamble(ctx)
+}
+
 // Run executes one monitoring pass: the model calls read tools, then notify. It
 // terminates on the first turn with no tool calls (the model's final answer) or when
 // maxSteps is reached. Tool errors are fed back to the model, never fatal.
@@ -132,23 +149,15 @@ func (a *Agent) Run(ctx context.Context) error {
 
 // RunWith is Run with another system and user prompt (the edge pass). The Preamble, if any, follows the system prompt.
 func (a *Agent) RunWith(ctx context.Context, system, user string) error {
-	preamble := ""
-	if a.Preamble != nil {
-		preamble = a.Preamble(ctx)
-	}
-	_, err := a.runWith(ctx, system, user, preamble)
+	_, err := a.runWith(ctx, system, user, a.preamble(ctx))
 	return err
 }
 
 // runWith is RunWith with the text that follows the system prompt given. finished is
 // false when the run used up maxSteps without a final answer.
 func (a *Agent) runWith(ctx context.Context, system, user, preamble string) (finished bool, err error) {
-	content := a.systemContent(system)
-	if preamble != "" {
-		content += "\n" + preamble
-	}
 	msgs := []chatMessage{
-		{Role: "system", Content: content},
+		a.systemMessage(system, preamble),
 		{Role: "user", Content: user},
 	}
 	_, final, _, err := a.runTurn(withCallLog(ctx), msgs, nil)
