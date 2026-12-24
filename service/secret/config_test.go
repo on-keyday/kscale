@@ -141,18 +141,22 @@ func TestRotateByNewName(t *testing.T) {
 }
 
 // TestApplyReplacesUnusableValue: a value no node can use (one restored from the old
-// string form, no longer 16 bytes) is not kept: applying the name makes a new one.
+// string form, no longer 16 bytes) is not kept: applying the name makes a new one, also
+// when every config ID is held. It keeps the ID, as no CID was issued with the old value.
 func TestApplyReplacesUnusableValue(t *testing.T) {
 	s := NewStore()
 	if err := s.Restore(json.RawMessage(`{"k":{"value":"legacy-value","length":16}}`)); err != nil {
 		t.Fatal(err)
 	}
-	_, before := byID(t, s)
 	h := &Handlers{Store: s}
+	for i := range MaxConfigID {
+		apply(t, h, fmt.Sprintf("s%d", i))
+	}
+	id := s.byName["k"].configID
 	apply(t, h, "k")
-	_, after := byID(t, s)
-	if len(after.Key) != quicLBSecretLen || after.ConfigID == before.ConfigID {
-		t.Fatalf("after the apply: %d-byte key, config ID %d (was %d)", len(after.Key), after.ConfigID, before.ConfigID)
+	all, active := byID(t, s)
+	if len(all) != MaxConfigID+1 || len(active.Key) != quicLBSecretLen || active.ConfigID != id {
+		t.Fatalf("after the apply: %d configs, active %d with a %d-byte key; want k's, %d", len(all), active.ConfigID, len(active.Key), id)
 	}
 }
 

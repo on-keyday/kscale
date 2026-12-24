@@ -57,7 +57,9 @@ func Secret(ctx context.Context, store SecretDesired, broker *dpbroker.Broker, s
 // ones first (by config ID) and the active one last. A node that keeps one key
 // (today's l4lb) or that issues only with the active one (popcache) so ends on the
 // active config, and once load balancers keep a key per codepoint, they hold every
-// key before a server switches to the new one.
+// key before a server switches to the new one. The active one also names every config
+// ID, so that the node's checkpoint drops the keys of deleted secrets. With no secret
+// left there is no request: a node keeps the last key until its next connection settles.
 func secretRequests(cfgs []secret.Config) []*pb.DataplaneServiceSyncSecretRequest {
 	sorted := append([]secret.Config(nil), cfgs...)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -67,8 +69,13 @@ func secretRequests(cfgs []secret.Config) []*pb.DataplaneServiceSyncSecretReques
 		return sorted[i].ConfigID < sorted[j].ConfigID
 	})
 	out := make([]*pb.DataplaneServiceSyncSecretRequest, len(sorted))
+	ids := make([]uint32, len(sorted))
 	for i, c := range sorted {
-		out[i] = &pb.DataplaneServiceSyncSecretRequest{SharedSecret: c.Key, ConfigId: uint32(c.ConfigID), AcceptOnly: c.AcceptOnly}
+		ids[i] = uint32(c.ConfigID)
+		out[i] = &pb.DataplaneServiceSyncSecretRequest{SharedSecret: c.Key, ConfigId: ids[i], AcceptOnly: c.AcceptOnly}
+		if !c.AcceptOnly {
+			out[i].ConfigIds = ids // filled: the active one is last
+		}
 	}
 	return out
 }

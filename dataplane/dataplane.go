@@ -1402,6 +1402,9 @@ func (s *dpService) SyncSecret(ctx context.Context, req *pb.DataplaneServiceSync
 			c.Secrets = nil
 		}
 		c.setSecret(cfg)
+		if !cfg.AcceptOnly && len(req.ConfigIds) > 0 {
+			c.keepSecrets(cfg.ConfigID, req.ConfigIds)
+		}
 	})
 }
 

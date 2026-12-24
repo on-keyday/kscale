@@ -108,7 +108,7 @@ type AppliedConfig struct {
 	// Secret is the pre-config-ID form (one key, config 0); readCheckpoint moves
 	// it into Secrets, and it is never written.
 	Secret  *[]byte         `json:"secret,omitempty"`
-	Secrets []AppliedSecret `json:"secrets,omitempty"` // in push order, one entry per config ID, the active one last
+	Secrets []AppliedSecret `json:"secrets,omitempty"` // see setSecret
 	Vips    []AppliedVip    `json:"vips,omitempty"`    // in push order, one entry per VIP, latest push last
 	Dests   *[]AppliedDest  `json:"dests,omitempty"`
 	Remotes *[]AppliedDest  `json:"remotes,omitempty"`
@@ -329,26 +329,40 @@ func fromApplied(ds []AppliedDest) []stat.DestEntry {
 // has one active config, so a replay ends on the config that was active. An
 // accept-only push does not change which config is active: one for the active
 // entry's ID leaves that entry as it is (the push of the new active config that
-// should follow may fail, and the node keeps issuing with the old one).
+// should follow may fail, and the node keeps issuing with the old one). If it has
+// another key, because the ID went to another secret, it is an entry beside the
+// active one, and replaces it at the next active push.
 func (c *AppliedConfig) setSecret(cfg SecretConfig) {
-	if cfg.AcceptOnly {
-		for _, e := range c.Secrets {
-			if e.ConfigID == cfg.ConfigID && !e.AcceptOnly {
-				return
-			}
-		}
-	}
 	secrets := make([]AppliedSecret, 0, len(c.Secrets)+1)
+	add := true
 	for _, e := range c.Secrets {
-		if e.ConfigID == cfg.ConfigID {
-			continue
-		}
-		if !cfg.AcceptOnly {
+		switch {
+		case e.ConfigID == cfg.ConfigID:
+			if e.AcceptOnly || !cfg.AcceptOnly {
+				continue
+			}
+			add = !bytes.Equal(e.Key, cfg.Key)
+		case !cfg.AcceptOnly && !e.AcceptOnly:
+			if slices.ContainsFunc(c.Secrets, func(o AppliedSecret) bool { return o.AcceptOnly && o.ConfigID == e.ConfigID }) {
+				continue
+			}
 			e.AcceptOnly = true
 		}
 		secrets = append(secrets, e)
 	}
-	c.Secrets = append(secrets, AppliedSecret{ConfigID: cfg.ConfigID, Key: append([]byte(nil), cfg.Key...), AcceptOnly: cfg.AcceptOnly})
+	if add {
+		secrets = append(secrets, AppliedSecret{ConfigID: cfg.ConfigID, Key: append([]byte(nil), cfg.Key...), AcceptOnly: cfg.AcceptOnly})
+	}
+	c.Secrets = secrets
+}
+
+// keepSecrets drops the keys of the config IDs that are neither active nor in ids: the
+// control plane no longer has them (their secrets were deleted). It makes a new slice, as
+// removeVip does.
+func (c *AppliedConfig) keepSecrets(active uint8, ids []uint32) {
+	c.Secrets = slices.DeleteFunc(slices.Clone(c.Secrets), func(e AppliedSecret) bool {
+		return e.ConfigID != active && !slices.Contains(ids, uint32(e.ConfigID))
+	})
 }
 
 func (c *AppliedConfig) setVip(vip netip.Addr, icmpEcho bool) {

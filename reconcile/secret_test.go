@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"testing"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -45,6 +47,12 @@ func TestSecretRequestsAcceptOnlyFirst(t *testing.T) {
 		}
 		if i > 0 && !last && reqs[i-1].ConfigId > r.ConfigId {
 			t.Fatal("accept-only configs not in config ID order")
+		}
+	}
+	for i, r := range reqs {
+		named := slices.Sorted(slices.Values(r.ConfigIds))
+		if last := i == len(reqs)-1; (last && !slices.Equal(named, slices.Sorted(maps.Keys(seen)))) || (!last && named != nil) {
+			t.Fatalf("request %d names the config IDs %v; want all of them in the last request only", i, named)
 		}
 	}
 	if got := reqs[len(reqs)-1].ConfigId; got != uint32(active.ConfigID) {

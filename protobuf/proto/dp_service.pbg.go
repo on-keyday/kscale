@@ -3866,9 +3866,10 @@ func (p *DataplaneServiceUpdateRemoteRequest) Append(w []byte) ([]byte, error) {
 }
 
 type DataplaneServiceSyncSecretRequest struct {
-	SharedSecret []byte `json:"shared_secret,omitempty"`
-	ConfigId     uint32 `json:"config_id,omitempty"`
-	AcceptOnly   bool   `json:"accept_only,omitempty"`
+	SharedSecret []byte   `json:"shared_secret,omitempty"`
+	ConfigId     uint32   `json:"config_id,omitempty"`
+	AcceptOnly   bool     `json:"accept_only,omitempty"`
+	ConfigIds    []uint32 `json:"config_ids,omitempty"`
 }
 
 func (p *DataplaneServiceSyncSecretRequest) Read(data io.Reader) error {
@@ -3900,6 +3901,25 @@ func (p *DataplaneServiceSyncSecretRequest) Read(data io.Reader) error {
 				return fmt.Errorf("field AcceptOnly unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.AcceptOnly = (*val).Value != 0
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ConfigIds unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				packedData := *val
+				for len(packedData) > 0 {
+					var subVal wire.Varint
+					pRem, err := subVal.Decode(packedData)
+					if err != nil {
+						return err
+					}
+					var tmp uint32
+					tmp = uint32(subVal.Value)
+					p.ConfigIds = append(p.ConfigIds, tmp)
+					packedData = pRem
+				}
+			}
 		default:
 			// skip unknown
 		}
@@ -3935,6 +3955,25 @@ func (p *DataplaneServiceSyncSecretRequest) ReadBuffer(data *bytes.Reader) error
 				return fmt.Errorf("field AcceptOnly unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.AcceptOnly = (*val).Value != 0
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ConfigIds unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				packedData := *val
+				for len(packedData) > 0 {
+					var subVal wire.Varint
+					pRem, err := subVal.Decode(packedData)
+					if err != nil {
+						return err
+					}
+					var tmp uint32
+					tmp = uint32(subVal.Value)
+					p.ConfigIds = append(p.ConfigIds, tmp)
+					packedData = pRem
+				}
+			}
 		default:
 			// skip unknown
 		}
@@ -3967,6 +4006,25 @@ func (p *DataplaneServiceSyncSecretRequest) Decode(data []byte) error {
 				return fmt.Errorf("field AcceptOnly unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.AcceptOnly = (*val).Value != 0
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ConfigIds unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				packedData := *val
+				for len(packedData) > 0 {
+					var subVal wire.Varint
+					pRem, err := subVal.Decode(packedData)
+					if err != nil {
+						return err
+					}
+					var tmp uint32
+					tmp = uint32(subVal.Value)
+					p.ConfigIds = append(p.ConfigIds, tmp)
+					packedData = pRem
+				}
+			}
 		default:
 			// skip unknown
 		}
@@ -4008,6 +4066,26 @@ func (p *DataplaneServiceSyncSecretRequest) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(4)
+	if len(p.ConfigIds) > 0 {
+		buf := make([]byte, 0)
+		for _, v := range p.ConfigIds {
+			{
+				tmp := wire.Varint{Value: uint64(v)}
+				if appendTmp, err := tmp.Append(buf); err != nil {
+					return err
+				} else {
+					buf = appendTmp
+				}
+			}
+		}
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(buf))})
+		field.SetValueData(buf)
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *DataplaneServiceSyncSecretRequest) EncodeBuffer(w *bytes.Buffer) error {
@@ -4039,6 +4117,26 @@ func (p *DataplaneServiceSyncSecretRequest) EncodeBuffer(w *bytes.Buffer) error 
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.ConfigIds) > 0 {
+		buf := make([]byte, 0)
+		for _, v := range p.ConfigIds {
+			{
+				tmp := wire.Varint{Value: uint64(v)}
+				if appendTmp, err := tmp.Append(buf); err != nil {
+					return err
+				} else {
+					buf = appendTmp
+				}
+			}
+		}
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(buf))})
+		field.SetValueData(buf)
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -4078,6 +4176,28 @@ func (p *DataplaneServiceSyncSecretRequest) Append(w []byte) ([]byte, error) {
 			}
 			field.SetValueVi(wire.Varint{Value: bVal})
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.ConfigIds) > 0 {
+		buf := make([]byte, 0)
+		for _, v := range p.ConfigIds {
+			{
+				tmp := wire.Varint{Value: uint64(v)}
+				if appendTmp, err := tmp.Append(buf); err != nil {
+					return nil, err
+				} else {
+					buf = appendTmp
+				}
+			}
+		}
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(buf))})
+		field.SetValueData(buf)
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

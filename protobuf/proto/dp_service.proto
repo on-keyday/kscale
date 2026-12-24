@@ -136,10 +136,14 @@ message DataplaneServiceUpdateRemoteRequest {
 // 鍵は LB が受理用に持つだけで、server はそれで CID を発行しない。CP は accept_only を
 // 先、active を最後に送る。config_id/accept_only を送らない旧 CP の要求は config 0 の
 // active になる。
+// config_ids は active の要求にだけ付き、CP が今持つ全ての鍵の config_id (この要求のものを
+// 含む)。agent は checkpoint からそれ以外の鍵を消す。空 (この field を知らない CP) なら
+// 何も消さない。この field を知らない agent は、次の接続が settle するまで消さない。
 message DataplaneServiceSyncSecretRequest {
     bytes shared_secret = 1;
     uint32 config_id = 2;
     bool accept_only = 3;
+    repeated uint32 config_ids = 4;
 }
 
 // 旧 GenericControl の複数 DP 共通 command。bind-interface は L4LB+Popcache、

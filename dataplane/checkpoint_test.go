@@ -982,6 +982,54 @@ func TestSecretsReplayActiveLast(t *testing.T) {
 	}
 }
 
+// TestDeletedSecretsLeaveTheCheckpoint: an active push that names the control plane's
+// config IDs drops the keys of the others from the disk at once, on the same connection,
+// and they do not come back when it settles. A refused one, or one that names none (an
+// older control plane), drops nothing.
+func TestDeletedSecretsLeaveTheCheckpoint(t *testing.T) {
+	f := newCPFixture(t)
+	h := &restoreHooks{}
+	cp, s := f.process(h)
+	gen := cp.markConnected()
+	push := func(want string, r *pb.DataplaneServiceSyncSecretRequest) {
+		t.Helper()
+		if _, err := s.SyncSecret(bg, r); (err != nil) != (h.fail != "") {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range f.read(t).Secrets {
+			got = append(got, fmt.Sprint(e.ConfigID, " ", string(e.Key), " ", e.AcceptOnly))
+		}
+		if strings.Join(got, ", ") != want {
+			t.Fatalf("on disk: %s; want %s", strings.Join(got, ", "), want)
+		}
+	}
+	push("0 k0 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k0"), ConfigId: 0, ConfigIds: []uint32{0}})
+	push("0 k0 true, 1 k1 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k1"), ConfigId: 1, ConfigIds: []uint32{0, 1}})
+	push("0 k0 true, 1 k1 true, 2 k2 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k2"), ConfigId: 2, ConfigIds: []uint32{0, 1, 2}})
+	push("0 k0 true, 1 k1 true, 2 k2 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k2"), ConfigId: 2})
+	h.fail = "SyncSecret"
+	push("0 k0 true, 1 k1 true, 2 k2 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k2"), ConfigId: 2, ConfigIds: []uint32{1, 2}})
+	h.fail = ""
+	push("1 k1 true, 2 k2 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k2"), ConfigId: 2, ConfigIds: []uint32{1, 2}})
+
+	// On a connection without a refused push, settle takes what that connection sent.
+	cp.markDisconnected(gen)
+	gen = cp.markConnected()
+	push("2 k2 false, 1 k1 true", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k1"), ConfigId: 1, AcceptOnly: true})
+	push("1 k1 true, 2 k2 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k2"), ConfigId: 2, ConfigIds: []uint32{1, 2}})
+	push("2 k2 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k2"), ConfigId: 2, ConfigIds: []uint32{2}})
+	cp.settle(gen)
+	if got := f.read(t).Secrets; len(got) != 1 || got[0].ConfigID != 2 {
+		t.Fatalf("after settle: %+v", got)
+	}
+
+	// The active secret is deleted and its config ID goes to another key before the
+	// node hears of either: the node issues with the old key until the new active one.
+	push("2 k2 false, 2 k9 true", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k9"), ConfigId: 2, AcceptOnly: true})
+	push("2 k9 true, 3 k3 false", &pb.DataplaneServiceSyncSecretRequest{SharedSecret: []byte("k3"), ConfigId: 3, ConfigIds: []uint32{2, 3}})
+}
+
 // TestAcceptOnlyPushKeepsTheActiveConfig: the control plane demotes the active
 // config (accept-only) before it pushes the new one; if that push fails, the node
 // still issues with the old config, and the checkpoint must replay it as active.

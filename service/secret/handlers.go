@@ -43,10 +43,15 @@ const quicLBSecretLen = 16
 // issued without a config, so there are 7 IDs and at most 7 secrets.
 const MaxConfigID = 6
 
+// noConfigID is the configID of a secret that has none, because MaxConfigID+1 newer
+// ones hold them all. Only Restore leaves one without (an apply that finds no free ID is
+// refused). No node gets it, and it gets an ID when one is freed.
+const noConfigID = MaxConfigID + 1
+
 type entry struct {
 	value    string
 	length   uint32
-	configID uint8
+	configID uint8 // 0..MaxConfigID, or noConfigID
 	// seq orders the entries by when their value was made: the one with the highest is the active config.
 	seq uint64
 }
@@ -66,7 +71,7 @@ type Store struct {
 	byName map[string]entry
 	seq    uint64 // the highest entry.seq handed out
 	// next is where the search for a free config ID starts: one past the last ID
-	// handed out. Restore derives it from the active secret.
+	// handed out (persisted by CursorPersist).
 	next   uint8
 	notify func()
 	gen    uint64 // desired-state generation, bumped under mu with every change
@@ -90,7 +95,7 @@ func (s *Store) Generation() uint64 {
 	return s.gen
 }
 
-// Desired returns every secret with its config ID, ordered by config ID. Exactly
+// Desired returns every secret that has a config ID, ordered by config ID. Exactly
 // one, the last created, is active (AcceptOnly false); none when there is none.
 func (s *Store) Desired() []Config {
 	s.mu.Lock()
@@ -99,36 +104,61 @@ func (s *Store) Desired() []Config {
 	var top uint64
 	found := false
 	for n, e := range s.byName {
-		if !found || e.seq > top {
+		if e.configID != noConfigID && (!found || e.seq > top) {
 			active, top, found = n, e.seq, true
 		}
 	}
 	out := make([]Config, 0, len(s.byName))
 	for n, e := range s.byName {
+		if e.configID == noConfigID {
+			continue
+		}
 		out = append(out, Config{ConfigID: e.configID, Key: []byte(e.value), AcceptOnly: n != active})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ConfigID < out[j].ConfigID })
 	return out
 }
 
+// WithoutConfigID returns the names, sorted, of the secrets that no node gets because
+// more secrets were restored than there are config IDs.
+func (s *Store) WithoutConfigID() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for n, e := range s.byName {
+		if e.configID == noConfigID {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // ensure makes name exist and returns the generation that has it. A name that holds a
 // usable value keeps it, with its config ID and its place in the order; otherwise value
-// is stored under a newly assigned config ID and is the active (last created) secret.
-// Either way the nodes are pushed to, so that a re-apply retries a failed push.
+// is stored and is the active (last created) secret, under a newly assigned config ID if
+// the name is new. Either way the nodes are pushed to, so that a re-apply retries a
+// failed push. It fails when the secret would have no config ID.
 func (s *Store) ensure(name, value string) (uint64, error) {
 	s.mu.Lock()
 	// Restore can bring back a value of another length (persistedSecret), which every
-	// node refuses: there is nothing to keep then.
-	if e, ok := s.byName[name]; ok && len(e.value) == quicLBSecretLen {
+	// node refuses: there is nothing to keep then but the config ID. No CID was issued
+	// with that value, so its ID can name the new one, and needs no free ID.
+	e, ok := s.byName[name]
+	hasID := ok && e.configID != noConfigID
+	if hasID && len(e.value) == quicLBSecretLen {
 		gen := s.gen
 		s.mu.Unlock()
 		s.changed()
 		return gen, nil
 	}
-	id, err := s.allocLocked(name)
-	if err != nil {
-		s.mu.Unlock()
-		return 0, err
+	id := e.configID
+	if !hasID {
+		if id, ok = s.allocLocked(); !ok {
+			err := s.noFreeIDLocked(name)
+			s.mu.Unlock()
+			return 0, err
+		}
 	}
 	s.seq++
 	s.byName[name] = entry{value: value, length: uint32(len(value)), configID: id, seq: s.seq}
@@ -139,38 +169,78 @@ func (s *Store) ensure(name, value string) (uint64, error) {
 	return gen, nil
 }
 
-// allocLocked picks the config ID for a new value of name: one no secret holds, name's
-// own current value included (ensure replaces an unusable one), so a codepoint never
-// names two keys at once. Among the free IDs it
-// takes the first after the last one handed out, deleted or not, so a freed ID is
-// reused as late as possible (draft-ietf-quic-load-balancers §3.1: a codepoint
-// SHOULD NOT be reused while connections that use it remain).
-func (s *Store) allocLocked(name string) (uint8, error) {
-	var used [MaxConfigID + 1]bool
+// allocLocked picks a config ID that no secret holds; false when there is none. Among
+// the free IDs it takes the first after the last one handed out, deleted or not, so a
+// freed ID is reused as late as possible (draft-ietf-quic-load-balancers §3.1: a
+// codepoint SHOULD NOT be reused while connections that use it remain). With secrets
+// waiting for an ID (noConfigID) that is at once: it is the only free one.
+func (s *Store) allocLocked() (uint8, bool) {
+	var used [noConfigID + 1]bool
 	for _, e := range s.byName {
-		used[e.configID] = true // name's own current ID included
+		used[e.configID] = true
 	}
 	for i := uint8(0); i <= MaxConfigID; i++ {
 		id := (s.next + i) % (MaxConfigID + 1)
 		if !used[id] {
 			s.next = (id + 1) % (MaxConfigID + 1)
-			return id, nil
+			return id, true
 		}
 	}
-	if _, ok := s.byName[name]; ok {
-		return 0, fmt.Errorf("no free QUIC-LB config ID for a new value of secret %q: the %d IDs are held by the other secrets and this one's current value; delete a secret first", name, MaxConfigID+1)
+	return 0, false
+}
+
+// noFreeIDLocked is the error for a secret that needs a config ID while all are held. It
+// names the oldest other secret, the one whose connections are the likeliest to be gone.
+func (s *Store) noFreeIDLocked(name string) error {
+	oldest, waiting := "", 0
+	for n, e := range s.byName {
+		if e.configID == noConfigID {
+			waiting++
+		}
+		if n != name && (oldest == "" || e.seq < s.byName[oldest].seq) {
+			oldest = n
+		}
 	}
-	return 0, fmt.Errorf("no free QUIC-LB config ID for secret %q: all %d are in use; delete a secret first", name, MaxConfigID+1)
+	if e, ok := s.byName[name]; ok && e.configID == noConfigID {
+		return fmt.Errorf("secret %q is not in use: no node gets it, because newer secrets hold all %d QUIC-LB config IDs; "+
+			"delete it, or delete secrets no connection uses any more", name, MaxConfigID+1)
+	}
+	return fmt.Errorf("no free QUIC-LB config ID for secret %q: all %d are in use; first delete %d of the secrets no connection uses any more (the oldest is %q)",
+		name, MaxConfigID+1, waiting+1, oldest)
 }
 
 func (s *Store) del(name string) uint64 {
 	s.mu.Lock()
 	delete(s.byName, name)
+	s.assignFreedLocked()
 	s.gen = desiredstate.NextGeneration(s.gen)
 	gen := s.gen
 	s.mu.Unlock()
 	s.changed()
 	return gen
+}
+
+// assignFreedLocked gives the free config IDs to the secrets without one, the newest
+// first: a secret is without one only while all are held, also after a restart.
+func (s *Store) assignFreedLocked() {
+	for {
+		newest := ""
+		for n, e := range s.byName {
+			if e.configID == noConfigID && (newest == "" || e.seq > s.byName[newest].seq) {
+				newest = n
+			}
+		}
+		if newest == "" {
+			return
+		}
+		id, ok := s.allocLocked()
+		if !ok {
+			return
+		}
+		e := s.byName[newest]
+		e.configID = id
+		s.byName[newest] = e
+	}
 }
 
 func (s *Store) snapshot() map[string]entry {

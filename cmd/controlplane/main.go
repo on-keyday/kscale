@@ -1138,6 +1138,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	if err := desiredMgr.Load(); err != nil {
 		return err
 	}
+	if names := secretStore.WithoutConfigID(); len(names) > 0 {
+		logger.Warn("more QUIC-LB secrets than config IDs: the oldest go to no node; delete the ones that are not needed", "secrets", names, "config_ids", secret.MaxConfigID+1)
+	}
 	if len(backupRecipients) > 0 {
 		src := cpbackup.Source{CA: caObj, CASecret: caSecret, Desired: desiredMgr, Files: cplaneFiles}
 		cplaneSvc.WriteBackup = func(w io.Writer) (int, error) {
