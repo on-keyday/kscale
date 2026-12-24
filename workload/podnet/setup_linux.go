@@ -167,7 +167,7 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 func setupIPv6(ns netns.NsHandle, nsh *netlink.Handle, pod netlink.Link, ip netip.Addr, hostMAC net.HardwareAddr) (err error) {
 	// A node with IPv6 off passes that on to new namespaces.
 	sysctl := "/proc/sys/net/ipv6/conf/" + pod.Attrs().Name + "/disable_ipv6"
-	if err := inNetns(ns, func() error { return os.WriteFile(sysctl, []byte("0"), 0) }); err != nil {
+	if err := InNetns(ns, func() error { return os.WriteFile(sysctl, []byte("0"), 0) }); err != nil {
 		return fmt.Errorf("turn IPv6 on: %w", err)
 	}
 	idx := pod.Attrs().Index
@@ -193,8 +193,9 @@ func setupIPv6(ns netns.NsHandle, nsh *netlink.Handle, pod netlink.Link, ip neti
 	return nil
 }
 
-// inNetns runs f on a thread that is in ns.
-func inNetns(ns netns.NsHandle, f func() error) error {
+// InNetns runs f on a thread that is in ns. What f starts on other goroutines is not
+// in ns; a socket it opens stays there.
+func InNetns(ns netns.NsHandle, f func() error) error {
 	runtime.LockOSThread()
 	home, err := netns.Get()
 	if err != nil {
