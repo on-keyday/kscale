@@ -1,56 +1,15 @@
 package client
 
 import (
-	"context"
-	"log/slog"
 	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/on-keyday/kscale/dpbroker"
-	pb "github.com/on-keyday/kscale/protobuf/proto"
-	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
-	"github.com/on-keyday/kscale/rpc"
-	"github.com/on-keyday/kscale/service/applyset"
-	"github.com/on-keyday/kscale/service/l4route"
-	"github.com/on-keyday/kscale/service/mtu"
-	"github.com/on-keyday/objtrsf/trsf/mock"
 )
-
-type noStats struct{}
-
-func (noStats) Get(string) *pbstat.StatBatch { return nil }
 
 // An l4-route whose node has not reported its interface yet is stored: the entries
 // after it are applied too, by ApplyConfig and ApplySetConfig, and the result warns.
 func TestApplyGoesOnPastAnUnprogrammedRoute(t *testing.T) {
-	logger := slog.New(slog.DiscardHandler)
-	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
-	mock.BackgroundIO(t, clientT, serverT)
-	routes, mtus := l4route.New(), mtu.New()
-	mgr := rpc.NewRPCManager()
-	pb.RegisterL4RouteServiceServer(mgr, &l4route.Service{Handlers: routes, Broker: dpbroker.New(), Cache: noStats{}, Logger: logger})
-	pb.RegisterMtuServiceServer(mgr, mtus)
-	pb.RegisterApplySetServiceServer(mgr, applyset.New())
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	go func() {
-		for {
-			conn, err := serverT.AcceptBidirectionalStream(ctx)
-			if err != nil {
-				return
-			}
-			go func() {
-				if magic, err := rpc.DecodeMagic(ctx, conn); err != nil || magic != rpc.StreamMagicRPCS {
-					conn.CloseBoth()
-					return
-				}
-				mgr.HandleService(ctx, logger, conn)
-			}()
-		}
-	}()
-	src := rpc.NewTrsfStreamSource(clientT, logger)
+	ctx, src, stores := startSetCP(t)
 	doc := func(name, port, node string) []byte {
 		return []byte(ApplyEntryYAML("l4-route", map[string]string{"name": name, "port": port, "node": "workload/n1"}) +
 			mtuDoc(node, "1500"))
@@ -84,11 +43,11 @@ func TestApplyGoesOnPastAnUnprogrammedRoute(t *testing.T) {
 	if set == nil || len(set.Deleted) != 0 || !slices.Contains(set.Members, "mtu/l4lb-2") || !slices.Contains(set.Members, "l4-route/b") {
 		t.Errorf("held back: %+v", set)
 	}
-	if len(routes.Desired()) != 2 || len(mtus.Desired()) != 2 {
-		t.Errorf("stored %d routes and %d mtus, want 2 and 2", len(routes.Desired()), len(mtus.Desired()))
+	if len(stores.routes.Desired()) != 2 || len(stores.mtu.Desired()) != 2 {
+		t.Errorf("stored %d routes and %d mtus, want 2 and 2", len(stores.routes.Desired()), len(stores.mtu.Desired()))
 	}
 	// Applied again, the route is unchanged, and the member goes.
-	if set, err = ApplySetConfig(ctx, src, "s", next); err != nil || len(set.Deleted) != 1 || len(mtus.Desired()) != 1 {
+	if set, err = ApplySetConfig(ctx, src, "s", next); err != nil || len(set.Deleted) != 1 || len(stores.mtu.Desired()) != 1 {
 		t.Errorf("applied again: %+v, %v", set, err)
 	}
 }

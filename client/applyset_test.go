@@ -13,9 +13,11 @@ import (
 	"github.com/on-keyday/kscale/access"
 	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/access/predefined"
+	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/protobuf/wire"
 	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/service"
@@ -23,6 +25,7 @@ import (
 	"github.com/on-keyday/kscale/service/applyset"
 	"github.com/on-keyday/kscale/service/expectednode"
 	"github.com/on-keyday/kscale/service/imagepolicy"
+	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/mtu"
 	"github.com/on-keyday/kscale/service/podsubnet"
 	"github.com/on-keyday/kscale/service/popcacheconfig"
@@ -39,8 +42,14 @@ type setStores struct {
 	subnets *podsubnet.Service
 	nodes   *expectednode.Service
 	images  *imagepolicy.Service
+	routes  *l4route.Handlers
 	revoked *atomic.Int32 // certificates revoked through nodes
 }
+
+// noStats is the stat cache of a control plane no node has reported to.
+type noStats struct{}
+
+func (noStats) Get(string) *pbstat.StatBatch { return nil }
 
 // startSetCP serves the generated stores a set apply touches over the mock
 // transport behind the generated gates, as the CP does, to an admin.
@@ -82,7 +91,7 @@ func startSetCPWith(t *testing.T, older bool) (context.Context, *wire.StreamSour
 	logger := slog.New(slog.DiscardHandler)
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
 	mock.BackgroundIO(t, clientT, serverT)
-	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), caches: popcacheconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}, images: &imagepolicy.Service{Handlers: imagepolicy.New()}, revoked: new(atomic.Int32)}
+	st := setStores{mtu: mtu.New(), memory: agentmemory.New(), routers: routerconfig.New(), caches: popcacheconfig.New(), sets: applyset.New(), subnets: &podsubnet.Service{Handlers: podsubnet.New()}, images: &imagepolicy.Service{Handlers: imagepolicy.New()}, revoked: new(atomic.Int32), routes: l4route.New()}
 	st.nodes = &expectednode.Service{Handlers: expectednode.New(), Domain: "kscale.local", Logger: logger,
 		RevokeCertificate: func(string) error { st.revoked.Add(1); return nil },
 		Connected:         func(string) bool { return false }}
@@ -97,6 +106,7 @@ func startSetCPWith(t *testing.T, older bool) (context.Context, *wire.StreamSour
 		gd := service.GateDeps{Controller: access.NewAccessController(predefined.PolicyMap), Root: root,
 			Audit: audit.NewLoggerAudit(io.Discard), Resources: predefined.ResourceMap()}
 		service.RegisterMtu(mgr, gd, st.mtu)
+		service.RegisterL4Route(mgr, gd, &l4route.Service{Handlers: st.routes, Broker: dpbroker.New(), Cache: noStats{}, Logger: logger})
 		service.RegisterAgentMemory(mgr, gd, st.memory)
 		service.RegisterRouterConfig(mgr, gd, st.routers)
 		service.RegisterPopcacheConfig(mgr, gd, st.caches)
