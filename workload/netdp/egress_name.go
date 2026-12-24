@@ -271,7 +271,7 @@ func (d *Datapath) pruneNamesLocked(coll *ebpf.Collection) error {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return notWithdrawn(errors.Join(errs...))
 }
 
 // pruneChanged is pruneMap that also writes the new rules of a name that stays:
@@ -287,7 +287,7 @@ func pruneChanged(m *ebpf.Map, want map[egressNameKey]egressName) error {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return notWithdrawn(errors.Join(errs...))
 }
 
 func pruneDNS(m *ebpf.Map, want map[egressDNSKey]bool) error {

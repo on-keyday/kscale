@@ -522,10 +522,14 @@ func (s *endpointSync) run(ctx context.Context) {
 		s.dp.DropAdoptedRemote()
 	}
 	s.confirms.syncing(set)
-	if err := s.dp.SetEndpoints(eps); err != nil {
+	err = s.dp.SetEndpoints(eps)
+	if err != nil {
 		s.logger.Warn("netdp: sync", "error", err)
-	} else {
-		// Nothing an earlier set allowed is left in the datapath.
+	}
+	// Any other error is about what single pods declare and did not get, and may stay
+	// for as long as they declare it. It must not cost every pod of the node its
+	// connections between nodes when the agent restarts (RestoredSynced above).
+	if !errors.Is(err, netdp.ErrNotWithdrawn) {
 		s.engine.MarkSynced(token)
 	}
 	// Whatever SetEndpoints reported: the datapath refuses the confirmation if it

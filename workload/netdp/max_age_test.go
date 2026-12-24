@@ -218,8 +218,8 @@ func TestNoAllowWithoutItsLimit(t *testing.T) {
 	broken.Close() // every write fails
 	d.coll.Maps[mapMaxAge] = broken
 	ep.EgressMaxAge = time.Hour
-	if err := d.SetEndpoints([]workload.Endpoint{ep}); err == nil {
-		t.Fatal("no error from a limit that was not written")
+	if err := d.SetEndpoints([]workload.Endpoint{ep}); !errors.Is(err, ErrNotWithdrawn) {
+		t.Fatalf("SetEndpoints = %v for a limit that was not written, want ErrNotWithdrawn", err)
 	}
 	if n := countEntries(t, d, "netdp_egress_allow"); n != 0 {
 		t.Fatalf("%d allows without their limit", n)

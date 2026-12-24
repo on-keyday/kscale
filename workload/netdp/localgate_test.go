@@ -263,8 +263,8 @@ func TestLocalAnswersNeedTheGate(t *testing.T) {
 	broken := errors.New("no gate today")
 	newGateProgram = func(uint32) (*ebpf.Program, error) { return nil, broken }
 	defer func() { newGateProgram = podnet.NewLocalGateProgram }()
-	if err := d.SetEndpoints(localEndpoint(1000)); !errors.Is(err, broken) {
-		t.Fatalf("SetEndpoints = %v, want the gate's error", err)
+	if err := d.SetEndpoints(localEndpoint(1000)); !errors.Is(err, broken) || errors.Is(err, ErrNotWithdrawn) {
+		t.Fatalf("SetEndpoints = %v, want the gate's error alone", err)
 	}
 	if err := d.LocalReady(pinSandbox); !errors.Is(err, broken) {
 		t.Errorf("LocalReady = %v, want the gate's error", err)
@@ -303,7 +303,9 @@ func TestLocalAnswersNeedTheGate(t *testing.T) {
 	if d.frozen == nil {
 		t.Fatal("the pinned object is not frozen")
 	}
-	set(d, nil)
+	if err := d.SetEndpoints(nil); !errors.Is(err, ErrNotWithdrawn) {
+		t.Errorf("frozen: SetEndpoints = %v, want ErrNotWithdrawn", err)
+	}
 	reach("frozen, no longer declared", true, false)
 	load(d)
 	set(d, nil)
@@ -438,4 +440,93 @@ func TestLocalGateLetsConnectionsEnd(t *testing.T) {
 	if took := time.Since(began); took > time.Second {
 		t.Errorf("the pod's close took %v", took)
 	}
+}
+
+// runsAs is the Option of an agent that runs as uid.
+func runsAs(uid uint32) Option { return func(d *Datapath) { d.gateUID = uid } }
+
+// An agent that runs as another user than the one before it closes the gate to that user
+// when it takes the datapath over, not at its first sync.
+func TestLocalGateOfAnotherUsersAgent(t *testing.T) {
+	e := newPinEnv(t)
+	newRealPod(t, e)
+	noRPFilter(t, e)
+	reach := func(when string, want ...int) {
+		t.Helper()
+		for _, uid := range []int{0, 1000, 1001} {
+			if err := dialAs(t, uid, e.veth, netip.AddrPortFrom(podIP, 8080)); (err == nil) != slices.Contains(want, uid) {
+				t.Errorf("%s: uid %d: %v, want only %v connected", when, uid, err, want)
+			}
+		}
+	}
+	d, err := NewPinned(nil, e.dir, runsAs(1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(d.SetLocalAddrs([]netip.Addr{nodeIP}), d.LoadObject(objPath), d.SetEndpoints(localEndpoint(1001))); err != nil {
+		t.Fatal(err)
+	}
+	reach("the first agent", 1000)
+	d.Close()
+	d, err = NewPinned(nil, e.dir, runsAs(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { d.Close() }()
+	reach("the next one, before its first sync", 0)
+	if err := d.SetEndpoints(localEndpoint(1001)); err != nil {
+		t.Fatal(err)
+	}
+	reach("synced", 0)
+
+	// Its program cannot be made: the gate that is there stays.
+	d.Close()
+	newGateProgram = func(uint32) (*ebpf.Program, error) { return nil, errors.New("no gate today") }
+	defer func() { newGateProgram = podnet.NewLocalGateProgram }()
+	if d, err = NewPinned(nil, e.dir, runsAs(1000)); err != nil {
+		t.Fatal(err)
+	}
+	reach("no program for the third", 0)
+}
+
+// The gate is made while the datapath does not let the pod answer yet, and is there again
+// when an object is loaded after an unload.
+func TestLocalGateComesFirst(t *testing.T) {
+	e := newPinEnv(t)
+	newRealPod(t, e)
+	noRPFilter(t, e)
+	d := New(nil, runsAs(0))
+	defer d.Close()
+	if err := errors.Join(d.SetLocalAddrs([]netip.Addr{nodeIP}), d.LoadObject(objPath)); err != nil {
+		t.Fatal(err)
+	}
+	before := -1
+	newGateProgram = func(uid uint32) (*ebpf.Program, error) {
+		before = countEntries(t, d, "netdp_local_out")
+		return podnet.NewLocalGateProgram(uid)
+	}
+	defer func() { newGateProgram = podnet.NewLocalGateProgram }()
+	if err := d.SetEndpoints(localEndpoint(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if after := countEntries(t, d, "netdp_local_out"); before != 0 || after != 1 {
+		t.Errorf("%d entries when the gate was made, %d after the sync, want 0 and 1", before, after)
+	}
+	reach := func(when string, agent bool) {
+		t.Helper()
+		for uid, want := range map[int]bool{0: agent, 1000: false} {
+			if err := dialAs(t, uid, e.veth, netip.AddrPortFrom(podIP, 8080)); (err == nil) != want {
+				t.Errorf("%s: uid %d: %v, want connected=%v", when, uid, err, want)
+			}
+		}
+	}
+	reach("loaded", true)
+	if err := d.Unload(); err != nil {
+		t.Fatal(err)
+	}
+	reach("unloaded", false)
+	if err := d.LoadObject(objPath); err != nil {
+		t.Fatal(err)
+	}
+	reach("loaded again", true)
 }

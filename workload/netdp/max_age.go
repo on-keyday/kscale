@@ -28,7 +28,8 @@ func hasMaxAge(coll *ebpf.Collection) bool {
 	return coll.Maps[mapMaxAge] != nil && coll.Maps[mapConfirmed] != nil
 }
 
-// putMaxAge writes the pods' limits and deletes none. In an object that does not know
+// putMaxAge writes the pods' limits and deletes none. If it fails, the allows that are
+// there run on under the limit of before, or none (ErrNotWithdrawn). In an object that does not know
 // them the pods that have one have no allows (SetEndpoints, withholdLimitedLocked).
 func putMaxAge(coll *ebpf.Collection, maxAge map[[4]byte]uint64) error {
 	if !hasMaxAge(coll) {
@@ -40,7 +41,7 @@ func putMaxAge(coll *ebpf.Collection, maxAge map[[4]byte]uint64) error {
 			errs = append(errs, fmt.Errorf("netdp: %s: %w", mapMaxAge, err))
 		}
 	}
-	return errors.Join(errs...)
+	return notWithdrawn(errors.Join(errs...))
 }
 
 // pruneMaxAge deletes the limits of the pods that have none in maxAge.

@@ -262,7 +262,7 @@ func (d *Datapath) recordOwnersLocked(owners []egresslog.Owner) error {
 	if tableID(coll) != "" {
 		d.markLocked(coll)
 	}
-	return errors.Join(errs...)
+	return notWithdrawn(errors.Join(errs...))
 }
 
 // reservationLocked is the port reservation of the session, with the address it

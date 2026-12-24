@@ -108,7 +108,8 @@ func (d *Datapath) ungateLocked(keep map[string]bool) error {
 // adoptGateLocked takes over the gate pinned as pin by an earlier agent. The pin is
 // removed only if its veth is gone: otherwise the pod may still answer. A netlink
 // call that could not answer is not the veth being gone, so the gate is taken over
-// too, running what it ran until this agent's first sync puts its own program on it.
+// too. It gets this agent's program at once: the first sync may be long in coming, and
+// the earlier agent may have run as another user, whom its program lets through.
 func (d *Datapath) adoptGateLocked(pin string) {
 	path := filepath.Join(d.pinDir, pin)
 	veth := strings.TrimPrefix(pin, pinGatePfx)
@@ -121,19 +122,19 @@ func (d *Datapath) adoptGateLocked(pin string) {
 		return
 	}
 	if err := checkVeth(veth, idx); err != nil {
-		if !errors.Is(err, errVethGone) {
-			d.logger.Warn("netdp: pinned local port gate taken over, its veth could not be checked", "pin", path, "error", err)
-			d.gates[veth] = &localGate{link: l, ifindex: int(idx)}
-			d.pins[path] = l
+		if errors.Is(err, errVethGone) {
+			l.Close()
+			d.logger.Info("netdp: pinned local port gate dropped", "pin", path, "reason", err)
+			removePinFile(path)
 			return
 		}
-		l.Close()
-		d.logger.Info("netdp: pinned local port gate dropped", "pin", path, "reason", err)
-		removePinFile(path)
-		return
+		d.logger.Warn("netdp: pinned local port gate taken over, its veth could not be checked", "pin", path, "error", err)
 	}
 	d.gates[veth] = &localGate{link: l, ifindex: int(idx)}
 	d.pins[path] = l
+	if err := d.gateLocked(veth, int(idx)); err != nil {
+		d.logger.Warn("netdp: pinned local port gate runs the earlier agent's program until the first sync", "pin", path, "error", err)
+	}
 }
 
 // agentUID is the user whose sockets the gate lets through.

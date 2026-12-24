@@ -434,8 +434,8 @@ func TestPinnedDatapathTakenOverFrozen(t *testing.T) {
 		t.Fatalf("%d programs on the pod veth, want the first agent's, still running", n)
 	}
 	// What the agent learns before the object goes into its desired state.
-	if err := d.SetEndpoints([]workload.Endpoint{pinEndpoint(t)}); err != nil {
-		t.Fatal(err)
+	if err := d.SetEndpoints([]workload.Endpoint{pinEndpoint(t)}); !errors.Is(err, ErrNotWithdrawn) {
+		t.Fatalf("SetEndpoints = %v, want ErrNotWithdrawn: the first agent's entries stay", err)
 	}
 	if n := tcxProgs(t, e.vethIdx); n != 1 {
 		t.Fatalf("%d programs on the pod veth after SetEndpoints, want the first agent's alone", n)

@@ -1309,12 +1309,27 @@ var (
 	linkList   = netlink.LinkList
 )
 
+// ErrNotWithdrawn is in the error of a SetEndpoints after which the maps of the datapath
+// may still hold something of an earlier SetEndpoints that these endpoints do not
+// declare. An error without it is about what did not go in: a pod whose veth is not there
+// yet, a port another pod has, a declaration that the object was built before, a program
+// that could not be attached to a veth (the CNI plugin's guard is left there).
+var ErrNotWithdrawn = errors.New("what is no longer declared may still be allowed")
+
+// notWithdrawn puts ErrNotWithdrawn into err, unless err is nil.
+func notWithdrawn(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrNotWithdrawn, err)
+}
+
 // SetEndpoints makes the port maps, the pod IP -> veth binding and the egress
 // attachments match eps. A port or a pod IP claimed by two endpoints goes to the
 // first by name (eps is sorted by name) and the other claim is reported in the
 // returned error (an endpoint that loses its IP gets no ports either); an
 // endpoint whose host veth is not there yet is skipped and reported (the next
-// sync retries).
+// sync retries). The error has ErrNotWithdrawn if something undeclared may be left.
 func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1433,8 +1448,10 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		if d.fence != nil { // unloaded: new pod veths get the fence
 			errs = append(errs, d.attachVethsLocked())
 		}
-		if d.frozen == nil { // a frozen object has entries that this agent cannot remove
+		if d.frozen == nil {
 			errs = append(errs, d.ungateLocked(gated))
+		} else { // it has entries that this agent cannot remove
+			errs = append(errs, notWithdrawn(errors.New("netdp: the pinned datapath runs on as it was until an object loads")))
 		}
 		return errors.Join(errs...)
 	}
@@ -2151,13 +2168,17 @@ func syncMap[K comparable, V any](m *ebpf.Map, want map[K]V) error {
 	var errs []error
 	for k, v := range want {
 		if err := m.Put(k, v); err != nil {
+			var old V
+			if !errors.Is(m.Lookup(k, &old), ebpf.ErrKeyNotExist) {
+				err = notWithdrawn(err) // the value of before stays
+			}
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// pruneMap deletes the keys of m that are not in want.
+// pruneMap deletes the keys of m that are not in want. Its error is ErrNotWithdrawn.
 func pruneMap[K comparable, V any](m *ebpf.Map, want map[K]V) error {
 	var stale []K
 	var k K
@@ -2169,7 +2190,7 @@ func pruneMap[K comparable, V any](m *ebpf.Map, want map[K]V) error {
 		}
 	}
 	if err := it.Err(); err != nil {
-		return err
+		return notWithdrawn(err)
 	}
 	var errs []error
 	for _, k := range stale {
@@ -2177,5 +2198,5 @@ func pruneMap[K comparable, V any](m *ebpf.Map, want map[K]V) error {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return notWithdrawn(errors.Join(errs...))
 }

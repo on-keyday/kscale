@@ -41,7 +41,8 @@ type record struct {
 	SavedAt    time.Time `json:"saved_at"`
 	Containers []Spec    `json:"containers"`
 	// DatapathSynced: the owner's datapath has been synced with this set
-	// (MarkSynced), so what it holds was made from these declarations. False
+	// (MarkSynced), so what it holds was made from these declarations, if not
+	// from all of them (some may not have gone in). False
 	// from the Apply that brought the set until then: a datapath that outlives
 	// the agent may still hold what the set before this one allowed.
 	DatapathSynced bool `json:"datapath_synced,omitempty"`
@@ -148,6 +149,7 @@ func (e *Engine) SyncToken() uint64 {
 // MarkSynced records that the owner's datapath has been synced with the
 // desired set token names: what the datapath holds from then on was made from
 // this set's declarations, and nothing an earlier set allowed is left in it.
+// The owner calls it also when the datapath could not take all of the set.
 // It does nothing when the set has been replaced since the token was taken, or
 // is a restored one (the record is not written while restored). The record
 // keeps its stamp: a sync says nothing about the control plane.
