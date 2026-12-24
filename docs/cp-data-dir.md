@@ -51,10 +51,10 @@ beside the link. Now it logs `cert renewal failed` and stops working when the ce
 expires: give it a directory it can write to.
 The CP needs the same for `ca_state.dat` and `desired.dat`. Where it cannot write beside them:
 
-- `ca_state.dat`: after a restart no node or `cli` can connect: the CP cannot issue the
-  certificate it identifies itself with (`failed to save CA state to file`). The next start then
-  fails with `failed to save the caught-up CA state`. The CA and the nodes' certificates stay as
-  they are: make the directory writable and start the CP again.
+- `ca_state.dat`: the CP does not start, because it cannot issue the certificate it identifies
+  itself with (`failed to save CA state to file`, or `failed to save the caught-up CA state`).
+  A full disk does the same. The CA and the nodes' certificates stay as they are: make the
+  directory writable, or make room, and start the CP again.
 - `desired.dat`: the CP logs `desired state save failed`, and a restart loses the changes made
   since the last save that worked.
 

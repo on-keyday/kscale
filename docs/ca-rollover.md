@@ -59,9 +59,10 @@ with a key of its own.
   certificates with clientAuth only and refuses that CommonName for them, at
   enrollment and at renewal. The CA does not accept the CP leaf as a client
   certificate, because it lacks clientAuth.
-- **Where its key lives.** Only in the CP's memory. The CP generates the key when the
-  first handshake after a start needs it, and again at every renewal. The key is
-  never written to disk. No client pins the CP leaf: a client checks the chain, the
+- **Where its key lives.** Only in the CP's memory. The CP generates the key at
+  every start, before it takes connections, and again at every renewal. A CP that
+  cannot issue the CP leaf, for example because it cannot save the CA state, does not
+  start. The key is never written to disk. No client pins the CP leaf: a client checks the chain, the
   usage and the name. The serial is saved in the CA state before the certificate is
   used, so it is not handed out again after a restart. The CP leaf has no record in
   the storage, so `certificate list` does not show it. The CP logs its serial,
@@ -75,7 +76,12 @@ with a key of its own.
 - **Renewal.** The first handshake after half the validity issues a new CP leaf. If
   that fails, for example during a storage migration, the CP keeps answering with the
   current one until it expires. It tries again on a handshake at most every
-  5 minutes.
+  5 minutes. The CP also issues a new CP leaf on the first handshake after its clock
+  was set back to more than 5 minutes before the current one was issued. A CP that
+  started with its clock days ahead has a CP leaf that no client accepts yet, and
+  replaces it this way once the clock is corrected. That does not help a CA made while
+  the clock was ahead, on a first start: its own NotBefore is only 5 minutes back, so
+  no client accepts anything it signed until that time has come.
 - **Reserved name.** The CA refuses `kscale control plane` for node certificates at
   enrollment and at renewal. A node that enrolled under that name before this change
   can no longer renew. It has to enroll again under another name.

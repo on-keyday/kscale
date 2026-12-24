@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/ca/storage"
 	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/objproto/packet"
@@ -244,7 +245,7 @@ func TestNodeCertificatesCannotPassAsControlPlane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renew: %v", err)
 	}
-	for name, der := range map[string][]byte{"enrolled": boot.SelfCert, "renewed": renewed.SelfCert} {
+	for name, der := range map[string][]byte{"enrolled": boot.SelfCert, "renewed": renewed.SelfCert, "replaced": e.replace(t, "eku.grace.test", nil).SelfCert} {
 		c := parse(t, der)
 		if !slices.Equal(c.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}) || len(c.UnknownExtKeyUsage) != 0 || c.IsCA {
 			t.Errorf("%s node certificate: eku %v, unknown eku %v, is_ca %v", name, c.ExtKeyUsage, c.UnknownExtKeyUsage, c.IsCA)
@@ -276,6 +277,13 @@ func TestNodeCertificatesCannotPassAsControlPlane(t *testing.T) {
 	if _, err := e.ca.VerifyCertificate(id.cert.Raw, "app", func(string, string) error { return nil }); err == nil {
 		t.Fatal("the CA accepts the CP leaf as a client certificate")
 	}
+	// VerifyCertificate also refuses it for its missing app and record. The usage alone has to do.
+	roots := x509.NewCertPool()
+	roots.AddCert(e.ca.caCert)
+	var invalid x509.CertificateInvalidError
+	if _, err := id.cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); !errors.As(err, &invalid) || invalid.Reason != x509.IncompatibleUsage {
+		t.Fatalf("the CP leaf as a client certificate: %v, want an incompatible usage", err)
+	}
 }
 
 // The control plane renews its leaf itself, on the first handshake after half its
@@ -291,7 +299,8 @@ func TestControlPlaneLeafRenewal(t *testing.T) {
 	if again, _ := e.ca.controlPlaneIdentity(logger); again != first {
 		t.Fatal("a second handshake issued a new leaf before renewal was due")
 	}
-	if want := first.cert.NotBefore.Add(cpCertBackdate + cpCertValidity/2); first.renewAt.Sub(want).Abs() > time.Second {
+	// Issued a day after its NotBefore, due 15 days after that.
+	if want := first.cert.NotBefore.Add(16 * 24 * time.Hour); first.renewAt.Sub(want).Abs() > time.Second {
 		t.Fatalf("renew_at %v, want %v", first.renewAt, want)
 	}
 
@@ -364,5 +373,100 @@ func TestControlPlaneLeafClampedToCA(t *testing.T) {
 	}
 	if again, _ := c.controlPlaneIdentity(slog.Default()); again != id {
 		t.Fatal("re-issued the clamped leaf")
+	}
+}
+
+// A leaf issued while the control plane's clock was days ahead is not used any more once the
+// clock is right: a client would take it for not valid yet.
+func TestControlPlaneLeafReplacedWhenClockSetBack(t *testing.T) {
+	e := newGraceEnv(t)
+	boot := e.enroll(t, "clock.grace.test", time.Hour)
+	issue := func(ahead time.Duration) *cpIdentity {
+		t.Helper()
+		e.skew.Store(int64(ahead))
+		id, err := e.ca.controlPlaneIdentity(slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ahead := issue(72 * time.Hour)
+	if !ahead.cert.NotBefore.After(time.Now()) {
+		t.Fatalf("not_before %v: the leaf is valid already, the test shows nothing", ahead.cert.NotBefore)
+	}
+	e.skew.Store(0)
+	if err := e.handshake(boot); err != nil {
+		t.Fatalf("handshake after the clock was corrected: %v", err)
+	}
+
+	// A small step back does not cost a certificate, a larger one does.
+	cur := issue(0)
+	if issue(-4*time.Minute) != cur {
+		t.Error("issued again for a step back of 4 minutes")
+	}
+	next := issue(-6 * time.Minute)
+	if next == cur {
+		t.Error("not issued again for a step back of 6 minutes")
+	}
+
+	// While issuing fails, the current one stays and not every handshake tries again.
+	setStorage := func(st storage.CertificateStorage) {
+		e.ca.caLock.Lock()
+		defer e.ca.caLock.Unlock()
+		e.ca.storage = st
+	}
+	setStorage(nil)
+	if issue(-20*time.Minute) != next {
+		t.Error("a failed issuance did not keep the current leaf")
+	}
+	setStorage(e.certStorage)
+	if issue(-20*time.Minute) != next {
+		t.Error("tried again before retry_at")
+	}
+	if issue(-14*time.Minute) == next {
+		t.Error("not tried again after retry_at")
+	}
+}
+
+// The times that decide about a renewal follow the wall clock. With a monotonic reading they
+// would not see it being set, and the clock of the tests, which moves both, cannot show that.
+func TestControlPlaneLeafTimesAreWallClock(t *testing.T) {
+	id, err := newTestCA(t, "Wall CA", DefaultCAValidity).controlPlaneIdentity(slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, at := range map[string]time.Time{"issuedAt": id.issuedAt, "renewAt": id.renewAt} {
+		if at != at.Round(0) { // == compares the monotonic reading too
+			t.Errorf("%s has a monotonic reading: %v", name, at)
+		}
+	}
+}
+
+// A client accepts a fresh leaf while its clock is less than a day behind the control plane's.
+func TestControlPlaneLeafClientClockTolerance(t *testing.T) {
+	c := newTestCA(t, "Tolerance CA", DefaultCAValidity)
+	// The CA certificate must not be what refuses an early clock.
+	c.now = func() time.Time { return time.Now().Add(10 * 24 * time.Hour) }
+	id, err := c.controlPlaneIdentity(slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(c.caCert)
+	signed := []byte("transcript")
+	for _, tc := range []struct {
+		off time.Duration // the client's clock less the control plane's
+		ok  bool
+	}{
+		{-24*time.Hour - time.Minute, false},
+		{-24*time.Hour + time.Minute, true},
+		{0, true},
+		{30*24*time.Hour - time.Minute, true},
+		{30*24*time.Hour + time.Minute, false},
+	} {
+		err := verifyControlPlanePeer(id.cert, roots, [][]byte{c.CACertificate()}, c.clock().Add(tc.off), signed, ed25519.Sign(id.key, signed))
+		if (err == nil) != tc.ok {
+			t.Errorf("client clock off by %v: %v, want accepted: %v", tc.off, err, tc.ok)
+		}
 	}
 }

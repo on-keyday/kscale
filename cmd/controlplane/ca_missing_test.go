@@ -262,3 +262,30 @@ func TestCAPinFlag(t *testing.T) {
 		}
 	}
 }
+
+// A CA state that loads but cannot be saved stops the start. It used to show only when the
+// first client connected.
+func TestStartFailsWhenCAStateCannotBeSaved(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	t.Setenv("KSCALE_DESIRED_SECRET", "")
+	dir := t.TempDir()
+	if _, err := setupCA(dir); err != nil {
+		t.Fatal(err)
+	}
+	// The name is as long as a file name may be, so the temporary file of a save, whose name
+	// is longer, cannot be made. Unlike a read-only directory this also stops root.
+	path := filepath.Join(dir, "ca_state.dat")
+	target := filepath.Join(t.TempDir(), strings.Repeat("s", 255))
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := run(ctx, slog.New(slog.DiscardHandler), []string{"--data", dir, "--port", "0", "--ws-port", "0"})
+	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "no control plane certificate") || !strings.Contains(err.Error(), "failed to save CA state") {
+		t.Fatalf("got %v, want the start to fail on the CA state", err)
+	}
+}

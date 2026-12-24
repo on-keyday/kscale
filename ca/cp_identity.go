@@ -27,11 +27,12 @@ import (
 //     refuses ControlPlaneCommonName for them (makeCertificateTemplate), so a node's
 //     certificate passes neither check a client makes of the control plane
 //     (verifyControlPlanePeer).
-//   - has a key that exists only in the control plane's memory. It is generated when
-//     the first handshake needs it, and again on every restart and every renewal. No
-//     client pins it, so nothing has to keep it; it is never written to disk.
+//   - has a key that exists only in the control plane's memory. It is generated at
+//     every start (PrepareControlPlaneCertificate) and every renewal. No client pins it,
+//     so nothing has to keep it; it is never written to disk.
 //   - is renewed by the control plane itself, on the first handshake after half its
-//     validity has passed (controlPlaneIdentity).
+//     validity has passed, or after the clock was set back to before its issuance
+//     (controlPlaneIdentity).
 //
 // Its signature over the transcript is pure Ed25519, as the CA's was, so a client built
 // before this change still accepts it (it checks the chain to its anchors with Go's
@@ -61,6 +62,12 @@ const (
 	// the key generation and the state save, holding the others up, until the leaf
 	// expired.
 	cpCertRetry = 5 * time.Minute
+	// cpCertClockBack is how far the control plane's clock may be behind the moment the CP
+	// leaf was issued before the leaf is replaced. A clock that was ahead then (a host that
+	// starts before its time is synchronized) and was corrected since leaves a leaf that is
+	// not valid yet for clients, or that takes away from the tolerance of cpCertBackdate. A
+	// smaller step costs that tolerance no more than this, and no serial and state save.
+	cpCertClockBack = 5 * time.Minute
 )
 
 // ErrControlPlaneCommonNameReserved is returned when a certificate other than the
@@ -70,6 +77,10 @@ var ErrControlPlaneCommonNameReserved = errors.New("common name is reserved for 
 type cpIdentity struct {
 	key  ed25519.PrivateKey
 	cert *x509.Certificate
+	// issuedAt and renewAt are wall clock times, without the monotonic reading of
+	// time.Now: with one on both sides, Before compares the time that has passed and does
+	// not see the clock being set, forward or back.
+	issuedAt time.Time
 	// renewAt is when a handshake issues the next CP leaf: half the validity after
 	// issuance, or the NotAfter when the CA's NotAfter cut the validity short (issuing
 	// again would not move it).
@@ -80,12 +91,14 @@ type cpIdentityHolder struct {
 	mu  sync.Mutex
 	cur *cpIdentity
 	// retryAt is when a renewal of cur that failed may be tried again; without a valid cur,
-	// when a refusal may try to issue one.
+	// when a refusal may try to issue one. It keeps its monotonic reading, unlike issuedAt
+	// and renewAt: it is a wait, which must not grow to days when the clock is set back.
 	retryAt time.Time
 }
 
 // controlPlaneIdentity returns the CP leaf to answer a handshake with, issuing one when
-// there is none yet or the current one is due for renewal. A renewal that fails while
+// there is none yet, the current one is due for renewal, or the clock now shows a time before
+// the current one was issued (cpCertClockBack). A renewal that fails while
 // the current leaf is still valid keeps the current one (logged), so a storage migration
 // or a failed state save does not stop handshakes.
 func (ca *CA) controlPlaneIdentity(logger *slog.Logger) (*cpIdentity, error) {
@@ -93,8 +106,13 @@ func (ca *CA) controlPlaneIdentity(logger *slog.Logger) (*cpIdentity, error) {
 	defer ca.cpIdent.mu.Unlock()
 	now := ca.clock()
 	cur := ca.cpIdent.cur
-	if cur != nil && (now.Before(cur.renewAt) || (now.Before(ca.cpIdent.retryAt) && now.Before(cur.cert.NotAfter))) {
+	clockBack := cur != nil && now.Before(cur.issuedAt.Add(-cpCertClockBack))
+	if cur != nil && ((now.Before(cur.renewAt) && !clockBack) || (now.Before(ca.cpIdent.retryAt) && now.Before(cur.cert.NotAfter))) {
 		return cur, nil
+	}
+	if clockBack {
+		logger.Warn("the clock was set back to before the control plane certificate was issued; issuing another, since clients may take the current one for not valid yet",
+			"serial_number", cur.cert.SerialNumber.String(), "issued_at", cur.issuedAt, "not_before", cur.cert.NotBefore)
 	}
 	next, err := ca.issueControlPlaneIdentity(now)
 	if err != nil {
@@ -105,13 +123,21 @@ func (ca *CA) controlPlaneIdentity(logger *slog.Logger) (*cpIdentity, error) {
 			return cur, nil
 		}
 		ca.cpIdent.retryAt = now.Add(cpCertRetry) // for refusalIdentity only
-		return nil, fmt.Errorf("no control plane certificate to answer the handshake with: %w", err)
+		return nil, fmt.Errorf("no control plane certificate to answer handshakes with: %w", err)
 	}
 	ca.cpIdent.cur = next
 	ca.cpIdent.retryAt = time.Time{}
 	logger.Info("issued the control plane certificate", "common_name", ControlPlaneCommonName,
 		"serial_number", next.cert.SerialNumber.String(), "not_after", next.cert.NotAfter, "renew_at", next.renewAt)
 	return next, nil
+}
+
+// PrepareControlPlaneCertificate issues the CP leaf, so that a CA state that cannot be saved
+// stops the control plane at its start. Left to the first handshake, the only sign of it
+// would be that no client can connect.
+func (ca *CA) PrepareControlPlaneCertificate(logger *slog.Logger) error {
+	_, err := ca.controlPlaneIdentity(logger)
+	return err
 }
 
 // refusalIdentity is controlPlaneIdentity for signing a refusal, which any peer can provoke:
@@ -170,11 +196,12 @@ func (ca *CA) issueControlPlaneIdentity(now time.Time) (*cpIdentity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse control plane certificate: %w", err)
 	}
-	renewAt := now.Add(cpCertValidity / 2)
+	issuedAt := now.Round(0) // see cpIdentity
+	renewAt := issuedAt.Add(cpCertValidity / 2)
 	if cert.NotAfter.Before(renewAt) {
 		renewAt = cert.NotAfter
 	}
-	return &cpIdentity{key: priv, cert: cert, renewAt: renewAt}, nil
+	return &cpIdentity{key: priv, cert: cert, issuedAt: issuedAt, renewAt: renewAt}, nil
 }
 
 // verifyControlPlanePeer checks the certificate a peer presented as the control plane,

@@ -508,6 +508,11 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	caObj.OnIssuance = recordIssuance(logger)
 
 	logCAPin(logger, caObj, caMade, len(expectedCA.Pins) > 0)
+	// Without it no client can connect, so there is nothing to start for. Its serial goes into
+	// ca_state.dat: a full disk or a directory that cannot be written to shows here.
+	if err := caObj.PrepareControlPlaneCertificate(logger); err != nil {
+		return fmt.Errorf("the CA in %s cannot be used (docs/cp-data-dir.md): %w", *dataDir, err)
+	}
 	// Let a renewing machine (dataplane) cert pick up the currently configured lifetime.
 	// Without this the period is frozen at enrollment: on 2026-09-13 the fleet's 24h certs
 	// had lapsed during a multi-week CP outage, and raising the lifetime would have meant
