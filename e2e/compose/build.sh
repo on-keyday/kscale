@@ -55,6 +55,9 @@ source_of ""
 build cli
 # Also for the phases that run this tree's netdp tests.
 make -s -C workload/netdp/c
+# phase25_bgp_interop.sh builds this itself; here for running the phases with a stage/
+# that was built on another machine.
+CGO_ENABLED=0 go test -c -o "$out/speaker.test" ./bgp/speaker
 
 source_of "${E2E_AGENTS_REF:-}"
 # The l4lb objects first: dpagent embeds them (a ref from before that has no such target).
