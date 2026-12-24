@@ -459,3 +459,85 @@ func TestConditionalRPCsPassTheSameGate(t *testing.T) {
 		}
 	}
 }
+
+// fakeCplaneFile counts the writes its Upload and Restore receive.
+type fakeCplaneFile struct {
+	pb.CplaneFileServiceServer
+	writes int
+}
+
+func (f *fakeCplaneFile) Upload(_ context.Context, req *pbaccess.ResourceCplaneFileActionUploadArgsDTO) (*pbaccess.ResourceCplaneFileActionUploadResponseDTO, error) {
+	f.writes++
+	return &pbaccess.ResourceCplaneFileActionUploadResponseDTO{FileName: req.FileName, Sha256: "2b9c"}, nil
+}
+
+func (f *fakeCplaneFile) Restore(_ context.Context, req *pbaccess.ResourceCplaneFileActionRestoreArgsDTO) (*pbaccess.ResourceCplaneFileActionRestoreResponseDTO, error) {
+	f.writes++
+	return &pbaccess.ResourceCplaneFileActionRestoreResponseDTO{FileName: req.FileName, Sha256: req.Sha256}, nil
+}
+
+func cplaneFileGate(root access.RootAuthority, inner *fakeCplaneFile, rec *recorder) *service.CplaneFileGated {
+	return &service.CplaneFileGated{
+		Inner:      inner,
+		Controller: access.NewAccessController(predefined.PolicyMap),
+		Resource:   predefined.ResourceMap()[predefined.ResourceCplaneFile],
+		Root:       root,
+		Audit:      rec,
+	}
+}
+
+// UploadIf and RestoreIf are upload and restore to the policy and in the change log, and
+// refuse a request without a precondition. A cplane_file is written by digest, not by
+// revision, so the precondition the caller states is expect_digest or expect_absent.
+func TestConditionalCplaneFileRPCsPassTheSameGate(t *testing.T) {
+	const digest = "0f8e5c1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6"
+	for _, role := range []string{"admin", "viewer"} {
+		root, ctx, cn := caller(t, role)
+		inner, rec := &fakeCplaneFile{}, newRecorder()
+		g := cplaneFileGate(root, inner, rec)
+		outcome, ran := audit.ChangeDenied, false
+		if role == "admin" {
+			outcome, ran = audit.ChangeAllowed, true
+		}
+		check := func(action string, expectAbsent bool, err error) {
+			t.Helper()
+			got := rec.last(t)
+			if (err == nil) != ran {
+				t.Errorf("%s: %s: err = %v", role, action, err)
+			}
+			if got.Err != err {
+				t.Errorf("%s: %s: recorded error %v, returned %v", role, action, got.Err, err)
+			}
+			got.Err = nil
+			want := audit.ChangeRecord{Caller: cn, Resource: "cplane_file", Action: action, Key: "hosts.json", ExpectAbsent: expectAbsent, Outcome: outcome}
+			if got != want {
+				t.Errorf("%s: %s: recorded %+v, want %+v", role, action, got, want)
+			}
+		}
+		_, err := g.UploadIf(ctx, &pbaccess.ResourceCplaneFileActionUploadArgsDTO{FileName: "hosts.json", Content: []byte("10.0.0.1 hosts\n"), ExpectAbsent: true})
+		check("upload", true, err)
+		_, err = g.UploadIf(ctx, &pbaccess.ResourceCplaneFileActionUploadArgsDTO{FileName: "hosts.json", Content: []byte("10.0.0.2 hosts\n"), ExpectDigest: digest})
+		check("upload", false, err)
+		_, err = g.RestoreIf(ctx, &pbaccess.ResourceCplaneFileActionRestoreArgsDTO{FileName: "hosts.json", Sha256: digest, ExpectDigest: digest})
+		check("restore", false, err)
+		writes := 0
+		if ran {
+			writes = 3
+		}
+		if inner.writes != writes {
+			t.Errorf("%s: inner wrote %d times, want %d", role, inner.writes, writes)
+		}
+		if _, err := g.UploadIf(ctx, &pbaccess.ResourceCplaneFileActionUploadArgsDTO{FileName: "hosts.json", Content: []byte("10.0.0.3 hosts\n")}); err == nil {
+			t.Errorf("%s: UploadIf without a precondition was accepted", role)
+		}
+		if _, err := g.RestoreIf(ctx, &pbaccess.ResourceCplaneFileActionRestoreArgsDTO{FileName: "hosts.json", Sha256: digest}); err == nil {
+			t.Errorf("%s: RestoreIf without a precondition was accepted", role)
+		}
+		if inner.writes != writes {
+			t.Errorf("%s: a refused conditional RPC ran", role)
+		}
+		if len(rec.changes) != 0 {
+			t.Errorf("%s: a refused conditional RPC was recorded: %+v", role, rec.changes)
+		}
+	}
+}
