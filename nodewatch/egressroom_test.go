@@ -84,3 +84,16 @@ func TestEgressRoomWorseOnce(t *testing.T) {
 		}
 	}
 }
+
+// SNAT ports that the node's own sockets can get are a finding, however few.
+func TestEgressPortsUnreserved(t *testing.T) {
+	call := fakeCaller(map[string]string{"node_list": metricsNodes}, nil)
+	for n, want := range map[int]int{0: 0, 1: 1, 4536: 1} {
+		text := fmt.Sprintf("# TYPE up_x gauge\nup_x{instance=\"g1.net\"} 1\n"+
+			"# TYPE ksdk_workload_netdp_egress_ports_unreserved gauge\nksdk_workload_netdp_egress_ports_unreserved{instance=\"s1.net\"} %d\n", n)
+		f := CheckMetrics(context.Background(), call, scrapeOf(text, nil))
+		if len(f) != want || want == 1 && (f[0].Key != "egress_ports:s1.net" || !strings.Contains(f[0].Text, fmt.Sprintf("give %d of", n))) {
+			t.Errorf("%d ports: %+v", n, f)
+		}
+	}
+}

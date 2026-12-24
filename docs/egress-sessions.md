@@ -50,6 +50,36 @@ Toward one remote endpoint the node has 4536 source ports for all its containers
 They are not shared out: five containers with 1024 sessions each to one endpoint use them up,
 and one that opens them all between two checks does too.
 
+## The node's own connections
+
+Those source ports are 61000-65535. By default Linux gives the node's own sockets ports up
+to 60999. If the node's `net.ipv4.ip_local_port_range` goes beyond that, a socket of the node
+and a container could have the same port toward the same remote endpoint, and the answers to
+the node's socket would go to the container.
+
+So on such a node, while a container there has `egress`, the agent adds 61000-65535 to
+`net.ipv4.ip_local_reserved_ports`: the kernel no longer chooses these ports for the node. What
+others reserved there stays. The agent looks again at every check, since settings applied
+later (`sysctl --system`) replace the list. It never takes the ports out again; a reboot does.
+
+Not covered:
+
+- a program on the node that binds one of these ports by its number,
+- sockets that had such a port before the agent reserved them.
+
+The agent reserves nothing, and nodewatch reports the node, when
+
+- it may not write the setting. It needs `CAP_NET_ADMIN`, not root, and a writable
+  `/proc/sys` (systemd's `ProtectKernelTunables` makes it read-only). Then set
+  `net.ipv4.ip_local_reserved_ports` on the node, with what is already reserved there: it is one
+  list, and a new value replaces the old one.
+- fewer than 1024 ports would be left for the node itself. Then widen
+  `net.ipv4.ip_local_port_range` downwards.
+
+It also reports the node, with all 4536 ports, when the agent cannot read the two settings.
+
+The agent's log says which (`the node's own sockets can get ports of the egress SNAT`).
+
 ## Metrics
 
 As of the last check (0 before the first; `egress_shared` is 0 of 0 with a datapath object
@@ -68,3 +98,7 @@ series until the agent knows the node's containers after its start):
 
 nodewatch reports a node from 80 % of any of the three on, as worse from 95 %, and as resolved
 below 70 %. It does not say again that it got worse unless it was below 90 % in between.
+
+`ksdk_workload_netdp_egress_ports_unreserved` is how many of the SNAT ports the node's own
+sockets can still get ([above](#the-nodes-own-connections)). nodewatch reports a node where it
+is not 0.

@@ -216,6 +216,7 @@ message WorkloadStat {
     uint64 egress_shared_capacity = 39;
     uint64 egress_remote_ports = 40;
     uint64 egress_remote_ports_capacity = 41;
+    uint64 egress_ports_unreserved = 42;
 }
 
 message DpObjectStat {

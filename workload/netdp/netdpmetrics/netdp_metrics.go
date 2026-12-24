@@ -51,6 +51,7 @@ type NetdpMetrics struct {
     EgressSharedCapacity uint64
     EgressRemotePorts uint64
     EgressRemotePortsCapacity uint64
+    EgressPortsUnreserved uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -798,6 +799,16 @@ func (p *NetdpMetricsWithLock) SetEgressRemotePortsCapacity(v uint64) {
     p.metrics.SetEgressRemotePortsCapacity(v)
 }
 
+func (p *NetdpMetrics) SetEgressPortsUnreserved(v uint64) {
+    atomic.StoreUint64(&p.EgressPortsUnreserved, uint64(v))
+}
+
+func (p *NetdpMetricsWithLock) SetEgressPortsUnreserved(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.SetEgressPortsUnreserved(v)
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -873,6 +884,7 @@ type NetdpMetricsMetricsInterface interface {
     SetEgressSharedCapacity(v uint64)
     SetEgressRemotePorts(v uint64)
     SetEgressRemotePortsCapacity(v uint64)
+    SetEgressPortsUnreserved(v uint64)
 }
 
 func (p *NetdpMetrics) String() string {
@@ -1041,6 +1053,10 @@ func (p *NetdpMetrics) String() string {
  if p.EgressRemotePortsCapacity != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("EgressRemotePortsCapacity: %v", p.EgressRemotePortsCapacity))
+ }
+ if p.EgressPortsUnreserved != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("EgressPortsUnreserved: %v", p.EgressPortsUnreserved))
  }
     buf.WriteString("}")
     return buf.String()

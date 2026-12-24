@@ -212,6 +212,12 @@
             "type": "uint64",
             "kind": "gauge",
             "help": "How many SNAT source ports there are for each remote endpoint."
+        },
+        {
+            "name": "egress_ports_unreserved",
+            "type": "uint64",
+            "kind": "gauge",
+            "help": "SNAT source ports of the pods' egress that the kernel may also give to the node's own sockets: ip_local_port_range has them and ip_local_reserved_ports does not (docs/egress-sessions.md). 0 = none, or no pod has egress."
         }
     ]
 }

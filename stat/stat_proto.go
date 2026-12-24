@@ -574,6 +574,7 @@ func (s *WorkloadStat) ToProto() *pbstat.WorkloadStat {
 	out.EgressSharedCapacity = s.NetdpStats.EgressSharedCapacity
 	out.EgressRemotePorts = s.NetdpStats.EgressRemotePorts
 	out.EgressRemotePortsCapacity = s.NetdpStats.EgressRemotePortsCapacity
+	out.EgressPortsUnreserved = s.NetdpStats.EgressPortsUnreserved
 	return out
 }
 
@@ -622,6 +623,7 @@ func (s *WorkloadStat) FromProto(in *pbstat.WorkloadStat) {
 	s.NetdpStats.EgressSharedCapacity = in.EgressSharedCapacity
 	s.NetdpStats.EgressRemotePorts = in.EgressRemotePorts
 	s.NetdpStats.EgressRemotePortsCapacity = in.EgressRemotePortsCapacity
+	s.NetdpStats.EgressPortsUnreserved = in.EgressPortsUnreserved
 }
 
 func (s *DpObjectStat) ToProto() *pbstat.DpObjectStat {

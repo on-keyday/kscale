@@ -45,6 +45,7 @@ func egressRules(t *testing.T, rules ...string) []workload.EgressRule {
 // 203.0.113.0/24:443.
 func loadEgressForTest(t *testing.T) *Datapath {
 	t.Helper()
+	fakeLocalPorts(t)
 	d := loadForTest(t)
 	d.mu.Lock()
 	defer d.mu.Unlock()

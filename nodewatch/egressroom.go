@@ -24,7 +24,8 @@ var egressRooms = []struct{ metric, key, what, effect string }{
 	{"ksdk_workload_netdp_egress_remote_ports", "ports", "of the SNAT source ports toward one remote endpoint are in use", "when none is free, containers can open no new connection to that endpoint"},
 }
 
-// egressRoom reports the nodes where one of egressRooms is nearly used up. A node
+// egressRoom reports the nodes where one of egressRooms is nearly used up, and those
+// whose own sockets can get the containers' SNAT ports. A node
 // that does not report them (another role, an older agent) is no finding.
 func egressRoom(fams map[string]*dto.MetricFamily) []Finding {
 	var out []Finding
@@ -46,6 +47,12 @@ func egressRoom(fams map[string]*dto.MetricFamily) []Finding {
 				f.LevelFell = true
 			}
 			out = append(out, f)
+		}
+	}
+	for node, n := range gaugeByInstance(fams["ksdk_workload_netdp_egress_ports_unreserved"]) {
+		if n > 0 {
+			out = append(out, Finding{Key: "egress_ports:" + node,
+				Text: fmt.Sprintf("node %s: the kernel may give %.0f of the containers' SNAT source ports to the node's own sockets, and the agent could not reserve them; a reply to such a socket can end up in a container (docs/egress-sessions.md)", node, n)})
 		}
 	}
 	return out

@@ -28,9 +28,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
-	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -198,9 +196,10 @@ var (
 
 // Default egress SNAT source port range: above the kernel's default
 // ip_local_port_range (32768-60999), so a reply to the node's own sockets and
-// a reply to a pod's session never carry the same destination port. (A reply
-// is matched on its whole 4-tuple as well, so an overlap would have to repeat
-// the remote endpoint too to mix them up.)
+// a reply to a pod's session never carry the same destination port. For a node
+// with another range see snat_ports.go. (A reply is matched on its whole 4-tuple
+// as well, so an overlap would have to repeat the remote endpoint too to mix them
+// up.)
 const (
 	defaultSNATPortLo = 61000
 	defaultSNATPortHi = 65535
@@ -355,6 +354,10 @@ type Datapath struct {
 	snat snatCfg
 	// snatUse is how full the session table was at the last sweep.
 	snatUse SNATUse
+	// snatPortsOpen is how many SNAT ports the kernel may still give to the node's
+	// own sockets, snatPortsErr why, as last logged (snat_ports.go).
+	snatPortsOpen int
+	snatPortsErr  string
 	// xcfg is how packets between nodes travel (wg.go): IPIP, or only the
 	// WireGuard device, listening on UDP port wgPort with the public key wgKey.
 	xcfg   xpeerConfig
@@ -412,7 +415,6 @@ func New(logger *slog.Logger, opts ...Option) *Datapath {
 	for _, o := range opts {
 		o(d)
 	}
-	warnLocalPortOverlap(d.logger, defaultSNATPortLo, defaultSNATPortHi)
 	return d
 }
 
@@ -520,6 +522,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath string) error {
 		return fmt.Errorf("netdp: fill maps of %s: %w", objPath, err)
 	}
 
+	d.reserveSNATPortsLocked(coll)
 	old, running := d.coll, d.runningLocked()
 	if err := d.swapPrograms(coll.Programs["netdp_ingress"], coll.Programs["netdp_egress"], coll.Programs[wgProg]); err != nil {
 		coll.Close()
@@ -904,27 +907,6 @@ func primaryIPv4(addrs []netlink.Addr, vip [4]byte) [4]byte {
 		}
 	}
 	return [4]byte{}
-}
-
-// warnLocalPortOverlap logs when the node's ip_local_port_range overlaps the
-// egress SNAT port range (best effort: the file may be unreadable).
-func warnLocalPortOverlap(logger *slog.Logger, lo, hi uint16) {
-	b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
-	if err != nil {
-		return
-	}
-	f := strings.Fields(string(b))
-	if len(f) != 2 {
-		return
-	}
-	klo, err1 := strconv.Atoi(f[0])
-	khi, err2 := strconv.Atoi(f[1])
-	if err1 != nil || err2 != nil {
-		return
-	}
-	if klo <= int(hi) && int(lo) <= khi {
-		logger.Warn("netdp: ip_local_port_range overlaps the egress SNAT port range", "local", string(b[:len(b)-1]), "snat_lo", lo, "snat_hi", hi)
-	}
 }
 
 // syncPodVeth fills netdp_pod_veth when the object has it. An object built
@@ -2019,6 +2001,12 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		confirmed = uint64(at.Unix())
 	}
 	use, _ := d.SNATUse()
+	d.mu.Lock()
+	portsOpen := 0
+	if d.runningLocked() != nil {
+		portsOpen = d.snatPortsOpen
+	}
+	d.mu.Unlock()
 	return netdpmetrics.NetdpMetrics{
 		InSteeredTotal:         c["in_steered"],
 		InNotLbSrcTotal:        c["in_not_lb_src"],
@@ -2062,6 +2050,7 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		EgressSharedCapacity:      uint64(use.SharedMax),
 		EgressRemotePorts:         uint64(use.RemotePorts),
 		EgressRemotePortsCapacity: uint64(use.RemotePortsMax),
+		EgressPortsUnreserved:     uint64(portsOpen),
 	}, nil
 }
 

@@ -31,7 +31,7 @@ type SweepStats struct {
 //
 // It also removes the addresses learned from DNS answers that have expired and
 // that no session uses (sweepLearned), and what is old of the recorded drops
-// (sweepDropsLocked).
+// (sweepDropsLocked), and keeps the SNAT ports reserved (snat_ports.go).
 //
 // An entry is checked again right before it is deleted: the datapath may have
 // refreshed a session, or recorded the session of a reservation it had just
@@ -45,6 +45,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 			d.logger.Warn("netdp: egress log", "error", err)
 		}
 	}
+	d.reserveSNATPortsLocked(d.runningLocked())
 	if d.coll == nil {
 		d.forgetVethsLocked(nil)
 		return st, nil
