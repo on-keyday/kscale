@@ -1369,6 +1369,7 @@ message ResourceDataplaneNodeActionGetResponseDTO {
     string cert_not_after = 23;
     string cert_not_adopted = 24;
     string go_version = 25;
+    repeated string container_runtime = 26;
 }
 
 message ResourceDataplaneNodeActionListResponseDTO {
@@ -1413,6 +1414,7 @@ message ResourceDataplaneNodeActionWatchResponseDTO {
     string cert_not_after = 23;
     string cert_not_adopted = 24;
     string go_version = 25;
+    repeated string container_runtime = 26;
 }
 
 message ResourceDnsConfigActionApplyResponseDTO {

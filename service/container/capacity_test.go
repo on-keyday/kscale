@@ -151,3 +151,17 @@ func TestCapacitySumSaturates(t *testing.T) {
 		t.Fatalf("sum = %d", r.MemoryDeclaredBytes)
 	}
 }
+
+func TestNeedsPodNetwork(t *testing.T) {
+	s, _ := capacityService()
+	applyLimits(t, s, "host", "a", 0, 0)
+	if s.NeedsPodNetwork(nodeA) {
+		t.Error("only a container on the node's own network is declared")
+	}
+	if _, err := s.Apply(context.Background(), &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "pod", Node: "b", Image: "img", Network: "pod"}); err != nil {
+		t.Fatal(err)
+	}
+	if s.NeedsPodNetwork(nodeA) || !s.NeedsPodNetwork(nodeB) {
+		t.Errorf("a: %v, b: %v", s.NeedsPodNetwork(nodeA), s.NeedsPodNetwork(nodeB))
+	}
+}

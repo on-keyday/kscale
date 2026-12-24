@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/cri"
+	"github.com/on-keyday/kscale/protobuf/proto/containerd"
 	api "github.com/on-keyday/kscale/protobuf/proto/cri"
 	refv1 "github.com/on-keyday/kscale/protobuf/reference/proto/cri"
 	"google.golang.org/grpc"
@@ -182,6 +183,13 @@ func TestStatusError(t *testing.T) {
 	}
 	if st.Message != "no such sandbox: nope" {
 		t.Fatalf("unexpected message: %q", st.Message)
+	}
+
+	// containerd's own API on a server without it, which is what workload.RuntimeInfo
+	// takes for a containerd before 2.0.
+	_, err = client.PluginInfo(context.Background(), &containerd.PluginInfoRequest{Type: "t"})
+	if !errors.As(err, &st) || st.Code != int(codes.Unimplemented) {
+		t.Fatalf("PluginInfo: got %v, want code %d", err, codes.Unimplemented)
 	}
 
 	// The connection must stay usable after a status error.

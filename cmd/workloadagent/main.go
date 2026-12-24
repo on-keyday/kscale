@@ -229,6 +229,12 @@ func main() {
 		safe.Go(logger, "workload-usage", func() { usage.Run(ctx) })
 	}
 
+	// Likewise.
+	infoClient := cri.NewClient(*criSocket, logger)
+	infoClient.SetReceiveTimeout(10 * time.Second)
+	runtimeInfo := workload.NewRuntimeInfo(infoClient, logger)
+	safe.Go(logger, "workload-runtime-info", func() { runtimeInfo.Run(ctx) })
+
 	// Likewise. A removal holds up the converge, so it does not get the default timeout.
 	var imageGC *workload.ImageGC
 	if gcPolicy.Interval != 0 {
@@ -244,7 +250,7 @@ func main() {
 
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, imageGC: imageGC, guards: guards}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -1009,6 +1015,8 @@ type workloadHooks struct {
 	imageGC *workload.ImageGC
 	// guards looks for pods without the CNI plugin's guard.
 	guards *guardWatch
+	// runtimeInfo knows the versions and the readiness of the container runtime.
+	runtimeInfo *workload.RuntimeInfo
 }
 
 func (h *workloadHooks) DpType() string                            { return "workload" }
@@ -1097,6 +1105,11 @@ func (h *workloadHooks) Stats() []*pbstat.Stats {
 		life.CdnAppRealtime.BoundIfaces = &pbstat.StringList{Items: []string{nic}}
 	}
 	entries := []*pbstat.Stats{life}
+	if h.runtimeInfo != nil {
+		if st := h.runtimeInfo.Stat(); st != nil {
+			entries = append(entries, &pbstat.Stats{ContainerRuntime: st})
+		}
+	}
 	loaded, _ := h.dp.Loaded()
 	h.promMetrics.WorkloadNetdpEnabled = loaded
 	if !loaded {

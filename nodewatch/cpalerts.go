@@ -8,16 +8,17 @@ import (
 // The kinds and the severity of package alert that are treated in a way of their own.
 // Not imported: the control plane would come with it.
 const (
-	alertAppError       = "app_error"
-	alertUndeclaredNode = "undeclared_node"
-	alertReconcileError = "reconcile_error"
-	alertResourceHigh   = "resource_high"
-	alertMemoryLow      = "memory_low"
-	alertDiskLow        = "disk_low"
-	alertStatsStale     = "stats_stale"
-	alertClockOffset    = "clock_offset"
-	alertClockUnsynced  = "clock_unsynced"
-	alertCritical       = "critical"
+	alertAppError         = "app_error"
+	alertUndeclaredNode   = "undeclared_node"
+	alertReconcileError   = "reconcile_error"
+	alertResourceHigh     = "resource_high"
+	alertMemoryLow        = "memory_low"
+	alertDiskLow          = "disk_low"
+	alertStatsStale       = "stats_stale"
+	alertClockOffset      = "clock_offset"
+	alertClockUnsynced    = "clock_unsynced"
+	alertContainerRuntime = "container_runtime"
+	alertCritical         = "critical"
 )
 
 // cpAlert is one item of alert_list.
@@ -30,15 +31,17 @@ type cpAlert struct {
 }
 
 // alertSettle is how long an alert of a kind that comes and goes by itself (a build that
-// takes the CPU, a push that the next one makes good, a connection that is about to end, a clock right after the host started) must have lasted to be told. A
+// takes the CPU, a push that the next one makes good, a connection that is about to end, a clock right after the host started, a container
+// runtime that is restarted) must have lasted to be told. A
 // critical one, and the other kinds, are told at once.
 var alertSettle = map[string]time.Duration{
-	alertResourceHigh:   15 * time.Minute,
-	alertMemoryLow:      15 * time.Minute,
-	alertReconcileError: 5 * time.Minute,
-	alertStatsStale:     5 * time.Minute,
-	alertClockOffset:    5 * time.Minute,
-	alertClockUnsynced:  15 * time.Minute,
+	alertResourceHigh:     15 * time.Minute,
+	alertMemoryLow:        15 * time.Minute,
+	alertReconcileError:   5 * time.Minute,
+	alertStatsStale:       5 * time.Minute,
+	alertClockOffset:      5 * time.Minute,
+	alertContainerRuntime: 5 * time.Minute,
+	alertClockUnsynced:    15 * time.Minute,
 }
 
 // hostAlerts are the kinds about the machine, which is the first label of a node's name.

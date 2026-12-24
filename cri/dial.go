@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/on-keyday/kscale/protobuf/proto/containerd"
 	api "github.com/on-keyday/kscale/protobuf/proto/cri"
 	"github.com/on-keyday/kscale/protobuf/wire"
 	"github.com/on-keyday/kscale/protobuf/wire/h2"
@@ -233,6 +234,9 @@ func statusFromTrailer(hdr http.Header) *StatusError {
 // agent restart.
 type Client struct {
 	*CRI
+	// containerd serves its own API on the same socket. Another runtime answers
+	// Unimplemented (StatusError).
+	containerd.IntrospectionClient
 	socketPath     string
 	receiveTimeout time.Duration
 
@@ -255,6 +259,7 @@ func NewClient(socketPath string, logger *slog.Logger) *Client {
 	}
 	source := &wire.StreamSource{Logger: logger, Create: c.createStream}
 	c.CRI = NewCRI(api.NewRuntimeServiceClient(source), api.NewImageServiceClient(source))
+	c.IntrospectionClient = containerd.NewIntrospectionClient(source)
 	return c
 }
 

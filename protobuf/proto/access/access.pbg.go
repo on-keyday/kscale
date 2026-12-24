@@ -47089,6 +47089,7 @@ type ResourceDataplaneNodeActionGetResponseDTO struct {
 	CertNotAfter                 string   `json:"cert_not_after,omitempty"`
 	CertNotAdopted               string   `json:"cert_not_adopted,omitempty"`
 	GoVersion                    string   `json:"go_version,omitempty"`
+	ContainerRuntime             []string `json:"container_runtime,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
@@ -47268,6 +47269,16 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field GoVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.GoVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ContainerRuntime = append(p.ContainerRuntime, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -47451,6 +47462,16 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) ReadBuffer(data *bytes.Reade
 				return fmt.Errorf("field GoVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.GoVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ContainerRuntime = append(p.ContainerRuntime, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -47631,6 +47652,16 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field GoVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.GoVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ContainerRuntime = append(p.ContainerRuntime, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -47862,6 +47893,15 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(26)
+	for _, v := range p.ContainerRuntime {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -48083,6 +48123,15 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.GoVersion))})
 		field.SetValueData([]byte(p.GoVersion))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(26)
+	for _, v := range p.ContainerRuntime {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -48356,6 +48405,17 @@ func (p *ResourceDataplaneNodeActionGetResponseDTO) Append(w []byte) ([]byte, er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.GoVersion))})
 		field.SetValueData([]byte(p.GoVersion))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(26)
+	for _, v := range p.ContainerRuntime {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -48928,6 +48988,7 @@ type ResourceDataplaneNodeActionWatchResponseDTO struct {
 	CertNotAfter                 string   `json:"cert_not_after,omitempty"`
 	CertNotAdopted               string   `json:"cert_not_adopted,omitempty"`
 	GoVersion                    string   `json:"go_version,omitempty"`
+	ContainerRuntime             []string `json:"container_runtime,omitempty"`
 }
 
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error {
@@ -49107,6 +49168,16 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Read(data io.Reader) error
 				return fmt.Errorf("field GoVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.GoVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ContainerRuntime = append(p.ContainerRuntime, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -49290,6 +49361,16 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) ReadBuffer(data *bytes.Rea
 				return fmt.Errorf("field GoVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.GoVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ContainerRuntime = append(p.ContainerRuntime, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -49470,6 +49551,16 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Decode(data []byte) error 
 				return fmt.Errorf("field GoVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.GoVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 26:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ContainerRuntime = append(p.ContainerRuntime, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -49701,6 +49792,15 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Encode(w io.Writer) error 
 			return err
 		}
 	}
+	field.Tag.SetNumber(26)
+	for _, v := range p.ContainerRuntime {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -49922,6 +50022,15 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) EncodeBuffer(w *bytes.Buff
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.GoVersion))})
 		field.SetValueData([]byte(p.GoVersion))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(26)
+	for _, v := range p.ContainerRuntime {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -50195,6 +50304,17 @@ func (p *ResourceDataplaneNodeActionWatchResponseDTO) Append(w []byte) ([]byte, 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.GoVersion))})
 		field.SetValueData([]byte(p.GoVersion))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(26)
+	for _, v := range p.ContainerRuntime {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

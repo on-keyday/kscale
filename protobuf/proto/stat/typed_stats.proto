@@ -239,6 +239,21 @@ message BgpStat {
     StringList bgp_left_out = 5;
 }
 
+message ContainerRuntimeStat {
+    string runtime_name = 1;
+    string runtime_version = 2;
+    repeated string runtime_not_ready = 3;
+    string runtime_error = 4;
+    repeated OciRuntimeStat oci_runtimes = 5;
+}
+
+message OciRuntimeStat {
+    string oci_handler = 1;
+    string oci_name = 2;
+    string oci_version = 3;
+    string oci_error = 4;
+}
+
 message PathProbeStat {
     string dest = 1;
     string state = 2;
@@ -277,5 +292,6 @@ message Stats {
     BuildStat build = 18;
     BgpStat bgp = 19;
     ProcessStat process = 20;
+    ContainerRuntimeStat container_runtime = 21;
 }
 

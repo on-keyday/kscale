@@ -10522,6 +10522,627 @@ func (p *BgpStat) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type ContainerRuntimeStat struct {
+	RuntimeName     string            `json:"runtime_name,omitempty"`
+	RuntimeVersion  string            `json:"runtime_version,omitempty"`
+	RuntimeNotReady []string          `json:"runtime_not_ready,omitempty"`
+	RuntimeError    string            `json:"runtime_error,omitempty"`
+	OciRuntimes     []*OciRuntimeStat `json:"oci_runtimes,omitempty"`
+}
+
+func (p *ContainerRuntimeStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeNotReady unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.RuntimeNotReady = append(p.RuntimeNotReady, tmp)
+			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciRuntimes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *OciRuntimeStat
+				tmp = new(OciRuntimeStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.OciRuntimes = append(p.OciRuntimes, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ContainerRuntimeStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeNotReady unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.RuntimeNotReady = append(p.RuntimeNotReady, tmp)
+			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciRuntimes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *OciRuntimeStat
+				tmp = new(OciRuntimeStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.OciRuntimes = append(p.OciRuntimes, tmp)
+			}
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *ContainerRuntimeStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeNotReady unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.RuntimeNotReady = append(p.RuntimeNotReady, tmp)
+			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field RuntimeError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.RuntimeError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciRuntimes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp *OciRuntimeStat
+				tmp = new(OciRuntimeStat)
+				if err := tmp.Decode((*val)); err != nil {
+					return err
+				}
+				p.OciRuntimes = append(p.OciRuntimes, tmp)
+			}
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *ContainerRuntimeStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.RuntimeName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeName))})
+		field.SetValueData([]byte(p.RuntimeName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.RuntimeVersion) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeVersion))})
+		field.SetValueData([]byte(p.RuntimeVersion))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	for _, v := range p.RuntimeNotReady {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.RuntimeError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeError))})
+		field.SetValueData([]byte(p.RuntimeError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.OciRuntimes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ContainerRuntimeStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.RuntimeName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeName))})
+		field.SetValueData([]byte(p.RuntimeName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.RuntimeVersion) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeVersion))})
+		field.SetValueData([]byte(p.RuntimeVersion))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	for _, v := range p.RuntimeNotReady {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.RuntimeError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeError))})
+		field.SetValueData([]byte(p.RuntimeError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.OciRuntimes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *ContainerRuntimeStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.RuntimeName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeName))})
+		field.SetValueData([]byte(p.RuntimeName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.RuntimeVersion) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeVersion))})
+		field.SetValueData([]byte(p.RuntimeVersion))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	for _, v := range p.RuntimeNotReady {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.RuntimeError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.RuntimeError))})
+		field.SetValueData([]byte(p.RuntimeError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.OciRuntimes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := v.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type OciRuntimeStat struct {
+	OciHandler string `json:"oci_handler,omitempty"`
+	OciName    string `json:"oci_name,omitempty"`
+	OciVersion string `json:"oci_version,omitempty"`
+	OciError   string `json:"oci_error,omitempty"`
+}
+
+func (p *OciRuntimeStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *OciRuntimeStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *OciRuntimeStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciHandler unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciHandler = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciName unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciName = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciVersion unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciVersion = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field OciError unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.OciError = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *OciRuntimeStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.OciHandler) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciHandler))})
+		field.SetValueData([]byte(p.OciHandler))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.OciName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciName))})
+		field.SetValueData([]byte(p.OciName))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.OciVersion) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciVersion))})
+		field.SetValueData([]byte(p.OciVersion))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.OciError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciError))})
+		field.SetValueData([]byte(p.OciError))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *OciRuntimeStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.OciHandler) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciHandler))})
+		field.SetValueData([]byte(p.OciHandler))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.OciName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciName))})
+		field.SetValueData([]byte(p.OciName))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.OciVersion) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciVersion))})
+		field.SetValueData([]byte(p.OciVersion))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.OciError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciError))})
+		field.SetValueData([]byte(p.OciError))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *OciRuntimeStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.OciHandler) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciHandler))})
+		field.SetValueData([]byte(p.OciHandler))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.OciName) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciName))})
+		field.SetValueData([]byte(p.OciName))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.OciVersion) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciVersion))})
+		field.SetValueData([]byte(p.OciVersion))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.OciError) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.OciError))})
+		field.SetValueData([]byte(p.OciError))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type PathProbeStat struct {
 	Dest        string  `json:"dest,omitempty"`
 	State       string  `json:"state,omitempty"`
@@ -10910,26 +11531,27 @@ func (p *PathProbeStat) Append(w []byte) ([]byte, error) {
 }
 
 type Stats struct {
-	L4Lb            *L4LbStat            `json:"l4lb,omitempty"`
-	Connection      *ConnectionStat      `json:"connection,omitempty"`
-	HostSpec        *HostSpecStat        `json:"host_spec,omitempty"`
-	HostRealtime    *HostRealtimeStat    `json:"host_realtime,omitempty"`
-	NetworkSpec     *NetworkSpecStat     `json:"network_spec,omitempty"`
-	NetworkRealtime *NetworkRealtimeStat `json:"network_realtime,omitempty"`
-	CdnAppRealtime  *CdnAppRealtimeStat  `json:"cdn_app_realtime,omitempty"`
-	Popcache        *PopcacheStat        `json:"popcache,omitempty"`
-	Dns             *DnsStat             `json:"dns,omitempty"`
-	CdnAppSpec      *CdnAppSpecStat      `json:"cdn_app_spec,omitempty"`
-	HostPhysical    *HostPhysicalStat    `json:"host_physical,omitempty"`
-	PopcacheSpec    *PopcacheSpecStat    `json:"popcache_spec,omitempty"`
-	DnsSpec         *DnsSpecStat         `json:"dns_spec,omitempty"`
-	CommonName      string               `json:"common_name,omitempty"`
-	DpType          string               `json:"dp_type,omitempty"`
-	Workload        *WorkloadStat        `json:"workload,omitempty"`
-	DpObject        *DpObjectStat        `json:"dp_object,omitempty"`
-	Build           *BuildStat           `json:"build,omitempty"`
-	Bgp             *BgpStat             `json:"bgp,omitempty"`
-	Process         *ProcessStat         `json:"process,omitempty"`
+	L4Lb             *L4LbStat             `json:"l4lb,omitempty"`
+	Connection       *ConnectionStat       `json:"connection,omitempty"`
+	HostSpec         *HostSpecStat         `json:"host_spec,omitempty"`
+	HostRealtime     *HostRealtimeStat     `json:"host_realtime,omitempty"`
+	NetworkSpec      *NetworkSpecStat      `json:"network_spec,omitempty"`
+	NetworkRealtime  *NetworkRealtimeStat  `json:"network_realtime,omitempty"`
+	CdnAppRealtime   *CdnAppRealtimeStat   `json:"cdn_app_realtime,omitempty"`
+	Popcache         *PopcacheStat         `json:"popcache,omitempty"`
+	Dns              *DnsStat              `json:"dns,omitempty"`
+	CdnAppSpec       *CdnAppSpecStat       `json:"cdn_app_spec,omitempty"`
+	HostPhysical     *HostPhysicalStat     `json:"host_physical,omitempty"`
+	PopcacheSpec     *PopcacheSpecStat     `json:"popcache_spec,omitempty"`
+	DnsSpec          *DnsSpecStat          `json:"dns_spec,omitempty"`
+	CommonName       string                `json:"common_name,omitempty"`
+	DpType           string                `json:"dp_type,omitempty"`
+	Workload         *WorkloadStat         `json:"workload,omitempty"`
+	DpObject         *DpObjectStat         `json:"dp_object,omitempty"`
+	Build            *BuildStat            `json:"build,omitempty"`
+	Bgp              *BgpStat              `json:"bgp,omitempty"`
+	Process          *ProcessStat          `json:"process,omitempty"`
+	ContainerRuntime *ContainerRuntimeStat `json:"container_runtime,omitempty"`
 }
 
 func (p *Stats) Read(data io.Reader) error {
@@ -11115,6 +11737,15 @@ func (p *Stats) Read(data io.Reader) error {
 			}
 			p.Process = new(ProcessStat)
 			if err := p.Process.Decode((*val)); err != nil {
+				return err
+			}
+		case 21:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ContainerRuntime = new(ContainerRuntimeStat)
+			if err := p.ContainerRuntime.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -11308,6 +11939,15 @@ func (p *Stats) ReadBuffer(data *bytes.Reader) error {
 			if err := p.Process.Decode((*val)); err != nil {
 				return err
 			}
+		case 21:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ContainerRuntime = new(ContainerRuntimeStat)
+			if err := p.ContainerRuntime.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -11494,6 +12134,15 @@ func (p *Stats) Decode(data []byte) error {
 			}
 			p.Process = new(ProcessStat)
 			if err := p.Process.Decode((*val)); err != nil {
+				return err
+			}
+		case 21:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ContainerRuntime unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.ContainerRuntime = new(ContainerRuntimeStat)
+			if err := p.ContainerRuntime.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -11830,6 +12479,23 @@ func (p *Stats) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(21)
+	if p.ContainerRuntime != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.ContainerRuntime.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
@@ -12147,6 +12813,23 @@ func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.Process.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainerRuntime != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.ContainerRuntime.Append(mBuf); err != nil {
 				return err
 			} else {
 				mBuf = appendTmp
@@ -12513,6 +13196,25 @@ func (p *Stats) Append(w []byte) ([]byte, error) {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.Process.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(21)
+	if p.ContainerRuntime != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.ContainerRuntime.Append(mBuf); err != nil {
 				return nil, err
 			} else {
 				mBuf = appendTmp

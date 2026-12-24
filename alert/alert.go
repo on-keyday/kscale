@@ -58,6 +58,10 @@ const (
 	// no time server. The clock may still be near the control plane's.
 	KindClockUnsynced = "clock_unsynced"
 
+	// The container runtime of a workload node does not answer or says it is not ready: no
+	// container can be created there.
+	KindContainerRuntime = "container_runtime"
+
 	SevWarning  = "warning"
 	SevCritical = "critical"
 )
@@ -95,6 +99,10 @@ const (
 // statMaxAge is how old a node's stats may be to be judged. Agents report every 2s.
 const statMaxAge = 30 * time.Second
 
+// networkCondition starts what an agent reports of a CNI plugin that is not ready
+// (workload.RuntimeInfo).
+const networkCondition = "NetworkReady: "
+
 // Alert is one active condition. Since is when it was first observed.
 type Alert struct {
 	Kind     string
@@ -126,6 +134,10 @@ type Evaluator struct {
 	UndeclaredNodes func() ([]string, error)
 	// Clock returns the latest measurement of a node's clock (nil: not checked).
 	Clock func(commonName string) (nodeclock.Reading, bool)
+
+	// NeedsPodNetwork reports whether a declared container needs the CNI plugin of a node
+	// (nil: assumed). Without one, that the plugin is not ready is no alert.
+	NeedsPodNetwork func(commonName string) bool
 
 	// Thresholds (zero -> a sensible default in Run).
 	CertExpiryWarn time.Duration // alert when a connected node's cert expires within this
@@ -374,7 +386,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		received := e.Stat.ReceivedAt(cn)
 		fresh := now.Sub(received) <= statMaxAge
 		if !fresh {
-			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow} {
+			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow, KindContainerRuntime} {
 				keep(kind)
 			}
 			if !received.IsZero() { // zero: it connected just now
@@ -388,6 +400,11 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 			if st.CdnAppRealtime != nil && st.CdnAppRealtime.Appstat != nil &&
 				*st.CdnAppRealtime.Appstat == uint32(consts.AppStatusError) {
 				add(KindAppError, SevCritical, cn, "dataplane app is in Error state")
+			}
+			if st.ContainerRuntime != nil && fresh {
+				if why := e.runtimeNotReady(cn, st.ContainerRuntime); why != "" {
+					add(KindContainerRuntime, SevWarning, cn, why)
+				}
 			}
 			if st.HostRealtime != nil && fresh {
 				// A usage of 0 is a reading that is missing (an older agent, a failed read).
@@ -413,6 +430,25 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		}
 	}
 	return out
+}
+
+// runtimeNotReady returns why the container runtime of node cn cannot run what is declared
+// there, "" if it can. An OCI runtime whose version is not known is no reason.
+func (e *Evaluator) runtimeNotReady(cn string, st *pbstat.ContainerRuntimeStat) string {
+	if st.RuntimeError != "" {
+		return "the container runtime does not answer: " + st.RuntimeError
+	}
+	var why []string
+	for _, c := range st.RuntimeNotReady {
+		if strings.HasPrefix(c, networkCondition) && e.NeedsPodNetwork != nil && !e.NeedsPodNetwork(cn) {
+			continue
+		}
+		why = append(why, c)
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return "the container runtime is not ready: " + strings.Join(why, "; ")
 }
 
 // judgeClock returns the alerts, by kind, about the clock of node cn. A reading that is old

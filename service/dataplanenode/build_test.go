@@ -65,6 +65,12 @@ func TestSnapshotCarriesReportedBuild(t *testing.T) {
 			}
 			return nil
 		},
+		ContainerRuntime: func(cn, connID string) []string {
+			if cn == reported && connID == testConnID {
+				return []string{"containerd 2.1.0", "runc 1.3.3"}
+			}
+			return nil
+		},
 		ExpectedNodes: func() map[string]string {
 			return map[string]string{reported: "popcache", silent: "popcache", offline: "popcache"}
 		},
@@ -90,11 +96,11 @@ func TestSnapshotCarriesReportedBuild(t *testing.T) {
 	}
 
 	got, err := h.Get(context.Background(), &pbaccess.ResourceDataplaneNodeActionGetArgsDTO{CommonName: reported})
-	if err != nil || got.Revision != "0123abcd" || got.GoVersion != "go1.26.4" {
+	if err != nil || got.Revision != "0123abcd" || got.GoVersion != "go1.26.4" || len(got.ContainerRuntime) != 2 {
 		t.Fatalf("Get = %+v, %v", got, err)
 	}
 	// watch sends the same row.
-	if w := watchRow(got); w.Revision != got.Revision || w.RevisionTime != got.RevisionTime || w.Modified != got.Modified || w.GoVersion != got.GoVersion || w.ConnectionId != got.ConnectionId {
+	if w := watchRow(got); w.Revision != got.Revision || w.RevisionTime != got.RevisionTime || w.Modified != got.Modified || w.GoVersion != got.GoVersion || len(w.ContainerRuntime) != 2 || w.ConnectionId != got.ConnectionId {
 		t.Fatalf("watch row %+v differs from get row %+v", w, got)
 	}
 

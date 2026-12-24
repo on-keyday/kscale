@@ -48,6 +48,9 @@ type Handlers struct {
 	// from before the field, or one whose first stat on this connection has not
 	// arrived. Optional — nil leaves the revision and go_version empty (unknown).
 	Build func(commonName, connID string) *pbstat.BuildStat
+	// ContainerRuntime returns the versions of what runs a workload node's containers, as
+	// Build does. Optional — nil leaves container_runtime empty (unknown).
+	ContainerRuntime func(commonName, connID string) []string
 	// ExpectedNodes returns the DECLARED node inventory (expected_node resource,
 	// common_name -> dp_type). Declared nodes with no live connection are folded into
 	// list/get/watch with app_status "NotConnected", making absence visible — both a
@@ -124,6 +127,9 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 				row.Revision, row.RevisionTime, row.Modified = b.Revision, b.VcsTime, b.Modified
 				row.GoVersion = b.GoVersion
 			}
+		}
+		if h.ContainerRuntime != nil {
+			row.ContainerRuntime = h.ContainerRuntime(n.CommonName, n.ConnID)
 		}
 		h.addDrain(row)
 		h.addCapacity(row)
@@ -241,6 +247,8 @@ func watchRow(n *pbaccess.ResourceDataplaneNodeActionGetResponseDTO) *pbaccess.R
 		CertNotAdopted: n.CertNotAdopted,
 
 		GoVersion: n.GoVersion,
+
+		ContainerRuntime: n.ContainerRuntime,
 	}
 }
 

@@ -696,6 +696,60 @@ func (s *BgpStat) FromProto(in *pbstat.BgpStat) {
 	}
 }
 
+func (s *ContainerRuntimeStat) ToProto() *pbstat.ContainerRuntimeStat {
+	out := &pbstat.ContainerRuntimeStat{}
+	out.RuntimeName = s.RuntimeName
+	out.RuntimeVersion = s.RuntimeVersion
+	out.RuntimeNotReady = append([]string(nil), s.RuntimeNotReady...)
+	out.RuntimeError = s.RuntimeError
+	{
+		tmp := make([]*pbstat.OciRuntimeStat, len(s.OciRuntimes))
+		for i := range s.OciRuntimes {
+			tmp[i] = s.OciRuntimes[i].ToProto()
+		}
+		out.OciRuntimes = tmp
+	}
+	return out
+}
+
+func (s *ContainerRuntimeStat) FromProto(in *pbstat.ContainerRuntimeStat) {
+	if in == nil {
+		return
+	}
+	s.RuntimeName = in.RuntimeName
+	s.RuntimeVersion = in.RuntimeVersion
+	s.RuntimeNotReady = append([]string(nil), in.RuntimeNotReady...)
+	s.RuntimeError = in.RuntimeError
+	{
+		tmp := make([]OciRuntimeStat, len(in.OciRuntimes))
+		for i := range in.OciRuntimes {
+			if in.OciRuntimes[i] != nil {
+				tmp[i].FromProto(in.OciRuntimes[i])
+			}
+		}
+		s.OciRuntimes = tmp
+	}
+}
+
+func (s *OciRuntimeStat) ToProto() *pbstat.OciRuntimeStat {
+	out := &pbstat.OciRuntimeStat{}
+	out.OciHandler = s.OciHandler
+	out.OciName = s.OciName
+	out.OciVersion = s.OciVersion
+	out.OciError = s.OciError
+	return out
+}
+
+func (s *OciRuntimeStat) FromProto(in *pbstat.OciRuntimeStat) {
+	if in == nil {
+		return
+	}
+	s.OciHandler = in.OciHandler
+	s.OciName = in.OciName
+	s.OciVersion = in.OciVersion
+	s.OciError = in.OciError
+}
+
 func (s *PathProbeStat) ToProto() *pbstat.PathProbeStat {
 	out := &pbstat.PathProbeStat{}
 	out.Dest = s.Dest

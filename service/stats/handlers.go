@@ -98,6 +98,18 @@ func (c *Cache) Build(commonName, connID string) *pbstat.BuildStat {
 	return nil
 }
 
+// ContainerRuntime returns what a node reported in its latest batch about its container
+// runtime, or nil: not a workload node, an agent that predates it, or, as for Build, no
+// batch yet on connection connID.
+func (c *Cache) ContainerRuntime(commonName, connID string) *pbstat.ContainerRuntimeStat {
+	for _, st := range c.Get(commonName).Stats {
+		if st != nil && st.ContainerRuntime != nil && st.Connection != nil && st.Connection.ConnId == connID {
+			return st.ContainerRuntime
+		}
+	}
+	return nil
+}
+
 // HostSpec returns the host spec (CPU count, memory) in a node's latest batch, or
 // nil when there is none: not connected, no batch yet, or an agent that predates
 // sending it.

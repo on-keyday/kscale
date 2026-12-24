@@ -3,6 +3,7 @@ package container
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/on-keyday/kscale/dpbroker"
@@ -78,6 +79,14 @@ func (s *Service) nodeUse(node string) nodeUse {
 		u.cpu.add(uint64(c.CpuLimitMillicores))
 	}
 	return u
+}
+
+// NeedsPodNetwork reports whether a container with a network of its own is declared on
+// node: only that needs the node's CNI plugin.
+func (s *Service) NeedsPodNetwork(node string) bool {
+	return slices.ContainsFunc(s.Desired(), func(c *pbaccess.ResourceContainerActionGetResponseDTO) bool {
+		return c.Network == "pod" && dpbroker.MatchSelector(c.Node, workloadDpType, node) > 0
+	})
 }
 
 // add counts one container's limit. The sum stops at the top: three of the largest

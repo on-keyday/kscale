@@ -28,6 +28,21 @@ until cli --resource node --op list | grep -q "\"$WL\""; do
 done
 echo "workload node joined: $WL"
 
+echo "=== node list has the versions that containerd and runc report themselves ==="
+want="containerd $(ex workloadnode 'containerd --version' | awk '{print $3}')"
+want_runc="runc $(ex workloadnode 'runc --version' | awk 'NR==1{print $3}')"
+i=0
+until out=$(cli --resource node --op get --common_name $WL) && echo "$out" | grep -qF "\"$want\"" && echo "$out" | grep -qF "\"$want_runc\""; do
+	i=$((i+1)); [ $i -gt 20 ] && { echo "FAIL: node get has no $want, $want_runc" >&2; echo "$out" >&2; $DC logs workloadnode 2>&1 | grep -i runtime >&2; exit 1; }
+	sleep 3
+done
+echo "ok: $want, $want_runc"
+# youki does not tell its version, which must not look like there is only runc.
+echo "$out" | grep -qF 'OCI runtime unknown (handler youki)' || { echo "FAIL: the youki handler is not in node get" >&2; echo "$out" >&2; exit 1; }
+out=$(cli --resource stats --op get --common_name $WL)
+echo "$out" | grep -qF '/usr/local/bin/youki does not tell its version' || { echo "FAIL: stats get does not say why" >&2; echo "$out" >&2; exit 1; }
+if echo "$out" | grep -q '"RuntimeReady: \|"NetworkReady: '; then echo "FAIL: a runtime that is ready is reported as not" >&2; echo "$out" >&2; exit 1; fi
+
 echo "=== container apply with a raw hostPath mount: must be refused ==="
 out=$(cli --resource container --op apply --name evil --node workload/node1 \
 	--image docker.io/library/busybox:1.37 --mounts '["/:/host"]')

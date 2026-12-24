@@ -163,6 +163,24 @@ const StatBgpAnnounced = "bgp_announced"
 
 const StatBgpLeftOut = "bgp_left_out"
 
+const StatRuntimeName = "runtime_name"
+
+const StatRuntimeVersion = "runtime_version"
+
+const StatRuntimeNotReady = "runtime_not_ready"
+
+const StatRuntimeError = "runtime_error"
+
+const StatOciRuntimes = "oci_runtimes"
+
+const StatOciHandler = "oci_handler"
+
+const StatOciName = "oci_name"
+
+const StatOciVersion = "oci_version"
+
+const StatOciError = "oci_error"
+
 const StatSourceIPSynCount = "src_syn_ips"
 
 const StatPortFilterDropTotal = "port_filter_drop_total"
@@ -334,6 +352,21 @@ var StatMetricsBgp = []string{
 	StatBgpLastError,
 	StatBgpAnnounced,
 	StatBgpLeftOut,
+}
+
+var StatMetricsContainerRuntime = []string{
+	StatRuntimeName,
+	StatRuntimeVersion,
+	StatRuntimeNotReady,
+	StatRuntimeError,
+	StatOciRuntimes,
+}
+
+var StatMetricsOciRuntime = []string{
+	StatOciHandler,
+	StatOciName,
+	StatOciVersion,
+	StatOciError,
 }
 
 var StatMetricsPathProbe = []string{
@@ -859,6 +892,69 @@ func AppendBgpLeftOutString(buf *strings.Builder, indent string, value []string)
 	buf.WriteString("\n")
 }
 
+func AppendRuntimeNameString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Container Runtime: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendRuntimeVersionString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Container Runtime Version: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendRuntimeNotReadyString(buf *strings.Builder, indent string, value []string) {
+	buf.WriteString(indent)
+	buf.WriteString("Container Runtime Not Ready: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendRuntimeErrorString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Container Runtime Error: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendOciRuntimesString(buf *strings.Builder, indent string, value []OciRuntimeStat) {
+	buf.WriteString(indent)
+	buf.WriteString("OCI Runtimes: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendOciHandlerString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Runtime Handler: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendOciNameString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("OCI Runtime: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendOciVersionString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("OCI Runtime Version: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendOciErrorString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("OCI Runtime Error: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendSourceIPSynCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
 	buf.WriteString(indent)
 	buf.WriteString("Src IP Pure SYN Count: ")
@@ -1110,6 +1206,21 @@ type BgpStat struct {
 	BgpLastError string   `json:"bgp_last_error"`
 	BgpAnnounced []string `json:"bgp_announced"`
 	BgpLeftOut   []string `json:"bgp_left_out"`
+}
+
+type ContainerRuntimeStat struct {
+	RuntimeName     string           `json:"runtime_name"`
+	RuntimeVersion  string           `json:"runtime_version"`
+	RuntimeNotReady []string         `json:"runtime_not_ready"`
+	RuntimeError    string           `json:"runtime_error"`
+	OciRuntimes     []OciRuntimeStat `json:"oci_runtimes"`
+}
+
+type OciRuntimeStat struct {
+	OciHandler string `json:"oci_handler"`
+	OciName    string `json:"oci_name"`
+	OciVersion string `json:"oci_version"`
+	OciError   string `json:"oci_error"`
 }
 
 type PathProbeStat struct {
@@ -1699,6 +1810,62 @@ func (s *BgpStat) AppendString(buf *strings.Builder, indent string) {
 	AppendBgpLastErrorString(buf, indent, s.BgpLastError)
 	AppendBgpAnnouncedString(buf, indent, s.BgpAnnounced)
 	AppendBgpLeftOutString(buf, indent, s.BgpLeftOut)
+}
+
+func (s *ContainerRuntimeStat) Equal(other *ContainerRuntimeStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.RuntimeName != other.RuntimeName {
+		return false
+	}
+	if s.RuntimeVersion != other.RuntimeVersion {
+		return false
+	}
+	if !slices.Equal(s.RuntimeNotReady, other.RuntimeNotReady) {
+		return false
+	}
+	if s.RuntimeError != other.RuntimeError {
+		return false
+	}
+	if !slices.Equal(s.OciRuntimes, other.OciRuntimes) {
+		return false
+	}
+	return true
+}
+
+func (s *ContainerRuntimeStat) AppendString(buf *strings.Builder, indent string) {
+	AppendRuntimeNameString(buf, indent, s.RuntimeName)
+	AppendRuntimeVersionString(buf, indent, s.RuntimeVersion)
+	AppendRuntimeNotReadyString(buf, indent, s.RuntimeNotReady)
+	AppendRuntimeErrorString(buf, indent, s.RuntimeError)
+	AppendOciRuntimesString(buf, indent, s.OciRuntimes)
+}
+
+func (s *OciRuntimeStat) Equal(other *OciRuntimeStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.OciHandler != other.OciHandler {
+		return false
+	}
+	if s.OciName != other.OciName {
+		return false
+	}
+	if s.OciVersion != other.OciVersion {
+		return false
+	}
+	if s.OciError != other.OciError {
+		return false
+	}
+	return true
+}
+
+func (s *OciRuntimeStat) AppendString(buf *strings.Builder, indent string) {
+	AppendOciHandlerString(buf, indent, s.OciHandler)
+	AppendOciNameString(buf, indent, s.OciName)
+	AppendOciVersionString(buf, indent, s.OciVersion)
+	AppendOciErrorString(buf, indent, s.OciError)
 }
 
 func (s *PathProbeStat) Equal(other *PathProbeStat) bool {

@@ -456,6 +456,47 @@ func TestBgpStatProtoRoundTrip(t *testing.T) {
 		t.Errorf("FromProto did not round-trip")
 	}
 }
+func TestContainerRuntimeStatProtoRoundTrip(t *testing.T) {
+	s := &ContainerRuntimeStat{}
+	s.RuntimeName = "sample0"
+
+	s.RuntimeVersion = "sample0"
+
+	s.RuntimeNotReady = []string{"sample0"}
+
+	s.RuntimeError = "sample0"
+
+	s.OciRuntimes = []OciRuntimeStat{{OciHandler: "runc", OciName: "runc", OciVersion: "1.2.3"}}
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &ContainerRuntimeStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
+func TestOciRuntimeStatProtoRoundTrip(t *testing.T) {
+	s := &OciRuntimeStat{}
+	s.OciHandler = "sample0"
+
+	s.OciName = "sample0"
+
+	s.OciVersion = "sample0"
+
+	s.OciError = "sample0"
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &OciRuntimeStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
 func TestPathProbeStatProtoRoundTrip(t *testing.T) {
 	s := &PathProbeStat{}
 	s.Dest = "sample0"
@@ -1059,6 +1100,64 @@ func TestBgpStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "BGP Left Out: ") {
 		t.Errorf("AppendString output missing metric BGP Left Out")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestContainerRuntimeStatAppendString(t *testing.T) {
+	s := &ContainerRuntimeStat{}
+	s.RuntimeName = "sample0"
+
+	s.RuntimeVersion = "sample0"
+
+	s.RuntimeNotReady = []string{"sample0"}
+
+	s.RuntimeError = "sample0"
+
+	s.OciRuntimes = []OciRuntimeStat{{OciHandler: "runc", OciName: "runc", OciVersion: "1.2.3"}}
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Container Runtime: ") {
+		t.Errorf("AppendString output missing metric Container Runtime")
+	}
+	if !strings.Contains(output, "Container Runtime Version: ") {
+		t.Errorf("AppendString output missing metric Container Runtime Version")
+	}
+	if !strings.Contains(output, "Container Runtime Not Ready: ") {
+		t.Errorf("AppendString output missing metric Container Runtime Not Ready")
+	}
+	if !strings.Contains(output, "Container Runtime Error: ") {
+		t.Errorf("AppendString output missing metric Container Runtime Error")
+	}
+	if !strings.Contains(output, "OCI Runtimes: ") {
+		t.Errorf("AppendString output missing metric OCI Runtimes")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestOciRuntimeStatAppendString(t *testing.T) {
+	s := &OciRuntimeStat{}
+	s.OciHandler = "sample0"
+
+	s.OciName = "sample0"
+
+	s.OciVersion = "sample0"
+
+	s.OciError = "sample0"
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Runtime Handler: ") {
+		t.Errorf("AppendString output missing metric Runtime Handler")
+	}
+	if !strings.Contains(output, "OCI Runtime: ") {
+		t.Errorf("AppendString output missing metric OCI Runtime")
+	}
+	if !strings.Contains(output, "OCI Runtime Version: ") {
+		t.Errorf("AppendString output missing metric OCI Runtime Version")
+	}
+	if !strings.Contains(output, "OCI Runtime Error: ") {
+		t.Errorf("AppendString output missing metric OCI Runtime Error")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

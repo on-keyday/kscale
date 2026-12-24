@@ -2407,6 +2407,13 @@ resources:
               # unknown. Set without a revision when the binary has no VCS stamp.
               - name: go_version
                 type: string
+              # container_runtime: workload nodes only, what runs the containers, with
+              # versions: "containerd v2.1.0" and one entry for each OCI runtime
+              # ("runc 1.3.3"), the default first. From the current connection only, like revision. An
+              # OCI runtime whose version could not be read is there as "unknown".
+              # Empty = unknown. stats get has the reasons. docs/container-runtime.md.
+              - name: container_runtime
+                type: "[]string"
       actions:
           # common_name is a node selector: a node, "<dp_type>/*", or "*"/"*/*" for all.
           # nodes lists the nodes actually started/stopped (fan-out).

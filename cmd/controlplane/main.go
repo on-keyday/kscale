@@ -89,6 +89,7 @@ import (
 	"github.com/on-keyday/kscale/service/userhierarchyauthority"
 	"github.com/on-keyday/kscale/service/vip"
 	"github.com/on-keyday/kscale/service/wasmmodule"
+	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/transport"
 	"github.com/on-keyday/objtrsf/trsf"
@@ -956,6 +957,9 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		// the build each node's agent reports on its stat stream (Stats.build), so
 		// `node list/get` shows which commit every node really runs.
 		Build: statCache.Build,
+		ContainerRuntime: func(cn, connID string) []string {
+			return workload.RuntimeVersions(statCache.ContainerRuntime(cn, connID))
+		},
 		// what a workload node has, and what the containers declared on it may use.
 		AddCapacity: containerSvc.AddCapacity,
 		// the certificate a node really holds, not the one the CA issued last.
@@ -1013,7 +1017,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	alertEval := &alert.Evaluator{Broker: broker, Stat: statCache, Reconcile: reconcileStatus, CA: caObj, Logger: logger, EdgeCertificates: edgeCertRenewer.Statuses, UndeclaredNodes: expectedNodes.Undeclared,
 		DiskLowPct: *alertDiskPct, DiskLowBytes: *alertDiskBytes, MemoryLowPct: *alertMemoryPct, MemoryLowBytes: *alertMemoryBytes,
 		CPUPressurePct: *alertCPUPressure, MemoryPressurePct: *alertMemoryPressure, IOPressurePct: *alertIOPressure,
-		Clock: clocks.Get, ClockOffset: *alertClockOffset}
+		Clock: clocks.Get, ClockOffset: *alertClockOffset, NeedsPodNetwork: containerSvc.NeedsPodNetwork}
 	safe.Go(logger, "alert-evaluator", func() { alertEval.Run(ctx, 30*time.Second) })
 	service.RegisterAlert(mgr, gd, &alertsvc.Handlers{Eval: alertEval})
 	service.RegisterCplaneFile(mgr, gd, &cplanefile.Handlers{Store: cplaneFiles, InUse: func(name string) []string {

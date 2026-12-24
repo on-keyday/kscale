@@ -1,9 +1,10 @@
 {
-    "appended_categories": ["workload", "dp_object", "build", "bgp", "process"],
+    "appended_categories": ["workload", "dp_object", "build", "bgp", "process", "container_runtime"],
     "nested_categories": [
         "interface_spec",
         "pressure",
-        "path_probe"
+        "path_probe",
+        "oci_runtime"
     ],
     "imports": [
         "net/netip",
@@ -582,6 +583,76 @@
             "type": "[]string",
             "category": "bgp",
             "proto_presence": true
+        },
+        {
+            "name": "runtime_name",
+            "display_name": "Container Runtime",
+            "long_name": "RuntimeName",
+            "type": "string",
+            "category": "container_runtime"
+        },
+        {
+            "name": "runtime_version",
+            "display_name": "Container Runtime Version",
+            "long_name": "RuntimeVersion",
+            "type": "string",
+            "category": "container_runtime"
+        },
+        {
+            "name": "runtime_not_ready",
+            "display_name": "Container Runtime Not Ready",
+            "long_name": "RuntimeNotReady",
+            "type": "[]string",
+            "category": "container_runtime"
+        },
+        {
+            "name": "runtime_error",
+            "display_name": "Container Runtime Error",
+            "long_name": "RuntimeError",
+            "type": "string",
+            "category": "container_runtime"
+        },
+        {
+            "name": "oci_runtimes",
+            "display_name": "OCI Runtimes",
+            "long_name": "OciRuntimes",
+            "type": "[]OciRuntimeStat",
+            "category": "container_runtime",
+            "proto_type": "repeated OciRuntimeStat",
+            "to_proto": "{ tmp := make([]*pbstat.OciRuntimeStat, len($src)); for i := range $src { tmp[i] = $src[i].ToProto() }; $dst = tmp }",
+            "from_proto": "{ tmp := make([]OciRuntimeStat, len($src)); for i := range $src { if $src[i] != nil { tmp[i].FromProto($src[i]) } }; $dst = tmp }",
+            "sample_value": [
+                "[]OciRuntimeStat{{OciHandler: \"runc\", OciName: \"runc\", OciVersion: \"1.2.3\"}}",
+                "[]OciRuntimeStat{{OciHandler: \"other\", OciError: \"unknown\"}}"
+            ]
+        },
+        {
+            "name": "oci_handler",
+            "display_name": "Runtime Handler",
+            "long_name": "OciHandler",
+            "type": "string",
+            "category": "oci_runtime"
+        },
+        {
+            "name": "oci_name",
+            "display_name": "OCI Runtime",
+            "long_name": "OciName",
+            "type": "string",
+            "category": "oci_runtime"
+        },
+        {
+            "name": "oci_version",
+            "display_name": "OCI Runtime Version",
+            "long_name": "OciVersion",
+            "type": "string",
+            "category": "oci_runtime"
+        },
+        {
+            "name": "oci_error",
+            "display_name": "OCI Runtime Error",
+            "long_name": "OciError",
+            "type": "string",
+            "category": "oci_runtime"
         }
     ],
     "prometheus": [

@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+// The part of containerd's introspection API that the workload agent uses, with the
+// names and numbers of containerd's api/services/introspection/v1/introspection.proto
+// and api/types/introspection.proto. containerd serves it on the socket of CRI.
+package containerd.services.introspection.v1;
+
+option go_package = "github.com/on-keyday/kscale/protobuf/proto/containerd";
+
+service Introspection {
+    // PluginInfo asks one plugin about itself. A containerd that is older than 2.0
+    // answers Unimplemented, and so does another CRI runtime: the versions of the OCI
+    // runtimes are then not known.
+    rpc PluginInfo(PluginInfoRequest) returns (PluginInfoResponse);
+}
+
+// Any is google.protobuf.Any. containerd's type_url is the bare name of the message.
+message Any {
+    string type_url = 1;
+    bytes value = 2;
+}
+
+message PluginInfoRequest {
+    string type = 1; // "io.containerd.runtime.v2"
+    string id = 2;   // "task"
+    Any options = 3; // RuntimeRequest, as "containerd.types.RuntimeRequest"
+}
+
+message PluginInfoResponse {
+    // 1 (plugin) is not used here.
+    Any extra = 2; // RuntimeInfo
+}
+
+message RuntimeRequest {
+    string runtime_path = 1; // the shim: "io.containerd.runc.v2", or a path
+    Any options = 2;         // RuncOptions, as "containerd.runc.v1.Options"
+}
+
+// RuncOptions are the options of the runc shim (containerd.runc.v1.Options).
+message RuncOptions {
+    string binary_name = 6; // the OCI runtime; "" is runc
+}
+
+message RuntimeInfo {
+    string name = 1; // the shim's
+    // 2 (version) is the shim's, 3 its options.
+    Any features = 4; // what the OCI runtime prints for `features`, as JSON
+}
