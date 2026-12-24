@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage"
@@ -36,7 +35,7 @@ func LoadOrBootstrapAndSave(ctx context.Context, sess objproto.Endpoint, dst obj
 	}
 	data, err := storage.LoadPasswordEncryptedDataFromFile(path, password)
 	if err != nil {
-		if !os.IsNotExist(err) {
+		if err := storage.NotThere(path, err); err != nil {
 			return nil, false, err
 		}
 		return tryBootstrap(err)

@@ -142,7 +142,9 @@ func SaveFile(path string, data []byte) error { return saveToFile(path, data, fa
 // ReadFile reads a file that one of the Save functions writes, and removes what a save
 // that was cut off has left beside it.
 func ReadFile(path string) ([]byte, error) {
-	removeTempRemnants(path)
+	if real, err := ResolveLink(path); err == nil { // the saves put their temporary there
+		removeTempRemnants(real)
+	}
 	return os.ReadFile(path)
 }
 
@@ -158,10 +160,9 @@ func ReadFile(path string) ([]byte, error) {
 //
 // The tolerance needs a previous version to fall back to, so the save that creates the
 // file is strict, like SaveAESEncryptedDataToFile. Losing the very first rename leaves no
-// ca_state.dat at all — not an older one the start-up could catch up — and the next
-// start-up then mints a new root over the existing storage (cmd/controlplane/main.go),
-// making every node enroll again under a key already handed out. A failed first save has
-// to reach the caller.
+// ca_state.dat at all — not an older one the start-up could catch up — and once something
+// was issued, the control plane does not start without it (cmd/controlplane's setupCA). A
+// failed first save has to reach the caller before anything is.
 func SaveCAStateEncryptedDataToFile(path string, data []byte, key []byte) error {
 	encData, err := EncryptAESGCM(data, key)
 	if err != nil {
@@ -184,12 +185,19 @@ func SaveCAStateEncryptedDataToFile(path string, data []byte, key []byte) error 
 // A crash can leave the temporary file (".<name>.tmp-*") behind; it is never read, and
 // the next Load sweeps it (removeTempRemnants).
 //
+// When path is a link, the file it leads to is replaced, in that file's directory, and the
+// link stays (ResolveLink). A link that leads nowhere fails the save.
+//
 // dirSyncOptional says what a directory fsync failing after the rename means for the save:
 // the exported Save* functions above say which of the two each caller uses and why.
 // For the strict ones, a file system that cannot fsync a directory at all (EINVAL, ENOTSUP)
 // is not such a failure: nothing here was lost, and their promise is what that file system
 // can deliver at best.
 func saveToFile(path string, data []byte, dirSyncOptional bool) error {
+	path, err := ResolveLink(path)
+	if err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {

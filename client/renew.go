@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/ca"
+	"github.com/on-keyday/kscale/ca/storage"
 	"github.com/on-keyday/objtrsf/objproto"
 )
 
@@ -124,7 +125,15 @@ var renewLocks sync.Map // savePath -> chan struct{} of capacity 1, held while i
 // the file savePath+".lock" (lockRenewalFile), which is created on first use and left in
 // place. A lock file that cannot be opened or locked is an error and nothing is renewed: a
 // directory that cannot take the lock file could not take the renewed certificate either.
+//
+// Data dirs whose savePath is a link to one file share that file, so the lock is beside it.
 func lockRenewal(ctx context.Context, savePath string) (unlock func(), _ error) {
+	if savePath != "" {
+		var err error
+		if savePath, err = storage.ResolveLink(savePath); err != nil {
+			return nil, err
+		}
+	}
 	m, _ := renewLocks.LoadOrStore(savePath, make(chan struct{}, 1))
 	mu := m.(chan struct{})
 	select {
@@ -240,6 +249,11 @@ func renewSaved(ctx context.Context, ep objproto.Endpoint, cid objproto.Connecti
 	if due != nil && !due(cur, time.Now()) {
 		return cur, false, nil
 	}
+	if savePath != "" {
+		if err := checkSavable(savePath); err != nil {
+			return nil, false, fmt.Errorf("cert renewal: the certificate could not be saved, so none is requested: %w", err)
+		}
+	}
 	renewCID, err := objproto.NewRandomConnectionID(cid.Transport, cid.Addr)
 	if err != nil {
 		return nil, false, fmt.Errorf("cert renewal: connection id: %w", err)
@@ -265,8 +279,13 @@ func renewSaved(ctx context.Context, ep objproto.Endpoint, cid objproto.Connecti
 // The cached certificate is read on every reconnect, and once it exists the bootstrap token
 // is never read again (EnrollFromDataDir): a half-written file, from a crash or a reader
 // racing the writer, would otherwise leave the node unable to load its identity until
-// someone deleted the file.
+// someone deleted the file. When path is a link, the file it leads to is replaced
+// (storage.ResolveLink).
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	path, err := storage.ResolveLink(path)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
@@ -309,6 +328,10 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 // removes it. An enrollment that cannot be saved uses up one of the few certificates its
 // token may get, so a full or read-only disk has to show before it.
 func checkSavable(savePath string) error {
+	savePath, err := storage.ResolveLink(savePath) // the directory the certificate goes to
+	if err != nil {
+		return err
+	}
 	probe := savePath + ".probe"
 	defer os.Remove(probe)
 	return writeFileAtomic(probe, make([]byte, 16<<10), 0o600) // more than a certificate with its CAs takes

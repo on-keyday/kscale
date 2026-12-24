@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,4 +120,88 @@ func TestEnrollWaitsForAnotherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wantToken(t, token, ca.BootstrapTokenUsed, 1)
+}
+
+// The cached certificate is a link to a volume that is not mounted: nothing is asked of the
+// control plane, and the link stays. Once the volume is there, a renewal is saved on it.
+func TestEnrollKeepsALink(t *testing.T) {
+	e := newExpiredCA(t, 0)
+	dir := t.TempDir()
+	path := ClientCertPath(dir, "app")
+	const cn, target = "save3.expired.test", "volume/client.boot"
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	wantLink := func() {
+		t.Helper()
+		if to, err := os.Readlink(path); err != nil || to != target {
+			t.Fatalf("the link to %s is now %q, %v", target, to, err)
+		}
+	}
+	token := e.token(t, time.Hour)
+	if err := os.WriteFile(BootstrapTokenPath(dir, "app"), token, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := Enroll(ctx, e.sess, testCID(t), cn, token, "app", path, ca.CAPinPolicy{}); err == nil {
+		t.Error("Enroll enrolled over a link that leads nowhere")
+	}
+	if _, err := EnrollFromDataDir(ctx, e.sess, testCID(t), dir, "app", cn, false, nil); err == nil {
+		t.Error("EnrollFromDataDir enrolled over a link that leads nowhere")
+	}
+	e.wantToken(t, token, ca.BootstrapTokenUnused, 0)
+	wantLink()
+	if err := os.Symlink("not-mounted/pin", CAPinPath(dir, "app")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadCAPinPolicy(CAPinPath(dir, "app"), false); err == nil {
+		t.Error("a pin file behind a link that leads nowhere was taken for no pins")
+	}
+
+	first, err := ca.BootstrapProtocol(ctx, testCID(t), e.sess, "ed25519", cn, token, "app", ca.CAPinPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dumped, err := first.DumpResult()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "volume"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, target), dumped, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	renewed, _, err := RenewAndSave(ctx, e.sess, testCID(t), cn, "app", path, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLink()
+	if !bytes.Equal(savedCert(t, filepath.Join(dir, target)), renewed.SelfCert) {
+		t.Error("the renewed certificate is not on the volume")
+	}
+
+	// The lock is that of the file, not of the link.
+	unlock, err := lockRenewal(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if u, err := lockRenewal(short, filepath.Join(dir, target)); err == nil {
+		u()
+		t.Error("the file was locked twice, through the link and directly")
+	}
+	unlock()
+
+	// Nothing is asked for when the directory behind the link does not take the file.
+	if err := os.Mkdir(filepath.Join(dir, target)+".probe", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, target)+".probe/x", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RenewAndSave(ctx, e.sess, testCID(t), cn, "app", path, renewed); err == nil || !strings.Contains(err.Error(), "none is requested") {
+		t.Errorf("renewal that cannot be saved: %v", err)
+	}
 }

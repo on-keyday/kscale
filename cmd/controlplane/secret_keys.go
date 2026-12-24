@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,14 +35,18 @@ const (
 // data disk entirely. (Changing the secret can't decrypt a CA created under a
 // different one — start fresh or migrate.)
 func loadOrCreateCASecret(dir string) ([]byte, error) {
+	if b, err := loadCASecret(dir); b != nil || err != nil {
+		return b, err
+	}
+	return createSecretFile(filepath.Join(dir, cpbackup.SecretPath))
+}
+
+// loadCASecret is loadOrCreateCASecret without option 3: nil when there is no secret.
+func loadCASecret(dir string) ([]byte, error) {
 	if b, err := secretFromEnv(caSecretEnv); b != nil || err != nil {
 		return b, err
 	}
-	path := filepath.Join(dir, cpbackup.SecretPath)
-	if b, err := secretFromFile(path); b != nil || err != nil {
-		return b, err
-	}
-	return createSecretFile(path)
+	return secretFromFile(filepath.Join(dir, cpbackup.SecretPath))
 }
 
 // loadDesiredKeys resolves the keys of desired.dat; docs/desired-state-key.md is the
@@ -125,14 +128,8 @@ func secretFromEnv(name string) ([]byte, error) {
 // error: a secret made in its place would lose what it encrypts.
 func secretFromFile(path string) ([]byte, error) {
 	b, err := castorage.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		// A symlink to a place that is not there (not mounted yet) is not "no file".
-		if _, lerr := os.Lstat(path); errors.Is(lerr, fs.ErrNotExist) {
-			return nil, nil
-		}
-	}
 	if err != nil {
-		return nil, err
+		return nil, castorage.NotThere(path, err)
 	}
 	if len(b) != 32 {
 		return nil, fmt.Errorf("%s: expected 32 bytes, got %d", path, len(b))

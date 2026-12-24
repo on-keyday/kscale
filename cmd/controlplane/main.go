@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -120,48 +121,113 @@ func main() {
 }
 
 func setupCA(dir string) (*ca.CA, error) {
-	return setupCAWithRetention(dir, 0)
+	return setupCAWith(dir, 0, nil)
 }
 
-// setupCAWithRetention is setupCA with the storage keeping an expired certificate's record
-// for expiredCertRetention past its NotAfter (castorage.DirStorageOptions).
-func setupCAWithRetention(dir string, expiredCertRetention time.Duration) (*ca.CA, error) {
+// setupCAWith opens the CA in dir, or creates it when there is none.
+//
+// Minting a new root invalidates every certificate issued under the old one: the agents then
+// fail the handshake with "x509: Ed25519 verification failure ... kscale Root CA" until each
+// is enrolled again. So neither a new CA nor a new CA secret is made, and the error says why,
+// when
+//   - ca_state.dat is there but does not load, or is a link that leads nowhere;
+//   - ca_state.dat is not there, but the CA's storage shows that a CA was in use;
+//   - ca_state.dat or the storage is there, but the secret that opens them is not;
+//   - the storage has lost its index;
+//   - pins (--ca-pin) name the CA to expect, and dir has none, or another one. Only this tells
+//     the empty directory under a volume that is not mounted from a first start.
+//
+// The rest of dir does not count: desired.dat outlives the CA on purpose.
+//
+// The storage keeps an expired certificate's record for expiredCertRetention past its
+// NotAfter (castorage.DirStorageOptions).
+func setupCAWith(dir string, expiredCertRetention time.Duration, pins [][sha256.Size]byte) (*ca.CA, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	secret, err := loadOrCreateCASecret(dir)
+	// Before anything is written to dir.
+	statePath := filepath.Join(dir, cpbackup.StatePath)
+	encState, err := castorage.ReadFile(statePath)
+	if err != nil {
+		if err := castorage.NotThere(statePath, err); err != nil {
+			return nil, fmt.Errorf("load CA state %s: %w", statePath, err)
+		}
+		if len(pins) > 0 {
+			return nil, fmt.Errorf("--ca-pin names a CA, and %s has none (no %s): is its volume mounted? No CA was made. To make a new one, start without --ca-pin", dir, cpbackup.StatePath)
+		}
+	}
+	haveState := err == nil
+	storageDir := filepath.Join(dir, cpbackup.StorageDir)
+	if err := os.MkdirAll(storageDir, 0o700); err != nil {
+		return nil, err
+	}
+	haveStorage, indexLost, err := castorage.RecordFiles(storageDir)
 	if err != nil {
 		return nil, err
 	}
-	storageDir := filepath.Join(dir, "storage")
-	if err := os.MkdirAll(storageDir, 0o700); err != nil {
+	if indexLost {
+		return nil, fmt.Errorf("%s has the files of a CA's records but not their index (index.dat). No new CA was made: every node would have to enroll again. "+
+			"Restore the CA from a backup (docs/cp-backup.md)", storageDir)
+	}
+	secret, err := loadCASecret(dir)
+	if err != nil {
 		return nil, err
+	}
+	if secret == nil {
+		if haveState || haveStorage {
+			return nil, fmt.Errorf("%s has a CA, but not the secret that opens it ($%s, or %s), and none was made: put back the one it had", dir, caSecretEnv, cpbackup.SecretPath)
+		}
+		if secret, err = loadOrCreateCASecret(dir); err != nil {
+			return nil, err
+		}
 	}
 	st, err := castorage.NewDirStorageWithOptions(storageDir, time.Now, secret, castorage.DirStorageOptions{ExpiredCertRetention: expiredCertRetention})
 	if err != nil {
 		return nil, err
 	}
-	statePath := filepath.Join(dir, "ca_state.dat")
-	// Reuse the persisted CA across restarts. Minting a fresh root key every startup
-	// (the previous behaviour) re-signs a NEW "kscale Root CA" each boot, which
-	// invalidates every cert issued under the old key — the dataplane agents then fail
-	// the handshake with "x509: Ed25519 verification failure ... kscale Root CA" forever
-	// (no amount of re-enrollment converges, since the next restart changes it again).
-	// When ca_state.dat exists we MUST reload it (a load failure is fatal rather than
-	// silently regenerated, which would re-trigger the churn); only mint a new CA on
-	// first init. NewSelfSignedCA / NewFromCAState both persist the state.
-	if _, statErr := os.Stat(statePath); statErr == nil {
-		data, lerr := castorage.LoadAESEncryptedDataFromFile(statePath, secret)
-		if lerr != nil {
-			return nil, fmt.Errorf("load CA state %s: %w", statePath, lerr)
+	if haveState {
+		data, err := castorage.DecryptAESGCM(encState, secret)
+		if err != nil {
+			return nil, fmt.Errorf("load CA state %s: %w", statePath, err)
 		}
-		return ca.NewFromCAState(data, st, statePath, secret)
+		c, err := ca.NewFromCAState(data, st, statePath, secret)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkCAPin(c, pins); err != nil {
+			return nil, err
+		}
+		return c, nil
+	}
+	used, err := castorage.HoldsMoreThanNewCAs(st)
+	if err != nil {
+		return nil, err
+	}
+	if used {
+		return nil, fmt.Errorf("%s is not there, but %s has the records of a CA that was in use. No new CA was made: every node would have to enroll again. "+
+			"Put %s back, from a backup of this CA if need be, also an older one (docs/cp-data-dir.md)", statePath, storageDir, cpbackup.StatePath)
 	}
 	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return nil, err
 	}
 	return ca.NewSelfSignedCA(priv, "kscale Root CA", st, statePath, secret)
+}
+
+// checkCAPin fails when there are pins and none names c.
+func checkCAPin(c *ca.CA, pins [][sha256.Size]byte) error {
+	if len(pins) == 0 {
+		return nil
+	}
+	have := c.CAInfo().PublicKeyPin
+	pin, err := ca.ParseCAPin(have)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(pins, pin) {
+		return fmt.Errorf("the CA in the data directory has the pin %s, which --ca-pin does not name: is it the right directory?", have)
+	}
+	return nil
 }
 
 // commonNameToAuthority resolves a verified cert CommonName to a leaf authority
@@ -323,6 +389,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	port := fs.Uint("port", 9443, "UDP listen port")
 	wsPort := fs.Uint("ws-port", 9444, "WebSocket (TCP) transport listen port, for clients that can't reach the UDP port (e.g. an admin CLI over an SSH-forwarded port). 0 disables it.")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "CA + bootstrap-token data dir")
+	caPin := fs.String("ca-pin", "", "refuse to start unless the data dir holds the root CA this names (sha256:<hex> of its public key, as cli --resource certificate --op ca prints it; several separated by commas). Set it after the first start: then a data dir whose volume is not mounted stops the control plane, which would otherwise make a new CA there and lose every node. Empty (default): a data dir without a CA gets a new one.")
 	demoSeed := fs.Bool("demo", false, "demo mode: unconditionally seed a short-lived bootstrap token for every role (admin/viewer/monitor/l4lb/popcache) at startup so a local CP + agents sharing one --data dir can all enroll. Off (default, production) uses the root-issuer: a first-admin token is auto-issued only while no admin exists; everything else is minted on demand by that admin.")
 	adminTokenTTL := fs.Duration("admin-token-ttl", time.Hour, "validity of the auto-issued first-admin bootstrap token (production mode)")
 	adminCertExp := fs.Duration("admin-cert-exp", 168*time.Hour, "validity of the admin certificate issued from the first-admin token (production mode)")
@@ -363,7 +430,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			return fmt.Errorf("--backup-recipients: %w", err)
 		}
 	}
-	caObj, err := setupCAWithRetention(*dataDir, *expiredRenewWindow)
+	expectedCA, err := ca.ParseCAPinPolicy(*caPin, false)
+	if err != nil {
+		return fmt.Errorf("--ca-pin: %w", err)
+	}
+	if *caPin != "" && len(expectedCA.Pins) == 0 {
+		return fmt.Errorf("--ca-pin: %q holds no CA pin", *caPin)
+	}
+	caObj, err := setupCAWith(*dataDir, *expiredRenewWindow, expectedCA.Pins)
 	if err != nil {
 		return fmt.Errorf("setup CA: %w", err)
 	}

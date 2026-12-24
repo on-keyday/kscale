@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +57,47 @@ func SnapshotDir(st CertificateStorage) (map[string][]byte, error) {
 		return nil, errors.New("the storage has no index.dat")
 	}
 	return files, nil
+}
+
+// RecordFiles looks at the files in the directory of a storage without opening it. found says
+// that it has any, lost that it has files of records and no index of them: opened, it would
+// start an empty index over them. A storage writes its index before the first record's file.
+func RecordFiles(dir string) (found, lost bool, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, false, err
+	}
+	indexed, records := false, false
+	for _, e := range entries {
+		switch {
+		case !IsStorageFile(e.Name()):
+		case e.Name() == "index.dat":
+			fi, err := os.Stat(filepath.Join(dir, e.Name()))
+			if err != nil {
+				return false, false, err
+			}
+			indexed = fi.Size() > 0
+		default:
+			records = true
+		}
+	}
+	return indexed || records, records && !indexed, nil
+}
+
+// HoldsMoreThanNewCAs reports whether more was ever written to st than the key pair that the
+// creation of a CA begins with: a certificate or a token was issued, now revoked or expired
+// ones included. Creations that stopped before their CA state was saved leave only that, one
+// key pair under a manager of its own each, and such a CA was never used.
+//
+// Every write counts in the record counter, and every key pair's manager has a serial.
+func HoldsMoreThanNewCAs(st CertificateStorage) (bool, error) {
+	s, ok := st.(*dirStorage)
+	if !ok {
+		return false, errors.New("only a directory storage can be checked")
+	}
+	s.certMapLock.RLock()
+	defer s.certMapLock.RUnlock()
+	return s.recordCounter > uint64(len(s.highestSerials)), nil
 }
 
 // recordRef names a record and how to read its content back.

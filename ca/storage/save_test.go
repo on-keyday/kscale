@@ -123,9 +123,8 @@ func TestSaveToFileDirSyncFailureStillSucceeds(t *testing.T) {
 // The save that creates the CA state file is strict about its directory fsync, like the
 // desired.dat and bootstrap saves. The tolerance of TestSaveToFileDirSyncFailureStillSucceeds
 // needs a previous version to fall back to; the first rename has none. Losing it leaves no
-// ca_state.dat at all, and cmd/controlplane/main.go then treats the CA's storage as new and
-// mints a fresh root over it, making every node enroll again under a key already handed
-// out. The caller must hear of the failed save. The rename itself did put the content in
+// ca_state.dat at all, and once the CA has issued something the control plane does not start
+// without it (cmd/controlplane's setupCA). The caller must hear of the failed save. The rename itself did put the content in
 // place, so from the next save on the tolerance is back.
 func TestSaveCAStateFirstSaveFailsOnDirSyncFailure(t *testing.T) {
 	dir := t.TempDir()
@@ -137,7 +136,7 @@ func TestSaveCAStateFirstSaveFailsOnDirSyncFailure(t *testing.T) {
 	err := SaveCAStateEncryptedDataToFile(path, []byte("the first CA state"), testKey())
 	if err == nil {
 		syncDir = orig
-		t.Fatal("first save with a failing directory sync: got success, want the strict failure: no state file means the start-up mints a new root over the storage")
+		t.Fatal("first save with a failing directory sync: got success, want the strict failure: no state file means there is no previous version to fall back to")
 	}
 	if !errors.Is(err, dirSyncFailed) {
 		syncDir = orig

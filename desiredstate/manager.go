@@ -72,6 +72,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	castorage "github.com/on-keyday/kscale/ca/storage"
 )
 
 // FormatVersion is the format of the desired-state file this binary writes and the
@@ -244,13 +246,13 @@ func (m *Manager) logLost(paths []string) {
 
 // Load decrypts the persisted desired state and restores it into every registered
 // store. A missing file is not an error (first boot); a path that is there but leads to
-// nothing is (file.go's notThere: a link to a place that is not mounted yet). Must run
+// nothing is (castorage.NotThere: a link to a place that is not mounted yet). Must run
 // before serving so the reconcile loops push the restored desired as nodes connect. A file
 // in a format newer than FormatVersion is an error, and nothing is restored.
 func (m *Manager) Load() error {
 	data, current, err := ReadFile(m.path, m.keys)
 	if err != nil {
-		if err := notThere(m.path, err); err != nil {
+		if err := castorage.NotThere(m.path, err); err != nil {
 			return fmt.Errorf("load desired state %s: %w", m.path, err)
 		}
 		return nil // first boot: there is no desired state to restore

@@ -108,3 +108,22 @@ func TestBootstrapSaveReportsDirSyncFailure(t *testing.T) {
 		t.Fatalf("handshake with the loaded certificate: %v", err)
 	}
 }
+
+// A link that leads nowhere is not "no file yet": the token is not used and the link stays.
+func TestLoadOrBootstrapAndSaveRefusesADanglingLink(t *testing.T) {
+	e := newGraceEnv(t)
+	path := filepath.Join(t.TempDir(), "boot.enc")
+	if err := os.Symlink("not-mounted/boot.enc", path); err != nil {
+		t.Fatal(err)
+	}
+	token, err := e.ca.GenerateBootstrapToken(time.Minute, "app", ".grace.test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, tried, err := LoadOrBootstrapAndSave(context.Background(), e.sess, mustCID(), path, "pw", token, "save4.grace.test", "app", CAPinPolicy{}); tried || err == nil {
+		t.Fatalf("tried=%v err=%v, want an error before the token is used", tried, err)
+	}
+	if to, err := os.Readlink(path); err != nil || to != "not-mounted/boot.enc" {
+		t.Errorf("the link is now %q, %v", to, err)
+	}
+}

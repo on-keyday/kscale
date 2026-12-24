@@ -1,0 +1,212 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/on-keyday/kscale/ca"
+)
+
+func pinOf(t *testing.T, c *ca.CA) [sha256.Size]byte {
+	t.Helper()
+	p, err := ca.ParseCAPin(c.CAInfo().PublicKeyPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func entries(t *testing.T, dir string) (names []string) {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// ca_state.dat is a link to a volume that is not mounted, or cannot be read: no new CA, and
+// nothing is written. It used to be taken for a first start.
+func TestSetupCARefusesUnreadableState(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ca_state.dat")
+	for _, target := range []string{"not-mounted/ca_state.dat", "ca_state.dat"} {
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := setupCA(dir); err == nil {
+			t.Errorf("made a CA in place of a link to %s", target)
+		}
+		if to, err := os.Readlink(path); err != nil || to != target {
+			t.Errorf("the link to %s is now %q, %v", target, to, err)
+		}
+		if got := entries(t, dir); len(got) != 1 {
+			t.Errorf("the refused start left %v", got)
+		}
+		remove(t, dir, "ca_state.dat")
+	}
+	if err := os.Mkdir(path, 0o700); err != nil { // a read error of another kind, also for root
+		t.Fatal(err)
+	}
+	if _, err := setupCA(dir); err == nil {
+		t.Error("made a CA in place of a state that cannot be read")
+	}
+}
+
+// The state lives on another volume, behind a link: the CA is the same after changes and
+// restarts, and the volume has the current state.
+func TestSetupCAStateBehindLink(t *testing.T) {
+	src := populated(t)
+	volume := t.TempDir()
+	target := filepath.Join(volume, "ca_state.dat")
+	if err := os.Rename(filepath.Join(src.dir, "ca_state.dat"), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(src.dir, "ca_state.dat")); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openTestCP(t, src.dir).issue(t, "another.node.test")
+	after, err := os.ReadFile(target)
+	if err != nil || string(after) == string(before) {
+		t.Errorf("the volume still has the old state (%v)", err)
+	}
+	if got := openTestCP(t, src.dir); pinOf(t, got.ca) != pinOf(t, src.ca) {
+		t.Error("another CA")
+	}
+}
+
+// The state is gone and the storage of a CA in use is not: no new CA. An older state brings
+// the CA back.
+func TestSetupCARefusesStorageWithoutState(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	dir := t.TempDir()
+	c, err := setupCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "ca_state.dat")
+	old, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GenerateBootstrapToken(time.Hour, "admin", ".test", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	remove(t, dir, "ca_state.dat")
+	for range 2 {
+		if _, err := setupCA(dir); err == nil || !strings.Contains(err.Error(), "ca_state.dat") {
+			t.Errorf("got %v, want an error that names the missing state", err)
+		}
+		missing(t, dir, "ca_state.dat")
+	}
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := setupCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinOf(t, got) != pinOf(t, c) || got.GetBootstrapTokenCount() != 1 {
+		t.Error("not the CA from before")
+	}
+}
+
+// A first start that stopped between the CA's key pair and its state does not keep the next
+// one from making a CA: nothing was issued.
+func TestSetupCAAfterInterruptedFirstStart(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	dir := t.TempDir()
+	for range 3 {
+		if _, err := setupCA(dir); err != nil {
+			t.Fatal(err)
+		}
+		remove(t, dir, "ca_state.dat")
+	}
+}
+
+// The CA is there and its secret is not, or its records are and their index is not.
+func TestSetupCAMakesNoSecretOrIndexForAnExistingCA(t *testing.T) {
+	src := populated(t)
+	rename(t, src.dir, "ca_secret.key", "elsewhere")
+	for _, state := range []bool{true, false} {
+		if !state {
+			rename(t, src.dir, "ca_state.dat", "state-elsewhere")
+		}
+		if _, err := setupCA(src.dir); err == nil || !strings.Contains(err.Error(), "ca_secret.key") {
+			t.Errorf("with a state %v: got %v, want an error that names the missing secret", state, err)
+		}
+		missing(t, src.dir, "ca_secret.key")
+	}
+	rename(t, src.dir, "elsewhere", "ca_secret.key")
+
+	index := filepath.Join(src.dir, "storage", "index.dat")
+	if err := os.Rename(index, filepath.Join(src.dir, "index-elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setupCA(src.dir); err == nil || !strings.Contains(err.Error(), "index.dat") {
+		t.Errorf("got %v, want an error that names the missing index", err)
+	}
+	missing(t, src.dir, "ca_state.dat")
+	missing(t, src.dir, "storage/index.dat")
+
+	if err := os.Rename(filepath.Join(src.dir, "index-elsewhere"), index); err != nil {
+		t.Fatal(err)
+	}
+	rename(t, src.dir, "state-elsewhere", "ca_state.dat")
+	if got := openTestCP(t, src.dir); pinOf(t, got.ca) != pinOf(t, src.ca) {
+		t.Error("another CA")
+	}
+}
+
+func TestSetupCAPin(t *testing.T) {
+	t.Setenv("KSCALE_CA_SECRET", "")
+	dir, empty, other := t.TempDir(), t.TempDir(), t.TempDir()
+	c, err := setupCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setupCA(other); err != nil {
+		t.Fatal(err)
+	}
+	pins := [][sha256.Size]byte{{1}, pinOf(t, c)}
+	if _, err := setupCAWith(dir, 0, pins); err != nil {
+		t.Errorf("the CA that is named: %v", err)
+	}
+	if _, err := setupCAWith(other, 0, pins); err == nil {
+		t.Error("another CA was accepted")
+	}
+	if _, err := setupCAWith(empty, 0, pins); err == nil {
+		t.Error("a CA was made though one is expected")
+	}
+	if got := entries(t, empty); got != nil {
+		t.Errorf("the refused start left %v in the empty directory", got)
+	}
+}
+
+func TestCAPinFlag(t *testing.T) {
+	good := "sha256:" + strings.Repeat("ab", sha256.Size)
+	for _, v := range []string{"abcd", " ", "#" + good, good} {
+		dir := filepath.Join(t.TempDir(), "data")
+		err := run(context.Background(), slog.New(slog.DiscardHandler), []string{"--data", dir, "--ca-pin", v})
+		if err == nil || !strings.Contains(err.Error(), "--ca-pin") {
+			t.Errorf("--ca-pin %q: %v", v, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "ca_state.dat")); err == nil {
+			t.Errorf("--ca-pin %q: a CA was made", v)
+		}
+	}
+}

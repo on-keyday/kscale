@@ -10,12 +10,15 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"time"
 
 	"github.com/on-keyday/kscale/ca"
+	"github.com/on-keyday/kscale/ca/storage"
 	"github.com/on-keyday/kscale/peer"
 	wire "github.com/on-keyday/kscale/protobuf/wire"
 	"github.com/on-keyday/kscale/rpc"
@@ -110,6 +113,12 @@ func enrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.Conn
 				return cached, nil
 			}
 			renewErr = fmt.Errorf("renew expired cached certificate: %w", err)
+		} else if errors.Is(err, fs.ErrNotExist) {
+			// Before the token is used: a link to a place that is not there is not "no
+			// certificate yet".
+			if err := storage.NotThere(savePath, err); err != nil {
+				return nil, fmt.Errorf("cached certificate: %w", err)
+			}
 		}
 	}
 	if savePath != "" {
