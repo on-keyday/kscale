@@ -1487,7 +1487,7 @@ func specHash(s Spec) string {
 		write("apparmor_profile", s.ApparmorProfile)
 	}
 	// A field left out here must be taken from the current declaration by
-	// rollbackSpec (rollout.go).
+	// takeUnhashed (rollout.go).
 	// StopTimeout is deliberately absent: it changes how the container is stopped,
 	// not how it runs. LocalPorts too: the relay lives outside the container (and
 	// Egress and PeerPorts: the datapath outside it enforces them). The

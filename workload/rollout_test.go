@@ -253,10 +253,11 @@ func TestRollbackSpecKeepsCurrentRestrictions(t *testing.T) {
 	}
 }
 
-// Every field outside the hash comes from the current declaration, set or unset.
-// A field added later needs a value here.
-func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
-	values := map[string][2]any{ // two valid values
+// unhashedValues has two valid values for each field outside the spec hash that is
+// always the current declaration's. TestRollbackSpecTakesEveryUnhashedField fails on
+// a field that is missing here.
+func unhashedValues() map[string][2]any {
+	return map[string][2]any{
 		"StopTimeout":        {uint32(7), uint32(8)},
 		"LocalPorts":         {[]string{"tcp:81:81"}, []string{"tcp:82:82"}},
 		"Egress":             {[]string{"tcp:203.0.113.0/24"}, []string{"udp:198.51.100.0/24"}},
@@ -270,6 +271,12 @@ func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
 		"PeerGroupMembers":   {[]string{"workers:a"}, []string{"workers:b"}},
 		"PidsLimit":          {uint32(64), uint32(128)},
 	}
+}
+
+// Every field outside the hash comes from the current declaration, set or unset.
+// A field added later needs a value in unhashedValues.
+func TestRollbackSpecTakesEveryUnhashedField(t *testing.T) {
+	values := unhashedValues()
 	// Fields in the hash for which the "x" below is not a value.
 	hashed := map[string]any{"RunAs": "1000", "NoNewPrivs": NoNewPrivsOn, "ReadonlyRootfs": true}
 	base := Spec{Name: "web", Image: "web:1", Restart: "always", Network: NetworkPod}
@@ -361,6 +368,112 @@ func TestRolloutSurvivesAgentRestart(t *testing.T) {
 	var rec rolloutRecord
 	if err := json.Unmarshal(data, &rec); err != nil || len(rec.Containers) != 0 {
 		t.Fatalf("record after the removal: %s, %v", data, err)
+	}
+}
+
+// The record names no field outside the hash that a rollback takes from the current
+// declaration anyway: an older agent that does not know one refuses the whole
+// record. So does the file of an agent that still wrote them, once this one has
+// converged, and what else it says stays.
+func TestRolloutRecordHasNoUnhashedField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.json")
+	rt := newRolloutTest(t, WithRolloutRecord(path))
+	set := func(s Spec) Spec {
+		for name, v := range unhashedValues() {
+			reflect.ValueOf(&s).Elem().FieldByName(name).Set(reflect.ValueOf(v[0]))
+		}
+		return s
+	}
+	web := func(image string) Spec {
+		return Spec{Name: "web", Image: image, Restart: "always", Network: NetworkPod}
+	}
+	type object = map[string]any
+	read := func() (rec object, good object) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec, rec["containers"].([]any)[0].(object)["good"].(object)
+	}
+	check := func() {
+		t.Helper()
+		_, good := read()
+		if want := (object{"name": "web", "image": "web:1", "restart": "always", "network": NetworkPod}); !reflect.DeepEqual(good, want) {
+			t.Errorf("recorded declaration %v, want %v", good, want)
+		}
+	}
+	rt.apply(set(web("web:1")))
+	rt.after(healthyAfter)
+	check()
+	rt.apply(set(web("web:2")))
+	rt.crashFor("web:2", 60*time.Second)
+	rt.wantUpdate(UpdateRolledBack, "")
+	id := rt.wantRuns("web:1").Id
+	check()
+
+	// As an earlier agent wrote it.
+	rec, good := read()
+	data, err := json.Marshal(set(web("web:1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &good); err != nil { // into the object in rec
+		t.Fatal(err)
+	}
+	if data, err = json.Marshal(rec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "pids_limit") {
+		t.Fatalf("fixture has no unhashed field: %s", data)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt.restartAgent(WithRolloutRecord(path))
+	rt.apply(set(web("web:2")))
+	check()
+	rt.wantUpdate(UpdateRolledBack, "last exit 3")
+	if got := rt.wantRuns("web:1").Id; got != id {
+		t.Errorf("container %s replaced by %s", id, got)
+	}
+}
+
+// A field that hashes as if it were not set leaves the record with the declaration
+// too, also in a restarted agent.
+func TestRolloutRecordFollowsAnEqualDeclaration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.json")
+	rt := newRolloutTest(t, WithRolloutRecord(path))
+	recorded := func() string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	explicit := version("web:1", 1)
+	explicit.UserNamespace, explicit.NoNewPrivs = UserNamespaceHost, NoNewPrivsOff
+	for _, restart := range []bool{false, true} {
+		rt.apply(explicit)
+		rt.after(healthyAfter)
+		if rec := recorded(); !strings.Contains(rec, "user_namespace") || !strings.Contains(rec, "no_new_privs") {
+			t.Fatalf("not recorded: %s", rec)
+		}
+		id := rt.wantRuns("web:1").Id
+		if restart {
+			rt.restartAgent(WithRolloutRecord(path))
+		}
+		rt.apply(version("web:1", 2))
+		if rt.wantRuns("web:1").Id != id {
+			t.Fatal("recreated: the hashes differ")
+		}
+		if rec := recorded(); strings.Contains(rec, "user_namespace") || strings.Contains(rec, "no_new_privs") || !strings.Contains(rec, "web:1") {
+			t.Errorf("restart %v: still recorded: %s", restart, rec)
+		}
 	}
 }
 

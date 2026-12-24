@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"time"
 
@@ -99,7 +100,9 @@ type attemptID struct {
 // rollout is what the engine knows about one container's declarations.
 type rollout struct {
 	// good is the last declaration that was healthy (nil = none was), and
-	// goodHash its spec hash then: its Secrets follow the control plane's since.
+	// goodHash its spec hash then. Since then its Secrets follow the control plane's,
+	// and all of it the current declaration while that has the same hash. The fields
+	// takeUnhashed sets are not in it.
 	good     *Spec
 	goodHash string
 	goodSeq  uint64 // orders the containers' good by when they became it
@@ -192,26 +195,28 @@ func (e *Engine) rolloutStep(ctx context.Context, seen time.Time, desired Spec, 
 		r.runID, r.runSince = ctr.Id, now
 	}
 	good := r.good != nil && r.goodHash == hash
+	unfiltered := good && r.good.Unfiltered
 	if running && desired.Restart == "always" && seen.Sub(r.runSince) >= healthyAfter {
-		unfiltered := ranUnfiltered(desired, ctr)
+		unfiltered = ranUnfiltered(desired, ctr) // may change: recreated since, and healthy under the filter as well
 		if !good {
 			if r.attempt != (attemptID{}) {
 				e.logger.Info("workload: update is healthy", "name", name, "container_id", ctr.Id)
 			}
-			healthy := desired
-			healthy.Unfiltered = unfiltered
-			healthy.Secrets = maps.Clone(desired.Secrets)
-			r.good, r.goodHash, r.goodSeq, good = &healthy, hash, e.nextGoodSeq(), true
-			e.rolloutsDirty = true
-		} else if r.good.Unfiltered != unfiltered {
-			// Recreated since, and healthy under the filter as well.
-			r.good.Unfiltered = unfiltered
+			r.goodHash, r.goodSeq, good = hash, e.nextGoodSeq(), true
 			e.rolloutsDirty = true
 		}
 	}
-	if good && r.good.ImagePullSecret != desired.ImagePullSecret {
-		r.good.ImagePullSecret = desired.ImagePullSecret // outside the hash
-		e.rolloutsDirty = true
+	if good {
+		// It follows the declaration while the hash is the same: ImagePullSecret is
+		// outside the hash, and some values hash as none (user_namespace "host").
+		healthy := desired
+		takeUnhashed(&healthy, Spec{})
+		healthy.Unfiltered = unfiltered
+		healthy.Secrets = secretsFor(healthy, desired)
+		if r.good == nil || !reflect.DeepEqual(*r.good, healthy) {
+			r.good = &healthy
+			e.rolloutsDirty = true
+		}
 	}
 	if r.good != nil {
 		// Also when nothing is rolled back now: a value withdrawn meanwhile must
@@ -469,6 +474,20 @@ func (e *Engine) yieldPorts(desired Spec, ports []Port) (kept, yielded []Port) {
 	return kept, yielded
 }
 
+// takeUnhashed sets the fields of s outside the spec hash to from's, except Name and
+// those a rollback may need from the healthy declaration: ImagePullSecret, Secrets
+// and Unfiltered. The healthy declaration is kept without these fields (from is
+// Spec{}): they would never be used, nor follow the current declaration, and one that
+// an older agent does not know makes it refuse the whole record.
+func takeUnhashed(s *Spec, from Spec) {
+	s.StopTimeout = from.StopTimeout
+	s.LocalPorts, s.Egress, s.PeerPorts = from.LocalPorts, from.Egress, from.PeerPorts
+	s.PeerGroupPorts, s.PeerGroupMembers = from.PeerGroupPorts, from.PeerGroupMembers
+	s.EgressMaxAge = from.EgressMaxAge
+	s.CPULimitMillicores, s.MemoryLimitBytes, s.PidsLimit = from.CPULimitMillicores, from.MemoryLimitBytes, from.PidsLimit
+	s.UpdateDeadline, s.Revision = from.UpdateDeadline, from.Revision
+}
+
 // rollbackSpec is what runs instead of desired once it failed: good's container
 // under desired's other fields. The error is why there is no such spec.
 func rollbackSpec(good *Spec, desired Spec) (Spec, error) {
@@ -482,13 +501,7 @@ func rollbackSpec(good *Spec, desired Spec) (Spec, error) {
 		return Spec{}, errors.New("the update takes the container's identity away")
 	}
 	s := *good
-	// Every field outside the spec hash.
-	s.StopTimeout = desired.StopTimeout
-	s.LocalPorts, s.Egress, s.PeerPorts = desired.LocalPorts, desired.Egress, desired.PeerPorts
-	s.PeerGroupPorts, s.PeerGroupMembers = desired.PeerGroupPorts, desired.PeerGroupMembers
-	s.EgressMaxAge = desired.EgressMaxAge
-	s.CPULimitMillicores, s.MemoryLimitBytes, s.PidsLimit = desired.CPULimitMillicores, desired.MemoryLimitBytes, desired.PidsLimit
-	s.UpdateDeadline, s.Revision = desired.UpdateDeadline, desired.Revision
+	takeUnhashed(&s, desired)
 	// The login for a repository is the current one too. About another repository, which
 	// may take another login at the same registry, the current declaration says
 	// nothing, nor does one without a login: good's own stays.
@@ -698,6 +711,9 @@ func WithRolloutRecord(path string) Option {
 			return
 		}
 		e.rollouts = rollouts
+		// Written again by the first converge: an earlier agent's record may hold
+		// what readRollouts leaves out.
+		e.rolloutsDirty = true
 	}
 }
 
@@ -726,6 +742,9 @@ func readRollouts(path string) (map[string]*rollout, error) {
 		}
 		if rec.Version == 1 && c.Good != nil {
 			c.Good.Unfiltered = true
+		}
+		if c.Good != nil {
+			takeUnhashed(c.Good, Spec{}) // earlier agents recorded these too
 		}
 		r := &rollout{good: c.Good, goodHash: c.GoodHash, goodSeq: c.GoodSeq}
 		if c.Failed != nil {
