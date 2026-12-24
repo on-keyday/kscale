@@ -499,6 +499,11 @@ func TestEmptySetBeforeWorkloadNetdpObject(t *testing.T) {
 		f := &fixture{slotFixture: newSlotFixture(t)}
 		f.dp.running, f.dp.path = "pinned", "pinned:/x"
 		f.objects.afterFunc = func(d time.Duration, fn func()) func() bool {
+			// 10 minutes is written rather than legacyGrace: an agent that waits no time at
+			// all, and fences what an earlier agent left running at once, is a bug to catch.
+			if d != 10*time.Minute {
+				t.Errorf("the wait is for %v, want 10m", d)
+			}
 			f.waits++
 			f.expire = fn
 			return func() bool { f.stopped++; return true }
