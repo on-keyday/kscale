@@ -215,7 +215,7 @@ func TestUnreadableReadingDoesNotEndDiskOrMemoryLow(t *testing.T) {
 		name string
 		spec *pbstat.HostSpecStat
 		hr   *pbstat.HostRealtimeStat // the report with the reading missing
-		want string                 // what is still firing while it is missing
+		want string                   // what is still firing while it is missing
 	}{
 		{"no spec", nil, readsWell, "disk_low memory_low"},
 		{"spec without the totals", &pbstat.HostSpecStat{CpuCount: 4}, readsWell, "disk_low memory_low"},
