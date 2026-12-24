@@ -43,6 +43,9 @@ func New() *Handlers {
 // otherwise nothing changes and a *desiredstate.ConflictError is returned.
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActionApplyArgsDTO) (*pbaccess.ResourceL4RouteActionApplyResponseDTO, error) {
 	h.mu.Lock()
+	// readonly fields are not client-settable: carry them over from any
+	// existing entry so a re-apply (e.g. deploy tooling rewriting the
+	// inventory) doesn't wipe internally-managed state.
 	prev := h.store[req.Name]
 	var prevRev uint64
 	if prev != nil {
@@ -60,19 +63,23 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActio
 		AllowSources: req.AllowSources,
 		DenySources:  req.DenySources,
 	}
+	if prev != nil {
+		obj.ApplyWarnings = prev.ApplyWarnings
+	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
 	h.store[req.Name] = obj
 	h.gen = desiredstate.NextGeneration(h.gen)
 	gen := h.gen
 	resp := &pbaccess.ResourceL4RouteActionApplyResponseDTO{
-		Name:         req.Name,
-		Port:         req.Port,
-		Node:         req.Node,
-		Nodes:        req.Nodes,
-		Revision:     obj.Revision,
-		AllowSources: req.AllowSources,
-		DenySources:  req.DenySources,
+		Name:          req.Name,
+		Port:          req.Port,
+		Node:          req.Node,
+		Nodes:         req.Nodes,
+		Revision:      obj.Revision,
+		AllowSources:  req.AllowSources,
+		DenySources:   req.DenySources,
+		ApplyWarnings: obj.ApplyWarnings,
 	}
 	h.mu.Unlock()
 	h.notify()

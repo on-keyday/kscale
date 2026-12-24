@@ -467,6 +467,9 @@ func (m model) applyDocCmd() tea.Cmd {
 					b.WriteString(" (" + s + ")")
 				}
 				b.WriteString("\n")
+				for _, w := range r.Warnings() {
+					b.WriteString("  warning: " + w + "\n")
+				}
 			}
 		}
 		if err != nil {

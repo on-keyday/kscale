@@ -92,10 +92,11 @@ echo "$before" | grep -q 'exit=7' || fail "VIP:8443 before the route: expected r
 
 echo "=== l4-route apply: tcp:8443 and udp:7443 -> net/gpu1 ==="
 # gpunode's address reaches the CP with its next stats after the interface bind;
-# until then apply stores the route but reports it as not programmed yet.
+# until then apply stores the route with a warning, and diff says that no node resolves.
+must --resource l4-route --op apply --name gpu-tcp --port tcp:8443 --node net/gpu1
 i=0
-until cli --resource l4-route --op apply --name gpu-tcp --port tcp:8443 --node net/gpu1 | grep -q '^ALLOWED'; do
-	i=$((i+1)); [ $i -gt 10 ] && fail "l4-route gpu-tcp never resolved: $(cli --resource l4-route --op diff)"
+while d=$(cli --resource l4-route --op diff); ! echo "$d" | grep -q '^ALLOWED' || echo "$d" | grep -q 'gpu-tcp tcp:8443: no node resolves'; do
+	i=$((i+1)); [ $i -gt 10 ] && fail "l4-route gpu-tcp never resolved: $d"
 	sleep 2
 done
 must --resource l4-route --op apply --name gpu-udp --port udp:7443 --node net/gpu1

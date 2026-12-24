@@ -95,6 +95,10 @@ func TestWithheldRoute(t *testing.T) {
 	if _, err := s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "a", Port: "tcp:08443", Node: "net/g1", DenySources: []string{"203.0.113.7"}}); err == nil || !strings.Contains(err.Error(), "lb1: too old") {
 		t.Fatalf("apply = %v", err)
 	}
+	// Withheld and unresolved: still an error, which says both.
+	if _, err := s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "a", Port: "tcp:8443", Node: "net/g5", DenySources: []string{"203.0.113.7"}}); err == nil || !strings.Contains(err.Error(), "lb1: too old") || !strings.Contains(err.Error(), "not programmed yet: ") {
+		t.Fatalf("apply of an unresolved route = %v", err)
+	}
 	if _, err := s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "b", Port: "tcp:8444", Node: "net/g1"}); err != nil {
 		t.Fatalf("apply of another route = %v", err)
 	}

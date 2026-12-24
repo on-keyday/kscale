@@ -138,6 +138,9 @@ see the package comment of `desiredstate`.
   declaration. A client from before `allow_sources` and `deny_sources` does not send them, so
   applying a route with it opens the route to every source. Apply such a route only with a
   client that has them, and check with `l4-route get`.
+- **An older cli or katui, and an l4_route whose nodes do not resolve.** `apply` stores it and
+  succeeds with `apply_warnings`, which such a client does not show: it says only `OK`. Check
+  with `l4-route diff`.
 - **An older control plane, and the sources of an l4_route.** After a rollback of the control
   plane a route that has them is not routed and not listed: its port goes to the popcache
   nodes from every source, which matters for a port they listen on (80, 443). An l4lb agent

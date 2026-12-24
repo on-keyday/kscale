@@ -380,6 +380,9 @@ func printOutcome(verb string, r client.ApplyResult) {
 		// kept: the entry left it empty and the stored one stays; none: nothing is stored.
 		fmt.Printf("  secrets: %s\n", s)
 	}
+	for _, n := range r.Warnings() {
+		fmt.Printf("  warning: %s\n", n)
+	}
 	for _, n := range r.CapacityNotes() {
 		fmt.Printf("  capacity: %s\n", n)
 	}

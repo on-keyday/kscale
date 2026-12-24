@@ -393,7 +393,11 @@ type SetApplyResult struct {
 // the earlier's first write): run one at a time.
 //
 // A failed apply stops the run before any delete; the inventory keeps the old
-// members and the entries applied so far. A failed delete stops the deletes; it
+// members and the entries applied so far. An apply that succeeds with Warnings
+// does not stop the others, but holds the deletes back, and is an error if there
+// are any: what is not in effect yet may be what replaces a member to be deleted.
+// That is for the run that applied it. The next one finds the entry unchanged
+// and deletes. A failed delete stops the deletes; it
 // and the deletes not tried stay members, so the next apply of the set tries
 // them again. Each delete is the resource's own delete RPC, gated by its own
 // policy, with the revision the plan read where the resource has revisions, so
@@ -450,6 +454,12 @@ func ApplySetConfig(ctx context.Context, src *wire.StreamSource, set string, dat
 
 	kept := done
 	var delErr error
+	for _, a := range r.Applied {
+		if w := a.Warnings(); len(w) > 0 && slices.ContainsFunc(p.Items, func(it PlanItem) bool { return it.Op == PlanDelete }) {
+			delErr = fmt.Errorf("everything is applied, but nothing deleted: %s: %s (once it is in effect, apply the set again to delete)", a.Resource, strings.Join(w, "; "))
+			break
+		}
+	}
 	for _, it := range p.Items {
 		if it.Op == PlanKeep {
 			kept = append(kept, it.Member())

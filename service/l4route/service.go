@@ -52,6 +52,13 @@ var _ pb.L4RouteServiceServer = (*Service)(nil)
 
 // Apply refuses a malformed declaration, or one whose proto:port another route
 // already owns, before it is stored.
+//
+// A stored route with nodes that do not resolve yet is a success with
+// apply_warnings: the reconcile loop programs them once they do, and an error would
+// stop a document whose other entries (the node's interface) are what they wait for.
+// A mistyped node looks the same as one that has yet to join, so it is a warning too.
+// One that an l4lb withholds is an error: no other entry and no waiting changes that,
+// only an update of the l4lb.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteActionApplyArgsDTO) (*pbaccess.ResourceL4RouteActionApplyResponseDTO, error) {
 	if err := Validate(req.Name, req.Port, req.Node, req.Nodes); err != nil {
 		return nil, fmt.Errorf("l4_route %q: %w", req.Name, err)
@@ -91,22 +98,23 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 	if err != nil {
 		return resp, err
 	}
-	// Stored either way (the nodes may join later); say so when it cannot be
-	// programmed yet, or only for some of its nodes, instead of a silent OK. A
-	// member whose container is not up is diff's to report, not an error here:
-	// it joins by itself, and a container applied together with its route is
-	// always still starting.
+	// A member whose container is not up is diff's to report, not a warning here: a
+	// container applied together with its route is always still starting.
 	t, rerr := Resolve(next[0], s.Broker, s.Cache, s.Ready)
 	if rerr != nil {
-		return resp, fmt.Errorf("l4_route %q stored, but not programmed yet: %w (see l4-route diff)", req.Name, rerr)
-	}
-	if len(t.Unresolved) > 0 {
-		return resp, fmt.Errorf("l4_route %q stored and programmed to %d node(s); left out: %s (see l4-route diff)",
-			req.Name, len(t.Members), strings.Join(t.Unresolved, "; "))
+		resp.ApplyWarnings = []string{fmt.Sprintf("not programmed yet: %v (see l4-route diff)", rerr)}
+	} else if len(t.Unresolved) > 0 {
+		resp.ApplyWarnings = []string{fmt.Sprintf("programmed to %d node(s) only; left out: %s (see l4-route diff)",
+			len(t.Members), strings.Join(t.Unresolved, "; "))}
 	}
 	if s.Withheld != nil {
 		if w := s.Withheld(portKey(req.Port)); len(w) > 0 {
-			return resp, fmt.Errorf("l4_route %q stored, but not in force on %d l4lb(s): %s", req.Name, len(w), strings.Join(w, "; "))
+			err := fmt.Errorf("l4_route %q stored, but not in force on %d l4lb(s): %s", req.Name, len(w), strings.Join(w, "; "))
+			// A client drops the response of a failed apply, and with it the warnings.
+			for _, n := range resp.ApplyWarnings {
+				err = fmt.Errorf("%w; %s", err, n)
+			}
+			return resp, err
 		}
 	}
 	return resp, nil

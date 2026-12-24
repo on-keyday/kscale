@@ -40,9 +40,6 @@ func TestPortTableApplies(t *testing.T) {
 		s := &l4route.Service{Handlers: routes, Broker: dpbroker.New(), Cache: noStats{}, Table: table,
 			Claimed: func() []*pbaccess.ResourceL4RouteActionGetResponseDTO { return netservice.Claims(services.Desired()) }, Logger: slog.New(slog.DiscardHandler)}
 		_, err := s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: name, Port: port, Node: "net/g1", AllowSources: []string{"203.0.113.0/24"}})
-		if err != nil && strings.Contains(err.Error(), "stored, but not programmed yet") {
-			err = nil // no node is connected
-		}
 		return err
 	}
 	service := func(name string, ports ...string) error {

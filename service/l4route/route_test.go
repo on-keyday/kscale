@@ -278,10 +278,25 @@ func TestDiffPool(t *testing.T) {
 		strings.Contains(got, "unresolved: net/g1") || strings.Contains(got, "unresolved: net/g2") {
 		t.Errorf("diff flags a resolving member:\n%s", got)
 	}
-	// Apply says when only part of a pool is programmed.
-	_, err = s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "pool", Port: "tcp:8443", Nodes: []string{"net/g1", "net/g3"}})
-	if err == nil || !strings.Contains(err.Error(), "programmed to 1 node(s); left out: net/g3: ") {
-		t.Fatalf("partial apply: %v", err)
+	// Apply succeeds, and warns when none or only part of a pool is programmed.
+	for _, c := range []struct{ nodes, want string }{
+		{"net/g1,net/g3", "programmed to 1 node(s) only; left out: net/g3: "},
+		{"net/g3", "not programmed yet: no node resolves: net/g3: "},
+		{"net/g1,net/g2", ""},
+	} {
+		resp, err := s.Apply(ctx, &pbaccess.ResourceL4RouteActionApplyArgsDTO{Name: "pool", Port: "tcp:8443", Nodes: strings.Split(c.nodes, ",")})
+		if err != nil {
+			t.Fatalf("apply to %s: %v", c.nodes, err)
+		}
+		if w := strings.Join(resp.ApplyWarnings, "\n"); !strings.HasPrefix(w, c.want) || (w == "") != (c.want == "") {
+			t.Errorf("apply to %s warns %q, want %q", c.nodes, w, c.want)
+		}
+	}
+	// The warnings are the apply's: not stored with the route.
+	for _, it := range s.Desired() {
+		if len(it.ApplyWarnings) != 0 {
+			t.Errorf("%s is stored with warnings %q", it.Name, it.ApplyWarnings)
+		}
 	}
 }
 

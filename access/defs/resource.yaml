@@ -1388,6 +1388,14 @@ resources:
                 type: "[]string"
               - name: deny_sources
                 type: "[]string"
+              # apply_warnings: what of the declaration is stored but not in effect
+              # yet: nodes that do not resolve. Each is programmed when it does, which
+              # a mistyped name never will. `cli
+              # --apply` prints it and goes on with the next entry; diff has the state
+              # now. Set in apply's response only (never stored): service/l4route/service.go.
+              - name: apply_warnings
+                type: "[]string"
+                readonly: true
       actions:
           - name: diff
             command_name: diff

@@ -1685,6 +1685,7 @@ message ResourceL4RouteActionApplyResponseDTO {
     uint64 revision = 5;
     repeated string allow_sources = 6;
     repeated string deny_sources = 7;
+    repeated string apply_warnings = 8;
 }
 
 message ResourceL4RouteActionDeleteResponseDTO {
@@ -1703,6 +1704,7 @@ message ResourceL4RouteActionGetResponseDTO {
     uint64 revision = 5;
     repeated string allow_sources = 6;
     repeated string deny_sources = 7;
+    repeated string apply_warnings = 8;
 }
 
 message ResourceL4RouteActionListResponseDTO {

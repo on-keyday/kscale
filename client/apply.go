@@ -60,6 +60,19 @@ func (r ApplyResult) CapacityNotes() []string {
 	return resp.CapacityNotes
 }
 
+// Warnings returns what a successful apply says is stored but not in effect yet
+// (apply_warnings); empty for a resource that does not report it. An entry that
+// ApplySetConfig finds unchanged is not applied, and so has none.
+func (r ApplyResult) Warnings() []string {
+	var resp struct {
+		ApplyWarnings []string `json:"apply_warnings"`
+	}
+	if r.Err != nil || json.Unmarshal([]byte(r.Output), &resp) != nil {
+		return nil
+	}
+	return resp.ApplyWarnings
+}
+
 // SecretStatus returns what a successful apply did with the entry's sensitive fields
 // (secret_status), e.g. "password=kept"; empty for a resource that does not report it.
 func (r ApplyResult) SecretStatus() string {
