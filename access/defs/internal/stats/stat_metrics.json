@@ -1,5 +1,5 @@
 {
-    "appended_categories": ["workload", "dp_object", "build", "bgp", "process", "container_runtime"],
+    "appended_categories": ["workload", "dp_object", "build", "bgp", "process", "container_runtime", "deleted_volumes"],
     "nested_categories": [
         "interface_spec",
         "pressure",
@@ -653,6 +653,28 @@
             "long_name": "OciError",
             "type": "string",
             "category": "oci_runtime"
+        },
+        {
+            "name": "leftover_count",
+            "display_name": "Deleted Volumes With Files Left",
+            "long_name": "LeftoverCount",
+            "type": "uint64",
+            "category": "deleted_volumes"
+        },
+        {
+            "name": "leftover_bytes",
+            "display_name": "Disk Used By Deleted Volumes",
+            "long_name": "LeftoverBytes",
+            "type": "uint64",
+            "category": "deleted_volumes",
+            "string_format": "humanSize($src)"
+        },
+        {
+            "name": "leftover_example",
+            "display_name": "Files Of A Deleted Volume",
+            "long_name": "LeftoverExample",
+            "type": "string",
+            "category": "deleted_volumes"
         }
     ],
     "prometheus": [

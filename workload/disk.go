@@ -574,13 +574,17 @@ var (
 		"Disk that the volume uses. A lower bound while volume_measured is 0.", []string{"volume"}, nil)
 	volumeMeasuredDesc = prometheus.NewDesc("ksdk_workload_volume_measured",
 		"Whether all of the volume could be looked at.", []string{"volume"}, nil)
+	deletedVolumesDesc = prometheus.NewDesc("ksdk_workload_deleted_volumes",
+		"Deleted volumes of which files are still on the node, those that are being removed included.", nil, nil)
+	deletedVolumesBytesDesc = prometheus.NewDesc("ksdk_workload_deleted_volumes_bytes",
+		"Disk that the files of deleted volumes use, as far as the agent could look at them.", nil, nil)
 	diskSampledDesc = prometheus.NewDesc("ksdk_workload_disk_sampled",
 		"Whether the last measurement of the disk use is recent. At 0 there are no series of writable layers and volumes.", nil, nil)
 )
 
 // Describe implements prometheus.Collector.
 func (m *DiskMeter) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{layerBytesDesc, layerMeasuredDesc, volumeBytesDesc, volumeMeasuredDesc, diskSampledDesc} {
+	for _, d := range []*prometheus.Desc{layerBytesDesc, layerMeasuredDesc, volumeBytesDesc, volumeMeasuredDesc, deletedVolumesDesc, deletedVolumesBytesDesc, diskSampledDesc} {
 		ch <- d
 	}
 }
@@ -613,10 +617,18 @@ func (m *DiskMeter) Collect(ch chan<- prometheus.Metric) {
 	for name, r := range byName {
 		report(layerBytesDesc, layerMeasuredDesc, name, r)
 	}
+	var deleted, deletedBytes float64
 	for name, r := range s.volumes {
-		if validVolumeName(name) {
+		if _, ok := deletedVolume(name); ok {
+			deleted++
+			deletedBytes += float64(r.Bytes)
+		} else if validVolumeName(name) {
 			report(volumeBytesDesc, volumeMeasuredDesc, name, r)
 		}
+	}
+	if s.noVolumes.Error == "" {
+		gauge(deletedVolumesDesc, deleted)
+		gauge(deletedVolumesBytesDesc, deletedBytes)
 	}
 }
 

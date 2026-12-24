@@ -221,3 +221,66 @@ func TestRefusedPolicyValueIsRecorded(t *testing.T) {
 		t.Errorf("recorded %+v", got)
 	}
 }
+
+type fakeVolumeDeleter struct {
+	pb.ContainerServiceServer
+	err   error
+	calls int
+}
+
+func (f *fakeVolumeDeleter) DeleteVolume(context.Context, *pbaccess.ResourceContainerActionDeleteVolumeArgsDTO) (*pbaccess.ResourceContainerActionDeleteVolumeResponseDTO, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &pbaccess.ResourceContainerActionDeleteVolumeResponseDTO{Note: "deleted"}, nil
+}
+
+func (f *fakeVolumeDeleter) Volumes(context.Context, *pbaccess.ResourceContainerActionVolumesArgsDTO) (*pbaccess.ResourceContainerActionVolumesResponseDTO, error) {
+	f.calls++
+	return &pbaccess.ResourceContainerActionVolumesResponseDTO{}, nil
+}
+
+// Only the admin role lists and deletes volumes, and each attempt to delete one is recorded
+// with the node and the volume.
+func TestVolumeDeletionsAreRecorded(t *testing.T) {
+	for _, c := range []struct {
+		role     string
+		innerErr error
+		outcome  audit.ChangeOutcome
+	}{
+		{"admin", nil, audit.ChangeAllowed},
+		{"admin", errors.New("in use by web"), audit.ChangeFailed},
+		{"viewer", nil, audit.ChangeDenied},
+		{"monitor", nil, audit.ChangeDenied},
+	} {
+		t.Run(c.role+"/"+string(c.outcome), func(t *testing.T) {
+			root, ctx, cn := caller(t, c.role)
+			inner, rec := &fakeVolumeDeleter{err: c.innerErr}, newRecorder()
+			g := &service.ContainerGated{
+				Inner:      inner,
+				Controller: access.NewAccessController(predefined.PolicyMap),
+				Resource:   predefined.ResourceMap()[predefined.ResourceContainer],
+				Root:       root,
+				Audit:      rec,
+			}
+			denied := c.outcome == audit.ChangeDenied
+			if _, err := g.Volumes(ctx, &pbaccess.ResourceContainerActionVolumesArgsDTO{}); (err != nil) != denied {
+				t.Errorf("volumes: %v", err)
+			}
+			inner.calls = 0
+			_, err := g.DeleteVolume(ctx, &pbaccess.ResourceContainerActionDeleteVolumeArgsDTO{Volume: "data", Node: "workload/n1"})
+			got := rec.last(t)
+			if got.Err != err || (err == nil) != (c.outcome == audit.ChangeAllowed) {
+				t.Errorf("recorded error %v, returned %v", got.Err, err)
+			}
+			got.Err = nil
+			if want := (audit.ChangeRecord{Caller: cn, Resource: "container", Action: "delete_volume", Key: "workload/n1/data", Outcome: c.outcome}); got != want {
+				t.Errorf("recorded %+v, want %+v", got, want)
+			}
+			if ran := inner.calls > 0; ran == denied {
+				t.Errorf("inner ran %d times", inner.calls)
+			}
+		})
+	}
+}

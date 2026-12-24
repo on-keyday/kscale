@@ -542,12 +542,18 @@ func TestDiskMetrics(t *testing.T) {
 	b.write("data", "f", mib)
 	b.layer(5)
 	b.measure()
-	if got, want := collect(), "container_writable_layer_bytes/web container_writable_layer_measured/web=1 disk_sampled=1 volume_bytes/data volume_measured/data=1"; got != want {
+	if got, want := collect(), "container_writable_layer_bytes/web container_writable_layer_measured/web=1 deleted_volumes=0 deleted_volumes_bytes=0 disk_sampled=1 volume_bytes/data volume_measured/data=1"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
+	b.write(".deleted-old.X", "f", mib)
+	b.write(".deleted-old.Y", "f", mib)
+	b.e.removals[filepath.Join(b.e.volumeRoot, ".deleted-old.Y")] = "not permitted"
 	b.f.statsErr = errors.New("E")
 	b.lasting()
-	if got, want := collect(), "container_writable_layer_measured/web=0 disk_sampled=1 volume_bytes/data volume_measured/data=1"; got != want {
+	if st := b.e.Leftovers(); st == nil || st.LeftoverCount != 1 || st.LeftoverBytes < mib || st.LeftoverBytes >= 2*mib {
+		t.Errorf("leftovers = %+v", st)
+	}
+	if got, want := collect(), "container_writable_layer_measured/web=0 deleted_volumes=2 deleted_volumes_bytes disk_sampled=1 volume_bytes/data volume_measured/data=1"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

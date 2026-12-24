@@ -563,9 +563,12 @@ type Engine struct {
 	// removals are the deleted volumes' directories whose files are being removed
 	// ("") or could not all be (why), by path. Guarded by removalMu, which is taken
 	// after mu, never before it.
-	removalMu  sync.Mutex
-	removals   map[string]string
-	secretRoot string // "" = no secret files (secretfile.go) and no identities (identity.go)
+	removalMu sync.Mutex
+	removals  map[string]string
+	// volumePermits are the permits of PermitVolumeDeletion that were not used yet, also
+	// guarded by removalMu.
+	volumePermits map[string]volumePermit
+	secretRoot    string // "" = no secret files (secretfile.go) and no identities (identity.go)
 	// identityMu guards identityKeys, the private keys of NewIdentityKey that wait for
 	// their certificate, by container name, and the files under identityDir. Taken
 	// after mu, never before it.
@@ -628,7 +631,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		rollouts: map[string]*rollout{},
 		puller:   rt, pullSem: make(chan struct{}, 2), wake: make(chan struct{}, 1),
 		pulls: map[pullKey]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
-		identityKeys: map[string]ed25519.PrivateKey{}, volumeUses: map[string]volumeUse{}, removals: map[string]string{},
+		identityKeys: map[string]ed25519.PrivateKey{}, volumeUses: map[string]volumeUse{}, removals: map[string]string{}, volumePermits: map[string]volumePermit{},
 		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
 		procRoot: defaultProcRoot, cgroupRoot: defaultCgroupRoot, sysRoot: defaultSysRoot,
 	}

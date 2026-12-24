@@ -48,14 +48,17 @@ It is refused
 - if it is not a plain directory (a symlink is not followed), or a filesystem is mounted
   in it;
 - if the control plane has not sent the node its containers since the agent started;
-- if the agent did not get to it within 10 seconds, being busy or its container runtime
-  slow (try again).
+- if the agent did not get to it within 10 seconds, as the request was held up on its way,
+  or the agent was busy or its container runtime slow (try again). The agent counts them
+  by its own clock, from a permit that the control plane gets from it right before;
+- if the agent or the control plane is from before there were such permits. Update it.
 
 A container of another runtime client counts only if it mounts the volume or something in
 it. One that mounts the volume root or a directory above it does not keep any volume.
 
 While a volume is being deleted, `container apply` refuses a container that uses it on
-that node, and the other way round. Other applies are not held up.
+that node, and the other way round. Other applies are not held up. If the node does not
+answer, this lasts for 30 seconds: until then it may still delete the volume.
 
 Both operations are for the admin role alone. The deletion is in the change records:
 `allowed` means that it deleted the volume, also if files of it are left, and `failed` that
@@ -70,10 +73,17 @@ An agent that does not run as root cannot remove everything: a directory that a
 container's user (root included) made in the volume can only be emptied by that user or
 root. The volume is deleted then too, and its name free. The command succeeds, and its note
 names the directory with the rest, `<volume root>/.deleted-<volume>.<random>`. Remove that
-on the node as root. To have the agent try again, also after it was stopped while it
-removed the files, give `delete-volume` that directory's name
+on the node as root. To have the agent try again, give `delete-volume` that directory's name
 (`.deleted-<volume>.<random>`) as the volume; that fails if files are left again. A new
 volume that has the old name is not touched.
+
+The agent also tries again each time it starts, so a removal that was cut short goes on.
+
+As long as something is left that the agent could not remove, there is the alert
+`volume_files_left` for the node (`cli --resource alert --op list`, the control plane's log,
+and nodewatch once it has lasted for 5 minutes), with how many deleted volumes it is of, the disk they use and one of the
+directories. `container volumes` has them all, with the reasons. The node's `/metrics` count
+them too, with those that are being removed ([container-disk.md](container-disk.md#metrics)).
 
 An agent with `CAP_DAC_OVERRIDE` and `CAP_FOWNER` (for directories with the sticky bit)
 leaves only immutable files, but can read and write every file of the node.

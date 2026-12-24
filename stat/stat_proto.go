@@ -764,6 +764,23 @@ func (s *OciRuntimeStat) FromProto(in *pbstat.OciRuntimeStat) {
 	s.OciError = in.OciError
 }
 
+func (s *DeletedVolumesStat) ToProto() *pbstat.DeletedVolumesStat {
+	out := &pbstat.DeletedVolumesStat{}
+	out.LeftoverCount = s.LeftoverCount
+	out.LeftoverBytes = s.LeftoverBytes
+	out.LeftoverExample = s.LeftoverExample
+	return out
+}
+
+func (s *DeletedVolumesStat) FromProto(in *pbstat.DeletedVolumesStat) {
+	if in == nil {
+		return
+	}
+	s.LeftoverCount = in.LeftoverCount
+	s.LeftoverBytes = in.LeftoverBytes
+	s.LeftoverExample = in.LeftoverExample
+}
+
 func (s *PathProbeStat) ToProto() *pbstat.PathProbeStat {
 	out := &pbstat.PathProbeStat{}
 	out.Dest = s.Dest

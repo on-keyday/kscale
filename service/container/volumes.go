@@ -17,14 +17,19 @@ import (
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	wkt "github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
+	framewire "github.com/on-keyday/kscale/rpc/wire"
 	"github.com/on-keyday/kscale/workload"
 )
 
 // volumesTimeout bounds the time Volumes waits for the nodes.
 const volumesTimeout = 10 * time.Second
 
-// deleteVolumeTimeout is longer than the agent takes: after it, the agent does not begin
-// to delete (a test changes it).
+// permitVolumeTimeout bounds the wait for the permit to delete a volume.
+const permitVolumeTimeout = 10 * time.Second
+
+// deleteVolumeTimeout, from when the agent's permit arrived, is longer than the agent
+// takes: after it, the agent does not begin to delete, even if the request gets there only
+// then (a test changes it).
 var deleteVolumeTimeout = workload.VolumeDeleteLimit + 5*time.Second
 
 // volumeOnNode is a volume of the node with that CommonName.
@@ -207,6 +212,20 @@ func volumeLines(node, only string, desired []*pbaccess.ResourceContainerActionG
 	return lines
 }
 
+// permitDeletion asks the agent for the permit that DeleteVolume of volume needs.
+func permitDeletion(ctx context.Context, agent pb.WorkloadServiceClient, volume string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, permitVolumeTimeout)
+	defer cancel()
+	resp, err := agent.PermitVolumeDeletion(ctx, &pb.WorkloadServicePermitVolumeDeletionRequest{Name: volume})
+	if refused := (*rpc.RPCError)(nil); errors.As(err, &refused) && refused.Status == framewire.RPCStatus_Unimplemented {
+		return "", fmt.Errorf("the node's agent is too old to refuse a deletion that reaches it late; update it: %w", err)
+	}
+	if err != nil {
+		return "", err
+	}
+	return resp.Permit, nil
+}
+
 // DeleteVolume deletes one volume of one connected workload node with its data
 // (WorkloadService.DeleteVolume). It is refused while a container declared on the node
 // uses the volume; the node refuses it too while anything there does. No error = the
@@ -234,14 +253,26 @@ func (s *Service) DeleteVolume(ctx context.Context, req *pbaccess.ResourceContai
 	if err != nil {
 		return nil, err
 	}
-	defer done()
+	defer func() { done() }()
+	agent := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), s.Logger))
+	permit, err := permitDeletion(ctx, agent, req.Volume)
+	if err != nil {
+		return nil, fmt.Errorf("%s: nothing was deleted: %w", p.CommonName(), err)
+	}
 	// Not cut short when the caller leaves: the agent does not see that and may still
 	// delete, so the volume has to stay refused to Apply (beginDelete) until it cannot.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteVolumeTimeout)
+	// The time counts from the permit, as the agent's does, which began earlier.
+	until := time.Now().Add(deleteVolumeTimeout)
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
 	defer cancel()
-	resp, err := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), s.Logger)).DeleteVolume(ctx, &pb.WorkloadServiceDeleteVolumeRequest{Name: req.Volume})
+	resp, err := agent.DeleteVolume(ctx, &pb.WorkloadServiceDeleteVolumeRequest{Name: req.Volume, Permit: permit})
 	if err != nil {
 		if refused := (*rpc.RPCError)(nil); !errors.As(err, &refused) {
+			// A connection that is lost ends the call early, but not what the agent does.
+			if left := time.Until(until); left > 0 {
+				release := done
+				done = func() { time.AfterFunc(left, release) }
+			}
 			return nil, fmt.Errorf("%s: no answer, the volume may have been deleted (container volumes shows it): %w", p.CommonName(), err)
 		}
 		return nil, fmt.Errorf("%s: %w", p.CommonName(), err)

@@ -18,6 +18,7 @@ const (
 	alertClockOffset      = "clock_offset"
 	alertClockUnsynced    = "clock_unsynced"
 	alertContainerRuntime = "container_runtime"
+	alertVolumeFilesLeft  = "volume_files_left"
 	alertCritical         = "critical"
 )
 
@@ -32,7 +33,7 @@ type cpAlert struct {
 
 // alertSettle is how long an alert of a kind that comes and goes by itself (a build that
 // takes the CPU, a push that the next one makes good, a connection that is about to end, a clock right after the host started, a container
-// runtime that is restarted) must have lasted to be told. A
+// runtime that is restarted, files that somebody has the agent remove again) must have lasted to be told. A
 // critical one, and the other kinds, are told at once.
 var alertSettle = map[string]time.Duration{
 	alertResourceHigh:     15 * time.Minute,
@@ -41,6 +42,7 @@ var alertSettle = map[string]time.Duration{
 	alertStatsStale:       5 * time.Minute,
 	alertClockOffset:      5 * time.Minute,
 	alertContainerRuntime: 5 * time.Minute,
+	alertVolumeFilesLeft:  5 * time.Minute,
 	alertClockUnsynced:    15 * time.Minute,
 }
 

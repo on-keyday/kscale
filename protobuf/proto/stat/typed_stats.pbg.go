@@ -11458,6 +11458,210 @@ func (p *OciRuntimeStat) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
+type DeletedVolumesStat struct {
+	LeftoverCount   uint64 `json:"leftover_count,omitempty"`
+	LeftoverBytes   uint64 `json:"leftover_bytes,omitempty"`
+	LeftoverExample string `json:"leftover_example,omitempty"`
+}
+
+func (p *DeletedVolumesStat) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LeftoverCount unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LeftoverCount = uint64((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LeftoverBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LeftoverBytes = uint64((*val).Value)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LeftoverExample unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LeftoverExample = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DeletedVolumesStat) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LeftoverCount unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LeftoverCount = uint64((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LeftoverBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LeftoverBytes = uint64((*val).Value)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LeftoverExample unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LeftoverExample = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *DeletedVolumesStat) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LeftoverCount unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LeftoverCount = uint64((*val).Value)
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field LeftoverBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.LeftoverBytes = uint64((*val).Value)
+		case 3:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field LeftoverExample unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.LeftoverExample = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *DeletedVolumesStat) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.LeftoverCount != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LeftoverCount)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.LeftoverBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LeftoverBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.LeftoverExample) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LeftoverExample))})
+		field.SetValueData([]byte(p.LeftoverExample))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DeletedVolumesStat) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.LeftoverCount != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LeftoverCount)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.LeftoverBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LeftoverBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.LeftoverExample) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LeftoverExample))})
+		field.SetValueData([]byte(p.LeftoverExample))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *DeletedVolumesStat) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if p.LeftoverCount != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LeftoverCount)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.LeftoverBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.LeftoverBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(3)
+	if len(p.LeftoverExample) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.LeftoverExample))})
+		field.SetValueData([]byte(p.LeftoverExample))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
 type PathProbeStat struct {
 	Dest        string  `json:"dest,omitempty"`
 	State       string  `json:"state,omitempty"`
@@ -11867,6 +12071,7 @@ type Stats struct {
 	Bgp              *BgpStat              `json:"bgp,omitempty"`
 	Process          *ProcessStat          `json:"process,omitempty"`
 	ContainerRuntime *ContainerRuntimeStat `json:"container_runtime,omitempty"`
+	DeletedVolumes   *DeletedVolumesStat   `json:"deleted_volumes,omitempty"`
 }
 
 func (p *Stats) Read(data io.Reader) error {
@@ -12061,6 +12266,15 @@ func (p *Stats) Read(data io.Reader) error {
 			}
 			p.ContainerRuntime = new(ContainerRuntimeStat)
 			if err := p.ContainerRuntime.Decode((*val)); err != nil {
+				return err
+			}
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DeletedVolumes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DeletedVolumes = new(DeletedVolumesStat)
+			if err := p.DeletedVolumes.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -12263,6 +12477,15 @@ func (p *Stats) ReadBuffer(data *bytes.Reader) error {
 			if err := p.ContainerRuntime.Decode((*val)); err != nil {
 				return err
 			}
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DeletedVolumes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DeletedVolumes = new(DeletedVolumesStat)
+			if err := p.DeletedVolumes.Decode((*val)); err != nil {
+				return err
+			}
 		default:
 			// skip unknown
 		}
@@ -12458,6 +12681,15 @@ func (p *Stats) Decode(data []byte) error {
 			}
 			p.ContainerRuntime = new(ContainerRuntimeStat)
 			if err := p.ContainerRuntime.Decode((*val)); err != nil {
+				return err
+			}
+		case 22:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DeletedVolumes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.DeletedVolumes = new(DeletedVolumesStat)
+			if err := p.DeletedVolumes.Decode((*val)); err != nil {
 				return err
 			}
 		default:
@@ -12811,6 +13043,23 @@ func (p *Stats) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(22)
+	if p.DeletedVolumes != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.DeletedVolumes.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
@@ -13145,6 +13394,23 @@ func (p *Stats) EncodeBuffer(w *bytes.Buffer) error {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.ContainerRuntime.Append(mBuf); err != nil {
+				return err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.DeletedVolumes != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.DeletedVolumes.Append(mBuf); err != nil {
 				return err
 			} else {
 				mBuf = appendTmp
@@ -13530,6 +13796,25 @@ func (p *Stats) Append(w []byte) ([]byte, error) {
 		{
 			mBuf := make([]byte, 0)
 			if appendTmp, err := p.ContainerRuntime.Append(mBuf); err != nil {
+				return nil, err
+			} else {
+				mBuf = appendTmp
+			}
+			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
+			field.SetValueData(mBuf)
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(22)
+	if p.DeletedVolumes != nil {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		{
+			mBuf := make([]byte, 0)
+			if appendTmp, err := p.DeletedVolumes.Append(mBuf); err != nil {
 				return nil, err
 			} else {
 				mBuf = appendTmp

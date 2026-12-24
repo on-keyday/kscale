@@ -95,6 +95,8 @@ func TestAlertsSettle(t *testing.T) {
 		{"clock_unsynced", "warning", "15m0s", false},
 		{"container_runtime", "warning", "4m59s", true},
 		{"container_runtime", "warning", "5m0s", false},
+		{"volume_files_left", "warning", "4m59s", true},
+		{"volume_files_left", "warning", "5m0s", false},
 	} {
 		got := alertFindings(t, `{"kind":"`+c.kind+`","severity":"`+c.sev+`","node":"s1.dns","message":"r: m","age":"`+c.age+`"}`, nil)
 		if len(got) != 1 || got[0].Settling != c.settling {

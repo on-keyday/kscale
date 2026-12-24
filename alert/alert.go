@@ -61,6 +61,8 @@ const (
 	// The container runtime of a workload node does not answer or says it is not ready: no
 	// container can be created there.
 	KindContainerRuntime = "container_runtime"
+	// Files of deleted volumes that the agent of a workload node could not remove take disk there.
+	KindVolumeFilesLeft = "volume_files_left"
 
 	SevWarning  = "warning"
 	SevCritical = "critical"
@@ -395,7 +397,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		received := e.Stat.ReceivedAt(cn)
 		fresh := now.Sub(received) <= statMaxAge
 		if !fresh {
-			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow, KindContainerRuntime} {
+			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow, KindContainerRuntime, KindVolumeFilesLeft} {
 				keep(kind)
 			}
 			if !received.IsZero() { // zero: it connected just now
@@ -414,6 +416,10 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 				if why := e.runtimeNotReady(cn, st.ContainerRuntime); why != "" {
 					add(KindContainerRuntime, SevWarning, cn, why)
 				}
+			}
+			if v := st.DeletedVolumes; v != nil && v.LeftoverCount > 0 && fresh {
+				add(KindVolumeFilesLeft, SevWarning, cn, fmt.Sprintf("files of %d deleted volume(s) are left, %.1f GiB or more: %s (container volumes says why)",
+					v.LeftoverCount, float64(v.LeftoverBytes)/(1<<30), v.LeftoverExample))
 			}
 			if st.HostRealtime != nil && fresh {
 				// A total that is not known, or a usage of 0, is a reading the agent did not

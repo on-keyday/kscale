@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -101,23 +102,37 @@ func connect(t *testing.T, s *Service, commonName string, mux trsf.Multiplexer) 
 		access.NewUserContext(access.NewRootAuthority(commonName), nil))))
 }
 
-// deleteStub is an agent that answers DeleteVolume only.
+// deleteStub is an agent that answers DeleteVolume only, for the permit it gave out.
 type deleteStub struct {
 	pb.UnimplementedWorkloadServiceServer
-	answer func(ctx context.Context, volume string) (*pb.WorkloadServiceDeleteVolumeResponse, error)
+	permitErr error
+	answer    func(ctx context.Context, volume string) (*pb.WorkloadServiceDeleteVolumeResponse, error)
 }
 
 func (d *deleteStub) DeleteVolume(ctx context.Context, req *pb.WorkloadServiceDeleteVolumeRequest) (*pb.WorkloadServiceDeleteVolumeResponse, error) {
+	if req.Permit != "permit for "+req.Name {
+		return nil, fmt.Errorf("permit %q for %q", req.Permit, req.Name)
+	}
 	return d.answer(ctx, req.Name)
+}
+
+func (d *deleteStub) PermitVolumeDeletion(_ context.Context, req *pb.WorkloadServicePermitVolumeDeletionRequest) (*pb.WorkloadServicePermitVolumeDeletionResponse, error) {
+	return &pb.WorkloadServicePermitVolumeDeletionResponse{Permit: "permit for " + req.Name}, d.permitErr
 }
 
 // connectAgent is connect with an agent that serves stub.
 func connectAgent(t *testing.T, s *Service, commonName string, stub deleteStub) {
 	t.Helper()
+	serveAgent(t, s, commonName, func(mgr *rpc.RPCManager) { pb.RegisterWorkloadServiceServer(mgr, &stub) })
+}
+
+// serveAgent connects an agent with the services that register adds, and returns its side.
+func serveAgent(t *testing.T, s *Service, commonName string, register func(*rpc.RPCManager)) trsf.Multiplexer {
+	t.Helper()
 	near, far := mock.SetupClientServerEx(t, slog.LevelWarn)
 	mock.BackgroundIO(t, near, far)
 	mgr := rpc.NewRPCManager()
-	pb.RegisterWorkloadServiceServer(mgr, &stub)
+	register(mgr)
 	go func() {
 		for {
 			stream, err := far.AcceptBidirectionalStream(t.Context())
@@ -134,6 +149,7 @@ func connectAgent(t *testing.T, s *Service, commonName string, stub deleteStub) 
 		}
 	}()
 	connect(t, s, commonName, near)
+	return far
 }
 
 // Only a selector that names the node is taken: the one that "*" picks may be the only
@@ -240,6 +256,132 @@ func TestDeleteVolumeCallerLeaves(t *testing.T) {
 	close(answer)
 	if err := <-ended; err != nil {
 		t.Errorf("the agent deleted it: %v", err)
+	}
+}
+
+// An agent that gives out no permits would also delete when the request comes late: it is
+// not asked to. Nor is one that failed to give one out.
+func TestDeleteVolumeWithoutAPermit(t *testing.T) {
+	const node = "n1.workload.dp.system.example"
+	try := func(name string, connect func(*Service), want string) {
+		t.Run(name, func(t *testing.T) {
+			s := &Service{Handlers: New(), Broker: dpbroker.New(), Logger: slog.New(slog.DiscardHandler)}
+			connect(s)
+			_, err := s.DeleteVolume(context.Background(), &pbaccess.ResourceContainerActionDeleteVolumeArgsDTO{Volume: "data", Node: "n1"})
+			if err == nil || !strings.Contains(err.Error(), "nothing was deleted") || !strings.Contains(err.Error(), want) {
+				t.Errorf("got %v, want %q", err, want)
+			}
+			done, err := s.beginApply(&pbaccess.ResourceContainerActionApplyArgsDTO{Name: "web", Node: "*", Volumes: []string{"data:/data"}})
+			if err != nil {
+				t.Fatalf("the volume is still refused: %v", err)
+			}
+			done()
+		})
+	}
+	try("older agent", func(s *Service) { serveAgent(t, s, node, func(*rpc.RPCManager) {}) }, "too old")
+	try("failure", func(s *Service) {
+		connectAgent(t, s, node, deleteStub{permitErr: errors.New("trouble"), answer: func(context.Context, string) (*pb.WorkloadServiceDeleteVolumeResponse, error) {
+			t.Error("asked to delete")
+			return nil, errors.New("no")
+		}})
+	}, "trouble")
+}
+
+// A call that ends without the agent's answer before the time is up, as when the
+// connection is lost, does not free the volume: the agent may be deleting it.
+func TestDeleteVolumeConnectionLost(t *testing.T) {
+	defer func(d time.Duration) { deleteVolumeTimeout = d }(deleteVolumeTimeout)
+	deleteVolumeTimeout = 2 * time.Second
+	s := &Service{Handlers: New(), Broker: dpbroker.New(), Logger: slog.New(slog.DiscardHandler)}
+	serveBroken(t, s, "n1.workload.dp.system.example")
+	began := time.Now()
+	_, err := s.DeleteVolume(context.Background(), &pbaccess.ResourceContainerActionDeleteVolumeArgsDTO{Volume: "data", Node: "n1"})
+	if err == nil || !strings.Contains(err.Error(), "may have been deleted") {
+		t.Fatalf("got %v", err)
+	}
+	if took := time.Since(began); took >= deleteVolumeTimeout {
+		t.Fatalf("the call did not end early: %s", took)
+	}
+	web := &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "web", Node: "*", Volumes: []string{"data:/data"}}
+	if _, err := s.beginApply(web); err == nil {
+		t.Fatal("a container with the volume was taken while the agent may still delete it")
+	}
+	for {
+		done, err := s.beginApply(web)
+		if err == nil {
+			done()
+			break
+		}
+		if time.Since(began) > 10*deleteVolumeTimeout {
+			t.Fatalf("still refused: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if took := time.Since(began); took < deleteVolumeTimeout {
+		t.Errorf("taken again after %s, before the agent's time was up", took)
+	}
+}
+
+// serveBroken connects an agent that gives out a permit and closes the stream of the
+// deletion without an answer.
+func serveBroken(t *testing.T, s *Service, commonName string) {
+	near, far := mock.SetupClientServerEx(t, slog.LevelWarn)
+	mock.BackgroundIO(t, near, far)
+	mgr := rpc.NewRPCManager()
+	pb.RegisterWorkloadServiceServer(mgr, &deleteStub{})
+	go func() {
+		for i := 0; ; i++ {
+			stream, err := far.AcceptBidirectionalStream(t.Context())
+			if err != nil {
+				return
+			}
+			if _, err := rpc.DecodeMagic(t.Context(), stream); err != nil || i > 0 {
+				stream.CloseBoth()
+				continue
+			}
+			mgr.HandleService(t.Context(), slog.New(slog.DiscardHandler), stream)
+		}
+	}()
+	connect(t, s, commonName, near)
+}
+
+// Applies and deletions of one volume at the same time: the agent is never asked to delete
+// it while a container with it is declared.
+func TestApplyAndDeleteVolumeAtOnce(t *testing.T) {
+	s := &Service{Handlers: New(), Broker: dpbroker.New(), Logger: slog.New(slog.DiscardHandler)}
+	declared := func() bool { return len(s.Handlers.Desired()) > 0 }
+	connectAgent(t, s, "n1.workload.dp.system.example", deleteStub{answer: func(context.Context, string) (*pb.WorkloadServiceDeleteVolumeResponse, error) {
+		for range 5 {
+			if declared() {
+				t.Error("the volume is deleted while a container with it is declared")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return &pb.WorkloadServiceDeleteVolumeResponse{}, nil
+	}})
+	ctx := context.Background()
+	for range 20 {
+		deleted := make(chan error, 1)
+		go func() {
+			_, err := s.DeleteVolume(ctx, &pbaccess.ResourceContainerActionDeleteVolumeArgsDTO{Volume: "data", Node: "n1"})
+			deleted <- err
+		}()
+		_, applyErr := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "web", Node: "*", Image: "i", Volumes: []string{"data:/data"}})
+		deleteErr := <-deleted
+		if applyErr != nil && !strings.Contains(applyErr.Error(), "being deleted") {
+			t.Fatalf("apply: %v", applyErr)
+		}
+		if deleteErr != nil && !strings.Contains(deleteErr.Error(), "is used on") {
+			t.Fatalf("delete: %v", deleteErr)
+		}
+		if declared() != (applyErr == nil) {
+			t.Fatalf("apply: %v, declared: %v", applyErr, declared())
+		}
+		if applyErr == nil {
+			if _, err := s.Handlers.Delete(ctx, &pbaccess.ResourceContainerActionDeleteArgsDTO{Name: "web"}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

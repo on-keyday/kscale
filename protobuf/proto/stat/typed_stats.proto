@@ -261,6 +261,12 @@ message OciRuntimeStat {
     string oci_error = 4;
 }
 
+message DeletedVolumesStat {
+    uint64 leftover_count = 1;
+    uint64 leftover_bytes = 2;
+    string leftover_example = 3;
+}
+
 message PathProbeStat {
     string dest = 1;
     string state = 2;
@@ -300,5 +306,6 @@ message Stats {
     BgpStat bgp = 19;
     ProcessStat process = 20;
     ContainerRuntimeStat container_runtime = 21;
+    DeletedVolumesStat deleted_volumes = 22;
 }
 

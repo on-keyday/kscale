@@ -181,6 +181,12 @@ const StatOciVersion = "oci_version"
 
 const StatOciError = "oci_error"
 
+const StatLeftoverCount = "leftover_count"
+
+const StatLeftoverBytes = "leftover_bytes"
+
+const StatLeftoverExample = "leftover_example"
+
 const StatSourceIPSynCount = "src_syn_ips"
 
 const StatPortFilterDropTotal = "port_filter_drop_total"
@@ -367,6 +373,12 @@ var StatMetricsOciRuntime = []string{
 	StatOciName,
 	StatOciVersion,
 	StatOciError,
+}
+
+var StatMetricsDeletedVolumes = []string{
+	StatLeftoverCount,
+	StatLeftoverBytes,
+	StatLeftoverExample,
 }
 
 var StatMetricsPathProbe = []string{
@@ -955,6 +967,27 @@ func AppendOciErrorString(buf *strings.Builder, indent string, value string) {
 	buf.WriteString("\n")
 }
 
+func AppendLeftoverCountString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Deleted Volumes With Files Left: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendLeftoverBytesString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Disk Used By Deleted Volumes: ")
+	buf.WriteString(humanSize(value))
+	buf.WriteString("\n")
+}
+
+func AppendLeftoverExampleString(buf *strings.Builder, indent string, value string) {
+	buf.WriteString(indent)
+	buf.WriteString("Files Of A Deleted Volume: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 func AppendSourceIPSynCountString(buf *strings.Builder, indent string, value l4lbdrv.SrcIPCounts) {
 	buf.WriteString(indent)
 	buf.WriteString("Src IP Pure SYN Count: ")
@@ -1221,6 +1254,12 @@ type OciRuntimeStat struct {
 	OciName    string `json:"oci_name"`
 	OciVersion string `json:"oci_version"`
 	OciError   string `json:"oci_error"`
+}
+
+type DeletedVolumesStat struct {
+	LeftoverCount   uint64 `json:"leftover_count"`
+	LeftoverBytes   uint64 `json:"leftover_bytes"`
+	LeftoverExample string `json:"leftover_example"`
 }
 
 type PathProbeStat struct {
@@ -1866,6 +1905,28 @@ func (s *OciRuntimeStat) AppendString(buf *strings.Builder, indent string) {
 	AppendOciNameString(buf, indent, s.OciName)
 	AppendOciVersionString(buf, indent, s.OciVersion)
 	AppendOciErrorString(buf, indent, s.OciError)
+}
+
+func (s *DeletedVolumesStat) Equal(other *DeletedVolumesStat) bool {
+	if other == nil {
+		return false
+	}
+	if s.LeftoverCount != other.LeftoverCount {
+		return false
+	}
+	if s.LeftoverBytes != other.LeftoverBytes {
+		return false
+	}
+	if s.LeftoverExample != other.LeftoverExample {
+		return false
+	}
+	return true
+}
+
+func (s *DeletedVolumesStat) AppendString(buf *strings.Builder, indent string) {
+	AppendLeftoverCountString(buf, indent, s.LeftoverCount)
+	AppendLeftoverBytesString(buf, indent, s.LeftoverBytes)
+	AppendLeftoverExampleString(buf, indent, s.LeftoverExample)
 }
 
 func (s *PathProbeStat) Equal(other *PathProbeStat) bool {

@@ -58,6 +58,8 @@ On the node's `/metrics`, with the prefix `ksdk_workload_`:
 | `container_writable_layer_measured{container}` | 0: the runtime could not say |
 | `volume_bytes{volume}` | a lower bound while `volume_measured` is 0 |
 | `volume_measured{volume}` | 1 if all of the volume could be looked at |
+| `deleted_volumes` | deleted volumes with files still on the node ([container-volumes.md](container-volumes.md#files-that-are-left)) |
+| `deleted_volumes_bytes` | the disk those files use, a lower bound |
 | `disk_sampled` | 0: there is no recent measurement, and none of the series above |
 
 ## How it is measured

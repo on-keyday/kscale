@@ -10,7 +10,8 @@
 # containerd pulls its pause image for the sandbox. SYSTEM docker only.
 #
 # Also: a container that writes 64 MiB to its root filesystem and 8 MiB to a volume is
-# over its disk_limit_bytes in container diff, runs on, and is within a raised one.
+# over its disk_limit_bytes in container diff, runs on, and is within a raised one. And
+# files of deleted volumes: an agent that starts goes on with them.
 set -e
 export E2E_WORKLOAD_FLAGS="${E2E_WORKLOAD_FLAGS:-} --disk-interval 5s"
 cd "$(dirname "$0")"
@@ -144,6 +145,32 @@ echo "$out" | grep -q 'volume www deleted' || fail "delete-volume"
 [ -z "$(ex workloadnode 'ls -A /volumes')" ] || fail "something is left in the volume root"
 out=$(cli --resource container --op volumes)
 if echo "$out" | grep -q 'www'; then fail "www is still listed"; fi
+
+echo "=== files of deleted volumes: a new agent removes them, and what it cannot is an alert ==="
+rest=.deleted-old.AAAAAAAAAAAAAAAAAAAAAAAAAA # as the agent names them
+stuck=.deleted-old.BBBBBBBBBBBBBBBBBBBBBBBBBB
+ex workloadnode "touch /run/e2e-agent-hold; pkill -9 -x workloadagent; mkdir -p /volumes/$rest/sub /volumes/$stuck/disk && mount -t tmpfs none /volumes/$stuck/disk && touch /volumes/$stuck/disk/keep && rm /run/e2e-agent-hold"
+wait_for() { # what is wrong otherwise, the pattern, then the cli's arguments
+	what=$1 pattern=$2; shift 2
+	i=0
+	until out=$(cli "$@") && echo "$out" | grep -q "$pattern"; do
+		i=$((i+1)); [ $i -gt 30 ] && fail "$what"
+		sleep 3
+	done
+}
+wait_for "no reason for what is left" "deleted, but files are left in /volumes/$stuck: a filesystem is mounted at" --resource container --op volumes
+wait_for "no alert for what is left" "volume_files_left" --resource alert --op list
+ex workloadnode "! test -e /volumes/$rest && test -e /volumes/$stuck/disk/keep" || fail "the new agent did not remove $rest, or emptied a mounted filesystem"
+out=$(cli --resource container --op delete-volume --volume $stuck --node workload/node1)
+echo "$out" | grep -q 'a filesystem is mounted at' || fail "the node did not refuse what has a mount in it"
+ex workloadnode "umount /volumes/$stuck/disk"
+out=$(cli --resource container --op delete-volume --volume $stuck --node workload/node1)
+echo "$out" | grep -q "volume $stuck deleted" || fail "delete-volume of what is left"
+i=0
+while out=$(cli --resource alert --op list) && echo "$out" | grep -q volume_files_left; do
+	i=$((i+1)); [ $i -gt 30 ] && fail "the alert stays"
+	sleep 3
+done
 
 echo "=== result ==="
 if [ "$ok" -eq 3 ]; then echo "PASS: 3/3 VIP:8080 reached the CRI workload"; else echo "FAIL: $ok/3"; exit 1; fi

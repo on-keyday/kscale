@@ -10027,8 +10027,237 @@ func (p *WorkloadServiceListVolumesResponse) Append(w []byte) ([]byte, error) {
 	return w, nil
 }
 
-type WorkloadServiceDeleteVolumeRequest struct {
+type WorkloadServicePermitVolumeDeletionRequest struct {
 	Name string `json:"name,omitempty"`
+}
+
+func (p *WorkloadServicePermitVolumeDeletionRequest) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionRequest) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionRequest) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServicePermitVolumeDeletionRequest) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionRequest) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionRequest) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Name) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
+		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServicePermitVolumeDeletionResponse struct {
+	Permit string `json:"permit,omitempty"`
+}
+
+func (p *WorkloadServicePermitVolumeDeletionResponse) Read(data io.Reader) error {
+	var field wire.Field
+	for {
+		err := field.Read(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Permit unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Permit = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionResponse) ReadBuffer(data *bytes.Reader) error {
+	var field wire.Field
+	for {
+		err := field.ReadBuffer(data)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Permit unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Permit = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionResponse) Decode(data []byte) error {
+	var field wire.Field
+	for len(data) > 0 {
+		remain, err := field.Decode(data)
+		if err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		switch field.Tag.Number() {
+		case 1:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Permit unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Permit = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		default:
+			// skip unknown
+		}
+		data = remain
+	}
+	return nil
+}
+
+func (p *WorkloadServicePermitVolumeDeletionResponse) Encode(w io.Writer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Permit) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Permit))})
+		field.SetValueData([]byte(p.Permit))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionResponse) EncodeBuffer(w *bytes.Buffer) error {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Permit) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Permit))})
+		field.SetValueData([]byte(p.Permit))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (p *WorkloadServicePermitVolumeDeletionResponse) Append(w []byte) ([]byte, error) {
+	var field wire.Field
+	field.Tag.SetNumber(1)
+	if len(p.Permit) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Permit))})
+		field.SetValueData([]byte(p.Permit))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	return w, nil
+}
+
+type WorkloadServiceDeleteVolumeRequest struct {
+	Name   string `json:"name,omitempty"`
+	Permit string `json:"permit,omitempty"`
 }
 
 func (p *WorkloadServiceDeleteVolumeRequest) Read(data io.Reader) error {
@@ -10048,6 +10277,12 @@ func (p *WorkloadServiceDeleteVolumeRequest) Read(data io.Reader) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Permit unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Permit = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -10071,6 +10306,12 @@ func (p *WorkloadServiceDeleteVolumeRequest) ReadBuffer(data *bytes.Reader) erro
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Permit unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Permit = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -10091,6 +10332,12 @@ func (p *WorkloadServiceDeleteVolumeRequest) Decode(data []byte) error {
 				return fmt.Errorf("field Name unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.Name = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 2:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Permit unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Permit = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -10110,6 +10357,15 @@ func (p *WorkloadServiceDeleteVolumeRequest) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Permit) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Permit))})
+		field.SetValueData([]byte(p.Permit))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceDeleteVolumeRequest) EncodeBuffer(w *bytes.Buffer) error {
@@ -10123,6 +10379,15 @@ func (p *WorkloadServiceDeleteVolumeRequest) EncodeBuffer(w *bytes.Buffer) error
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if len(p.Permit) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Permit))})
+		field.SetValueData([]byte(p.Permit))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceDeleteVolumeRequest) Append(w []byte) ([]byte, error) {
@@ -10132,6 +10397,17 @@ func (p *WorkloadServiceDeleteVolumeRequest) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.Name))})
 		field.SetValueData([]byte(p.Name))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(2)
+	if len(p.Permit) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Permit))})
+		field.SetValueData([]byte(p.Permit))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -10442,6 +10718,7 @@ type WorkloadServiceServer interface {
 	InstallIdentity(context.Context, *WorkloadServiceInstallIdentityRequest) (*wkt.Empty, error)
 	ListDrops(context.Context, *wkt.Empty) (*WorkloadServiceListDropsResponse, error)
 	ListVolumes(context.Context, *wkt.Empty) (*WorkloadServiceListVolumesResponse, error)
+	PermitVolumeDeletion(context.Context, *WorkloadServicePermitVolumeDeletionRequest) (*WorkloadServicePermitVolumeDeletionResponse, error)
 	DeleteVolume(context.Context, *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error)
 	ConfirmContainers(context.Context, *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error)
 	FindEgressSessions(context.Context, *WorkloadServiceFindEgressSessionsRequest) (*WorkloadServiceFindEgressSessionsResponse, error)
@@ -10498,6 +10775,10 @@ func (s *UnimplementedWorkloadServiceServer) ListVolumes(context.Context, *wkt.E
 	return nil, errors.New("method ksdk.rpc.WorkloadService.ListVolumes not implemented")
 }
 
+func (s *UnimplementedWorkloadServiceServer) PermitVolumeDeletion(context.Context, *WorkloadServicePermitVolumeDeletionRequest) (*WorkloadServicePermitVolumeDeletionResponse, error) {
+	return nil, errors.New("method ksdk.rpc.WorkloadService.PermitVolumeDeletion not implemented")
+}
+
 func (s *UnimplementedWorkloadServiceServer) DeleteVolume(context.Context, *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error) {
 	return nil, errors.New("method ksdk.rpc.WorkloadService.DeleteVolume not implemented")
 }
@@ -10523,6 +10804,7 @@ type WorkloadServiceClient interface {
 	InstallIdentity(context.Context, *WorkloadServiceInstallIdentityRequest) (*wkt.Empty, error)
 	ListDrops(context.Context, *wkt.Empty) (*WorkloadServiceListDropsResponse, error)
 	ListVolumes(context.Context, *wkt.Empty) (*WorkloadServiceListVolumesResponse, error)
+	PermitVolumeDeletion(context.Context, *WorkloadServicePermitVolumeDeletionRequest) (*WorkloadServicePermitVolumeDeletionResponse, error)
 	DeleteVolume(context.Context, *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error)
 	ConfirmContainers(context.Context, *WorkloadServiceConfirmContainersRequest) (*wkt.Empty, error)
 	FindEgressSessions(context.Context, *WorkloadServiceFindEgressSessionsRequest) (*WorkloadServiceFindEgressSessionsResponse, error)
@@ -10578,6 +10860,10 @@ func (c *DefaultWorkloadServiceClient) ListDrops(arg0 context.Context, arg1 *wkt
 
 func (c *DefaultWorkloadServiceClient) ListVolumes(arg0 context.Context, arg1 *wkt.Empty) (*WorkloadServiceListVolumesResponse, error) {
 	return wire.NewCall[wkt.Empty, WorkloadServiceListVolumesResponse](arg0, "ksdk.rpc.WorkloadService", "ListVolumes", c.stream, arg1)
+}
+
+func (c *DefaultWorkloadServiceClient) PermitVolumeDeletion(arg0 context.Context, arg1 *WorkloadServicePermitVolumeDeletionRequest) (*WorkloadServicePermitVolumeDeletionResponse, error) {
+	return wire.NewCall[WorkloadServicePermitVolumeDeletionRequest, WorkloadServicePermitVolumeDeletionResponse](arg0, "ksdk.rpc.WorkloadService", "PermitVolumeDeletion", c.stream, arg1)
 }
 
 func (c *DefaultWorkloadServiceClient) DeleteVolume(arg0 context.Context, arg1 *WorkloadServiceDeleteVolumeRequest) (*WorkloadServiceDeleteVolumeResponse, error) {
@@ -10736,6 +11022,18 @@ func RegisterWorkloadServiceServer(reg rpc.Registry, impl WorkloadServiceServer)
 				return nil, err
 			}
 			resp, err := impl.ListVolumes(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.WorkloadService", "PermitVolumeDeletion",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &WorkloadServicePermitVolumeDeletionRequest{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.PermitVolumeDeletion(ctx, req)
 			if err != nil {
 				return nil, err
 			}

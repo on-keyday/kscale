@@ -32,6 +32,11 @@ func volumesOf(t *testing.T, e *Engine) map[string]VolumeStatus {
 	return out
 }
 
+// deleteVolume asks for the permit and uses it at once.
+func deleteVolume(ctx context.Context, e *Engine, name string) (finished bool, left string, err error) {
+	return e.DeleteVolume(ctx, name, e.PermitVolumeDeletion(name))
+}
+
 // wantRefused: DeleteVolume fails with why, and the volume root keeps its entries.
 func wantRefused(t *testing.T, e *Engine, root, name, why string) {
 	t.Helper()
@@ -47,7 +52,7 @@ func wantRefused(t *testing.T, e *Engine, root, name, why string) {
 		return names
 	}
 	before := list()
-	if _, _, err := e.DeleteVolume(context.Background(), name); err == nil || !strings.Contains(err.Error(), why) {
+	if _, _, err := deleteVolume(context.Background(), e, name); err == nil || !strings.Contains(err.Error(), why) {
 		t.Fatalf("delete %s: %v, want an error with %q", name, err, why)
 	}
 	if after := list(); !slices.Equal(before, after) {
@@ -97,7 +102,7 @@ func TestVolumeLifecycle(t *testing.T) {
 		t.Errorf("orphaned own = %+v", v)
 	}
 
-	if finished, left, err := rt.e.DeleteVolume(ctx, "own"); !finished || left != "" || err != nil {
+	if finished, left, err := deleteVolume(ctx, rt.e, "own"); !finished || left != "" || err != nil {
 		t.Fatalf("delete own: %v, %q, %v", finished, left, err)
 	}
 	ents, _ := os.ReadDir(root)
@@ -167,7 +172,7 @@ func TestDeleteVolumeOfTheLastHealthyDeclaration(t *testing.T) {
 	rt.apply(version("web:2", 2))
 	wantRefused(t, rt.e, root, "data", "in use by web (its last healthy declaration)")
 	rt.after(healthyAfter)
-	if finished, _, err := rt.e.DeleteVolume(context.Background(), "data"); !finished || err != nil {
+	if finished, _, err := deleteVolume(context.Background(), rt.e, "data"); !finished || err != nil {
 		t.Fatalf("after the update was healthy: %v, %v", finished, err)
 	}
 }
@@ -186,7 +191,7 @@ func TestDeleteVolumeLeftover(t *testing.T) {
 	defer func(f func(string) error, d time.Duration) { removeAll, volumeDeleteWait = f, d }(removeAll, volumeDeleteWait)
 	removeAll = func(string) error { return errors.New("not permitted") }
 	// The volume is gone, so it is no error.
-	if finished, left, err := e.DeleteVolume(ctx, "a.b"); finished || err != nil || !strings.Contains(left, "not all of its files could be removed") || !strings.Contains(left, "not permitted") {
+	if finished, left, err := deleteVolume(ctx, e, "a.b"); finished || err != nil || !strings.Contains(left, "not all of its files could be removed") || !strings.Contains(left, "not permitted") {
 		t.Fatalf("delete a.b: %v, %q, %v", finished, left, err)
 	}
 	v := volumesOf(t, e)["a.b"]
@@ -207,7 +212,7 @@ func TestDeleteVolumeLeftover(t *testing.T) {
 	left := filepath.Base(v.Leftover)
 	wantRefused(t, e, root, left, "not all of its files could be removed") // tried again in vain
 	for _, name := range []string{left + "x", left + "/sub", ".deleted-a.b./sub", ".deleted-a.b"} {
-		if _, _, err := e.DeleteVolume(ctx, name); err == nil {
+		if _, _, err := deleteVolume(ctx, e, name); err == nil {
 			t.Errorf("%q accepted", name)
 		}
 	}
@@ -215,7 +220,7 @@ func TestDeleteVolumeLeftover(t *testing.T) {
 	gate, ended := make(chan struct{}), make(chan struct{}, 1)
 	removeAll = func(d string) error { <-gate; err := os.RemoveAll(d); ended <- struct{}{}; return err }
 	volumeDeleteWait = time.Millisecond
-	if finished, why, err := e.DeleteVolume(ctx, left); finished || why != "" || err != nil {
+	if finished, why, err := deleteVolume(ctx, e, left); finished || why != "" || err != nil {
 		t.Fatalf("while it is slow: %v, %q, %v", finished, why, err)
 	}
 	list, err := e.Volumes(ctx)
@@ -253,7 +258,7 @@ func TestDeleteVolumeUnderARestoredSet(t *testing.T) {
 	if err := applySettled(ctx, e, []Spec{withVolumes("web")}); err != nil {
 		t.Fatal(err)
 	}
-	if finished, _, err := e.DeleteVolume(ctx, "data"); !finished || err != nil {
+	if finished, _, err := deleteVolume(ctx, e, "data"); !finished || err != nil {
 		t.Errorf("after the control plane's set: %v, %v", finished, err)
 	}
 }
@@ -273,6 +278,185 @@ func TestDeleteVolumeTooLate(t *testing.T) {
 	defer func(d time.Duration) { volumeDetachWait = d }(volumeDetachWait)
 	volumeDetachWait = -1
 	wantRefused(t, e, root, "data", "try again")
+}
+
+// A request that was held up on its way deletes nothing: the control plane has stopped
+// waiting for it, and a container with the volume may be on its way behind it. That it is
+// handled at once when it arrives does not help it.
+func TestDeleteVolumeArrivesLate(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	e := NewEngine(newFake(), nil, WithVolumeRoot(root))
+	defer e.Close()
+	if err := applySettled(ctx, e, nil); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(root, "data", "f")
+	for _, name := range []string{"data", "other"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(kept, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what, permit string) {
+		t.Helper()
+		if _, _, err := e.DeleteVolume(ctx, "data", permit); err == nil || !strings.Contains(err.Error(), "nothing was deleted") {
+			t.Errorf("%s: %v", what, err)
+		}
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	defer func(d time.Duration) { volumeDetachWait = d }(volumeDetachWait)
+	permit := e.PermitVolumeDeletion("data")
+	volumeDetachWait = 20 * time.Millisecond
+	time.Sleep(2 * volumeDetachWait)
+	refused("late", permit)
+
+	permit = e.PermitVolumeDeletion("data")
+	time.Sleep(2 * volumeDetachWait)
+	e.PermitVolumeDeletion("data") // forgets those that are too old
+	if len(e.volumePermits) != 1 {
+		t.Errorf("%d permits kept, want the new one", len(e.volumePermits))
+	}
+	refused("late, and forgotten", permit)
+
+	volumeDetachWait = time.Minute
+	refused("without a permit", "")
+	if _, _, err := e.DeleteVolume(ctx, "data", ""); err == nil || !strings.Contains(err.Error(), "update the control plane") {
+		t.Errorf("without a permit: %v", err)
+	}
+	refused("another volume's permit", e.PermitVolumeDeletion("other"))
+	before := NewEngine(newFake(), nil, WithVolumeRoot(root))
+	defer before.Close()
+	refused("the permit of an agent that has ended", before.PermitVolumeDeletion("data"))
+
+	permit = e.PermitVolumeDeletion("data")
+	if finished, _, err := e.DeleteVolume(ctx, "data", permit); !finished || err != nil {
+		t.Fatalf("in time: %v, %v", finished, err)
+	}
+	// The same request once more, after the volume was made again.
+	for _, err := range []error{os.Mkdir(filepath.Dir(kept), 0o755), os.WriteFile(kept, nil, 0o600)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused("a permit used before", permit)
+}
+
+// A deletion and a push that declares the volume, at the same time: the container never
+// has a volume that is being deleted, whichever is first.
+func TestDeleteVolumeWhileItIsDeclared(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	f := newFake()
+	e := NewEngine(f, nil, WithVolumeRoot(root))
+	defer e.Close()
+	old := filepath.Join(root, "data", "old")
+	for range 50 {
+		if err := applySettled(ctx, e, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, err := range []error{os.MkdirAll(filepath.Dir(old), 0o755), os.WriteFile(old, nil, 0o600)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		deleted := make(chan error, 1)
+		go func() {
+			_, _, err := deleteVolume(ctx, e, "data")
+			deleted <- err
+		}()
+		if err := applySettled(ctx, e, []Spec{withVolumes("web", "data:/data")}); err != nil {
+			t.Fatal(err)
+		}
+		err := <-deleted
+		if err != nil && !strings.Contains(err.Error(), "in use by web") {
+			t.Fatalf("delete: %v", err)
+		}
+		if _, serr := os.Stat(filepath.Dir(old)); serr != nil {
+			t.Fatalf("the container has no volume (delete: %v): %v", err, serr)
+		}
+		if _, serr := os.Stat(old); (serr == nil) != (err != nil) {
+			t.Fatalf("delete: %v, but the old file: %v", err, serr)
+		}
+	}
+}
+
+// An agent goes on with what the one before it left, and knows again why it cannot.
+func TestResumeRemovals(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	e := NewEngine(newFake(), nil, WithVolumeRoot(root))
+	defer e.Close()
+	e.ResumeRemovals(ctx)
+	if st := e.Leftovers(); st != nil {
+		t.Errorf("nothing was deleted: %+v", st)
+	}
+	random := strings.Repeat("A", deletedRandom)
+	gone, stuck, panics, mounted := ".deleted-a."+random, ".deleted-b.c."+random, ".deleted-p."+random, ".deleted-m."+random
+	byHand := []string{"data", ".deleted-mine.old", ".deleted-" + random, "lost+found"}
+	for _, name := range append([]string{gone, stuck, panics, mounted}, byHand...) {
+		if err := os.MkdirAll(filepath.Join(root, name, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := filepath.Join(t.TempDir(), "mountinfo")
+	if err := os.WriteFile(info, []byte("2 1 8:2 / "+filepath.Join(real, mounted, "sub")+" rw - ext4 b rw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func(string) error, p string) { removeAll, volumeMountinfo = f, p }(removeAll, volumeMountinfo)
+	volumeMountinfo = info
+	removeAll = func(dir string) error {
+		if st := e.Leftovers(); st != nil && st.LeftoverCount > 3 {
+			t.Error("what is still to be tried counts as left")
+		}
+		if filepath.Base(dir) == gone { // the first
+			for _, name := range []string{stuck, panics, mounted} {
+				if v := volumesOf(t, e)[strings.TrimSuffix(strings.TrimPrefix(name, deletedPrefix), "."+random)]; !v.Deleting {
+					t.Errorf("%s is not listed as being removed while it waits: %+v", name, v)
+				}
+			}
+		}
+		switch filepath.Base(dir) {
+		case stuck:
+			return errors.New("not permitted")
+		case panics:
+			panic("test")
+		}
+		return os.RemoveAll(dir)
+	}
+	e.ResumeRemovals(ctx)
+	if _, err := os.Stat(filepath.Join(root, gone)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s is still there: %v", gone, err)
+	}
+	for _, name := range append([]string{stuck, mounted}, byHand...) {
+		if _, err := os.Stat(filepath.Join(root, name, "sub")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	vols := volumesOf(t, e)
+	for name, why := range map[string]string{"b.c": "not permitted", "p": "panic", "m": "a filesystem is mounted at"} {
+		if v := vols[name]; v.Deleting || !strings.Contains(v.DeleteError, why) {
+			t.Errorf("%s = %+v, want %q", name, v, why)
+		}
+	}
+	st := e.Leftovers()
+	if st == nil || st.LeftoverCount != 3 || st.LeftoverExample != filepath.Join(root, stuck) {
+		t.Fatalf("leftovers = %+v", st)
+	}
+	// Removed on the node by hand.
+	for _, name := range []string{stuck, panics, mounted} {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := e.Leftovers(); st != nil || len(e.removals) != 0 {
+		t.Errorf("after they were removed: %+v, %v", st, e.removals)
+	}
 }
 
 // The same when it is the runtime that takes the time, after the lock was had.
@@ -359,7 +543,7 @@ func TestDeleteVolumeRemovalPanics(t *testing.T) {
 	}
 	defer func(f func(string) error) { removeAll = f }(removeAll)
 	removeAll = func(string) error { panic("test") }
-	if finished, left, err := e.DeleteVolume(ctx, "data"); finished || err != nil || !strings.Contains(left, "panic") {
+	if finished, left, err := deleteVolume(ctx, e, "data"); finished || err != nil || !strings.Contains(left, "panic") {
 		t.Fatalf("delete data: %v, %q, %v", finished, left, err)
 	}
 	v := volumesOf(t, e)["data"]
@@ -367,7 +551,7 @@ func TestDeleteVolumeRemovalPanics(t *testing.T) {
 		t.Fatalf("after the panic: %+v", v)
 	}
 	removeAll = os.RemoveAll
-	if finished, _, err := e.DeleteVolume(ctx, filepath.Base(v.Leftover)); !finished || err != nil {
+	if finished, _, err := deleteVolume(ctx, e, filepath.Base(v.Leftover)); !finished || err != nil {
 		t.Errorf("again: %v, %v", finished, err)
 	}
 }

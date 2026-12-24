@@ -208,6 +208,8 @@ func main() {
 		}
 	})
 
+	safe.Go(logger, "workload-volume-removals", func() { engine.ResumeRemovals(ctx) })
+
 	// Apart from the converge, which may wait for the runtime.
 	guards := &guardWatch{check: dp.Unguarded, every: *convergeEvery, logger: logger, now: time.Now}
 	safe.Go(logger, "workload-guard-watch", func() { guards.run(ctx) })
@@ -260,7 +262,7 @@ func main() {
 
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, disk: disk, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo, local: local}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, disk: disk, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo, leftovers: engine.Leftovers, local: local}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -1002,9 +1004,14 @@ func (s *workloadService) ListVolumes(ctx context.Context, _ *wkt.Empty) (*pb.Wo
 	return resp, nil
 }
 
+// PermitVolumeDeletion gives out what DeleteVolume of the volume needs.
+func (s *workloadService) PermitVolumeDeletion(_ context.Context, req *pb.WorkloadServicePermitVolumeDeletionRequest) (*pb.WorkloadServicePermitVolumeDeletionResponse, error) {
+	return &pb.WorkloadServicePermitVolumeDeletionResponse{Permit: s.engine.PermitVolumeDeletion(req.Name)}, nil
+}
+
 // DeleteVolume deletes a volume that nothing uses.
 func (s *workloadService) DeleteVolume(ctx context.Context, req *pb.WorkloadServiceDeleteVolumeRequest) (*pb.WorkloadServiceDeleteVolumeResponse, error) {
-	finished, left, err := s.engine.DeleteVolume(ctx, req.Name)
+	finished, left, err := s.engine.DeleteVolume(ctx, req.Name, req.Permit)
 	if err != nil {
 		return nil, err
 	}
@@ -1044,6 +1051,8 @@ type workloadHooks struct {
 	local *localSync
 	// runtimeInfo knows the versions and the readiness of the container runtime.
 	runtimeInfo *workload.RuntimeInfo
+	// leftovers is what is left of deleted volumes (nil = nothing).
+	leftovers func() *pbstat.DeletedVolumesStat
 }
 
 func (h *workloadHooks) DpType() string                            { return "workload" }
@@ -1144,6 +1153,11 @@ func (h *workloadHooks) Stats() []*pbstat.Stats {
 	if h.runtimeInfo != nil {
 		if st := h.runtimeInfo.Stat(); st != nil {
 			entries = append(entries, &pbstat.Stats{ContainerRuntime: st})
+		}
+	}
+	if h.leftovers != nil {
+		if st := h.leftovers(); st != nil {
+			entries = append(entries, &pbstat.Stats{DeletedVolumes: st})
 		}
 	}
 	loaded, _ := h.dp.Loaded()

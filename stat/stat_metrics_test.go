@@ -497,6 +497,24 @@ func TestOciRuntimeStatProtoRoundTrip(t *testing.T) {
 		t.Errorf("FromProto did not round-trip")
 	}
 }
+func TestDeletedVolumesStatProtoRoundTrip(t *testing.T) {
+	s := &DeletedVolumesStat{}
+	s.LeftoverCount = uint64(10000000)
+
+	s.LeftoverBytes = uint64(10000000)
+
+	s.LeftoverExample = "sample0"
+
+	p := s.ToProto()
+	if p == nil {
+		t.Fatalf("ToProto returned nil")
+	}
+	s2 := &DeletedVolumesStat{}
+	s2.FromProto(p)
+	if !s.Equal(s2) {
+		t.Errorf("FromProto did not round-trip")
+	}
+}
 func TestPathProbeStatProtoRoundTrip(t *testing.T) {
 	s := &PathProbeStat{}
 	s.Dest = "sample0"
@@ -1158,6 +1176,28 @@ func TestOciRuntimeStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "OCI Runtime Error: ") {
 		t.Errorf("AppendString output missing metric OCI Runtime Error")
+	}
+	fmt.Printf("AppendString output:\n%s", output)
+}
+func TestDeletedVolumesStatAppendString(t *testing.T) {
+	s := &DeletedVolumesStat{}
+	s.LeftoverCount = uint64(10000000)
+
+	s.LeftoverBytes = uint64(10000000)
+
+	s.LeftoverExample = "sample0"
+
+	var buf strings.Builder
+	s.AppendString(&buf, "")
+	output := buf.String()
+	if !strings.Contains(output, "Deleted Volumes With Files Left: ") {
+		t.Errorf("AppendString output missing metric Deleted Volumes With Files Left")
+	}
+	if !strings.Contains(output, "Disk Used By Deleted Volumes: ") {
+		t.Errorf("AppendString output missing metric Disk Used By Deleted Volumes")
+	}
+	if !strings.Contains(output, "Files Of A Deleted Volume: ") {
+		t.Errorf("AppendString output missing metric Files Of A Deleted Volume")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }
