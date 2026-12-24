@@ -22,6 +22,8 @@ both nodes, and the control plane logs the reason
   node sends stats) and runs an agent with `ListPodEndpoints` and
   `SetRemoteEndpoints`.
 - Its pod exists on the node.
+- If the entry names a group (`proto:port:group:<name>`, [peer-groups.md](peer-groups.md)),
+  the caller's node runs an agent that knows groups.
 
 ## How it works
 
@@ -31,9 +33,10 @@ both nodes, and the control plane logs the reason
    every declaration change and node connect.
 2. The control plane sends each node the full set of containers on the other
    side (`WorkloadService.SetRemoteEndpoints`): name, node address, pod IP, and
-   those `peer_ports` entries that name a container of the receiving node. A
-   node learns nothing about containers it has no connection with. A node is
-   pushed only when its set changed, and once after it connected.
+   those `peer_ports` entries that name a container of the receiving node, or a
+   group with one in it (with its members on that node only). A node learns
+   nothing about containers it has no connection with. A node is pushed only when
+   its set changed, and once after it connected.
 3. The agent hands the set to the datapath (`netdp.Datapath.SetRemoteEndpoints`).
 
 ## What to expect

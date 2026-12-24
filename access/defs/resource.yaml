@@ -981,7 +981,9 @@ resources:
               # network "pod" only, at most 64. A (proto, port) belongs to one
               # container per node. Without it no other pod reaches this one (the
               # default). Changing it does not recreate the container; removing an
-              # entry cuts that peer's live connections too.
+              # entry cuts that peer's live connections too. "group:<name>" in place
+              # of the container name lets in every container with that name in its
+              # peer_groups (docs/peer-groups.md).
               - name: peer_ports
                 type: "[]string"
               # update_deadline: seconds (60-3600; 0 = off) a changed declaration
@@ -1028,7 +1030,8 @@ resources:
               - name: user_namespace
                 type: string
               # drift: container diff's lines about this container, one per node
-              # that differs, asked when get is called. Set by get only (not list,
+              # that differs, asked when get is called, and the peer groups in its
+              # peer_ports that no other container is in. Set by get only (not list,
               # and never stored): service/container/diff.go.
               - name: drift
                 type: "[]string"
@@ -1110,6 +1113,15 @@ resources:
               # docs/egress-max-age.md.
               - name: egress_max_age
                 type: uint32
+              # peer_groups: names of groups this container is in, at most 8. It may
+              # reach every peer port that another container opens to one of them
+              # (peer_ports "tcp|udp:<port>:group:<name>"), on this node or another: to
+              # join is to get that access, without a change to the other container.
+              # A group is not declared anywhere else. network "pod" only. Changing it
+              # does not recreate the container. docs/peer-groups.md.
+              - name: peer_groups
+                type: "[]string"
+                policy_verbatim: apply refuses every spelling but a lowercase DNS label, compared byte for byte
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

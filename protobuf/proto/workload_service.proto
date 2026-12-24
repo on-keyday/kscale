@@ -43,7 +43,7 @@ message WorkloadServiceContainerSpec {
     uint64 memory_limit_bytes = 17; // 0 = no memory limit; memory.max, swap held at 0
     repeated string secret_env = 18; // "KEY=<secret name>", resolved against the request's secrets
     repeated string egress = 19; // "tcp|udp:<IPv4 CIDR>[:port]"; what the pod may start (SNATed); network "pod" only
-    repeated string peer_ports = 20; // "tcp|udp:<port>:<container>"; who on this node may reach the port at the pods' gateway; network "pod" only
+    repeated string peer_ports = 20; // "tcp|udp:<port>:<container>"; who on this node may reach the port at the pods' gateway; network "pod" only; entries that name a group are in peer_group_ports
     // Seconds (60-3600; 0 = off) an update has to become healthy before the agent
     // goes back to the last declaration that was (workload/rollout.go).
     uint32 update_deadline = 21;
@@ -82,6 +82,12 @@ message WorkloadServiceContainerSpec {
     // Seconds (60-604800; 0 = no limit): the pod's egress stops while the control
     // plane last confirmed the declarations (ConfirmContainers) longer ago than this.
     uint32 egress_max_age = 32;
+    // The declaration's peer_ports that name a peer group ("proto:port:group:<name>");
+    // peer_ports has the others. Sent also while the group is empty, so that whether an
+    // agent can take the container does not change when somebody joins the group.
+    repeated string peer_group_ports = 33;
+    // Who is in the groups of peer_group_ports: "<group>:<container name>", sorted.
+    repeated string peer_group_members = 34;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is
@@ -231,6 +237,8 @@ message WorkloadServicePodEndpoint {
 // since it started) answers with an error, not with an empty list.
 message WorkloadServiceListPodEndpointsResponse {
     repeated WorkloadServicePodEndpoint endpoints = 1;
+    // The agent reads peer_group_ports and peer_group_members of a RemoteEndpoint.
+    bool remote_peer_groups = 2;
 }
 
 // RemoteEndpoint is a pod-network container on another node that a peer_ports
@@ -243,6 +251,11 @@ message WorkloadServiceRemoteEndpoint {
     string node_addr = 2;
     string pod_ip = 3;
     repeated string peer_ports = 4; // "tcp|udp:<port>:<container of this node>"
+    // As in ContainerSpec, but only the groups with a container of this node, and of
+    // their members only those. Sent only if remote_peer_groups says that the agent
+    // reads them.
+    repeated string peer_group_ports = 5;
+    repeated string peer_group_members = 6;
 }
 
 // SetRemoteEndpoints hands the agent the FULL set of remote endpoints for this

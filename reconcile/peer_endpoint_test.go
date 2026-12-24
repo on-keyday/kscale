@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,24 +49,25 @@ func (s *peSubnets) Generation() uint64                                         
 type peAgents struct {
 	ips     map[string]map[string]string // node -> container -> pod IP
 	podsErr map[string]error
+	old     map[string]bool // nodes whose agent does not read peer groups
 	setErr  map[string]error
 	asked   []string
 	sets    map[string][][]string
 }
 
-func (a *peAgents) podsOf(cn string) (map[string]netip.Addr, error) {
+func (a *peAgents) podsOf(cn string) (NodePods, error) {
 	a.asked = append(a.asked, cn)
 	if err := a.podsErr[cn]; err != nil {
-		return nil, err
+		return NodePods{}, err
 	}
 	out := map[string]netip.Addr{}
 	for name, ip := range a.ips[cn] {
 		out[name] = netip.MustParseAddr(ip)
 	}
-	return out, nil
+	return NodePods{IPs: out, Groups: !a.old[cn]}, nil
 }
 
-func (a *peAgents) pods(_ context.Context, p *peer.Peer) (map[string]netip.Addr, error) {
+func (a *peAgents) pods(_ context.Context, p *peer.Peer) (NodePods, error) {
 	return a.podsOf(p.CommonName())
 }
 
@@ -82,7 +84,7 @@ func (a *peAgents) set(_ context.Context, p *peer.Peer, req *pb.WorkloadServiceS
 func peStrings(eps []*pb.WorkloadServiceRemoteEndpoint) []string {
 	out := []string{}
 	for _, e := range eps {
-		out = append(out, fmt.Sprintf("%s@%s/%s[%s]", e.Name, e.NodeAddr, e.PodIp, strings.Join(e.PeerPorts, ",")))
+		out = append(out, fmt.Sprintf("%s@%s/%s[%s]", e.Name, e.NodeAddr, e.PodIp, strings.Join(slices.Concat(e.PeerPorts, e.PeerGroupPorts, e.PeerGroupMembers), ",")))
 	}
 	return out
 }
@@ -385,5 +387,58 @@ func TestPeerEndpointLoopOldAgent(t *testing.T) {
 	}
 	if e, ok := status.Get(peerEndpointResource, peB); !ok || !e.OK {
 		t.Errorf("node b (old agent): the empty set was not sent: %+v, %v", e, ok)
+	}
+}
+
+// TestPlanPeerEndpointsGroups: the node of a caller in a group is told the group's entry
+// and which of its own containers are in it. A node whose agent does not read that is told
+// nothing of it, with the reason, and keeps the connections declared by name.
+func TestPlanPeerEndpointsGroups(t *testing.T) {
+	in := func(c *pbaccess.ResourceContainerActionGetResponseDTO) *pbaccess.ResourceContainerActionGetResponseDTO {
+		c.PeerGroups = []string{"workers"}
+		return c
+	}
+	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{
+		in(pePod("api", "workload/a", "tcp:80:group:workers", "tcp:81:group:workers", "tcp:90:w3")),
+		in(pePod("w1", "workload/b")), in(pePod("w2", "workload/b")), in(pePod("w3", "workload/c")),
+		in(pePod("near", "workload/a")), pePod("out", "workload/b"),
+		{Name: "host", Node: "workload/b", PeerGroups: []string{"workers"}},
+	}
+	agents := &peAgents{old: map[string]bool{}, ips: map[string]map[string]string{
+		peA: {"api": "172.16.1.2", "near": "172.16.1.3"},
+		peB: {"w1": "172.16.2.2", "w2": "172.16.2.3", "out": "172.16.2.4"},
+		peC: {"w3": "172.16.3.2"},
+	}}
+	check := func(want map[string][]string) PeerEndpointPlan {
+		t.Helper()
+		plan := PlanPeerEndpoints(desired, peNodes(), peMatch, agents.podsOf)
+		got := map[string][]string{}
+		for cn, eps := range plan.ByNode {
+			got[cn] = peStrings(eps)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("plan = %v, want %v", got, want)
+		}
+		return plan
+	}
+	want := map[string][]string{
+		peA: {"w1@198.51.100.2/172.16.2.2[]", "w2@198.51.100.2/172.16.2.3[]", "w3@198.51.100.3/172.16.3.2[]"},
+		peB: {"api@198.51.100.1/172.16.1.2[tcp:80:group:workers,tcp:81:group:workers,workers:w1,workers:w2]"},
+		peC: {"api@198.51.100.1/172.16.1.2[tcp:90:w3,tcp:80:group:workers,tcp:81:group:workers,workers:w3]"},
+	}
+	if plan := check(want); len(plan.Unresolved) != 0 {
+		t.Errorf("unresolved = %q", plan.Unresolved)
+	}
+	agents.old[peC] = true
+	want[peC] = []string{"api@198.51.100.1/172.16.1.2[tcp:90:w3]"}
+	plan := check(want)
+	if len(plan.Unresolved) != 1 || !strings.HasPrefix(plan.Unresolved[0], "api <- w3: ") || !strings.Contains(plan.Unresolved[0], "update the agent") || len(plan.Waiting) != 0 {
+		t.Errorf("unresolved = %q, waiting = %q", plan.Unresolved, plan.Waiting)
+	}
+	// Another member of the group is another set to push.
+	a := &pb.WorkloadServiceSetRemoteEndpointsRequest{Endpoints: []*pb.WorkloadServiceRemoteEndpoint{{Name: "api", PeerGroupMembers: []string{"workers:w1"}}}}
+	b := &pb.WorkloadServiceSetRemoteEndpointsRequest{Endpoints: []*pb.WorkloadServiceRemoteEndpoint{{Name: "api", PeerGroupMembers: []string{"workers:w2"}}}}
+	if peerEndpointFingerprint(a) == peerEndpointFingerprint(b) {
+		t.Error("the fingerprint does not cover the members")
 	}
 }

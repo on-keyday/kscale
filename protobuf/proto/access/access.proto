@@ -220,6 +220,7 @@ message ResourceContainerActionApplyArgsDTO {
     repeated string dns = 32;
     string image_pull_secret = 33;
     uint32 egress_max_age = 34;
+    repeated string peer_groups = 35;
 }
 
 message ResourceContainerActionDeleteArgsDTO {
@@ -1207,6 +1208,7 @@ message ResourceContainerActionApplyResponseDTO {
     repeated string dns = 36;
     string image_pull_secret = 37;
     uint32 egress_max_age = 38;
+    repeated string peer_groups = 39;
 }
 
 message ResourceContainerActionDeleteResponseDTO {
@@ -1262,6 +1264,7 @@ message ResourceContainerActionGetResponseDTO {
     repeated string dns = 34;
     string image_pull_secret = 35;
     uint32 egress_max_age = 36;
+    repeated string peer_groups = 37;
 }
 
 message ResourceContainerActionListResponseDTO {

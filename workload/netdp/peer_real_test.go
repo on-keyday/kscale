@@ -218,6 +218,37 @@ func TestPeerRealVeths(t *testing.T) {
 	if err := udpEcho(nsC, gw+":5353"); err == nil {
 		t.Error("C -> gateway:5353/udp: answered, want nothing")
 	}
+	// The same through a peer group: only its members get in, and who joins it does
+	// without another entry in B's declaration.
+	groupPorts := []string{"tcp:8080:group:workers"}
+	withMembers := func(members ...string) {
+		t.Helper()
+		ports, err := workload.PeerPortsWithGroups("b", nil, groupPorts, members)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eps[1].PeerPorts = ports
+		if err := d.SetEndpoints(eps); err != nil {
+			t.Fatalf("SetEndpoints with members %v: %v", members, err)
+		}
+	}
+	for _, c := range []struct {
+		members []string
+		a, c    bool // who gets in
+	}{
+		{nil, false, false},
+		{[]string{"workers:a"}, true, false},
+		{[]string{"workers:a", "workers:c"}, true, true},
+		{[]string{"workers:c"}, false, true},
+	} {
+		withMembers(c.members...)
+		if err := tcpEcho(nsA, gw+":8080"); (err == nil) != c.a {
+			t.Errorf("group members %v: A -> gateway:8080: %v, want connected=%v", c.members, err, c.a)
+		}
+		if err := tcpEcho(nsC, gw+":8080"); (err == nil) != c.c {
+			t.Errorf("group members %v: C -> gateway:8080: %v, want connected=%v", c.members, err, c.c)
+		}
+	}
 	if n := counter(t, d, "peer_out"); n == 0 {
 		t.Error("peer_out = 0")
 	}

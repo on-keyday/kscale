@@ -46,6 +46,8 @@ type WorkloadServiceContainerSpec struct {
 	Dns                []string `json:"dns,omitempty"`
 	ImagePullSecret    string   `json:"image_pull_secret,omitempty"`
 	EgressMaxAge       uint32   `json:"egress_max_age,omitempty"`
+	PeerGroupPorts     []string `json:"peer_group_ports,omitempty"`
+	PeerGroupMembers   []string `json:"peer_group_members,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -311,6 +313,26 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressMaxAge = uint32((*val).Value)
+		case 33:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupPorts = append(p.PeerGroupPorts, tmp)
+			}
+		case 34:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupMembers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -580,6 +602,26 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressMaxAge = uint32((*val).Value)
+		case 33:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupPorts = append(p.PeerGroupPorts, tmp)
+			}
+		case 34:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupMembers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -846,6 +888,26 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field EgressMaxAge unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressMaxAge = uint32((*val).Value)
+		case 33:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupPorts = append(p.PeerGroupPorts, tmp)
+			}
+		case 34:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupMembers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1143,6 +1205,24 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(33)
+	for _, v := range p.PeerGroupPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(34)
+	for _, v := range p.PeerGroupMembers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1430,6 +1510,24 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 	if p.EgressMaxAge != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(33)
+	for _, v := range p.PeerGroupPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(34)
+	for _, v := range p.PeerGroupMembers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -1783,6 +1881,28 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 	if p.EgressMaxAge != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.EgressMaxAge)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(33)
+	for _, v := range p.PeerGroupPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(34)
+	for _, v := range p.PeerGroupMembers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -4571,7 +4691,8 @@ func (p *WorkloadServicePodEndpoint) Append(w []byte) ([]byte, error) {
 }
 
 type WorkloadServiceListPodEndpointsResponse struct {
-	Endpoints []*WorkloadServicePodEndpoint `json:"endpoints,omitempty"`
+	Endpoints        []*WorkloadServicePodEndpoint `json:"endpoints,omitempty"`
+	RemotePeerGroups bool                          `json:"remote_peer_groups,omitempty"`
 }
 
 func (p *WorkloadServiceListPodEndpointsResponse) Read(data io.Reader) error {
@@ -4598,6 +4719,12 @@ func (p *WorkloadServiceListPodEndpointsResponse) Read(data io.Reader) error {
 				}
 				p.Endpoints = append(p.Endpoints, tmp)
 			}
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePeerGroups unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePeerGroups = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -4628,6 +4755,12 @@ func (p *WorkloadServiceListPodEndpointsResponse) ReadBuffer(data *bytes.Reader)
 				}
 				p.Endpoints = append(p.Endpoints, tmp)
 			}
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePeerGroups unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePeerGroups = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -4655,6 +4788,12 @@ func (p *WorkloadServiceListPodEndpointsResponse) Decode(data []byte) error {
 				}
 				p.Endpoints = append(p.Endpoints, tmp)
 			}
+		case 2:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field RemotePeerGroups unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.RemotePeerGroups = (*val).Value != 0
 		default:
 			// skip unknown
 		}
@@ -4682,6 +4821,20 @@ func (p *WorkloadServiceListPodEndpointsResponse) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.RemotePeerGroups {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.RemotePeerGroups {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceListPodEndpointsResponse) EncodeBuffer(w *bytes.Buffer) error {
@@ -4698,6 +4851,20 @@ func (p *WorkloadServiceListPodEndpointsResponse) EncodeBuffer(w *bytes.Buffer) 
 			}
 			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
 			field.SetValueData(mBuf)
+		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(2)
+	if p.RemotePeerGroups {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.RemotePeerGroups {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
 		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
@@ -4726,14 +4893,32 @@ func (p *WorkloadServiceListPodEndpointsResponse) Append(w []byte) ([]byte, erro
 			w = appendTmp
 		}
 	}
+	field.Tag.SetNumber(2)
+	if p.RemotePeerGroups {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if p.RemotePeerGroups {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
 	return w, nil
 }
 
 type WorkloadServiceRemoteEndpoint struct {
-	Name      string   `json:"name,omitempty"`
-	NodeAddr  string   `json:"node_addr,omitempty"`
-	PodIp     string   `json:"pod_ip,omitempty"`
-	PeerPorts []string `json:"peer_ports,omitempty"`
+	Name             string   `json:"name,omitempty"`
+	NodeAddr         string   `json:"node_addr,omitempty"`
+	PodIp            string   `json:"pod_ip,omitempty"`
+	PeerPorts        []string `json:"peer_ports,omitempty"`
+	PeerGroupPorts   []string `json:"peer_group_ports,omitempty"`
+	PeerGroupMembers []string `json:"peer_group_members,omitempty"`
 }
 
 func (p *WorkloadServiceRemoteEndpoint) Read(data io.Reader) error {
@@ -4774,6 +4959,26 @@ func (p *WorkloadServiceRemoteEndpoint) Read(data io.Reader) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupPorts = append(p.PeerGroupPorts, tmp)
+			}
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupMembers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
 			}
 		default:
 			// skip unknown
@@ -4820,6 +5025,26 @@ func (p *WorkloadServiceRemoteEndpoint) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
 			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupPorts = append(p.PeerGroupPorts, tmp)
+			}
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupMembers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -4861,6 +5086,26 @@ func (p *WorkloadServiceRemoteEndpoint) Decode(data []byte) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.PeerPorts = append(p.PeerPorts, tmp)
+			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupPorts unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupPorts = append(p.PeerGroupPorts, tmp)
+			}
+		case 6:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field PeerGroupMembers unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.PeerGroupMembers = append(p.PeerGroupMembers, tmp)
 			}
 		default:
 			// skip unknown
@@ -4908,6 +5153,24 @@ func (p *WorkloadServiceRemoteEndpoint) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.PeerGroupPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.PeerGroupMembers {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceRemoteEndpoint) EncodeBuffer(w *bytes.Buffer) error {
@@ -4941,6 +5204,24 @@ func (p *WorkloadServiceRemoteEndpoint) EncodeBuffer(w *bytes.Buffer) error {
 	}
 	field.Tag.SetNumber(4)
 	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.PeerGroupPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.PeerGroupMembers {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -4987,6 +5268,28 @@ func (p *WorkloadServiceRemoteEndpoint) Append(w []byte) ([]byte, error) {
 	}
 	field.Tag.SetNumber(4)
 	for _, v := range p.PeerPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.PeerGroupPorts {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(6)
+	for _, v := range p.PeerGroupMembers {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))

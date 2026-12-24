@@ -76,7 +76,9 @@ effect on that node.
   `local_ports` and `dns` leave a container that cannot do what it declares, and nothing
   shows why. Without `image_pull_secret` the pull fails as if no login had been declared. Without `update_deadline` (and `revision`, sent only with it) a
   broken update stays, although its declaration says that it is rolled back. Without
-  `egress_max_age` the egress would go on past its limit. One
+  `egress_max_age` the egress would go on past its limit. `peer_group_ports` is sent
+  also while the group is empty: were it not, a container joining the group would have
+  the one that lets it in removed from a node with an older agent. One
   value is exempt: `seccomp: unconfined` is sent to an agent without `seccomp`
   too, because such an agent runs every container unconfined
   (`reconcile.ContainerWithheld`). A

@@ -178,8 +178,58 @@ func ContainerWithheld(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFie
 	return withheldReason(missing), true
 }
 
-// ContainerSpecOf is the wire spec of a desired container.
-func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.WorkloadServiceContainerSpec {
+// PeerGroupMembers is who is in each peer group (peer_groups of the pod-network
+// containers): group -> container names, sorted.
+func PeerGroupMembers(desired []*pbaccess.ResourceContainerActionGetResponseDTO) map[string][]string {
+	m := map[string][]string{}
+	for _, item := range desired {
+		if item.Network != workload.NetworkPod {
+			continue
+		}
+		for _, g := range item.PeerGroups {
+			m[g] = append(m[g], item.Name)
+		}
+	}
+	for _, names := range m {
+		slices.Sort(names)
+	}
+	return m
+}
+
+// splitPeerPorts is a declaration's peer_ports as they go to the node: those that name
+// containers, those that name groups, and the members of these ("<group>:<container>",
+// in the order of the entries, so that the same declarations give the same push).
+func splitPeerPorts(self string, entries []string, groups map[string][]string) (ports, groupPorts, members []string) {
+	parsed, err := workload.ParsePeerPorts(self, entries)
+	if err != nil {
+		return entries, nil, nil // apply refuses it; the agent does too, and says why
+	}
+	seen := map[string]bool{}
+	for i, p := range parsed {
+		g, ok := p.Group()
+		if !ok {
+			ports = append(ports, entries[i])
+			continue
+		}
+		groupPorts = append(groupPorts, entries[i])
+		if seen[g] {
+			continue
+		}
+		seen[g] = true
+		for _, name := range groups[g] {
+			if name != self {
+				members = append(members, g+":"+name)
+			}
+		}
+	}
+	return ports, groupPorts, members
+}
+
+// ContainerSpecOf is the wire spec of a desired container. groups is who is in each peer
+// group (PeerGroupMembers). The container's own peer_groups are not in the spec: they
+// change what the nodes of others let in, not what its own node does with it.
+func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO, groups map[string][]string) *pb.WorkloadServiceContainerSpec {
+	peerPorts, peerGroupPorts, peerGroupMembers := splitPeerPorts(item.Name, item.PeerPorts, groups)
 	spec := &pb.WorkloadServiceContainerSpec{
 		Name:         item.Name,
 		Image:        item.Image,
@@ -197,7 +247,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		StopTimeout:  item.StopTimeout,
 		LocalPorts:   item.LocalPorts,
 		Egress:       item.Egress,
-		PeerPorts:    item.PeerPorts,
+		PeerPorts:    peerPorts,
 
 		CpuLimitMillicores: item.CpuLimitMillicores,
 		MemoryLimitBytes:   item.MemoryLimitBytes,
@@ -213,6 +263,8 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO) *pb.W
 		Dns:                item.Dns,
 		ImagePullSecret:    item.ImagePullSecret,
 		EgressMaxAge:       item.EgressMaxAge,
+		PeerGroupPorts:     peerGroupPorts,
+		PeerGroupMembers:   peerGroupMembers,
 	}
 	// Only with update_deadline: on every container, the field would withhold
 	// all of them from an agent that does not know it.
@@ -236,11 +288,12 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 	req = &pb.WorkloadServiceApplyContainersRequest{}
 	withheld = map[string]string{}
 	sent := map[string]bool{}
+	groups := PeerGroupMembers(desired) // of all nodes: a caller may run on another
 	for _, item := range desired {
 		if !onNode(item) {
 			continue
 		}
-		spec := ContainerSpecOf(item)
+		spec := ContainerSpecOf(item, groups)
 		if reason, skip := ContainerWithheld(spec, known); skip {
 			withheld[item.Name] = reason
 			continue

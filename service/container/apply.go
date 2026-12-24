@@ -3,9 +3,11 @@ package container
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/reconcile"
 	"github.com/on-keyday/kscale/workload"
 )
 
@@ -37,6 +39,9 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
+	if err := workload.ValidatePeerGroups(req.Network, req.PeerGroups); err != nil {
+		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
 	if err := spec.CheckDNSReachable(); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
@@ -49,6 +54,9 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		}
 	}
 	if err := s.peerPortConflict(req); err != nil {
+		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
+	if err := s.checkPeerGroups(req); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
 	if err := s.checkNode(req.Node); err != nil {
@@ -143,6 +151,125 @@ func (s *Service) peerPortConflict(req *pbaccess.ResourceContainerActionApplyArg
 			for _, b := range theirs {
 				if a.Proto == b.Proto && a.Port == b.Port {
 					return fmt.Errorf("peer port %s:%d is already declared by container %q, which may run on the same node (selector %q)", a.Proto, a.Port, other.Name, other.Node)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkPeerGroups refuses a declaration that, through the peer groups, would take away
+// what the peer_ports of other containers give now: groupPortConflict, callersFit. Like
+// peerPortConflict these are up-front errors: two concurrent applies can both pass them.
+// Not checked is whether all pairs of a node fit its datapath (docs/peer-groups.md, Limits).
+func (s *Service) checkPeerGroups(req *pbaccess.ResourceContainerActionApplyArgsDTO) error {
+	if req.Network != workload.NetworkPod {
+		return nil
+	}
+	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{{
+		Name: req.Name, Node: req.Node, Network: req.Network, PeerPorts: req.PeerPorts, PeerGroups: req.PeerGroups}}
+	for _, c := range s.Desired() {
+		if c.Name != req.Name && c.Network == workload.NetworkPod {
+			desired = append(desired, c)
+		}
+	}
+	members := reconcile.PeerGroupMembers(desired)
+	if err := callersFit(req, desired, members); err != nil {
+		return err
+	}
+	return groupPortConflict(req.Name, desired, members)
+}
+
+// callersFit refuses more callers of one container than MaxPeerCallers: of the one that
+// is applied, or of one that opens a port to a group this one is in.
+func callersFit(req *pbaccess.ResourceContainerActionApplyArgsDTO, desired []*pbaccess.ResourceContainerActionGetResponseDTO, members map[string][]string) error {
+	for _, c := range desired {
+		ports, err := workload.ParsePeerPorts(c.Name, c.PeerPorts)
+		if err != nil {
+			continue
+		}
+		affected := c.Name == req.Name
+		for _, p := range ports {
+			if g, ok := p.Group(); ok && slices.Contains(req.PeerGroups, g) {
+				affected = true
+			}
+		}
+		if !affected {
+			continue
+		}
+		callers := map[workload.PeerPort]bool{}
+		for _, p := range workload.ExpandPeerGroups(c.Name, ports, members) {
+			if p.From != "" {
+				callers[p] = true
+			}
+		}
+		if len(callers) > workload.MaxPeerCallers {
+			return fmt.Errorf("the peer_ports of container %q would come to %d (port, caller) pairs with the members of their groups, at most %d", c.Name, len(callers), workload.MaxPeerCallers)
+		}
+	}
+	return nil
+}
+
+// groupPortConflict refuses that a group brings a second owner of a (proto, port) to a
+// node. All pods of a node dial one address, so a port there has one owner: a container
+// of the node, or one of another node that lets a container of this node in. With two,
+// the datapath gives it to neither, and a container that joins a group would cut the
+// callers of one it has nothing to do with. Only conflicts that the container name has a
+// part in, and that come from a group: what is declared by name was accepted before.
+// It takes any two nodes as connected: a pod_subnet applied later connects them, and
+// nothing would refuse the conflict then.
+func groupPortConflict(name string, desired []*pbaccess.ResourceContainerActionGetResponseDTO, members map[string][]string) error {
+	oneNode := map[string]string{} // containers on a single node, the ones peer ports connect across nodes
+	for _, c := range desired {
+		if !strings.HasSuffix(c.Node, "*") {
+			oneNode[c.Name] = nodeLabel(c.Node)
+		}
+	}
+	type nodePort struct{ node, proto, port string }
+	type claim struct{ owner, caller, group string } // caller "": the owner is on the node itself
+	claims := map[nodePort][]claim{}
+	type ownPort struct{ owner, selector, proto, port string }
+	var own []ownPort
+	for _, c := range desired {
+		ports, err := workload.ParsePeerPorts(c.Name, c.PeerPorts)
+		if err != nil {
+			continue
+		}
+		for _, p := range ports {
+			port := fmt.Sprint(p.Port)
+			own = append(own, ownPort{c.Name, c.Node, p.Proto, port})
+			node, ok := oneNode[c.Name]
+			if !ok {
+				continue
+			}
+			g, isGroup := p.Group()
+			callers := []string{p.From}
+			if isGroup {
+				callers = members[g]
+			}
+			for _, caller := range callers {
+				if at, ok := oneNode[caller]; ok && at != node {
+					k := nodePort{at, p.Proto, port}
+					claims[k] = append(claims[k], claim{c.Name, caller, g})
+				}
+			}
+		}
+	}
+	for k, remote := range claims {
+		all := slices.Clone(remote)
+		for _, o := range own {
+			if o.proto == k.proto && o.port == k.port && nodesMayOverlap(o.selector, k.node) {
+				all = append(all, claim{owner: o.owner})
+			}
+		}
+		for _, a := range remote {
+			if a.group == "" {
+				continue
+			}
+			for _, b := range all {
+				if a.owner != b.owner && slices.Contains([]string{a.owner, a.caller, b.owner, b.caller}, name) {
+					return fmt.Errorf("peer port %s:%s would have two owners on node %q once peer ports work between the nodes, and nobody there could reach either: container %q lets %q in through the group %q, and container %q has the port there too",
+						k.proto, k.port, k.node, a.owner, a.caller, a.group, b.owner)
 				}
 			}
 		}

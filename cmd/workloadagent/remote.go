@@ -74,7 +74,7 @@ func remoteEndpointsFromProto(eps []*pb.WorkloadServiceRemoteEndpoint) ([]worklo
 		if err != nil || !ip.Is4() {
 			return nil, fmt.Errorf("remote endpoint %s: pod IP %q: want an IPv4 address", e.Name, e.PodIp)
 		}
-		ports, err := workload.ParsePeerPorts(e.Name, e.PeerPorts)
+		ports, err := workload.PeerPortsWithGroups(e.Name, e.PeerPorts, e.PeerGroupPorts, e.PeerGroupMembers)
 		if err != nil {
 			return nil, fmt.Errorf("remote endpoint %s: %w", e.Name, err)
 		}
@@ -98,7 +98,7 @@ func (s *workloadService) ListPodEndpoints(ctx context.Context, _ *wkt.Empty) (*
 	if !ok {
 		return nil, errors.New("pod endpoints not synced yet (no ApplyContainers since the agent started)")
 	}
-	resp := &pb.WorkloadServiceListPodEndpointsResponse{}
+	resp := &pb.WorkloadServiceListPodEndpointsResponse{RemotePeerGroups: true}
 	for _, e := range eps {
 		resp.Endpoints = append(resp.Endpoints, &pb.WorkloadServicePodEndpoint{Name: e.Name, PodIp: e.PodIP.String()})
 	}

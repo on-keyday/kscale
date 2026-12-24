@@ -731,6 +731,8 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		DNS:                c.Dns,
 		ImagePullSecret:    c.ImagePullSecret,
 		EgressMaxAge:       c.EgressMaxAge,
+		PeerGroupPorts:     c.PeerGroupPorts,
+		PeerGroupMembers:   c.PeerGroupMembers,
 	}
 }
 

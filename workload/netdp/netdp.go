@@ -1519,7 +1519,7 @@ func keepAdoptedRemote(ps *peerSet, a *adoptedRemote, claims []peerClaim, ipOf m
 	names := map[ownedPort]bool{}
 	for _, c := range claims {
 		for _, p := range c.ports {
-			if _, here := ipOf[p.From]; here {
+			if _, here := ipOf[p.From]; here || p.From == "" { // "": a group's port, no caller
 				continue
 			}
 			if proto, err := protoNumber(p.Proto); err == nil {

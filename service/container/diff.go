@@ -92,8 +92,8 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionD
 // getDriftTimeout bounds the time get and list wait for the nodes.
 const getDriftTimeout = 5 * time.Second
 
-// Get is the declared container and, as drift, Diff's lines about it, and as
-// images what each node made it from. A node that does not answer in time has a
+// Get is the declared container and, as drift, Diff's lines about it and
+// the peer groups it lets in that nobody is in (emptyGroups), and as images what each node made it from. A node that does not answer in time has a
 // line that says so: the declaration is returned either way.
 func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerActionGetArgsDTO) (*pbaccess.ResourceContainerActionGetResponseDTO, error) {
 	stored, err := s.Handlers.Get(ctx, req)
@@ -104,7 +104,7 @@ func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerAction
 	ctx, cancel := context.WithTimeout(ctx, getDriftTimeout)
 	defer cancel()
 	states := s.askNodes(ctx, req.Name, false)
-	got.Drift = append(diffLines(states), s.policyDiff(req.Name)...)
+	got.Drift = slices.Concat(diffLines(states), s.policyDiff(req.Name), s.emptyGroups(req.Name))
 	got.Images = imageLines(req.Name, states)
 	return &got, nil
 }
@@ -132,6 +132,33 @@ func (s *Service) List(ctx context.Context, req *pbaccess.ResourceContainerActio
 // unless that is "".
 func (s *Service) diff(ctx context.Context, only string) []string {
 	return append(diffLines(s.askNodes(ctx, only, only == "")), s.policyDiff(only)...)
+}
+
+// emptyGroups is one line for each group that a declared container opens peer ports to and
+// that no other container is in: a misspelt name, which nothing else shows, or callers that
+// are not declared yet. The second is no fault, so Diff, which nodewatch alerts on, has no
+// such line.
+func (s *Service) emptyGroups(name string) []string {
+	desired := s.Handlers.Desired()
+	members := reconcile.PeerGroupMembers(desired)
+	var lines []string
+	for _, item := range desired {
+		if item.Name != name {
+			continue
+		}
+		ports, err := workload.ParsePeerPorts(item.Name, item.PeerPorts)
+		if err != nil {
+			continue
+		}
+		for _, p := range ports {
+			g, ok := p.Group()
+			if ok && !slices.ContainsFunc(members[g], func(m string) bool { return m != item.Name }) {
+				lines = append(lines, fmt.Sprintf("%s peer_ports: no other container has %q in its peer_groups", item.Name, g))
+			}
+		}
+	}
+	slices.Sort(lines)
+	return slices.Compact(lines)
 }
 
 // policyDiff is one line for each declared container (with only set, for that one alone)
@@ -252,7 +279,7 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 		d, wantIt := desired[name]
 		a, haveIt := actual[name]
 		if wantIt {
-			if reason, withheld := reconcile.ContainerWithheld(reconcile.ContainerSpecOf(d), known); withheld {
+			if reason, withheld := reconcile.ContainerWithheld(reconcile.ContainerSpecOf(d, nil), known); withheld {
 				entries = append(entries, fmt.Sprintf("%s %s: withheld (%s)", node, name, reason))
 				continue
 			}

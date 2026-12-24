@@ -117,7 +117,7 @@ func TestApplyImageByDigest(t *testing.T) {
 	if _, err := s.Apply(context.Background(), &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "web", Node: "workload/n1", Image: digest}); err != nil {
 		t.Fatal(err)
 	}
-	if got := reconcile.ContainerSpecOf(s.Desired()[0]).Image; got != digest {
+	if got := reconcile.ContainerSpecOf(s.Desired()[0], nil).Image; got != digest {
 		t.Fatalf("the nodes are sent %q", got)
 	}
 	list, err := s.List(context.Background(), &pbaccess.ResourceContainerActionListArgsDTO{})

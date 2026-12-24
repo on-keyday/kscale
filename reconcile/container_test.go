@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -332,7 +333,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 32 {
+	if len(all) != 34 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {
@@ -397,11 +398,11 @@ func TestContainerPushCarriesItsGeneration(t *testing.T) {
 // still sent to an agent that knows neither field.
 func TestRevisionIsSentOnlyWithUpdateDeadline(t *testing.T) {
 	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Image: "img", Revision: 7}
-	if _, withheld := ContainerWithheld(ContainerSpecOf(item), LegacyContainerSpecFields()); withheld {
+	if _, withheld := ContainerWithheld(ContainerSpecOf(item, nil), LegacyContainerSpecFields()); withheld {
 		t.Fatal("a container without update_deadline is withheld")
 	}
 	item.UpdateDeadline = 60
-	spec := ContainerSpecOf(item)
+	spec := ContainerSpecOf(item, nil)
 	if spec.UpdateDeadline != 60 || spec.Revision != 7 {
 		t.Fatalf("spec = %+v", spec)
 	}
@@ -420,16 +421,61 @@ func TestSeccompUnconfinedIsSentToAnOlderAgent(t *testing.T) {
 		t.Fatalf("field %d is %q", seccompSpecField, name)
 	}
 	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Image: "img", Seccomp: workload.SeccompUnconfined}
-	spec := ContainerSpecOf(item)
+	spec := ContainerSpecOf(item, nil)
 	if reason, withheld := ContainerWithheld(spec, old); withheld || spec.Seccomp != workload.SeccompUnconfined {
 		t.Fatalf("unconfined withheld: %q (spec %+v)", reason, spec)
 	}
 	item.UpdateDeadline = 60
-	if reason, withheld := ContainerWithheld(ContainerSpecOf(item), LegacyContainerSpecFields()); !withheld || strings.Contains(reason, "seccomp") {
+	if reason, withheld := ContainerWithheld(ContainerSpecOf(item, nil), LegacyContainerSpecFields()); !withheld || strings.Contains(reason, "seccomp") {
 		t.Fatalf("another unknown field: withheld %v, %q", withheld, reason)
 	}
 	item.Seccomp, item.UpdateDeadline = workload.SeccompRuntimeDefault, 0
-	if reason, withheld := ContainerWithheld(ContainerSpecOf(item), old); !withheld || !strings.Contains(reason, "seccomp") {
+	if reason, withheld := ContainerWithheld(ContainerSpecOf(item, nil), old); !withheld || !strings.Contains(reason, "seccomp") {
 		t.Fatalf("runtime-default: withheld %v, %q", withheld, reason)
+	}
+}
+
+func peerGroupDesired(members ...string) []*pbaccess.ResourceContainerActionGetResponseDTO {
+	out := []*pbaccess.ResourceContainerActionGetResponseDTO{
+		{Name: "api", Node: "a", Image: "img", Network: "pod", PeerPorts: []string{"tcp:80:db", "tcp:8080:group:workers", "udp:53:group:workers"}, PeerGroups: []string{"workers"}},
+		{Name: "db", Node: "a", Image: "img", Network: "pod"},
+	}
+	for _, m := range members {
+		out = append(out, &pbaccess.ResourceContainerActionGetResponseDTO{Name: m, Node: "b", Image: "img", Network: "pod", PeerGroups: []string{"workers", "unused"}})
+	}
+	return out
+}
+
+// Who joins a group changes what the node of the container that lets the group in is
+// sent, wherever the caller runs, and not that container's declaration.
+func TestContainerRequestPeerGroups(t *testing.T) {
+	onA := func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool { return item.Node == "a" }
+	for _, c := range []struct{ joined, want []string }{
+		{nil, nil},
+		{[]string{"w2", "w1"}, []string{"workers:w1", "workers:w2"}},
+	} {
+		req, withheld := containerRequest(peerGroupDesired(c.joined...), onA, nil, AllContainerSpecFields())
+		if len(req.Containers) != 2 || len(withheld) != 0 {
+			t.Fatalf("containers = %v, withheld = %v", req.Containers, withheld)
+		}
+		api := req.Containers[0]
+		if !reflect.DeepEqual(api.PeerPorts, []string{"tcp:80:db"}) ||
+			!reflect.DeepEqual(api.PeerGroupPorts, []string{"tcp:8080:group:workers", "udp:53:group:workers"}) ||
+			!reflect.DeepEqual(api.PeerGroupMembers, c.want) {
+			t.Errorf("joined %v: sent %v, %v, %v", c.joined, api.PeerPorts, api.PeerGroupPorts, api.PeerGroupMembers)
+		}
+	}
+}
+
+// An agent that does not know groups is not sent the container that lets one in, from its
+// declaration on: were it only once somebody joins, a caller's apply would stop it. The
+// callers themselves need nothing of their agent.
+func TestPeerGroupsWithheldFromOldAgent(t *testing.T) {
+	all := func(*pbaccess.ResourceContainerActionGetResponseDTO) bool { return true }
+	for _, joined := range [][]string{nil, {"w1"}} {
+		req, withheld := containerRequest(peerGroupDesired(joined...), all, nil, fieldsUpTo(32))
+		if len(withheld) != 1 || !strings.Contains(withheld["api"], "peer_group_ports") || len(req.Containers) != 1+len(joined) {
+			t.Errorf("joined %v: withheld = %v, sent %d", joined, withheld, len(req.Containers))
+		}
 	}
 }

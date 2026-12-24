@@ -105,6 +105,12 @@ type Spec struct {
 	// other pod reaches this one. Not part of the spec hash: the datapath
 	// follows a change without recreating the container.
 	PeerPorts []string `json:"peer_ports,omitempty"`
+	// PeerGroupPorts are the declaration's peer_ports that name a group
+	// ("proto:port:group:<name>"), PeerGroupMembers who is in these groups
+	// ("<group>:<container name>"), as the control plane sent them (peer.go). Not
+	// part of the spec hash, as PeerPorts.
+	PeerGroupPorts   []string `json:"peer_group_ports,omitempty"`
+	PeerGroupMembers []string `json:"peer_group_members,omitempty"`
 	// CPULimitMillicores and MemoryLimitBytes are the container's ceiling (0 =
 	// none; limits.go). Not part of the spec hash: a change is applied in place.
 	CPULimitMillicores uint32 `json:"cpu_limit_millicores,omitempty"`
@@ -311,7 +317,7 @@ func (s Spec) Validate() error {
 		if len(s.Egress) > 0 {
 			return fmt.Errorf("egress needs network %q (host network is not filtered)", NetworkPod)
 		}
-		if len(s.PeerPorts) > 0 {
+		if len(s.PeerPorts)+len(s.PeerGroupPorts) > 0 {
 			return fmt.Errorf("peer_ports need network %q (host network is not filtered)", NetworkPod)
 		}
 		if len(s.DNS) > 0 {
@@ -328,7 +334,7 @@ func (s Spec) Validate() error {
 		if _, err := ParseEgress(s.Egress); err != nil {
 			return err
 		}
-		if _, err := ParsePeerPorts(s.Name, s.PeerPorts); err != nil {
+		if _, err := PeerPortsWithGroups(s.Name, s.PeerPorts, s.PeerGroupPorts, s.PeerGroupMembers); err != nil {
 			return err
 		}
 		if _, err := ParseDNS(s.DNS); err != nil {
@@ -1271,7 +1277,7 @@ func (e *Engine) endpointsLocked(ctx context.Context) ([]Endpoint, error) {
 		if err != nil {
 			continue // likewise
 		}
-		peers, err := ParsePeerPorts(name, spec.PeerPorts)
+		peers, err := PeerPortsWithGroups(name, spec.PeerPorts, spec.PeerGroupPorts, spec.PeerGroupMembers)
 		if err != nil {
 			continue // likewise
 		}

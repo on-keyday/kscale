@@ -3,11 +3,13 @@ package container_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/service/container"
+	"github.com/on-keyday/kscale/workload"
 )
 
 // TestApplyRejectsHostMounts: the control plane refuses a raw hostPath mount at
@@ -215,5 +217,105 @@ func TestGetReturnsACopy(t *testing.T) {
 	got.Drift = []string{"line"}
 	if d := s.Desired(); len(d) != 1 || d[0].Drift != nil {
 		t.Fatalf("the stored entry changed: %+v", d)
+	}
+}
+
+// Peer groups at apply: bad ones are refused, a port opened to a group is taken as one
+// opened to a container is, get names a group that nobody is in, and a caller that would
+// push a container past its number of callers is refused, not the ones that are in.
+func TestApplyPeerGroups(t *testing.T) {
+	ctx := context.Background()
+	s := &container.Service{Handlers: container.New()}
+	apply := func(name string, ports, groups []string) error {
+		_, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
+			Name: name, Node: "workload/node1", Image: "busybox:1.37", Network: "pod", PeerPorts: ports, PeerGroups: groups})
+		return err
+	}
+	drift := func() string {
+		resp, err := s.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "api"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(resp.Drift, "\n")
+	}
+	ports := make([]string, workload.MaxPeerPorts)
+	for i := range ports {
+		ports[i] = fmt.Sprintf("tcp:%d:group:workers", 1000+i)
+	}
+	if err := apply("api", ports, []string{"workers"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := drift(); d != `api peer_ports: no other container has "workers" in its peer_groups` {
+		t.Errorf("drift = %q", d)
+	}
+	if err := apply("w", nil, []string{"Workers"}); err == nil {
+		t.Error("a bad group name was accepted")
+	}
+	if err := apply("other", ports[:1], nil); err == nil || !strings.Contains(err.Error(), "already declared") {
+		t.Errorf("a port the group's owner has: %v", err)
+	}
+	fit := workload.MaxPeerCallers / workload.MaxPeerPorts
+	for i := range fit {
+		if err := apply(fmt.Sprintf("w%d", i), nil, []string{"workers"}); err != nil {
+			t.Fatalf("caller %d: %v", i, err)
+		}
+	}
+	if d := drift(); d != "" {
+		t.Errorf("drift = %q, want none", d)
+	}
+	if err := apply("more", nil, []string{"workers"}); err == nil || !strings.Contains(err.Error(), `peer_ports of container "api"`) {
+		t.Errorf("one caller too many: %v", err)
+	}
+	if err := apply("more", nil, []string{"elsewhere"}); err != nil {
+		t.Errorf("another group: %v", err)
+	}
+	if err := apply("w0", nil, []string{"workers"}); err != nil {
+		t.Errorf("a caller that is in already: %v", err)
+	}
+	if err := apply("api", ports, []string{"workers"}); err != nil {
+		t.Errorf("the owner again: %v", err)
+	}
+}
+
+// On a node a peer port has one owner, wherever that runs. A group must not bring a second
+// one: joining it would cut the callers of a container the caller has nothing to do with.
+func TestApplyRefusesPortConflictThroughGroup(t *testing.T) {
+	ctx := context.Background()
+	type decl struct {
+		name, node    string
+		ports, groups []string
+	}
+	web, workers := []string{"tcp:8080:group:web"}, []string{"tcp:8080:group:workers"}
+	for _, c := range []struct {
+		name  string
+		have  []decl
+		apply decl
+		want  bool // refused
+	}{
+		{"join on the node of another owner", []decl{{"api1", "workload/n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"w", "n1", nil, []string{"workers"}}, true},
+		{"join on a node of its own", []decl{{"api1", "workload/n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"w", "n3", nil, []string{"workers"}}, false},
+		{"join on the owner's node", []decl{{"api1", "workload/n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"w", "n2", nil, []string{"workers"}}, false},
+		{"join the groups of two owners elsewhere", []decl{{"api1", "n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"w", "n3", nil, []string{"web", "workers"}}, true},
+		{"open to a group with a caller there", []decl{{"api1", "n1", web, nil}, {"w", "n1", nil, []string{"workers"}}}, decl{"api2", "n2", workers, nil}, true},
+		{"second owner where a caller is let in from elsewhere", []decl{{"api2", "n2", workers, nil}, {"w", "n1", nil, []string{"workers"}}}, decl{"api1", "n1", web, nil}, true},
+		{"another port", []decl{{"api1", "n1", []string{"tcp:81:group:web"}, nil}, {"api2", "n2", workers, nil}}, decl{"w", "n1", nil, []string{"workers"}}, false},
+		{"a caller on every node connects inside each only", []decl{{"api1", "n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"w", "workload/*", nil, []string{"workers"}}, false},
+		{"by name, as before", []decl{{"api1", "n1", []string{"tcp:8080:x"}, nil}, {"api2", "n2", []string{"tcp:8080:w"}, nil}}, decl{"w", "n1", nil, nil}, false},
+		{"not the applied one's conflict", []decl{{"api1", "n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"other", "n1", nil, []string{"else"}}, false},
+	} {
+		s := &container.Service{Handlers: container.New()}
+		do := func(d decl) error {
+			_, err := s.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{
+				Name: d.name, Node: d.node, Image: "busybox:1.37", Network: "pod", PeerPorts: d.ports, PeerGroups: d.groups})
+			return err
+		}
+		for _, d := range c.have {
+			if err := do(d); err != nil {
+				t.Fatalf("%s: %s: %v", c.name, d.name, err)
+			}
+		}
+		if err := do(c.apply); (err != nil) != c.want || err != nil && !strings.Contains(err.Error(), "two owners") {
+			t.Errorf("%s: %v, want refused=%v", c.name, err, c.want)
+		}
 	}
 }

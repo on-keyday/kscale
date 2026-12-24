@@ -479,6 +479,7 @@ func rollbackSpec(good *Spec, desired Spec) (Spec, error) {
 	// Every field outside the spec hash.
 	s.StopTimeout = desired.StopTimeout
 	s.LocalPorts, s.Egress, s.PeerPorts = desired.LocalPorts, desired.Egress, desired.PeerPorts
+	s.PeerGroupPorts, s.PeerGroupMembers = desired.PeerGroupPorts, desired.PeerGroupMembers
 	s.EgressMaxAge = desired.EgressMaxAge
 	s.CPULimitMillicores, s.MemoryLimitBytes = desired.CPULimitMillicores, desired.MemoryLimitBytes
 	s.UpdateDeadline, s.Revision = desired.UpdateDeadline, desired.Revision

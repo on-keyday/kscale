@@ -373,3 +373,22 @@ func TestPeerGatewayMatchesPodnet(t *testing.T) {
 		t.Fatalf("c/netdp.c has no %q", want)
 	}
 }
+
+// A port opened to a group belongs to its container also while the group is empty: a
+// second container that declares it is reported then, not when the first caller joins.
+func TestClaimPeersEmptyGroupKeepsThePort(t *testing.T) {
+	ports, err := workload.PeerPortsWithGroups("b", nil, []string{"tcp:8080:group:workers"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipOf := map[string][4]byte{"b": {10, 200, 0, 12}, "c": {10, 200, 0, 13}}
+	b := peerClaim{name: "b", dest: podDest{PodIP: ipOf["b"]}, ports: ports}
+	in, allow, errs := claimPeers([]peerClaim{b}, ipOf)
+	if len(in) != 1 || len(allow) != 0 || len(errs) != 0 {
+		t.Errorf("in %v, allow %v, errs %v: want the port and nobody let in", in, allow, errs)
+	}
+	c := peerClaim{name: "c", dest: podDest{PodIP: ipOf["c"]}, ports: []workload.PeerPort{{Proto: "tcp", Port: 8080, From: "b"}}}
+	if _, _, errs := claimPeers([]peerClaim{b, c}, ipOf); len(errs) != 1 {
+		t.Errorf("errs %v, want the conflict", errs)
+	}
+}

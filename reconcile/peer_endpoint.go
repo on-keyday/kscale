@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,43 @@ const peerEndpointMisses = 3
 // ErrNoPodEndpoints is why a node's pods are unknown for good, not just for
 // now: its agent predates ListPodEndpoints.
 var ErrNoPodEndpoints = errors.New("the node's workload agent does not support peer ports across nodes; update the agent")
+
+// errNoRemoteGroups is why a caller is not let in through a group: its node's agent
+// would skip that part of the remote endpoint, and nothing would show it.
+var errNoRemoteGroups = errors.New("the node's workload agent does not support peer groups across nodes; update the agent")
+
+// NodePods is a node's answer to ListPodEndpoints.
+type NodePods struct {
+	IPs    map[string]netip.Addr // container name -> pod IP
+	Groups bool                  // its agent reads the peer groups of a remote endpoint
+}
+
+// peerConn is one port a container opens to another. group is the group the caller is in
+// if the declaration names that and not the caller.
+type peerConn struct {
+	port  workload.PeerPort // From is the caller
+	group string
+}
+
+// peerConns is what the peer_ports of container owner come to with the members of groups.
+// A declaration apply would refuse now is left out whole.
+func peerConns(owner string, entries []string, groups map[string][]string) []peerConn {
+	var out []peerConn
+	ports, _ := workload.ParsePeerPorts(owner, entries)
+	for _, p := range ports {
+		g, ok := p.Group()
+		if !ok {
+			out = append(out, peerConn{port: p})
+			continue
+		}
+		for _, m := range groups[g] {
+			if m != owner {
+				out = append(out, peerConn{workload.PeerPort{Proto: p.Proto, Port: p.Port, From: m}, g})
+			}
+		}
+	}
+	return out
+}
 
 // PeerNode is what the control plane knows of one connected workload node for
 // peer ports across nodes.
@@ -88,9 +126,13 @@ type PeerEndpointPlan struct {
 // connection with a container of the receiving node: nothing about containers
 // the node has no connection with.
 //
+// An entry "proto:port:group:G" stands for one entry for each container in G. The node of
+// such a caller is told the entry and which containers of its own are in G, if its agent
+// reads that; otherwise the caller is not told, and does not get through.
+//
 // pods is asked, at most once per node, only for nodes with a container in
 // such a connection.
-func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO, nodes []PeerNode, match func(selector, node string) bool, pods func(node string) (map[string]netip.Addr, error)) PeerEndpointPlan {
+func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO, nodes []PeerNode, match func(selector, node string) bool, pods func(node string) (NodePods, error)) PeerEndpointPlan {
 	plan := PeerEndpointPlan{ByNode: map[string][]*pb.WorkloadServiceRemoteEndpoint{}}
 	byName := map[string]PeerNode{}
 	for _, n := range nodes {
@@ -100,7 +142,8 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 	// when it is exactly one.
 	count := map[string]int{}
 	placed := map[string]string{}
-	ports := map[string][]workload.PeerPort{}
+	conns := map[string][]peerConn{}
+	groups := PeerGroupMembers(desired)
 	var names []string
 	for _, item := range desired {
 		if item.Network != workload.NetworkPod {
@@ -120,13 +163,12 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 		if count[item.Name] != 1 {
 			delete(placed, item.Name)
 		}
-		// A declaration apply would refuse now is left out whole.
-		ports[item.Name], _ = workload.ParsePeerPorts(item.Name, item.PeerPorts)
+		conns[item.Name] = peerConns(item.Name, item.PeerPorts, groups)
 	}
 	sort.Strings(names)
 
 	type polled struct {
-		pods map[string]netip.Addr
+		pods NodePods
 		err  error
 	}
 	asked := map[string]polled{}
@@ -151,7 +193,7 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 		if a.err != nil {
 			return ip, fmt.Sprintf("%s: node %s: %v", name, n.Name, a.err), !errors.Is(a.err, ErrNoPodEndpoints)
 		}
-		ip, ok = a.pods[name]
+		ip, ok = a.pods.IPs[name]
 		if !ok {
 			return ip, fmt.Sprintf("%s: no pod on node %s yet", name, n.Name), false
 		}
@@ -161,10 +203,15 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 		return ip, "", false
 	}
 
-	// up is the connections (owner, from) that resolve; endpoint is container
+	// up is the connections (owner, from) that resolve, those through a group
+	// apart, since the caller's agent may not know groups; endpoint is container
 	// name as node `to` is told of it: of its peer_ports, the entries of the
 	// connections that resolve with a container there.
-	up := map[[2]string]bool{}
+	type connKey struct {
+		owner, from string
+		group       bool
+	}
+	up := map[connKey]bool{}
 	ips := map[string]netip.Addr{}
 	sent := map[[2]string]bool{}
 	endpoint := func(to, name string) {
@@ -173,9 +220,20 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 		}
 		sent[[2]string{to, name}] = true
 		ep := &pb.WorkloadServiceRemoteEndpoint{Name: name, NodeAddr: byName[placed[name]].Addr.String(), PodIp: ips[name].String()}
-		for _, p := range ports[name] {
-			if placed[p.From] == to && up[[2]string{name, p.From}] {
-				ep.PeerPorts = append(ep.PeerPorts, p.String())
+		for _, c := range conns[name] {
+			if placed[c.port.From] != to || !up[connKey{name, c.port.From, c.group != ""}] {
+				continue
+			}
+			if c.group == "" {
+				ep.PeerPorts = append(ep.PeerPorts, c.port.String())
+				continue
+			}
+			entry := workload.GroupPeerPort(c.port.Proto, c.port.Port, c.group).String()
+			if !slices.Contains(ep.PeerGroupPorts, entry) {
+				ep.PeerGroupPorts = append(ep.PeerGroupPorts, entry)
+			}
+			if m := c.group + ":" + c.port.From; !slices.Contains(ep.PeerGroupMembers, m) {
+				ep.PeerGroupMembers = append(ep.PeerGroupMembers, m)
 			}
 		}
 		plan.ByNode[to] = append(plan.ByNode[to], ep)
@@ -193,8 +251,8 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 		}
 	}
 	for _, owner := range names {
-		for _, p := range ports[owner] {
-			from := p.From
+		for _, c := range conns[owner] {
+			from := c.port.From
 			if _, pod := count[from]; !pod || count[owner] > 1 || count[from] > 1 {
 				continue // not a pod-network container, or on several nodes: nothing across nodes
 			}
@@ -219,15 +277,19 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 				leave(owner, from, reason, waiting)
 				continue
 			}
+			if c.group != "" && !asked[placed[from]].pods.Groups {
+				leave(owner, from, fmt.Sprintf("%s (group %s): node %s: %v", from, c.group, placed[from], errNoRemoteGroups), false)
+				continue
+			}
 			ips[owner], ips[from] = ownerIP, fromIP
-			up[[2]string{owner, from}] = true
+			up[connKey{owner, from, c.group != ""}] = true
 		}
 	}
 	for _, owner := range names {
-		for _, p := range ports[owner] {
-			if up[[2]string{owner, p.From}] {
-				endpoint(placed[p.From], owner)
-				endpoint(placed[owner], p.From)
+		for _, c := range conns[owner] {
+			if from := c.port.From; up[connKey{owner, from, c.group != ""}] {
+				endpoint(placed[from], owner)
+				endpoint(placed[owner], from)
 			}
 		}
 	}
@@ -241,7 +303,7 @@ func PlanPeerEndpoints(desired []*pbaccess.ResourceContainerActionGetResponseDTO
 type peerEndpointNode interface {
 	// pods is the node's pod-network containers and their pod IPs
 	// (ErrNoPodEndpoints: its agent cannot tell).
-	pods(context.Context, *peer.Peer) (map[string]netip.Addr, error)
+	pods(context.Context, *peer.Peer) (NodePods, error)
 	set(context.Context, *peer.Peer, *pb.WorkloadServiceSetRemoteEndpointsRequest) error
 }
 
@@ -252,23 +314,23 @@ func (w peerEndpointRPC) client(p *peer.Peer) pb.WorkloadServiceClient {
 	return pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(p.Streams(), w.logger))
 }
 
-func (w peerEndpointRPC) pods(ctx context.Context, p *peer.Peer) (map[string]netip.Addr, error) {
+func (w peerEndpointRPC) pods(ctx context.Context, p *peer.Peer) (NodePods, error) {
 	resp, err := w.client(p).ListPodEndpoints(ctx, &wkt.Empty{})
 	if isUnimplemented(err) {
-		return nil, ErrNoPodEndpoints
+		return NodePods{}, ErrNoPodEndpoints
 	}
 	if err != nil {
-		return nil, fmt.Errorf("ListPodEndpoints: %w", err)
+		return NodePods{}, fmt.Errorf("ListPodEndpoints: %w", err)
 	}
 	out := make(map[string]netip.Addr, len(resp.Endpoints))
 	for _, e := range resp.Endpoints {
 		ip, err := netip.ParseAddr(e.PodIp)
 		if err != nil {
-			return nil, fmt.Errorf("ListPodEndpoints: %s: pod IP %q: %w", e.Name, e.PodIp, err)
+			return NodePods{}, fmt.Errorf("ListPodEndpoints: %s: pod IP %q: %w", e.Name, e.PodIp, err)
 		}
 		out[e.Name] = ip
 	}
-	return out, nil
+	return NodePods{IPs: out, Groups: resp.RemotePeerGroups}, nil
 }
 
 func (w peerEndpointRPC) set(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceSetRemoteEndpointsRequest) error {
@@ -345,7 +407,7 @@ func peerEndpointPass(ctx context.Context, containers ContainerDesired, subnets 
 	var mu sync.Mutex
 	pushed := map[*peer.Peer]string{} // connection -> fingerprint of its last successful push
 	type answer struct {
-		pods   map[string]netip.Addr
+		pods   NodePods
 		misses int // passes in a row without an answer since
 	}
 	lastPods := map[*peer.Peer]*answer{} // connection -> its last answer
@@ -393,7 +455,7 @@ func peerEndpointPass(ctx context.Context, containers ContainerDesired, subnets 
 
 		plan := PlanPeerEndpoints(desired, nodes,
 			func(selector, cn string) bool { return dpbroker.MatchSelector(selector, "workload", cn) > 0 },
-			func(cn string) (map[string]netip.Addr, error) {
+			func(cn string) (NodePods, error) {
 				p := peers[cn]
 				rctx, cancel := context.WithTimeout(ctx, peerEndpointRPCTimeout)
 				defer cancel()
@@ -410,7 +472,7 @@ func peerEndpointPass(ctx context.Context, containers ContainerDesired, subnets 
 						return last.pods, nil
 					}
 				}
-				return nil, err
+				return NodePods{}, err
 			})
 		if u := strings.Join(plan.Unresolved, "; "); u != lastUnresolved {
 			lastUnresolved = u
@@ -461,7 +523,8 @@ func peerEndpointPass(ctx context.Context, containers ContainerDesired, subnets 
 func peerEndpointFingerprint(req *pb.WorkloadServiceSetRemoteEndpointsRequest) string {
 	var b strings.Builder
 	for _, e := range req.Endpoints {
-		fmt.Fprintf(&b, "%s@%s/%s[%s];", e.Name, e.NodeAddr, e.PodIp, strings.Join(e.PeerPorts, ","))
+		fmt.Fprintf(&b, "%s@%s/%s[%s][%s][%s];", e.Name, e.NodeAddr, e.PodIp,
+			strings.Join(e.PeerPorts, ","), strings.Join(e.PeerGroupPorts, ","), strings.Join(e.PeerGroupMembers, ","))
 	}
 	return b.String()
 }

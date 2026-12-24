@@ -187,6 +187,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 			}
 			dto.EgressMaxAge = uint32(n)
 		}
+		if v, ok := args["peer_groups"]; ok {
+			l, err := parseStringList(v)
+			if err != nil {
+				return "", fmt.Errorf("arg peer_groups: %w", err)
+			}
+			dto.PeerGroups = l
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

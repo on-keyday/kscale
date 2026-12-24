@@ -131,4 +131,22 @@ func TestListPodEndpoints(t *testing.T) {
 	if len(resp.Endpoints) != 1 || resp.Endpoints[0].Name != "web" || resp.Endpoints[0].PodIp != "198.51.100.7" {
 		t.Fatalf("endpoints = %v, want web at 198.51.100.7", resp.Endpoints)
 	}
+	if !resp.RemotePeerGroups {
+		t.Error("the agent does not say that it reads peer groups")
+	}
+}
+
+// The groups of a remote endpoint reach the datapath as entries for their members, and
+// the agent tells the control plane that it reads them.
+func TestSetRemoteEndpointsExpandsGroups(t *testing.T) {
+	dp := &remoteRecorder{}
+	r := &remoteSync{dp: dp, logger: slog.New(slog.DiscardHandler)}
+	if err := r.set(1, []*pb.WorkloadServiceRemoteEndpoint{{Name: "llm", NodeAddr: "198.51.100.1", PodIp: "172.16.1.2",
+		PeerPorts: []string{"tcp:1:app"}, PeerGroupPorts: []string{"tcp:2:group:workers"}, PeerGroupMembers: []string{"workers:w1", "workers:w2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	want := []workload.PeerPort{{Proto: "tcp", Port: 1, From: "app"}, {Proto: "tcp", Port: 2}, {Proto: "tcp", Port: 2, From: "w1"}, {Proto: "tcp", Port: 2, From: "w2"}}
+	if got := dp.sets[0][0].PeerPorts; !reflect.DeepEqual(got, want) {
+		t.Errorf("peer ports = %v, want %v", got, want)
+	}
 }
