@@ -224,6 +224,37 @@ func TestRuntimeInfoHandlers(t *testing.T) {
 	}
 }
 
+// A handler's name is what the node's configuration says, so it goes in one line like the
+// other values of the stat. The handler is still the one configured under the longer name:
+// its own binary, and its place first as the default handler.
+func TestRuntimeInfoHandlerNameInOneLine(t *testing.T) {
+	f := newInfoFake()
+	f.config = `{"containerd":{"defaultRuntimeName":"x\ny","runtimes":{
+		"runc":{"runtimeType":"io.containerd.runc.v2"},
+		"x\ny":{"runtimeType":"io.containerd.runc.v2","options":{"BinaryName":"crun"}}}}}`
+	f.features["crun"] = `{"annotations":{"run.oci.crun.version":"1.20"}}`
+	r, _ := infoOf(f)
+	r.Sample(context.Background())
+	var got []string
+	for _, o := range r.Stat().OciRuntimes {
+		got = append(got, strings.Join([]string{o.OciHandler, o.OciName, o.OciVersion, o.OciError}, "|"))
+	}
+	want := []string{"x y|crun|1.20|", "runc|runc|1.3.3|"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if v := RuntimeVersions(r.Stat()); !slices.Equal(v, []string{"containerd 2.1.0", "crun 1.20", "runc 1.3.3"}) {
+		t.Fatalf("versions: %q", v)
+	}
+	// The name is what node list says when the version is not known.
+	delete(f.features, "crun")
+	r.Sample(context.Background())
+	if v := RuntimeVersions(r.Stat()); !slices.Equal(v, []string{"containerd 2.1.0",
+		"OCI runtime unknown (handler x y)", "runc 1.3.3"}) {
+		t.Fatalf("versions without a version: %q", v)
+	}
+}
+
 // A containerd before 2.0, or another runtime, still has its own version and readiness.
 func TestRuntimeInfoWithoutIntrospection(t *testing.T) {
 	f := newInfoFake()

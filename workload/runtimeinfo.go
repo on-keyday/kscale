@@ -189,7 +189,9 @@ type runtimeHandlers struct {
 }
 
 // ociRuntimes returns the OCI runtime of each handler in config: the default one, then the
-// others by name.
+// others by name. A handler's name is what the node's configuration says, so it is reported
+// in one line, like the other values of the stat. Looking a handler up, and the order of the
+// names, use the name as configured.
 func (r *RuntimeInfo) ociRuntimes(ctx context.Context, config string) []*pbstat.OciRuntimeStat {
 	var cfg runtimeHandlers
 	if err := json.Unmarshal([]byte(config), &cfg); err != nil || len(cfg.Containerd.Runtimes) == 0 {
@@ -203,8 +205,8 @@ func (r *RuntimeInfo) ociRuntimes(ctx context.Context, config string) []*pbstat.
 		return cmp.Or(-cmp.Compare(btoi(a == def), btoi(b == def)), cmp.Compare(a, b))
 	})
 	for _, name := range names {
-		h := cfg.Containerd.Runtimes[name]
-		o := &pbstat.OciRuntimeStat{OciHandler: name}
+		h := cfg.Containerd.Runtimes[name] // by the name the node configured, as the order above
+		o := &pbstat.OciRuntimeStat{OciHandler: oneLine(name)}
 		out = append(out, o)
 		if h.RuntimeType != runcShim {
 			o.OciError = oneLine(fmt.Sprintf("not run by runc's shim but by %s", h.RuntimeType))
