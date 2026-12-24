@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -180,6 +181,75 @@ func TestDesiredKeyNotWrittenBesideCASecretFromEnvironment(t *testing.T) {
 	}
 	if _, err := loadDesiredKeys(dir, nil); err != nil {
 		t.Errorf("a key the operator put there: %v", err)
+	}
+}
+
+// A file with no header -- from before the desired state had its own key, or cut off before
+// the magic -- names no key, so Keys.Check says nothing is missing and only the environment
+// stands between it and a key nobody asked for. Whoever keeps the CA secret in
+// $KSCALE_CA_SECRET does not get one written beside the file, and the file is left as is.
+func TestDesiredKeyNotMadeForAFileWithoutHeader(t *testing.T) {
+	src := populated(t)
+	snap, err := src.desired.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(src.dir, "desired.dat")
+	remove(t, src.dir, "desired_secret.key", "ca_secret.key")
+	if err := castorage.SaveAESEncryptedDataToFile(path, snap, src.secret); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (desiredstate.Keys{}).Check(path); err != nil {
+		t.Fatalf("the file says which key it needs: %v", err)
+	}
+	t.Setenv("KSCALE_CA_SECRET", hex.EncodeToString(src.secret))
+	t.Setenv("KSCALE_DESIRED_SECRET", "")
+	caSecret, err := loadOrCreateCASecret(src.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(caSecret, src.secret) {
+		t.Fatalf("the CA secret is not the one the environment gave: %v", err)
+	}
+	if _, err := loadDesiredKeys(src.dir, caSecret); err == nil || !strings.Contains(err.Error(), "KSCALE_DESIRED_SECRET") {
+		t.Errorf("got %v, want an error that names KSCALE_DESIRED_SECRET", err)
+	}
+	missing(t, src.dir, "desired_secret.key")
+	missing(t, src.dir, "ca_secret.key")
+	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, before) {
+		t.Errorf("desired.dat changed: %v, %q", err, b)
+	}
+}
+
+// A control plane that stops after making the key and before its first save loses neither
+// the key nor what the file holds under the CA secret: the key is on disk before the process
+// that made it ends, and the next start reads that one, not another.
+func TestDesiredKeyOutlivesAStartThatNeverSaved(t *testing.T) {
+	src := populated(t)
+	snap, err := src.desired.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(src.dir, "desired.dat")
+	remove(t, src.dir, "desired_secret.key")
+	if err := castorage.SaveAESEncryptedDataToFile(path, snap, src.secret); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := loadDesiredKeys(src.dir, src.secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := os.ReadFile(filepath.Join(src.dir, desiredKeyFile))
+	if err != nil || !bytes.Equal(made, keys.Current.Secret) {
+		t.Fatalf("the key it made is not the one on disk: %v", err)
+	}
+	openTestCP(t, src.dir).wantPassword(t)
+	if b, err := os.ReadFile(filepath.Join(src.dir, desiredKeyFile)); err != nil || !bytes.Equal(b, made) {
+		t.Errorf("the next start made another key: %v", err)
 	}
 }
 

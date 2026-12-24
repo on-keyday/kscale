@@ -181,6 +181,42 @@ func TestReadFileDamaged(t *testing.T) {
 	}
 }
 
+// A file the control plane cannot read is left byte for byte as it was: Load says which of
+// the three it is, and writes nothing over it.
+func TestLoadLeavesAFileItCannotRead(t *testing.T) {
+	a, b, ca := testKey(1, "a"), testKey(2, "b"), testKey(3, "ca")
+	good := sealed(t, `{"$format":1,"r":{"a":"1"}}`, a)
+	newer, _, err := parseHeader(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer.Version++
+	newer.Sum = headerSum(newer)
+	for _, tc := range []struct {
+		name string
+		file []byte
+		keys Keys
+		want error
+	}{
+		{"the key it names is not here", good, Keys{Current: b, CASecret: ca.Secret}, ErrWrongKey},
+		{"it is cut off", good[:40], Keys{Current: a, CASecret: ca.Secret}, ErrDamaged},
+		{"a newer version wrote it", newer.MustAppend(nil), Keys{Current: a, CASecret: ca.Secret}, ErrUnknownFileVersion},
+	} {
+		p := write(t, tc.file)
+		m := NewManager(p, tc.keys, discardLogger())
+		m.Register("r", &fakeStore{})
+		err := m.Load()
+		if err == nil {
+			t.Errorf("%s: Load: no error", tc.name)
+			continue
+		}
+		wantOnly(t, err, tc.want)
+		if got := readFile(t, p); !bytes.Equal(got, tc.file) {
+			t.Errorf("%s: the file changed: %q", tc.name, got)
+		}
+	}
+}
+
 // The header is authenticated with the content, not only covered by its checksum.
 func TestHeaderIsAuthenticated(t *testing.T) {
 	key := testKey(1, "a")
