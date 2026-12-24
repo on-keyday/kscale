@@ -416,8 +416,7 @@ func ApplySetConfig(ctx context.Context, src *wire.StreamSource, set string, dat
 			continue
 		}
 		if it.Op == PlanUnchanged && len(it.Unknown) == 0 {
-			// Re-applying is not a no-op for every resource (secret draws a new
-			// value), and it would bump the revision for nothing.
+			// Re-applying would bump the revision for nothing.
 			done = append(done, it.Member())
 			continue
 		}

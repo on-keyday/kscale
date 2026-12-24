@@ -1,16 +1,21 @@
 // Package secret holds the hand-written business behind SecretService — the dataplane
 // QUIC-LB shared secret. The operator does NOT supply the value (it must be
-// cryptographic): apply names a secret + gives a length, and the control plane
+// cryptographic): apply names a new secret + gives a length, and the control plane
 // GENERATES a random, HKDF-derived value (ported from ksdk's sync-secret), holds it
 // internally keyed by name, and the reconcile loop pushes the value to every dataplane
 // via DataplaneService.SyncSecret. The value is never a schema field, so it is never
 // apply-able, returned, or logged.
 //
-// Each apply also assigns the secret a QUIC-LB config ID: the codepoint (0..6) in the
+// An apply of a name that exists keeps its value, its config ID and which secret is
+// active, so a dump or a config file can be applied again. To rotate, apply a new
+// name, and delete the old one once no connection uses it: until then the nodes get
+// both, the old one accept-only (which does not help on the l4lb yet, see below).
+//
+// Each new secret also gets a QUIC-LB config ID: the codepoint (0..6) in the
 // first 3 bits of every connection ID issued with it (draft-ietf-quic-load-balancers
 // §3.1), which lets a load balancer pick the key a CID was made with. The control
 // plane assigns it, not the nodes, so every node and every restart agrees on it. The
-// last applied secret is the active config the servers issue with; the others are
+// last created secret is the active config the servers issue with; the others are
 // accept-only, for load balancers to keep routing the CIDs issued with them (the
 // l4lb holds one key and does not read the codepoint yet).
 package secret
@@ -42,12 +47,12 @@ type entry struct {
 	value    string
 	length   uint32
 	configID uint8
-	// seq orders the applies: the entry with the highest is the active config.
+	// seq orders the entries by when their value was made: the one with the highest is the active config.
 	seq uint64
 }
 
 // Config is one secret as the reconcile loop sends it: the key, its config ID, and
-// whether it is accept-only (every secret but the last applied).
+// whether it is accept-only (every secret but the last created).
 type Config struct {
 	ConfigID   uint8
 	Key        []byte
@@ -86,7 +91,7 @@ func (s *Store) Generation() uint64 {
 }
 
 // Desired returns every secret with its config ID, ordered by config ID. Exactly
-// one, the last applied, is active (AcceptOnly false); none when there is none.
+// one, the last created, is active (AcceptOnly false); none when there is none.
 func (s *Store) Desired() []Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -106,10 +111,20 @@ func (s *Store) Desired() []Config {
 	return out
 }
 
-// set stores value under name with a newly assigned config ID and makes it the
-// active (last applied) secret.
-func (s *Store) set(name, value string) (uint64, error) {
+// ensure makes name exist and returns the generation that has it. A name that holds a
+// usable value keeps it, with its config ID and its place in the order; otherwise value
+// is stored under a newly assigned config ID and is the active (last created) secret.
+// Either way the nodes are pushed to, so that a re-apply retries a failed push.
+func (s *Store) ensure(name, value string) (uint64, error) {
 	s.mu.Lock()
+	// Restore can bring back a value of another length (persistedSecret), which every
+	// node refuses: there is nothing to keep then.
+	if e, ok := s.byName[name]; ok && len(e.value) == quicLBSecretLen {
+		gen := s.gen
+		s.mu.Unlock()
+		s.changed()
+		return gen, nil
+	}
 	id, err := s.allocLocked(name)
 	if err != nil {
 		s.mu.Unlock()
@@ -124,11 +139,9 @@ func (s *Store) set(name, value string) (uint64, error) {
 	return gen, nil
 }
 
-// allocLocked picks the config ID for a new value of name: one no other secret
-// holds and not the one name's current value holds, so a CID never names two keys
-// at once and a re-apply always changes the codepoint (a load balancer that keeps a
-// key per codepoint can still read the old value's CIDs until that codepoint is
-// given out again; the store itself keeps only the new value). Among the free IDs it
+// allocLocked picks the config ID for a new value of name: one no secret holds, name's
+// own current value included (ensure replaces an unusable one), so a codepoint never
+// names two keys at once. Among the free IDs it
 // takes the first after the last one handed out, deleted or not, so a freed ID is
 // reused as late as possible (draft-ietf-quic-load-balancers §3.1: a codepoint
 // SHOULD NOT be reused while connections that use it remain).
@@ -206,11 +219,13 @@ func generateSecret(length uint32) (string, error) {
 }
 
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceSecretActionApplyArgsDTO) (*pbaccess.ResourceSecretActionApplyResponseDTO, error) {
+	// Made before it is known whether the name is new, and dropped if it is not: ensure
+	// decides that and stores the value in one step.
 	val, err := generateSecret(req.Length)
 	if err != nil {
 		return nil, err
 	}
-	gen, err := h.Store.set(req.Name, val)
+	gen, err := h.Store.ensure(req.Name, val)
 	if err != nil {
 		return nil, err
 	}

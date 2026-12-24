@@ -10,8 +10,8 @@ import (
 
 // persistedSecret is the on-disk form of an entry: the unexported value/length need
 // exported fields to marshal. The desiredstate file is encrypted, so the generated
-// secret value is safe to persist here (and MUST be — re-applying would mint a new
-// value rather than restore the one the dataplane already trusts).
+// secret value is safe to persist here (and MUST be — applying a name that was lost
+// mints a new value rather than restore the one the dataplane already trusts).
 //
 // Value is []byte (base64 in JSON) because the secret is raw HKDF output, not UTF-8:
 // persisting it as a JSON string let json.Marshal replace invalid sequences with
@@ -30,7 +30,7 @@ type persistedSecret struct {
 // UnmarshalJSON accepts both the base64 []byte form and the legacy raw-string form.
 // A legacy value is kept verbatim so Restore never fails the whole desired-state
 // load, but it is almost certainly already U+FFFD-mangled — the operator re-applies
-// the secret to mint a clean one.
+// the secret to mint a clean one (Store.ensure does not keep a value of a wrong length).
 func (p *persistedSecret) UnmarshalJSON(data []byte) error {
 	var v struct {
 		Value    json.RawMessage `json:"value"`
@@ -80,7 +80,7 @@ func (s *Store) Restore(raw json.RawMessage) error {
 	defer s.mu.Unlock()
 	s.byName = byName
 	s.seq = seq
-	// The cursor is not persisted: resume after the active (last applied) secret's ID.
+	// The cursor is not persisted: resume after the active (last created) secret's ID.
 	s.next = 0
 	for _, e := range byName {
 		if e.seq == seq {

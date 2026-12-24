@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
+	"sync"
 	"testing"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -44,44 +47,124 @@ func byID(t *testing.T, s *Store) (map[uint8]Config, Config) {
 	return out, Config{}
 }
 
-// TestReapplyChangesKeyAndConfigID: a re-apply mints a new key under a new codepoint,
-// so CIDs issued with the old key are never read with the new one.
-func TestReapplyChangesKeyAndConfigID(t *testing.T) {
+// TestReapplyKeepsEverything: applying the names again, in another order than they were
+// made in (a dump has them in name order), changes no key, no config ID and not which
+// one is active. It still notifies, so that a re-apply retries a failed push.
+func TestReapplyKeepsEverything(t *testing.T) {
 	h := &Handlers{Store: NewStore()}
-	apply(t, h, "k")
-	_, first := byID(t, h.Store)
-	apply(t, h, "k")
-	all, second := byID(t, h.Store)
-	if len(all) != 1 {
-		t.Fatalf("%d configs after re-apply of one secret, want 1", len(all))
+	apply(t, h, "b")
+	apply(t, h, "c")
+	apply(t, h, "a")
+	apply(t, h, "0")
+	if _, err := h.Delete(context.Background(), &pbaccess.ResourceSecretActionDeleteArgsDTO{Name: "0"}); err != nil {
+		t.Fatal(err)
 	}
-	if second.ConfigID == first.ConfigID {
-		t.Fatalf("re-apply kept config ID %d", first.ConfigID)
-	}
-	if bytes.Equal(second.Key, first.Key) {
-		t.Fatal("re-apply kept the key")
-	}
-	// Seven re-applies in a row never reuse the codepoint the value before held.
-	prev := second.ConfigID
-	for i := 0; i < 7; i++ {
-		apply(t, h, "k")
-		_, cur := byID(t, h.Store)
-		if cur.ConfigID == prev {
-			t.Fatalf("re-apply %d reused config ID %d", i, prev)
+	want, gen := h.Store.Desired(), h.Store.Generation()
+	notified := 0
+	h.Store.OnChange(func() { notified++ })
+	var confirmed []uint64
+	h.ConfirmPush = func(g uint64) error { confirmed = append(confirmed, g); return nil }
+	for _, n := range []string{"a", "b", "c"} {
+		resp, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: n, Length: 16})
+		if err != nil {
+			t.Fatal(err)
 		}
-		prev = cur.ConfigID
+		if resp.Name != n || resp.Length != 16 {
+			t.Fatalf("re-apply of %s answered %+v", n, resp)
+		}
+	}
+	if got := h.Store.Desired(); !reflect.DeepEqual(got, want) {
+		t.Fatal("a re-apply changed the configs")
+	}
+	if got := h.Store.Generation(); got != gen {
+		t.Fatalf("a re-apply moved the generation %d to %d", gen, got)
+	}
+	if notified != 3 || !slices.Equal(confirmed, []uint64{gen, gen, gen}) {
+		t.Fatalf("%d notifications, confirmed generations %v; want 3, each at %d", notified, confirmed, gen)
+	}
+	// A length no node takes is refused for an existing name too.
+	if _, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: "a", Length: 32}); err == nil {
+		t.Fatal("length 32 was accepted for an existing secret")
+	}
+}
+
+// TestConcurrentFirstApplies: of applies of one new name at the same time, one makes
+// the value and the others keep it.
+func TestConcurrentFirstApplies(t *testing.T) {
+	h := &Handlers{Store: NewStore()}
+	gens := make(chan uint64, 8)
+	h.ConfirmPush = func(g uint64) error { gens <- g; return nil }
+	var wg sync.WaitGroup
+	for range cap(gens) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: "k"}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	close(gens)
+	for g := range gens {
+		if g != h.Store.Generation() {
+			t.Fatalf("an apply made generation %d, the store ends at %d: the value was made more than once", g, h.Store.Generation())
+		}
+	}
+}
+
+// TestRotateByNewName: a new name gets a new key under a new codepoint and becomes
+// active; the old one stays, accept-only, until it is deleted.
+func TestRotateByNewName(t *testing.T) {
+	h := &Handlers{Store: NewStore()}
+	apply(t, h, "k0")
+	_, prev := byID(t, h.Store)
+	for i := 1; i <= 2*(MaxConfigID+1); i++ {
+		apply(t, h, fmt.Sprintf("k%d", i))
+		all, cur := byID(t, h.Store)
+		if cur.ConfigID == prev.ConfigID || bytes.Equal(cur.Key, prev.Key) {
+			t.Fatalf("rotation %d kept the config ID or the key", i)
+		}
+		old, ok := all[prev.ConfigID]
+		if !ok || !old.AcceptOnly || !bytes.Equal(old.Key, prev.Key) {
+			t.Fatalf("rotation %d did not keep the old key as accept-only", i)
+		}
+		if _, err := h.Delete(context.Background(), &pbaccess.ResourceSecretActionDeleteArgsDTO{Name: fmt.Sprintf("k%d", i-1)}); err != nil {
+			t.Fatal(err)
+		}
+		all, after := byID(t, h.Store)
+		if len(all) != 1 || after.ConfigID != cur.ConfigID || !bytes.Equal(after.Key, cur.Key) {
+			t.Fatalf("rotation %d: deleting the old secret changed the active one", i)
+		}
+		prev = cur
+	}
+}
+
+// TestApplyReplacesUnusableValue: a value no node can use (one restored from the old
+// string form, no longer 16 bytes) is not kept: applying the name makes a new one.
+func TestApplyReplacesUnusableValue(t *testing.T) {
+	s := NewStore()
+	if err := s.Restore(json.RawMessage(`{"k":{"value":"legacy-value","length":16}}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, before := byID(t, s)
+	h := &Handlers{Store: s}
+	apply(t, h, "k")
+	_, after := byID(t, s)
+	if len(after.Key) != quicLBSecretLen || after.ConfigID == before.ConfigID {
+		t.Fatalf("after the apply: %d-byte key, config ID %d (was %d)", len(after.Key), after.ConfigID, before.ConfigID)
 	}
 }
 
 // TestConfigIDsUniqueAcrossNames: seven names get seven distinct IDs, the eighth is
-// refused, and so is a re-apply that has no ID left besides its own current one.
+// refused, and a re-apply of one of the seven needs no ID.
 func TestConfigIDsUniqueAcrossNames(t *testing.T) {
 	h := &Handlers{Store: NewStore()}
 	for i := 0; i <= MaxConfigID; i++ {
 		apply(t, h, fmt.Sprintf("s%d", i))
 		_, active := byID(t, h.Store)
 		if got := h.Store.byName[fmt.Sprintf("s%d", i)].configID; active.ConfigID != got {
-			t.Fatalf("active config %d is not the last applied secret's (%d)", active.ConfigID, got)
+			t.Fatalf("active config %d is not the last created secret's (%d)", active.ConfigID, got)
 		}
 	}
 	if all, _ := byID(t, h.Store); len(all) != MaxConfigID+1 {
@@ -90,8 +173,8 @@ func TestConfigIDsUniqueAcrossNames(t *testing.T) {
 	if _, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: "s7"}); err == nil {
 		t.Fatal("an eighth secret was given a config ID")
 	}
-	if _, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: "s0"}); err == nil {
-		t.Fatal("a re-apply with every other ID held was given one")
+	if _, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: "s0"}); err != nil {
+		t.Fatalf("re-apply with every ID held: %v", err)
 	}
 	if len(h.Store.Desired()) != MaxConfigID+1 {
 		t.Fatal("a refused apply changed the set")
@@ -105,7 +188,7 @@ func TestConfigIDsUniqueAcrossNames(t *testing.T) {
 	byID(t, h.Store)
 }
 
-// TestDeleteActiveFallsBack: deleting the active secret makes the one applied before
+// TestDeleteActiveFallsBack: deleting the active secret makes the one created before
 // it active.
 func TestDeleteActiveFallsBack(t *testing.T) {
 	h := &Handlers{Store: NewStore()}
@@ -122,7 +205,7 @@ func TestDeleteActiveFallsBack(t *testing.T) {
 
 func TestSnapshotRestoreKeepsConfigIDs(t *testing.T) {
 	h := &Handlers{Store: NewStore()}
-	for _, n := range []string{"c", "a", "b", "a"} {
+	for _, n := range []string{"c", "b", "a"} {
 		apply(t, h, n)
 	}
 	want, wantActive := byID(t, h.Store)
@@ -147,11 +230,11 @@ func TestSnapshotRestoreKeepsConfigIDs(t *testing.T) {
 	if gotActive.ConfigID != wantActive.ConfigID {
 		t.Fatalf("active config %d after restore, want %d", gotActive.ConfigID, wantActive.ConfigID)
 	}
-	// The next apply continues the sequence: it becomes active and takes a fresh ID.
+	// The next new secret continues the sequence: it becomes active and takes a fresh ID.
 	h2 := &Handlers{Store: r}
-	apply(t, h2, "c")
+	apply(t, h2, "d")
 	_, next := byID(t, r)
-	if next.ConfigID != r.byName["c"].configID {
+	if next.ConfigID != r.byName["d"].configID {
 		t.Fatal("the apply after restore is not the active config")
 	}
 }

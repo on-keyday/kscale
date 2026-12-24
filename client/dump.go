@@ -19,7 +19,8 @@ import (
 // leaves a sensitive field empty keeps the stored value (the generated stores, and
 // workload_secret's hand-written one). A CP without them gets none from the dump: an
 // entry it does not hold yet is stored with the field empty (workload_secret refuses
-// it). The set mirrors ApplyExample (resources with an `apply` action). A
+// it). The QUIC-LB `secret` has no such field: the CP makes its value when the name is
+// first applied and keeps it when it is applied again. The set mirrors ApplyExample (resources with an `apply` action). A
 // resource whose list is denied/empty/unlistable is noted as a comment and skipped.
 // The output is ordered — resources by dumpOrder, each resource's entries by their
 // key — so two dumps of an unchanged CP are byte-identical, whatever order a `list`

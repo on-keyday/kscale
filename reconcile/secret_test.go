@@ -9,12 +9,12 @@ import (
 )
 
 // TestSecretRequestsAcceptOnlyFirst: the requests carry each secret's config ID, the
-// accept-only ones first and the active (last applied) one last, whatever order the
+// accept-only ones first and the active (last created) one last, whatever order the
 // store lists them in.
 func TestSecretRequestsAcceptOnlyFirst(t *testing.T) {
 	store := secret.NewStore()
 	h := &secret.Handlers{Store: store}
-	for _, n := range []string{"a", "b", "c", "a"} { // a's re-apply is the active one
+	for _, n := range []string{"b", "c", "a"} { // a, the last created, is the active one
 		if _, err := h.Apply(context.Background(), &pbaccess.ResourceSecretActionApplyArgsDTO{Name: n}); err != nil {
 			t.Fatal(err)
 		}

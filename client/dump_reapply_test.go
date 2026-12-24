@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,12 +14,16 @@ import (
 	"github.com/on-keyday/kscale/service/bgpspeaker"
 	"github.com/on-keyday/kscale/service/dnsconfig"
 	"github.com/on-keyday/kscale/service/routerconfig"
+	"github.com/on-keyday/kscale/service/secret"
 	"github.com/on-keyday/objtrsf/trsf/mock"
 )
 
 // A `--dump` carries sensitive fields blank (it is built from list). Applying that
 // dump back must leave the stored secrets as they were: the router password and the
 // dns api_token and the BGP key, which reconcile pushes to the nodes from Desired().
+//
+// The QUIC-LB secrets have no sensitive field, the control plane makes their values:
+// the dump must leave the values, their config IDs and which one is active.
 func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
@@ -27,7 +32,9 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	routers := routerconfig.New()
 	dns := dnsconfig.New()
 	speakers := bgpspeaker.New()
+	quicLB := secret.NewStore()
 	mgr := rpc.NewRPCManager()
+	pb.RegisterSecretServiceServer(mgr, &secret.Handlers{Store: quicLB})
 	pb.RegisterRouterConfigServiceServer(mgr, routers)
 	pb.RegisterDnsConfigServiceServer(mgr, dns)
 	pb.RegisterBgpSpeakerServiceServer(mgr, &bgpspeaker.Service{Handlers: speakers})
@@ -59,6 +66,14 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 		t.Fatalf("initial apply: %v", err)
 	}
 
+	// The active secret is the last created, here not the last by name.
+	for _, n := range []string{"lb-2", "lb-1"} {
+		if _, err := ApplyConfig(ctx, src, []byte(ApplyEntryYAML("secret", map[string]string{"name": n, "length": "16"}))); err != nil {
+			t.Fatalf("apply of secret %s: %v", n, err)
+		}
+	}
+	quicLBBefore := quicLB.Desired()
+
 	dump, err := DumpDesired(ctx, src)
 	if err != nil {
 		t.Fatalf("dump: %v", err)
@@ -66,7 +81,7 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	if strings.Contains(dump, password) || strings.Contains(dump, token) || strings.Contains(dump, bgpKey) {
 		t.Fatalf("the dump exposes a secret:\n%s", dump)
 	}
-	if !strings.Contains(dump, "resource: router-config") || !strings.Contains(dump, "resource: dns-config") || !strings.Contains(dump, "resource: bgp-speaker") {
+	if !strings.Contains(dump, "resource: router-config") || !strings.Contains(dump, "resource: dns-config") || !strings.Contains(dump, "resource: bgp-speaker") || strings.Count(dump, "resource: secret\n") != 2 {
 		t.Fatalf("the dump lacks the applied entries:\n%s", dump)
 	}
 	if _, err := ApplyConfig(ctx, src, []byte(dump)); err != nil {
@@ -82,6 +97,10 @@ func TestDumpReapplyKeepsSensitiveFields(t *testing.T) {
 	}
 	if got := desiredOne(t, speakers.Desired()); got.TcpAuthKey != bgpKey || got.TcpAuth != "md5" {
 		t.Fatalf("bgp_speaker after the dump round trip: %+v", got)
+	}
+
+	if got := quicLB.Desired(); !reflect.DeepEqual(got, quicLBBefore) {
+		t.Fatal("the dump round trip changed the QUIC-LB secrets")
 	}
 
 	// A non-empty value still replaces the stored one.
