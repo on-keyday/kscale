@@ -132,6 +132,7 @@ func (g *SessionGuard) Tracked(name string) int {
 func (g *SessionGuard) closeSession(s *guardedSession, reason string, cause error) (closed bool) {
 	s.once.Do(func() {
 		closed = true
+		g.ca.outcomes.countSessionClose(reason)
 		attrs := []any{"common_name", s.name, "reason", reason, "cert_not_after", s.notAfter}
 		if cause != nil {
 			attrs = append(attrs, "error", cause)

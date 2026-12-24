@@ -19,12 +19,18 @@ import (
 // the one its caller knows the holder has. Without it that is the name's current one, which
 // the holder may never have received.
 func (ca *CA) ReplaceCertificate(commonName string, pubKey any, appName string, expires time.Duration, keep []byte) ([]byte, error) {
+	certDER, err := ca.replaceCertificate(commonName, pubKey, appName, expires, keep)
+	ca.outcomes.count(opIssue, err)
+	return certDER, err
+}
+
+func (ca *CA) replaceCertificate(commonName string, pubKey any, appName string, expires time.Duration, keep []byte) ([]byte, error) {
 	current, err := ca.loadCurrent(commonName)
 	if err != nil {
 		return nil, err
 	}
 	if current == nil || ca.clock().After(current.NotAfter) {
-		return ca.IssueCertificate(commonName, pubKey, appName, expires)
+		return ca.issueNew(commonName, pubKey, appName, expires)
 	}
 	presented := current
 	if len(keep) > 0 {

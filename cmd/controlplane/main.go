@@ -666,6 +666,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	cpMetrics := prometheus.NewRegistry()
 	cpMetrics.MustRegister(driftGauge)
 	cpMetrics.MustRegister(newCAExpiryGauge(caObj))
+	cpMetrics.MustRegister(newCAOperationsCollector(caObj))
 	// How far each node's clock is from this one, measured while the node is connected.
 	clocks := nodeclock.New(logger)
 	cpMetrics.MustRegister(newNodeClockCollector(clocks.Fresh))

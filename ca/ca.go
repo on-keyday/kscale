@@ -75,6 +75,9 @@ type CA struct {
 	// cpIdent is the certificate and key the control plane answers handshakes with;
 	// see cp_identity.go.
 	cpIdent cpIdentityHolder
+
+	// outcomes counts how the CA's operations ended; see outcome.go.
+	outcomes outcomes
 }
 
 func (ca *CA) clock() time.Time {
@@ -441,6 +444,7 @@ var ErrOnMigration = fmt.Errorf("certificate storage is on migration")
 
 func (ca *CA) RevokeCertificate(commonName string) error {
 	deleted, err := ca.revokeCertificate(commonName)
+	ca.outcomes.count(opRevoke, err)
 	if deleted {
 		// Even when saving the state failed: the index no longer has the name, so no new
 		// connection is admitted with it, and the ones already admitted go too.
@@ -577,8 +581,11 @@ func (ca *CA) DeleteBlob(mgrID storage.ManagerID, name string) error {
 
 func (ca *CA) DeleteCertificate(mgrID storage.ManagerID, commonName string) error {
 	deleted, err := ca.deleteCertificate(mgrID, commonName)
-	if deleted && mgrID == ca.mgrID {
-		ca.notifyRevoked(commonName) // as in RevokeCertificate
+	if mgrID == ca.mgrID { // as in RevokeCertificate
+		ca.outcomes.count(opRevoke, err)
+		if deleted {
+			ca.notifyRevoked(commonName)
+		}
 	}
 	return err
 }
@@ -718,7 +725,9 @@ func (ca *CA) clampNotAfter(now, notAfter time.Time) (time.Time, error) {
 // uses renewCertificate instead, which keeps the certificate that asked for the renewal
 // usable until the new one is presented.
 func (ca *CA) UpdateCertificate(commonName string, pubKey any, appName string, expires time.Duration) ([]byte, *big.Int, error) {
-	return ca.renewCertificate(commonName, pubKey, appName, expires, nil)
+	certDER, serial, err := ca.renewCertificate(commonName, pubKey, appName, expires, nil)
+	ca.outcomes.count(opIssue, err)
+	return certDER, serial, err
 }
 
 // renewCertificate is UpdateCertificate for a renewal authenticated by the certificate
@@ -780,6 +789,13 @@ func (ca *CA) renewCertificate(commonName string, pubKey any, appName string, ex
 }
 
 func (ca *CA) IssueCertificate(commonName string, pubKey any, appName string, expires time.Duration) ([]byte, error) {
+	certDER, err := ca.issueNew(commonName, pubKey, appName, expires)
+	ca.outcomes.count(opIssue, err)
+	return certDER, err
+}
+
+// issueNew is IssueCertificate, not counted.
+func (ca *CA) issueNew(commonName string, pubKey any, appName string, expires time.Duration) ([]byte, error) {
 	ca.caLock.Lock()
 	defer ca.caLock.Unlock()
 	if ca.storage == nil { // on migration, storage can be nil
@@ -929,7 +945,7 @@ func (ca *CA) sendCASignedResponse(logger *slog.Logger, role string, signed []by
 	}
 	if _, _, err := conn.SendMessage(mustEncodeProto(resp)); err != nil {
 		logger.Error("failed to send CA certificate", "error", err)
-		return err
+		return &connectionError{err}
 	}
 	return nil
 }
@@ -949,7 +965,7 @@ func (ca *CA) sendControlPlaneResponse(logger *slog.Logger, role string, signed 
 	}
 	if _, _, err := conn.SendMessage(mustEncodeProto(resp)); err != nil {
 		logger.Error("failed to send control plane certificate", "error", err)
-		return err
+		return &connectionError{err}
 	}
 	return nil
 }
@@ -1030,7 +1046,7 @@ func (ca *CA) bootStrapHandshake(
 	cert := &pbca.Certificate{X509: certDER}
 	if _, _, err := active.SendMessage(mustEncodeProto(cert)); err != nil {
 		logger.Error("failed to send issued certificate", "error", err)
-		return "", err
+		return "", &connectionError{err}
 	}
 	logger.Info("bootstrap handshake completed", "remote", active.ConnectionID(), "common_name", commonName)
 	return commonName, nil
@@ -1040,7 +1056,7 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 	newCertMsg, err := active.ReceiveMessageContext(ctx)
 	if err != nil {
 		logger.Error("failed to receive updated certificate message", "error", err)
-		return err
+		return &connectionError{err}
 	}
 	req := &pbca.UpdateCertRequest{}
 	if err := req.Decode(newCertMsg.Data); err != nil {
@@ -1100,7 +1116,7 @@ func (ca *CA) updateHandshake(ctx context.Context, logger *slog.Logger, active o
 	cert := &pbca.Certificate{X509: updatedCertDER}
 	if _, _, err := active.SendMessage(mustEncodeProto(cert)); err != nil {
 		logger.Error("failed to send updated certificate", "error", err)
-		return err
+		return &connectionError{err}
 	}
 	logger.Info("update certificate handshake completed", "remote", active.ConnectionID(), "common_name", commonName, "serial_number", serial.String())
 	return nil
@@ -1134,13 +1150,15 @@ func (r *HandshakeResult) OneShot() bool {
 }
 
 func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objproto.Connection, role string, validateApp func(certApp, candidateApp string) error, validateCommonName func(cn string) error) (_ *HandshakeResult, err error) {
+	op := opConnect
+	defer func() { ca.outcomes.count(op, err) }()
 	timeout, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ctx = timeout
 	firstMsg, err := active.ReceiveMessageContext(ctx)
 	if err != nil {
 		logger.Error("failed to receive message", "error", err)
-		return nil, err
+		return nil, &connectionError{err}
 	}
 	req := &pbca.HandshakeRequest{}
 	// From here on an error is answered with a refusal (reject.go), in the message the
@@ -1171,6 +1189,7 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid app in peer message"))
 	}
 	if peerRole == "bootstrap" {
+		op = opBootstrap
 		if len(req.Token) == 0 {
 			logger.Error("invalid bootstrap token in peer message")
 			return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("invalid bootstrap token in peer message"))
@@ -1187,8 +1206,12 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 	if peerRole == "update_cert" {
 		// A renewal may present a certificate that expired within the window (see
 		// renew_expired.go); every other role needs an unexpired one.
+		op = opRenew
 		var expired bool
 		cert, expired, err = ca.verifyCertificateForRenewal(peerCert, app, validateApp)
+		if expired {
+			op = opRenewExpired
+		}
 		if err == nil && expired {
 			logger.Warn("renewing an expired certificate within the expired-renewal window", "remote", active.ConnectionID(), "common_name", cert.Subject.CommonName, "not_after", cert.NotAfter)
 		}
