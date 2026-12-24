@@ -671,6 +671,22 @@
                     "name": "instance"
                 }
             ]
+        },
+        {
+            "metric_name": "ksdk_workload_netdp_dns_truncated_total",
+            "help": "Truncated UDP answers about a declared name: the program asks again over TCP, and the TCP answer is not learned from.",
+            "long_name": "WorkloadNetdpDnsTruncatedTotal",
+            "value_type": "counter",
+            "hold_type": "uint64",
+            "source_metric": "netdp_stats",
+            "optional": true,
+            "optional_condtition": "$self.WorkloadNetdpEnabled",
+            "to_prometheus": "$dst = uint64($src.DnsTruncatedTotal)",
+            "labels": [
+                {
+                    "name": "instance"
+                }
+            ]
         }
     ]
 }

@@ -614,6 +614,32 @@ func TestNameAnswerForms(t *testing.T) {
 	}
 }
 
+// A truncated answer is counted if it is about a declared name, with and without
+// records; the records it has are learned.
+func TestNameTruncatedAnswer(t *testing.T) {
+	d := loadNamesForTest(t)
+	tc := func(name string, recs ...rec) []byte {
+		m := dnsMsg(t, name, recs...)
+		m[2] |= 0x02
+		return m
+	}
+	for _, c := range []struct {
+		what               string
+		msg                []byte
+		truncated, learned int // so far
+	}{
+		{"another name", tc("other.example.org"), 0, 0},
+		{"a whole answer", dnsMsg(t, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr}), 0, 1},
+		{"no records", tc("api.example.com"), 1, 1},
+		{"one record", tc("api.example.com", rec{name: "api.example.com", ttl: 300, addr: namedAddr2}), 2, 2},
+	} {
+		answer(t, d, podIP, remoteDNS, 53, c.msg)
+		if n, l := counter(t, d, "dns_truncated"), learned(t, d); n != uint64(c.truncated) || l != c.learned {
+			t.Errorf("%s: dns_truncated = %d and %d learned, want %d and %d", c.what, n, l, c.truncated, c.learned)
+		}
+	}
+}
+
 // Bytes after the IPv4 packet (Ethernet padding) are no part of the answer: here
 // they would complete its last address.
 func TestNameIgnoresFrameTrailer(t *testing.T) {

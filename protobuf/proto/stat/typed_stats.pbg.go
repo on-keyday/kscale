@@ -7769,6 +7769,7 @@ type WorkloadStat struct {
 	EgressRemotePorts         uint64 `json:"egress_remote_ports,omitempty"`
 	EgressRemotePortsCapacity uint64 `json:"egress_remote_ports_capacity,omitempty"`
 	EgressPortsUnreserved     uint64 `json:"egress_ports_unreserved,omitempty"`
+	DnsTruncatedTotal         uint64 `json:"dns_truncated_total,omitempty"`
 }
 
 func (p *WorkloadStat) Read(data io.Reader) error {
@@ -8034,6 +8035,12 @@ func (p *WorkloadStat) Read(data io.Reader) error {
 				return fmt.Errorf("field EgressPortsUnreserved unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressPortsUnreserved = uint64((*val).Value)
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsTruncatedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsTruncatedTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8303,6 +8310,12 @@ func (p *WorkloadStat) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field EgressPortsUnreserved unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressPortsUnreserved = uint64((*val).Value)
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsTruncatedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsTruncatedTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8569,6 +8582,12 @@ func (p *WorkloadStat) Decode(data []byte) error {
 				return fmt.Errorf("field EgressPortsUnreserved unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.EgressPortsUnreserved = uint64((*val).Value)
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DnsTruncatedTotal unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DnsTruncatedTotal = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -8915,6 +8934,14 @@ func (p *WorkloadStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(43)
+	if p.DnsTruncatedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsTruncatedTotal)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -9251,6 +9278,14 @@ func (p *WorkloadStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.EgressPortsUnreserved != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.EgressPortsUnreserved)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(43)
+	if p.DnsTruncatedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsTruncatedTotal)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -9673,6 +9708,16 @@ func (p *WorkloadStat) Append(w []byte) ([]byte, error) {
 	if p.EgressPortsUnreserved != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.EgressPortsUnreserved)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(43)
+	if p.DnsTruncatedTotal != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DnsTruncatedTotal)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

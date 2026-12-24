@@ -52,6 +52,7 @@ type NetdpMetrics struct {
     EgressRemotePorts uint64
     EgressRemotePortsCapacity uint64
     EgressPortsUnreserved uint64
+    DnsTruncatedTotal uint64
 }
 
 type NetdpMetricsWithLock struct {
@@ -809,6 +810,26 @@ func (p *NetdpMetricsWithLock) SetEgressPortsUnreserved(v uint64) {
     p.metrics.SetEgressPortsUnreserved(v)
 }
 
+func (p *NetdpMetrics) AddDnsTruncatedTotal(v uint64) {
+    atomic.AddUint64(&p.DnsTruncatedTotal, uint64(v))
+}
+
+func (p *NetdpMetrics) IncrementDnsTruncatedTotal() {
+    p.AddDnsTruncatedTotal(1)
+}
+
+func (p *NetdpMetricsWithLock) AddDnsTruncatedTotal(v uint64) {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.AddDnsTruncatedTotal(v)
+}
+
+func (p *NetdpMetricsWithLock) IncrementDnsTruncatedTotal() {
+    p.metricsLock.RLock()
+    defer p.metricsLock.RUnlock()
+    p.metrics.IncrementDnsTruncatedTotal()
+}
+
 type NetdpMetricsMetricsInterface interface {
     AddInSteeredTotal(v uint64)
     IncrementInSteeredTotal()
@@ -885,6 +906,8 @@ type NetdpMetricsMetricsInterface interface {
     SetEgressRemotePorts(v uint64)
     SetEgressRemotePortsCapacity(v uint64)
     SetEgressPortsUnreserved(v uint64)
+    AddDnsTruncatedTotal(v uint64)
+    IncrementDnsTruncatedTotal()
 }
 
 func (p *NetdpMetrics) String() string {
@@ -1057,6 +1080,10 @@ func (p *NetdpMetrics) String() string {
  if p.EgressPortsUnreserved != 0 {
     if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
     buf.WriteString(fmt.Sprintf("EgressPortsUnreserved: %v", p.EgressPortsUnreserved))
+ }
+ if p.DnsTruncatedTotal != 0 {
+    if buf.Len() > len("NetdpMetrics{") { buf.WriteString(", ") }
+    buf.WriteString(fmt.Sprintf("DnsTruncatedTotal: %v", p.DnsTruncatedTotal))
  }
     buf.WriteString("}")
     return buf.String()

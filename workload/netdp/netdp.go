@@ -273,7 +273,7 @@ var counterNames = []string{"in_steered", "in_not_lb_src", "in_no_port", "in_err
 	"out_egress", "out_egress_full", "in_egress", "in_egress_stale", "peer_out", "peer_reply",
 	"in_egress_icmp", "in_egress_icmp_stale", "xpeer_out", "xpeer_reply", "xpeer_in", "xpeer_in_reply", "xpeer_in_denied", "xpeer_too_big",
 	"in_vip_icmp", "in_vip_icmp_stale", "dns_learned", "dns_refused", "dns_full", "out_egress_expired", "in_no_pod_ip6", "drop_unrecorded",
-	"out_egress_lapsed"}
+	"out_egress_lapsed", "dns_truncated"}
 
 type Datapath struct {
 	logger *slog.Logger
@@ -2156,6 +2156,7 @@ func (d *Datapath) Metrics() (netdpmetrics.NetdpMetrics, error) {
 		InNoPodIp6Total:        c["in_no_pod_ip6"],
 		DropUnrecordedTotal:    c["drop_unrecorded"],
 		OutEgressLapsedTotal:   c["out_egress_lapsed"],
+		DnsTruncatedTotal:      c["dns_truncated"],
 		ConfirmedTimestamp:     confirmed,
 		EgressUnrecordedTotal:  d.egressLog.Lost(),
 		SteeredPorts:           uint64(len(ports)),

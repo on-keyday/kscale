@@ -54,9 +54,9 @@ connections to the addresses in the answer, from before the answer reaches it.
   is safer than a public one.
 - Other nodes and the control plane are not special: on a public address, a name
   can point to them.
-- Not learned: answers over TCP (a client falls back to it when the UDP answer is
-  too long), DNS over TLS or HTTPS, AAAA records, and a name more than 32 labels
-  below the declared one. An answer in IP fragments does not reach the pod.
+- Not learned: answers over TCP ([below](#answers-over-tcp)), DNS over TLS or HTTPS,
+  AAAA records, and a name more than 32 labels below the declared one. An answer in IP
+  fragments does not reach the pod.
 - A program that keeps an address longer than its TTL and then opens a new
   connection is refused.
 
@@ -70,6 +70,27 @@ Counters of the node (`ksdk_workload_netdp_*`):
 | `dns_refused_total` | the name answers with an address that is never opened by name |
 | `dns_full_total` | the pod's 1024 or the node's 32768 are used up |
 | `out_egress_expired_total` | the program uses an address past its TTL |
+| `dns_truncated_total` | the UDP answer about a declared name was truncated: see below |
+
+### Answers over TCP
+
+Most programs ask again over TCP when the server marks its UDP answer as truncated,
+usually because it is too long. The addresses in the TCP answer are not opened. If the
+truncated answer had some of them, as with some servers, only those are.
+
+By default glibc and musl (Alpine) take answers up to 512 bytes, about 28 addresses.
+That is rarely too few: a public resolver was asked in December 2026 for 5000 popular
+domains and 59 names of registries, clouds and CDNs, each also with `www.` in front. Of
+its 8011 answers with addresses, 1 was truncated at 512 bytes and none at 1232.
+
+If it happens to a name you need:
+
+- glibc: set `RES_OPTIONS=edns0` in the container's environment. It then takes 1200
+  bytes over UDP.
+- musl has no such option. Declare the service's address range, or use an image with
+  glibc.
+- A program that always asks over TCP (`use-vc` in glibc) has to be set to use UDP. No
+  counter grows in this case.
 
 ## Older versions
 

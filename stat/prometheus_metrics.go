@@ -168,6 +168,7 @@ type PromMetrics struct {
 	WorkloadNetdpEgressRemotePorts          uint64
 	WorkloadNetdpEgressRemotePortsCapacity  uint64
 	WorkloadNetdpEgressPortsUnreserved      uint64
+	WorkloadNetdpDnsTruncatedTotal          uint64
 	TemperatureCelsius                      []float64
 	TemperatureSensorKeys                   []string
 	RxBytes                                 []uint64
@@ -364,6 +365,7 @@ func (s *PromMetrics) UpdateWorkloadStat(stat *WorkloadStat) {
 	s.WorkloadNetdpEgressRemotePorts = uint64(stat.NetdpStats.EgressRemotePorts)
 	s.WorkloadNetdpEgressRemotePortsCapacity = uint64(stat.NetdpStats.EgressRemotePortsCapacity)
 	s.WorkloadNetdpEgressPortsUnreserved = uint64(stat.NetdpStats.EgressPortsUnreserved)
+	s.WorkloadNetdpDnsTruncatedTotal = uint64(stat.NetdpStats.DnsTruncatedTotal)
 }
 
 func (s *PromMetrics) UpdateHostPhysicalStat(stat *HostPhysicalStat) {
@@ -911,6 +913,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_ports_unreserved", "SNAT source ports of the pods' egress that the kernel may also give to the node's own sockets: ip_local_port_range has them and ip_local_reserved_ports does not (docs/egress-sessions.md). 0 = none, or no pod has egress.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressPortsUnreserved), s.CommonName)
+	}
+	if s.WorkloadNetdpEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_dns_truncated_total", "Truncated UDP answers about a declared name: the program asks again over TCP, and the TCP answer is not learned from.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.WorkloadNetdpDnsTruncatedTotal), s.CommonName)
 	}
 	for i, v := range s.TemperatureCelsius {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_tempature_celsius", "Temperature in Celsius", []string{"instance", "sensor_key"}, nil), prometheus.GaugeValue, v, s.CommonName, func() string {

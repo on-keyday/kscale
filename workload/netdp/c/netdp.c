@@ -249,6 +249,7 @@ enum counter {
   C_IN_NO_POD_IP6,  // to the IPv6 VIP and a pod's port, but the pod has no IPv6 address (left alone)
   C_DROP_UNRECORDED,  // a dropped packet that is in no entry of netdp_drops (its interface's quota or the table is full)
   C_OUT_EGRESS_LAPSED,  // allowed, but the declarations are older than the pod's limit (dropped)
+  C_DNS_TRUNCATED,  // a truncated answer about a declared name: the pod asks again over TCP, which is not read
   C_MAX,
 };
 
@@ -1537,6 +1538,7 @@ struct dns_rr {  // what follows a record's name
 } __attribute__((packed));
 
 #define DNS_PORT bpf_htons(53)
+#define DNS_FLAG_TC 0x02  // in dns_head.flags1
 #define DNS_TYPE_A bpf_htons(1)
 #define DNS_CLASS_IN bpf_htons(1)
 // How far the walks go. A question's name has at most 127 labels. Of those, the
@@ -1690,7 +1692,11 @@ static long dns_answer(__u32 i, struct dns_ctx *c) {
 // packet itself is passed whatever is found here.
 // The records' own names are not compared with the question's: the server is
 // trusted to answer what it was asked, and the answer to an alias carries the
-// names of the chain. TCP answers are not read.
+// names of the chain.
+// TCP answers are not read. Few answers need TCP (docs/egress-by-name.md), and a
+// segment cannot be read by itself: the pod sets the segment size, and so could have
+// one begin inside a record that somebody else wrote to look like an answer. It would
+// take the position in the stream, kept for each connection.
 // The server is known by its address alone, so this relies on the network not to
 // carry packets that forge it. Whoever can forge them may be helped by the pod,
 // which holds as many sessions to the server as it likes, so that few ports are
@@ -1710,7 +1716,9 @@ static __noinline void dns_learn(struct __sk_buff *skb, __u32 pod_ip, __u32 serv
   struct dns_head h;
   if (bpf_skb_load_bytes(skb, start, &h, sizeof(h))) return;
   // A response to a standard query, without an error, with one question.
-  if ((h.flags1 & 0xf8) != 0x80 || (h.flags2 & 0x0f) != 0 || h.qdcount != bpf_htons(1) || h.ancount == 0) return;
+  if ((h.flags1 & 0xf8) != 0x80 || (h.flags2 & 0x0f) != 0 || h.qdcount != bpf_htons(1)) return;
+  // A truncated one is counted below, often without any record.
+  if (h.ancount == 0 && !(h.flags1 & DNS_FLAG_TC)) return;
   __u32 q = start + sizeof(h);
   s->now = bpf_ktime_get_coarse_ns();
   s->min_ttl_ns = cfg->min_ttl_ns;
@@ -1734,6 +1742,7 @@ static __noinline void dns_learn(struct __sk_buff *skb, __u32 pod_ip, __u32 serv
   s->off = q;
   bpf_loop(DNS_LABELS, dns_match, &c, 0);
   if (s->rules.n == 0) return;
+  if (h.flags1 & DNS_FLAG_TC) count(C_DNS_TRUNCATED);
   s->off = s->q_end + sizeof(qtype);
   bpf_loop(DNS_ANSWER_STEPS, dns_answer, &c, 0);
 }
