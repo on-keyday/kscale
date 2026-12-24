@@ -272,6 +272,45 @@ func TestUsageOfContainerStoppingDuringStats(t *testing.T) {
 	}
 }
 
+// What a stopped container had failed to be read before it stopped goes with it: the
+// sample says it no longer runs, which says nothing about a read failing, so neither
+// its values nor a warning of its parts are left. A container that runs keeps both.
+func TestUsageOfContainerStoppingDuringStatsLeavesNoFailedRead(t *testing.T) {
+	b := newUsageBed(t, "web", "db")
+	var log bytes.Buffer
+	b.c.logger = slog.New(slog.NewTextHandler(&log, nil))
+	web, db := b.id("web"), b.id("db")
+	// The events of neither container can be read: the cgroup's memory.events is gone
+	// before the sample begins, so both fail on the status read that comes first.
+	for _, id := range []string{web, db} {
+		file := filepath.Join(b.c.cgroupRoot, "/kscale.slice/cri-containerd-"+id+".scope", "memory.events")
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.f.statsHook = func() {
+		// A copy: the sample has the container as it was when it was listed running.
+		c := *b.f.ctrs[web]
+		c.State = criapi.ContainerState_CONTAINER_EXITED
+		b.f.ctrs[web] = &c
+		delete(b.f.stats, web) // the runtime's stats of it go with its cgroup
+	}
+	b.c.Sample(context.Background())
+	b.want("web")
+	// The other one runs: its events are still what could not be read, and the rest of
+	// its sample is measured.
+	b.want("db", samples(usageSamples, limitSamples, []string{"cpu_periods_total=40", "cpu_throttled_periods_total=7",
+		"cpu_throttled_seconds_total=1.5", "pids=5", "pids_limit=512", "pids_limit_hits_total=4",
+		"oom_score_adj=-998", "usage_measured/events=0"})...)
+	b.wantSampled(1)
+	if s := log.String(); strings.Contains(s, "web "+usagePartEvents) {
+		t.Errorf("the dropped container warned about %s: %s", usagePartEvents, s)
+	}
+	if s := log.String(); !strings.Contains(s, "db "+usagePartEvents) {
+		t.Errorf("a running container whose events read failed did not say so: %s", s)
+	}
+}
+
 // What could not be read is absent and said to be, never 0; the other
 // containers and the other parts are not affected.
 func TestUsageNotMeasuredIsNotZero(t *testing.T) {
