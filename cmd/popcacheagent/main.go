@@ -41,6 +41,7 @@ func main() {
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the popcache bootstrap token / saved cert")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	node := fs.String("node", "node1", "this popcache node's name")
 	httpPort := fs.Uint("http-port", 0, "local HTTP cache listen port (0 = wait for control-plane config)")
 	origin := fs.String("origin", "", "origin URL to proxy/cache (e.g. http://127.0.0.1:8080)")
@@ -156,6 +157,7 @@ func main() {
 		Addr:         *addr,
 		DataDir:      *dataDir,
 		RequireCAPin: *requireCAPin,
+		Keys:         *keyStore,
 		Node:         *node,
 		App:          "popcache",
 		Domain:       domain,

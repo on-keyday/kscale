@@ -11,7 +11,6 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 )
@@ -107,20 +106,22 @@ type KeyStore interface {
 	// DumpResult saves for it; any other is saved as PKCS#8.
 	NewKey() (crypto.Signer, error)
 	// LoadKey returns the key a SavedKey of this store was saved as, once it has shown that
-	// the key can sign.
+	// the key can sign. It is not called for a key that is in the file.
 	LoadKey(saved []byte) (crypto.Signer, error)
 }
 
 // SavedKey is a private key with a saved form of its own, one that is not the key itself.
-// The form must not parse as PKCS#8.
+// The form is an ASN.1 SEQUENCE that begins with an OBJECT IDENTIFIER, as TSS2 PRIVATE KEY
+// is. PKCS#8 begins with a number, so a client tells a key that is elsewhere from one in the
+// file, and both from a damaged file, also when it does not know the store.
 type SavedKey interface {
 	crypto.Signer
 	MarshalSavedKey() ([]byte, error)
 }
 
-// ErrKeyElsewhere is returned for a saved certificate whose key is in a TPM when no store
-// for it was given. The key is not replaced by one in the file without being asked to.
-var ErrKeyElsewhere = errors.New("the saved private key is held by a TPM, and the TPM key store is not selected")
+// ErrKeyElsewhere is returned for a saved certificate whose key is in a store when none was
+// given. The key is not replaced by one in the file without being asked to.
+var ErrKeyElsewhere = errors.New("the saved private key is in a key store that is not selected (for a TPM: --key-store=tpm)")
 
 // ErrKeyNotLoaded is returned, with the reason, for a saved certificate whose key is in a
 // store (not in the file) and could not be loaded from there. Such a file is not a broken
@@ -148,14 +149,7 @@ func (f fileKeys) NewKey() (crypto.Signer, error) {
 	return priv, err
 }
 
-// LoadKey is reached only for what is not PKCS#8 (loadPrivateKey).
-func (f fileKeys) LoadKey(saved []byte) (crypto.Signer, error) {
-	if isTPMKeyFile(saved) {
-		return nil, ErrKeyElsewhere
-	}
-	_, err := x509.ParsePKCS8PrivateKey(saved)
-	return nil, fmt.Errorf("failed to parse private key: %w", err)
-}
+func (f fileKeys) LoadKey([]byte) (crypto.Signer, error) { return nil, ErrKeyElsewhere }
 
 // keyStoreOrDefault is keys, or Ed25519 keys in the file for nil.
 func keyStoreOrDefault(keys KeyStore) KeyStore {
@@ -167,46 +161,47 @@ func keyStoreOrDefault(keys KeyStore) KeyStore {
 
 func marshalPrivateKey(key crypto.Signer) ([]byte, error) {
 	if k, ok := key.(SavedKey); ok {
-		return k.MarshalSavedKey()
+		saved, err := k.MarshalSavedKey()
+		if err == nil && !isKeyReference(saved) {
+			return nil, fmt.Errorf("the saved form of a %T is not a SEQUENCE that begins with an OBJECT IDENTIFIER", key)
+		}
+		return saved, err
 	}
 	return x509.MarshalPKCS8PrivateKey(key)
 }
 
 // loadPrivateKey reads what marshalPrivateKey wrote. A PKCS#8 key loads whatever the store
 // is, so that a client whose store changes keeps its identity: the next renewal makes the
-// new key in the store.
+// new key in the store. What is neither PKCS#8 nor a SavedKey's form is damaged, and not
+// ErrKeyNotLoaded, whatever the store is.
 func loadPrivateKey(saved []byte, keys KeyStore) (crypto.Signer, error) {
-	keys = keyStoreOrDefault(keys)
-	parsed, err := x509.ParsePKCS8PrivateKey(saved)
-	if err != nil {
-		key, err := keys.LoadKey(saved)
-		if _, file := keys.(fileKeys); err != nil && (!file || errors.Is(err, ErrKeyElsewhere)) {
+	if isKeyReference(saved) {
+		key, err := keyStoreOrDefault(keys).LoadKey(saved)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrKeyNotLoaded, err)
 		}
-		return key, err
+		return key, nil
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(saved)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse private key: %w", err)
 	}
 	signer, ok := parsed.(crypto.Signer)
 	if !ok {
 		return nil, fmt.Errorf("private key is not a crypto.Signer")
 	}
-	if _, file := keys.(fileKeys); !file {
-		slog.Warn("the saved private key is still in the certificate file, not in the selected key store; the next renewal replaces it with one that is")
-	}
 	return signer, nil
 }
 
-// isTPMKeyFile reports that der is a TSS2 private key (the ASN.1 form for TPM 2.0 keys that
-// ca/tpmkey writes), by the OID it starts with.
-func isTPMKeyFile(der []byte) bool {
+// isKeyReference reports that der has the form of a SavedKey.
+func isKeyReference(der []byte) bool {
 	var seq asn1.RawValue
 	if rest, err := asn1.Unmarshal(der, &seq); err != nil || len(rest) != 0 || seq.Tag != asn1.TagSequence {
 		return false
 	}
 	var oid asn1.ObjectIdentifier
-	if _, err := asn1.Unmarshal(seq.Bytes, &oid); err != nil {
-		return false
-	}
-	return oid.Equal(asn1.ObjectIdentifier{2, 23, 133, 10, 1, 3})
+	_, err := asn1.Unmarshal(seq.Bytes, &oid)
+	return err == nil
 }
 
 // keyKindHint adds to a refusal of a client that uses a key of kind what the refusal cannot say:

@@ -105,7 +105,7 @@ func TestRoleBindingOverRealConnections(t *testing.T) {
 				tcancel()
 				t.Fatal(eerr)
 			}
-			boot, eerr := client.EnrollFromDataDir(tctx, ep, cid, dir, role, cns[role], true)
+			boot, eerr := client.EnrollFromDataDir(tctx, ep, cid, dir, role, cns[role], true, nil)
 			tcancel()
 			if err = eerr; err != nil {
 				continue

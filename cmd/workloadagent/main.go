@@ -55,6 +55,7 @@ func main() {
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the workload bootstrap token / saved cert, and the pods' /etc/hosts files (pod_hosts/), so the runtime must see it at the same path")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	node := fs.String("node", "node1", "this workload node's name")
 	criSocket := fs.String("cri-socket", "/run/containerd/containerd.sock", "CRI (containerd) unix socket")
 	convergeEvery := fs.Duration("converge-interval", 30*time.Second, "periodic reconcile interval (restart policy + crash healing)")
@@ -238,6 +239,7 @@ func main() {
 		Addr:         *addr,
 		DataDir:      *dataDir,
 		RequireCAPin: *requireCAPin,
+		Keys:         *keyStore,
 		Node:         *node,
 		App:          "workload",
 		Domain:       domain,

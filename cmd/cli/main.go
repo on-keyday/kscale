@@ -79,6 +79,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding bootstrap tokens / saved certs")
 	role := fs.String("role", "admin", "identity role: admin | viewer")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	applyFile := fs.String("apply", "", "apply a yaml config of declarative resources (kubectl-apply style); ignores --resource/--op")
 	planFile := fs.String("plan", "", "show what --apply of this yaml config would create, update and (with --set) delete, changing nothing")
 	setName := fs.String("set", "", "with --apply/--plan: treat the config as this named set; an apply deletes the set's members the config no longer holds (only those: nothing another writer or set made)")
@@ -178,7 +179,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return err
 	}
 
-	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag, *requireCAPin)
+	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag, *requireCAPin, *keyStore)
 	if err != nil {
 		return err
 	}
@@ -354,12 +355,12 @@ func normalizeFlagNames(args []string) []string {
 // enroll resolves the demo identity for role (its CommonName, bootstrap-token
 // file, and cached-cert path) and delegates the transport plumbing to
 // client.Enroll. The token is only read when no cached cert exists.
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (*ca.BootstrapInfo, error) {
+func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
 	cn := commonName
 	if cn == "" {
 		cn = demo.ClientCN(role)
 	}
-	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
+	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin, keys)
 }
 
 func printOutcome(verb string, r client.ApplyResult) {

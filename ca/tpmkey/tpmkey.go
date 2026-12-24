@@ -43,18 +43,11 @@ type Store struct {
 	mu sync.Mutex
 }
 
-// Open returns the store for the TPM at device ("" is DefaultDevice). It makes one key and
-// signs with it, so that a TPM that is missing, not accessible to this user, or without
-// P-256 is found here and not at the first renewal.
-func Open(device string) (*Store, error) {
-	if device == "" {
-		device = DefaultDevice
-	}
-	s := New(func() (transport.TPMCloser, error) { return linuxtpm.Open(device) })
-	if _, err := s.NewKey(); err != nil {
-		return nil, fmt.Errorf("TPM key store at %s: %w", device, err)
-	}
-	return s, nil
+// Device returns the store for the TPM at path. It does not open it: what is wrong with the
+// TPM is the error of each operation, so that a client that can do other work without its
+// identity goes on, and has it back when the TPM is.
+func Device(path string) *Store {
+	return New(func() (transport.TPMCloser, error) { return linuxtpm.Open(path) })
 }
 
 // New returns the store for the TPM that open connects to. It is opened for each operation

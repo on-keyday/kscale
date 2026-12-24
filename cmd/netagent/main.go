@@ -178,6 +178,7 @@ func main() {
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the net bootstrap token / saved cert")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	node := fs.String("node", "node1", "this node's name")
 	fileDir := fs.String("file-dir", "", "node-local file store (default <data>/dp_files)")
 	domainFlag := fs.String("ca-domain", domain, "CA domain — must match the control plane's --ca-domain")
@@ -193,6 +194,7 @@ func main() {
 		Addr:         *addr,
 		DataDir:      *dataDir,
 		RequireCAPin: *requireCAPin,
+		Keys:         *keyStore,
 		Node:         *node,
 		App:          "net",
 		Domain:       domain,

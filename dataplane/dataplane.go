@@ -155,6 +155,10 @@ type Config struct {
 	// RequireCAPin refuses to enroll unless <DataDir>/bootstrap.<App>.ca-pin names
 	// the control plane's root CA (--require-ca-pin).
 	RequireCAPin bool
+	// Keys is where the private key of the agent's certificate is (--key-store); nil: in
+	// the file, <DataDir>/client.<App>.boot. When it fails the agent does not connect, and
+	// tries again; what does not need the control plane, a restore too, goes on.
+	Keys ca.KeyStore
 }
 
 // Run is the substrate entry point. It enrolls (or reuses a saved cert), connects
@@ -228,7 +232,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			continue
 		}
 
-		boot, err := client.EnrollFromDataDir(ctx, ep, cid, cfg.DataDir, cfg.App, cn, cfg.RequireCAPin)
+		boot, err := client.EnrollFromDataDir(ctx, ep, cid, cfg.DataDir, cfg.App, cn, cfg.RequireCAPin, cfg.Keys)
 		if err != nil {
 			wait := backoff.next(err)
 			logger.Error("dataplane: enroll", "error", err, "refusal", ca.RejectClassOf(err).String(), "retry_in", wait.String())
@@ -282,7 +286,10 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 // the value survives reconnects and needs no extra RPC. The 0 -> 1 guard keeps it
 // non-zero, which stat/dest.go treats as "unassigned".)
 func serverIDFromCN(cn string) uint32 {
-	id := murmur3.Sum32([]byte(cn))
+	// Sum32 does the same, but its pointer arithmetic stops a -race build (checkptr).
+	h := murmur3.New32()
+	_, _ = h.Write([]byte(cn))
+	id := h.Sum32()
 	if id == 0 {
 		id = 1
 	}

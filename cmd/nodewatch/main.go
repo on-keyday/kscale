@@ -56,6 +56,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding bootstrap tokens / saved certs")
 	role := fs.String("role", "monitor", "identity role (monitor = read-only via ABAC; the agent's *_monitor.json policies)")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	interval := fs.Duration("interval", 0, "periodic run interval (0 = run once and exit)")
 	toolsCSV := fs.String("tools", "", "comma-separated tool allowlist (empty = curated DefaultMonitorTools)")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
@@ -114,7 +115,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	}
 	// Enroll ONCE — the bootstrap token is single-use. Reconnects reuse the saved
 	// cert, kept fresh by the renewal loop through holder.
-	boot, cn, savePath, err := enroll(ctx, ep, cid, cfg.DataDir, cfg.Role, *commonNameFlag, *requireCAPin)
+	boot, cn, savePath, err := enroll(ctx, ep, cid, cfg.DataDir, cfg.Role, *commonNameFlag, *requireCAPin, *keyStore)
 	if err != nil {
 		return err
 	}
@@ -393,12 +394,12 @@ func runPeriodic(ctx context.Context, monitor *nodewatch.Monitor, interval, cons
 // enroll loads the role's bootstrap token (first run) or reuses a saved cert, mirroring
 // cmd/cli so nodewatch authenticates as a normal kscale client. Also returns the resolved
 // CN + cert save path so the caller can drive cert auto-renewal (client.RenewCertLoop).
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (boot *ca.BootstrapInfo, cn, savePath string, err error) {
+func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool, keys ca.KeyStore) (boot *ca.BootstrapInfo, cn, savePath string, err error) {
 	savePath = client.ClientCertPath(dataDir, role)
 	cn = commonName
 	if cn == "" {
 		cn = demo.ClientCN(role)
 	}
-	boot, err = client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
+	boot, err = client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin, keys)
 	return boot, cn, savePath, err
 }

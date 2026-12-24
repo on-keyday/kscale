@@ -84,8 +84,9 @@ func WriteCAPin(path string, caDER []byte) error {
 // cert cached at ClientCertPath(dataDir, role), or else enrolls with the token at
 // BootstrapTokenPath and checks the CA against the pins at CAPinPath. The token and
 // the pins are read only when no cert is cached; a cached cert is used as it is,
-// whatever CA it was enrolled against.
-func EnrollFromDataDir(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (*ca.BootstrapInfo, error) {
+// whatever CA it was enrolled against. keys is where the private key is (KeyStoreFlag; nil:
+// in the file), as in EnrollWithKeys.
+func EnrollFromDataDir(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
 	savePath := ClientCertPath(dataDir, role)
 	var token []byte
 	var pin ca.CAPinPolicy
@@ -101,5 +102,5 @@ func EnrollFromDataDir(ctx context.Context, ep objproto.Endpoint, cid objproto.C
 			return nil, fmt.Errorf("%s: %w", role, err)
 		}
 	}
-	return Enroll(ctx, ep, cid, commonName, token, role, savePath, pin)
+	return EnrollWithKeys(ctx, ep, cid, commonName, token, role, savePath, pin, keys)
 }

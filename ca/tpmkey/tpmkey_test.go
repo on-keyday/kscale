@@ -24,6 +24,8 @@ import (
 	"github.com/on-keyday/kscale/ca/storage"
 	"github.com/on-keyday/kscale/ca/storage/index"
 	"github.com/on-keyday/kscale/ca/tpmkey"
+	"github.com/on-keyday/kscale/client"
+	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 	"github.com/on-keyday/objtrsf/objproto"
 	objtransport "github.com/on-keyday/objtrsf/transport"
 )
@@ -296,8 +298,81 @@ func TestDamagedSavedKey(t *testing.T) {
 	}
 }
 
-func TestOpenWithoutTPM(t *testing.T) {
-	if _, err := tpmkey.Open(filepath.Join(t.TempDir(), "tpmrm0")); !errors.Is(err, os.ErrNotExist) {
+func TestDeviceWithoutTPM(t *testing.T) {
+	if _, err := tpmkey.Device(filepath.Join(t.TempDir(), "tpmrm0")).NewKey(); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v, want not exist", err)
 	}
+}
+
+// What docs/node-key.md says to do when the TPM is cleared or replaced, on a data directory
+// as an agent has it: nothing is replaced on its own, a new token alone is refused and stays
+// good, and with the old certificate revoked it enrolls the name again.
+func TestRecoveryAfterTPMClear(t *testing.T) {
+	e := newCA(t)
+	open := newTPM(t)
+	store := tpmkey.New(open)
+	dir := t.TempDir()
+	path := client.ClientCertPath(dir, "app")
+	enroll := func() (*ca.BootstrapInfo, error) {
+		return client.EnrollFromDataDir(context.Background(), e.sess, cid(t), dir, "app", nodeName, false, store)
+	}
+	putToken := func() {
+		t.Helper()
+		token, err := e.ca.GenerateBootstrapToken(time.Minute, "app", ".tpm.test", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(client.BootstrapTokenPath(dir, "app"), token, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putToken()
+	first, err := enroll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.handshake(t, first)
+	cached, err := enroll()
+	if err != nil || !bytes.Equal(cached.SelfCert, first.SelfCert) {
+		t.Fatalf("the cached certificate was not used: %v", err)
+	}
+	wantKeyInTPM(t, cached)
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tpm, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tpm2.Clear{AuthHandle: tpm2.AuthHandle{Handle: tpm2.TPMRHLockout, Auth: tpm2.PasswordAuth(nil)}}.Execute(tpm)
+	tpm.Close()
+	if err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	putToken()
+	if _, err := enroll(); !errors.Is(err, tpmkey.ErrWrongTPM) {
+		t.Fatalf("err = %v, want ErrWrongTPM", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, saved) {
+		t.Fatalf("the saved certificate changed (%v)", err)
+	}
+
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	var refused *ca.HandshakeRejectedError
+	if _, err := enroll(); !errors.As(err, &refused) || refused.Code != pbca.HandshakeRejectCode_REJECT_NAME_IN_USE {
+		t.Fatalf("err = %v, want that the name is in use", err)
+	}
+	if err := e.ca.RevokeCertificate(nodeName); err != nil {
+		t.Fatal(err)
+	}
+	again, err := enroll()
+	if err != nil {
+		t.Fatalf("enroll again with the refused token: %v", err)
+	}
+	wantKeyInTPM(t, again)
+	e.handshake(t, again)
 }

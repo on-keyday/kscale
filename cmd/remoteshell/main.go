@@ -41,6 +41,7 @@ func main() {
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain — must match the control plane's --ca-domain")
 	commonNameFlag := fs.String("common-name", "", "cert CommonName to enroll as (default <role>.manager.ca.admin.<ca-domain>)")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	_ = fs.Parse(os.Args[1:])
 	demo.Domain = *domainFlag
 	ctx := context.Background()
@@ -63,7 +64,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag, *requireCAPin)
+	boot, err := enroll(ctx, ep, cid, *dataDir, *role, *commonNameFlag, *requireCAPin, *keyStore)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "enroll:", err)
 		os.Exit(1)
@@ -121,10 +122,10 @@ func main() {
 	}
 }
 
-func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool) (*ca.BootstrapInfo, error) {
+func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, dataDir, role, commonName string, requireCAPin bool, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
 	cn := commonName
 	if cn == "" {
 		cn = demo.ClientCN(role)
 	}
-	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin)
+	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin, keys)
 }

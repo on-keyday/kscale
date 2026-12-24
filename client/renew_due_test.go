@@ -240,7 +240,7 @@ func TestEnrollConcurrentDueRenewsOnce(t *testing.T) {
 	if !bytes.Equal(savedCert(t, path), certs[0]) {
 		t.Fatal("the renewed certificate is not the saved one")
 	}
-	if err := e.handshake(t, CachedCert(path)); err != nil {
+	if err := e.handshake(t, CachedCert(path, nil)); err != nil {
 		t.Fatalf("handshake with the renewed certificate: %v", err)
 	}
 }

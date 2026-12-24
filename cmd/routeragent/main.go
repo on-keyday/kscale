@@ -102,6 +102,7 @@ func main() {
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the router bootstrap token / saved cert")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	node := fs.String("node", "node1", "this router node's name")
 	host := fs.String("router-host", "", "managed router host (0 = wait for control-plane config)")
 	user := fs.String("router-user", "", "managed router username")
@@ -128,6 +129,7 @@ func main() {
 		Addr:         *addr,
 		DataDir:      *dataDir,
 		RequireCAPin: *requireCAPin,
+		Keys:         *keyStore,
 		Node:         *node,
 		App:          "router",
 		Domain:       domain,

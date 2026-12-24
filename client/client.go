@@ -58,6 +58,14 @@ func Enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 // from keys when it is renewed. One whose key keys cannot load is an error, and is neither
 // replaced nor enrolled over: docs/node-key.md says what to do.
 func EnrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
+	boot, err := enrollWithKeys(ctx, ep, cid, commonName, token, app, savePath, pin, keys)
+	if err == nil && savePath != "" {
+		warnKeyInFile(boot, savePath)
+	}
+	return boot, err
+}
+
+func enrollWithKeys(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID, commonName string, token []byte, app, savePath string, pin ca.CAPinPolicy, keys ca.KeyStore) (*ca.BootstrapInfo, error) {
 	var renewErr error
 	if savePath != "" {
 		if data, err := os.ReadFile(savePath); err == nil {

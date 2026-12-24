@@ -231,7 +231,7 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 				if err != nil {
 					return nil, err
 				}
-				return client.EnrollFromDataDir(tctx, ep, cid, dir, role, cn, false)
+				return client.EnrollFromDataDir(tctx, ep, cid, dir, role, cn, false, nil)
 			})
 			return err == nil
 		})
@@ -292,7 +292,7 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return client.EnrollFromDataDir(tctx, ep, cid, inContainer, "container", "unused.while.cached."+domain, true)
+		return client.EnrollFromDataDir(tctx, ep, cid, inContainer, "container", "unused.while.cached."+domain, true, nil)
 	})
 	if err != nil {
 		t.Fatalf("connect with the container's certificate: %v", err)

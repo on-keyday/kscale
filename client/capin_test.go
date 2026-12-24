@@ -95,7 +95,7 @@ func TestEnrollFromDataDir_PinFromCAInfo(t *testing.T) {
 	if err := os.WriteFile(CAPinPath(dir, "app"), []byte(resp.PublicKeyPin+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	boot, err := EnrollFromDataDir(context.Background(), ep, mockCID(t), dir, "app", "node.suffix", true)
+	boot, err := EnrollFromDataDir(context.Background(), ep, mockCID(t), dir, "app", "node.suffix", true, nil)
 	if err != nil {
 		t.Fatalf("enroll with the pin from ca_info: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestEnrollFromDataDir_PinFileFromWriteCAPin(t *testing.T) {
 	if err := WriteCAPin(CAPinPath(dir, "app"), c.CACertificate()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnrollFromDataDir(context.Background(), ep, mockCID(t), dir, "app", "node.suffix", true); err != nil {
+	if _, err := EnrollFromDataDir(context.Background(), ep, mockCID(t), dir, "app", "node.suffix", true, nil); err != nil {
 		t.Fatalf("enroll with the written pin: %v", err)
 	}
 }
@@ -137,7 +137,7 @@ func TestEnrollFromDataDir_MITMCANotCached(t *testing.T) {
 	if err := WriteCAPin(CAPinPath(dir, "app"), real.CACertificate()); err != nil {
 		t.Fatal(err)
 	}
-	boot, err := EnrollFromDataDir(context.Background(), ep, mockCID(t), dir, "app", "node.suffix", false)
+	boot, err := EnrollFromDataDir(context.Background(), ep, mockCID(t), dir, "app", "node.suffix", false, nil)
 	if !errors.Is(err, ca.ErrCAPinMismatch) || boot != nil {
 		t.Fatalf("err = %v, want ErrCAPinMismatch and no BootstrapInfo", err)
 	}
@@ -154,10 +154,10 @@ func TestEnrollFromDataDir_PinFileRules(t *testing.T) {
 	// No pin file: trust on first use, unless --require-ca-pin.
 	dir := t.TempDir()
 	writeToken(t, c, dir, "app")
-	if _, err := EnrollFromDataDir(ctx, ep, mockCID(t), dir, "app", "node.suffix", true); !errors.Is(err, ca.ErrCAPinRequired) {
+	if _, err := EnrollFromDataDir(ctx, ep, mockCID(t), dir, "app", "node.suffix", true, nil); !errors.Is(err, ca.ErrCAPinRequired) {
 		t.Fatalf("require without a pin file: err = %v, want ErrCAPinRequired", err)
 	}
-	if _, err := EnrollFromDataDir(ctx, ep, mockCID(t), dir, "app", "node.suffix", false); err != nil {
+	if _, err := EnrollFromDataDir(ctx, ep, mockCID(t), dir, "app", "node.suffix", false, nil); err != nil {
 		t.Fatalf("enroll without a pin file: %v", err)
 	}
 
@@ -170,7 +170,7 @@ func TestEnrollFromDataDir_PinFileRules(t *testing.T) {
 		if err := os.WriteFile(CAPinPath(dir, "app"), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := EnrollFromDataDir(ctx, ep, mockCID(t), dir, "app", name+".suffix", false)
+		_, err := EnrollFromDataDir(ctx, ep, mockCID(t), dir, "app", name+".suffix", false, nil)
 		if err == nil || !strings.Contains(err.Error(), CAPinPath(dir, "app")) {
 			t.Fatalf("%s pin file: err = %v, want an error naming the pin file", name, err)
 		}

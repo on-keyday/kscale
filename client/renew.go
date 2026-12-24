@@ -325,12 +325,13 @@ func newerSaved(savePath string, boot *ca.BootstrapInfo) *ca.BootstrapInfo {
 	return boot
 }
 
-// CachedCert reads the certificate cached at savePath (ClientCertPath); nil when there is
-// none or it does not load, as one whose private key is not in the file does not. For a
-// client that holds one enrollment across reconnects and shares the file with other
+// CachedCert reads the certificate cached at savePath (ClientCertPath), whose private key is
+// in keys (nil: in the file); nil when there is none or it does not load. For a client that holds one enrollment across reconnects and shares the file with other
 // commands: one of them may have renewed it since (Enroll), and the control plane then
 // refuses the certificate read before.
-func CachedCert(savePath string) *ca.BootstrapInfo { return loadSaved(savePath, nil) }
+func CachedCert(savePath string, keys ca.KeyStore) *ca.BootstrapInfo {
+	return loadSaved(savePath, keys)
+}
 
 // keysOf is the store of boot's private key; nil when it is the file.
 func keysOf(boot *ca.BootstrapInfo) ca.KeyStore {

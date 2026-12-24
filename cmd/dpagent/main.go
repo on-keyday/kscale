@@ -45,6 +45,7 @@ func main() {
 	addr := fs.String("addr", "127.0.0.1:9443", "control-plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding the l4lb bootstrap token / saved cert")
 	requireCAPin := client.RequireCAPinFlag(fs)
+	keyStore := client.KeyStoreFlag(fs)
 	node := fs.String("node", "node1", "this l4lb node's name")
 	driverKind := fs.String("driver", "stub", "VIP driver: stub | l4lb (l4lb needs an XDP host + eBPF objects)")
 	autoStart := fs.Bool("auto-start", false, "start the dataplane on connect; default off — wait for an explicit StartDataplane (node start)")
@@ -113,6 +114,7 @@ func main() {
 		Addr:         *addr,
 		DataDir:      *dataDir,
 		RequireCAPin: *requireCAPin,
+		Keys:         *keyStore,
 		Node:         *node,
 		App:          "l4lb",
 		Domain:       domain,

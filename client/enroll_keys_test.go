@@ -7,13 +7,20 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/asn1"
 	"errors"
+	"flag"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/on-keyday/kscale/ca"
+	"github.com/on-keyday/kscale/ca/storage/index"
+	"github.com/on-keyday/kscale/ca/tpmkey"
 )
 
 // memKeys is a key store that keeps its keys in memory and saves only their numbers, as a
@@ -31,12 +38,22 @@ func newMemKeys() *memKeys { return &memKeys{keys: map[string]*ecdsa.PrivateKey{
 
 func (k memKey) MarshalSavedKey() ([]byte, error) { return []byte(k.name), nil }
 
+// memKeyFile is the saved form of a memKey; its OID is not the TPM's.
+type memKeyFile struct {
+	Type asn1.ObjectIdentifier
+	Name string
+}
+
 func (m *memKeys) NewKey() (crypto.Signer, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	name := "key " + rand.Text()
+	saved, err := asn1.Marshal(memKeyFile{asn1.ObjectIdentifier{2, 999, 1}, rand.Text()})
+	if err != nil {
+		return nil, err
+	}
+	name := string(saved)
 	m.keys[name] = key
 	return memKey{key, name}, nil
 }
@@ -128,13 +145,16 @@ func TestRenewKeepsAFileWithItsKeyElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := *inFile
-	other.Keys = newMemKeys()
-	if _, _, err := RenewAndSave(context.Background(), e.sess, testCID(t), cn, "app", path, &other); !errors.Is(err, ca.ErrKeyNotLoaded) {
-		t.Fatalf("err = %v, want ErrKeyNotLoaded", err)
-	}
-	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("the saved certificate changed (%v)", err)
+	for name, keys := range map[string]ca.KeyStore{"another store": newMemKeys(), "no store": nil} {
+		other := *inFile
+		other.Keys = keys
+		_, _, err := RenewAndSave(context.Background(), e.sess, testCID(t), cn, "app", path, &other)
+		if !errors.Is(err, ca.ErrKeyNotLoaded) || errors.Is(err, ca.ErrKeyElsewhere) != (keys == nil) {
+			t.Fatalf("%s: err = %v, want ErrKeyNotLoaded", name, err)
+		}
+		if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("%s: the saved certificate changed (%v)", name, err)
+		}
 	}
 	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
@@ -179,5 +199,145 @@ func TestEnrollThatWaitedKeepsAFileWithItsKeyElsewhere(t *testing.T) {
 	e.wantToken(t, token, ca.BootstrapTokenUnconfirmed, 1)
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(dumped, after) {
 		t.Fatalf("the saved certificate changed (%v)", err)
+	}
+}
+
+// A file whose key is neither a key nor a store's reference to one is of use to nobody: a
+// process that holds a good certificate replaces it, whatever its store is.
+func TestRenewReplacesADamagedKey(t *testing.T) {
+	for name, keys := range map[string]ca.KeyStore{"file": nil, "store": newMemKeys()} {
+		t.Run(name, func(t *testing.T) {
+			e := newExpiredCA(t, 0)
+			const cn = "damaged.expired.test"
+			path := filepath.Join(t.TempDir(), "cert")
+			boot, err := e.enrollKeys(t, cn, path, e.token(t, 30*time.Minute), keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// As it was before the store was selected, damaged since.
+			var info index.BootInfo
+			saved, err := e.enroll(t, "other.expired.test", "", time.Hour).DumpResult()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := info.DecodeExact(saved); err != nil {
+				t.Fatal(err)
+			}
+			info.SelfCert.PrivateKey[0] ^= 0x40
+			damaged, err := info.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.enrollKeys(t, cn, path, nil, keys); err == nil || errors.Is(err, ca.ErrKeyNotLoaded) {
+				t.Fatalf("load: err = %v, want that the key is damaged", err)
+			}
+			renewed, ran, err := RenewAndSave(context.Background(), e.sess, testCID(t), cn, "app", path, boot)
+			if err != nil || !ran {
+				t.Fatalf("renew: ran %v, %v", ran, err)
+			}
+			if got := CachedCert(path, keys); got == nil || !bytes.Equal(got.SelfCert, renewed.SelfCert) {
+				t.Fatal("the damaged file was not replaced")
+			}
+		})
+	}
+}
+
+// What a client with a store reads again on a reconnect is what another process renewed.
+func TestCachedCertReadsTheStore(t *testing.T) {
+	e := newExpiredCA(t, 0)
+	const cn = "cached.expired.test"
+	path := filepath.Join(t.TempDir(), "cert")
+	store := newMemKeys()
+	boot, err := e.enrollKeys(t, cn, path, e.token(t, 30*time.Minute), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed, _, err := RenewAndSave(context.Background(), e.sess, testCID(t), cn, "app", path, boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := CachedCert(path, store)
+	if got == nil || !bytes.Equal(got.SelfCert, renewed.SelfCert) {
+		t.Fatal("CachedCert did not return the renewed certificate")
+	}
+	if err := e.handshake(t, got); err != nil {
+		t.Fatal(err)
+	}
+	if CachedCert(path, nil) != nil {
+		t.Fatal("loaded without the store")
+	}
+}
+
+func TestKeyStoreFlag(t *testing.T) {
+	parse := func(args ...string) (ca.KeyStore, error) {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		keys := KeyStoreFlag(fs)
+		err := fs.Parse(args)
+		return *keys, err
+	}
+	for _, args := range [][]string{nil, {"--key-store=file"}, {"--key-store", "tpm", "--key-store", "file"}} {
+		if keys, err := parse(args...); err != nil || keys != nil {
+			t.Errorf("%q: %T, %v; want the file (nil)", args, keys, err)
+		}
+	}
+	keys, err := parse("--key-store=tpm")
+	if _, ok := keys.(*tpmkey.Store); err != nil || !ok {
+		t.Errorf("tpm: %T, %v", keys, err)
+	}
+	for _, v := range []string{"", "TPM", "disk"} {
+		if _, err := parse("--key-store=" + v); err == nil {
+			t.Errorf("%q was accepted", v)
+		}
+	}
+}
+
+// failingKeys is a store that cannot make a key.
+type failingKeys struct {
+	*memKeys
+	calls int
+}
+
+func (f *failingKeys) NewKey() (crypto.Signer, error) {
+	f.calls++
+	return nil, errors.New("no TPM here")
+}
+
+// With a store selected, a certificate whose key is in the file is used also when the store
+// fails, and the log says once what will become of it.
+func TestKeyInFileWithAStoreSelected(t *testing.T) {
+	var log bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(prev)
+
+	e := newExpiredCA(t, 0)
+	broken := &failingKeys{memKeys: newMemKeys()}
+	for name, c := range map[string]struct {
+		keys ca.KeyStore
+		want string
+	}{
+		"working": {newMemKeys(), "the next renewal replaces it"},
+		"failing": {broken, "no TPM here"},
+	} {
+		cn := name + ".expired.test"
+		path := filepath.Join(t.TempDir(), "cert")
+		first := e.enroll(t, cn, path, time.Hour)
+		log.Reset()
+		for range 3 {
+			got, err := e.enrollKeys(t, cn, path, nil, c.keys)
+			if err != nil || !bytes.Equal(got.SelfCert, first.SelfCert) {
+				t.Fatalf("%s: the certificate in the file was not used: %v", name, err)
+			}
+		}
+		if n := strings.Count(log.String(), "still in the certificate file"); n != 1 || !strings.Contains(log.String(), c.want) {
+			t.Fatalf("%s: logged %d times, want once with %q:\n%s", name, n, c.want, log.String())
+		}
+	}
+	if broken.calls != 1 {
+		t.Fatalf("the failing store was asked %d times, want once", broken.calls)
 	}
 }

@@ -280,3 +280,14 @@ func TestSavedKeyInAnotherPlace(t *testing.T) {
 		t.Fatal("loaded with a key that is not the certificate's")
 	}
 }
+
+type oddKey struct{ *ecdsa.PrivateKey }
+
+func (oddKey) MarshalSavedKey() ([]byte, error) { return []byte("key 1"), nil }
+
+// A form that a client without the store would take for a damaged file is not saved.
+func TestSavedKeyFormIsChecked(t *testing.T) {
+	if saved, err := marshalPrivateKey(oddKey{p256Key(t)}); err == nil {
+		t.Fatalf("saved %q", saved)
+	}
+}
