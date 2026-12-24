@@ -563,6 +563,63 @@ func TestPinnedLinkOfGoneVethDropped(t *testing.T) {
 	}
 }
 
+// checkVeth reports errVethGone for what shows a veth is gone, or is not the device
+// the pin names: a name that is no pod veth, a pin on no device or on another one, a
+// link the kernel does not know. What only says netlink could not answer stays plain,
+// so that taking over a local port gate can keep it (localgate.go). Needs no
+// capability: the kernel is stood in for.
+func TestCheckVethSaysGoneOnlyWhenTheVethIsGone(t *testing.T) {
+	name, err := podnet.HostVethName(pinSandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	there := func(idx int) func(string) (netlink.Link, error) {
+		return func(n string) (netlink.Link, error) {
+			return &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: n, Index: idx}}, nil
+		}
+	}
+	lookup := linkByName
+	t.Cleanup(func() { linkByName = lookup })
+	// What the kernel says for a name no link has, from a socket any user may open.
+	_, notFound := netlink.LinkByName("kscale-nolink")
+	var nf netlink.LinkNotFoundError
+	if !errors.As(notFound, &nf) {
+		t.Skipf("asking the kernel for a link name: %v, want a link-not-found error", notFound)
+	}
+	goneLink := func(string) (netlink.Link, error) { return nil, notFound }
+	brokenNetlink := func(err error) func(string) (netlink.Link, error) {
+		return func(string) (netlink.Link, error) { return nil, err }
+	}
+	for _, tc := range []struct {
+		what string
+		name string
+		idx  uint32
+		look func(string) (netlink.Link, error)
+		gone bool
+	}{
+		{"no pod veth of that name", "eth0", 7, there(7), true},
+		{"the pin is attached to no device", name, 0, there(7), true},
+		{"the pin is attached to another device", name, 6, there(7), true},
+		{"the kernel has no such link", name, 7, goneLink, true},
+		{"netlink could not answer", name, 7, brokenNetlink(unix.EINTR), false},
+		{"a link dump cut short", name, 7, brokenNetlink(netlink.ErrDumpInterrupted), false},
+	} {
+		linkByName = tc.look
+		err := checkVeth(tc.name, tc.idx)
+		if err == nil {
+			t.Errorf("%s: checkVeth = nil, want an error", tc.what)
+			continue
+		}
+		if got := errors.Is(err, errVethGone); got != tc.gone {
+			t.Errorf("%s: checkVeth = %v, gone=%v, want gone=%v", tc.what, err, got, tc.gone)
+		}
+	}
+	linkByName = there(7)
+	if err := checkVeth(name, 7); err != nil {
+		t.Errorf("the veth is there: checkVeth = %v, want nil", err)
+	}
+}
+
 // The pin dir must be this user's and writable by no one else.
 func TestPinDirRefusedWhenOthersCanWrite(t *testing.T) {
 	var st unix.Statfs_t

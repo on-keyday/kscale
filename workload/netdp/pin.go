@@ -294,18 +294,28 @@ func loadPinnedTCX(path string) (link.Link, uint32, ebpf.ProgramID, error) {
 	return l, tcx.Ifindex, info.Program, nil
 }
 
+// errVethGone marks a checkVeth error that says the pod veth is gone, as
+// opposed to one that only says netlink could not answer.
+var errVethGone = errors.New("pod veth is gone")
+
 // checkVeth reports whether the pod veth called name exists and is the device
-// at ifindex.
+// at ifindex. Only what shows the veth is gone, or not the device the pin names,
+// wraps errVethGone: an error of a netlink call that failed for another reason
+// is returned as it is, because the veth may still be there and attached.
 func checkVeth(name string, ifindex uint32) error {
 	if !podnet.IsHostVethName(name) {
-		return fmt.Errorf("%q is not a pod veth name", name)
+		return fmt.Errorf("%q is not a pod veth name: %w", name, errVethGone)
 	}
-	l, err := netlink.LinkByName(name)
+	l, err := linkByName(name)
 	if err != nil {
+		var nf netlink.LinkNotFoundError
+		if errors.As(err, &nf) {
+			return fmt.Errorf("no link %q: %w", name, errVethGone)
+		}
 		return err
 	}
 	if ifindex == 0 || uint32(l.Attrs().Index) != ifindex {
-		return fmt.Errorf("the link is attached to ifindex %d, the veth is %d", ifindex, l.Attrs().Index)
+		return fmt.Errorf("the link is attached to ifindex %d, the veth is %d: %w", ifindex, l.Attrs().Index, errVethGone)
 	}
 	return nil
 }
