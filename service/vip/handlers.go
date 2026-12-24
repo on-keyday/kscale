@@ -8,6 +8,7 @@ package vip
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -97,6 +98,14 @@ func (s *Store) flags(vip string) (icmpEcho, portFilter bool) {
 	return s.vips[vip], s.portFilter[vip]
 }
 
+// Filtered reports whether a desired VIP has port_filter on.
+func (s *Store) Filtered() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.portFilter) > 0
+}
+
+// apply stores the VIP; the caller calls changed.
 func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 	s.mu.Lock()
 	s.vips[vip] = icmpEcho
@@ -109,7 +118,6 @@ func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 	s.gen = desiredstate.NextGeneration(s.gen)
 	gen := s.gen
 	s.mu.Unlock()
-	s.changed()
 	return gen
 }
 
@@ -158,6 +166,13 @@ type Handlers struct {
 	// change with its generation, so apply reports its failed push synchronously
 	// instead of a silent OK. Optional.
 	ConfirmPush func(gen uint64) error
+	// CheckTable refuses port_filter when the l4lbs could not hold the
+	// declared ports with it (l4route.PortTable). Asked by an apply that has it on.
+	// Optional.
+	CheckTable func() error
+	// Lock, shared with the Services whose ports go into the same table, makes apply's
+	// check and store one step against theirs. Optional.
+	Lock *sync.Mutex
 }
 
 var _ pb.VipServiceServer = (*Handlers)(nil)
@@ -176,8 +191,26 @@ func (h *Handlers) dnsWithheld(vip string) string {
 	return h.DnsWithheld(vip)
 }
 
+// store checks and stores the VIP in one step.
+func (h *Handlers) store(req *pbaccess.ResourceVipActionApplyArgsDTO) (gen uint64, err error) {
+	if h.Lock != nil {
+		h.Lock.Lock()
+		defer h.Lock.Unlock()
+	}
+	if h.CheckTable != nil && req.PortFilter {
+		if err := h.CheckTable(); err != nil {
+			return 0, fmt.Errorf("vip %q: %w", req.Vip, err)
+		}
+	}
+	return h.Store.apply(req.Vip, req.IcmpEcho, req.PortFilter), nil
+}
+
 func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApplyArgsDTO) (*pbaccess.ResourceVipActionApplyResponseDTO, error) {
-	gen := h.Store.apply(req.Vip, req.IcmpEcho, req.PortFilter)
+	gen, err := h.store(req)
+	if err != nil {
+		return nil, err
+	}
+	h.Store.changed() // without Lock: it pushes to every node
 	resp := &pbaccess.ResourceVipActionApplyResponseDTO{Vip: req.Vip, IcmpEcho: req.IcmpEcho, PortFilter: req.PortFilter}
 	if h.ConfirmPush != nil {
 		return resp, h.ConfirmPush(gen)

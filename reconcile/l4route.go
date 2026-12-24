@@ -77,10 +77,13 @@ type L4RouteDesired interface {
 // The hold is for an l4lb that forwards by its checkpoint. One that reports that it does
 // not run gets the sets of the hold too, for node_run is about to start it: started
 // without one, it would send every routed port to the consistent hash, and those with a
-// source policy from every source. After a restart of its agent alone the program of
-// before may still forward the full set; the start then replaces that by what resolves,
-// until the other members are back. Waiting instead would leave an l4lb that booted
-// without any VIP for as long as one member is missing.
+// source policy from every source. Such a set names the ports that miss a member
+// (Incomplete), for which the agent keeps the destinations its checkpoint has (it has
+// none with --restore-after 0), except those of members that resolve and are left out: a
+// stopped l4lb, or one whose agent restarted, then starts with the pools it had and not
+// only with what resolves. Waiting instead would leave an l4lb that booted without any
+// VIP for as long as one member is missing. The first set after the hold names none and
+// replaces what was kept.
 func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, ready *PortReadiness, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger) *L4RouteGate {
 	push := func(ctx context.Context, p *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
@@ -150,9 +153,10 @@ type portRoutesClient interface {
 	SetFilteredPortRoutes(context.Context, *pb.DataplaneServiceSetFilteredPortRoutesRequest) (*pb.DataplaneServiceSetFilteredPortRoutesResponse, error)
 }
 
-// pushPortRoutes sends the set: by SetPortRoutes while no port has a source policy,
-// which every agent knows. An agent from before source policies (it answers
-// SetFilteredPortRoutes Unimplemented) gets the routes without one, and the ports of the
+// pushPortRoutes sends the set: by SetPortRoutes while no port has a source policy or is
+// incomplete, which every agent knows. An agent that does not know SetFilteredPortRoutes
+// keeps nothing for an incomplete port, and gets the routes that resolve. An agent from
+// before source policies (it answers SetFilteredPortRoutes Unimplemented) gets the routes without one, and the ports of the
 // others closed (closedRoute): with their routes, or with none, they would be open to
 // every source. An l4lb whose balancer object predates them closes those ports itself and
 // says so in the response; if it only withholds the routes (no Closed), it is sent the
@@ -161,12 +165,18 @@ type portRoutesClient interface {
 // node_run from starting the l4lb, and with it every other port of the VIP; the apply
 // and the diff of the withheld routes report it instead (Status.Withheld).
 func pushPortRoutes(ctx context.Context, c portRoutesClient, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
-	if len(req.Policies) == 0 {
+	unfiltered := func() error {
 		_, err := c.SetPortRoutes(ctx, &pb.DataplaneServiceSetPortRoutesRequest{Routes: req.Routes})
 		return err
 	}
+	if len(req.Policies) == 0 && len(req.Incomplete) == 0 {
+		return unfiltered()
+	}
 	resp, err := c.SetFilteredPortRoutes(ctx, req)
 	oldAgent := isUnimplemented(err)
+	if oldAgent && len(req.Policies) == 0 {
+		return unfiltered()
+	}
 	if err != nil && !oldAgent {
 		return err
 	}
@@ -314,13 +324,18 @@ func l4routeLoop(ctx context.Context, store L4RouteDesired, cache l4route.StatSo
 			if pol != nil {
 				req.Policies = append(req.Policies, pol)
 			}
-			req.Routes = append(req.Routes, l4routeRequest(it, broker, cache, judge, &unresolved, &missing, &notReady, kept)...)
+			routes, incomplete := l4routeRequest(it, broker, cache, judge, &unresolved, &missing, &notReady, kept)
+			req.Routes = append(req.Routes, routes...)
+			if incomplete != nil {
+				req.Incomplete = append(req.Incomplete, incomplete)
+			}
 		}
 		ready.forgetMembers(named)
 		// During the hold only the l4lbs that forward nothing yet, or already by a set of
 		// this control plane, get this one (see L4Route).
 		holding := startup.hold(missing, logger)
 		if !holding {
+			req.Incomplete = nil // a member still missing is down
 			ready.setPools(req.Routes)
 			kept.log(&drainLogged, logger)
 		}
@@ -451,6 +466,9 @@ func fingerprint(req *pb.DataplaneServiceSetFilteredPortRoutesRequest) string {
 	for _, p := range req.Policies {
 		fmt.Fprintf(&b, "%s:%d allow%q deny%q;", p.Proto, p.Port, p.Allow, p.Deny)
 	}
+	for _, p := range req.Incomplete {
+		fmt.Fprintf(&b, "%s:%d keep%d drop%q;", p.Proto, p.Port, p.Keep, p.Drop)
+	}
 	return b.String()
 }
 
@@ -476,7 +494,10 @@ func l4routePolicy(it *pbaccess.ResourceL4RouteActionGetResponseDTO) (*pb.PortSo
 // and appended to missing; one that is not ready is appended to notReady. A member
 // in maintenance that does not resolve is not missing, unless no other is up: then
 // it may be the one that serves. Those in maintenance that stay are added to kept.
-func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache l4route.StatSource, ready l4route.Readiness, unresolved, missing, notReady *[]string, kept poolDrainNotes) []*pb.PortRoute {
+// incomplete, nil if there is none, says that a member is left out because its address is
+// not known (one of missing, but not of unknown readiness), how many more the pool takes,
+// and which addresses the l4lb must not keep.
+func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache l4route.StatSource, ready l4route.Readiness, unresolved, missing, notReady *[]string, kept poolDrainNotes) (routes []*pb.PortRoute, incomplete *pb.IncompletePort) {
 	t, err := l4route.Resolve(it, broker, cache, ready)
 	for _, u := range t.Unresolved {
 		m := fmt.Sprintf("%s (%s): %s", it.Name, it.Port, u)
@@ -485,14 +506,22 @@ func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dp
 			*missing = append(*missing, m)
 		}
 	}
+	away := len(t.Unresolved) > 0
 	if missing != nil {
 		for _, u := range t.Unknown {
 			*missing = append(*missing, fmt.Sprintf("%s (%s): %s", it.Name, it.Port, u))
 		}
 		if err != nil || t.FailOpen {
+			away = away || len(t.DrainedAway) > 0
 			for _, u := range t.DrainedAway {
 				*missing = append(*missing, fmt.Sprintf("%s (%s): %s", it.Name, it.Port, u))
 			}
+		}
+	}
+	if room := l4route.MaxNodes - len(t.Members); away && room > 0 {
+		incomplete = &pb.IncompletePort{Proto: t.Proto, Port: uint32(t.Port), Keep: uint32(room)}
+		for _, a := range t.LeftOut {
+			incomplete.Drop = append(incomplete.Drop, a.String())
 		}
 	}
 	if kept != nil {
@@ -505,7 +534,7 @@ func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dp
 		if t.Unresolved == nil { // a bad port, not a node
 			*unresolved = append(*unresolved, fmt.Sprintf("%s (%s): %v", it.Name, it.Port, err))
 		}
-		return nil
+		return nil, incomplete
 	}
 	out := make([]*pb.PortRoute, 0, len(t.Members))
 	for _, m := range t.Members {
@@ -515,5 +544,5 @@ func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dp
 			Dest:  &pb.Destination{IpAddr: m.Dest.IPAddr.String(), HardwareAddr: m.Dest.HardwareAddr},
 		})
 	}
-	return out
+	return out, incomplete
 }

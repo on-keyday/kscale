@@ -352,6 +352,77 @@ func TestCheckpointFilteredRoutes(t *testing.T) {
 	}
 }
 
+// TestCheckpointKeepsIncompleteRoutes: for a port of which the control plane does not know
+// every node yet, a push leaves the destinations the agent had, in the same process and
+// after its restart, up to Keep; the next complete push takes them away.
+func TestCheckpointKeepsIncompleteRoutes(t *testing.T) {
+	f := newCPFixture(t)
+	hooks := &restoreHooks{}
+	cp, s := f.process(hooks)
+	gen := cp.markConnected()
+	route := func(port uint32, ip string) *pb.PortRoute {
+		return &pb.PortRoute{Proto: "tcp", Port: port, Dest: &pb.Destination{IpAddr: ip, HardwareAddr: []byte{2, 0, 0, 0, 0, 9}}}
+	}
+	policy := []*pb.PortSourcePolicy{{Proto: "tcp", Port: 8443, Allow: []string{"203.0.113.0/24"}}}
+	full := &pb.DataplaneServiceSetFilteredPortRoutesRequest{Policies: policy, Routes: []*pb.PortRoute{
+		route(22, "198.51.100.1"), route(22, "198.51.100.2"), route(22, "198.51.100.3"), route(80, "198.51.100.1"),
+		route(8443, "198.51.100.2"), route(9000, "0.0.0.0"), // closed for an agent of before
+	}}
+	push := func(s *dpService, h *restoreHooks, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) string {
+		t.Helper()
+		if _, err := s.SetFilteredPortRoutes(bg, req); err != nil {
+			t.Fatal(err)
+		}
+		return h.calls[len(h.calls)-1]
+	}
+	push(s, hooks, full)
+	cp.settle(gen)
+	partial := func(keep uint32) *pb.DataplaneServiceSetFilteredPortRoutesRequest {
+		return &pb.DataplaneServiceSetFilteredPortRoutesRequest{Policies: policy, Routes: []*pb.PortRoute{route(22, "198.51.100.2")},
+			Incomplete: []*pb.IncompletePort{{Proto: "tcp", Port: 22, Keep: keep}, {Proto: "tcp", Port: 8443, Keep: 16}, {Proto: "tcp", Port: 9000, Keep: 16}, {Proto: "udp", Port: 22, Keep: 16}}}
+	}
+	// tcp/80 is not declared any more.
+	const kept = "SetPortRoutes [tcp/22->198.51.100.2 tcp/22->198.51.100.1 tcp/22->198.51.100.3 tcp/8443->198.51.100.2 tcp/8443 allow[203.0.113.0/24] deny[]]"
+
+	restarted := &restoreHooks{}
+	cp2, s2 := f.process(restarted)
+	cp2.markConnected()
+	if got := push(s2, restarted, partial(15)); got != kept {
+		t.Fatalf("after a restart of the agent: %q\nwant %q", got, kept)
+	}
+	if got := push(s, hooks, partial(15)); got != kept {
+		t.Fatalf("same process: %q\nwant %q", got, kept)
+	}
+	if got := f.read(t); len(*got.PortRoutes) != 3 || len(got.FilteredRoutes.Routes) != 1 {
+		t.Fatalf("recorded %+v, %+v", got.PortRoutes, got.FilteredRoutes)
+	}
+	if got := push(s, hooks, partial(1)); !strings.HasPrefix(got, "SetPortRoutes [tcp/22->198.51.100.2 tcp/22->198.51.100.1 tcp/8443->") {
+		t.Fatalf("with room for one: %q", got)
+	}
+	down := partial(15)
+	down.Incomplete[0].Drop = []string{"198.51.100.1"}
+	push(s, hooks, full)
+	if got := push(s, hooks, down); !strings.HasPrefix(got, "SetPortRoutes [tcp/22->198.51.100.2 tcp/22->198.51.100.3 tcp/8443->") {
+		t.Fatalf("with a node known to be down: %q", got)
+	}
+	done := partial(0)
+	done.Incomplete = nil
+	const only = "SetPortRoutes [tcp/22->198.51.100.2 tcp/8443 allow[203.0.113.0/24] deny[]]"
+	if got := push(s, hooks, done); got != only {
+		t.Fatalf("after the hold: %q\nwant %q", got, only)
+	}
+
+	// A checkpoint too old to be restored keeps nothing.
+	cp, s = f.process(hooks)
+	cp.markConnected()
+	push(s, hooks, full)
+	cp.maxAge = week
+	f.clock.t = f.clock.t.Add(2 * week)
+	if got := push(s, hooks, partial(15)); got != only {
+		t.Fatalf("too old: %q\nwant %q", got, only)
+	}
+}
+
 func TestCheckpointRecordsEveryHandlerAndRoundTrips(t *testing.T) {
 	f := newCPFixture(t)
 	cp, s := f.process(&restoreHooks{})

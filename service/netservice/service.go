@@ -35,7 +35,10 @@ type Service struct {
 	// PushError reports the last push failures of the loops the services feed
 	// (router ACL, l4lb routes). Optional.
 	PushError func() error
-	// Lock, shared with the l4_route and connector Services, makes each apply's
+	// Table is the port table as declared now (l4route.PortTable): apply refuses ports
+	// with which the l4lbs could not hold it. Optional.
+	Table func() l4route.PortTable
+	// Lock, shared with the l4_route, connector, open_port and vip Services, makes each apply's
 	// check and store one step against the others' (two concurrent applies
 	// could otherwise both pass and store a conflict). Optional.
 	Lock *sync.Mutex
@@ -78,6 +81,14 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceAct
 	}
 	if n := len(set) + len(mine); n > l4route.MaxRoutes {
 		return nil, fmt.Errorf("net_service %q: %d routes with it: the l4lb takes at most %d", req.Name, n, l4route.MaxRoutes)
+	}
+	if s.Table != nil {
+		before := s.Table()
+		after := before
+		after.Routes = append(set, mine...)
+		if err := after.Check(before); err != nil {
+			return nil, fmt.Errorf("net_service %q: %w", req.Name, err)
+		}
 	}
 	if s.Placement != nil && s.Connectors != nil {
 		for _, c := range connectedBackends(s.Connectors.Desired(), s.Placement().Containers)[req.Name].containers {

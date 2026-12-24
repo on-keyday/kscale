@@ -13,12 +13,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/on-keyday/kscale/internal/privfile"
 	"github.com/on-keyday/kscale/internal/safe"
+	pb "github.com/on-keyday/kscale/protobuf/proto"
 	"github.com/on-keyday/kscale/stat"
 )
 
@@ -191,6 +193,22 @@ func (c *AppliedConfig) setPortRoutes(routes []PortRoute, policies []SourcePolic
 	if len(policies) > 0 {
 		c.FilteredRoutes = &AppliedFilteredRoutes{Routes: rest, Policies: policies}
 	}
+}
+
+// portRoutes is what setPortRoutes recorded.
+func (c *AppliedConfig) portRoutes() (routes []PortRoute, policies []SourcePolicy) {
+	var applied []AppliedRoute
+	if c.PortRoutes != nil {
+		applied = append(applied, *c.PortRoutes...)
+	}
+	if f := c.FilteredRoutes; f != nil {
+		applied, policies = append(applied, f.Routes...), f.Policies
+	}
+	routes = make([]PortRoute, len(applied))
+	for i, r := range applied {
+		routes[i] = PortRoute{Proto: r.Proto, Port: r.Port, Dest: fromApplied([]AppliedDest{r.Dest})[0]}
+	}
+	return routes, policies
 }
 
 // AppliedSourceBlock is one SourceBlock.
@@ -373,6 +391,7 @@ type checkpoint struct {
 	dpType string
 	now    func() time.Time
 	logger *slog.Logger
+	maxAge time.Duration // RestoreConfig.MaxAge
 
 	mu        sync.Mutex
 	cur       AppliedConfig
@@ -677,6 +696,41 @@ func (c *checkpoint) restorableLocked(maxAge time.Duration) (*AppliedConfig, err
 	return &ac, nil
 }
 
+// keepRoutesLocked is routes plus, for each incomplete port, up to Keep of the
+// destinations the checkpoint has for it that are neither in routes nor in Drop. So a set that the control
+// plane sends before it knows every node takes none away from an l4lb that does not run,
+// nor from one whose agent has just restarted, for which only the file knows them. A
+// checkpoint too old to be restored gives nothing, nor does a route that closes its port
+// (to 0.0.0.0, which this agent was sent when it did not know source policies).
+func (c *checkpoint) keepRoutesLocked(routes []PortRoute, incomplete []*pb.IncompletePort) []PortRoute {
+	if len(incomplete) == 0 {
+		return routes
+	}
+	ac, err := c.restorableLocked(c.maxAge)
+	if err != nil {
+		return routes
+	}
+	had, _ := ac.portRoutes()
+	for _, p := range incomplete {
+		keep := p.Keep
+		for _, r := range had {
+			if keep == 0 {
+				break
+			}
+			if r.Proto != p.Proto || uint32(r.Port) != p.Port || r.Dest.IPAddr.IsUnspecified() ||
+				slices.Contains(p.Drop, r.Dest.IPAddr.String()) ||
+				slices.ContainsFunc(routes, func(n PortRoute) bool {
+					return n.Proto == r.Proto && n.Port == r.Port && n.Dest.IPAddr == r.Dest.IPAddr
+				}) {
+				continue
+			}
+			routes = append(routes, r)
+			keep--
+		}
+	}
+	return routes
+}
+
 type restoreStep int
 
 const (
@@ -801,18 +855,7 @@ func restoreOrder(ctx context.Context, hooks Hooks, fileDir string, objects *Obj
 		if !ok {
 			return fmt.Errorf("restore port routes: this node does not support port routes")
 		}
-		var applied []AppliedRoute
-		var policies []SourcePolicy
-		if ac.PortRoutes != nil {
-			applied = append(applied, *ac.PortRoutes...)
-		}
-		if f := ac.FilteredRoutes; f != nil {
-			applied, policies = append(applied, f.Routes...), f.Policies
-		}
-		routes := make([]PortRoute, len(applied))
-		for i, r := range applied {
-			routes[i] = PortRoute{Proto: r.Proto, Port: r.Port, Dest: fromApplied([]AppliedDest{r.Dest})[0]}
-		}
+		routes, policies := ac.portRoutes()
 		if err := setter.SetPortRoutes(routes, policies); err != nil {
 			return fmt.Errorf("restore port routes: %w", err)
 		}
@@ -894,6 +937,7 @@ func startCheckpoint(ctx context.Context, cfg Config, fileDir string, objects *O
 		return nil
 	}
 	cp := newCheckpoint(path, cfg.Hooks.DpType(), cfg.Services, time.Now, logger)
+	cp.maxAge = cfg.Restore.MaxAge
 	if cfg.Services != nil {
 		cfg.Services.cp = cp
 	}

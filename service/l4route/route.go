@@ -197,6 +197,9 @@ type Target struct {
 	// DrainKept is the members in Members although their node is in maintenance:
 	// no other member can take over.
 	DrainKept []Member
+	// LeftOut is the addresses of the members that resolve and are not in Members,
+	// whatever the reason.
+	LeftOut []netip.Addr
 	// Full lists the members left out only because the pool has MaxNodes others.
 	Full []Member
 }
@@ -310,6 +313,7 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 	if len(t.Members) == 0 {
 		return t, fmt.Errorf("no node resolves: %s", strings.Join(append(slices.Clone(t.Unresolved), t.DrainedAway...), "; "))
 	}
+	resolved := slices.Clone(t.Members)
 	t.judgeUnreported(last, states)
 	if ready != nil {
 		states, reasons = t.leaveOutDrained(ready, last, holding, states, reasons)
@@ -346,6 +350,11 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 		t.Members = kept
 	}
 	t.limit(last)
+	for _, m := range resolved {
+		if !slices.ContainsFunc(t.Members, func(in Member) bool { return in.Dest.IPAddr == m.Dest.IPAddr }) {
+			t.LeftOut = append(t.LeftOut, m.Dest.IPAddr)
+		}
+	}
 	if ready != nil {
 		for _, m := range t.Members {
 			if ready.Drained(m.Node) {

@@ -368,6 +368,15 @@ func TestResolveReadiness(t *testing.T) {
 		if strings.Join(got, " ") != strings.Join(c.members, " ") || len(tg.NotReady) != c.notReady || tg.FailOpen != c.failOpen || len(tg.Unknown) != c.unknown {
 			t.Errorf("%s: %+v", c.name, tg)
 		}
+		resolved := 0
+		for _, n := range c.nodes {
+			if n != "net/g5" {
+				resolved++
+			}
+		}
+		if len(tg.LeftOut) != resolved-len(tg.Members) {
+			t.Errorf("%s: LeftOut %v beside the members %v", c.name, tg.LeftOut, got)
+		}
 	}
 }
 

@@ -33,8 +33,11 @@ type Service struct {
 	// Claimed is the ports other declarations route (the net_services',
 	// netservice.Claims): apply refuses a route on one of them. Optional.
 	Claimed func() []*pbaccess.ResourceL4RouteActionGetResponseDTO
-	// Lock, shared with the net_service and connector Services, makes apply's
-	// check and store one step against theirs. Optional.
+	// Table is the port table as declared now (PortTable): apply refuses a route with
+	// which the l4lbs could not hold it. Optional.
+	Table func() PortTable
+	// Lock, shared with the net_service, connector, open_port and vip Services, makes
+	// apply's check and store one step against theirs. Optional.
 	Lock *sync.Mutex
 	// PushError reports the last SetPortRoutes push failures (reconcile status).
 	PushError func() error
@@ -72,8 +75,17 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceL4RouteAction
 		claimed = s.Claimed()
 	}
 	// The claims first: a conflict names the net_service that has the port.
-	if err := ValidateSet(append(claimed, next...)); err != nil {
+	all := append(claimed, next...)
+	if err := ValidateSet(all); err != nil {
 		return nil, err
+	}
+	if s.Table != nil {
+		before := s.Table()
+		after := before
+		after.Routes = all
+		if err := after.Check(before); err != nil {
+			return nil, fmt.Errorf("l4_route %q: %w", req.Name, err)
+		}
 	}
 	resp, err := s.Handlers.Apply(ctx, req)
 	if err != nil {

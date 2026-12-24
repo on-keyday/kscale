@@ -816,13 +816,14 @@ type portRouteSetter interface {
 // has no source policy.
 func (s *dpService) SetPortRoutes(ctx context.Context, req *pb.DataplaneServiceSetPortRoutesRequest) (*wkt.Empty, error) {
 	// Without a policy nothing can be withheld.
-	if _, err := s.setPortRoutes(req.Routes, nil); err != nil {
+	if _, err := s.setPortRoutes(req.Routes, nil, nil); err != nil {
 		return nil, err
 	}
 	return &wkt.Empty{}, nil
 }
 
-// SetFilteredPortRoutes is SetPortRoutes with the source policies of the ports. Routes
+// SetFilteredPortRoutes is SetPortRoutes with the source policies of the ports, and with
+// the ports that keep destinations of the set before (checkpoint.keepRoutesLocked). Routes
 // that the balancer withholds (ErrSourcePolicyWithheld) are named in the response, not an
 // error: the set is stored, and pushing it again changes nothing.
 func (s *dpService) SetFilteredPortRoutes(ctx context.Context, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) (*pb.DataplaneServiceSetFilteredPortRoutesResponse, error) {
@@ -846,7 +847,7 @@ func (s *dpService) SetFilteredPortRoutes(ctx context.Context, req *pb.Dataplane
 		}
 		policies = append(policies, sp)
 	}
-	withheld, err := s.setPortRoutes(req.Routes, policies)
+	withheld, err := s.setPortRoutes(req.Routes, policies, req.Incomplete)
 	if err != nil {
 		return nil, err
 	}
@@ -859,7 +860,7 @@ func (s *dpService) SetFilteredPortRoutes(ctx context.Context, req *pb.Dataplane
 
 // setPortRoutes applies and records the set. withheld (an ErrSourcePolicyWithheld) says
 // that the routes with a policy are not programmed.
-func (s *dpService) setPortRoutes(pushed []*pb.PortRoute, policies []SourcePolicy) (withheld, err error) {
+func (s *dpService) setPortRoutes(pushed []*pb.PortRoute, policies []SourcePolicy, incomplete []*pb.IncompletePort) (withheld, err error) {
 	setter, ok := s.hooks.(portRouteSetter)
 	if !ok {
 		return nil, fmt.Errorf("this node does not support port routes")
@@ -885,6 +886,9 @@ func (s *dpService) setPortRoutes(pushed []*pb.PortRoute, policies []SourcePolic
 	// Withheld routes are a set in force like any other: the checkpoint must have it, or
 	// a restart would restore the set before it, with the port open.
 	err = s.apply(fieldPortRoutes, func() error {
+		if s.cp != nil { // its lock is held here
+			routes = s.cp.keepRoutesLocked(routes, incomplete)
+		}
 		err := setter.SetPortRoutes(routes, policies)
 		if errors.Is(err, ErrSourcePolicyWithheld) {
 			withheld, err = err, nil

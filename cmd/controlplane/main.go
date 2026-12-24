@@ -678,14 +678,27 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// and l4_route's sets (aclSource / routeSource below feed those loops).
 	netServiceStore := stores.netService
 	connectorStore := stores.connector
-	// One lock over the applies of l4_route, net_service and connector: each checks
-	// the others' stores before it stores, and two at once could both pass.
+	// One lock over the applies of l4_route, net_service, connector, open_port and vip: each
+	// checks the others' stores before it stores, and two at once could both pass.
 	publishLock := &sync.Mutex{}
+	// What those applies put in the l4lbs' port table.
+	portTable := func() l4route.PortTable {
+		return l4route.PortTable{
+			Routes: append(netservice.Claims(netServiceStore.Desired()), stores.l4Route.Desired()...),
+			ACLs:   openPortStore.Desired(), Filtered: stores.vip.Filtered(),
+		}
+	}
 	aclSource := &netservice.ACLSource{OpenPorts: openPortStore, Services: netServiceStore, Connectors: connectorStore, Containers: stores.container}
 	// Register the Service wrapper (generated store + hand-written Diff action, which
 	// needs the broker to query routers; it dry-runs the merged ACL set); the inner
 	// store is still used for persistence and ConfirmPush below.
-	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired})
+	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired,
+		Lock: publishLock, CheckTable: func(after []*pbaccess.ResourceOpenPortActionGetResponseDTO) error {
+			before := portTable()
+			t := before
+			t.ACLs = after
+			return t.Check(before)
+		}})
 	nodeFileStore := stores.nodeFile
 	service.RegisterNodeFile(mgr, gd, nodeFileStore)
 	// container: declarative container workloads reconciled to nodes over CRI. The
@@ -721,7 +734,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	portReadiness.Drains = nodeDrains
 	service.RegisterL4Route(mgr, gd, &l4route.Service{
 		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: aclSource, Ready: portReadiness,
-		Lock: publishLock,
+		Lock: publishLock, Table: portTable,
 		Claimed: func() []*pbaccess.ResourceL4RouteActionGetResponseDTO {
 			return netservice.Claims(netServiceStore.Desired())
 		},
@@ -764,7 +777,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	portReadiness.Follows = routeSource.Follows
 	service.RegisterNetService(mgr, gd, &netservice.Service{
 		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore, Placement: routeSource.Placement,
-		Broker: broker, Cache: statCache, Ready: portReadiness, Lock: publishLock,
+		Broker: broker, Cache: statCache, Ready: portReadiness, Lock: publishLock, Table: portTable,
 		PushError: func() error {
 			return errors.Join(reconcileStatus.ResourceError("open_port"), reconcileStatus.ResourceError("l4_route"))
 		},
@@ -801,7 +814,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	vipObserver := reconcile.NewVipObserver(statCache, broker)
 	// Which VIPs the l4lbs serve: the dns nodes answer with those.
 	vipHealth := reconcile.NewVipHealth(statCache, broker, logger)
-	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, DnsWithheld: vipHealth.Withheld, ConfirmPush: func(gen uint64) error {
+	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, DnsWithheld: vipHealth.Withheld, Lock: publishLock, CheckTable: func() error {
+		before := portTable()
+		t := before
+		t.Filtered = true
+		return t.Check(before)
+	}, ConfirmPush: func(gen uint64) error {
 		// port_filter is pushed by reconcile.PortFilter, not with UpdateVip, and the
 		// dns nodes publish the set reconcile.DnsVips pushes.
 		return errors.Join(reconcileStatus.ResourceErrorSince("vip", gen), reconcileStatus.ResourceErrorSince(reconcile.PortFilterResource, gen),

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/on-keyday/kscale/dpbroker"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
@@ -25,9 +26,35 @@ type Service struct {
 	// with the net_services, netservice.ACLSource); Diff dry-runs that set, so a
 	// port a service opens is not reported as one the router would remove.
 	ACLs func() []*pbaccess.ResourceOpenPortActionGetResponseDTO
+	// CheckTable refuses a set of open_ports whose ports the l4lbs' port filter could not
+	// hold (l4route.PortTable). Optional.
+	CheckTable func(after []*pbaccess.ResourceOpenPortActionGetResponseDTO) error
+	// Lock, shared with the Services whose ports go into the same table, makes apply's
+	// check and store one step against theirs. Optional.
+	Lock *sync.Mutex
 }
 
 var _ pb.OpenPortServiceServer = (*Service)(nil)
+
+// Apply refuses, before it is stored, a declaration that CheckTable refuses.
+func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceOpenPortActionApplyArgsDTO) (*pbaccess.ResourceOpenPortActionApplyResponseDTO, error) {
+	if s.Lock != nil {
+		s.Lock.Lock()
+		defer s.Lock.Unlock()
+	}
+	if s.CheckTable != nil {
+		after := []*pbaccess.ResourceOpenPortActionGetResponseDTO{{AclName: req.AclName, Ports: req.Ports}}
+		for _, a := range s.Handlers.Desired() {
+			if a.AclName != req.AclName {
+				after = append(after, a)
+			}
+		}
+		if err := s.CheckTable(after); err != nil {
+			return nil, fmt.Errorf("open_port %q: %w", req.AclName, err)
+		}
+	}
+	return s.Handlers.Apply(ctx, req)
+}
 
 // Diff reports, per router node and desired ACL, what the device would change to converge
 // (DesireOpenPort dry run -> ACLDiff add/remove lines). An empty result means every router

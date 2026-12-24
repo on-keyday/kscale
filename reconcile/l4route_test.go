@@ -70,7 +70,7 @@ func TestL4RouteRequestPool(t *testing.T) {
 	}
 	pool := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "svc", Port: "tcp:8443", Node: "net/g1", Nodes: []string{"net/g2", "net/g3", "net/g9"}}
 	var unresolved []string
-	routes := l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil, nil)
+	routes, inc := l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil, nil)
 	if len(routes) != 3 {
 		t.Fatalf("routes = %v", routes)
 	}
@@ -82,11 +82,17 @@ func TestL4RouteRequestPool(t *testing.T) {
 	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "net/g9") {
 		t.Fatalf("unresolved = %q", unresolved)
 	}
+	if inc == nil || inc.Proto != "tcp" || inc.Port != 8443 || inc.Keep != l4route.MaxNodes-3 {
+		t.Fatalf("incomplete = %v, want tcp:8443 with room for the rest of the pool", inc)
+	}
 	full := fingerprint(&pb.DataplaneServiceSetFilteredPortRoutesRequest{Routes: routes})
 
 	delete(cache, "g2.net.dp.system.kscale.local") // g2 stops reporting an address
 	unresolved = nil
-	routes = l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil, nil)
+	routes, inc = l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil, nil)
+	if inc == nil || inc.Keep != l4route.MaxNodes-2 {
+		t.Fatalf("incomplete without g2 = %v", inc)
+	}
 	if len(routes) != 2 || routes[0].Dest.IpAddr != "198.51.100.1" || routes[1].Dest.IpAddr != "198.51.100.3" {
 		t.Fatalf("routes without g2 = %v", routes)
 	}
@@ -94,15 +100,19 @@ func TestL4RouteRequestPool(t *testing.T) {
 		t.Fatal("the fingerprint did not change when a member left")
 	}
 
+	whole := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "whole", Port: "tcp:1", Nodes: []string{"net/g1", "net/g3"}}
+	if routes, inc := l4routeRequest(whole, b, cache, nil, &unresolved, nil, nil, nil); len(routes) != 2 || inc != nil {
+		t.Fatalf("every node resolves: routes %v, incomplete %v", routes, inc)
+	}
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, nil, &unresolved, nil, nil, nil); len(routes) != 0 {
+	if routes, _ := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "down", Port: "udp:9443", Nodes: []string{"net/g9"}}, b, cache, nil, &unresolved, nil, nil, nil); len(routes) != 0 {
 		t.Fatalf("a route with no node resolving pushed %v", routes)
 	}
 	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "down (udp:9443): net/g9") {
 		t.Fatalf("unresolved = %q", unresolved)
 	}
 	unresolved = nil
-	if routes := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, nil, &unresolved, nil, nil, nil); len(routes) != 0 || len(unresolved) != 1 {
+	if routes, _ := l4routeRequest(&pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "bad", Port: "tcp", Node: "net/g1"}, b, cache, nil, &unresolved, nil, nil, nil); len(routes) != 0 || len(unresolved) != 1 {
 		t.Fatalf("bad port: routes %v, unresolved %q", routes, unresolved)
 	}
 }
@@ -142,7 +152,8 @@ func TestL4RouteFromNetService(t *testing.T) {
 		out := map[string][]string{}
 		var unresolved []string
 		for _, it := range src.Desired() {
-			for _, r := range l4routeRequest(it, b, cache, nil, &unresolved, nil, nil, nil) {
+			routes, _ := l4routeRequest(it, b, cache, nil, &unresolved, nil, nil, nil)
+			for _, r := range routes {
 				k := fmt.Sprintf("%s:%d", r.Proto, r.Port)
 				out[k] = append(out[k], r.Dest.IpAddr)
 			}
@@ -376,6 +387,15 @@ func TestPushPortRoutesSourcePolicy(t *testing.T) {
 	if err := pushPortRoutes(t.Context(), c, &pb.DataplaneServiceSetFilteredPortRoutesRequest{Routes: req.Routes}); err != nil || len(c.got) != 3 {
 		t.Fatalf("no policy, old agent: %v, sent %v", err, c.got)
 	}
+	incomplete := &pb.DataplaneServiceSetFilteredPortRoutesRequest{Routes: req.Routes, Incomplete: []*pb.IncompletePort{{Proto: "tcp", Port: 22, Keep: 1}}}
+	c = &routesClient{}
+	if err := pushPortRoutes(t.Context(), c, incomplete); err != nil || c.pushes != 1 || c.got != nil {
+		t.Fatalf("incomplete, new agent: %v, SetPortRoutes %v", err, c.got)
+	}
+	c = &routesClient{old: true}
+	if err := pushPortRoutes(t.Context(), c, incomplete); err != nil || len(c.got) != 3 {
+		t.Fatalf("incomplete, old agent: %v, sent %v", err, c.got)
+	}
 }
 
 // TestL4RouteSourcePolicyPushed: a policy is pushed with its route, also when no node of
@@ -498,7 +518,7 @@ func TestL4RouteStartGate(t *testing.T) {
 		if fail {
 			return fmt.Errorf("no answer")
 		}
-		sent[p.CommonName()] = append(sent[p.CommonName()], fmt.Sprintf("%d routes, %d policies", len(req.Routes), len(req.Policies)))
+		sent[p.CommonName()] = append(sent[p.CommonName()], fmt.Sprintf("%d routes, %d policies, %d incomplete", len(req.Routes), len(req.Policies), len(req.Incomplete)))
 		return nil
 	}
 	start := time.Unix(1000, 0)
@@ -522,7 +542,7 @@ func TestL4RouteStartGate(t *testing.T) {
 	}
 	fail = false
 	store.onChange()
-	if want := map[string][]string{fresh: {"1 routes, 1 policies"}}; !reflect.DeepEqual(sent, want) || gate.StartBlocked(lb) != "" {
+	if want := map[string][]string{fresh: {"1 routes, 1 policies, 1 incomplete"}}; !reflect.DeepEqual(sent, want) || gate.StartBlocked(lb) != "" {
 		t.Fatalf("during the hold: sent %v, want %v; blocked %q", sent, want, gate.StartBlocked(lb))
 	}
 	// Started: it goes on with this control plane's sets, still during the hold.
@@ -536,7 +556,7 @@ func TestL4RouteStartGate(t *testing.T) {
 	b.Add("net", l4Peer(t, g2))
 	cache[g2] = l4Batch(2)
 	store.onChange()
-	if want := "2 routes, 1 policies"; len(sent[fresh]) != 3 || sent[fresh][2] != want || !reflect.DeepEqual(sent[running], []string{want}) {
+	if want := "2 routes, 1 policies, 0 incomplete"; len(sent[fresh]) != 3 || sent[fresh][2] != want || !reflect.DeepEqual(sent[running], []string{want}) {
 		t.Fatalf("after the hold: sent %v", sent)
 	}
 	// A new connection is a new process. The connection counts, not the name: node_run may

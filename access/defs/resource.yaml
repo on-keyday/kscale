@@ -1246,7 +1246,9 @@ resources:
     # hashing on the source address and port, so a flow keeps its node; a member
     # leaving moves only its own flows (the TCP connections moved break) and one
     # joining takes about 1/N of the new ones: each l4lb remembers where its 65536
-    # most recently used TCP flows go, and hashes the others and UDP. At most 128 routes. Upgrade every l4lb before declaring a route with
+    # most recently used TCP flows go, and hashes the others and UDP. At most 128 routes,
+    # together with the ports of the net_services and, once a VIP has port_filter on, of the
+    # open_ports: an apply past that is refused (service/l4route PortTable). Upgrade every l4lb before declaring a route with
     # more than one node: an older l4lb refuses the whole set. A member that does
     # not resolve (not connected, no address) is left out and the rest share the
     # port (a workload or net node, whose datapath runs without its agent, after
@@ -2043,7 +2045,8 @@ resources:
               # forwarded). Not part of UpdateVip: reconcile.PortFilter pushes it
               # with the allowed ports in one SetPortFilter, so the switch and the
               # set reach the l4lb together. Before turning it on, check that the
-              # declarations list every port the VIP serves.
+              # declarations list every port the VIP serves. Refused when those
+              # and the routed ones are more than 128 (see l4_route).
               - name: port_filter
                 type: bool
               # status (observed): why the dns nodes are told not to answer with this

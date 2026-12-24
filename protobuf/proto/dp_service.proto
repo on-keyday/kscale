@@ -336,12 +336,25 @@ message PortSourcePolicy {
     repeated string deny = 4;
 }
 
+// IncompletePort is a (proto, port) for which the control plane does not know the
+// address of every node yet: it has just started. The l4lb adds up to keep of the
+// destinations it had for the port to those in routes, but none in drop: the nodes known
+// not to be up, or to be in maintenance.
+message IncompletePort {
+    string proto = 1; // "tcp" | "udp"
+    uint32 port = 2;
+    uint32 keep = 3;
+    repeated string drop = 4; // IP addresses
+}
+
 // SetFilteredPortRoutes carries an l4lb node's FULL port-route set and the source
 // policies of its ports, applied together. A policy holds for its port even while no
-// route has the port.
+// route has the port. An agent from before incomplete ignores it, and has only what is
+// in routes until the next push.
 message DataplaneServiceSetFilteredPortRoutesRequest {
     repeated PortRoute routes = 1;
     repeated PortSourcePolicy policies = 2;
+    repeated IncompletePort incomplete = 3;
 }
 
 // withheld is empty when the whole set is in force. Otherwise the set is stored, but the
@@ -467,7 +480,7 @@ service DataplaneService {
     // on non-l4lb nodes.
     rpc SetPortRoutes(DataplaneServiceSetPortRoutesRequest) returns (google.protobuf.Empty);
     // SetFilteredPortRoutes is SetPortRoutes for a set in which some port has a source
-    // policy; without one the control plane calls SetPortRoutes. An RPC of its own, not
+    // policy or is incomplete; without either the control plane calls SetPortRoutes. An RPC of its own, not
     // a field there: an older agent would skip the field and open the port to every
     // source. It answers this Unimplemented, and the control plane then sends it the
     // routes without a policy, and for the other ports a route to 0.0.0.0, which every
