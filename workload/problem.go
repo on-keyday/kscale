@@ -24,6 +24,7 @@ type Problem struct {
 	Message string // for people: one line, without secret values (hideValues)
 	// Since is when the area was first seen failing, Failures how many checks in
 	// a row have found it failing since. A change of Reason restarts neither.
+	// AreaDisk keeps no history: when the use was measured, and 1.
 	Since    time.Time
 	Failures int
 }
@@ -33,6 +34,7 @@ const (
 	AreaContainer  = "Container"  // the declared container itself: created and started
 	AreaPodNetwork = "PodNetwork" // its place in the node's datapath (WithNetworkGate)
 	AreaLocalPorts = "LocalPorts" // local_ports (ReportLocalPorts)
+	AreaDisk       = "Disk"       // disk_limit_bytes (diskProblem, which List adds last)
 )
 
 var areaOrder = []string{AreaContainer, AreaPodNetwork, AreaLocalPorts}
@@ -69,6 +71,10 @@ const (
 	ReasonHostRouteFailed = "HostRouteFailed"
 	ReasonHostPortTaken   = "HostPortTaken" // by another container's local_ports
 	ReasonListenFailed    = "ListenFailed"
+
+	// AreaDisk.
+	ReasonQuotaExceeded  = "QuotaExceeded"  // more than disk_limit_bytes
+	ReasonDiskUseUnknown = "DiskUseUnknown" // it could not be measured, or not all of it
 )
 
 // maxProblemMessage caps Problem.Message, in bytes.

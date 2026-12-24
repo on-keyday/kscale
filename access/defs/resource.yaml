@@ -874,7 +874,7 @@ resources:
       command_name: container
       monitor:
           list: "List declared container workloads per node (image, command, restart policy), with the image digest each node runs (images)."
-          get: "Get one declared container workload by name, with how its nodes differ from it (drift) and the image digest each runs (images)."
+          get: "Get one declared container workload by name, with how its nodes differ from it (drift), the image digest each runs (images) and the disk it uses there (disk_usage)."
           diff: "Show actual (CRI) vs desired container drift per workload node — what is really running vs what is declared."
       kind: resource
       rpc_service: true
@@ -1150,6 +1150,22 @@ resources:
               - name: apparmor_profile
                 type: string
                 policy_verbatim: the kernel's name of the profile, compared byte for byte
+              # disk_limit_bytes: how much disk the container's writable layer and the
+              # volumes it can write to may use together (at least 1 MiB; 0 = no limit
+              # declared, the default). A volume that several containers write to counts
+              # in full for each. The node measures this about once a minute and
+              # container diff names a container that uses more, or that could not be
+              # measured. Nothing is stopped and no write is refused. Changing it does
+              # not touch the container. docs/container-disk.md.
+              - name: disk_limit_bytes
+                type: uint64
+              # disk_usage: "<node>: writable layer N, volume V N, ..." in bytes for each
+              # connected node this container targets, as its agent last measured it.
+              # Set by get only (not list, whose answers are compared with each other,
+              # and never stored): service/container/disk.go.
+              - name: disk_usage
+                type: "[]string"
+                readonly: true
       # diff: observed-status / drift on demand. For each connected workload node, ask
       # its actual CRI state (WorkloadService.ListContainers) and compare against the
       # desired container set matching that node — returning human-readable lines for

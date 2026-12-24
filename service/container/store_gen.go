@@ -96,11 +96,13 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		PidsLimit:          req.PidsLimit,
 		RuntimeHandler:     req.RuntimeHandler,
 		ApparmorProfile:    req.ApparmorProfile,
+		DiskLimitBytes:     req.DiskLimitBytes,
 	}
 	if prev != nil {
 		obj.Drift = prev.Drift
 		obj.CapacityNotes = prev.CapacityNotes
 		obj.Images = prev.Images
+		obj.DiskUsage = prev.DiskUsage
 	}
 	h.rev = desiredstate.NextRevision(h.rev)
 	obj.Revision = h.rev
@@ -148,6 +150,8 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceContainerAct
 		PidsLimit:          req.PidsLimit,
 		RuntimeHandler:     req.RuntimeHandler,
 		ApparmorProfile:    req.ApparmorProfile,
+		DiskLimitBytes:     req.DiskLimitBytes,
+		DiskUsage:          obj.DiskUsage,
 	}
 	h.mu.Unlock()
 	h.notify()

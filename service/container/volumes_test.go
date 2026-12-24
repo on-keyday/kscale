@@ -29,17 +29,17 @@ func TestVolumeLines(t *testing.T) {
 	}
 	onNode := func(selector string) bool { return selector == "n1" || selector == "*" }
 	resp := &pb.WorkloadServiceListVolumesResponse{Volumes: []*pb.WorkloadServiceVolume{
-		{Name: "data", UsedBy: []string{"web"}, LastContainer: "web", LastGivenUnixMs: 61000, CreatedUnixMs: 1000},
+		{Name: "data", UsedBy: []string{"web"}, LastContainer: "web", LastGivenUnixMs: 61000, CreatedUnixMs: 1000, UsedBytes: 5, MeasuredAtUnixMs: 1},
 		{Name: "db", LastContainer: "moved", LastGivenUnixMs: 1000},
-		{Name: "gone", Leftover: "/v/.deleted-gone.1", DeleteError: "not permitted"},
+		{Name: "gone", Leftover: "/v/.deleted-gone.1", DeleteError: "not permitted", UsedBytes: 5, MeasuredAtUnixMs: 1, UseError: "E"},
 		{Name: "gone", Leftover: "/v/.deleted-gone.2", Deleting: true},
 		{Name: "link", Problem: "/v/link is not a plain directory (symlink or file)"},
 		{Name: "old", UsedBy: []string{"web (its last healthy declaration)"}},
 	}}
 	want := []string{
-		"n1 data: declared by api, web given to web at 1970-01-01T00:01:01Z created 1970-01-01T00:00:01Z",
+		"n1 data: declared by api, web given to web at 1970-01-01T00:01:01Z created 1970-01-01T00:00:01Z uses 5 bytes",
 		"n1 db: orphaned given to moved at 1970-01-01T00:00:01Z (moved, declared on workload/n2, uses a volume of this name there; this data did not move)",
-		"n1 gone: deleted, but files are left in /v/.deleted-gone.1: not permitted",
+		"n1 gone: deleted, but files are left in /v/.deleted-gone.1: not permitted uses at least 5 (E) bytes",
 		"n1 gone: deleted, its files are being removed from /v/.deleted-gone.2",
 		"n1 link: orphaned (/v/link is not a plain directory (symlink or file))",
 		"n1 old: not declared, but in use on the node by web (its last healthy declaration)",

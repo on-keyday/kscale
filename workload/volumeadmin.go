@@ -63,6 +63,8 @@ type VolumeStatus struct {
 	LastContainer      string
 	LastGiven, Created time.Time
 	Problem            string // why it cannot be mounted
+	// Use is its size, or that of the files that are left of it, as last measured.
+	Use DiskReading
 	// Leftover is where files of the deleted volume Name are ("" = this one is not
 	// deleted); they are being removed (Deleting), or DeleteError says why the last
 	// attempt left some ("" = an agent that stopped in between).
@@ -237,14 +239,14 @@ func (e *Engine) Volumes(ctx context.Context) ([]VolumeStatus, error) {
 		path := filepath.Join(e.volumeRoot, ent.Name())
 		if name, ok := deletedVolume(ent.Name()); ok {
 			why, tried := removals[path]
-			out = append(out, VolumeStatus{Name: name, Leftover: path, Deleting: tried && why == "", DeleteError: why})
+			out = append(out, VolumeStatus{Name: name, Leftover: path, Deleting: tried && why == "", DeleteError: why, Use: e.volumeUse(ent.Name())})
 			continue
 		}
 		if !validVolumeName(ent.Name()) {
 			continue
 		}
 		use := e.volumeUses[ent.Name()]
-		st := VolumeStatus{Name: ent.Name(), UsedBy: users[ent.Name()], LastContainer: use.Container, LastGiven: use.Given, Created: use.Created}
+		st := VolumeStatus{Name: ent.Name(), UsedBy: users[ent.Name()], LastContainer: use.Container, LastGiven: use.Given, Created: use.Created, Use: e.volumeUse(ent.Name())}
 		if !ent.IsDir() {
 			st.Problem = path + " is not a plain directory (symlink or file)"
 		}

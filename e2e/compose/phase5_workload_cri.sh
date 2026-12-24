@@ -8,7 +8,11 @@
 # Needs registry access: the engine pulls busybox from docker.io when absent (in the
 # background; the container starts on the converge its completion kicks) and
 # containerd pulls its pause image for the sandbox. SYSTEM docker only.
+#
+# Also: a container that writes 64 MiB to its root filesystem and 8 MiB to a volume is
+# over its disk_limit_bytes in container diff, runs on, and is within a raised one.
 set -e
+export E2E_WORKLOAD_FLAGS="${E2E_WORKLOAD_FLAGS:-} --disk-interval 5s"
 cd "$(dirname "$0")"
 export DOCKER_HOST=unix:///var/run/docker.sock
 DC="docker compose -p kscale"
@@ -85,6 +89,40 @@ done
 echo "$out"
 if echo "$out" | grep -q ' web: '; then echo "FAIL: web drifted while nocmd failed" >&2; exit 1; fi
 must --resource container --op delete --name nocmd
+
+echo "=== disk_limit_bytes: 64 MiB in the root filesystem and 8 MiB in a volume, 32 MiB allowed ==="
+out=$(cli --resource container --op apply --name disk --node workload/node1 \
+	--image docker.io/library/busybox:1.37 --disk_limit_bytes 32)
+echo "$out" | grep -q 'disk_limit_bytes 32: below' || { echo "FAIL: a disk_limit_bytes of 32 was not refused" >&2; echo "$out" >&2; exit 1; }
+disk_apply() {
+	must --resource container --op apply --name disk --node workload/node1 \
+		--image docker.io/library/busybox:1.37 --restart always --volumes '["diskvol:/v"]' \
+		--command '["sh","-c","dd if=/dev/urandom of=/fill bs=1M count=64 && dd if=/dev/urandom of=/v/fill bs=1M count=8 && cat /proc/sys/kernel/random/uuid >> /v/starts && exec sleep 86400"]' "$@"
+}
+disk_apply --disk_limit_bytes 33554432
+i=0
+until out=$(cli --resource container --op diff) && line=$(echo "$out" | grep ' disk: .*Disk/QuotaExceeded: uses [0-9]* bytes .*volume diskvol ') \
+	&& layer=$(echo "$line" | sed 's/.*(writable layer \([0-9]*\),.*/\1/') && [ "$layer" -ge 67108864 ]; do
+	i=$((i+1)); [ $i -gt 30 ] && { echo "FAIL: container diff does not say that disk is over its limit" >&2; echo "$out" >&2; exit 1; }
+	sleep 3
+done
+echo "$line"
+out=$(cli --resource container --op get --name disk)
+echo "$out" | grep -q "$WL: writable layer $layer, volume diskvol [0-9]*; limit 33554432; measured " || { echo "FAIL: container get has no disk_usage" >&2; echo "$out" >&2; exit 1; }
+vol=$(cli --resource container --op volumes --volume diskvol | sed -n 's/.* uses \([0-9]*\) bytes.*/\1/p')
+[ "${vol:-0}" -ge 8388608 ] && [ "$vol" -lt 16777216 ] || { echo "FAIL: container volumes: diskvol uses '$vol'" >&2; exit 1; }
+cli --resource stats --op scrape-metrics --common_name $WL | grep -qE 'ksdk_workload_container_writable_layer_bytes\{[^}]*disk[^}]*\} [1-9]' || { echo "FAIL: no writable layer in /metrics" >&2; exit 1; }
+disk_apply --disk_limit_bytes 134217728
+out=$(cli --resource container --op diff)
+echo "$out" | grep -q '^ALLOWED' || { echo "FAIL: container diff" >&2; echo "$out" >&2; exit 1; }
+if echo "$out" | grep -q ' disk: '; then echo "FAIL: disk is in container diff within its limit" >&2; echo "$out" >&2; exit 1; fi
+[ "$(ex workloadnode 'wc -l < /volumes/diskvol/starts')" -eq 1 ] || { echo "FAIL: disk was recreated" >&2; exit 1; }
+must --resource container --op delete --name disk
+i=0
+until cli --resource container --op delete-volume --volume diskvol --node workload/node1 | grep -q 'volume diskvol deleted'; do
+	i=$((i+1)); [ $i -gt 20 ] && { echo "FAIL: diskvol not deleted" >&2; exit 1; }
+	sleep 3
+done
 
 echo "=== the volume: listed, kept while web is declared, orphaned after, deleted when told to ==="
 fail() { echo "FAIL: $1" >&2; echo "$out" >&2; exit 1; }

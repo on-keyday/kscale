@@ -270,6 +270,7 @@ func unhashedValues() map[string][2]any {
 		"PeerGroupPorts":     {[]string{"tcp:85:group:workers"}, []string{"tcp:86:group:workers"}},
 		"PeerGroupMembers":   {[]string{"workers:a"}, []string{"workers:b"}},
 		"PidsLimit":          {uint32(64), uint32(128)},
+		"DiskLimitBytes":     {uint64(1 << 20), uint64(2 << 20)},
 	}
 }
 

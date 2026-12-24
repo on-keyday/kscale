@@ -97,6 +97,10 @@ message WorkloadServiceContainerSpec {
     // Name of an AppArmor profile loaded on the node ("kscale-..."), for the
     // container in place of the runtime's default one. "" = the runtime's default.
     string apparmor_profile = 37;
+    // Bytes of disk that the container's writable layer and the volumes it can write to
+    // may use; 0 = no limit declared. The agent compares and reports it (a problem of
+    // area "Disk"), and stops nothing.
+    uint64 disk_limit_bytes = 38;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is
@@ -134,11 +138,21 @@ message WorkloadServiceApplyContainersRequest {
 // A new kind of failure is a new area or reason, not a new field (workload/problem.go
 // has them all): a reader shows ones it does not know as they are.
 message WorkloadServiceContainerProblem {
-    string area = 1; // "Container" | "PodNetwork" | "LocalPorts"
+    string area = 1; // "Container" | "PodNetwork" | "LocalPorts" | "Disk"
     string reason = 2; // for programs: "CreateFailed", "EnvFileFailed", "PodNotFenced", ...
     string message = 3; // for people: one line; no value of an env file or a secret
-    int64 since_unix_ms = 4; // when the area was first seen failing
-    uint32 failures = 5; // checks in a row that found it failing since
+    int64 since_unix_ms = 4; // when the area was first seen failing ("Disk": when the use was measured)
+    uint32 failures = 5; // checks in a row that found it failing since ("Disk": 1)
+}
+
+// VolumeUse is the size of one volume that a container's declaration mounts, as
+// writable_layer_* of ContainerStatus.
+message WorkloadServiceVolumeUse {
+    string name = 1;
+    bool read_only = 2; // the container cannot write to it: not counted for its limit
+    uint64 used_bytes = 3;
+    int64 measured_at_unix_ms = 4;
+    string error = 5;
 }
 
 // ContainerStatus is the observed state of one managed container. A desired
@@ -202,6 +216,13 @@ message WorkloadServiceContainerStatus {
     // from the kernel (from the runtime's record if limits_error says that it could not
     // be read). Else what the runtime has recorded. 0 = no limit.
     int64 pids_limit = 25;
+    // The disk that the container's changes to its root filesystem use, as the agent
+    // last measured it. measured_at 0 = not known: for the reason in error, or, with none,
+    // not yet (or the agent predates the field). With both, used_bytes is a lower bound.
+    uint64 writable_layer_bytes = 26;
+    int64 writable_layer_measured_at_unix_ms = 27;
+    string writable_layer_error = 28;
+    repeated WorkloadServiceVolumeUse volume_use = 29;
 }
 
 message WorkloadServiceListContainersResponse {
@@ -402,6 +423,12 @@ message WorkloadServiceVolume {
     string leftover = 7;
     bool deleting = 8; // leftover: the agent is removing them now
     string delete_error = 9; // leftover: why the last attempt did not remove them all
+    // The disk it uses (leftover: what is left of it), as the agent last measured it.
+    // measured_at 0 = not known: for the reason in use_error, or, with none, not yet (or
+    // the agent predates the field). With both, used_bytes is a lower bound.
+    uint64 used_bytes = 10;
+    int64 measured_at_unix_ms = 11;
+    string use_error = 12;
 }
 
 message WorkloadServiceListVolumesResponse {

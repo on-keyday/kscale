@@ -176,6 +176,10 @@ type Spec struct {
 	// ApparmorProfile names an AppArmor profile loaded on the node, for the container
 	// in place of the runtime's default ("" = that default; apparmor.go).
 	ApparmorProfile string `json:"apparmor_profile,omitempty"`
+	// DiskLimitBytes is how much disk the container's writable layer and the volumes it
+	// can write to may use (0 = no limit declared; disk.go). It is compared, not
+	// enforced. Not part of the spec hash: the runtime is not told.
+	DiskLimitBytes uint64 `json:"disk_limit_bytes,omitempty"`
 }
 
 // Port is one parsed Spec.Ports entry.
@@ -315,6 +319,9 @@ func (s Spec) Validate() error {
 	if err := ValidateLimits(s.CPULimitMillicores, s.MemoryLimitBytes, s.PidsLimit); err != nil {
 		return err
 	}
+	if err := validateDiskLimit(s.DiskLimitBytes); err != nil {
+		return err
+	}
 	if err := validateUpdateDeadline(s); err != nil {
 		return err
 	}
@@ -432,6 +439,10 @@ type Status struct {
 	// Update is where an update with a deadline stands (rollout.go). A desired
 	// container that has one gets a Status even with no container.
 	Update Update
+	// Layer is the size of the container's writable layer, and Volumes that of each
+	// volume its declaration mounts, as last measured (disk.go).
+	Layer   DiskReading
+	Volumes []VolumeUse
 	// Problems are the parts of the declaration that are not in force, and why
 	// (problem.go). A desired container that has one gets a Status even with no
 	// container.
@@ -550,6 +561,8 @@ type Engine struct {
 	// problems is what is not as declared, by name and Problem.Area (problem.go;
 	// guarded by mu).
 	problems map[string]map[string]*problem
+
+	diskState // disk.go
 }
 
 // WithNetworkGate holds every pod-network container between CreateContainer
@@ -1221,6 +1234,13 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 			st.LimitsError = msg
 		}
 		st.Problems = e.problemsOf(name, c.State == criapi.ContainerState_CONTAINER_CREATED, c.State == criapi.ContainerState_CONTAINER_RUNNING)
+		st.Layer = e.layerUse(c.Id)
+		if desired {
+			st.Volumes = e.volumesUse(spec)
+			if p := diskProblem(spec.DiskLimitBytes, c.State == criapi.ContainerState_CONTAINER_RUNNING, st.Layer, st.Volumes, e.now()); p != nil {
+				st.Problems = append(st.Problems, *p)
+			}
+		}
 		out = append(out, st)
 	}
 	for name, spec := range e.desired {
@@ -1232,8 +1252,13 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 			spec = e.effective(spec)
 		}
 		problems := e.problemsOf(name, false, false)
+		// A full disk can be why there is no container: its volumes are there still.
+		vols := e.volumesUse(spec)
+		if p := diskProblem(spec.DiskLimitBytes, false, DiskReading{}, vols, e.now()); p != nil {
+			problems = append(problems, *p)
+		}
 		if pi := e.pullInfo(spec); pi.State != "" || up.State != "" || len(problems) > 0 {
-			out = append(out, Status{Name: name, Image: spec.Image, Pull: pi, Update: up, Problems: problems})
+			out = append(out, Status{Name: name, Image: spec.Image, Pull: pi, Update: up, Volumes: vols, Problems: problems})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -1495,6 +1520,7 @@ func specHash(s Spec) string {
 	// leaving them out keeps every container's hash from before they existed.
 	// ImagePullSecret and its tag say how the image gets to the node: a rotated
 	// registry password restarts nothing.
+	// DiskLimitBytes is only compared with what is used.
 	// UpdateDeadline and Revision say how the update is judged, not what runs.
 	// Unfiltered is absent as well: it is not the declaration's.
 	// The log file (logs.go) is the agent's setting, not the spec's.

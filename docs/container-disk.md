@@ -1,0 +1,74 @@
+# How much disk a container uses, and a limit to compare it with
+
+A container that fills the node's disk stops more than itself: no image can be pulled and
+no container created there any more. The workload agent measures what each container and
+each volume uses, and `container diff` names a container that uses more than it declares:
+
+```
+container apply --name runner --node workload/n1 --image registry.example/runner:1 --volumes '["work:/work"]' --disk_limit_bytes 21474836480
+```
+
+The value is at least 1048576 (1 MiB). 0, the default, declares no limit.
+
+**The limit is not enforced.** No write fails and nothing is stopped. To stop a container
+frees nothing of its volumes, and its writable layer only goes when it is recreated, which
+happens on every restart with `restart: always`. What to do is yours to decide: raise the
+limit, delete files, or declare the container without what fills the disk.
+
+## What counts
+
+- The **writable layer**: what the container changed in its root filesystem. It is gone when
+  the container is recreated. Data that should outlive that belongs in a volume.
+- **Each volume it can write to**, all of it. A volume that several containers write to
+  counts in full for each of them. One mounted `:ro` does not count. The volumes are those of
+  the declaration, also while the container of an earlier one still runs.
+
+Not counted: the image, the logs (rotated, see the agent's `--log-max-size`), `/dev/shm`, and
+the image's own `VOLUME`s that no declared volume covers. What counts is the space taken: a
+sparse file by its blocks, a file with several names once. A file that was deleted but is
+still open is not seen in a volume.
+
+## Reading it
+
+| where | what |
+|---|---|
+| `container diff` | `Disk/QuotaExceeded`: more than the limit, with the parts. `Disk/DiskUseUnknown`: the container runs and has a limit, but not everything could be measured. A container within its limit, or without one, has no line |
+| `container get` | `disk_usage`: one line for each node, with or without a limit |
+| `container volumes` | `uses N bytes` for each volume, also one that nothing uses |
+
+`at least N` means that not all could be looked at, for the reason in brackets. What is there
+is enough to say that a limit is exceeded, but not that it is kept.
+
+A change of the limit is compared with the last measurement at once. It does not touch the
+container.
+
+An agent that does not know `disk_limit_bytes` is not sent the container
+([version-skew.md](version-skew.md)).
+
+## Metrics
+
+On the node's `/metrics`, with the prefix `ksdk_workload_`:
+
+| metric | meaning |
+|---|---|
+| `container_writable_layer_bytes{container}` | no series: not known |
+| `container_writable_layer_measured{container}` | 0: the runtime could not say |
+| `volume_bytes{volume}` | a lower bound while `volume_measured` is 0 |
+| `volume_measured{volume}` | 1 if all of the volume could be looked at |
+| `disk_sampled` | 0: there is no recent measurement, and none of the series above |
+
+## How it is measured
+
+Every `--disk-interval` (default 1m, 0 = never) the agent asks the runtime for the writable
+layers, and walks the files of every volume. It rests at least four times as long as that
+took, so it measures less often when the volumes have many files. It looks at one volume for
+at most 30 seconds. A container can write more than its limit in between.
+
+An agent that does not run as root cannot look into directories that a container's user
+closed to others (mode 0700, as container storage and databases have). Such a volume is
+measured as `at least`, and a container with a limit then has a `DiskUseUnknown` line for as
+long as it is not over it. `CAP_DAC_READ_SEARCH` lets the agent look into them; with it, the
+agent can read every file of the node.
+
+What is on another filesystem mounted in a volume, or in a btrfs subvolume in it, is not
+counted, and the volume is then measured as `at least`.

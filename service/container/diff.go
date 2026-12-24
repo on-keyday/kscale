@@ -84,6 +84,9 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 // update (the agent reports why), one that took a pids limit and did not set it (the
 // agent reads that one from the kernel), or one not yet converged.
 //
+// More disk in use than disk_limit_bytes is such a part too ("Disk/QuotaExceeded"). What a
+// container within its limit uses is not here but in Get (diskLines) and Volumes.
+//
 // An empty result means every workload node is in sync with the desired state. Read-only:
 // it only queries (ListContainers, Features), never applies — the converge loop is what reconciles.
 func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionDiffArgsDTO) (*pbaccess.ResourceContainerActionDiffResponseDTO, error) {
@@ -94,7 +97,7 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceContainerActionD
 const getDriftTimeout = 5 * time.Second
 
 // Get is the declared container and, as drift, Diff's lines about it and
-// the peer groups it lets in that nobody is in (emptyGroups), and as images what each node made it from. A node that does not answer in time has a
+// the peer groups it lets in that nobody is in (emptyGroups), as images what each node made it from, and as disk_usage what it uses there. A node that does not answer in time has a
 // line that says so: the declaration is returned either way.
 func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerActionGetArgsDTO) (*pbaccess.ResourceContainerActionGetResponseDTO, error) {
 	stored, err := s.Handlers.Get(ctx, req)
@@ -107,6 +110,7 @@ func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerAction
 	states := s.askNodes(ctx, req.Name, false)
 	got.Drift = slices.Concat(diffLines(states), s.policyDiff(req.Name), s.emptyGroups(req.Name))
 	got.Images = imageLines(req.Name, states)
+	got.DiskUsage = diskLines(req.Name, states)
 	return &got, nil
 }
 

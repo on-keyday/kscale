@@ -75,6 +75,7 @@ func main() {
 	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has sent no container set this long after startup, run the last set it sent, kept in <data>/"+recordFile+" (which holds the workload_secret values those containers use), and load the pod network's datapath as the control plane last declared it (its dp_object, interface, VIP and l4lb sources, kept in <data>/applied.workload.json) if no connection to the control plane has stayed up by then. The pods' egress is what those containers declare. Peer ports across nodes stay closed until the control plane connects. 0 disables and deletes both files, and with them <data>/"+rolloutFile+" (the last healthy declaration of each container, secret values included): an update_deadline then has nothing to roll back to after an agent restart")
 	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a container set or datapath the control plane last confirmed longer ago than this (0 = no limit)")
 	usageInterval := fs.Duration("usage-interval", 15*time.Second, "how often the containers' CPU and memory use, throttling, OOM kills and OOM score are measured for /metrics (docs/container-usage.md); 0 = never")
+	diskInterval := fs.Duration("disk-interval", time.Minute, "how often the containers' writable layers and the volumes are measured, for container get, container volumes, /metrics and disk_limit_bytes (docs/container-disk.md). Longer after a pass that took long: a pass walks every file of every volume, up to 30s for each volume; 0 = never")
 	gcPolicy := workload.DefaultImageGCPolicy
 	fs.DurationVar(&gcPolicy.Interval, "image-gc-interval", gcPolicy.Interval, "how often to look whether the filesystem of the container images is nearly full, and then remove images that nothing uses or declares (docs/container-image-gc.md); 0 = never")
 	fs.IntVar(&gcPolicy.HighPercent, "image-gc-high-percent", gcPolicy.HighPercent, "remove unused images once this much of that filesystem is in use")
@@ -230,6 +231,15 @@ func main() {
 	}
 
 	// Likewise.
+	var disk *workload.DiskMeter
+	if *diskInterval > 0 {
+		diskClient := cri.NewClient(*criSocket, logger)
+		diskClient.SetReceiveTimeout(10 * time.Second)
+		disk = workload.NewDiskMeter(engine, diskClient, *diskInterval, logger)
+		safe.Go(logger, "workload-disk", func() { disk.Run(ctx) })
+	}
+
+	// Likewise.
 	infoClient := cri.NewClient(*criSocket, logger)
 	infoClient.SetReceiveTimeout(10 * time.Second)
 	runtimeInfo := workload.NewRuntimeInfo(infoClient, logger)
@@ -250,7 +260,7 @@ func main() {
 
 	lc := stat.NewAppLifecycle()
 	lc.SetRunning() // operational from boot — the converge loop runs immediately (no start gate)
-	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo}
+	hooks := &workloadHooks{logger: logger, promMetrics: &stat.PromMetrics{}, lc: lc, dp: dp, objects: objects, usage: usage, disk: disk, imageGC: imageGC, guards: guards, runtimeInfo: runtimeInfo}
 	// conns numbers the connections to the control plane: RegisterExtra runs once
 	// per connection, after the previous one has ended (workload.PushOrder.Conn).
 	var conns atomic.Uint64
@@ -780,6 +790,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		PidsLimit:          c.PidsLimit,
 		RuntimeHandler:     c.RuntimeHandler,
 		ApparmorProfile:    c.ApparmorProfile,
+		DiskLimitBytes:     c.DiskLimitBytes,
 	}
 }
 
@@ -859,6 +870,15 @@ func (s *workloadService) ListContainers(ctx context.Context, _ *wkt.Empty) (*pb
 			LimitsError:      st.LimitsError,
 
 			RestartCount: uint32(st.Restarts),
+
+			WritableLayerBytes:            st.Layer.Bytes,
+			WritableLayerMeasuredAtUnixMs: unixMs(st.Layer.At),
+			WritableLayerError:            st.Layer.Error,
+		}
+		for _, v := range st.Volumes {
+			cs.VolumeUse = append(cs.VolumeUse, &pb.WorkloadServiceVolumeUse{
+				Name: v.Name, ReadOnly: v.ReadOnly, UsedBytes: v.Bytes, MeasuredAtUnixMs: unixMs(v.At), Error: v.Error,
+			})
 		}
 		if !st.Pull.RetryAt.IsZero() {
 			cs.PullRetryAtUnixMs = st.Pull.RetryAt.UnixMilli()
@@ -957,23 +977,26 @@ func (s *workloadService) FindEgressSessions(ctx context.Context, req *pb.Worklo
 	return resp, nil
 }
 
+// unixMs is t on the wire, where 0 is no time.
+func unixMs(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
 // ListVolumes reports the volumes on this node.
 func (s *workloadService) ListVolumes(ctx context.Context, _ *wkt.Empty) (*pb.WorkloadServiceListVolumesResponse, error) {
 	vols, err := s.engine.Volumes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ms := func(t time.Time) int64 {
-		if t.IsZero() {
-			return 0
-		}
-		return t.UnixMilli()
-	}
 	resp := &pb.WorkloadServiceListVolumesResponse{}
 	for _, v := range vols {
 		resp.Volumes = append(resp.Volumes, &pb.WorkloadServiceVolume{
-			Name: v.Name, UsedBy: v.UsedBy, LastContainer: v.LastContainer, LastGivenUnixMs: ms(v.LastGiven), CreatedUnixMs: ms(v.Created),
+			Name: v.Name, UsedBy: v.UsedBy, LastContainer: v.LastContainer, LastGivenUnixMs: unixMs(v.LastGiven), CreatedUnixMs: unixMs(v.Created),
 			Problem: v.Problem, Leftover: v.Leftover, Deleting: v.Deleting, DeleteError: v.DeleteError,
+			UsedBytes: v.Use.Bytes, MeasuredAtUnixMs: unixMs(v.Use.At), UseError: v.Use.Error,
 		})
 	}
 	return resp, nil
@@ -1011,6 +1034,8 @@ type workloadHooks struct {
 	lc *stat.AppLifecycle
 	// usage measures the containers (nil = --usage-interval 0).
 	usage *workload.UsageCollector
+	// disk measures the writable layers and the volumes (nil = --disk-interval 0).
+	disk *workload.DiskMeter
 	// imageGC removes unused images (nil = --image-gc-interval 0).
 	imageGC *workload.ImageGC
 	// guards looks for pods without the CNI plugin's guard.
@@ -1078,6 +1103,9 @@ func (h *workloadHooks) MetricsCollectors() []prometheus.Collector {
 	var out []prometheus.Collector
 	if h.usage != nil {
 		out = append(out, h.usage)
+	}
+	if h.disk != nil {
+		out = append(out, h.disk)
 	}
 	if h.imageGC != nil {
 		out = append(out, h.imageGC)

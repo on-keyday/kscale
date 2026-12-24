@@ -203,6 +203,13 @@ func DispatchContainer(ctx context.Context, c pb.ContainerServiceClient, action 
 		}
 		dto.RuntimeHandler = args["runtime_handler"]
 		dto.ApparmorProfile = args["apparmor_profile"]
+		if v, ok := args["disk_limit_bytes"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg disk_limit_bytes: %w", err)
+			}
+			dto.DiskLimitBytes = uint64(n)
+		}
 		resp, err := c.Apply(ctx, dto)
 		if err != nil {
 			return "", err

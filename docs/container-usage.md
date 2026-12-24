@@ -21,6 +21,8 @@ Every series has the labels `instance` (the node) and, but for `usage_sampled`,
 | `usage_measured{part}` | | 1 if the last sample has the whole part, else 0 |
 | `usage_sampled` | | 1 if the node's last sample is recent and the runtime could list its containers, else 0 |
 
+Disk use has metrics of its own: [container-disk.md](container-disk.md).
+
 ## Reading them
 
 - **A missing series is not 0.** A value that could not be read has no series, and

@@ -85,7 +85,7 @@ func (s *Service) beginDelete(v volumeOnNode) (done func(), err error) {
 // Volumes lists the volumes of the connected workload nodes (WorkloadService.ListVolumes),
 // one line each:
 //
-//	<node> <volume>: declared by <container>, ... [given to <container> at T] [created T]
+//	<node> <volume>: declared by <container>, ... [given to <container> at T] [created T] [uses N bytes]
 //	<node> <volume>: not declared, but in use on the node by <what>, ...
 //	<node> <volume>: orphaned [...] [(<container>, declared on <selector>, uses a volume of this name there; this data did not move)]
 //	<node> <volume>: deleted, but files are left in <directory>: <why>
@@ -175,7 +175,7 @@ func volumeLines(node, only string, desired []*pbaccess.ResourceContainerActionG
 			default:
 				line += fmt.Sprintf("deleted, but files are left in %s: %s", v.Leftover, cmp.Or(v.DeleteError, "the agent stopped while it removed them"))
 			}
-			lines = append(lines, printable(line))
+			lines = append(lines, printable(line+useNote(v)))
 			continue
 		}
 		here, elsewhere := volumeUsers(desired, onNode, v.Name)
@@ -193,6 +193,7 @@ func volumeLines(node, only string, desired []*pbaccess.ResourceContainerActionG
 		if v.CreatedUnixMs != 0 {
 			line += " created " + dropTime(v.CreatedUnixMs)
 		}
+		line += useNote(v)
 		if v.Problem != "" {
 			line += " (" + v.Problem + ")"
 		}

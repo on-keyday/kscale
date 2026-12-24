@@ -266,6 +266,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO, group
 		PeerGroupPorts:     peerGroupPorts,
 		PeerGroupMembers:   peerGroupMembers,
 		PidsLimit:          item.PidsLimit,
+		DiskLimitBytes:     item.DiskLimitBytes,
 		RuntimeHandler:     item.RuntimeHandler,
 		ApparmorProfile:    item.ApparmorProfile,
 	}

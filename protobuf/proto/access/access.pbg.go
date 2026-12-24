@@ -5615,6 +5615,7 @@ type ResourceContainerActionApplyArgsDTO struct {
 	PidsLimit          uint32   `json:"pids_limit,omitempty"`
 	RuntimeHandler     string   `json:"runtime_handler,omitempty"`
 	ApparmorProfile    string   `json:"apparmor_profile,omitempty"`
+	DiskLimitBytes     uint64   `json:"disk_limit_bytes,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
@@ -5920,6 +5921,12 @@ func (p *ResourceContainerActionApplyArgsDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6229,6 +6236,12 @@ func (p *ResourceContainerActionApplyArgsDTO) ReadBuffer(data *bytes.Reader) err
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6535,6 +6548,12 @@ func (p *ResourceContainerActionApplyArgsDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 39:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
 		default:
 			// skip unknown
 		}
@@ -6890,6 +6909,14 @@ func (p *ResourceContainerActionApplyArgsDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(39)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -7235,6 +7262,14 @@ func (p *ResourceContainerActionApplyArgsDTO) EncodeBuffer(w *bytes.Buffer) erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
 		field.SetValueData([]byte(p.ApparmorProfile))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(39)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -7658,6 +7693,16 @@ func (p *ResourceContainerActionApplyArgsDTO) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
 		field.SetValueData([]byte(p.ApparmorProfile))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(39)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -39978,6 +40023,8 @@ type ResourceContainerActionApplyResponseDTO struct {
 	PidsLimit          uint32   `json:"pids_limit,omitempty"`
 	RuntimeHandler     string   `json:"runtime_handler,omitempty"`
 	ApparmorProfile    string   `json:"apparmor_profile,omitempty"`
+	DiskLimitBytes     uint64   `json:"disk_limit_bytes,omitempty"`
+	DiskUsage          []string `json:"disk_usage,omitempty"`
 }
 
 func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
@@ -40327,6 +40374,22 @@ func (p *ResourceContainerActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
+		case 44:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsage unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsage = append(p.DiskUsage, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -40680,6 +40743,22 @@ func (p *ResourceContainerActionApplyResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
+		case 44:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsage unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsage = append(p.DiskUsage, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -41030,6 +41109,22 @@ func (p *ResourceContainerActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 43:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
+		case 44:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsage unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsage = append(p.DiskUsage, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -41416,6 +41511,23 @@ func (p *ResourceContainerActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(43)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(44)
+	for _, v := range p.DiskUsage {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -41792,6 +41904,23 @@ func (p *ResourceContainerActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
 		field.SetValueData([]byte(p.ApparmorProfile))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(43)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(44)
+	for _, v := range p.DiskUsage {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -42254,6 +42383,27 @@ func (p *ResourceContainerActionApplyResponseDTO) Append(w []byte) ([]byte, erro
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
 		field.SetValueData([]byte(p.ApparmorProfile))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(43)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(44)
+	for _, v := range p.DiskUsage {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -42910,6 +43060,8 @@ type ResourceContainerActionGetResponseDTO struct {
 	PidsLimit          uint32   `json:"pids_limit,omitempty"`
 	RuntimeHandler     string   `json:"runtime_handler,omitempty"`
 	ApparmorProfile    string   `json:"apparmor_profile,omitempty"`
+	DiskLimitBytes     uint64   `json:"disk_limit_bytes,omitempty"`
+	DiskUsage          []string `json:"disk_usage,omitempty"`
 }
 
 func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
@@ -43239,6 +43391,22 @@ func (p *ResourceContainerActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
+		case 42:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsage unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsage = append(p.DiskUsage, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -43572,6 +43740,22 @@ func (p *ResourceContainerActionGetResponseDTO) ReadBuffer(data *bytes.Reader) e
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
+		case 42:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsage unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsage = append(p.DiskUsage, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -43902,6 +44086,22 @@ func (p *ResourceContainerActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field ApparmorProfile unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.ApparmorProfile = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 41:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field DiskLimitBytes unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			p.DiskLimitBytes = uint64((*val).Value)
+		case 42:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field DiskUsage unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.DiskUsage = append(p.DiskUsage, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -44270,6 +44470,23 @@ func (p *ResourceContainerActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(41)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(42)
+	for _, v := range p.DiskUsage {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -44628,6 +44845,23 @@ func (p *ResourceContainerActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) er
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
 		field.SetValueData([]byte(p.ApparmorProfile))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(42)
+	for _, v := range p.DiskUsage {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -45068,6 +45302,27 @@ func (p *ResourceContainerActionGetResponseDTO) Append(w []byte) ([]byte, error)
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.ApparmorProfile))})
 		field.SetValueData([]byte(p.ApparmorProfile))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(41)
+	if p.DiskLimitBytes != 0 {
+		field.Tag.SetType(wire.WireType_Varint)
+		field.SetValueVi(wire.Varint{Value: uint64(p.DiskLimitBytes)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(42)
+	for _, v := range p.DiskUsage {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
