@@ -89,13 +89,13 @@ struct stat_counters { /* go:Add,String */
   uint64_t rx_packet_total; // HELP Number of packets received against known VIPs.
   uint64_t rx_total_size; // HELP Total size of packets received against known VIPs.
 
-  uint64_t too_short_packet_total; // HELP Number of packets dropped due to being too short.
-  uint64_t non_ipv4_packet_total; // HELP Number of packets dropped due to their IP protocol version not v4.
-  uint64_t non_ipv6_packet_total; // HELP Number of packets dropped due to their IP protocol version not v6.
-  uint64_t ip_option_packet_total; // HELP Number of packets dropped due to their IP header having options. (currently not supported)
-  uint64_t non_supported_proto_packet_total; // HELP Number of packets whose protocol is not balanced: dropped when sent to the IPv6 VIP (extension headers and fragments included), passed to the kernel when sent to the IPv4 VIP or not IP.
+  uint64_t too_short_packet_total; // HELP Number of packets too short for the headers they need: dropped when sent to a VIP, passed to the kernel when cut before the end of the IP header.
+  uint64_t non_ipv4_packet_total; // HELP Number of packets passed to the kernel because their IP header does not say version 4.
+  uint64_t non_ipv6_packet_total; // HELP Number of packets passed to the kernel because their IP header does not say version 6.
+  uint64_t ip_option_packet_total; // HELP Number of packets to the IPv4 VIP dropped because their IP header has options. (not supported)
+  uint64_t non_supported_proto_packet_total; // HELP Number of packets whose protocol is not balanced: dropped when sent to a VIP (IPv6 extension headers and fragments included), passed to the kernel when not IP.
   uint64_t arp_packet_total; // HELP Number of ARP packets received.
-  uint64_t no_vip_match_total; // HELP Number of packets dropped due to their dest IP address not matching any known VIP.
+  uint64_t no_vip_match_total; // HELP Number of packets passed to the kernel because their dest IP address is not a VIP.
   uint64_t failed_adjust_head_total; // HELP Number of xdp_adjust_head failures.
   uint64_t failed_adjust_tail_total; // HELP Number of xdp_adjust_tail failures.
   uint64_t tcp_packet_total; // HELP Number of TCP packets received.
@@ -114,7 +114,7 @@ struct stat_counters { /* go:Add,String */
   uint64_t tcp_no_flag_packet_total; // HELP Number of TCP packets received without any flags.
   uint64_t udp_packet_total; // HELP Number of UDP packets received.  
 
-  uint64_t quiclb_no_dest_port_match_total; // HELP Number of QUIC-LB packets received without matching destination port.
+  uint64_t quiclb_no_dest_port_match_total; // HELP Number of UDP packets to a VIP dropped because their port has no route and is not the QUIC port, if one is set.
   uint64_t quiclb_short_packet_total; // HELP Number of QUIC-LB short packets received.
   uint64_t quiclb_long_packet_total; // HELP Number of QUIC-LB long packets received.
   uint64_t quiclb_initial_routing_packet_total; // HELP Number of QUIC-LB initial routing packets received.
@@ -1813,6 +1813,10 @@ __always_inline void detect_quic_packet_type(struct quic_long_packet* pkt,struct
   }
 }
 
+// handle_transport picks the destination of a packet to the VIP that is not ICMP and
+// returns XDP_TX, or drops it. It never returns XDP_PASS: the kernel has no VIP, so it
+// could only route the packet back to the router; and a kernel that does have the VIP
+// would get what the port filter has not checked.
 __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,struct destination_entry** dest,void* next_ptr,uint8_t* src_addr,const uint8_t* vip16,size_t sizeofLinkNetwork,uint8_t protocol, struct lb_config* config,struct stat_counters* c) {
   const void* data = (void*)(uint64_t)ctx->data;
   const void* data_end = (void*)(uint64_t)ctx->data_end;
@@ -1826,7 +1830,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       if(data + sizeofLinkNetwork +
             sizeof(struct tcphdr) > data_end) {
         ++c->too_short_packet_total;
-        EXIT(XDP_PASS);
+        EXIT(XDP_DROP);
       }
 
       struct tcphdr* tcp = (struct tcphdr*)(next_ptr);
@@ -1886,7 +1890,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       } else {
         debugk("ASSERTION FAILURE: ether_type %x is not supported", ether_type);
         ++c->non_supported_proto_packet_total;
-        EXIT(XDP_PASS);
+        EXIT(XDP_DROP);
       }
 
       // A port route sends this (VIP, tcp, port) to its node (or a node of its
@@ -1915,7 +1919,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
 
       if(data + sizeofLinkNetwork + sizeof(struct udphdr) > data_end) {
         ++c->too_short_packet_total;
-        EXIT(XDP_PASS);
+        EXIT(XDP_DROP);
       }
       struct udphdr* udp = (struct udphdr*)(next_ptr);
 
@@ -1936,14 +1940,15 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
       if(data + sizeofLinkNetwork +
             sizeof(struct udphdr) + 1 /*for QUIC first byte*/ > data_end) {
         ++c->too_short_packet_total;
-        EXIT(XDP_PASS);
+        EXIT(XDP_DROP);
       }
 
       // QUIC fixed bitとして0x40というのがあるがあれはgrease拡張等で自由に反転できてしまうため
       // 判定として信用しちゃだめだと思われる see https://datatracker.ietf.org/doc/html/rfc9287
       if(config->quic_dest_port != 0) {
         if(udp->dest != config->quic_dest_port) {
-          EXIT(XDP_PASS);
+          ++c->quiclb_no_dest_port_match_total;
+          EXIT(XDP_DROP);
         }
       }
       const char* quic_first_byte = (const char*)(udp + 1);
@@ -1955,7 +1960,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
         if(data + sizeofLinkNetwork +
               sizeof(struct udphdr) + sizeof(struct quic_long_packet) + 1 > data_end) {
           ++c->quiclb_too_short_long_packet_total;
-          EXIT(XDP_PASS);
+          EXIT(XDP_DROP);
         }
 
         struct quic_long_packet* quic = (struct quic_long_packet*)(udp + 1);
@@ -1964,7 +1969,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
           if(quic->dst_conn_id_len == 0) {
             // This is a connection ID rotation packet, which we do not support.
             ++c->quiclb_no_connection_id_total;
-            EXIT(XDP_PASS);
+            EXIT(XDP_DROP);
           }
           uint32_t server_id = hash_server_id(config, src_addr, ntohs(udp->source), ((const uint8_t*)(quic+1))[0]) + 1;
           *dest = handle_initial(server_id, config, c, "long");
@@ -1976,7 +1981,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
           if(data + sizeofLinkNetwork +
               sizeof(struct udphdr) + sizeof(struct quic_long_packet) + sizeof(struct quiclb_connection_id) > data_end) {
             ++c->quiclb_too_short_long_packet_total;
-            EXIT(XDP_PASS);
+            EXIT(XDP_DROP);
           }
           struct quiclb_connection_id* conn_id =
               (struct quiclb_connection_id*)(quic + 1);
@@ -1992,7 +1997,7 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
         if(data + sizeofLinkNetwork +
               sizeof(struct udphdr) + sizeof(struct quic_short_packet) + sizeof(struct quiclb_connection_id) > data_end) {
           ++c->too_short_packet_total;
-          EXIT(XDP_PASS);
+          EXIT(XDP_DROP);
         }
 
         struct quic_short_packet* quic = (struct quic_short_packet*)(udp + 1);
@@ -2014,8 +2019,11 @@ __always_inline int handle_transport(struct xdp_md* ctx,uint16_t ether_type,stru
               is_long_header ? "long" : "short");
       }
   } else {
+    // Another protocol. For IPv6 also an extension header (a fragment has one),
+    // whatever is behind it: the headers are not walked to TCP or UDP, a later
+    // fragment has no ports, and netdp takes none of these packets for a pod.
     ++c->non_supported_proto_packet_total;
-    EXIT(XDP_PASS);
+    EXIT(XDP_DROP);
   }
   return XDP_TX;
 }
@@ -2522,18 +2530,12 @@ int lb_main(struct xdp_md* ctx) {
       bool pure_syn = plain_ip && is_pure_syn(ip + 1, data_end, ip->protocol);
       count_src_ip((uint8_t*)&ip->saddr, 4, ip->protocol,dest_port, pure_syn);
 
-      // Check if the packet is IPv4, has no IP options, is destined to the VIP,
-      // and is a TCP packet.
       if (ip->version != 0x4) {
         ++c->non_ipv4_packet_total;
         EXIT(XDP_PASS);
       }
-      if (ip->ihl != 0x5) {
-        ++c->ip_option_packet_total;
-        EXIT(XDP_PASS);
-      }
       if (config->vip_address == 0 || ip->daddr != config->vip_address) {
-        int bfd = bfd_answer(eth, ip, data_end);
+        int bfd = ip->ihl == 5 ? bfd_answer(eth, ip, data_end) : -1;
         if (bfd >= 0) {
           EXIT(bfd);
         }
@@ -2543,14 +2545,14 @@ int lb_main(struct xdp_md* ctx) {
 
       // What a VIP-bound UDP datagram's QUIC long header says, counted before
       // anything below drops or routes it. A non-first fragment has no UDP
-      // header.
-      if (ip->protocol == IPPROTO_UDP && (ip->frag_off & htons(IP_OFFMASK)) == 0 &&
+      // header, and with IP options it is not where it is looked for.
+      if (ip->ihl == 5 && ip->protocol == IPPROTO_UDP && (ip->frag_off & htons(IP_OFFMASK)) == 0 &&
           (void*)(ip + 1) + sizeof(struct udphdr) <= data_end) {
         count_quic_long((const uint8_t*)&ip->saddr, false, (const struct udphdr*)(ip + 1), data_end);
       }
 
       // A declared source block drops what it covers that is bound for the
-      // VIP, whatever the protocol (IPv4 with options has passed above). Only
+      // VIP, whatever the protocol, with IP options or without. Only
       // VIP-destined packets: traffic to the node's own address (its
       // management, the control plane's connection) has passed above, so a
       // block cannot cut this node off. The source was still counted
@@ -2559,11 +2561,18 @@ int lb_main(struct xdp_md* ctx) {
         EXIT(XDP_DROP);
       }
 
+      // With IP options (or a header length below the least): dropped. What follows
+      // expects the transport header right behind the 20 bytes, and so does netdp.
+      if (ip->ihl != 5) {
+        ++c->ip_option_packet_total;
+        EXIT(XDP_DROP);
+      }
+
       // VIP-destined ICMPv4. An echo request is answered here (echo-reply mode) or
       // dropped: the VIP is not assigned on this host, so passing it to the kernel
       // would just be a wasted round-trip to the same no-response. A Fragmentation
       // Needed is encapsulated to the destination whose connection it is about.
-      // Handled apart from handle_transport, which is TCP/UDP-only.
+      // Handled apart from handle_transport, which balances TCP and UDP only.
       if (ip->protocol == IPPROTO_ICMP) {
         if (data + sizeof(struct ethhdr) + sizeof(struct iphdr) + sizeof(struct icmphdr) > data_end) {
           ++c->too_short_packet_total;
@@ -2682,15 +2691,6 @@ int lb_main(struct xdp_md* ctx) {
         total_len = ntohs(ipv6->payload_len) + sizeof(struct ipv6hdr);
         inner_v6 = true;
         goto encap;
-      }
-
-      // Another protocol, or an extension header (a fragment has one), whatever is
-      // behind it: dropped. The kernel has no VIP, so it could only route the packet
-      // back to the router. The headers are not walked to TCP or UDP: a later fragment
-      // has no ports, and netdp takes none of these packets for a pod.
-      if (ipv6->nexthdr != IPPROTO_TCP && ipv6->nexthdr != IPPROTO_UDP) {
-        ++c->non_supported_proto_packet_total;
-        EXIT(XDP_DROP);
       }
 
       int err = handle_transport(ctx, htons(ETH_P_IPV6), &dest, ipv6 + 1, (uint8_t*)&ipv6->saddr, config->vipv6_address, sizeof(struct ethhdr) + sizeof(struct ipv6hdr), ipv6->nexthdr, config, c);

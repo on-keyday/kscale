@@ -37,8 +37,9 @@ type bfdPkt struct {
 	ttl      uint8
 	port     uint16
 	flags    layers.IPv4Flag
-	trailer  int // bytes in the datagram behind the BFD packet
-	cut      int // bytes cut off the end of the frame
+	options  bool // IP options that read as a UDP header to the BFD port
+	trailer  int  // bytes in the datagram behind the BFD packet
+	cut      int  // bytes cut off the end of the frame
 }
 
 // bfdLB is the program with a BFD session, and the router's side of it.
@@ -95,6 +96,9 @@ func (b *bfdLB) frame(p bfdPkt) []byte {
 		p.port = 3784
 	}
 	ip := &layers.IPv4{SrcIP: p.src.AsSlice(), DstIP: p.dst.AsSlice(), Version: 4, TTL: p.ttl, Protocol: layers.IPProtocolUDP, Flags: p.flags}
+	if p.options {
+		ip.Options = []layers.IPv4Option{{OptionType: 1}, {OptionType: 1}, {OptionType: 1}, {OptionType: 1}}
+	}
 	udp := &layers.UDP{SrcPort: 50000, DstPort: layers.UDPPort(p.port)}
 	_ = udp.SetNetworkLayerForChecksum(ip)
 	buf := gopacket.NewSerializeBuffer()
@@ -102,6 +106,9 @@ func (b *bfdLB) frame(p bfdPkt) []byte {
 		&layers.Ethernet{SrcMAC: bfdMAC, DstMAC: b.cfg.Dests[0].HardwareAddr, EthernetType: layers.EthernetTypeIPv4},
 		ip, udp, gopacket.Payload(append(c.MustEncodeCopy(nil), make([]byte, p.trailer)...))); err != nil {
 		b.t.Fatal(err)
+	}
+	if p.options {
+		binary.BigEndian.PutUint16(buf.Bytes()[14+20+2:], p.port)
 	}
 	return buf.Bytes()[:len(buf.Bytes())-p.cut]
 }
@@ -284,6 +291,7 @@ func TestL4LBBFDDiscards(t *testing.T) {
 		"to another one": {sta: wire.State_Down, dst: netip.MustParseAddr("198.51.100.3")},
 		"another port":   {sta: wire.State_Down, port: 3785},
 		"a fragment":     {sta: wire.State_Down, flags: layers.IPv4MoreFragments},
+		"IP options":     {sta: wire.State_Down, options: true},
 	} {
 		if ret, _ := b.send(p); ret != XDP_PASS {
 			t.Errorf("%s: verdict %s, want XDP_PASS", name, XdpRetValToString(ret))

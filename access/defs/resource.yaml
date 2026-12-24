@@ -1404,9 +1404,9 @@ resources:
                     - name: entries
                       type: "[]string"
     # source_block: drop VIP-destined packets from one source prefix in the
-    # l4lb's XDP until an expiry (IPv6, and IPv4 without IP options; any
-    # protocol) — the place a scanner or an attacker found by
-    # observation (and later a popcache wasm verdict) is cut off at the entrance.
+    # l4lb's XDP until an expiry (both families, any protocol) — the place a
+    # scanner or an attacker found by observation (and later a popcache wasm
+    # verdict) is cut off at the entrance.
     # Keyed by prefix ("203.0.113.0/24", "2001:db8::/48"; a bare address is /32 or
     # /128; stored in canonical masked form, so re-applying a prefix updates its
     # expiry and reason). expires_at is required: an RFC 3339 time, or a duration

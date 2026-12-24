@@ -418,25 +418,25 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_rx_total_size", "Total size of packets received against known VIPs.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfRxTotalSize), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_too_short_packet_total", "Number of packets dropped due to being too short.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfTooShortPacketTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_too_short_packet_total", "Number of packets too short for the headers they need: dropped when sent to a VIP, passed to the kernel when cut before the end of the IP header.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfTooShortPacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_non_ipv4_packet_total", "Number of packets dropped due to their IP protocol version not v4.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNonIpv4PacketTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_non_ipv4_packet_total", "Number of packets passed to the kernel because their IP header does not say version 4.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNonIpv4PacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_non_ipv6_packet_total", "Number of packets dropped due to their IP protocol version not v6.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNonIpv6PacketTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_non_ipv6_packet_total", "Number of packets passed to the kernel because their IP header does not say version 6.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNonIpv6PacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_ip_option_packet_total", "Number of packets dropped due to their IP header having options. (currently not supported)", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIpOptionPacketTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_ip_option_packet_total", "Number of packets to the IPv4 VIP dropped because their IP header has options. (not supported)", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfIpOptionPacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_non_supported_proto_packet_total", "Number of packets whose protocol is not balanced: dropped when sent to the IPv6 VIP (extension headers and fragments included), passed to the kernel when sent to the IPv4 VIP or not IP.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNonSupportedProtoPacketTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_non_supported_proto_packet_total", "Number of packets whose protocol is not balanced: dropped when sent to a VIP (IPv6 extension headers and fragments included), passed to the kernel when not IP.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNonSupportedProtoPacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_arp_packet_total", "Number of ARP packets received.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfArpPacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_no_vip_match_total", "Number of packets dropped due to their dest IP address not matching any known VIP.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNoVipMatchTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_no_vip_match_total", "Number of packets passed to the kernel because their dest IP address is not a VIP.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfNoVipMatchTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_failed_adjust_head_total", "Number of xdp_adjust_head failures.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfFailedAdjustHeadTotal), s.CommonName)
@@ -490,7 +490,7 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_udp_packet_total", "Number of UDP packets received.  ", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfUdpPacketTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_quiclb_no_dest_port_match_total", "Number of QUIC-LB packets received without matching destination port.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfQuiclbNoDestPortMatchTotal), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_quiclb_no_dest_port_match_total", "Number of UDP packets to a VIP dropped because their port has no route and is not the QUIC port, if one is set.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfQuiclbNoDestPortMatchTotal), s.CommonName)
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_quiclb_short_packet_total", "Number of QUIC-LB short packets received.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.L4lbEbpfQuiclbShortPacketTotal), s.CommonName)

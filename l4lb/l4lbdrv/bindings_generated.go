@@ -33,8 +33,8 @@ const (
 	SOURCE_POLICY_DROP_TCP       = 0      // ../c/lb.c:446
 	SOURCE_POLICY_DROP_UDP       = 1      // ../c/lb.c:447
 	POOL_FLOW_MAP_SIZE           = 65536  // ../c/lb.c:581
-	IP_KEY_FAMILY_IPV4           = 0      // ../c/lb.c:1477
-	IP_KEY_FAMILY_IPV6           = 1      // ../c/lb.c:1478
+	IP_KEY_FAMILY_IPV4           = 0      // ../c/lb.c:1538
+	IP_KEY_FAMILY_IPV6           = 1      // ../c/lb.c:1539
 )
 
 type StatCounters struct { // ../c/lb.c:86
@@ -816,13 +816,13 @@ func TestDecryptAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type IpKeyT struct { // ../c/lb.c:1480
+type IpKeyT struct { // ../c/lb.c:1541
 	_          structs.HostLayout
-	Family     uint8    // ../c/lb.c:1481
-	Protocol   uint8    // ../c/lb.c:1482
-	DestPort   uint16   // ../c/lb.c:1483
-	Pad        uint32   // ../c/lb.c:1484
-	AddrPrefix [8]uint8 // ../c/lb.c:1485
+	Family     uint8    // ../c/lb.c:1542
+	Protocol   uint8    // ../c/lb.c:1543
+	DestPort   uint16   // ../c/lb.c:1544
+	Pad        uint32   // ../c/lb.c:1545
+	AddrPrefix [8]uint8 // ../c/lb.c:1546
 }
 
 func IpKeyTAssertLayout(s *DWARFStruct) error {

@@ -345,7 +345,7 @@ func TestL4LBQUICLongCounters(t *testing.T) {
 
 	// Not counted: a short header, a payload shorter than first byte +
 	// version + DCID length (also when padding follows), an empty datagram,
-	// a datagram to another address, TCP, a non-first fragment.
+	// a datagram to another address, TCP, a non-first fragment, IP options.
 	run(t, "short header", udp4(t, client, vip4.String(), 443, long(0x43, 1, 8, 5, 100)))
 	run(t, "five bytes", udp4(t, client, vip4.String(), 443, []byte{0xc0, 0, 0, 0, 1}))
 	run(t, "five bytes, padded", append(udp4(t, client, vip4.String(), 443, []byte{0xc0, 0, 0, 0, 1}), bytes.Repeat([]byte{9}, 13)...))
@@ -361,6 +361,13 @@ func TestL4LBQUICLongCounters(t *testing.T) {
 		frag := &layers.IPv4{SrcIP: src4.AsSlice(), DstIP: vip4.AsSlice(), Version: 4, TTL: 64, Protocol: layers.IPProtocolUDP, FragOffset: 185}
 		fake := append([]byte{0x9c, 0x40, 0x01, 0xbb, 0x00, 0x40, 0, 0}, long(0xc0, 1, 8, 5, 40)...)
 		run(t, "non-first fragment", ser(t, eth(layers.EthernetTypeIPv4), frag, gopacket.Payload(fake)))
+		// IP options: eight bytes that would read as the UDP header, and the UDP
+		// header behind them (its first byte is 0x9c) as a long header.
+		opts := &layers.IPv4{SrcIP: src4.AsSlice(), DstIP: vip4.AsSlice(), Version: 4, TTL: 64, Protocol: layers.IPProtocolUDP}
+		for range 8 {
+			opts.Options = append(opts.Options, layers.IPv4Option{OptionType: 1})
+		}
+		run(t, "IP options", ser(t, eth(layers.EthernetTypeIPv4), opts, gopacket.Payload(fake)), XDP_DROP)
 	}
 	check(t, "what is not counted")
 
