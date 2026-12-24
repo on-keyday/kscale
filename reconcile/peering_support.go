@@ -5,13 +5,13 @@
 package reconcile
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -82,6 +82,16 @@ func destFromBatch(batch *pbstat.StatBatch) (stat.DestEntry, error) {
 // is sent connections.) A start of the control plane begins it anew (peeringMembersPath).
 const peeringHold = 10 * time.Minute
 
+// peeringMaxAge is how long ago a member may have last passed the gate for a control plane
+// that starts to hold it: after a long stop, or from an old copy of the data directory, its
+// address may be another machine's by now. Generous, because an l4lb forwards on however
+// long the control plane is away, and dropping one that does costs its traffic. The agents
+// restore the same fronts for as long (their --restore-max-age).
+const peeringMaxAge = 7 * 24 * time.Hour
+
+// peeringSeenRefresh is how far the time a member was last seen may be behind in the file.
+const peeringSeenRefresh = time.Hour
+
 // peeringMembers gives a peering controller the entries of its nodes: those that pass
 // the membership gate and, for an agentlessDatapath, those that did less than
 // peeringHold ago. Not connected, not reporting yet, not started yet or a failed start
@@ -95,15 +105,16 @@ type peeringMembers struct {
 	now    func() time.Time
 	last   map[string]peeringMember // by CommonName; agentlessDatapath only
 
-	path       string // where last outlives the control plane ("": it does not)
-	saved      []byte // what path has
+	path       string                 // where last outlives the control plane ("": it does not)
+	saved      map[string]savedMember // what path has (nil: nothing usable)
 	saveFailed bool
 }
 
 type peeringMember struct {
 	dpType string
 	entry  stat.DestEntry
-	at     time.Time // when it last passed the gate
+	at     time.Time // the start of its hold: when it last passed the gate, or the start of the control plane
+	seen   time.Time // when it last passed the gate (zero: the file does not say)
 }
 
 func newPeeringMembers(cache DestStatSource, path string, logger *slog.Logger) *peeringMembers {
@@ -136,6 +147,10 @@ type savedMember struct {
 	ServerID uint32     `json:"server_id"`
 	MAC      string     `json:"mac"`
 	IP       netip.Addr `json:"ip"`
+	// SeenAt is when it last passed the gate, up to peeringSeenRefresh behind. Of each
+	// member, not of the file: control planes that restart again and again must not keep one
+	// alive that none of them has seen. nil in a file from before this field: accepted.
+	SeenAt *time.Time `json:"seen_at,omitempty"`
 }
 
 const savedPeeringVersion = 1
@@ -165,43 +180,69 @@ func (m *peeringMembers) load() {
 		m.logger.Warn("peering: the members from before the restart are not known", "path", m.path, "error", err)
 		return
 	}
-	m.saved = raw
+	m.saved = s.Members
 	for cn, e := range s.Members {
 		mac, err := net.ParseMAC(e.MAC)
 		if err != nil || !e.IP.IsValid() || e.ServerID == 0 {
 			m.logger.Warn("peering: a member from before the restart is unusable", "path", m.path, "node", cn, "member", e)
 			continue
 		}
+		now, seen := m.now(), time.Time{}
+		if e.SeenAt != nil {
+			seen = *e.SeenAt
+			// A time ahead of now says that a clock is or was wrong, not that the member is
+			// old: it is held, as one of unknown age.
+			if age := now.Sub(seen); age > peeringMaxAge {
+				m.logger.Warn("peering: a member from before the restart was last seen too long ago; not held", "path", m.path, "node", cn, "seen_at", seen, "age", age.Round(time.Second), "limit", peeringMaxAge)
+				continue
+			}
+		}
 		// Held from now on: its agent has had no control plane to report to.
-		m.last[cn] = peeringMember{dpType: e.DpType, entry: stat.DestEntry{ServerID: e.ServerID, HardwareAddr: mac, IPAddr: e.IP}, at: m.now()}
+		m.last[cn] = peeringMember{dpType: e.DpType, entry: stat.DestEntry{ServerID: e.ServerID, HardwareAddr: mac, IPAddr: e.IP}, at: now, seen: seen}
 	}
 }
 
-// save writes last if its members or their addresses changed. One that fails is tried
-// again with the next pass.
+// save writes last if its members or their addresses changed, or the file is
+// peeringSeenRefresh behind on when one was seen. One that fails is tried again with the
+// next pass.
 func (m *peeringMembers) save() {
 	if m.path == "" {
 		return
 	}
 	s := savedPeering{Version: savedPeeringVersion, Members: map[string]savedMember{}}
 	for cn, l := range m.last {
-		s.Members[cn] = savedMember{DpType: l.dpType, ServerID: l.entry.ServerID, MAC: l.entry.HardwareAddr.String(), IP: l.entry.IPAddr}
+		e := savedMember{DpType: l.dpType, ServerID: l.entry.ServerID, MAC: l.entry.HardwareAddr.String(), IP: l.entry.IPAddr}
+		if !l.seen.IsZero() {
+			seen := l.seen.UTC() // without the monotonic reading, as in the file
+			e.SeenAt = &seen
+		}
+		s.Members[cn] = e
 	}
-	raw, err := json.Marshal(s) // sorts the keys
-	if err == nil && bytes.Equal(raw, m.saved) || len(m.last) == 0 && m.saved == nil {
+	if maps.EqualFunc(s.Members, m.saved, savedMember.current) {
 		return
 	}
+	raw, err := json.Marshal(s)
 	if err == nil {
 		err = privfile.WriteDurable(m.path, raw, 0o600)
 	}
 	if err == nil {
-		m.saved, m.saveFailed = raw, false
+		m.saved, m.saveFailed = s.Members, false
 		return
 	}
 	if !m.saveFailed {
 		m.logger.Error("peering: members not saved; a restart of the control plane would forget them", "path", m.path, "error", err)
 	}
 	m.saveFailed = true
+}
+
+// current reports whether saved still does for e.
+func (e savedMember) current(saved savedMember) bool {
+	a, b := e.SeenAt, saved.SeenAt
+	e.SeenAt, saved.SeenAt = nil, nil
+	if e != saved || a == nil || b == nil {
+		return e == saved && a == b
+	}
+	return a.Sub(*b).Abs() < peeringSeenRefresh // both ways: the clock may have been set
 }
 
 // entry returns cn's entry, or why it has none.
@@ -215,7 +256,8 @@ func (m *peeringMembers) lookup(dpType, cn string) (e stat.DestEntry, held bool,
 	e, err = destFromBatch(batch)
 	if err == nil {
 		if agentlessDatapath[dpType] {
-			m.last[cn] = peeringMember{dpType: dpType, entry: e, at: m.now()}
+			now := m.now()
+			m.last[cn] = peeringMember{dpType: dpType, entry: e, at: now, seen: now}
 		}
 		return e, false, nil
 	}
@@ -225,7 +267,7 @@ func (m *peeringMembers) lookup(dpType, cn string) (e stat.DestEntry, held bool,
 	}
 	if reportsStopped(batch) || m.now().Sub(l.at) >= peeringHold {
 		delete(m.last, cn)
-		m.logger.Info("peering: member dropped", "node", cn, "last_running", l.at, "reason", err)
+		m.logger.Info("peering: member dropped", "node", cn, "last_running", l.seen, "reason", err)
 		return e, false, err
 	}
 	return l.entry, true, nil

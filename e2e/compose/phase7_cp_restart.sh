@@ -17,7 +17,10 @@
 #   - VIP:80 is served by popcache before AND after (502 = popcache answered; there
 #     is no origin in this harness), i.e. the listener survived;
 #   - the restarted CP never pushes l4lb a dest table of count=1 (self only);
-#   - with l4lb_object declared, l4lb does not rebuild its driver on reconnect.
+#   - with l4lb_object declared, l4lb does not rebuild its driver on reconnect;
+#   - the CP has the l4lb in its data directory when it stops (peering.l4lb-*.json).
+#     Without that a restarted CP takes the tunnels of the l4lbs that have not reported
+#     yet away; the unit tests do not see which directory the CP's main passes.
 # SYSTEM docker only.
 set -e
 cd "$(dirname "$0")"
@@ -58,6 +61,11 @@ echo "l4lb driver builds before the restart: $b1"
 before=$(code)
 echo "before CP restart: HTTP $before"
 
+saved=yes
+for f in net workload; do
+	ex cp "grep -q '\"$L4LB\"' /data/peering.l4lb-$f.json" || saved=no
+done
+
 # Log lines before the restart (the restarted container keeps appending).
 n0=$($DC logs --no-log-prefix cp 2>&1 | wc -l)
 echo "=== restart the CP container (popcache held until 10s after l4lb rejoined) ==="
@@ -95,6 +103,7 @@ if echo "$pushes" | grep -q 'count=1$'; then
 else
 	echo "PASS: no self-only dest push to l4lb after the restart"
 fi
+[ "$saved" = yes ] && echo "PASS: the CP kept the l4lb in its data directory" || { echo "FAIL: no $L4LB in /data/peering.l4lb-{net,workload}.json before the restart"; fail=1; }
 if [ "$b2" = "$b1" ]; then
 	echo "PASS: l4lb kept its driver across the reconnect (no XDP re-attach)"
 else

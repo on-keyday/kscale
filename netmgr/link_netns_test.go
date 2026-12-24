@@ -382,6 +382,39 @@ func TestVIPFamilies(t *testing.T) {
 		t.Fatalf("after the retry: applied VIPs %v, %d sit tunnels", got, len(sits()))
 	}
 
+	// VIPs that somebody took off lo come back without a push; another address there stays.
+	must(netlink.AddrAdd(mustLink(t, "lo"), &netlink.Addr{IPNet: netlink.NewIPNet(net.IP{192, 0, 2, 77})}))
+	for _, vip := range []string{"192.0.2.11", "2001:db8::11"} {
+		must(netlink.AddrDel(mustLink(t, "lo"), &netlink.Addr{IPNet: netlink.NewIPNet(net.ParseIP(vip))}))
+	}
+	converged := func(want string) {
+		t.Helper()
+		m.Converge(discard())
+		if got := vips(); got != want {
+			t.Fatalf("addresses on lo after Converge: %s, want %s", got, want)
+		}
+	}
+	converged("192.0.2.77 2001:db8::11") // this manager was told of the IPv6 VIP only
+	set(m, "192.0.2.11")                 // replaces the other address
+	must(netlink.AddrDel(mustLink(t, "lo"), &netlink.Addr{IPNet: netlink.NewIPNet(net.IP{192, 0, 2, 11})}))
+	converged("192.0.2.11 2001:db8::11")
+
+	// A replacement that fails is finished by Converge: the earlier VIP goes as well.
+	m.VIPDevice = "none"
+	b := netip.MustParsePrefix("192.0.2.12/32")
+	if err := m.UpdateVIP(b, discard()); err == nil {
+		t.Fatal("UpdateVIP on a device that is not there succeeded")
+	}
+	if got := m.AppliedVIPs(); len(got) != 1 || got[0] != a {
+		t.Fatalf("applied VIPs %v after a replacement that failed", got)
+	}
+	m.VIPDevice = "lo"
+	converged("192.0.2.12 2001:db8::11")
+	if got := m.AppliedVIPs(); len(got) != 2 || got[0] != b.Addr() {
+		t.Fatalf("applied VIPs %v after the replacement", got)
+	}
+	set(m, "192.0.2.11")
+
 	// Deleted VIPs, by an agent that started after they were put there: each goes alone,
 	// the IPv6 one with its tunnels. One that is not there is no error.
 	m = manager()

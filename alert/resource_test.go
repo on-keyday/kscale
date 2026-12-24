@@ -19,11 +19,16 @@ const gib = 1 << 30
 
 func resourceEnv(t *testing.T, nodes ...string) *Evaluator {
 	t.Helper()
+	return typedEnv(t, "l4lb", nodes...)
+}
+
+func typedEnv(t *testing.T, dpType string, nodes ...string) *Evaluator {
+	t.Helper()
 	b := dpbroker.New()
 	for _, cn := range nodes {
 		fc := &certConn{done: make(chan struct{})}
 		t.Cleanup(func() { close(fc.done) })
-		b.Add("l4lb", peer.NewPeer(certClient{fc}, access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(cn), nil))))
+		b.Add(dpType, peer.NewPeer(certClient{fc}, access.NewContextCollector().CollectUser(access.NewUserContext(access.NewRootAuthority(cn), nil))))
 	}
 	e := &Evaluator{Broker: b, Stat: stats.NewCache(), Reconcile: reconcile.NewStatus(), Logger: slog.Default()}
 	e.setDefaults()

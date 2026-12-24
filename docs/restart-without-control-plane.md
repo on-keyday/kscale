@@ -20,8 +20,11 @@ is"), so its restored value stays until the agent restarts. Nor is the deletion 
 - A popcache node behind an l4lb needs both popcacheagent and netagent: a reboot
   removes the VIP and the tunnels as well.
 - netagent records the fronts even if a tunnel to one cannot be made, and tries that one
-  again every 10 seconds. An IPv6 VIP whose tunnels failed when it was pushed is not in the
-  record until it is pushed again.
+  again every 10 seconds. A VIP that was taken off `lo` is put back as often. While the
+  node cannot take a VIP's packets, `vip list` does not have it in `applied_on`, and there
+  is the alert `vip_not_taken` for it (`alert list`; nodewatch tells once it has lasted 5
+  minutes). A VIP that failed when it was pushed, an IPv6 one also if only its tunnels did,
+  is not in the record until it is pushed again; until then the alert is `reconcile_error`.
 - Certificates and wasm binaries are read from the file store as they are at the
   restore. If popcache's default certificate or a wasm module is missing, the node does not
   start; the restore is tried again every `--restore-after`.

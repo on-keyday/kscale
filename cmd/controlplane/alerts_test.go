@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"maps"
+	"slices"
 	"testing"
 
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/service/cplanefile"
+	"github.com/on-keyday/kscale/service/vip"
 )
 
 // The alerts compare the eBPF objects of the nodes with what the stores declare.
@@ -46,5 +48,18 @@ func TestAlertsKnowTheDeclaredObjects(t *testing.T) {
 		if got := e.DeclaredObjects(c.dpType, c.cn); !maps.Equal(got, want) {
 			t.Errorf("%s: %v, want %v", c.cn, got, want)
 		}
+	}
+}
+
+// The alerts compare the VIPs that the net nodes take with the declared ones.
+func TestAlertsKnowTheDeclaredVIPs(t *testing.T) {
+	s := newDesiredStores()
+	e := newAlertEvaluator(s, nil)
+	h := &vip.Handlers{Store: s.vip}
+	if _, err := h.Apply(t.Context(), &pbaccess.ResourceVipActionApplyArgsDTO{Vip: "192.0.2.10"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.DeclaredVIPs(); !slices.Equal(got, []string{"192.0.2.10"}) {
+		t.Fatalf("declared VIPs %v", got)
 	}
 }

@@ -18,8 +18,8 @@
 // reconciles the kernel's marked tunnels against the pushed fronts, so a
 // restarted agent removes the tunnels of fronts dropped while it was down and
 // keeps the others as they are. It does so again every convergeInterval: the control
-// plane does not push what has not changed there, while the interface's address or a
-// tunnel may have changed here.
+// plane does not push what has not changed there, while the interface's address, a
+// tunnel or the VIP on lo may have changed here.
 package main
 
 import (
@@ -69,8 +69,15 @@ type netHooks struct {
 	remotes []netmgr.RemoteInfo
 }
 
-func newNetHooks(logger *slog.Logger) *netHooks {
-	mgr, _ := netmgr.NewVIPManager() // never errors (no netlink until BindToDevice)
+// startNetHooks returns the hooks over mgr and compares its state with the kernel's every
+// convergeInterval until ctx ends.
+func startNetHooks(ctx context.Context, mgr vipManager, logger *slog.Logger) *netHooks {
+	h := newNetHooks(mgr, logger)
+	safe.Go(logger, "net-converge", func() { h.keepConverged(ctx) })
+	return h
+}
+
+func newNetHooks(mgr vipManager, logger *slog.Logger) *netHooks {
 	lc := stat.NewAppLifecycle()
 	// No start gate: the agent only applies what the CP pushes, so it is
 	// operational from boot (as the workload agent). Without this Stats reports
@@ -181,8 +188,8 @@ func (h *netHooks) UpdateRemote(remotes []stat.DestEntry) error {
 	return nil
 }
 
-// convergeInterval is how often the tunnels are compared with the kernel's. After a
-// change of the interface's address the VIP is not served for up to this long.
+// convergeInterval is how often the VIPs and the tunnels are compared with the kernel's.
+// After a change of the interface's address the VIP is not served for up to this long.
 const convergeInterval = 10 * time.Second
 
 func (h *netHooks) keepConverged(ctx context.Context) {
@@ -237,8 +244,8 @@ func main() {
 	ctx, stop := sigctx.Context()
 	defer stop()
 
-	hooks := newNetHooks(logger)
-	safe.Go(logger, "net-converge", func() { hooks.keepConverged(ctx) })
+	mgr, _ := netmgr.NewVIPManager() // never errors (no netlink until BindToDevice)
+	hooks := startNetHooks(ctx, mgr, logger)
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,
 		DataDir:      *dataDir,

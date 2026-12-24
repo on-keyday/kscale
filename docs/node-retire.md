@@ -27,7 +27,8 @@ that would delete all its node declarations at once.
   its agent first: afterwards the control plane cannot, and it keeps running what it has.
   If the agent cannot be stopped (the node is not yours any more), `--force true` revokes
   and closes its connections. For an l4lb, the other nodes still take tunnelled packets
-  from its address for up to 10 minutes after that;
+  from its address for up to 10 minutes after that, which start anew if the control plane
+  restarts ([how to end it at once](l4lb-xdp-link.md#while-dpagent-is-away));
 - the name is not one under `dp.system.<domain>`, or has no certificate. Names are compared
   exactly, upper and lower case included.
 

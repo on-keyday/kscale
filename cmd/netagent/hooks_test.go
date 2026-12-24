@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
 	"reflect"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/on-keyday/kscale/netmgr"
 	"github.com/on-keyday/kscale/stat"
@@ -15,6 +19,7 @@ import (
 // fakeManager records the calls that reach the kernel in netmgr.VIPManager.
 type fakeManager struct {
 	bindErr, remoteErr error
+	mu                 sync.Mutex // of calls, where the agent's own goroutine makes one
 	calls              []string
 	remotes            []netmgr.RemoteInfo // of the last UpdateRemote
 }
@@ -30,16 +35,21 @@ func (f *fakeManager) UpdateRemote(r []netmgr.RemoteInfo, _ *slog.Logger) error 
 func (*fakeManager) UpdateVIP(netip.Prefix, *slog.Logger) error { return nil }
 func (*fakeManager) RemoveVIP(netip.Addr, *slog.Logger) error   { return nil }
 func (*fakeManager) AppliedVIPs() []netip.Addr                  { return nil }
-func (*fakeManager) Converge(*slog.Logger)                      {}
+func (f *fakeManager) Converge(*slog.Logger) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "converge")
+}
 
 func testHooks() (*netHooks, *fakeManager) {
-	h, f := newNetHooks(slog.New(slog.DiscardHandler)), &fakeManager{}
-	h.mgr = f
-	return h, f
+	f := &fakeManager{}
+	return newNetHooks(f, slog.New(slog.DiscardHandler)), f
 }
 
 func (f *fakeManager) want(t *testing.T, calls ...string) {
 	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if !reflect.DeepEqual(f.calls, calls) {
 		t.Fatalf("calls %q, want %q", f.calls, calls)
 	}
@@ -84,6 +94,26 @@ func TestFrontsBeforeTheBind(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The running agent has the manager converge every convergeInterval, until it stops.
+func TestAgentKeepsConverging(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		f := &fakeManager{}
+		startNetHooks(ctx, f, slog.New(slog.DiscardHandler))
+		time.Sleep(convergeInterval - 1)
+		synctest.Wait()
+		f.want(t)
+		time.Sleep(convergeInterval + 1)
+		synctest.Wait()
+		f.want(t, "converge", "converge")
+		stop()
+		time.Sleep(2 * convergeInterval)
+		synctest.Wait()
+		f.want(t, "converge", "converge")
+	})
 }
 
 // Tunnels that fail are the manager's to try again: the bind and the push stand, and the

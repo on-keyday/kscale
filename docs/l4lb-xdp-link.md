@@ -33,7 +33,15 @@ allowlist). It lists an l4lb for 10 minutes after it last reported a running bal
 whether dpagent restarts, stays down or fails to start the balancer. An l4lb that reports
 `Stopped` is taken out within seconds. A restart of the control plane begins the 10
 minutes anew: it keeps the list in `peering.l4lb-*.json` in its data directory. If such a
-file is lost, the l4lbs that have not reported since the restart are not listed.
+file is lost, the l4lbs that have not reported since the restart are not listed. Nor is one
+that no control plane has seen running for 7 days: its address may be another machine's.
+
+So an l4lb that is gone for good without having reported `Stopped`, also a
+[retired](node-retire.md) one, stays listed for those 10 minutes, and a restart does not
+shorten them. To take it out at once, stop the control plane, delete the l4lb's entry (its
+common name and the object after it) from `members` in both `peering.l4lb-net.json` and
+`peering.l4lb-workload.json`, and start the control plane. Delete the entry, not the file:
+without the file, the other l4lbs are not listed either until they report.
 
 The VIP is then not served by this l4lb, although its program is still there:
 

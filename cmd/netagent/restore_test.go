@@ -18,7 +18,7 @@ import (
 func TestFrontsAreRestored(t *testing.T) {
 	cfg := dataplane.Config{DataDir: t.TempDir(), App: "net", Restore: dataplane.RestoreConfig{After: time.Hour, MaxAge: time.Hour}}
 	logger := slog.New(slog.DiscardHandler)
-	cfg.Hooks = newNetHooks(logger)
+	cfg.Hooks = newNetHooks(&fakeManager{}, logger)
 	a := dataplane.NewDetached(t.Context(), cfg, logger)
 	if _, err := a.UpdateRemote(t.Context(), &pb.DataplaneServiceUpdateRemoteRequest{Remotes: []*pb.Destination{{ServerId: 1, IpAddr: "198.51.100.1", HardwareAddr: []byte{2, 0, 0, 0, 0, 1}}}}); err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestFrontsAreRestored(t *testing.T) {
 		t.Errorf("a secret is recorded:\n%s", raw)
 	}
 
-	h := newNetHooks(logger)
+	h := newNetHooks(&fakeManager{}, logger)
 	restored := make(chan struct{})
 	cfg.Hooks = h
 	cfg.Restore = dataplane.RestoreConfig{After: time.Millisecond, MaxAge: time.Hour, Restored: func() { close(restored) }}

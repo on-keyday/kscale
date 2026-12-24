@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"net/netip"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/vishvananda/netlink"
 )
 
 var (
@@ -319,6 +322,7 @@ func TestConverge(t *testing.T) {
 	f := &fakeOps{}
 	addr, devErr := testOldLocal, error(nil)
 	m := &VIPManager{ops: f, sit: &fakeOps{}, VIP: netip.MustParsePrefix("192.0.2.10/32"),
+		putVIP: func(string, netip.Prefix) (bool, error) { return false, nil },
 		device: func(string) (netip.Addr, int, error) { return addr, 1, devErr }}
 	var log strings.Builder
 	logger := slog.New(slog.NewTextHandler(&log, nil))
@@ -373,5 +377,86 @@ func TestConverge(t *testing.T) {
 	converge("it is gone", "list", "add "+n1, "up "+n1, "rpf "+n1)
 	if got := m.AppliedVIPs(); len(got) != 1 {
 		t.Fatalf("applied VIPs %v after the repair", got)
+	}
+}
+
+// Converge puts a VIP back that was taken off its device, bound or not; while it cannot,
+// that VIP is not an applied one. What was never given, or was removed, stays away.
+func TestConvergePutsTheVIPBack(t *testing.T) {
+	v4, v6 := netip.MustParsePrefix("192.0.2.10/32"), netip.MustParsePrefix("2001:db8::10/128")
+	var put []netip.Prefix
+	added, fail := true, map[netip.Prefix]error{}
+	m := &VIPManager{ops: &fakeOps{}, sit: &fakeOps{}, VIPDevice: "lo",
+		putVIP: func(dev string, vip netip.Prefix) (bool, error) {
+			if dev != "lo" {
+				t.Errorf("put on %q", dev)
+			}
+			put = append(put, vip)
+			return added && fail[vip] == nil, fail[vip]
+		}}
+	var log strings.Builder
+	logger := slog.New(slog.NewTextHandler(&log, nil))
+	converge := func(when string, applied []netip.Addr, want ...netip.Prefix) {
+		t.Helper()
+		put = nil
+		m.Converge(logger)
+		if !reflect.DeepEqual(put, want) {
+			t.Fatalf("%s: put %v, want %v", when, put, want)
+		}
+		if got := m.AppliedVIPs(); !reflect.DeepEqual(got, applied) {
+			t.Fatalf("%s: applied %v, want %v", when, got, applied)
+		}
+	}
+
+	converge("no VIP", nil)
+	m.VIP, m.VIPv6 = v4, v6
+	converge("both were taken off", []netip.Addr{v4.Addr(), v6.Addr()}, v4, v6)
+	if n := strings.Count(log.String(), "put back"); n != 2 {
+		t.Fatalf("logged %d times that a VIP was put back:\n%s", n, &log)
+	}
+	added = false
+	log.Reset()
+	converge("both are there", []netip.Addr{v4.Addr(), v6.Addr()}, v4, v6)
+	if log.Len() != 0 {
+		t.Fatalf("nothing changed, but logged:\n%s", &log)
+	}
+	for vip, other := range map[netip.Prefix]netip.Prefix{v4: v6, v6: v4} {
+		fail[vip] = errors.New("permission denied")
+		log.Reset()
+		converge("one cannot be put back", []netip.Addr{other.Addr()}, v4, v6)
+		converge("still", []netip.Addr{other.Addr()}, v4, v6)
+		if n := strings.Count(log.String(), "permission denied"); n != 1 {
+			t.Fatalf("the same error was logged %d times:\n%s", n, &log)
+		}
+		delete(fail, vip)
+		converge("it can again", []netip.Addr{v4.Addr(), v6.Addr()}, v4, v6)
+	}
+}
+
+// A list that changed while it was read is read again, a few times; another error is not.
+func TestRetryDump(t *testing.T) {
+	other := errors.New("no buffer space")
+	for _, c := range []struct {
+		name  string
+		errs  []error // of the first calls; nil after them
+		calls int
+		want  error
+	}{
+		{"complete", nil, 1, nil},
+		{"interrupted once", []error{netlink.ErrDumpInterrupted}, 2, nil},
+		{"interrupted, then another error", []error{netlink.ErrDumpInterrupted, other}, 2, other},
+		{"always interrupted", slices.Repeat([]error{netlink.ErrDumpInterrupted}, 2*dumpTries), dumpTries, netlink.ErrDumpInterrupted},
+	} {
+		calls := 0
+		got, err := retryDump(func() (int, error) {
+			calls++
+			if calls <= len(c.errs) {
+				return calls, c.errs[calls-1]
+			}
+			return calls, nil
+		})
+		if calls != c.calls || got != calls || !errors.Is(err, c.want) {
+			t.Errorf("%s: %d calls, returned %d, %v; want %d calls, %v", c.name, calls, got, err, c.calls, c.want)
+		}
 	}
 }

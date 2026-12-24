@@ -98,6 +98,8 @@ func TestAlertsSettle(t *testing.T) {
 		{"container_runtime", "warning", "5m0s", false},
 		{"volume_files_left", "warning", "4m59s", true},
 		{"volume_files_left", "warning", "5m0s", false},
+		{"vip_not_taken", "warning", "4m59s", true},
+		{"vip_not_taken", "warning", "5m0s", false},
 		{"object_mismatch", "warning", "14m59s", true},
 		{"object_mismatch", "warning", "15m0s", false},
 		{"object_outdated", "warning", "14m59s", true},

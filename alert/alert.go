@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -70,6 +71,10 @@ const (
 	KindObjectMismatch = "object_mismatch"
 	// A node runs another content of an eBPF object than is declared for it.
 	KindObjectOutdated = "object_outdated"
+
+	// A net node's kernel lacks what it takes the packets of a declared VIP with, although
+	// the VIP was pushed to it: what the l4lbs send there for that VIP is lost.
+	KindVipNotTaken = "vip_not_taken"
 
 	SevWarning  = "warning"
 	SevCritical = "critical"
@@ -147,6 +152,8 @@ type Evaluator struct {
 	// DeclaredObjects returns the declared digest of each eBPF object of a node
 	// (reconcile.ObjectDeclarations.For; nil: none is declared).
 	DeclaredObjects func(dpType, commonName string) map[string]string
+	// DeclaredVIPs returns the declared VIPs (nil: not checked).
+	DeclaredVIPs func() []string
 	// Clock returns the latest measurement of a node's clock (nil: not checked).
 	Clock func(commonName string) (nodeclock.Reading, bool)
 
@@ -410,11 +417,18 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		received := e.Stat.ReceivedAt(cn)
 		fresh := now.Sub(received) <= statMaxAge
 		if !fresh {
-			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow, KindContainerRuntime, KindVolumeFilesLeft} {
+			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow, KindContainerRuntime, KindVolumeFilesLeft, KindVipNotTaken} {
 				keep(kind)
 			}
 			if !received.IsZero() { // zero: it connected just now
 				add(KindStatsStale, SevWarning, cn, fmt.Sprintf("connected, but its last stats came at %s: its CPU, memory and disk are not judged", received.UTC().Format(time.RFC3339)))
+			}
+		}
+		if n.DpType == "net" && fresh {
+			if why, judged := e.vipNotTaken(cn, sb, received); !judged {
+				keep(KindVipNotTaken)
+			} else if why != "" {
+				add(KindVipNotTaken, SevWarning, cn, why)
 			}
 		}
 		for _, st := range sb.Stats {
@@ -557,6 +571,48 @@ func (e *Evaluator) diskUse(now time.Time) map[string]string {
 		}
 	}
 	return out
+}
+
+// statDelay is how long after a push the stats may still be of before it: agents report
+// every 2s.
+const statDelay = 5 * time.Second
+
+// vipNotTaken returns which declared VIPs the net node cn does not take, "" if none. It
+// cannot judge before the VIPs were pushed and stats of after that came. A push that failed
+// is a reconcile_error instead. A node holds one VIP of each family, so of several declared ones any will do.
+func (e *Evaluator) vipNotTaken(cn string, batch *pbstat.StatBatch, received time.Time) (why string, judged bool) {
+	if e.DeclaredVIPs == nil {
+		return "", true
+	}
+	push, ok := e.Reconcile.Get("vip", cn)
+	switch {
+	case !ok || push.Pending || push.OK && !received.After(push.Time.Add(statDelay)):
+		return "", false
+	case !push.OK:
+		return "", true
+	}
+	taken := map[bool]bool{} // by whether it is IPv4
+	for _, st := range batch.Stats {
+		if st == nil || st.CdnAppRealtime == nil || st.CdnAppRealtime.Vip == nil {
+			continue
+		}
+		for _, v := range st.CdnAppRealtime.Vip.Items {
+			if a, err := netip.ParseAddr(v); err == nil {
+				taken[a.Unmap().Is4()] = true
+			}
+		}
+	}
+	withheld := e.Reconcile.WithheldOn("vip", cn)
+	var missing []string
+	for _, v := range e.DeclaredVIPs() {
+		if a, err := netip.ParseAddr(v); err == nil && !taken[a.Unmap().Is4()] && withheld[v] == "" {
+			missing = append(missing, v)
+		}
+	}
+	if len(missing) == 0 {
+		return "", true
+	}
+	return "does not take packets for the VIP " + strings.Join(missing, ", ") + ": its tunnels, its interface's address or the VIP on lo cannot be set up; netagent's log says why", true
 }
 
 // runtimeNotReady returns why the container runtime of node cn cannot run what is declared

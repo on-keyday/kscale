@@ -337,3 +337,78 @@ func TestPeeringMembersFile(t *testing.T) {
 		}
 	}
 }
+
+// A member that no control plane has seen for peeringMaxAge is not held again: not after a
+// long stop, nor from an old copy of the file, nor by control planes that restart again and
+// again. One that is seen stays young in the file although nothing about it changes.
+func TestPeeringMembersAge(t *testing.T) {
+	path := peeringMembersPath(t.TempDir(), "l4lb", "net")
+	logger := slog.New(slog.DiscardHandler)
+	member := func(cn string, id int, seen string) string {
+		return fmt.Sprintf(`%q:{"dp_type":"l4lb","server_id":%d,"mac":"02:00:00:00:00:%02x","ip":"198.51.100.%d"%s}`, cn, id, id, id, seen)
+	}
+	ago := func(d time.Duration) string {
+		return fmt.Sprintf(`,"seen_at":%q`, time.Now().Add(-d).UTC().Format(time.RFC3339Nano))
+	}
+	write := func(members ...string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"version":1,"members":{`+strings.Join(members, ",")+`}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seenAt := func() time.Time {
+		t.Helper()
+		m := newPeeringMembers(&peerStats{}, path, logger)
+		return m.last[peerL1].seen
+	}
+	for _, c := range []struct {
+		name string
+		seen string
+		held bool
+	}{
+		{"seen just now", ago(0), true},
+		{"within the limit", ago(peeringMaxAge - time.Minute), true},
+		{"too long ago", ago(peeringMaxAge + time.Minute), false},
+		{"far in the future: a clock was wrong", ago(-peeringMaxAge - time.Minute), true},
+		{"a file from before the time was kept", "", true},
+	} {
+		write(member(peerL1, 1, c.seen), member(peerL2, 2, ago(0)))
+		m := newPeeringMembers(&peerStats{}, path, logger)
+		if _, held := m.last[peerL1]; held != c.held {
+			t.Errorf("%s: held %v, want %v", c.name, held, c.held)
+		}
+		if _, held := m.last[peerL2]; !held {
+			t.Errorf("%s: the other member is not held", c.name)
+		}
+	}
+
+	// A control plane that does not see it leaves the time as it is, also when it writes.
+	write(member(peerL1, 1, ago(24*time.Hour)))
+	before := seenAt()
+	cache := &peerStats{m: map[string]*pbstat.StatBatch{}}
+	cache.report(peerL2, 2, consts.AppStatusRunning)
+	if got := newPeeringMembers(cache, path, logger).entries("l4lb", l4Peers(t, peerL2)); len(got) != 2 {
+		t.Fatalf("members %v, want both", got)
+	}
+	if got := seenAt(); before.IsZero() || !got.Equal(before) {
+		t.Errorf("seen at %v after a start that did not see it, want %v", got, before)
+	}
+
+	// One that does see it brings the file up to date, but not with every pass.
+	cache.report(peerL1, 1, consts.AppStatusRunning)
+	m := newPeeringMembers(cache, path, logger)
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	pass := func(after time.Duration, want time.Time) {
+		t.Helper()
+		now = now.Add(after)
+		m.entries("l4lb", l4Peers(t, peerL1, peerL2))
+		if got := seenAt(); !got.Equal(want) {
+			t.Errorf("%v later: seen at %v, want %v", after, got, want)
+		}
+	}
+	first := now
+	pass(0, first)
+	pass(peeringSeenRefresh-time.Second, first)
+	pass(time.Second, first.Add(peeringSeenRefresh))
+}

@@ -237,8 +237,28 @@ func addrFromIP(ip net.IP) netip.Addr {
 	return netip.Addr{}
 }
 
+// dumpTries is how often a list is asked for that changed while the kernel wrote it.
+const dumpTries = 5
+
+// retryDump calls list again when links or addresses came or went meanwhile
+// (NLM_F_DUMP_INTR), which containers that start and stop cause: what it returned then may
+// lack an entry. As an error it would take the VIP out of AppliedVIPs until the next
+// Converge, although nothing is wrong. It is one if no try gets through.
+func retryDump[T any](list func() (T, error)) (out T, err error) {
+	for range dumpTries {
+		if out, err = list(); !errors.Is(err, netlink.ErrDumpInterrupted) {
+			break
+		}
+	}
+	return out, err
+}
+
+func listAddrs(link netlink.Link, family int) ([]netlink.Addr, error) {
+	return retryDump(func() ([]netlink.Addr, error) { return netlink.AddrList(link, family) })
+}
+
 func (netlinkOps) list() ([]tunnel, error) {
-	links, err := netlink.LinkList()
+	links, err := retryDump(netlink.LinkList)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +328,7 @@ type sitOps struct{ netlinkOps }
 const sitPrefix = "6"
 
 func (sitOps) list() ([]tunnel, error) {
-	links, err := netlink.LinkList()
+	links, err := retryDump(netlink.LinkList)
 	if err != nil {
 		return nil, err
 	}
