@@ -5,10 +5,38 @@ import (
 	"slices"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	"github.com/on-keyday/kscale/reconcile"
+	"github.com/on-keyday/kscale/workload"
 )
 
+// noDiskLimit is what an agent that predates disk_limit_bytes cannot do.
+const noDiskLimit = "the node's workload agent does not measure disk use; update the agent"
+
+// diskEntries are Diff's lines about the disk of a container declared as d, of which the
+// node reports a (nil = nothing).
+func diskEntries(node string, d *pbaccess.ResourceContainerActionGetResponseDTO, a *pb.WorkloadServiceContainerStatus, known reconcile.ContainerSpecFields) []string {
+	if a == nil {
+		return nil
+	}
+	var out []string
+	add := func(reason, message string) {
+		out = append(out, fmt.Sprintf("%s %s disk: %s/%s: %s", node, d.Name, workload.AreaDisk, reason, message))
+	}
+	for _, p := range a.Problems {
+		if p.Area == workload.AreaDisk {
+			add(p.Reason, p.Message)
+		}
+	}
+	// It was sent the container without the limit (reconcile.ContainerWithheld).
+	if d.DiskLimitBytes != 0 && !known.ChecksDiskLimit() && a.State == "RUNNING" {
+		add(workload.ReasonDiskUseUnknown, fmt.Sprintf("disk_limit_bytes %d is not checked: %s", d.DiskLimitBytes, noDiskLimit))
+	}
+	return out
+}
+
 // sizeNote is a size that a node measured: "123", "at least 123 (why not all)",
-// "unknown (why)", or "not measured yet" (also from an agent that predates it).
+// "unknown (why)", or "not measured yet".
 func sizeNote(bytes uint64, measuredAt int64, why string) string {
 	switch {
 	case measuredAt != 0 && why == "":
@@ -25,6 +53,9 @@ func sizeNote(bytes uint64, measuredAt int64, why string) string {
 func useNote(v *pb.WorkloadServiceVolume) string {
 	if v.MeasuredAtUnixMs == 0 && v.UseError == "" {
 		return ""
+	}
+	if v.MeasuredAtUnixMs == 0 {
+		return " size unknown (" + v.UseError + ")"
 	}
 	return " uses " + sizeNote(v.UsedBytes, v.MeasuredAtUnixMs, v.UseError) + " bytes"
 }
@@ -48,6 +79,10 @@ func diskLines(name string, states []nodeState) []string {
 			continue
 		}
 		a := st.statusOf(name)
+		if a != nil && a.ContainerId != "" && !st.known.ChecksDiskLimit() {
+			lines = append(lines, st.node+": unknown ("+noDiskLimit+")")
+			continue
+		}
 		if a == nil || a.ContainerId == "" && len(a.VolumeUse) == 0 {
 			continue
 		}

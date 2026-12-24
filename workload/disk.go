@@ -52,6 +52,10 @@ const (
 	// the runtime has no size of its writable layer. containerd looks at its snapshots
 	// every 10 seconds unless configured otherwise.
 	layerGrace = time.Minute
+	// diskFailures is how many passes in a row something must have failed to be measured
+	// for that to be a problem of the containers with a limit. One call that times out
+	// is none.
+	diskFailures = 3
 	// layerStale is how old the runtime's size of a layer may be.
 	layerStale = 10 * time.Minute
 )
@@ -64,6 +68,24 @@ type DiskReading struct {
 	// Error is why there is none, or, with At set, why Bytes is only a lower bound.
 	// Without either it has not been measured yet.
 	Error string
+	// Failed is how many passes in a row could not measure it, or not all of it. The
+	// first ones may leave the reading before them in place (settle).
+	Failed int
+}
+
+// settle is what is known after a pass that read cur, prev being what was known before
+// it (zero = nothing). Until a failure has lasted, the larger of the two stays: a container
+// that was over its limit is not taken to be within it because a scan got less far.
+func settle(prev, cur DiskReading) DiskReading {
+	if cur.Error == "" {
+		return cur
+	}
+	cur.Failed = max(cur.Failed, prev.Failed+1)
+	if cur.Failed < diskFailures && !prev.At.IsZero() && prev.Bytes >= cur.Bytes {
+		prev.Failed = cur.Failed
+		return prev
+	}
+	return cur
 }
 
 // VolumeUse is the size of one volume that a container mounts.
@@ -78,7 +100,10 @@ type diskSample struct {
 	at, until time.Time              // when it began, and when the next one is overdue
 	layers    map[string]layerSample // by container ID
 	volumes   map[string]DiskReading // by the name of the entry in the volume root
-	rootErr   string                 // why the volume root could not be listed
+	read      map[string]DiskReading // volumes as this pass read them, before settle
+	// noLayers and noVolumes stand for those that are not in the maps, if the runtime's
+	// containers or the volume root could not be listed.
+	noLayers, noVolumes DiskReading
 }
 
 type layerSample struct {
@@ -132,34 +157,55 @@ func (m *DiskMeter) Run(ctx context.Context) {
 // Measure makes one pass and returns how long to rest after it. Not for concurrent use.
 func (m *DiskMeter) Measure(ctx context.Context) (rest time.Duration) {
 	began := time.Now() // the engine's clock may be a test's
-	s := &diskSample{at: m.engine.now(), volumes: map[string]DiskReading{}}
+	m.engine.diskMu.Lock()
+	prev := m.engine.disk
+	m.engine.diskMu.Unlock()
+	if prev == nil {
+		prev = &diskSample{}
+	}
+	s := &diskSample{at: m.engine.now(), volumes: map[string]DiskReading{}, read: map[string]DiskReading{}}
 	failed := map[string]string{}
 	var err error
 	if s.layers, err = m.layers(ctx, s.at); err != nil {
 		failed["container list"] = err.Error()
+		s.noLayers = settle(prev.noLayers, DiskReading{Error: oneLine(err.Error())})
+		s.layers = map[string]layerSample{}
+		for id, l := range prev.layers {
+			s.layers[id] = layerSample{l.container, DiskReading{Error: s.noLayers.Error}}
+		}
 	}
-	for _, l := range s.layers {
-		if l.Error != "" {
+	for id, l := range s.layers {
+		if l.Error != "" && err == nil {
 			failed["writable layer of "+l.container] = l.Error
 		}
+		l.DiskReading = settle(prev.layers[id].DiskReading, l.DiskReading)
+		s.layers[id] = l
 	}
 	entries, err := m.engine.readVolumeRoot()
 	if err != nil {
-		s.rootErr = oneLine(err.Error())
-		failed["volumes"] = s.rootErr
+		s.noVolumes = settle(prev.noVolumes, DiskReading{Error: oneLine(err.Error())})
+		failed["volumes"] = s.noVolumes.Error
+		for name, r := range prev.volumes {
+			s.volumes[name] = settle(r, DiskReading{Error: s.noVolumes.Error})
+		}
 	}
 	for _, ent := range entries {
-		if _, deleted := deletedVolume(ent.Name()); !ent.IsDir() || !deleted && !validVolumeName(ent.Name()) {
+		if _, deleted := deletedVolume(ent.Name()); !deleted && !validVolumeName(ent.Name()) {
 			continue
 		}
 		r := DiskReading{At: m.engine.now()}
 		if r.Bytes, err = scanVolume(ctx, m.engine.volumeRoot, ent.Name(), volumeScanLimit, volumeScanMemory); errors.Is(err, fs.ErrNotExist) {
 			continue // deleted since
+		} else if errors.Is(err, errNotDirectory) {
+			r = DiskReading{Error: err.Error(), Failed: diskFailures} // no failure to look
+			failed["volume "+ent.Name()] = r.Error
 		} else if err != nil {
 			r.Error = oneLine(err.Error())
 			failed["volume "+ent.Name()] = r.Error
 		}
-		s.volumes[ent.Name()] = r
+		// The one before may be of an earlier volume of this name: volumeUse sees that.
+		s.read[ent.Name()] = r
+		s.volumes[ent.Name()] = settle(prev.volumes[ent.Name()], r)
 	}
 	rest = max(m.interval, diskRest*time.Since(began))
 	if ctx.Err() != nil {
@@ -241,7 +287,7 @@ func scanVolume(ctx context.Context, volumeRoot, name string, limit time.Duratio
 	if fi, err := parent.Lstat(name); err != nil {
 		return 0, err
 	} else if !fi.IsDir() {
-		return 0, errors.New("not a plain directory")
+		return 0, errNotDirectory
 	}
 	root, err := parent.OpenRoot(name)
 	if errors.Is(err, fs.ErrPermission) {
@@ -276,7 +322,7 @@ func scanVolume(ctx context.Context, volumeRoot, name string, limit time.Duratio
 		defer f.Close()
 		fd := int(f.Fd())
 		var st unix.Stat_t
-		if err := unix.Fstat(fd, &st); err != nil {
+		if err := statAt(fd, "", &st, unix.AT_EMPTY_PATH); err != nil {
 			return err
 		}
 		if d.path == "." {
@@ -291,7 +337,7 @@ func scanVolume(ctx context.Context, volumeRoot, name string, limit time.Duratio
 			}
 			names, err := f.Readdirnames(1024)
 			for _, n := range names {
-				if err := unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
+				if err := statAt(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
 					continue
 				} else if err != nil {
 					return err
@@ -369,6 +415,12 @@ func scanVolume(ctx context.Context, volumeRoot, name string, limit time.Duratio
 	return bytes, nil
 }
 
+// statAt is how scanVolume looks at an open directory ("") and what is in it (a test
+// changes a volume between the two, or puts something on another filesystem).
+var statAt = unix.Fstatat
+
+var errNotDirectory = errors.New("it is not a plain directory")
+
 var errScanMemory = errors.New("it has too many directories or files with several names to look at all of it")
 
 // diskNow is the last sample. why says why there is none that counts ("" with a nil
@@ -390,34 +442,53 @@ func (e *Engine) diskNow() (s *diskSample, why string) {
 // layerUse is the writable layer of the container id.
 func (e *Engine) layerUse(id string) DiskReading {
 	s, why := e.diskNow()
-	switch {
-	case s == nil:
-		return DiskReading{Error: why}
-	case s.layers == nil:
-		return DiskReading{Error: "the runtime could not list its containers"}
+	if s == nil {
+		return noDisk(why)
 	}
-	return s.layers[id].DiskReading
+	if l, ok := s.layers[id]; ok {
+		return l.DiskReading
+	}
+	return s.noLayers
 }
 
-// volumeUse is the size of an entry of the volume root. Called with e.mu held.
-func (e *Engine) volumeUse(entry string) DiskReading {
+// noDisk is the reading of everything while there is no sample. One that is missing for a
+// reason has been for long.
+func noDisk(why string) DiskReading {
+	if why == "" {
+		return DiskReading{}
+	}
+	return DiskReading{Error: why, Failed: diskFailures}
+}
+
+// volumeUse is the size of an entry of the volume root. found is false if the last pass
+// did look and there was no such entry, although it is not a new one. Called with e.mu
+// held.
+func (e *Engine) volumeUse(entry string) (r DiskReading, found bool) {
 	s, why := e.diskNow()
 	if s == nil {
-		return DiskReading{Error: why}
+		return noDisk(why), true
 	}
-	if s.rootErr != "" {
-		return DiskReading{Error: s.rootErr}
+	r, ok := s.volumes[entry]
+	seen := s.at
+	if ok && !r.At.IsZero() {
+		seen = r.At
 	}
-	r := s.volumes[entry]
-	if e.volumeUses[entry].Created.After(r.At) {
-		return DiskReading{} // measured was an earlier volume of this name
+	switch {
+	case e.volumeUses[entry].Created.After(seen): // that was an earlier volume of this name
+		if now := s.read[entry]; !now.At.IsZero() && !e.volumeUses[entry].Created.After(now.At) {
+			return now, true
+		}
+		return DiskReading{}, true
+	case ok:
+		return r, true
 	}
-	return r
+	return s.noVolumes, s.noVolumes.Error != ""
 }
 
 // volumesUse is the size of each volume that spec mounts: also while a container of an
-// earlier declaration still runs, which may mount others. Called with e.mu held.
-func (e *Engine) volumesUse(spec Spec) []VolumeUse {
+// earlier declaration still runs, which may mount others. made: there is a container of
+// spec, so its volumes are there unless somebody removed them. Called with e.mu held.
+func (e *Engine) volumesUse(spec Spec, made bool) []VolumeUse {
 	vols, err := ParseVolumes(spec.Volumes)
 	if err != nil {
 		return nil // Validate refuses it
@@ -430,7 +501,14 @@ func (e *Engine) volumesUse(spec Spec) []VolumeUse {
 			continue
 		}
 		at[v.Name] = len(out)
-		out = append(out, VolumeUse{Name: v.Name, ReadOnly: v.ReadOnly, DiskReading: e.volumeUse(v.Name)})
+		r, found := e.volumeUse(v.Name)
+		if !found {
+			r.Error = "it is not on the node"
+			if made {
+				r.Failed = diskFailures
+			}
+		}
+		out = append(out, VolumeUse{Name: v.Name, ReadOnly: v.ReadOnly, DiskReading: r})
 	}
 	return out
 }
@@ -438,7 +516,7 @@ func (e *Engine) volumesUse(spec Spec) []VolumeUse {
 // diskProblem compares what a container uses with its limit: its writable layer and the
 // whole of each volume that it can write to, also one it shares. nil = within the limit,
 // none declared, or not all measured yet. What could not be measured is not taken to be
-// within the limit.
+// within the limit, once that has lasted for diskFailures passes.
 //
 // It is made anew from the last sample each time it is asked for, so a raised limit or a
 // new container is not judged by an earlier answer. So Since is when it was measured, not
@@ -451,7 +529,7 @@ func diskProblem(limit uint64, running bool, layer DiskReading, vols []VolumeUse
 	var parts, unknown []string
 	complete, since := true, now
 	add := func(what string, r DiskReading) {
-		if r.Error != "" {
+		if r.Error != "" && r.Failed >= diskFailures {
 			unknown = append(unknown, what+": "+r.Error)
 		}
 		complete = complete && r.Error == "" && !r.At.IsZero()

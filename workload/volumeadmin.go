@@ -237,16 +237,17 @@ func (e *Engine) Volumes(ctx context.Context) ([]VolumeStatus, error) {
 	var out []VolumeStatus
 	for _, ent := range entries {
 		path := filepath.Join(e.volumeRoot, ent.Name())
+		size, _ := e.volumeUse(ent.Name()) // one that is newer than the last pass has none yet
 		if name, ok := deletedVolume(ent.Name()); ok {
 			why, tried := removals[path]
-			out = append(out, VolumeStatus{Name: name, Leftover: path, Deleting: tried && why == "", DeleteError: why, Use: e.volumeUse(ent.Name())})
+			out = append(out, VolumeStatus{Name: name, Leftover: path, Deleting: tried && why == "", DeleteError: why, Use: size})
 			continue
 		}
 		if !validVolumeName(ent.Name()) {
 			continue
 		}
 		use := e.volumeUses[ent.Name()]
-		st := VolumeStatus{Name: ent.Name(), UsedBy: users[ent.Name()], LastContainer: use.Container, LastGiven: use.Given, Created: use.Created, Use: e.volumeUse(ent.Name())}
+		st := VolumeStatus{Name: ent.Name(), UsedBy: users[ent.Name()], LastContainer: use.Container, LastGiven: use.Given, Created: use.Created, Use: size}
 		if !ent.IsDir() {
 			st.Problem = path + " is not a plain directory (symlink or file)"
 		}

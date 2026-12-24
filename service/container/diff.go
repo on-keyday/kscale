@@ -84,8 +84,11 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 // update (the agent reports why), one that took a pids limit and did not set it (the
 // agent reads that one from the kernel), or one not yet converged.
 //
-// More disk in use than disk_limit_bytes is such a part too ("Disk/QuotaExceeded"). What a
-// container within its limit uses is not here but in Get (diskLines) and Volumes.
+//	<node> <name> disk: Disk/QuotaExceeded: M   (uses more than disk_limit_bytes, or it is not known whether it does; diskEntries)
+//
+// The disk has a line of its own, as it can stay for as long as the container is right in
+// all else: nodewatch tells a line once. What a container within its limit uses is not here
+// but in Get (diskLines) and Volumes.
 //
 // An empty result means every workload node is in sync with the desired state. Read-only:
 // it only queries (ListContainers, Features), never applies — the converge loop is what reconciles.
@@ -305,6 +308,7 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 				}
 			}
 			entries = append(entries, fmt.Sprintf("%s %s: +missing (%s)", node, name, reason))
+			entries = append(entries, diskEntries(node, d, a, known)...)
 		case !wantIt && haveIt:
 			reason := "present, not desired"
 			for _, n := range problemNotes(a) {
@@ -337,6 +341,7 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 			if len(notes) > 0 {
 				entries = append(entries, fmt.Sprintf("%s %s: %s", node, name, strings.Join(notes, " ")))
 			}
+			entries = append(entries, diskEntries(node, d, a, known)...)
 		}
 	}
 	return entries
@@ -376,11 +381,14 @@ func pullNote(a *pb.WorkloadServiceContainerStatus) string {
 
 // problemNotes renders the parts of the declaration the node reports as not in
 // force: "Container/CreateFailed: <message>; failed 3 times in 1m0s". One whose
-// message the update's note already has is left out.
+// message the update's note already has is left out, and so is the disk.
 func problemNotes(a *pb.WorkloadServiceContainerStatus) []string {
 	update := updateNote(a)
 	var notes []string
 	for _, p := range a.Problems {
+		if p.Area == workload.AreaDisk {
+			continue // diskEntries
+		}
 		if p.Message != "" && strings.Contains(update, p.Message) {
 			continue
 		}

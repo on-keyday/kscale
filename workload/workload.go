@@ -1236,7 +1236,7 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		st.Problems = e.problemsOf(name, c.State == criapi.ContainerState_CONTAINER_CREATED, c.State == criapi.ContainerState_CONTAINER_RUNNING)
 		st.Layer = e.layerUse(c.Id)
 		if desired {
-			st.Volumes = e.volumesUse(spec)
+			st.Volumes = e.volumesUse(spec, c.Labels[labelSpecHash] == specHash(spec))
 			if p := diskProblem(spec.DiskLimitBytes, c.State == criapi.ContainerState_CONTAINER_RUNNING, st.Layer, st.Volumes, e.now()); p != nil {
 				st.Problems = append(st.Problems, *p)
 			}
@@ -1253,7 +1253,7 @@ func (e *Engine) List(ctx context.Context) ([]Status, error) {
 		}
 		problems := e.problemsOf(name, false, false)
 		// A full disk can be why there is no container: its volumes are there still.
-		vols := e.volumesUse(spec)
+		vols := e.volumesUse(spec, false)
 		if p := diskProblem(spec.DiskLimitBytes, false, DiskReading{}, vols, e.now()); p != nil {
 			problems = append(problems, *p)
 		}

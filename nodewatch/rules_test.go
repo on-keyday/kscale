@@ -102,6 +102,25 @@ func TestRulesDiffEntriesKeyedBySubject(t *testing.T) {
 	}
 }
 
+// A container's use of disk is a finding of its own, by its reason: while it stays, another
+// drift of the container, or a use that turns out too large, is new.
+func TestRulesDiskUseHasItsOwnKey(t *testing.T) {
+	keys := func(entries string) string {
+		return strings.Join(findingKeys(CheckRules(context.Background(), fakeCaller(map[string]string{
+			"container_diff": `{"entries":[` + entries + `]}`}, nil))), ",")
+	}
+	const unknown, over, missing = `"s1.w web disk: Disk/DiskUseUnknown: E: E"`, `"s1.w web disk: Disk/QuotaExceeded: uses 7 bytes"`, `"s1.w web: +missing (desired, not present)"`
+	for entries, want := range map[string]string{
+		unknown:              "container_disk:s1.w web disk DiskUseUnknown",
+		over:                 "container_disk:s1.w web disk QuotaExceeded",
+		missing + "," + over: "container:s1.w web,container_disk:s1.w web disk QuotaExceeded",
+	} {
+		if got := keys(entries); got != want {
+			t.Errorf("%s: keys = %s, want %s", entries, got, want)
+		}
+	}
+}
+
 func TestRulesDiffEntryWithoutSeparatorUsesWholeLine(t *testing.T) {
 	got := CheckRules(context.Background(), fakeCaller(map[string]string{
 		"container_diff": `{"entries":["something odd"]}`,

@@ -60,6 +60,9 @@ const legacyContainerSpecFields = 20
 // seccompSpecField is WorkloadServiceContainerSpec.seccomp's field number.
 const seccompSpecField = 23
 
+// diskLimitSpecField is WorkloadServiceContainerSpec.disk_limit_bytes' field number.
+const diskLimitSpecField = 38
+
 // ContainerSpecFields is the set of WorkloadServiceContainerSpec field numbers
 // one node's agent knows (decodes and applies).
 type ContainerSpecFields map[uint64]bool
@@ -148,6 +151,10 @@ func (k ContainerSpecFields) Unsupported(spec *pb.WorkloadServiceContainerSpec) 
 	return out, nil
 }
 
+// ChecksDiskLimit reports whether the agent measures the disk that containers use and
+// compares it with disk_limit_bytes.
+func (k ContainerSpecFields) ChecksDiskLimit() bool { return k[diskLimitSpecField] }
+
 // withheldReason is why a container is not sent to a node whose agent does not
 // know a field it uses.
 func withheldReason(missing []string) string {
@@ -162,10 +169,19 @@ func withheldReason(missing []string) string {
 // One value is safe to drop: seccomp "unconfined". An agent without the field
 // runs every container unconfined, which is what it asks for. So a container
 // that needs it can be declared before the agents that filter are deployed.
+//
+// disk_limit_bytes is safe to leave out at any value: the agent only compares it with
+// what the container uses. containerRequest does, and container diff says that nobody
+// compares it (ChecksDiskLimit).
 func ContainerWithheld(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFields) (string, bool) {
 	if !k[seccompSpecField] && spec.Seccomp == workload.SeccompUnconfined {
 		s := *spec
 		s.Seccomp = ""
+		spec = &s
+	}
+	if !k.ChecksDiskLimit() && spec.DiskLimitBytes != 0 {
+		s := *spec
+		s.DiskLimitBytes = 0
 		spec = &s
 	}
 	missing, err := k.Unsupported(spec)
@@ -287,7 +303,8 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO, group
 //
 // A container that sets a field the node's agent does not know (known) is left
 // out too, with its secrets, and named in withheld (name -> reason): the agent
-// removes it (or never creates it) rather than run it without that field.
+// removes it (or never creates it) rather than run it without that field. Only
+// disk_limit_bytes is left out of the container instead (ContainerWithheld).
 func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO, onNode func(*pbaccess.ResourceContainerActionGetResponseDTO) bool, secrets ContainerSecrets, known ContainerSpecFields) (req *pb.WorkloadServiceApplyContainersRequest, withheld map[string]string) {
 	req = &pb.WorkloadServiceApplyContainersRequest{}
 	withheld = map[string]string{}
@@ -301,6 +318,9 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 		if reason, skip := ContainerWithheld(spec, known); skip {
 			withheld[item.Name] = reason
 			continue
+		}
+		if !known.ChecksDiskLimit() {
+			spec.DiskLimitBytes = 0
 		}
 		req.Containers = append(req.Containers, spec)
 		if secrets == nil {

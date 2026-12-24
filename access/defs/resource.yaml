@@ -1153,10 +1153,12 @@ resources:
               # disk_limit_bytes: how much disk the container's writable layer and the
               # volumes it can write to may use together (at least 1 MiB; 0 = no limit
               # declared, the default). A volume that several containers write to counts
-              # in full for each. The node measures this about once a minute and
-              # container diff names a container that uses more, or that could not be
-              # measured. Nothing is stopped and no write is refused. Changing it does
-              # not touch the container. docs/container-disk.md.
+              # in full for each. The node measures this once a minute unless set
+              # otherwise, and less often the more volumes and files it has. container
+              # diff names a container that uses more, or that could not be measured, or
+              # whose node's agent does not know the field. Nothing is stopped and no
+              # write is refused. Changing it does not touch the container.
+              # docs/container-disk.md.
               - name: disk_limit_bytes
                 type: uint64
               # disk_usage: "<node>: writable layer N, volume V N, ..." in bytes for each

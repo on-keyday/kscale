@@ -32,18 +32,21 @@ still open is not seen in a volume.
 
 | where | what |
 |---|---|
-| `container diff` | `Disk/QuotaExceeded`: more than the limit, with the parts. `Disk/DiskUseUnknown`: the container runs and has a limit, but not everything could be measured. A container within its limit, or without one, has no line |
+| `container diff` | `Disk/QuotaExceeded`: more than the limit, with the parts. `Disk/DiskUseUnknown`: the container runs and has a limit, but it is not known whether it keeps it. A measurement that fails counts only after three in a row, also after the agent has started again. Either is a line `<node> <name> disk: …` of its own. A container within its limit, or without one, has none |
 | `container get` | `disk_usage`: one line for each node, with or without a limit |
 | `container volumes` | `uses N bytes` for each volume, also one that nothing uses |
 
 `at least N` means that not all could be looked at, for the reason in brackets. What is there
-is enough to say that a limit is exceeded, but not that it is kept.
+is enough to say that a limit is exceeded, but not that it is kept. The first
+two measurements in a row that fail leave the one before them in place, unless they find more.
+
+A declared volume that is not on the node, or is not a plain directory, is `unknown`, not 0.
 
 A change of the limit is compared with the last measurement at once. It does not touch the
 container.
 
-An agent that does not know `disk_limit_bytes` is not sent the container
-([version-skew.md](version-skew.md)).
+An agent that does not know `disk_limit_bytes` runs the container without it. `container diff`
+then has `Disk/DiskUseUnknown: disk_limit_bytes N is not checked` until the agent is updated.
 
 ## Metrics
 
@@ -59,10 +62,12 @@ On the node's `/metrics`, with the prefix `ksdk_workload_`:
 
 ## How it is measured
 
-Every `--disk-interval` (default 1m, 0 = never) the agent asks the runtime for the writable
-layers, and walks the files of every volume. It rests at least four times as long as that
-took, so it measures less often when the volumes have many files. It looks at one volume for
-at most 30 seconds. A container can write more than its limit in between.
+The agent asks the runtime for the writable layers, and walks the files of every volume, one
+after the other, each for at most 30 seconds. Then it rests for `--disk-interval` (default 1m,
+0 = never measure), or for four times as long as that took if that is longer. So the interval
+grows with the number of volumes and of files in them: ten volumes that take 30 seconds each
+are measured every 25 minutes. A container can write more than its limit in between.
+`measured T` in `disk_usage` is the time of the oldest part.
 
 An agent that does not run as root cannot look into directories that a container's user
 closed to others (mode 0700, as container storage and databases have). Such a volume is

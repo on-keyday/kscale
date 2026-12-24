@@ -7,7 +7,15 @@ import (
 	"testing"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
+	"github.com/on-keyday/kscale/reconcile"
 )
+
+// older is the node with an agent that predates disk_limit_bytes.
+func older(st nodeState) nodeState {
+	st.known = reconcile.AllContainerSpecFields()
+	delete(st.known, 38)
+	return st
+}
 
 func TestDiskLines(t *testing.T) {
 	node := func(name string, change func(*pb.WorkloadServiceContainerStatus)) nodeState {
@@ -34,6 +42,7 @@ func TestDiskLines(t *testing.T) {
 		node("n6", func(a *pb.WorkloadServiceContainerStatus) {
 			a.ContainerId, a.VolumeUse = "", []*pb.WorkloadServiceVolumeUse{{Name: "data", UsedBytes: 5, MeasuredAtUnixMs: 1000}}
 		}),
+		older(node("n7", func(*pb.WorkloadServiceContainerStatus) {})),
 	})
 	want := []string{
 		"n1: ERROR E",
@@ -41,6 +50,7 @@ func TestDiskLines(t *testing.T) {
 		"n3: writable layer unknown (no answer)",
 		"n4: writable layer not measured yet",
 		"n6: no container, volume data 5; measured 1970-01-01T00:00:01Z",
+		"n7: unknown (the node's workload agent does not measure disk use; update the agent)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -56,7 +66,30 @@ func TestDiffShowsDiskOnlyOverTheLimit(t *testing.T) {
 		t.Errorf("diff = %q, want none", got)
 	}
 	a.Problems = []*pb.WorkloadServiceContainerProblem{{Area: "Disk", Reason: "QuotaExceeded", Message: "uses 7 bytes", Failures: 1}}
-	if got, want := diffLines([]nodeState{st}), []string{"n1 web: (Disk/QuotaExceeded: uses 7 bytes)"}; !slices.Equal(got, want) {
+	if got, want := diffLines([]nodeState{st}), []string{"n1 web disk: Disk/QuotaExceeded: uses 7 bytes"}; !slices.Equal(got, want) {
+		t.Errorf("diff = %q, want %q", got, want)
+	}
+	// Another drift of the container is a line of its own.
+	a.State = "EXITED"
+	if got, want := diffLines([]nodeState{st}), []string{"n1 web: state=EXITED", "n1 web disk: Disk/QuotaExceeded: uses 7 bytes"}; !slices.Equal(got, want) {
+		t.Errorf("diff = %q, want %q", got, want)
+	}
+	a.ContainerId, a.State = "", ""
+	if got, want := diffLines([]nodeState{st}), []string{"n1 web: +missing (desired, not present)", "n1 web disk: Disk/QuotaExceeded: uses 7 bytes"}; !slices.Equal(got, want) {
+		t.Errorf("diff = %q, want %q", got, want)
+	}
+}
+
+// An agent that does not know disk_limit_bytes runs the container, and diff says that
+// nobody compares the limit.
+func TestDiffShowsDiskLimitThatAnOlderAgentDoesNotCheck(t *testing.T) {
+	st := older(ran("n1", "r/web:1", "", ""))
+	if got := diffLines([]nodeState{st}); len(got) != 0 {
+		t.Errorf("without a limit: %q", got)
+	}
+	st.desired["web"].DiskLimitBytes = 1 << 20
+	want := []string{"n1 web disk: Disk/DiskUseUnknown: disk_limit_bytes 1048576 is not checked: the node's workload agent does not measure disk use; update the agent"}
+	if got := diffLines([]nodeState{st}); !slices.Equal(got, want) {
 		t.Errorf("diff = %q, want %q", got, want)
 	}
 }

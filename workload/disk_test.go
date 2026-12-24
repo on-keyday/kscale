@@ -13,6 +13,7 @@ import (
 
 	criapi "github.com/on-keyday/kscale/protobuf/proto/cri"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sys/unix"
 )
 
 type diskBed struct {
@@ -64,6 +65,15 @@ func (b *diskBed) measure() Status {
 	b.clock = b.clock.Add(time.Second)
 	b.m.Measure(context.Background())
 	return b.status()
+}
+
+// lasting makes as many passes as it takes for a failure to count.
+func (b *diskBed) lasting() Status {
+	b.t.Helper()
+	for range diskFailures - 1 {
+		b.measure()
+	}
+	return b.measure()
 }
 
 func (b *diskBed) status() Status {
@@ -145,7 +155,7 @@ func TestDiskUseUnknown(t *testing.T) {
 	b := newDiskBed(t)
 	b.apply(mib, "data:/data")
 	b.f.statsErr = errors.New("snapshotter gone")
-	st := b.measure()
+	st := b.lasting()
 	if !strings.Contains(st.Layer.Error, "snapshotter gone") {
 		t.Errorf("layer = %+v", st.Layer)
 	}
@@ -156,20 +166,23 @@ func TestDiskUseUnknown(t *testing.T) {
 
 	b.f.statsErr = nil
 	b.apply(8*mib, "data:/data")
-	b.wantProblem(b.measure(), ReasonDiskUseUnknown, "the runtime does not say")
+	b.wantProblem(b.lasting(), ReasonDiskUseUnknown, "the runtime does not say")
 	b.layer(0) // as containerd reports a layer that it has not measured
 	b.f.stats[b.f.byName("web").Id].WritableLayer.Timestamp = 0
 	b.wantProblem(b.measure(), ReasonDiskUseUnknown, "the runtime does not say")
 	b.layer(1)
 	b.clock = b.clock.Add(time.Hour)
-	b.wantProblem(b.measure(), ReasonDiskUseUnknown, "has not measured the writable layer since")
+	b.wantProblem(b.lasting(), ReasonDiskUseUnknown, "has not measured the writable layer since")
 	b.layer(1)
 	b.wantProblem(b.measure(), "", "")
 
+	b.clock = b.clock.Add(time.Second)
 	b.f.listErr = errors.New("no runtime")
-	b.m.Measure(context.Background())
+	for range diskFailures {
+		b.m.Measure(context.Background())
+	}
 	b.f.listErr = nil
-	b.wantProblem(b.status(), ReasonDiskUseUnknown, "could not list")
+	b.wantProblem(b.status(), ReasonDiskUseUnknown, "list containers: no runtime")
 
 	b.wantProblem(b.measure(), "", "")
 	b.clock = b.clock.Add(time.Hour) // the meter hangs
@@ -179,6 +192,147 @@ func TestDiskUseUnknown(t *testing.T) {
 	off.e.diskMeasured = false
 	off.apply(mib)
 	off.wantProblem(off.status(), ReasonDiskUseUnknown, "--disk-interval 0")
+}
+
+// A failure that does not last changes nothing: neither a container within its limit nor
+// one that is over it.
+func TestDiskFailureThatDoesNotLast(t *testing.T) {
+	if diskFailures < 2 {
+		t.Fatal("one failure counts")
+	}
+	stats := func(b *diskBed, err error) { b.f.statsErr = err }
+	list := func(b *diskBed, err error) { b.f.listErr = err }
+	root := func(b *diskBed, err error) {
+		from, to := b.e.volumeRoot, b.e.volumeRoot+".away"
+		if err == nil {
+			os.Remove(from)
+			from, to = to, from
+		}
+		if err := os.Rename(from, to); err != nil {
+			b.t.Fatal(err)
+		}
+		if err != nil {
+			if err := os.WriteFile(b.e.volumeRoot, nil, 0o644); err != nil {
+				b.t.Fatal(err)
+			}
+		}
+	}
+	for name, fail := range map[string]func(*diskBed, error){"stats": stats, "list": list, "volume root": root} {
+		for limit, reason := range map[uint64]string{16 * mib: "", 2 * mib: ReasonQuotaExceeded} {
+			t.Run(fmt.Sprint(name, " ", limit), func(t *testing.T) {
+				b := newDiskBed(t)
+				b.apply(limit, "data:/data")
+				b.write("data", "f", 3*mib)
+				b.layer(3 * mib)
+				b.wantProblem(b.measure(), reason, "")
+				pass := func() Status {
+					fail(b, errors.New("E"))
+					b.clock = b.clock.Add(time.Second)
+					b.m.Measure(context.Background())
+					b.f.listErr = nil // List asks the runtime too
+					return b.status()
+				}
+				for range 2 { // a success in between starts the count again
+					for range diskFailures - 1 {
+						st := pass()
+						b.wantProblem(st, reason, "")
+						if st.Layer.Bytes != 3*mib || st.Volumes[0].Bytes < 3*mib || st.Layer.Error+st.Volumes[0].Error != "" {
+							t.Fatalf("the last reading is gone: %+v", st)
+						}
+						if name == "volume root" {
+							fail(b, nil)
+						}
+					}
+					if name != "volume root" {
+						fail(b, nil)
+					}
+					b.wantProblem(b.measure(), reason, "")
+				}
+			})
+		}
+	}
+}
+
+// A scan that ends early has found a part. It counts if it is more than what was known,
+// and one that gets less far does not take it back.
+func TestDiskScanThatFindsAPart(t *testing.T) {
+	b := newDiskBed(t)
+	b.apply(3*mib, "data:/data")
+	b.layer(1)
+	b.write("data", "f", mib)
+	b.wantProblem(b.measure(), "", "")
+
+	t.Cleanup(func() { statAt = unix.Fstatat })
+	statAt = func(fd int, path string, st *unix.Stat_t, flags int) error {
+		err := unix.Fstatat(fd, path, st, flags)
+		if path == "elsewhere" {
+			st.Dev++
+		}
+		return err
+	}
+	b.write("data", "elsewhere", 1)
+	b.write("data", "f", 4*mib)
+	b.wantProblem(b.measure(), ReasonQuotaExceeded, "uses at least ")
+	b.write("data", "f", 2*mib)
+	b.wantProblem(b.measure(), ReasonQuotaExceeded, "uses at least ")
+	b.wantProblem(b.measure(), ReasonDiskUseUnknown, "another filesystem")
+
+	// What is found of a new volume is not hidden by what the one before it used.
+	statAt = unix.Fstatat
+	b.apply(8*mib, "data:/data")
+	b.write("data", "f", 6*mib)
+	b.wantProblem(b.measure(), "", "")
+	b.clock = b.clock.Add(time.Second)
+	b.e.mu.Lock()
+	b.e.noteVolumeCreated("data")
+	b.e.mu.Unlock()
+	b.write("data", "f", 4*mib)
+	statAt = func(fd int, path string, st *unix.Stat_t, flags int) error {
+		err := unix.Fstatat(fd, path, st, flags)
+		if path == "elsewhere" {
+			st.Dev++
+		}
+		return err
+	}
+	b.apply(3*mib, "data:/data")
+	b.wantProblem(b.measure(), ReasonQuotaExceeded, "uses at least 4")
+}
+
+// A declared volume that is not there, or is no directory, is not one that uses nothing.
+func TestDiskUseOfMissingVolume(t *testing.T) {
+	b := newDiskBed(t)
+	b.apply(mib, "data:/data")
+	b.layer(1)
+	b.wantProblem(b.measure(), "", "")
+	path := filepath.Join(b.e.volumeRoot, "data")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	st := b.measure()
+	b.wantProblem(st, ReasonDiskUseUnknown, "volume data: it is not on the node")
+	if st.Volumes[0].Error == "" || !st.Volumes[0].At.IsZero() {
+		t.Errorf("missing volume = %+v", st.Volumes[0])
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.wantProblem(b.measure(), ReasonDiskUseUnknown, "volume data: it is not a plain directory")
+
+	// The volume of a declaration whose image is still pulled is not made yet: get says
+	// so, and it is no problem of the container that runs.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	b.e.mu.Lock()
+	spec := b.e.desired["web"]
+	spec.Env = []string{"A=1"}
+	b.e.desired["web"] = spec
+	b.e.mu.Unlock()
+	st = b.measure()
+	b.wantProblem(st, "", "")
+	if st.Volumes[0].Error != "it is not on the node" {
+		t.Errorf("volume not made yet = %+v", st.Volumes[0])
+	}
 }
 
 // A container that cannot be made again because its volume filled the disk is still over.
@@ -280,6 +434,79 @@ func TestScanVolume(t *testing.T) {
 	}
 }
 
+// A container can put something else in the place of a directory between its listing and
+// its opening. What is there then was not listed, and is not counted.
+func TestScanVolumeOfReplacedDirectory(t *testing.T) {
+	for name, replace := range map[string]func(t *testing.T, sub, other string, st *unix.Stat_t, opened bool){
+		"another directory": func(t *testing.T, sub, other string, _ *unix.Stat_t, opened bool) {
+			if !opened {
+				if err := errors.Join(os.Rename(sub, sub+".old"), os.Rename(other, sub)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+		// The roots of filesystems have the same inode number.
+		"a mount": func(_ *testing.T, _, _ string, st *unix.Stat_t, opened bool) {
+			if opened {
+				st.Dev++
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			sub, other := filepath.Join(root, "v", "sub"), filepath.Join(root, "other")
+			for _, dir := range []string{sub, other} {
+				if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "f"), make([]byte, 4*mib), 0o644)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { statAt = unix.Fstatat })
+			opens, replaced := 0, 0
+			statAt = func(fd int, path string, st *unix.Stat_t, flags int) error {
+				err := unix.Fstatat(fd, path, st, flags)
+				if path == "" {
+					opens++
+				}
+				if path == "sub" || path == "" && opens == 2 {
+					replaced++
+					replace(t, sub, other, st, path == "")
+				}
+				return err
+			}
+			n, err := scanVolume(context.Background(), root, "v", time.Minute, volumeScanMemory)
+			if err != nil || n >= mib || replaced != 2 {
+				t.Errorf("scan = %d, %v after %d looks at sub; want less than 1 MiB", n, err, replaced)
+			}
+		})
+	}
+}
+
+// What is on another filesystem is neither counted nor passed over in silence.
+func TestScanVolumeWithAnotherFilesystem(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "v", "sub")
+	if err := errors.Join(os.MkdirAll(sub, 0o755), os.WriteFile(filepath.Join(sub, "f"), make([]byte, 4*mib), 0o644),
+		os.WriteFile(filepath.Join(root, "v", "own"), make([]byte, 2*mib), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { statAt = unix.Fstatat })
+	opens := 0
+	statAt = func(fd int, path string, st *unix.Stat_t, flags int) error {
+		err := unix.Fstatat(fd, path, st, flags)
+		if path == "" {
+			opens++
+		}
+		if path == "sub" || path == "f" || path == "" && opens > 1 {
+			st.Dev++
+		}
+		return err
+	}
+	n, err := scanVolume(context.Background(), root, "v", time.Minute, volumeScanMemory)
+	if n < 2*mib || n >= 3*mib || err == nil || !strings.HasPrefix(err.Error(), "1 directories or files in it are on another filesystem") {
+		t.Errorf("scan = %d, %v, want about 2 MiB and an error", n, err)
+	}
+}
+
 // oneEntry is room for one remembered thing and not for two.
 const oneEntry = 100
 
@@ -319,7 +546,7 @@ func TestDiskMetrics(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	b.f.statsErr = errors.New("E")
-	b.measure()
+	b.lasting()
 	if got, want := collect(), "container_writable_layer_measured/web=0 disk_sampled=1 volume_bytes/data volume_measured/data=1"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

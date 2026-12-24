@@ -23,7 +23,7 @@ One line for each volume on each connected workload node:
 | `orphaned` | neither |
 | `given to X at T` | when the last container with it was created. Not when it was last written to |
 | `created T` | when the agent made it. A recent time under a container that should have old data: it moved here without them |
-| `uses N bytes` | the disk its files take, measured about once a minute ([container-disk.md](container-disk.md)) |
+| `uses N bytes` | the disk its files take, as last measured: a minute ago or more, the longer the more volumes and files the node has ([container-disk.md](container-disk.md#how-it-is-measured)). `size unknown`: it could not be measured |
 | `deleted, but files are left in` | see below |
 
 The agent keeps the times in `<data>/volumes.workload.json`. They are missing for a volume

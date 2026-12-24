@@ -505,3 +505,32 @@ func TestPeerGroupsWithheldFromOldAgent(t *testing.T) {
 		}
 	}
 }
+
+// disk_limit_bytes is only compared: an agent that does not know it gets the container,
+// without the limit, and keeps the one that runs. Another unknown field still counts.
+func TestDiskLimitIsLeftOutForAnOlderAgent(t *testing.T) {
+	if name := containerSpecFieldNames()[diskLimitSpecField]; name != "disk_limit_bytes" {
+		t.Fatalf("field %d is %q", diskLimitSpecField, name)
+	}
+	all := func(*pbaccess.ResourceContainerActionGetResponseDTO) bool { return true }
+	desired := func(limit uint64) []*pbaccess.ResourceContainerActionGetResponseDTO {
+		return []*pbaccess.ResourceContainerActionGetResponseDTO{{Name: "a", Node: "*", Image: "img", DiskLimitBytes: limit}}
+	}
+	old := fieldsUpTo(diskLimitSpecField - 1)
+	without, _ := containerRequest(desired(0), all, nil, old)
+	with, withheld := containerRequest(desired(1<<30), all, nil, old)
+	if len(withheld) != 0 || len(with.Containers) != 1 || !sameSet(with, without) {
+		t.Fatalf("older agent got %+v, withheld %q; want the container without the limit", with.Containers, withheld)
+	}
+	if now, _ := containerRequest(desired(1<<30), all, nil, AllContainerSpecFields()); now.Containers[0].DiskLimitBytes != 1<<30 {
+		t.Fatalf("current agent got %+v", now.Containers[0])
+	}
+	spec := ContainerSpecOf(desired(1 << 30)[0], nil)
+	spec.RuntimeHandler = "h"
+	if reason, withheld := ContainerWithheld(spec, LegacyContainerSpecFields()); !withheld || !strings.Contains(reason, "runtime_handler") || strings.Contains(reason, "disk") {
+		t.Fatalf("another unknown field: withheld %v, %q", withheld, reason)
+	}
+	if spec.DiskLimitBytes != 1<<30 {
+		t.Fatal("ContainerWithheld changed the spec")
+	}
+}

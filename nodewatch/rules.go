@@ -136,7 +136,10 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 	}
 
 	// drift: every diff line is "<subject>: <detail>". Key on the subject only — the
-	// detail carries values that change every pass (e.g. "retry in 12s").
+	// detail carries values that change every pass (e.g. "retry in 12s"). A container's use
+	// of disk ("<node> <name> disk: Disk/<reason>: ...") can stay a finding for long, so it
+	// has a key apart from the container's other drift, by its reason: a size that could
+	// not be measured must not hide that it is then too large.
 	for _, d := range []struct{ tool, prefix string }{
 		{"container_diff", "container"}, {"wasm_diff", "wasm"}, {"open_port_diff", "open_port"},
 	} {
@@ -147,8 +150,13 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 			continue
 		}
 		for _, e := range diff.Entries {
-			subject, _, _ := strings.Cut(e, ": ")
-			out = append(out, Finding{Key: d.prefix + ":" + subject, Text: d.prefix + " drift: " + e})
+			subject, detail, _ := strings.Cut(e, ": ")
+			key := d.prefix + ":" + subject
+			if disk, ok := strings.CutPrefix(detail, "Disk/"); ok && d.tool == "container_diff" {
+				reason, _, _ := strings.Cut(disk, ":")
+				key = "container_disk:" + subject + " " + reason
+			}
+			out = append(out, Finding{Key: key, Text: d.prefix + " drift: " + e})
 		}
 	}
 
