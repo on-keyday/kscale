@@ -477,6 +477,41 @@ func TestRolloutRecordFollowsAnEqualDeclaration(t *testing.T) {
 	}
 }
 
+// A converge that finds nothing new writes no record: there is one every few seconds.
+func TestRolloutRecordNotWrittenAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.json")
+	rt := newRolloutTest(t, WithRolloutRecord(path))
+	s := version("web:1", 1)
+	for name, v := range unhashedValues() {
+		reflect.ValueOf(&s).Elem().FieldByName(name).Set(reflect.ValueOf(v[0]))
+	}
+	s.Network = NetworkPod
+	rt.apply(s)
+	rt.after(healthyAfter)
+	for _, restart := range []bool{false, true} {
+		if restart {
+			rt.restartAgent(WithRolloutRecord(path))
+			rt.apply(s) // writes once, for what an earlier agent may have left in it
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatalf("restart %v: %v", restart, err)
+		}
+		rt.apply(s)
+		rt.after(healthyAfter)
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("restart %v: written again (%v)", restart, err)
+		}
+		if restart {
+			break
+		}
+		s2 := s
+		s2.Image = "web:2" // writes it again, for the restart
+		rt.apply(s2)
+		rt.after(healthyAfter)
+		s = s2
+	}
+}
+
 func TestUnusableRolloutRecordIsNone(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollout.json")
 	if err := os.WriteFile(path, []byte(`{"version":1,"containers":[{"name":""}]}`), 0o600); err != nil {
