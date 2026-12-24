@@ -52,6 +52,40 @@ func TestIPv6UpdateBytes(t *testing.T) {
 	check("End-of-RIB", got, err, update([]byte{0x80, 15, 3, 0, 2, 1}))
 }
 
+// TestIPv4UpdateBytes pins the encoding of the IPv4 unicast messages to the octets
+// RFC 4271 4.3 and 5.1 and RFC 4724 2 give: prefixes in the UPDATE's own fields, a
+// NEXT_HOP, no multiprotocol attribute.
+func TestIPv4UpdateBytes(t *testing.T) {
+	host, wide := netip.MustParsePrefix("203.0.113.10/32"), netip.MustParsePrefix("198.51.100.0/22")
+	hostBytes, wideBytes := []byte{32, 203, 0, 113, 10}, []byte{22, 198, 51, 100}
+	origin, asPath, emptyPath := []byte{0x40, 1, 1, 0}, []byte{0x40, 2, 4, 2, 1, 0xfb, 0xf1}, []byte{0x40, 2, 0}
+	nextHop, med, localPref := []byte{0x40, 3, 4, 198, 51, 100, 11}, []byte{0x80, 4, 4, 0, 1, 0x11, 0x70}, []byte{0x40, 5, 4, 0, 0, 0, 100}
+	update := func(withdrawn, attrs, nlri []byte) []byte {
+		return rawMessage(2, slices.Concat([]byte{0, byte(len(withdrawn))}, withdrawn, []byte{0, byte(len(attrs))}, attrs, nlri))
+	}
+	attrs := updateAttrs{localAS: 64497, nextHop: netip.MustParseAddr("198.51.100.11"), med: 70000}
+	ibgp := attrs
+	ibgp.ibgp = true
+	both := []netip.Prefix{host, wide}
+	for _, tc := range []struct {
+		what   string
+		encode func() ([]byte, error)
+		want   []byte
+	}{
+		{"announce, eBGP", func() ([]byte, error) { return encodeAnnounce(IPv4Unicast, both, attrs) },
+			update(nil, slices.Concat(origin, asPath, nextHop, med), slices.Concat(hostBytes, wideBytes))},
+		{"announce, iBGP", func() ([]byte, error) { return encodeAnnounce(IPv4Unicast, both[:1], ibgp) },
+			update(nil, slices.Concat(origin, emptyPath, nextHop, med, localPref), hostBytes)},
+		{"withdraw", func() ([]byte, error) { return encodeWithdraw(IPv4Unicast, both) },
+			update(slices.Concat(hostBytes, wideBytes), nil, nil)},
+		{"End-of-RIB", func() ([]byte, error) { return encodeEndOfRIB(IPv4Unicast) }, update(nil, nil, nil)},
+	} {
+		if got, err := tc.encode(); err != nil || !bytes.Equal(got, tc.want) {
+			t.Errorf("%s:\n got %x (%v)\nwant %x", tc.what, got, err, tc.want)
+		}
+	}
+}
+
 // TestEncodeDiffKeepsFamiliesApart: no UPDATE mixes families, or announcing and
 // withdrawing (RFC 7606 5.1), and large IPv6 sets are split under 4096 octets.
 func TestEncodeDiffKeepsFamiliesApart(t *testing.T) {
@@ -222,7 +256,14 @@ func TestGracefulRestartPerFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "IPv4 End-of-RIB deletes p1 alone", func() bool { return sameStale(staleOf(t, r), map[netip.Prefix]bool{v6a: true}) })
-	time.Sleep(200 * time.Millisecond)
+	// Two more changes, each seen at the router: a wrong IPv6 End-of-RIB goes out with a
+	// change, so one sent up to the first has arrived before the second.
+	for _, rs := range [][]Route{routes(p2), nil} {
+		if err := sp2.SetPendingRoutes(rs, IPv6Unicast); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the change", func() bool { return len(r.Paths(p2)) == len(rs) })
+	}
 	if got := staleOf(t, r); !sameStale(got, map[netip.Prefix]bool{v6a: true}) || sp2.Status().EndOfRIBSent {
 		t.Fatalf("IPv6 End-of-RIB held: %v, sent %v", got, sp2.Status().EndOfRIBSent)
 	}

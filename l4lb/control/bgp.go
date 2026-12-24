@@ -33,8 +33,15 @@ import (
 //     without an error, and whether the port filter (B7) drops undeclared
 //     proto:port to each of them (portFilterOnLocked);
 //   - the router ID and IPv4 next hop: the bound interface's IPv4 address;
-//   - the IPv6 next hop: the bound interface's global IPv6 address. Without one
-//     only the IPv6 VIPs are left out.
+//   - the IPv6 next hop: the bound interface's global IPv6 address (pickIPv6).
+//     Without one only the IPv6 VIPs are left out; while it cannot be read the
+//     last one stays.
+//
+// One session carries both families, so what makes the router end it for one ends
+// it for both: a prefix limit (maximum-prefix) set for IPv6 on the router takes the
+// IPv4 VIPs down too when it is exceeded. Leave room in it for every VIP, or have
+// it warn only.
+//
 // With no session declared no goroutine runs and nothing is dialed.
 //
 // With gtsm_hops or tcp_auth declared the session is protected (speaker.Protection). A
@@ -127,8 +134,12 @@ func interfaceIPv4(name string) (netip.Addr, error) {
 	return netip.Addr{}, fmt.Errorf("no IPv4 address on interface %s", name)
 }
 
+// errNoIPv6 says that the interface was read and has no address for a next hop. Any
+// other error of interfaceIPv6 leaves open whether it has one.
+var errNoIPv6 = errors.New("no global IPv6 address")
+
 // interfaceIPv6 is the interface's IPv6 address to use as a next hop (pickIPv6).
-func interfaceIPv6(name string) (netip.Addr, error) {
+func interfaceIPv6(name string, vips []netip.Addr) (netip.Addr, error) {
 	if name == "" {
 		return netip.Addr{}, errors.New("no interface bound")
 	}
@@ -140,10 +151,10 @@ func interfaceIPv6(name string) (netip.Addr, error) {
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	if ip := pickIPv6(addrs); ip.IsValid() {
+	if ip := pickIPv6(addrs, vips); ip.IsValid() {
 		return ip, nil
 	}
-	return netip.Addr{}, fmt.Errorf("no global IPv6 address on interface %s", name)
+	return netip.Addr{}, fmt.Errorf("%w on interface %s", errNoIPv6, name)
 }
 
 // pickIPv6 is the lowest global unicast IPv6 address of addrs that can serve as a
@@ -153,15 +164,18 @@ func interfaceIPv6(name string) (netip.Addr, error) {
 // a unique local one). Not taken: an address that is not known to be this node's
 // (duplicate address detection under way or failed) and a temporary one (RFC
 // 8981), which is replaced within days. A deprecated one still receives, so it is
-// taken when there is no other.
-func pickIPv6(addrs []netlink.Addr) netip.Addr {
+// taken when there is no other. Nor is one of vips taken: every l4lb may have it, and
+// the route to it would point at itself. Which of several subnets the router is in is
+// not known here: the session runs over IPv4, and the prefix length does not tell (a
+// DHCPv6 address is a /128 on a shared link).
+func pickIPv6(addrs []netlink.Addr, vips []netip.Addr) netip.Addr {
 	var best, deprecated netip.Addr
 	for _, a := range addrs {
 		if a.IPNet == nil || a.Flags&(unix.IFA_F_TENTATIVE|unix.IFA_F_DADFAILED|unix.IFA_F_TEMPORARY) != 0 {
 			continue
 		}
 		ip, ok := netip.AddrFromSlice(a.IP)
-		if !ok || speaker.CheckNextHop(speaker.IPv6Unicast, ip) != nil {
+		if !ok || speaker.CheckNextHop(speaker.IPv6Unicast, ip) != nil || slices.Contains(vips, ip) {
 			continue
 		}
 		to := &best
@@ -360,15 +374,61 @@ func pendingFamilies(vips []netip.Addr, h vipadvert.Health) []speaker.Family {
 		if f == speaker.IPv6Unicast {
 			drops = h.DropsUndeclaredPorts6
 		}
-		desired := slices.ContainsFunc(vips, func(v netip.Addr) bool {
-			vf, ok := vipadvert.FamilyOf(v)
-			return ok && vf == f
-		})
-		if desired && !(h.Running && drops) {
+		if desiresFamily(vips, f) && !(h.Running && drops) {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// desiresFamily reports whether vips has one of family f.
+func desiresFamily(vips []netip.Addr, f speaker.Family) bool {
+	return slices.ContainsFunc(vips, func(v netip.Addr) bool {
+		vf, ok := vipadvert.FamilyOf(v)
+		return ok && vf == f
+	})
+}
+
+// ipv6NextHop is the IPv6 next hop over the decisions of one bgpLoop.
+type ipv6NextHop struct {
+	iface string
+	addr  netip.Addr // invalid: none, or not known
+	err   string     // of the last read ("" = it gave addr)
+}
+
+// read reads the next hop from iface, for a node with the given VIPs. known is false
+// when that failed in a way that does not say there is none (a netlink error): then
+// the address read before from the same interface stays, instead of the routes
+// going for it. A failure is logged once, not on every decision.
+func (n *ipv6NextHop) read(c *Controller, iface string, vips []netip.Addr) (known bool) {
+	if n.iface != iface {
+		*n = ipv6NextHop{iface: iface}
+	}
+	ip, err := c.ifaceAddr6(iface, vips)
+	known = err == nil || iface == "" || errors.Is(err, errNoIPv6)
+	if known {
+		n.addr = ip
+	}
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if !desiresFamily(vips, speaker.IPv6Unicast) {
+		n.err = "" // a failure matters, and is logged, once there is an IPv6 VIP
+		return known
+	}
+	if msg != n.err && c.logger != nil {
+		switch {
+		case msg == "":
+			c.logger.Info("l4lb: bgp: IPv6 next hop", "interface", iface, "next_hop", n.addr)
+		case known:
+			c.logger.Warn("l4lb: bgp: no IPv6 next hop: the IPv6 VIPs are not announced", "interface", iface, "error", err)
+		default:
+			c.logger.Warn("l4lb: bgp: cannot read the IPv6 next hop; the last one stays", "interface", iface, "next_hop", n.addr, "error", err)
+		}
+	}
+	n.err = msg
+	return known
 }
 
 // bgpLoop owns the speaker until ctx ends, then stops it with ctx's cause
@@ -404,6 +464,7 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 	// started bounds how long End-of-RIB is held for a balancer that is not
 	// back (complete below).
 	started := time.Now()
+	var hop6 ipv6NextHop
 	for {
 		c.mu.Lock()
 		set := c.bgpSet
@@ -470,17 +531,15 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 		}
 
 		// No IPv6 address is no error: Decide leaves out the IPv6 VIPs, if any.
-		nextHop6, err := c.ifaceAddr6(iface)
-		if err != nil {
-			nextHop6 = netip.Addr{}
-		}
+		hop6Known := hop6.read(c, iface, slices.Concat(set.VIPs, health.Serving))
 		d := vipadvert.Decide(vipadvert.Input{
-			VIPs: set.VIPs, NextHop: nextHop, NextHop6: nextHop6, MED: set.Speaker.MED, Drain: set.Speaker.Drain, Health: health,
+			VIPs: set.VIPs, NextHop: nextHop, NextHop6: hop6.addr, MED: set.Speaker.MED, Drain: set.Speaker.Drain, Health: health,
 		})
 		if sp != nil {
 			// A family's set is complete once the balancer runs with its port
 			// filter on for it (pendingFamilies), or Stop is draining it
-			// (drainBGPBeforeStop needs End-of-RIB). Until then a router that
+			// (drainBGPBeforeStop needs End-of-RIB), or the node is drained: then
+			// it is empty whatever the balancer does. Until then a router that
 			// kept this node's routes over an agent restart keeps them while
 			// the program attached before the restart still forwards, for at
 			// most the restart time.
@@ -488,7 +547,10 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 			stopping := c.bgpStopping
 			c.mu.Unlock()
 			pending := pendingFamilies(set.VIPs, health)
-			if stopping || !c.forwardingOn(iface) || time.Since(started) >= c.bgpRestartTime {
+			if !hop6Known && !hop6.addr.IsValid() && desiresFamily(set.VIPs, speaker.IPv6Unicast) {
+				pending = append(pending, speaker.IPv6Unicast) // the routes may still come
+			}
+			if stopping || set.Speaker.Drain || !c.forwardingOn(iface) || time.Since(started) >= c.bgpRestartTime {
 				pending = nil
 			}
 			if err := sp.SetPendingRoutes(d.Routes, pending...); err != nil && c.logger != nil {
@@ -582,6 +644,9 @@ func (c *Controller) bgpStatLocked() *pbstat.Stats {
 			b.BgpSession = "established since " + st.Since.UTC().Format(time.RFC3339)
 		} else {
 			b.BgpSession = "connecting"
+		}
+		if st.GracefulRestart && !st.EndOfRIBSent {
+			b.BgpSession += "; " + vipadvert.SessionHoldsRoutes
 		}
 		if st.UpdatesDiscarded > 0 {
 			b.BgpSession += fmt.Sprintf("; %d unreadable UPDATEs from the peer discarded (last: %s)", st.UpdatesDiscarded, st.LastDiscard)

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/on-keyday/kscale/bgp/speaker"
 )
@@ -69,6 +70,12 @@ type Decision struct {
 // for it in the node's stats (reconcile.NodeDrains): keep the text.
 const ReasonDrained = "node is drained"
 
+// SessionHoldsRoutes, in the node's bgp_session stat, says that the router may still
+// have routes of the node from before a restart of its agent, which the node does
+// not list as announced: End-of-RIB, which clears them, is not sent yet. The control
+// plane looks for it, like ReasonDrained.
+const SessionHoldsRoutes = "the router may still hold routes from before a restart"
+
 // FamilyOf is the family a VIP is announced in; false for an IPv4-mapped IPv6
 // address, which no route is announced for.
 func FamilyOf(vip netip.Addr) (speaker.Family, bool) {
@@ -81,6 +88,28 @@ func FamilyOf(vip netip.Addr) (speaker.Family, bool) {
 	return 0, false
 }
 
+// allVIPs starts the LeftOut entry about every VIP.
+const allVIPs = "all VIPs: "
+
+// familyVIPs starts the one about every VIP of a family.
+func familyVIPs(name string) string { return "all " + name + " VIPs: " }
+
+// LeavesOut reports whether the LeftOut entry s says that the node cannot announce
+// vip: it is about that VIP, its family or every VIP, and the reason is not that
+// the node is drained. The control plane reads the entries in the node's stats,
+// those of older agents too: keep the form.
+func LeavesOut(s string, vip netip.Addr) bool {
+	if strings.HasPrefix(s, allVIPs) {
+		return s != allVIPs+ReasonDrained
+	}
+	if strings.HasPrefix(s, vip.String()+": ") {
+		return true
+	}
+	f, ok := FamilyOf(vip)
+	return ok && (f == speaker.IPv4Unicast && strings.HasPrefix(s, familyVIPs("IPv4")) ||
+		f == speaker.IPv6Unicast && strings.HasPrefix(s, familyVIPs("IPv6")))
+}
+
 // Decide computes the node's routes. It announces VIP/32 or VIP/128 for each
 // desired VIP the balancer serves, and nothing at all when the node is drained
 // or the balancer is not running. Each family stands on its own: when the
@@ -90,7 +119,7 @@ func Decide(in Input) Decision {
 	var d Decision
 	all := func(reason string) Decision {
 		if len(in.VIPs) > 0 {
-			d.LeftOut = []string{"all VIPs: " + reason}
+			d.LeftOut = []string{allVIPs + reason}
 		}
 		return d
 	}
@@ -129,7 +158,7 @@ func Decide(in Input) Decision {
 			continue
 		}
 		family := func(reason string) {
-			d.LeftOut = append(d.LeftOut, "all "+f.name+" VIPs: "+reason)
+			d.LeftOut = append(d.LeftOut, familyVIPs(f.name)+reason)
 		}
 		if !f.nextHop.IsValid() {
 			family("the node has no " + f.name + " next hop (an address on the bound interface)")

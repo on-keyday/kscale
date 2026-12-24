@@ -218,7 +218,7 @@ type Controller struct {
 	// (interfaceIPv4, interfaceIPv6; tests replace them), bgpPollEvery and bgpRetryMin pace the loop and the
 	// speaker's redial (0: the speaker's default).
 	ifaceAddr    func(string) (netip.Addr, error)
-	ifaceAddr6   func(string) (netip.Addr, error)
+	ifaceAddr6   func(string, []netip.Addr) (netip.Addr, error)
 	bgpPollEvery time.Duration
 	bgpRetryMin  time.Duration
 	// xdpAttached reports whether the balancer's XDP program is attached to

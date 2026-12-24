@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/on-keyday/kscale/bgp/vipadvert"
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/peer"
@@ -538,7 +539,7 @@ func TestDrainBgpWhilePushing(t *testing.T) {
 	// s2 is gone: s1 is told to announce again, and that push fails.
 	cache[s2] = bgpBatch()
 	l1.refuse.Store(true)
-	drain.covered = map[string]time.Time{}
+	drain.covered = map[string]map[string]time.Time{}
 	change()
 	remains("the push to announce again failed", true)
 }
@@ -578,28 +579,158 @@ func TestDrainAgentRestart(t *testing.T) {
 	}
 }
 
-// TestDrainBgpIPv6: an IPv6 VIP a drained l4lb announced needs another l4lb that
-// announces it, as an IPv4 one does; one that no l4lb is known to have announced
-// holds nothing back.
-func TestDrainBgpIPv6(t *testing.T) {
-	const s1, s2 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local"
-	const v4, v6 = "203.0.113.10/32", "2001:db8::10/128"
-	now := time.Unix(1000, 0)
+// leavingOut is bgpBatch with the VIPs that are not announced, and why.
+func leavingOut(why []string, vips ...string) *pbstat.StatBatch {
+	b := bgpBatch(vips...)
+	b.Stats[1].Bgp.BgpLeftOut = &pbstat.StringList{Items: why}
+	return b
+}
+
+// TestDrainDecide: a drained l4lb withdraws the VIPs another one announces and keeps
+// the others, of either family; which it had is taken from its reports before the
+// maintenance, and without those it keeps every VIP that nobody else announces.
+func TestDrainDecide(t *testing.T) {
+	const s1, s2, s3 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local", "s3.l4lb.dp.system.kscale.local"
+	const a4, a6 = "203.0.113.10", "2001:db8::10"
+	const v4, v6 = a4 + "/32", a6 + "/128"
+	all, only4, only6 := []string{a4, a6}, []string{a4}, []string{a6}
 	for _, tc := range []struct {
-		name   string
-		s1, s2 *pbstat.StatBatch
-		want   bool
+		name     string
+		before   *pbstat.StatBatch // s1 before the maintenance; nil: not seen
+		again    *pbstat.StatBatch // and after that, if not nil
+		s1, s2   *pbstat.StatBatch
+		s3       *pbstat.StatBatch
+		withdraw bool
+		keep     []string
 	}{
-		{"s2 has the IPv4 VIP only", bgpBatch(v4, v6), bgpBatch(v4), false},
-		{"s2 has both", bgpBatch(v4, v6), bgpBatch(v4, v6), true},
-		{"s1 never announced the IPv6 VIP", bgpBatch(v4), bgpBatch(v4), true},
-		{"not known what s1 announced", bgpBatch(), bgpBatch(v4), true},
+		{name: "s2 has both", before: bgpBatch(v4, v6), s1: bgpBatch(v4, v6), s2: bgpBatch(v4, v6), withdraw: true},
+		{name: "s2 has the IPv4 VIP only", before: bgpBatch(v4, v6), s1: bgpBatch(v4, v6), s2: bgpBatch(v4), keep: only6},
+		{name: "s2 has the IPv6 VIP only", before: bgpBatch(v4, v6), s1: bgpBatch(v4, v6), s2: bgpBatch(v6), keep: only4},
+		{name: "s2 and s3 have one each", before: bgpBatch(v4, v6), s1: bgpBatch(v4, v6), s2: bgpBatch(v4), s3: bgpBatch(v6), withdraw: true},
+		{name: "s1's agent restarted and has the IPv4 VIP back", before: bgpBatch(v4, v6), again: bgpBatch(v4), s1: bgpBatch(v4), s2: bgpBatch(v4), keep: only6},
+		{name: "nobody has any", before: bgpBatch(v4, v6), s1: bgpBatch(v4, v6), s2: bgpBatch(), keep: all},
+		{name: "s1 never announced the IPv6 VIP", before: bgpBatch(v4), s1: bgpBatch(v4), s2: bgpBatch(v4), withdraw: true},
+		{name: "s1's session is down", before: bgpBatch(v4, v6), s1: bgpBatch(), s2: bgpBatch(v4), keep: only6},
+		{name: "s1 already announces the IPv6 VIP alone", before: bgpBatch(v4, v6), s1: bgpBatch(v6), s2: bgpBatch(), keep: all},
+		{name: "not known what s1 announced", s1: bgpBatch(), s2: bgpBatch(v4), keep: only6},
+		{name: "not known, s2 has both", s1: bgpBatch(), s2: bgpBatch(v4, v6), withdraw: true},
+		{name: "not known, s1 was told to keep the IPv6 VIP", s1: bgpBatch(v6), s2: bgpBatch(), keep: all},
 	} {
-		nodes := expectednode.New()
+		nodes, cache := expectednode.New(), l4Stats{s1: tc.before, s2: tc.s2}
+		if tc.s3 != nil {
+			cache[s3] = tc.s3
+		}
+		b := newBgpDrain(NewNodeDrains(nodes, cache), 0, func() time.Time { return time.Unix(1000, 0) })
+		l4lbs := []string{s1, s2, s3}
+		if tc.before != nil {
+			if withdraw, keep, wait := b.decide(s1, l4lbs, all); withdraw || wait || !slices.Equal(keep, all) {
+				t.Errorf("%s: before the maintenance: %v, %v, %v", tc.name, withdraw, keep, wait)
+			}
+		}
+		if tc.again != nil {
+			cache[s1] = tc.again
+			b.decide(s1, l4lbs, all)
+		}
 		nodes.SetDrained(map[string]string{s1: "l4lb"}, drainAt)
-		b := newBgpDrain(NewNodeDrains(nodes, l4Stats{s1: tc.s1, s2: tc.s2}), 0, func() time.Time { return now })
-		if got, _ := b.decide(s1, []string{s1, s2}, []string{"203.0.113.10", "2001:db8::10"}); got != tc.want {
-			t.Errorf("%s: withdraw = %v, want %v", tc.name, got, tc.want)
+		cache[s1] = tc.s1
+		for range 2 { // the first decision does not change the next
+			if withdraw, keep, _ := b.decide(s1, l4lbs, all); withdraw != tc.withdraw || !slices.Equal(keep, tc.keep) {
+				t.Errorf("%s: withdraw %v, keep %v; want %v, %v", tc.name, withdraw, keep, tc.withdraw, tc.keep)
+			}
+		}
+	}
+}
+
+// TestDrainBgpPartly: an l4lb whose IPv6 VIP no other one can announce withdraws the
+// IPv4 one, says what keeps the other there, takes the IPv4 one back when nobody has it,
+// and withdraws both once another announces both.
+func TestDrainBgpPartly(t *testing.T) {
+	const s1, s2 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local"
+	const a4, a6 = "203.0.113.10", "2001:db8::10"
+	const v4, v6 = a4 + "/32", a6 + "/128"
+	const no6 = "all IPv6 VIPs: the node has no IPv6 next hop (an address on the bound interface)"
+	for _, known := range []bool{true, false} { // whether s1 was seen before its maintenance
+		now := time.Unix(1000, 0)
+		b, l1 := dpbroker.New(), &bgpL4lb{}
+		serveL4lb(t, b, s1, l1)
+		serveL4lb(t, b, s2, &bgpL4lb{})
+		cache := l4Stats{s1: bgpBatch(v4, v6), s2: leavingOut([]string{no6}, v4)}
+		nodes, speakers, vips := expectednode.New(), bgpspeaker.New(), &vip.Handlers{Store: vip.NewStore()}
+		for _, v := range []string{a4, a6} {
+			if _, err := vips.Apply(t.Context(), &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !known {
+			nodes.SetDrained(map[string]string{s1: "l4lb"}, drainAt)
+		}
+		d := NewNodeDrains(nodes, cache)
+		bgpSpeakersLoop(t.Context(), speakers, vips.Store, newBgpDrain(d, 0, func() time.Time { return now }), b, NewStatus(), slog.New(slog.DiscardHandler), time.Hour)
+		change := func() {
+			t.Helper()
+			if _, err := (&bgpspeaker.Service{Handlers: speakers}).Apply(t.Context(), &pbaccess.ResourceBgpSpeakerActionApplyArgsDTO{Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pushed := func(step string, drain bool, vips ...string) {
+			t.Helper()
+			if want := fmt.Sprintf("drain=%v vips=%s", drain, strings.Join(vips, ",")); !strings.HasSuffix(l1.last(), want) {
+				t.Fatalf("known %v, %s: last push %q, want %q", known, step, l1.last(), want)
+			}
+		}
+		remaining := func(step string, parts ...string) {
+			t.Helper()
+			r := d.Remaining(s1, "l4lb")
+			ok := len(r) == min(len(parts), 1)
+			for _, p := range parts {
+				ok = ok && strings.Contains(r[0], p)
+			}
+			if !ok {
+				t.Fatalf("known %v, %s: remaining = %q, want one with %q", known, step, r, parts)
+			}
+		}
+		change()
+		nodes.SetDrained(map[string]string{s1: "l4lb"}, drainAt)
+		pushed("s2 has the IPv4 VIP", false, a6)
+		cache[s1] = bgpBatch(v6)
+		change()
+		remaining("the IPv6 VIP stays", "still announces "+v6, s2+": "+no6)
+
+		cache[s1] = bgpBatch()
+		change()
+		pushed("nothing announced for a moment", false, a6)
+		remaining("nothing announced, and not said why", "all but "+a6)
+		cache[s1] = leavingOut([]string{"all IPv4 VIPs: balancer does not drop undeclared ports", no6})
+		remaining("a report from before the push", "all but "+a6)
+		cache[s1] = leavingOut([]string{no6})
+		remaining("s1 cannot announce it either: nothing to wait for")
+		cache[s1].Stats[1].Bgp.BgpSession += "; " + vipadvert.SessionHoldsRoutes
+		remaining("but the router may have its route from before a restart", vipadvert.SessionHoldsRoutes)
+		cache[s1] = leavingOut([]string{"all VIPs: balancer is not running"})
+		remaining("its balancer does not run")
+		cache[s1] = bgpBatch(v6)
+
+		cache[s2] = bgpBatch()
+		now = now.Add(memberHold)
+		change()
+		if p := l1.last(); !strings.Contains(p, "drain=false ") || !strings.Contains(p, a4) || !strings.Contains(p, a6) {
+			t.Fatalf("known %v, s2 has none: last push %q", known, p)
+		}
+		cache[s1] = bgpBatch()
+		change()
+		remaining("nobody has any, and s1 does not say why", "not told to withdraw")
+		cache[s1] = leavingOut([]string{a4 + ": not programmed in the balancer", no6})
+		remaining("s1 can announce nothing: nothing to wait for")
+		cache[s2] = bgpBatch(v4, v6)
+		change()
+		if !strings.Contains(l1.last(), "drain=true ") {
+			t.Fatalf("known %v, s2 has both: last push %q", known, l1.last())
+		}
+		cache[s1] = withdrawn()
+		remaining("withdrawn")
+		nodes.SetDrained(map[string]string{s1: "l4lb"}, "")
+		if !strings.Contains(l1.last(), "drain=false ") || !strings.Contains(l1.last(), a4) || !strings.Contains(l1.last(), a6) {
+			t.Fatalf("known %v, over: last push %q", known, l1.last())
 		}
 	}
 }

@@ -41,9 +41,10 @@ type BgpVipSource interface {
 // It pushes on a change of either store, on l4lb (re)connect, and on a tick
 // that retries failed pushes; a node gets a push only when its request
 // changed. An l4lb in maintenance (drains) is pushed its session with the drain
-// flag set while another l4lb stands in for it (bgpDrain). A failed push is recorded as the node's "bgp_speaker" status, which
-// apply returns (ConfirmPush). The loop runs under one lock, so its pushes
-// never overlap.
+// flag set while others stand in for it, or with the VIPs only it announces while
+// they stand in for the rest (bgpDrain). A failed push is recorded as the node's
+// "bgp_speaker" status, which apply returns (ConfirmPush). The loop runs under one
+// lock, so its pushes never overlap.
 func BgpSpeakers(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSource, drains *NodeDrains, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger, tick time.Duration) {
 	bgpSpeakersLoop(ctx, store, vips, newBgpDrain(drains, startupGrace, time.Now), broker, status, logger, tick)
 }
@@ -69,18 +70,26 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 		for _, p := range peers {
 			cn := p.CommonName()
 			req := bgpSpeakerRequest(items, vipList, func(sel string) int { return broker.MatchSpecificity(sel, "l4lb", p) })
+			told := bgpTold{}
 			if req.Speaker != nil {
-				withdraw, wait := drain.decide(cn, l4lbs, vipList)
+				withdraw, keep, wait := drain.decide(cn, l4lbs, vipList)
 				if wait && !req.Speaker.Drain {
 					continue // evaluated again on the next tick, change or connect
 				}
-				req.Speaker.Drain = req.Speaker.Drain || withdraw
+				if req.Speaker.Drain = req.Speaker.Drain || withdraw; !req.Speaker.Drain {
+					told.why = bgpAnnounce
+					if drain.drains.Drained(cn) {
+						told.kept, told.partly = keep, len(keep) < len(vipList)
+						req.Vips = keep
+					}
+				}
 			}
 			fp := bgpSpeakerFingerprint(req)
 			if last, ok := pushed[cn]; ok && last == fp {
+				drain.drains.setBgp(cn, told) // the same push, but the maintenance may be new
 				continue
 			}
-			drain.drains.setBgp(cn, bgpNotTold)
+			drain.drains.setBgp(cn, bgpTold{why: bgpNotTold})
 			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 			pctx, cancel := context.WithTimeout(ctx, bgpSpeakerPushTimeout)
 			_, err := c.SetBgpSpeaker(pctx, req)
@@ -97,13 +106,9 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 				continue
 			}
 			pushed[cn] = fp
-			if req.Speaker != nil && !req.Speaker.Drain {
-				drain.drains.setBgp(cn, bgpAnnounce)
-			} else {
-				drain.drains.setBgp(cn, "")
-			}
+			drain.drains.setBgp(cn, told)
 			if req.Speaker != nil {
-				logger.Info("reconcile bgp_speaker: pushed", "node", cn, "peer", req.Speaker.Peer, "med", req.Speaker.Med, "drain", req.Speaker.Drain, "vips", len(req.Vips))
+				logger.Info("reconcile bgp_speaker: pushed", "node", cn, "peer", req.Speaker.Peer, "med", req.Speaker.Med, "drain", req.Speaker.Drain, "vips", len(req.Vips), "vips_withdrawn_for_drain", len(vipList)-len(req.Vips))
 			}
 		}
 	}
@@ -120,7 +125,7 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 		}
 		mu.Lock()
 		delete(pushed, p.CommonName()) // a reconnected l4lb may have restarted: push again
-		drain.drains.setBgp(p.CommonName(), bgpNotTold)
+		drain.drains.setBgp(p.CommonName(), bgpTold{why: bgpNotTold})
 		mu.Unlock()
 		reconcile()
 	})

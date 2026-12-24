@@ -301,3 +301,28 @@ func TestRouterFollowsNodeHealth(t *testing.T) {
 		waitNextHops(t, r, "every speaker stopped: VIP gone")
 	})
 }
+
+// TestLeavesOut: which entries of LeftOut are about one VIP in particular.
+func TestLeavesOut(t *testing.T) {
+	for _, tc := range []struct {
+		s      string
+		v4, v6 bool
+	}{
+		{"all IPv4 VIPs: x", true, false},
+		{"all IPv6 VIPs: x", false, true},
+		{"all VIPs: " + ReasonDrained, false, false},
+		{"all VIPs: balancer is not running", true, true},
+		{"203.0.113.10: not programmed in the balancer", true, false},
+		{"203.0.113.101: not programmed in the balancer", false, false},
+		{"2001:db8::10: not IPv4", false, true}, // an agent from before IPv6 routes
+	} {
+		if g4, g6 := LeavesOut(tc.s, vip), LeavesOut(tc.s, vip6); g4 != tc.v4 || g6 != tc.v6 {
+			t.Errorf("%q: %v, %v; want %v, %v", tc.s, g4, g6, tc.v4, tc.v6)
+		}
+	}
+	// Decide's own entries are recognized.
+	d := Decide(Input{VIPs: []netip.Addr{vip, vip6}, NextHop: nodeA, Health: healthy()})
+	if len(d.LeftOut) != 2 || !slices.ContainsFunc(d.LeftOut, func(s string) bool { return LeavesOut(s, vip) }) || !slices.ContainsFunc(d.LeftOut, func(s string) bool { return LeavesOut(s, vip6) }) {
+		t.Errorf("left out %q", d.LeftOut)
+	}
+}

@@ -89,9 +89,9 @@ func newBGPController(t *testing.T) (*Controller, *portFilterDriver) {
 		}
 		return bgpNode, nil
 	}
-	c.ifaceAddr6 = func(name string) (netip.Addr, error) {
+	c.ifaceAddr6 = func(name string, vips []netip.Addr) (netip.Addr, error) {
 		if name != "eth-test" {
-			return interfaceIPv6(name)
+			return interfaceIPv6(name, vips)
 		}
 		return bgpNode6, nil
 	}
