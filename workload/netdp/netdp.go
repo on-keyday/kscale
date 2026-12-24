@@ -188,9 +188,9 @@ type snatRev struct {
 }
 
 // Egress session quotas, enforced by the sweep (netdp_snat_over): a pod over
-// either opens no new session until it is back under. A remote endpoint has as many
-// ports as the SNAT range. How the pods share the table, also between
-// sweeps, is in snat_share.go.
+// either opens no new session until it is back under. How the pods share the table and,
+// toward one remote endpoint, the SNAT ports, also between sweeps, is in snat_share.go and
+// snat_block.go.
 var (
 	snatQuotaPod      = 4096
 	snatQuotaEndpoint = 1024
@@ -354,6 +354,8 @@ type Datapath struct {
 	// snat is the egress SNAT source and port range; SNATIP follows the bound
 	// NIC's primary IPv4 address (zero: no egress SNAT).
 	snat snatCfg
+	// snatBlocks is the SNAT ports of each pod with egress (snat_block.go).
+	snatBlocks map[[4]byte]snatPorts
 	// snatUse is how full the session table was at the last sweep.
 	snatUse SNATUse
 	// snatPortsOpen is how many SNAT ports the kernel may still give to the node's
@@ -818,7 +820,8 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		syncPodIP6(coll, d.podIP6),
 		writeFlowCfg(coll, d.flow),
 		writeConfirmed(coll, d.confirmed),
-		putMaxAge(coll, d.maxAge), // before the allows it limits; coll has no others yet
+		putMaxAge(coll, d.maxAge),   // before the allows it limits; coll has no others yet
+		d.syncSNATPortsLocked(coll), // before the allows, too: a pod without its ports draws from all
 		syncEgress(coll, d.egress),
 		d.fillNames(coll),
 		writeSNATCfg(coll, d.snat),
@@ -1535,6 +1538,10 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		mapErrs = append(mapErrs, err)
 	}
 	if err := syncPodIP6(d.coll, d.podIP6); err != nil {
+		errs = append(errs, err)
+	}
+	// Before the allows: a pod without its ports draws from those of all.
+	if err := d.syncSNATPortsLocked(d.coll); err != nil {
 		errs = append(errs, err)
 	}
 	if limitsIn {

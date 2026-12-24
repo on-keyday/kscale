@@ -2,6 +2,7 @@ package netdp
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -109,4 +110,16 @@ func withAgentCaps(t *testing.T, f func()) {
 		}
 	}()
 	f()
+}
+
+// The kernel refuses some programs only when the loader lacks CAP_PERFMON, as the agent does.
+func TestObjectLoadsWithAgentCaps(t *testing.T) {
+	runtime.LockOSThread() // for withAgentCaps
+	defer runtime.UnlockOSThread()
+	d := loadForTest(t)
+	var err error
+	withAgentCaps(t, func() { err = d.LoadObject(objPath) })
+	if err != nil {
+		t.Fatal(err)
+	}
 }

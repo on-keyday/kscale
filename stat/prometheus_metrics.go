@@ -906,10 +906,10 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_shared_capacity", "How many sessions that part can hold. When it is full, a pod can open no more than its own room allows, though the table is not full.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressSharedCapacity), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_remote_ports", "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressRemotePorts), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_remote_ports", "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most, of those that are for all pods: a pod's own ports do not count.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressRemotePorts), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
-		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_remote_ports_capacity", "How many SNAT source ports there are for each remote endpoint.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressRemotePortsCapacity), s.CommonName)
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_remote_ports_capacity", "How many SNAT source ports are for all pods, toward each remote endpoint alike.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressRemotePortsCapacity), s.CommonName)
 	}
 	if s.WorkloadNetdpEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_workload_netdp_egress_ports_unreserved", "SNAT source ports of the pods' egress that the kernel may also give to the node's own sockets: ip_local_port_range has them and ip_local_reserved_ports does not (docs/egress-sessions.md). 0 = none, or no pod has egress.", []string{"instance"}, nil), prometheus.GaugeValue, float64(s.WorkloadNetdpEgressPortsUnreserved), s.CommonName)

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/netip"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ func TestSNATUse(t *testing.T) {
 	if n := openMany(t, d, podIP, 40000, 7); n != 7 {
 		t.Fatalf("opened %d of 7", n)
 	}
-	for i := range 2 { // 3 ports toward 203.0.113.1:443
+	for i := range 2 { // 3 ports toward 203.0.113.1:443: the pod's own one and the 2 for all
 		if ret, _ := sendOut(t, d, podSend(podIP, netip.MustParseAddr("203.0.113.1"), 6, uint16(41000+i), 443, 0x02, false)); ret != tcActRedirect {
 			t.Fatalf("verdict %d", ret)
 		}
@@ -83,7 +84,7 @@ func TestSNATUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.EgressSessions != 9 || m.EgressSessionsCapacity != 64 || m.EgressShared != 0 || m.EgressSharedCapacity != 33 ||
-		m.EgressRemotePorts != 3 || m.EgressRemotePortsCapacity != 4 {
+		m.EgressRemotePorts != 2 || m.EgressRemotePortsCapacity != 2 {
 		t.Errorf("metrics %+v", m)
 	}
 	if use, ok := d.SNATUse(); !ok || !maps.Equal(use.PerContainer, map[string]int{"web": 9, "other": 0}) {
@@ -92,38 +93,42 @@ func TestSNATUse(t *testing.T) {
 }
 
 // One pod opens all it can, with no sweep in between: another one still gets its own
-// room, and what the first is refused does not use up anything.
+// room and some of the part for all, and what the first is refused does not use up anything.
 func TestSNATRoomOfAnotherPodStays(t *testing.T) {
 	d := loadSmallTable(t)
 	if err := d.setSNATTimeouts(300*time.Millisecond, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if n := openMany(t, d, podIP, 40000, 200); n != 48 {
-		t.Fatalf("the first pod opened %d, want its own 15 and the 33 for all", n)
+	if n := openMany(t, d, podIP, 40000, 200); n != 32 {
+		t.Fatalf("the first pod opened %d, want its own 15 and 17 of the 33 for all", n)
 	}
-	if n := openMany(t, d, podIP3, 40000, 30); n != 15 {
-		t.Fatalf("the second pod opened %d, want its own 15", n)
+	if n := openMany(t, d, podIP3, 40000, 30); n != 23 {
+		t.Fatalf("the second pod opened %d, want its own 15 and 8 of the 16 left", n)
 	}
 	time.Sleep(400 * time.Millisecond)
 	if _, err := d.SweepSNAT(); err != nil {
 		t.Fatal(err)
 	}
 	// All are over: now the second one may have what is for all.
-	if n := openMany(t, d, podIP3, 42000, 60); n != 48 {
-		t.Fatalf("the second pod opened %d after the first was done, want 48", n)
+	if n := openMany(t, d, podIP3, 42000, 60); n != 32 {
+		t.Fatalf("the second pod opened %d after the first was done, want 32", n)
 	}
-	if n := openMany(t, d, podIP, 42000, 60); n != 15 {
-		t.Fatalf("the first pod opened %d, want its own 15", n)
+	if n := openMany(t, d, podIP, 42000, 60); n != 23 {
+		t.Fatalf("the first pod opened %d, want 23", n)
 	}
-	// A sweep that frees nothing gives nothing.
+	// Sweeps that free nothing give less and less, until all is used.
 	if err := d.setSNATTimeouts(time.Hour, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.SweepSNAT(); err != nil {
-		t.Fatal(err)
+	more := []int{}
+	for i := range 5 {
+		if _, err := d.SweepSNAT(); err != nil {
+			t.Fatal(err)
+		}
+		more = append(more, openMany(t, d, podIP3, uint16(43000+i), 10)+openMany(t, d, podIP, uint16(43000+i), 10))
 	}
-	if n := openMany(t, d, podIP3, 43000, 10) + openMany(t, d, podIP, 43000, 10); n != 0 {
-		t.Fatalf("%d more sessions after a sweep that freed none", n)
+	if !slices.Equal(more, []int{6, 2, 0, 0, 0}) {
+		t.Fatalf("%v more sessions after sweeps that freed none", more)
 	}
 	if use, _ := d.SNATUse(); use.Sessions != 63 || use.Shared != 33 {
 		t.Errorf("use %+v, want 63 sessions, 33 of them in the shared part", use)
@@ -136,7 +141,7 @@ func TestSNATSessionsComeAndGo(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		rounds int // between two sweeps
-	}{{"between two sweeps", 3}, {"without a sweep", 12}} {
+	}{{"between two sweeps", 3}, {"without a sweep", 7}} {
 		t.Run(c.name, func(t *testing.T) {
 			old := snatQuotaPod
 			snatQuotaPod = 20
@@ -200,8 +205,8 @@ func TestSNATExpiredSessionBeginsAgainWithoutRoom(t *testing.T) {
 	}
 	syn := podSend(podIP, remoteWeb, 6, 39000, 443, 0x02, false)
 	_, port := sendOut(t, d, syn)
-	if n := openMany(t, d, podIP, 40000, 60); port == 0 || n != 47 {
-		t.Fatalf("port %d, opened %d more, want 47", port, n)
+	if n := openMany(t, d, podIP, 40000, 60); port == 0 || n != 31 {
+		t.Fatalf("port %d, opened %d more, want 31", port, n)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if n := openMany(t, d, podIP, 41000, 5); n != 0 {
@@ -222,8 +227,8 @@ func TestSNATExpiredSessionBeginsAgainWithoutRoom(t *testing.T) {
 // A new object goes on with the counts and limits of the one before.
 func TestSNATRoomAcrossReload(t *testing.T) {
 	d := loadSmallTable(t)
-	if n := openMany(t, d, podIP, 40000, 200); n != 48 {
-		t.Fatalf("opened %d, want 48", n)
+	if n := openMany(t, d, podIP, 40000, 200); n != 32 {
+		t.Fatalf("opened %d, want 32", n)
 	}
 	if err := d.loadSpec(smallTable(t), objPath, ""); err != nil {
 		t.Fatal(err)
@@ -231,8 +236,8 @@ func TestSNATRoomAcrossReload(t *testing.T) {
 	if n := openMany(t, d, podIP, 41000, 10); n != 0 {
 		t.Errorf("%d more sessions through the new object", n)
 	}
-	if n := openMany(t, d, podIP3, 40000, 30); n != 15 {
-		t.Errorf("the second pod opened %d, want 15", n)
+	if n := openMany(t, d, podIP3, 40000, 30); n != 23 {
+		t.Errorf("the second pod opened %d, want 23", n)
 	}
 }
 
@@ -259,8 +264,8 @@ func TestSNATLimitLapses(t *testing.T) {
 // without the shares reports no shared part.
 func TestSNATLimitsStayWithTheirTable(t *testing.T) {
 	d := loadSmallTable(t)
-	if n := openMany(t, d, podIP, 40000, 200); n != 48 {
-		t.Fatalf("opened %d, want 48", n)
+	if n := openMany(t, d, podIP, 40000, 200); n != 32 {
+		t.Fatalf("opened %d, want 32", n)
 	}
 	if err := d.LoadObject(objPath); err != nil {
 		t.Fatal(err)
@@ -270,7 +275,7 @@ func TestSNATLimitsStayWithTheirTable(t *testing.T) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if err := d.shareSNATLocked(map[[4]byte]int{podIP.As4(): 60}, 1, nil); err != nil {
+	if err := d.shareSNATLocked(map[[4]byte]int{podIP.As4(): 60}, 1, 4, nil); err != nil {
 		t.Fatal(err)
 	}
 	if d.snatUse.Sessions != 60 || d.snatUse.SharedMax != 0 {
@@ -305,5 +310,26 @@ func TestSNATLimitOfGonePod(t *testing.T) {
 	}
 	if n := openMany(t, d, podIP, 40000, 200); n != 63 {
 		t.Errorf("the only pod opened %d, want all 63", n)
+	}
+}
+
+// A pod over its quota is stopped before the sweep hands out more room: if that cannot
+// be written, there is none.
+func TestSNATQuotaBeforeMoreRoom(t *testing.T) {
+	old := snatQuotaPod
+	snatQuotaPod = 5
+	t.Cleanup(func() { snatQuotaPod = old })
+	d := loadSmallTable(t)
+	if n := openMany(t, d, podIP, 40000, 200); n <= 5 {
+		t.Fatalf("opened %d, want more than the quota", n)
+	}
+	if err := d.coll.Maps["netdp_snat_over"].Freeze(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SweepSNAT(); err == nil {
+		t.Fatal("the sweep wrote a frozen map")
+	}
+	if n := openMany(t, d, podIP, 41000, 20); n != 0 {
+		t.Errorf("%d more sessions over the quota", n)
 	}
 }

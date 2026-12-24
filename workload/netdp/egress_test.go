@@ -2,6 +2,7 @@ package netdp
 
 import (
 	"encoding/binary"
+	"maps"
 	"net"
 	"net/netip"
 	"strings"
@@ -321,6 +322,7 @@ func TestEgressSessionExpires(t *testing.T) {
 // session is dropped.
 func TestEgressPortExhaustionAndReuse(t *testing.T) {
 	d := loadEgressForTest(t)
+	onlyFirstPod(t, d) // the range is all its own then
 	n := int(snatPortHi-snatPortLo) + 1
 	used := map[uint16]bool{}
 	for i := 0; i < n; i++ {
@@ -522,6 +524,7 @@ func TestEgressRemovedAllowStopsReplies(t *testing.T) {
 // session holds, so it cannot receive that session's replies.
 func TestEgressLivePortNotTakenByAnotherPod(t *testing.T) {
 	d := loadEgressForTest(t)
+	drawFromAllPorts(t, d)
 	_, pa := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
 	if pa == 0 {
 		t.Fatal("no session")
@@ -905,5 +908,16 @@ func TestEgressICMPErrorDoesNotRefreshSession(t *testing.T) {
 	}
 	if after.Seen != v.Seen || after.State != v.State {
 		t.Errorf("session moved: seen %d state %d, want %d %d", after.Seen, after.State, v.Seen, v.State)
+	}
+}
+
+// onlyFirstPod takes the egress of podIP3 away.
+func onlyFirstPod(t *testing.T, d *Datapath) {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	maps.DeleteFunc(d.egress, func(k egressAllowKey, _ uint8) bool { return k.PodIP == podIP3.As4() })
+	if err := d.fillMaps(d.coll); err != nil {
+		t.Fatal(err)
 	}
 }

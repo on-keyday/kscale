@@ -220,6 +220,7 @@ func TestExpiredSessionBeginsAgainOnItsPort(t *testing.T) {
 // lost, which is said and counted.
 func TestMovedSessionIsUnknownBefore(t *testing.T) {
 	d, _ := loadLoggedForTest(t)
+	drawFromAllPorts(t, d)
 	if err := d.setSNATTimeouts(20*time.Millisecond, 20*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}

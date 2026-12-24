@@ -80,7 +80,8 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		errs = append(errs, err)
 	}
 	perPod := map[[4]byte]int{}
-	perRemote := map[endpoint]int{}
+	perRemote := map[endpoint]int{} // on the ports for all
+	sharedLo, sharedN := d.sharedSNATPortsLocked()
 	perEndpoint := map[endpoint]int{}
 	live := map[sessionEnd]bool{}
 	inUse := func(k snatKey) {
@@ -104,7 +105,9 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		open.add(v)
 		perPod[k.PodIP]++
 		perEndpoint[endpoint{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}]++
-		perRemote[endpoint{remote: k.RemoteIP, port: k.RemotePort, proto: k.Proto}]++
+		if p := int(port(v.SNATPort)); p >= sharedLo && p < sharedLo+sharedN {
+			perRemote[endpoint{remote: k.RemoteIP, port: k.RemotePort, proto: k.Proto}]++
+		}
 		inUse(k)
 	}
 	scanErr := it.Err()
@@ -141,7 +144,24 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		}
 	}
 	d.checkpointLocked(open)
-	if scanErr == nil {
+	// Before the pods get more room: one over its quota must not take of it.
+	want := map[[4]byte]bool{}
+	for pod, n := range perPod {
+		if n > snatQuotaPod {
+			want[pod] = true
+		}
+	}
+	for e, n := range perEndpoint {
+		if n > snatQuotaEndpoint {
+			want[e.pod] = true
+		}
+	}
+	st.OverQuota = len(want)
+	overErr := syncSet(overQuota, want, uint8(1))
+	if overErr != nil {
+		errs = append(errs, fmt.Errorf("netdp_snat_over: %w", overErr))
+	}
+	if scanErr == nil && overErr == nil {
 		held := maps.Clone(perPod)
 		for _, k := range stale { // used again since the scan, or not removed
 			if fwd.Lookup(k, &v) == nil {
@@ -152,7 +172,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		for _, n := range perRemote {
 			most = max(most, n)
 		}
-		if err := d.shareSNATLocked(held, most, opened); err != nil {
+		if err := d.shareSNATLocked(held, most, sharedN, opened); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -187,22 +207,6 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
 			errs = append(errs, err)
 		}
-	}
-
-	want := map[[4]byte]bool{}
-	for pod, n := range perPod {
-		if n > snatQuotaPod {
-			want[pod] = true
-		}
-	}
-	for e, n := range perEndpoint {
-		if n > snatQuotaEndpoint {
-			want[e.pod] = true
-		}
-	}
-	st.OverQuota = len(want)
-	if err := syncSet(overQuota, want, uint8(1)); err != nil {
-		errs = append(errs, fmt.Errorf("netdp_snat_over: %w", err))
 	}
 	return st, errors.Join(errs...)
 }

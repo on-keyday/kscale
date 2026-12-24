@@ -11,7 +11,10 @@ What a container can have:
   the number of containers with `egress` on the node, at most 4096. With up to 7 containers
   that is 4096 each, with 20 about 1600, with 100 about 320.
 - **The shared part**: the rest of the table. A container that needs more than its own room
-  takes from it while there is some. It has at least 32256 sessions.
+  takes from it while there is some, but between two checks of the agent no more than it
+  leaves there: half of what was free if it is the only one to take, a third each if two do. A
+  container that alone has `egress` on its node may take all. The shared part has at least
+  32256 sessions.
 - At most 4096 sessions in all, and 1024 to one remote endpoint (address, port, protocol), as
   of the agent's last check. Between two checks a container can go beyond both.
 
@@ -20,25 +23,28 @@ The datapath checks the first two for every new session. The agent checks the 40
 beyond one of them opens no new session at all until a check finds it below again, so not
 while the agent is down.
 
-So one container can take all that is left of the shared part between two checks, up to 60416
-sessions on a node where no other has `egress`. The check takes none of them away: until they
-are over (4 min for TCP that nobody answers, 2 h 4 min after its last packet for TCP that stays
-open) the others have only their own room.
+So one container can take half of what is free of the shared part between two checks, up to
+28160 sessions. The check takes none of them away: they stay until they are over (4 min for TCP
+that nobody answers, 2 h 4 min after its last packet for TCP that stays open). But a container
+with more than 4096 gets no more, and the others have the other half besides their own room.
+When several containers do this at once or one after the other, less is left, in the end only the
+own room of each.
 
 When there is no room, new connections are dropped with the reason `out_egress_full`
 ([pod-drops.md](pod-drops.md)). Open ones go on.
 
 Room that ended sessions leave is free only after the agent's next check. So a container can
 be refused although fewer of its sessions are open than its own room holds, but only when
-it opened more since the last check than was left of its own room, and what was left of the
-shared part is used up too. With all of the shared part free at the last check, the
-containers of a node must together open more than 32256 sessions beyond their own room for
-that: 1075 a second for 30 s. When the shared part is nearly full, a container that is at its
-own room waits up to 30 s for the place of a session that ended.
+it opened more since the last check than was left of its own room, and has had its part of what
+was free of the shared part too. With all of the shared part free at the last check, one
+container must open more than 16128 sessions beyond its own room for that: 537 a second for
+30 s (358 a second each if two do). When the shared part is nearly full, a container that is at
+its own room waits up to 30 s for the place of a session that ended.
 
-While the agent is down or its checks fail, the same goes on for up to 5 minutes: 107 new
-sessions a second beyond the own room are possible for all of that time if the shared part was
-free, 53 if half of it was, and faster ones are refused from when it is used up. After 5 minutes
+While the agent is down or its checks fail, the same goes on for up to 5 minutes: 53 new
+sessions a second beyond the own room are possible for one container for all of that time if the
+shared part was free, 26 if half of it was, and faster ones are refused from when its part is
+used up. After 5 minutes
 without a check no room is kept for anyone: all that the last check did not stop take from the
 table, first come, first served, until it is full or the agent checks again.
 
@@ -46,13 +52,35 @@ When a container is added, the own room of the others shrinks, but sessions they
 then stay. On a node whose table is nearly full, the new one gets all of its room only when
 some of those are over.
 
-Toward one remote endpoint the node has 4536 source ports for all its containers together.
-They are not shared out: five containers with 1024 sessions each to one endpoint use them up,
-and one that opens them all between two checks does too.
+## Many connections to one remote endpoint
+
+Toward one remote endpoint (address, port, protocol) the node has 4536 source ports, so as
+many sessions. They are shared out as well:
+
+- **Ports of its own** for each container with `egress`, the same ones toward every endpoint:
+
+  | containers with `egress` | 1-2 | 3-4 | 5-8 | 9-16 | 17-32 | 33-64 | 65-128 |
+  |---|---|---|---|---|---|---|---|
+  | ports each | 1024 | 567 | 283 | 141 | 70 | 35 | 17 |
+
+- **The other ports**, at least 2268, are for all, first come, first served.
+
+The datapath checks this for every new session, also while the agent is down. So a container that opens as many
+sessions as it can to one endpoint takes the ports for all toward it, and the others still have
+their own.
+
+A new session tries 8 ports in a row of each of the two, from a random one on. When nearly all of
+them are in use it can miss a free one; its packet is then dropped as `out_egress_full`, and the
+next one (TCP sends its `SYN` again) tries others.
+
+When containers are added or removed, the ports of the others can change. Open sessions keep the
+port they have, so some of a container's own ports can be in use by others until those sessions
+are over. This includes the sessions of a container that was removed, and those from before the
+node's datapath object shared the ports out.
 
 ## The node's own connections
 
-Those source ports are 61000-65535. By default Linux gives the node's own sockets ports up
+The source ports are 61000-65535. By default Linux gives the node's own sockets ports up
 to 60999. If the node's `net.ipv4.ip_local_port_range` goes beyond that, a socket of the node
 and a container could have the same port toward the same remote endpoint, and the answers to
 the node's socket would go to the container.
@@ -89,12 +117,15 @@ from before it), in `ksdk_workload_netdp_...`, each with `..._capacity`:
 |---|---|
 | `egress_sessions` | sessions in the table |
 | `egress_shared` | sessions beyond the containers' own room |
-| `egress_remote_ports` | ports in use toward the remote endpoint with the most |
+| `egress_remote_ports` | ports for all containers in use toward the remote endpoint with the most (of all 4536 with a datapath object that does not share them out) |
 
 `ksdk_workload_container_egress_sessions{container}` is whose they are (no
 series until the agent knows the node's containers after its start):
 
     topk(5, ksdk_workload_container_egress_sessions)
+
+A container that opens very many sessions between two checks is refused once it has its part of
+what was free, so with `egress_shared` well below its capacity: `out_egress_full` shows that.
 
 nodewatch reports a node from 80 % of any of the three on, as worse from 95 %, and as resolved
 below 70 %. It does not say again that it got worse unless it was below 90 % in between.

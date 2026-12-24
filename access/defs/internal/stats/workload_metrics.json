@@ -626,7 +626,7 @@
         },
         {
             "metric_name": "ksdk_workload_netdp_egress_remote_ports",
-            "help": "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most.",
+            "help": "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most, of those that are for all pods: a pod's own ports do not count.",
             "long_name": "WorkloadNetdpEgressRemotePorts",
             "value_type": "gauge",
             "hold_type": "uint64",
@@ -642,7 +642,7 @@
         },
         {
             "metric_name": "ksdk_workload_netdp_egress_remote_ports_capacity",
-            "help": "How many SNAT source ports there are for each remote endpoint.",
+            "help": "How many SNAT source ports are for all pods, toward each remote endpoint alike.",
             "long_name": "WorkloadNetdpEgressRemotePortsCapacity",
             "value_type": "gauge",
             "hold_type": "uint64",

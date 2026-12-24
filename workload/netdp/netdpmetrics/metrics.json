@@ -205,13 +205,13 @@
             "name": "egress_remote_ports",
             "type": "uint64",
             "kind": "gauge",
-            "help": "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most."
+            "help": "SNAT source ports in use toward the remote endpoint (address, port, protocol) that has the most, of those that are for all pods: a pod's own ports do not count."
         },
         {
             "name": "egress_remote_ports_capacity",
             "type": "uint64",
             "kind": "gauge",
-            "help": "How many SNAT source ports there are for each remote endpoint."
+            "help": "How many SNAT source ports are for all pods, toward each remote endpoint alike."
         },
         {
             "name": "egress_ports_unreserved",

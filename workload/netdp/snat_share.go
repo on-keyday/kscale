@@ -15,15 +15,18 @@ import (
 //	own = min(snatQuotaPod, C/2P)
 //
 // which no other pod can take, and the rest is for all: a pod that needs more than
-// its own room takes from it while there is some. The programs decide
-// this for each new session (snat_room in netdp.c); each sweep tells them how much
-// there is, from the sessions it found. Without a sweep for snatLimitFor the limits
-// lapse, and the pods have the table in common, first come, first served.
+// its own room takes from it, between two sweeps no more than it leaves there. So
+// one pod alone gets half of what was free, k at once 1/(k+1) each, and the sweep then
+// stops those over snatQuotaPod, before they get the rest. A pod that is the only one
+// may take all. The programs decide this for each new session (snat_room in netdp.c);
+// each sweep tells them how much there is, from the sessions it found. Without a sweep
+// for snatLimitFor the limits lapse, and the pods have the table in common, first come,
+// first served.
 //
 // Between two sweeps the programs know how many sessions were opened, not how many of
 // them are over. So snatQuotaPod is not theirs to hold: a pod whose sessions come and go
 // would be refused with far fewer. The sweep holds it (netdp_snat_over), from the
-// sessions that are live; until then a pod may be beyond it, by all that is left of
+// sessions that are live; until then a pod may be beyond it, by what it gets of
 // the shared part, but not at the cost of another pod's own room.
 //
 // When a pod with egress is added, the own room of each shrinks. What others hold beyond
@@ -56,7 +59,8 @@ type SNATUse struct {
 	// Shared is the sessions in the part for all pods, those of pods that are gone
 	// included. Both 0 if the object knows no such part.
 	Shared, SharedMax int
-	// RemotePorts is the SNAT ports in use toward the remote endpoint with the most.
+	// RemotePorts is the SNAT ports for all pods (snat_block.go) in use toward the remote
+	// endpoint with the most.
 	RemotePorts, RemotePortsMax int
 	// PerContainer is the sessions of each pod with egress, by container.
 	PerContainer map[string]int
@@ -133,15 +137,16 @@ func (d *Datapath) egressPodsLocked() map[[4]byte]bool {
 
 // shareSNATLocked notes how full the table is and tells the programs how many more
 // sessions each pod may open. held is the sessions of each pod in the table, remote
-// the most toward one remote endpoint, opened the counts from before held was
-// scanned (nil: the object has none, or they could not be read): a session opened
-// since is in the count or in held or in both, so the pods never get too much.
-func (d *Datapath) shareSNATLocked(held map[[4]byte]int, remote int, opened *snatOpened) error {
+// the most ports in use toward one remote endpoint, of the remoteMax for all pods, opened
+// the counts from before held was scanned (nil: the object has none, or they could not
+// be read): a session opened since is in the count or in held or in both, so the pods
+// never get too much.
+func (d *Datapath) shareSNATLocked(held map[[4]byte]int, remote, remoteMax int, opened *snatOpened) error {
 	size := int(d.coll.Maps["netdp_snat"].MaxEntries())
 	pods := d.egressPodsLocked()
 	own, shared := snatShares(size, len(pods))
 	use := SNATUse{SessionsMax: size, SharedMax: shared, PerContainer: map[string]int{},
-		RemotePorts: remote, RemotePortsMax: int(d.snat.PortHi) - int(d.snat.PortLo) + 1}
+		RemotePorts: remote, RemotePortsMax: remoteMax}
 	for ip, n := range held {
 		use.Sessions += n
 		if !pods[ip] {
@@ -167,12 +172,17 @@ func (d *Datapath) shareSNATLocked(held map[[4]byte]int, remote int, opened *sna
 	}
 
 	limits, counts := d.coll.Maps[mapSNATLimit], d.coll.Maps[mapSNATOpened]
+	left := uint64(max(0, shared-use.Shared))
+	var alone uint64 // what the pod may take of it with nobody to leave any to
+	if len(pods) == 1 {
+		alone, left = left, 0
+	}
 	var errs []error
 	want := make(map[[4]byte]snatLimit, len(pods))
 	for ip := range pods {
 		n := opened.pod[ip]
 		want[ip] = snatLimit{
-			Own:   n + uint64(max(0, own-held[ip])),
+			Own:   n + uint64(max(0, own-held[ip])) + alone,
 			Valid: now + uint64(snatLimitFor),
 		}
 		// The count before the limit: a limit without one would not hold.
@@ -182,8 +192,7 @@ func (d *Datapath) shareSNATLocked(held map[[4]byte]int, remote int, opened *sna
 			}
 		}
 	}
-	left := opened.shared + uint64(max(0, shared-use.Shared))
-	if err := d.coll.Maps[mapSNATShared].Put(snatSharedMost, left); err != nil {
+	if err := d.coll.Maps[mapSNATShared].Put(snatSharedMost, opened.shared+left); err != nil {
 		errs = append(errs, fmt.Errorf("%s: %w", mapSNATShared, err))
 	}
 	if err := syncMap(limits, want); err != nil {

@@ -21,7 +21,7 @@ const (
 var egressRooms = []struct{ metric, key, what, effect string }{
 	{"ksdk_workload_netdp_egress_sessions", "sessions", "of the node's egress session table are in use", "when it is full, containers can open no new connection to the outside"},
 	{"ksdk_workload_netdp_egress_shared", "shared", "of the part of the egress session table for all containers are in use", "when it is full, a container can open no more sessions than its own share"},
-	{"ksdk_workload_netdp_egress_remote_ports", "ports", "of the SNAT source ports toward one remote endpoint are in use", "when none is free, containers can open no new connection to that endpoint"},
+	{"ksdk_workload_netdp_egress_remote_ports", "ports", "of the SNAT source ports for all containers toward one remote endpoint are in use", "when none is free, a container can open no more connections to that endpoint than it has ports of its own"},
 }
 
 // egressRoom reports the nodes where one of egressRooms is nearly used up, and those

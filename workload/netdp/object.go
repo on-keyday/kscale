@@ -119,6 +119,7 @@ var drivenMaps = map[string]mapTypes{
 	mapSNATLimit:          typesOf[[4]byte, snatLimit](),
 	mapSNATOpened:         typesOf[[4]byte, uint64](),
 	mapSNATShared:         typesOf[uint32, uint64](),
+	mapSNATPorts:          typesOf[[4]byte, snatPorts](),
 	mapNames:              typesOf[egressNameKey, egressName](),
 	mapDNS:                typesOf[egressDNSKey, uint8](),
 	mapDNSCfg:             typesOf[uint32, dnsCfg](),

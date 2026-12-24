@@ -312,6 +312,9 @@ func TestPinnedDatapathOutlivesTheAgent(t *testing.T) {
 	if d.vip6 != vip6.As16() || len(d.podIP6) != 1 || d.podIP6[podIP.As4()] != podIP6.As16() {
 		t.Fatalf("IPv6 state read back: VIP %v, pods %v", d.vip6, d.podIP6)
 	}
+	if b := d.snatBlocks[podIP.As4()]; len(d.snatBlocks) != 1 || b != (snatPorts{61000, 1024, 62024, 3512}) {
+		t.Fatalf("SNAT ports read back: %+v", d.snatBlocks)
+	}
 	if got := d.BoundInterface(); got != "nic0" {
 		t.Fatalf("BoundInterface = %q, want nic0", got)
 	}

@@ -72,7 +72,7 @@
 //          packet in both directions, so a removed declaration cuts live
 //          sessions too. A new session (netdp_snat) needs a pure SYN for TCP
 //          and a pod under its quota (netdp_snat_over); its source port is
-//          drawn from the agent's range (netdp_snat_cfg) and reserved in
+//          drawn from the pod's ports (netdp_snat_ports) and reserved in
 //          netdp_snat_rev. SNAT pod IP:port -> node IP:port,
 //          bpf_redirect_neigh out of the bound NIC.
 //       -> also allowed to an address learned for a declared DNS name
@@ -586,9 +586,10 @@ struct {
 
 // How the pods share netdp_snat (netdp/snat_share.go). Each pod with egress has
 // room of its own that no other pod can take, and beyond it uses what is left of a
-// part for all. How many sessions one pod may have in all is netdp_snat_over's: a
-// count of those opened says nothing about how many of them are still open. Decided here for each new session: the agent
-// looks every half minute, and one pod can fill the table in less.
+// part for all, no more than it leaves there (snat_room). How many sessions one pod may
+// have in all is netdp_snat_over's: a count of those opened says nothing about how many
+// of them are still open. Decided here for each new session: the agent looks every half
+// minute, and one pod can fill the table in less.
 //
 // The programs only count the sessions opened, and the agent only writes up to
 // which count they may go on, from the sessions its sweep found: neither writes
@@ -598,7 +599,7 @@ struct {
 // limit lapses (valid), and then, as without an entry in netdp_snat_limit, a pod has
 // no limit but the table's size: while the agent is down, or is one from before this map.
 struct snat_limit {
-  __u64 own;   // sessions opened (netdp_snat_opened) up to which its own room lasts
+  __u64 own;   // sessions opened (netdp_snat_opened) up to which its own room lasts; of the only pod: all there is
   __u64 valid;  // until when this holds (bpf_ktime_get_coarse_ns)
 };
 
@@ -626,6 +627,25 @@ struct {
   __type(key, __u32);
   __type(value, __u64);
 } netdp_snat_shared SEC(".maps");
+
+// The SNAT ports a pod may draw from, for each remote endpoint alike: a range of its
+// own, that no other pod draws from, and one for all (netdp/snat_block.go). So what one
+// pod opens to an endpoint cannot take the last port of another, without a count per
+// endpoint. A pod without an entry draws from the whole range of netdp_snat_cfg: under
+// an agent from before this map.
+struct snat_ports {
+  __u16 own_lo;  // host order, like the rest
+  __u16 own_n;   // how many; 0: none
+  __u16 shared_lo;
+  __u16 shared_n;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // pod IPv4, network order
+  __type(value, struct snat_ports);
+} netdp_snat_ports SEC(".maps");
 
 // ---- egress by DNS name ----
 
@@ -763,7 +783,8 @@ struct {
   __type(value, struct dns_scratch);
 } netdp_dns_scratch SEC(".maps");
 
-// How many random ports a new session tries before it is dropped.
+// How many ports, from a random one on, a new session tries in each of its pod's two
+// ranges (netdp_snat_ports) before it is dropped.
 #define SNAT_TRIES 8
 
 // ---- peer ports (pod to pod on this node) ----
@@ -1328,16 +1349,41 @@ static __always_inline int egress_lapsed(__u32 pod_ip) {
 // its session is still in netdp_snat but moved to another port or expired. A
 // reservation with no session at all is left to the agent's sweep: it may be
 // one that another CPU has just made and not yet recorded in netdp_snat.
-static __always_inline int snat_alloc(struct snat_rev_key *rk, struct snat_rev *rv, struct snat_cfg *sc, __u64 lo,
-                                      __u64 hi, __u64 now) {
-  if (lo == 0 || hi < lo) return -1;
-  __u32 range = hi - lo + 1;
+//
+// TCP takes the pod's own ports first, which leaves the most for a pod that needs more.
+// UDP takes the shared ones first: they are more, so the port is harder to guess, and for
+// a DNS query it is part of what keeps a forged answer out (RFC 5452).
+static __always_inline int snat_alloc(struct snat_rev_key *rk, struct snat_rev *rv, struct snat_cfg *sc, __u64 now) {
+  __u32 pod_ip = rv->pod_ip;
+  __u64 lo = sc->port_lo, n = (__u64)sc->port_hi + 1 - lo, lo2 = 0, n2 = 0;
+  if (lo == 0 || sc->port_hi < lo) return -1;
+  struct snat_ports *p = bpf_map_lookup_elem(&netdp_snat_ports, &pod_ip);
+  if (p) {
+    // Every candidate is loaded, then one is chosen among scalars (see flow_timeout).
+    __u64 own_lo = p->own_lo, own_n = p->own_n, shared_lo = p->shared_lo, shared_n = p->shared_n;
+    opaque64(own_lo);
+    opaque64(own_n);
+    opaque64(shared_lo);
+    opaque64(shared_n);
+    int udp = rk->proto == IPPROTO_UDP;
+    lo = udp ? shared_lo : own_lo;
+    n = udp ? shared_n : own_n;
+    lo2 = udp ? own_lo : shared_lo;
+    n2 = udp ? own_n : shared_n;
+  }
+  // Spilled across the helpers: keep them 64-bit (see egress_snat).
+  opaque64(lo);
+  opaque64(n);
+  opaque64(lo2);
+  opaque64(n2);
   __u32 start = bpf_get_prandom_u32();
   // Unrolled: as a loop, the 6.12 verifier cannot see the counter bound once
   // the compiler folds it into the port arithmetic ("infinite loop detected").
 #pragma unroll
-  for (int i = 0; i < SNAT_TRIES; i++) {
-    rk->snat_port = bpf_htons((__u16)(lo + (start + i) % range));
+  for (int i = 0; i < 2 * SNAT_TRIES; i++) {
+    __u32 range = i < SNAT_TRIES ? n : n2;
+    if (!range) continue;
+    rk->snat_port = bpf_htons((__u16)((i < SNAT_TRIES ? lo : lo2) + (start + i) % range));
     if (bpf_map_update_elem(&netdp_snat_rev, rk, rv, BPF_NOEXIST) == 0) return 0;
     struct snat_rev *old = bpf_map_lookup_elem(&netdp_snat_rev, rk);
     if (!old) continue;
@@ -1369,7 +1415,11 @@ static __noinline int snat_room(__u32 pod_ip) {
   __u64 *shared = bpf_map_lookup_elem(&netdp_snat_shared, &i);
   i = SNAT_SHARED_MOST;
   __u64 *shared_most = bpf_map_lookup_elem(&netdp_snat_shared, &i);
-  if (!shared || !shared_most || *shared >= *shared_most) return SNAT_NO_ROOM;
+  if (!shared || !shared_most) return SNAT_NO_ROOM;
+  // What the pod took of the shared part since the sweep stays below what is left of
+  // it. So one pod alone gets half, and two at once a third each.
+  __u64 taken = *opened - own;
+  if (*shared + taken >= *shared_most) return SNAT_NO_ROOM;
   return SNAT_ROOM_SHARED;
 }
 
@@ -1425,10 +1475,7 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
   // a 32-bit spill over a slot that held a pointer is refused without
   // CAP_PERFMON ("attempt to corrupt spilled pointer on stack", seen on 6.12).
   // opaque64 hides that the upper bits are zero, so the spill stays 64-bit.
-  __u64 lo = sc->port_lo, hi = sc->port_hi;
   __u64 nic = cfg->nic_ifindex;
-  opaque64(lo);
-  opaque64(hi);
   opaque64(nic);
   struct snat_key fk = {.pod_ip = pod_ip, .remote_ip = dst, .pod_port = pod_port, .remote_port = dport, .proto = proto};
   struct snat_rev_key rk = {.remote_ip = dst, .snat_ip = snat_ip, .remote_port = dport, .proto = proto};
@@ -1487,7 +1534,7 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
       struct snat_rev rv = {.pod_ip = pod_ip, .ifindex = skb->ifindex, .pod_port = pod_port};
       __builtin_memcpy(rv.pod_mac, eth->h_source, ETH_ALEN);
       __builtin_memcpy(rv.host_mac, eth->h_dest, ETH_ALEN);
-      if (snat_alloc(&rk, &rv, sc, lo, hi, now)) {
+      if (snat_alloc(&rk, &rv, sc, now)) {
         return DROP(C_OUT_EGRESS_FULL);
       }
       snat_port = nv.snat_port = rk.snat_port;

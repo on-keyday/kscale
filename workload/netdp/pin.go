@@ -325,7 +325,7 @@ func checkVeth(name string, ifindex uint32) error {
 var readBackMaps = []string{"netdp_config", "netdp_flow_cfg", "netdp_snat_cfg", "netdp_lb_srcs", "netdp_ports_in", "netdp_ports_out",
 	"netdp_local_out", "netdp_local_addrs", "netdp_pod_veth", "netdp_egress_allow", "netdp_peer_ports", "netdp_peer_allow",
 	"netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg, mapNames, mapDNS, mapDNSCfg, "netdp_vip6", "netdp_pod_ip6",
-	mapMaxAge, mapConfirmed}
+	mapMaxAge, mapConfirmed, mapSNATPorts}
 
 // wgProgMaps are those of readBackMaps that netdp_wg_ingress reads.
 var wgProgMaps = []string{"netdp_pod_veth", "netdp_peer_ports", "netdp_peer_allow", "netdp_xpeer_ports", "netdp_xpeer_pods", xpeerCfg}
@@ -431,6 +431,7 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	readHash(coll, "netdp_egress_allow", &s.egress, &errs)
 	readHash(coll, mapMaxAge, &s.maxAge, &errs)
 	readArray(coll, mapConfirmed, &s.confirmed, &errs)
+	readHash(coll, mapSNATPorts, &s.snatBlocks, &errs)
 	readHash(coll, mapNames, &s.names, &errs)
 	readSet(coll, mapDNS, &s.dns, &errs)
 	dns := s.dnsCfg // the bounds are this agent's
@@ -450,6 +451,7 @@ func (d *Datapath) readBackLocked(coll *ebpf.Collection) error {
 	// they go so into the next object, until SetEndpoints makes them.
 	d.dnsCfg.Marked = dns.Marked
 	d.maxAge, d.confirmed = s.maxAge, s.confirmed
+	d.snatBlocks = s.snatBlocks
 	d.vip6, d.podIP6 = s.vip6, s.podIP6
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods = s.peerIn, s.peerAllow, s.xpeerIn, s.xpeerPods
 	d.xcfg = s.xcfg
