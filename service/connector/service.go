@@ -13,6 +13,7 @@ import (
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/netservice"
+	"github.com/on-keyday/kscale/service/openport"
 )
 
 // Services is the net_service desired state.
@@ -30,6 +31,9 @@ type Service struct {
 	// (netservice.RouteSource.Placement). Optional: without it a connector cannot
 	// connect a container.
 	Placement func() netservice.Placement
+	// Withheld is openport.Service's: apply reports that the service's ACL was left as it
+	// was. Optional.
+	Withheld func(acl string) []string
 	// Lock, shared with the net_service and l4_route Services, makes the checks
 	// and the store one step against their applies and deletes. Optional.
 	Lock *sync.Mutex
@@ -55,7 +59,16 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceConnectorActi
 	if err := s.validate(req); err != nil {
 		return nil, fmt.Errorf("connector %q: %w", req.Name, err)
 	}
-	return s.Handlers.Apply(ctx, req)
+	resp, err := s.Handlers.Apply(ctx, req)
+	if err != nil {
+		return resp, err
+	}
+	for _, svc := range s.Services.Desired() {
+		if svc.Name == req.Service {
+			return resp, openport.NotInForce(s.Withheld, svc.AclName)
+		}
+	}
+	return resp, nil
 }
 
 func (s *Service) validate(req *pbaccess.ResourceConnectorActionApplyArgsDTO) error {

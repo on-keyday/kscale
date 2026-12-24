@@ -338,13 +338,7 @@ func TestPortReadinessNetSelector(t *testing.T) {
 	// portReadinessTrust; then the port may be anything's (a host process), and
 	// is not judged until the agent is back.
 	delete(f.cache, prW2)
-	f.leave2()
-	for i := 0; len(f.b.List("workload")) != 1; i++ {
-		if i > 1000 {
-			t.Fatal("g2's workload agent never left the broker")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	f.left2()
 	f.pass()
 	f.change()
 	f.want("g2's workload agent gone", prOne)
@@ -442,13 +436,7 @@ func TestPortReadinessContainerBackend(t *testing.T) {
 	f.want("g2 up", prOne, prBoth)
 
 	delete(f.cache, prW2)
-	f.leave2()
-	for i := 0; len(f.b.List("workload")) != 1; i++ {
-		if i > 1000 {
-			t.Fatal("g2 never left the broker")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	f.left2()
 	pass()
 	f.want("g2 away, held", prOne, prBoth)
 	f.now = f.now.Add(memberHold)
@@ -458,6 +446,60 @@ func TestPortReadinessContainerBackend(t *testing.T) {
 	f.ctrs.items = nil
 	pass()
 	f.want("container deleted", prOne, prBoth, prOne, []string{})
+}
+
+// TestPortReadinessNamedNodeDoesNotWait: of two nodes that have not reported their
+// containers, the one a connector names is sent to beside a pool that is up, the one
+// that is a member only through the container waits.
+func TestPortReadinessNamedNodeDoesNotWait(t *testing.T) {
+	f := newPRFixture(t)
+	services, conns := netservice.New(), connector.New()
+	ctx := context.Background()
+	if _, err := services.Apply(ctx, &pbaccess.ResourceNetServiceActionApplyArgsDTO{Name: "web", AclName: "edge", Ports: []string{"tcp:8081"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conns.Apply(ctx, &pbaccess.ResourceConnectorActionApplyArgsDTO{Name: "web", Service: "web", Container: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	src := &netservice.RouteSource{Routes: l4route.New(), Services: services, Connectors: conns, Containers: f.ctrs, Nodes: f.ready.WorkloadNodes}
+	f.ready.Follows = src.Follows
+	f.errs[prW2] = errors.New("busy")
+	f.join()
+	f.pass()
+	g2 := netip.MustParseAddr("198.51.100.2")
+	if s, _ := f.ready.PortState(g2, "tcp", 8081); s != l4route.PortUnreported {
+		t.Errorf("through the container only: %v, want PortUnreported", s)
+	}
+	for _, node := range []string{"workload/g2", "net/g2"} {
+		if _, err := conns.Apply(ctx, &pbaccess.ResourceConnectorActionApplyArgsDTO{Name: "g2", Service: "web", Node: node}); err != nil {
+			t.Fatal(err)
+		}
+		if s, _ := f.ready.PortState(g2, "tcp", 8081); s != l4route.PortUnknown {
+			t.Errorf("named as %s: %v, want PortUnknown", node, s)
+		}
+	}
+}
+
+// TestPortReadinessNetAgentAway: a node named by its net agent, which is not
+// connected, is in the pool through its container; with both agents there it is one
+// member. Neither is reported, nor holds the first push.
+func TestPortReadinessNetAgentAway(t *testing.T) {
+	f := newPRFixture(t, "net/g1", "workload/g1", "workload/g2")
+	const n1 = "g1.net.dp.system.kscale.local"
+	f.join()
+	f.pass()
+	f.want("net agent away", prBoth)
+	tg, err := l4route.Resolve(f.routes.items[0], f.b, f.cache, f.ready)
+	if err != nil || len(tg.Members) != 2 || len(tg.Unresolved) != 0 {
+		t.Errorf("net agent away: %+v, %v", tg, err)
+	}
+	f.cache[n1] = l4Batch(1)
+	f.b.Add("net", l4Peer(t, n1))
+	tg, err = l4route.Resolve(f.routes.items[0], f.b, f.cache, f.ready)
+	if err != nil || len(tg.Members) != 2 || len(tg.Unresolved) != 0 {
+		t.Errorf("both agents: %+v, %v", tg, err)
+	}
+	f.want("both agents", prBoth)
 }
 
 // run starts Run in a synctest bubble (its clock is the fixture's) and returns
@@ -556,17 +598,25 @@ func TestPortReadinessRunHang(t *testing.T) {
 	})
 }
 
+// left2 disconnects g2's workload agent and waits until the broker has dropped it,
+// however long a busy machine takes for that (the test's own timeout is the limit).
+func (f *prFixture) left2() {
+	gone := make(chan struct{})
+	once := sync.OnceFunc(func() { close(gone) })
+	f.b.OnDisconnect(func(_ string, p *peer.Peer) {
+		if p.CommonName() == prW2 {
+			once()
+		}
+	})
+	f.leave2()
+	<-gone
+}
+
 // gone2 disconnects g2's workload agent as the control plane sees it: out of the
 // broker, its stats dropped.
 func (f *prFixture) gone2() {
 	f.t.Helper()
-	f.leave2()
-	for i := 0; len(f.b.List("workload")) != 1; i++ {
-		if i > 1000 {
-			f.t.Fatal("g2's workload agent never left the broker")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	f.left2()
 	delete(f.cache, prW2)
 }
 

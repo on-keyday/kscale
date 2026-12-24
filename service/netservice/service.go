@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/on-keyday/kscale/dpbroker"
@@ -32,6 +33,8 @@ type Service struct {
 	Cache     l4route.StatSource
 	// Ready judges the nodes' receivers of the ports (l4route.Resolve). Optional.
 	Ready l4route.Readiness
+	// Withheld is openport.Service's: apply reports an ACL left as it was. Optional.
+	Withheld func(acl string) []string
 	// PushError reports the last push failures of the loops the services feed
 	// (router ACL, l4lb routes). Optional.
 	PushError func() error
@@ -48,6 +51,7 @@ var _ pb.NetServiceServiceServer = (*Service)(nil)
 
 // Apply refuses a malformed declaration, a port another service or an l4_route
 // already has, a port that a connected container of the service does not declare,
+// a new port that it shares with another container on a node,
 // and a set the l4lb cannot take, before it is stored.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceActionApplyArgsDTO) (*pbaccess.ResourceNetServiceActionApplyResponseDTO, error) {
 	if err := Validate(req.Name, req.AclName, req.Ports); err != nil {
@@ -91,7 +95,16 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceAct
 		}
 	}
 	if s.Placement != nil && s.Connectors != nil {
-		for _, c := range connectedBackends(s.Connectors.Desired(), s.Placement().Containers)[req.Name].containers {
+		pl := s.Placement()
+		had := map[string]bool{} // what is contested already does not block an update
+		for _, it := range s.Handlers.Desired() {
+			if it.Name == req.Name {
+				for _, r := range Claims([]*serviceDTO{it}) {
+					had[r.Port] = true
+				}
+			}
+		}
+		for _, c := range connectedBackends(s.Connectors.Desired(), pl.Containers)[req.Name].containers {
 			for _, r := range mine {
 				// One that is gone does not block the service: diff reports it.
 				if c.item == nil {
@@ -100,10 +113,17 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceNetServiceAct
 				if err := c.check(r.Port); err != nil {
 					return nil, fmt.Errorf("net_service %q: a connected backend cannot serve %s: %w (change the container first, or cut its connector)", req.Name, r.Port, err)
 				}
+				if other := pl.Contested(c.item, r.Port); !had[r.Port] && len(other) > 0 {
+					return nil, fmt.Errorf("net_service %q: port %s of the connected container %q is also declared by %s: only one of them gets it there, whichever is connected", req.Name, r.Port, c.name, strings.Join(other, ", "))
+				}
 			}
 		}
 	}
-	return s.Handlers.Apply(ctx, req)
+	resp, err := s.Handlers.Apply(ctx, req)
+	if err != nil {
+		return resp, err
+	}
+	return resp, openport.NotInForce(s.Withheld, req.AclName)
 }
 
 // Delete refuses while a connector names the service: cut or delete the
@@ -134,7 +154,7 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceNetServiceAc
 //	<service>: no connected connector: ports closed
 //	net_service/<service> <proto:port>: denied by policy | already routed by <x> | ...: not routed
 //	net_service/<service> <proto:port>: container <name> is not declared | does not declare port <port> | ...: not a backend
-//	net_service/<service> <proto:port>: container <name>: its node selector <selector> picks no declared or connected workload node
+//	net_service/<service> <proto:port>: container <name>: its node selector <selector> picks no declared or connected workload node (the port is closed unless another backend has it)
 //	net_service/<service> <proto:port>: container <name>: the port is also declared by <container> on <node>, ...: only one of them gets it there
 //	net_service/<service> <proto:port>: node unresolved: <selector>: <why>
 //	net_service/<service> <proto:port>: node unresolved, sent to for a moment more: <selector>: <why>

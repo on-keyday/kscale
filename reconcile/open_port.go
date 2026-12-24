@@ -2,10 +2,15 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/on-keyday/kscale/dpbroker"
+	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
@@ -22,6 +27,20 @@ type OpenPortDesired interface {
 	Generation() uint64
 }
 
+const (
+	openPortTick = 5 * time.Second
+	// A failed push is tried again after openPortRetryMin, then after twice as long each
+	// time, up to openPortRetryMax: every try logs in to the router. The first ones come
+	// well before the reload by which the router takes back a change that was cut off;
+	// SyncACL (router/dev) then calls it off, unless the router's agent restarted in
+	// between: it does not remember the reload then.
+	openPortRetryMin = 10 * time.Second
+	openPortRetryMax = 5 * time.Minute
+	// openPortPushTimeout bounds one ACL's push. The agent saves the router's
+	// configuration twice in it, which takes a router many seconds.
+	openPortPushTimeout = 2 * time.Minute
+)
+
 // OpenPort wires the open_port reconcile loop: push every desired ACL's ports to every
 // router node via RouterService.DesireOpenPort (which SyncACLs the device), on desired
 // change and on node connect. Hand-written (not generated) because the resource's
@@ -30,23 +49,98 @@ type OpenPortDesired interface {
 // this is additive: an ACL dropped from desired is no longer pushed, but not removed
 // from the device (RouterService has no whole-ACL delete). Pushes to one node run one
 // at a time (pushQueue).
-func OpenPort(ctx context.Context, store OpenPortDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
+//
+// On a tick it retries a push that failed (openPortRetryMin), so that a port does not
+// stay open, or closed, until the next change; and it pushes a set that changed without
+// OnChange: the ports of containers follow the known workload nodes.
+//
+// For startupGrace after the loop starts, the ACLs in unplaced (nil: none) are left on
+// the routers as they are: the node that is not known may only be reconnecting, and
+// closing its port to open it again would cut a working service at every start of the
+// control plane. They are recorded as withheld (Status.SetWithheld), for the applies
+// whose change waits.
+func OpenPort(ctx context.Context, store OpenPortDesired, unplaced func() []string, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger) {
+	openPortLoop(ctx, store, unplaced, broker, status, startupGrace, func(ctx context.Context, p *peer.Peer, req *pb.RouterServiceDesireOpenPortRequest) error {
+		_, err := pb.NewRouterServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger)).DesireOpenPort(ctx, req)
+		return err
+	}, logger)
+}
+
+// openPortSent is the last push on one router connection.
+type openPortSent struct {
+	set      string // the set it sent (openPortSet)
+	failures int    // pushes that failed since the last good one
+	retryAt  time.Time
+}
+
+func openPortLoop(ctx context.Context, store OpenPortDesired, unplaced func() []string, broker *dpbroker.Broker, status *Status, startupGrace time.Duration,
+	push func(context.Context, *peer.Peer, *pb.RouterServiceDesireOpenPortRequest) error, logger *slog.Logger) {
+	holdUntil := time.Now().Add(startupGrace)
+	// next is the ACLs to push now, and the names of those left alone.
+	next := func() (acls []*pbaccess.ResourceOpenPortActionGetResponseDTO, held []string) {
+		if unplaced != nil && time.Now().Before(holdUntil) {
+			held = unplaced()
+		}
+		for _, a := range store.Desired() {
+			if !slices.Contains(held, a.AclName) {
+				acls = append(acls, a)
+			}
+		}
+		return acls, held
+	}
+	var mu sync.Mutex
+	sent := map[*peer.Peer]openPortSent{}
+	running := map[*peer.Peer]bool{} // a tick must not queue a second push behind one of these
+
 	q := newPushQueue("open_port", status, store.Generation, func(_ string, p *peer.Peer) {
+		mu.Lock()
+		running[p] = true
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			delete(running, p)
+			mu.Unlock()
+		}()
 		gen := store.Generation() // read before Desired(): the set sent includes every change up to gen
-		c := pb.NewRouterServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
+		acls, held := next()
 		var pushErr error
-		for _, item := range store.Desired() {
+		failed := false // for a reason another try can mend
+		for _, item := range acls {
 			ports, err := openport.ParsePorts(item.Ports)
 			if err != nil {
 				logger.Error("reconcile open_port: bad ports", "acl", item.AclName, "error", err)
 				pushErr = err
 				continue
 			}
-			if _, err := c.DesireOpenPort(ctx, &pb.RouterServiceDesireOpenPortRequest{AclName: item.AclName, Ports: ports}); err != nil {
-				logger.Error("reconcile open_port: DesireOpenPort failed", "acl", item.AclName, "error", err)
-				pushErr = err
+			pctx, cancel := context.WithTimeout(ctx, openPortPushTimeout)
+			err = push(pctx, p, &pb.RouterServiceDesireOpenPortRequest{AclName: item.AclName, Ports: ports})
+			late := pctx.Err() != nil
+			cancel()
+			if err != nil {
+				logger.Error("reconcile open_port: DesireOpenPort failed", "node", p.CommonName(), "acl", item.AclName, "error", err)
+				pushErr, failed = err, true
+			}
+			if err != nil && late {
+				break // the router does not answer: do not wait as long for each ACL
 			}
 		}
+		mu.Lock()
+		was := sent[p]
+		now := openPortSent{set: openPortSet(acls)}
+		if failed {
+			now.failures = was.failures + 1
+			now.retryAt = time.Now().Add(openPortBackoff(now.failures))
+		}
+		sent[p] = now
+		mu.Unlock()
+		withheld := map[string]string{}
+		for _, acl := range held {
+			withheld[acl] = "the control plane just started, and no node of a container that opens ports in this ACL is known yet: the router keeps what it has, until " + holdUntil.Format(time.RFC3339) + " at the latest"
+		}
+		if len(held) > 0 {
+			logger.Info("reconcile open_port: no node of a container is known yet; leaving its ACL on the router as it is", "node", p.CommonName(), "acls", held, "until", holdUntil)
+		}
+		status.SetWithheld("open_port", p.CommonName(), gen, withheld)
 		status.Record("open_port", p.CommonName(), gen, time.Now(), pushErr)
 	})
 	store.OnChange(func() {
@@ -59,4 +153,60 @@ func OpenPort(ctx context.Context, store OpenPortDesired, broker *dpbroker.Broke
 			q.Push(dpType, p) // converge the new node to current desired state
 		}
 	})
+
+	tick := func() {
+		routers := broker.List("router")
+		acls, _ := next()
+		set := openPortSet(acls)
+		var due []*peer.Peer
+		mu.Lock()
+		for p := range sent {
+			if !slices.Contains(routers, p) {
+				delete(sent, p)
+			}
+		}
+		for _, p := range routers {
+			last, ok := sent[p]
+			switch {
+			case !ok || running[p]: // !ok: its push on connect has not finished
+			case last.set != set || last.failures > 0 && !time.Now().Before(last.retryAt):
+				due = append(due, p)
+			}
+		}
+		mu.Unlock()
+		for _, p := range due { // each on its own: one that does not answer holds up no other
+			safe.Go(logger, "open_port", func() { q.Push("router", p) })
+		}
+	}
+	safe.Go(logger, "open_port", func() {
+		t := time.NewTicker(openPortTick)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				tick()
+			}
+		}
+	})
+}
+
+// openPortBackoff is the wait after the n-th failure in a row (n >= 1).
+func openPortBackoff(n int) time.Duration {
+	d := openPortRetryMin
+	for ; n > 1 && d < openPortRetryMax; n-- {
+		d *= 2
+	}
+	return min(d, openPortRetryMax)
+}
+
+// openPortSet identifies a set of ACLs, whatever order the store lists them in.
+func openPortSet(acls []*pbaccess.ResourceOpenPortActionGetResponseDTO) string {
+	out := make([]string, 0, len(acls))
+	for _, a := range acls {
+		out = append(out, fmt.Sprintf("%s%q", a.AclName, a.Ports))
+	}
+	slices.Sort(out)
+	return strings.Join(out, ";")
 }

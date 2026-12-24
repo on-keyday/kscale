@@ -98,6 +98,18 @@ func (c containerBackend) check(port string) error {
 	return CheckContainer(c.item, port)
 }
 
+// on is the known workload nodes the node selector of c picks, sorted.
+func (pl Placement) on(c *containerDTO) []string {
+	var out []string
+	for _, cn := range pl.Nodes {
+		if dpbroker.MatchSelector(c.Node, "workload", cn) > 0 {
+			out = append(out, cn)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Contested names, per workload node c is declared on, another pod-network
 // container that declares port there ("<container> on <node>"). The datapath gives
 // the port to one of them, whichever a connector names.
@@ -107,14 +119,66 @@ func (pl Placement) Contested(c *containerDTO, port string) []string {
 		if o.Name == c.Name || CheckContainer(o, port) != nil {
 			continue
 		}
-		for _, cn := range pl.Nodes {
-			if dpbroker.MatchSelector(c.Node, "workload", cn) > 0 && dpbroker.MatchSelector(o.Node, "workload", cn) > 0 {
+		for _, cn := range pl.on(c) {
+			if dpbroker.MatchSelector(o.Node, "workload", cn) > 0 {
 				out = append(out, o.Name+" on "+cn)
 			}
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// contest is a port of a service that a connected container shares with another
+// container on a node (Contested).
+type contest struct{ service, container, port, other string }
+
+func contests(services []*serviceDTO, conns []*connectorDTO, pl Placement) map[contest]bool {
+	out := map[contest]bool{}
+	connected := connectedBackends(conns, pl.Containers)
+	for _, s := range services {
+		ports, err := ParsePorts(s.Ports)
+		if err != nil {
+			continue
+		}
+		for _, c := range connected[s.Name].containers {
+			for _, p := range ports {
+				if c.check(p) != nil {
+					continue
+				}
+				for _, other := range pl.Contested(c.item, p) {
+					out[contest{s.Name, c.name, p, other}] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// CheckContainerApply refuses the declaration next if, with it, a container that a
+// connector connects shares a port of its service with another container on a node:
+// next is the one connected, or the other one. A node known to neither store yet can
+// still bring the two together later; net_service diff reports that. What is contested
+// already is no reason to refuse, so that both containers can still be updated.
+func CheckContainerApply(services []*serviceDTO, conns []*connectorDTO, pl Placement, next *containerDTO) error {
+	after := Placement{Nodes: pl.Nodes, Containers: []*containerDTO{next}}
+	for _, c := range pl.Containers {
+		if c.Name != next.Name {
+			after.Containers = append(after.Containers, c)
+		}
+	}
+	before := contests(services, conns, pl)
+	var added []string
+	for c := range contests(services, conns, after) {
+		if !before[c] {
+			added = append(added, fmt.Sprintf("port %s of net_service %q goes to container %q by a connector, and is also declared by %s", c.port, c.service, c.container, c.other))
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	sort.Strings(added)
+	return fmt.Errorf("%s: only one of them gets it there, whichever is connected (cut the connector first, or use another port or node)", strings.Join(added, "; "))
 }
 
 // names reports whether a connector names the machine of the workload node cn:
@@ -126,18 +190,29 @@ func (b backends) names(cn string) bool {
 	})
 }
 
-// serve reports whether the service has a backend for port, which is what opens
-// it: a named node, or a declared container that has the port.
-func (b backends) serve(port string) bool {
-	return len(b.nodes) > 0 || slices.ContainsFunc(b.containers, func(c containerBackend) bool { return c.check(port) == nil })
-}
-
-// opened is the ports of s to open in its router ACL.
-func (b backends) opened(s *serviceDTO) []string {
+// opened is the ports of s to open in its router ACL: those with a named node, or
+// with a declared container that has the port and is declared on a known workload
+// node. unplaced is the ports that only lack such a node.
+func (b backends) opened(s *serviceDTO, pl Placement) (open, unplaced []string) {
 	if b.empty() {
-		return nil
+		return nil, nil
 	}
-	return slices.DeleteFunc(openPorts(s), func(p string) bool { return !b.serve(p) })
+	for _, p := range openPorts(s) {
+		served, declared := len(b.nodes) > 0, false
+		for _, c := range b.containers {
+			if c.check(p) == nil {
+				declared = true
+				served = served || len(pl.on(c.item)) > 0
+			}
+		}
+		switch {
+		case served:
+			open = append(open, p)
+		case declared:
+			unplaced = append(unplaced, p)
+		}
+	}
+	return open, unplaced
 }
 
 // members is the pool of port: the named nodes, then the nodes of the containers
@@ -151,12 +226,7 @@ func (b backends) members(port string, pl Placement) (out, problems []string) {
 			problems = append(problems, fmt.Sprintf("%v: not a backend", err))
 			continue
 		}
-		var on []string
-		for _, cn := range pl.Nodes {
-			if dpbroker.MatchSelector(c.item.Node, "workload", cn) > 0 {
-				on = append(on, cn)
-			}
-		}
+		on := pl.on(c.item)
 		if len(on) == 0 {
 			problems = append(problems, fmt.Sprintf("container %q: its node selector %q picks no declared or connected workload node", c.name, c.item.Node))
 			on = []string{noWorkloadNode}
@@ -164,9 +234,11 @@ func (b backends) members(port string, pl Placement) (out, problems []string) {
 		if other := pl.Contested(c.item, port); len(other) > 0 {
 			problems = append(problems, fmt.Sprintf("container %q: the port is also declared by %s: only one of them gets it there", c.name, strings.Join(other, ", ")))
 		}
-		sort.Strings(on)
 		for _, cn := range on {
-			if !slices.Contains(out, cn) && !b.names(cn) {
+			// One whose net agent is named is added too: that agent may be away.
+			// l4route.Resolve takes the two as one member when both resolve.
+			named := slices.ContainsFunc(b.nodes, func(sel string) bool { return dpbroker.MatchSelector(sel, "workload", cn) > 0 })
+			if !slices.Contains(out, cn) && !named {
 				out = append(out, cn)
 			}
 		}

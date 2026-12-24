@@ -47,6 +47,10 @@ type Service struct {
 	// CheckImage returns why no image_policy allows an image, nil if one does or there is
 	// none (imagepolicy.Handlers.Check). nil = no check.
 	CheckImage func(image string) error
+	// CheckVIPPorts refuses a declaration (its name, node, network and ports) that would
+	// share a VIP port with a container a net_service sends that port to
+	// (netservice.RouteSource.CheckContainer). nil = no check.
+	CheckVIPPorts func(next *pbaccess.ResourceContainerActionGetResponseDTO) error
 	// HostSpec returns what a node last reported of its hardware, nil when it has
 	// reported nothing (stats.Cache.HostSpec), and Reserved what of it is declared as
 	// not for containers (expectednode.Handlers.Reserved). nil HostSpec = no

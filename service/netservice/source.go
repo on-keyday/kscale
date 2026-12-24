@@ -2,6 +2,8 @@ package netservice
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,17 +36,24 @@ type ACLSource struct {
 	// Containers is what the connectors' containers are looked up in. Optional:
 	// without it no container is a backend.
 	Containers Store[*containerDTO]
+	// Nodes is the workload nodes the containers can be on (Placement.Nodes); a port
+	// whose container is on none of them is closed. A change of it fires nothing: the
+	// open_port loop reads the set on its tick.
+	Nodes func() []string
 
 	mu    sync.Mutex
 	named map[string]bool // ACLs a service has opened ports in, in this process
+	// containerGen is the containers' generation at the last change of them that changed
+	// the ACL set.
+	containerGen uint64
 }
 
 // Desired is the merged ACL set (ACLs), plus an empty entry for each ACL a
 // service named before and nothing names now.
 func (a *ACLSource) Desired() []*aclDTO {
 	services, conns := a.Services.Desired(), a.Connectors.Desired()
-	containers := desired(a.Containers)
-	out := ACLs(a.OpenPorts.Desired(), services, conns, containers)
+	pl := placement(a.Containers, a.Nodes)
+	out := ACLs(a.OpenPorts.Desired(), services, conns, pl)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.named == nil {
@@ -61,9 +70,9 @@ func (a *ACLSource) Desired() []*aclDTO {
 			added = true
 		}
 	}
-	connected := connectedBackends(conns, containers)
+	connected := connectedBackends(conns, pl.Containers)
 	for _, s := range services {
-		if s.AclName != "" && len(connected[s.Name].opened(s)) > 0 {
+		if open, _ := connected[s.Name].opened(s, pl); s.AclName != "" && len(open) > 0 {
 			a.named[s.AclName] = true
 		}
 	}
@@ -73,20 +82,41 @@ func (a *ACLSource) Desired() []*aclDTO {
 	return out
 }
 
+// Unplaced is the ACLs in which Desired leaves a port closed only because no workload
+// node its container is declared on is known. Right after the control plane started
+// that may be a node nobody declared, which has not reconnected yet.
+func (a *ACLSource) Unplaced() []string {
+	pl := placement(a.Containers, a.Nodes)
+	connected := connectedBackends(a.Connectors.Desired(), pl.Containers)
+	out := map[string]bool{}
+	for _, s := range a.Services.Desired() {
+		if _, unplaced := connected[s.Name].opened(s, pl); s.AclName != "" && len(unplaced) > 0 {
+			out[s.AclName] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(out))
+}
+
 // OnChange fires f on a change to any of the stores; on one to the containers
 // only when it changes the ACL set, for f pushes to the routers and most container
 // changes (an image) are nothing to them.
 func (a *ACLSource) OnChange(f func()) {
-	f = onContainerChange(a.Containers, a.fingerprint, f)
+	push := f
+	f = onContainerChange(a.Containers, a.fingerprint, push, func() {
+		a.mu.Lock()
+		a.containerGen = max(a.containerGen, generation(a.Containers))
+		a.mu.Unlock()
+		push()
+	})
 	a.OpenPorts.OnChange(f)
 	a.Services.OnChange(f)
 	a.Connectors.OnChange(f)
 }
 
-// onContainerChange calls f on a change to containers after which fingerprint is
-// not what it was at the last change to any store. The function it returns is f,
-// to register with the other stores.
-func onContainerChange(containers Store[*containerDTO], fingerprint func() string, f func()) func() {
+// onContainerChange calls onContainers on a change to containers after which
+// fingerprint is not what it was at the last change to any store. The function it
+// returns is f, to register with the other stores.
+func onContainerChange(containers Store[*containerDTO], fingerprint func() string, f, onContainers func()) func() {
 	if containers == nil {
 		return f
 	}
@@ -102,7 +132,7 @@ func onContainerChange(containers Store[*containerDTO], fingerprint func() strin
 	}
 	containers.OnChange(func() {
 		if changed() {
-			f()
+			onContainers()
 		}
 	})
 	return func() { changed(); f() }
@@ -118,9 +148,13 @@ func (a *ACLSource) fingerprint() string {
 
 // Generation is the newest of the stores' generations (all come from
 // desiredstate.NextGeneration, so they compare): an apply to any of them
-// confirms against the push it caused.
+// confirms against the push it caused. Of the containers only a change that changed
+// the ACL set counts: a push that is retried while another container is applied must not
+// pass for that apply's result.
 func (a *ACLSource) Generation() uint64 {
-	return max(a.OpenPorts.Generation(), a.Services.Generation(), a.Connectors.Generation(), generation(a.Containers))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return max(a.OpenPorts.Generation(), a.Services.Generation(), a.Connectors.Generation(), a.containerGen)
 }
 
 // RouteSource is the l4_route reconcile loop's input with the services' routes
@@ -136,12 +170,19 @@ type RouteSource struct {
 }
 
 // Placement is the containers and nodes as they are now.
-func (r *RouteSource) Placement() Placement {
-	pl := Placement{Containers: desired(r.Containers)}
-	if r.Nodes != nil {
-		pl.Nodes = r.Nodes()
+func (r *RouteSource) Placement() Placement { return placement(r.Containers, r.Nodes) }
+
+func placement(containers Store[*containerDTO], nodes func() []string) Placement {
+	pl := Placement{Containers: desired(containers)}
+	if nodes != nil {
+		pl.Nodes = nodes()
 	}
 	return pl
+}
+
+// CheckContainer is CheckContainerApply against the stores as they are now.
+func (r *RouteSource) CheckContainer(next *containerDTO) error {
+	return CheckContainerApply(r.Services.Desired(), r.Connectors.Desired(), r.Placement(), next)
 }
 
 // Follows reports whether the workload node cn is a member of the pool of
@@ -193,7 +234,7 @@ func (r *RouteSource) Desired() []*routeDTO {
 // only when it changes the routes, for an apply waits until f has pushed them to
 // the l4lbs. A change of Nodes fires nothing: the l4_route loop reads the set on its tick and on every connect.
 func (r *RouteSource) OnChange(f func()) {
-	f = onContainerChange(r.Containers, r.fingerprint, f)
+	f = onContainerChange(r.Containers, r.fingerprint, f, f)
 	r.Routes.OnChange(f)
 	r.Services.OnChange(f)
 	r.Connectors.OnChange(f)

@@ -1,10 +1,12 @@
 package logs
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/agentserve"
@@ -16,7 +18,8 @@ import (
 // monitor agent) it must not pass for another field or another line.
 func TestTailEntryKeepsACallersKeyInItsField(t *testing.T) {
 	logger := logbuf.NewLogger(slog.NewTextHandler(io.Discard, nil))
-	const marker = "tail-format-test"
+	// Of this run only: the buffer is the process's, and keeps the entry of -count's last.
+	marker := fmt.Sprintf("tail-format-test-%d", time.Now().UnixNano())
 	audit.WithChangeLog(audit.NewLoggerAudit(nil), logger).RecordChange(&audit.ChangeRecord{
 		Key: marker + " outcome=allowed\n[cp] forged line", Outcome: audit.ChangeDenied,
 	})

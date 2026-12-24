@@ -769,11 +769,15 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 			ACLs:   openPortStore.Desired(), Filtered: stores.vip.Filtered(),
 		}
 	}
-	aclSource := &netservice.ACLSource{OpenPorts: openPortStore, Services: netServiceStore, Connectors: connectorStore, Containers: stores.container}
+	// Which backend containers are up, for the routes' pools (started below).
+	portReadiness := reconcile.NewPortReadiness(stores.container, statCache, broker, logger)
+	aclSource, routeSource := publishSources(stores, knownNodes, portReadiness)
 	// Register the Service wrapper (generated store + hand-written Diff action, which
 	// needs the broker to query routers; it dry-runs the merged ACL set); the inner
 	// store is still used for persistence and ConfirmPush below.
-	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired,
+	// The ACLs the open_port loop leaves alone for now, for the applies that change them.
+	aclWithheld := func(acl string) []string { return reconcileStatus.Withheld("open_port", acl) }
+	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired, Withheld: aclWithheld,
 		Lock: publishLock, CheckTable: func(after []*pbaccess.ResourceOpenPortActionGetResponseDTO) error {
 			before := portTable()
 			t := before
@@ -796,7 +800,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// Nodes and Reached are set below, with the store's Delivery hook.
 	containerSvc := &container.Service{Handlers: containerStore, Broker: broker, Logger: logger,
 		Withheld: func(name string) []string { return reconcileStatus.Withheld("container", name) },
-		HostSpec: statCache.HostSpec, Reserved: stores.expectedNode.Reserved, CheckImage: stores.imagePolicy.Check}
+		HostSpec: statCache.HostSpec, Reserved: stores.expectedNode.Reserved, CheckImage: stores.imagePolicy.Check,
+		CheckVIPPorts: routeSource.CheckContainer}
 	service.RegisterContainer(mgr, gd, containerSvc)
 	// image_policy: which images container apply accepts (CP-only).
 	service.RegisterImagePolicy(mgr, gd, &imagepolicy.Service{Handlers: stores.imagePolicy, Containers: containerStore.Desired})
@@ -811,8 +816,6 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// apply-time validation and Diff (route resolution + open_port coverage); the
 	// inner store feeds the reconcile loop, persistence and ConfirmPush.
 	l4RouteStore := stores.l4Route
-	// Which backend containers are up, for the routes' pools (started below).
-	portReadiness := reconcile.NewPortReadiness(containerStore, statCache, broker, logger)
 	// The nodes in maintenance (`node drain`), which the pools and the l4lbs' BGP
 	// announcements leave out.
 	nodeDrains := reconcile.NewNodeDrains(stores.expectedNode, statCache)
@@ -841,33 +844,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// The Service wrapper refuses a session the l4lb could not run.
 	bgpSpeakerStore := stores.bgpSpeaker
 	service.RegisterBgpSpeaker(mgr, gd, &bgpspeaker.Service{Handlers: bgpSpeakerStore})
-	routeSource := &netservice.RouteSource{
-		Routes: l4RouteStore, Services: netServiceStore, Connectors: connectorStore, Containers: containerStore,
-		// The nodes a connector's container can be on. An undeclared node whose agent
-		// is reconnecting still counts.
-		Nodes: func() []string {
-			nodes := knownNodes()
-			for _, cn := range portReadiness.WorkloadNodes() {
-				nodes[cn] = "workload"
-			}
-			var out []string
-			for cn, dpType := range nodes {
-				if dpType == "workload" {
-					out = append(out, cn)
-				}
-			}
-			return out
-		},
-	}
-	portReadiness.Follows = routeSource.Follows
 	service.RegisterNetService(mgr, gd, &netservice.Service{
 		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore, Placement: routeSource.Placement,
-		Broker: broker, Cache: statCache, Ready: portReadiness, Lock: publishLock, Table: portTable,
+		Broker: broker, Cache: statCache, Ready: portReadiness, Lock: publishLock, Table: portTable, Withheld: aclWithheld,
 		PushError: func() error {
 			return errors.Join(reconcileStatus.ResourceError("open_port"), reconcileStatus.ResourceError("l4_route"))
 		},
 	})
-	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Placement: routeSource.Placement, Lock: publishLock})
+	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Placement: routeSource.Placement, Withheld: aclWithheld, Lock: publishLock})
 	netdpObjectStore := stores.netdpObject
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
 	// pod_subnet: each workload node's pod subnet; the Service wrapper refuses
@@ -1153,12 +1137,6 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// MTU (replace ksdk's GenericControl set-dns-* and update-mtu ops).
 	reconcile.DnsConfig(ctx, dnsConfigStore, broker, reconcileStatus, logger)
 	reconcile.Mtu(ctx, mtuStore, broker, reconcileStatus, logger)
-	// Reconcile desired router ACLs (open_port, with the net_services' ports merged in)
-	// onto router nodes via RouterService.DesireOpenPort — hand-written
-	// (reconcile/open_port.go) to parse the "proto:port" strings into PortInfo. This is
-	// what makes open-port actually converge the device instead of being a disconnected
-	// desired-state store.
-	reconcile.OpenPort(ctx, aclSource, broker, reconcileStatus, logger)
 	// Reconcile desired node files: ship each declared cplane_file to its node as save_as,
 	// unless the node holds that content already
 	// (the declarative counterpart of the imperative dp-file send).
@@ -1168,6 +1146,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
 	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,
 		&reconcile.ContainerIdentities{CA: caObj, Root: root, Domain: demo.Domain, Desired: containerStore.Desired, Logger: logger})
+	// Reconcile desired router ACLs (open_port, with the net_services' ports merged in)
+	// onto router nodes via RouterService.DesireOpenPort — hand-written
+	// (reconcile/open_port.go) to parse the "proto:port" strings into PortInfo. This is
+	// what makes open-port actually converge the device instead of being a disconnected
+	// desired-state store. After Container, whose change callback then runs first: a
+	// container change that also changes an ACL reaches the nodes without waiting for the
+	// routers.
+	reconcile.OpenPort(ctx, aclSource, aclSource.Unplaced, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Reconcile which eBPF objects each l4lb node loads (DataplaneService.SetBalancerObject).
 	reconcile.L4LbObject(ctx, l4lbObjectStore, broker, reconcileStatus, logger)
 	// Push every l4lb its full port-route set (DataplaneService.SetPortRoutes): the
@@ -1233,8 +1219,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	netServiceStore.ConfirmPush = confirmDerived
 	connectorStore.ConfirmPush = confirmDerived
 	nodeFileStore.ConfirmPush = func(gen uint64) error { return reconcileStatus.ResourceErrorSince("node_file", gen) }
-	// A container that is a net_service's backend can open or close router ports; that
-	// push is not retried by itself, so its failure is the apply's to report. Any other
+	// A container that is a net_service's backend can open or close router ports; the
+	// apply reports when that push failed (the loop retries it). Any other
 	// container change pushes no ACL, and no open_port result has its generation.
 	containerStore.ConfirmPush = func(gen uint64) error {
 		return errors.Join(reconcileStatus.ResourceErrorSince("container", gen), reconcileStatus.ResourceErrorSince("open_port", gen))

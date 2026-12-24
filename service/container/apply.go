@@ -17,7 +17,8 @@ import (
 // their floors, an update deadline out of range, an unknown seccomp or
 // user namespace mode, an AppArmor profile that is not kscale's by its name, a user
 // that is not a uid, a malformed runtime handler), a DNS server that the container's
-// egress does not let it ask, an image that no image_policy allows (while there is one),
+// egress does not let it ask, a VIP port of a net_service's connected container on the
+// same node (CheckVIPPorts), an image that no image_policy allows (while there is one),
 // and a node selector that picks no declared or connected
 // workload node (checkNode), before it is stored, so the caller gets
 // the error instead of a desired entry that silently never converges. The agent
@@ -64,6 +65,14 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	}
 	if err := s.checkNode(req.Node); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
+	}
+	// Like peerPortConflict an up-front error: a connector applied at the same moment can
+	// pass its own check too. net_service diff reports the port then.
+	if s.CheckVIPPorts != nil {
+		next := &pbaccess.ResourceContainerActionGetResponseDTO{Name: req.Name, Node: req.Node, Network: req.Network, Ports: req.Ports}
+		if err := s.CheckVIPPorts(next); err != nil {
+			return nil, fmt.Errorf("container %q: %w", req.Name, err)
+		}
 	}
 	resp, err := s.store(ctx, req)
 	if err != nil {

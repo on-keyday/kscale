@@ -1,11 +1,17 @@
 package dev
 
 import (
+	"errors"
 	"log/slog"
 	"net/netip"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
+	"github.com/scrapli/scrapligo/response"
+	"github.com/scrapli/scrapligo/util"
 )
 
 func TestRouterDiff(t *testing.T) {
@@ -348,5 +354,146 @@ permit icmp any host 192.168.0.4 echo (5 matches)
 				t.Errorf("expected port %+v, got %+v", expected[i].Ports[j], port)
 			}
 		}
+	}
+}
+
+// fakeRouter runs the commands of SyncACL: the ACL in use, the saved one, and whether a
+// reload is scheduled.
+type fakeRouter struct {
+	acl, saved []string
+	reload     bool
+	fail       string // the command that breaks the connection (after its effect)
+	sent       []string
+}
+
+func (r *fakeRouter) SendCommand(cmd string, _ ...util.Option) (*response.Response, error) {
+	cmd = strings.TrimSpace(cmd)
+	r.sent = append(r.sent, cmd)
+	switch {
+	case cmd == "write memory":
+		r.saved = slices.Clone(r.acl)
+	case cmd == "reload cancel":
+		r.reload = false
+	case strings.HasPrefix(cmd, "reload in"):
+		r.reload = true
+	}
+	if r.fail == cmd {
+		return nil, errors.New("connection lost")
+	}
+	return &response.Response{Result: strings.Join(r.acl, "\n")}, nil
+}
+
+func (r *fakeRouter) SendConfigs(lines []string, _ ...util.Option) (*response.MultiResponse, error) {
+	for _, l := range lines[1:] {
+		if r.fail == l {
+			return nil, errors.New("connection lost")
+		}
+		if gone, ok := strings.CutPrefix(l, "no "); ok {
+			r.acl = slices.DeleteFunc(r.acl, func(s string) bool { return s == gone })
+		} else {
+			r.acl = append(r.acl, l)
+		}
+	}
+	return &response.MultiResponse{}, nil
+}
+
+func (r *fakeRouter) Close() error { return nil }
+
+// A sync that lost the connection after it changed the ACL leaves a reload scheduled,
+// which takes the change back. The next one finds nothing to change, and must call the
+// reload off instead of reporting a success that is undone minutes later.
+func TestSyncACLCancelsReloadLeftByFailure(t *testing.T) {
+	r := &fakeRouter{fail: "show privilege"}
+	c := NewClient("", "", "")
+	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
+	c.dial = func() (session, error) { return r, nil }
+	ports := []*pb.PortInfo{{Port: 8443, Protocol: "tcp"}}
+	sync := func(dryRun bool) error {
+		_, err := c.SyncACL("edge", ports, dryRun, slog.New(slog.DiscardHandler))
+		return err
+	}
+	if err := sync(false); err == nil || !r.reload {
+		t.Fatalf("err = %v, reload scheduled = %v", err, r.reload)
+	}
+	r.fail = ""
+	if err := sync(true); err != nil || !r.reload {
+		t.Errorf("a dry run: err = %v, reload scheduled = %v; it must change nothing", err, r.reload)
+	}
+	r.fail = "reload cancel"
+	if err := sync(false); err == nil {
+		t.Error("the reload could not be called off, and no error says so")
+	}
+	r.fail, r.reload = "", true
+	if err := sync(false); err != nil {
+		t.Fatal(err)
+	}
+	if r.reload || !slices.Equal(r.saved, r.acl) || len(r.acl) != 1 {
+		t.Errorf("reload scheduled = %v, saved %q, in use %q", r.reload, r.saved, r.acl)
+	}
+	r.sent = nil
+	if err := sync(false); err != nil || slices.Contains(r.sent, "reload cancel") {
+		t.Errorf("in sync: err = %v, sent %q", err, r.sent)
+	}
+	ports = nil
+	if err := sync(false); err != nil || r.reload || len(r.acl) != 0 || len(r.saved) != 0 {
+		t.Errorf("closing the port: err = %v, reload scheduled = %v, saved %q, in use %q", err, r.reload, r.saved, r.acl)
+	}
+}
+
+// A sync cut off halfway leaves part of its lines. The next one completes them, and until
+// it has, the saved configuration stays the one from before the first.
+func TestSyncACLAfterPartialChange(t *testing.T) {
+	const from, to = "permit tcp any host 203.0.113.10 eq 80", "permit tcp any host 203.0.113.10 eq 8443"
+	r := &fakeRouter{acl: []string{from}, fail: to}
+	c := NewClient("", "", "")
+	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
+	c.dial = func() (session, error) { return r, nil }
+	sync := func() error {
+		_, err := c.SyncACL("edge", []*pb.PortInfo{{Port: 8443, Protocol: "tcp"}}, false, slog.New(slog.DiscardHandler))
+		return err
+	}
+	for range 2 {
+		if err := sync(); err == nil || !r.reload || len(r.acl) != 0 || !slices.Equal(r.saved, []string{from}) {
+			t.Fatalf("cut off: err = %v, reload scheduled = %v, saved %q, in use %q", err, r.reload, r.saved, r.acl)
+		}
+	}
+	r.fail = ""
+	if err := sync(); err != nil || r.reload || !slices.Equal(r.acl, []string{to}) || !slices.Equal(r.saved, r.acl) {
+		t.Errorf("err = %v, reload scheduled = %v, saved %q, in use %q", err, r.reload, r.saved, r.acl)
+	}
+}
+
+// A sync that waited behind another one while a newer one for its ACL arrived is dropped.
+func TestSyncACLDropsSuperseded(t *testing.T) {
+	c := NewClient("", "", "")
+	old := c.arrive("edge")
+	other := c.arrive("mgmt")
+	if old() || other() {
+		t.Error("superseded by nothing")
+	}
+	if newer := c.arrive("edge"); !old() || newer() || other() {
+		t.Error("the older sync of the ACL, and only it, is superseded")
+	}
+
+	r := &fakeRouter{}
+	c.SetVIP([]netip.Addr{netip.MustParseAddr("203.0.113.10")})
+	c.dial = func() (session, error) {
+		return r, nil
+	}
+	c.mu.Lock() // a sync under way
+	done := make(chan error)
+	go func() {
+		_, err := c.SyncACL("edge", []*pb.PortInfo{{Port: 80, Protocol: "tcp"}}, false, slog.New(slog.DiscardHandler))
+		done <- err
+	}()
+	for waiting := false; !waiting; time.Sleep(time.Millisecond) {
+		c.newestMu.Lock()
+		waiting = c.newest["edge"] == 3
+		c.newestMu.Unlock()
+	}
+	c.arrive("edge")
+	c.mu.Unlock()
+	if err := <-done; err == nil || len(r.acl) != 0 {
+		t.Errorf("err = %v, ACL %q", err, r.acl)
 	}
 }

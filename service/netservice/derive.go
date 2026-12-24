@@ -160,18 +160,20 @@ func openPorts(s *serviceDTO) []string {
 // ACLs is the router ACL set to push: every open_port ACL as declared, with the
 // ports of each service that has a connected connector added to its acl_name
 // (an entry open_port already lists is not repeated); a port whose only connected
-// backends are containers is added while one of them is declared with it. The ACL of a service with
+// backends are containers is added while one of them is declared with it, on a workload
+// node in pl.Nodes: with no node to send it to, the l4lb would hand the port to the
+// popcache nodes. The ACL of a service with
 // connectors that are all cut is present with no port from it, so the router
 // closes what it opened. A service no connector names yet adds nothing: the
 // router's ACL is left alone until the service is first connected (a typo in
 // acl_name, or an ACL kept by hand, is not synced to empty). A port the deny
 // policies refuse is left out. Sorted by ACL name.
-func ACLs(openPortACLs []*aclDTO, services []*serviceDTO, conns []*connectorDTO, containers []*containerDTO) []*aclDTO {
+func ACLs(openPortACLs []*aclDTO, services []*serviceDTO, conns []*connectorDTO, pl Placement) []*aclDTO {
 	byName := map[string]*aclDTO{}
 	for _, a := range openPortACLs {
 		byName[a.AclName] = &aclDTO{AclName: a.AclName, Ports: append([]string(nil), a.Ports...), Revision: a.Revision}
 	}
-	connected := connectedBackends(conns, containers)
+	connected := connectedBackends(conns, pl.Containers)
 	named := hasConnector(conns)
 	for _, s := range sortedServices(services) {
 		if s.AclName == "" || !named[s.Name] {
@@ -182,7 +184,8 @@ func ACLs(openPortACLs []*aclDTO, services []*serviceDTO, conns []*connectorDTO,
 			a = &aclDTO{AclName: s.AclName, Ports: []string{}}
 			byName[s.AclName] = a
 		}
-		for _, p := range connected[s.Name].opened(s) {
+		open, _ := connected[s.Name].opened(s, pl)
+		for _, p := range open {
 			if !contains(a.Ports, p) {
 				a.Ports = append(a.Ports, p)
 			}

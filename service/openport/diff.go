@@ -29,6 +29,9 @@ type Service struct {
 	// CheckTable refuses a set of open_ports whose ports the l4lbs' port filter could not
 	// hold (l4route.PortTable). Optional.
 	CheckTable func(after []*pbaccess.ResourceOpenPortActionGetResponseDTO) error
+	// Withheld returns "<router>: <reason>" for each router whose ACL the last push left as
+	// it was (reconcile.Status.Withheld): apply reports it. Optional.
+	Withheld func(acl string) []string
 	// Lock, shared with the Services whose ports go into the same table, makes apply's
 	// check and store one step against theirs. Optional.
 	Lock *sync.Mutex
@@ -53,7 +56,24 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceOpenPortActio
 			return nil, fmt.Errorf("open_port %q: %w", req.AclName, err)
 		}
 	}
-	return s.Handlers.Apply(ctx, req)
+	resp, err := s.Handlers.Apply(ctx, req)
+	if err != nil {
+		return resp, err
+	}
+	return resp, NotInForce(s.Withheld, req.AclName)
+}
+
+// NotInForce is the error of an apply that is stored, but whose ACL the last push left as
+// it was on some router (withheld, see Service.Withheld; nil: on none).
+func NotInForce(withheld func(acl string) []string, acl string) error {
+	if withheld == nil {
+		return nil
+	}
+	w := withheld(acl)
+	if len(w) == 0 {
+		return nil
+	}
+	return fmt.Errorf("stored, but ACL %q is not in force yet on %d router(s): %s", acl, len(w), strings.Join(w, "; "))
 }
 
 // Diff reports, per router node and desired ACL, what the device would change to converge

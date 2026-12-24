@@ -14,7 +14,9 @@ import (
 	"github.com/scrapli/scrapligo/driver/network"
 	"github.com/scrapli/scrapligo/driver/options"
 	"github.com/scrapli/scrapligo/platform"
+	"github.com/scrapli/scrapligo/response"
 	"github.com/scrapli/scrapligo/transport"
+	"github.com/scrapli/scrapligo/util"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -25,6 +27,20 @@ type Client struct {
 	Password string
 	VIP      []netip.Addr
 	mu       sync.Mutex // 同時実行を防ぐためのロック
+
+	// reloadPending: 前回の SyncACL が reload を予約したまま失敗した (mu で保護)。
+	// この process の記憶だけなので、agent が再起動すると分からなくなる。
+	reloadPending bool
+	newestMu      sync.Mutex
+	newest        map[string]uint64       // ACL ごとの、最後に届いた SyncACL の番号
+	dial          func() (session, error) // nil なら connect (テスト用)
+}
+
+// session は SyncACL が使うルーターとの接続 (*network.Driver)。
+type session interface {
+	SendCommand(command string, opts ...util.Option) (*response.Response, error)
+	SendConfigs(configs []string, opts ...util.Option) (*response.MultiResponse, error)
+	Close() error
 }
 
 // NewClient は新しいRouter Clientを作成します
@@ -39,6 +55,9 @@ func NewClient(host, user, pass string) *Client {
 func (c *Client) SetHost(host string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.Host != host {
+		c.reloadPending = false // 予約は前のルーターのもの
+	}
 	c.Host = host
 }
 
@@ -62,9 +81,18 @@ func (c *Client) SetVIP(vip []netip.Addr) {
 // SyncACL は指定されたACLの中身を指定されたポートリストと同期させます
 // 失敗時の自動ロールバック機能(reload in 5)を含みます
 func (c *Client) SyncACL(aclName string, desiredPorts []*pb.PortInfo, dryRun bool, logger *slog.Logger) (*pb.ACLDiff, error) {
+	superseded := func() bool { return false }
+	if !dryRun {
+		superseded = c.arrive(aclName)
+	}
 	// 1. ロックを取得（他のgoroutineが操作中の場合は待つ）
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// 呼び出し元は待つのを諦めて送り直すことがある。待っている間に新しい要求が
+	// 届いていたら、古い内容を後から適用しない。
+	if superseded() {
+		return nil, fmt.Errorf("router client: a newer sync of ACL %s arrived", aclName)
+	}
 	if len(c.VIP) == 0 {
 		return nil, fmt.Errorf("router client: no VIP configured")
 	}
@@ -79,7 +107,7 @@ func (c *Client) SyncACL(aclName string, desiredPorts []*pb.PortInfo, dryRun boo
 	})
 
 	// 2. 接続確立
-	d, err := c.connect()
+	d, err := c.open()
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect: %w", err)
 	}
@@ -94,6 +122,16 @@ func (c *Client) SyncACL(aclName string, desiredPorts []*pb.PortInfo, dryRun boo
 	// 4. 差分計算
 	addCmds, removeCmds := c.calculateDiff(currentInfos, desiredAddrPorts)
 	if len(addCmds) == 0 && len(removeCmds) == 0 {
+		// 前回の失敗が残した reload を取り消す。ログインし直せたので、その変更は
+		// 管理接続を壊していない。残すと、成功と答えた後にルーターが再起動し、
+		// 保存済みの古い ACL に戻る。
+		if c.reloadPending && !dryRun {
+			if err := c.cancelReloadAndSave(d); err != nil {
+				return nil, fmt.Errorf("failed to cancel the reload an earlier failure left (router will reload within 5 min of it): %w", err)
+			}
+			c.reloadPending = false
+			logger.Info("[Router] Cancelled the reload an earlier failure left", "host", c.Host)
+		}
 		// 変更なし
 		return &pb.ACLDiff{
 			Add:    []string{},
@@ -109,6 +147,16 @@ func (c *Client) SyncACL(aclName string, desiredPorts []*pb.PortInfo, dryRun boo
 	}
 
 	// 5. 安全装置セット (Reload in 5)
+	if c.reloadPending {
+		// 前回の変更が途中まで入っている。保存済みの設定（戻り先）は変更前のまま残し、
+		// 予約だけを取り直す。
+		if _, err := d.SendCommand("reload cancel"); err != nil {
+			return nil, fmt.Errorf("failed to cancel the reload an earlier failure left: %w", err)
+		}
+	} else if _, err := d.SendCommand("write memory"); err != nil {
+		return nil, fmt.Errorf("failed to save the config before the change: %w", err)
+	}
+	c.reloadPending = true
 	if err := c.setReloadTimer(d, 5); err != nil {
 		return nil, fmt.Errorf("failed to set safety reload timer: %w", err)
 	}
@@ -142,11 +190,35 @@ func (c *Client) SyncACL(aclName string, desiredPorts []*pb.PortInfo, dryRun boo
 	if err := c.cancelReloadAndSave(d); err != nil {
 		return nil, fmt.Errorf("failed to cancel reload or save: %w", err)
 	}
+	c.reloadPending = false
 
 	return &pb.ACLDiff{
 		Add:    addCmds,
 		Remove: removeCmds,
 	}, nil
+}
+
+// arrive は aclName への要求が届いたことを記録し、後から別の要求が届いたかを返す関数を返す。
+func (c *Client) arrive(aclName string) (superseded func() bool) {
+	c.newestMu.Lock()
+	defer c.newestMu.Unlock()
+	if c.newest == nil {
+		c.newest = map[string]uint64{}
+	}
+	c.newest[aclName]++
+	mine := c.newest[aclName]
+	return func() bool {
+		c.newestMu.Lock()
+		defer c.newestMu.Unlock()
+		return c.newest[aclName] != mine
+	}
+}
+
+func (c *Client) open() (session, error) {
+	if c.dial != nil {
+		return c.dial()
+	}
+	return c.connect()
 }
 
 // 内部メソッド: 接続
@@ -189,7 +261,7 @@ func (c *Client) GetCurrentACLPorts(aclName string, logger *slog.Logger) ([]*pb.
 	defer c.mu.Unlock()
 
 	// 2. 接続確立
-	d, err := c.connect()
+	d, err := c.open()
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect: %w", err)
 	}
@@ -200,7 +272,7 @@ func (c *Client) GetCurrentACLPorts(aclName string, logger *slog.Logger) ([]*pb.
 }
 
 // 内部メソッド: ACL現状取得
-func (c *Client) getCurrentAclPorts(d *network.Driver, aclName string, logger *slog.Logger) ([]*pb.AddrPortInfo, error) {
+func (c *Client) getCurrentAclPorts(d session, aclName string, logger *slog.Logger) ([]*pb.AddrPortInfo, error) {
 	cmd := fmt.Sprintf("show access-lists %s", aclName)
 	resp, err := d.SendCommand(cmd)
 	if err != nil {
@@ -358,11 +430,7 @@ func (c *Client) calculateDiff(current []*pb.AddrPortInfo, desired []*pb.AddrPor
 }
 
 // 内部メソッド: Reload予約
-func (c *Client) setReloadTimer(d *network.Driver, minutes int) error {
-	// write memory
-	if _, err := d.SendCommand("write memory"); err != nil {
-		return err
-	}
+func (c *Client) setReloadTimer(d session, minutes int) error {
 	// reload in X
 	cmd := fmt.Sprintf("reload in %d\n", minutes) // 改行を送って確認プロンプトをスキップ
 	_, err := d.SendCommand(cmd)
@@ -370,7 +438,7 @@ func (c *Client) setReloadTimer(d *network.Driver, minutes int) error {
 }
 
 // 内部メソッド: Reloadキャンセルと保存
-func (c *Client) cancelReloadAndSave(d *network.Driver) error {
+func (c *Client) cancelReloadAndSave(d session) error {
 	if _, err := d.SendCommand("reload cancel"); err != nil {
 		return err
 	}

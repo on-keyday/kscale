@@ -1482,7 +1482,10 @@ resources:
     #     open_port stays pushed while the service has connectors, so deleting
     #     the open_port entry then closes open_port's ports too.
     #     A port whose only connected backends are containers is open while one
-    #     of them is declared with that port.
+    #     of them is declared with that port on a declared or connected workload
+    #     node (for a minute after the control plane started, the router keeps
+    #     what it has while no such node is known). A push that fails is tried
+    #     again.
     #   - l4lb: each port is a route whose pool is the nodes of the connected
     #     connectors, resolved like an l4_route's nodes. A connector that names a
     #     container stands for the workload nodes the container is declared on.
@@ -1544,8 +1547,8 @@ resources:
     # backend only for the ports it declares itself (container ports): apply
     # refuses to connect one that lacks a port of the service, or that shares one
     # with another container on the same node (the node gives the port to one of
-    # them, not to the one connected), and a port it loses later is no longer
-    # sent to it. The name is what counts: a container
+    # them, not to the one connected), container apply and net_service apply refuse
+    # to bring that about later, and a port it loses later is no longer sent to it. The name is what counts: a container
     # deleted and declared again under the same name is the backend again.
     # apply refuses a service that is not declared, or whose ports the deny
     # policies refuse. Custom reconcile: read by the open_port and l4_route loops.

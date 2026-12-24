@@ -211,7 +211,8 @@ type Target struct {
 // ServerID: the route bypasses the consistent hash. A member that does not
 // resolve, or whose node reports the address of an earlier member, is left out
 // (listed in Unresolved) and the rest carry the port; a second selector for a
-// node already a member adds nothing (and is not listed). Resolve fails only
+// node already a member adds nothing (and is not listed), nor does one for the net or
+// workload agent of a machine whose other agent is a member, resolved or not. Resolve fails only
 // when no member resolves.
 //
 // With ready, a member that stops resolving may stay for a moment at its last
@@ -290,6 +291,9 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 			continue // two selectors for one node: one member
 		}
 		if other, dup := addrs[dest.IPAddr]; dup {
+			if sameMachine(cn, other) {
+				continue
+			}
 			t.Unresolved = append(t.Unresolved, fmt.Sprintf("%s: node %s has the address %v of %s", sel, cn, dest.IPAddr, other))
 			continue
 		}
@@ -310,6 +314,10 @@ func Resolve(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.
 		holding = append(holding, held)
 		reasons = append(reasons, fmt.Sprintf("%s: %s", sel, reason))
 	}
+	t.Unresolved = slices.DeleteFunc(t.Unresolved, func(u string) bool {
+		sel, _, _ := strings.Cut(u, ": ")
+		return slices.ContainsFunc(t.Members, func(m Member) bool { return sameMachine(sel, m.Node) })
+	})
 	if len(t.Members) == 0 {
 		return t, fmt.Errorf("no node resolves: %s", strings.Join(append(slices.Clone(t.Unresolved), t.DrainedAway...), "; "))
 	}
@@ -444,6 +452,23 @@ func (t *Target) leaveOutDrained(ready Readiness, last []netip.Addr, held []bool
 	}
 	t.Members = members
 	return st, why
+}
+
+// sameMachine reports whether sel ("<dp_type>/<node>" or a CommonName) and the node cn
+// are the net and the workload agent of one machine. Either stands for it in a pool: they
+// have one address, and neither is what serves (agentlessDatapath in reconcile).
+func sameMachine(sel, cn string) bool {
+	split := func(s string) (name, dpType string) {
+		if t, n, ok := strings.Cut(s, "/"); ok {
+			return n, t
+		}
+		name, rest, _ := strings.Cut(s, ".")
+		dpType, _, _ = strings.Cut(rest, ".")
+		return name, dpType
+	}
+	an, at := split(sel)
+	bn, bt := split(cn)
+	return an == bn && (at == "net" && bt == "workload" || at == "workload" && bt == "net")
 }
 
 // resolveMember is the one connected node sel names and its reported address.
