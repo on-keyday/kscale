@@ -95,6 +95,11 @@ see the package comment of `desiredstate`.
 
 ## Known exceptions
 
+- **An l4lb agent's restart under an older control plane.** A control plane from before
+  c69ed48 takes an l4lb off the nodes behind it while its agent restarts, whatever version the
+  agent is: new connections to the VIP fail for a few seconds, until its balancer runs again
+  ([l4lb-xdp-link.md](l4lb-xdp-link.md#while-dpagent-is-away)). Here the control plane goes
+  first; with the agents first, each replacement has that gap.
 - **BGP session protection.** `gtsm_hops`, `tcp_auth` and `tcp_auth_key` of `bgp_speaker` go
   to the agent as plain fields. An l4lb agent from before them runs the session without
   protection, and the push counts as successful. Update the l4lb agents before setting them,

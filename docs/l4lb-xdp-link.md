@@ -55,6 +55,15 @@ To take an l4lb out of service, give `node stop` and wait until `node list` says
 the 10 minutes, and without the `node stop` its program stays until the pin is removed or
 the host reboots.
 
+A control plane from before c69ed48 does not keep those 10 minutes. It takes an l4lb off the
+nodes as soon as its next pass finds dpagent away or its balancer not running, so the VIP is
+not served from then until the balancer runs again. A restart of dpagent leaves a gap of a
+few seconds around the start of the balancer. The l4lb forwards meanwhile, so none of its drop
+counters rises; netagent on the nodes logs `Deleted iptun link` and then `Created iptun link`.
+If `tcp_no_dest_entry_total` does rise, the new balancer started without popcache backends:
+such a control plane sends them only once the balancer runs, and a dpagent from before 74d2ac7
+does not take them from its checkpoint. Update the control plane.
+
 ## Taking the program off by hand
 
 `ip link set dev <interface> xdp off` gets `EBUSY`.
