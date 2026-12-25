@@ -6,7 +6,7 @@
 # OBJECT.o is loaded by itself, with the workload agent's capabilities (netdp.o).
 # --l4lb DIR loads DIR's lb.o and init_crypto.o as the l4lb agent does: its driver, its
 # order, its capabilities (e.g. l4lb/l4lbdrv/objects after `make -C l4lb/c embed`).
-# KERNEL_IMAGE is a bzImage with BPF built in, e.g. a node's
+# KERNEL_IMAGE is a bzImage with BPF built in, and ecb(aes) for --l4lb, e.g. a node's
 # /boot/vmlinuz-<release> copied here (distribution kernels have it). Exits 0 only
 # if every object loads. Needs qemu-system-x86_64 and cpio; uses KVM when /dev/kvm is
 # usable. Builds e2e/verifier with go, unless VERIFIER_INIT names one built

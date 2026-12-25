@@ -150,8 +150,9 @@ func loadObject(path string) error {
 // the driver's three orders of loading: with no pins, over a running balancer, and
 // over the pins that an agent leaves when it exits.
 //
-// It says that the objects load, not that they work: the driver does not see it when
-// init_crypto.o fails to create the context, for example in a kernel without the cipher.
+// It says that the objects load and that init_crypto.o created the crypto context, not
+// that the balancer forwards. There are no modules here, so a kernel that has ecb(aes)
+// only as one fails.
 func loadL4LB(dir string) error {
 	// The driver sends the verifier's log to slog.Default a line at a time; main prints it.
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))

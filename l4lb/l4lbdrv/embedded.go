@@ -185,8 +185,8 @@ func (o Object) cryptoSpec() (*ebpf.CollectionSpec, error) {
 	return o.spec(reflect.TypeFor[CryptoInitBinding]())
 }
 
-// spec parses the object and requires every program and map that the `ebpf` tags
-// of bindings name, except optional.
+// spec parses the object and requires every program, map and variable that the `ebpf`
+// tags of bindings name, except optional.
 func (o Object) spec(bindings reflect.Type, optional ...string) (*ebpf.CollectionSpec, error) {
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(o.Data))
 	if err != nil {
@@ -210,6 +210,10 @@ func (o Object) spec(bindings reflect.Type, optional ...string) (*ebpf.Collectio
 		case reflect.TypeFor[*ebpf.Map]():
 			if spec.Maps[name] == nil {
 				return nil, fmt.Errorf("%s: no map %s", o.Name, name)
+			}
+		case reflect.TypeFor[*ebpf.Variable]():
+			if spec.Variables[name] == nil {
+				return nil, fmt.Errorf("%s: no variable %s", o.Name, name)
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"syscall"
 
 	"github.com/cilium/ebpf"
 
@@ -17,10 +18,30 @@ const sharedKeyLen = 16
 type CryptoInitBinding struct {
 	CryptoInit   *ebpf.Program `ebpf:"crypto_init"`
 	CryptoCtxMap *ebpf.Map     `ebpf:"__crypto_ctx_map"`
+	// Status is what the last run of CryptoInit came to: 0 or a negative errno. The
+	// program itself returns 0 whatever happened. Reading it maps .bss, which the kernel
+	// allows only while it sees no kptr there: init_crypto.c's dummy must stay volatile.
+	Status *ebpf.Variable `ebpf:"status"`
+}
+
+// contextError is why the last run of CryptoInit left no context with its key in the
+// map, nil if it did. Replacing an earlier context is no error (init_crypto.c).
+func (b *CryptoInitBinding) contextError() error {
+	var status int32
+	if err := b.Status.Get(&status); err != nil {
+		return fmt.Errorf("read the status of crypto init: %w", err)
+	}
+	if status != 0 {
+		return fmt.Errorf("crypto init made no AES context for the QUIC-LB key (does the kernel have ecb(aes)?): %w", syscall.Errno(-status))
+	}
+	return nil
 }
 
 // InitCrypto writes sharedKey into the crypto context map pinned at cryptoMap,
 // creating and pinning the map if there is none, by running obj (init_crypto.o).
+// If the kernel cannot create the context, that is an error, no map is pinned, and one
+// that was there keeps its context: without a context lb.c drops every packet that it
+// routes by a QUIC-LB connection ID.
 func InitCrypto(logger *slog.Logger, obj Object, cryptoMap, cryptoMapDir string, sharedKey []byte) error {
 	spec, err := obj.cryptoSpec()
 	if err != nil {
@@ -73,6 +94,10 @@ func InitCrypto(logger *slog.Logger, obj Object, cryptoMap, cryptoMapDir string,
 	})
 	if err != nil {
 		return fail(fmt.Errorf("failed to test crypto init: %w", err))
+	}
+	// Not an ObjectError: it is the kernel that lacks the cipher or the memory.
+	if err := bindings.contextError(); err != nil {
+		return fail(err)
 	}
 
 	if !cryptoMapExists {
