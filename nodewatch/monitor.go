@@ -57,6 +57,10 @@ type Monitor struct {
 	// sources are the open_port source addresses redacted from notices, from the
 	// last pass that could read open_port_list (kept when a read fails).
 	sources []string
+
+	// reconnectSince is when each finding with a Node was first seen, by its key, as of
+	// the last pass (settleReconnected).
+	reconnectSince map[string]time.Time
 }
 
 // Redact hides the open_port source addresses (as of the last pass that could
@@ -84,6 +88,7 @@ func (m *Monitor) RunPass(ctx context.Context) error {
 			findings = append(findings, m.Egress.Check(ctx, scrapedAt, m.Rules, scraped)...)
 		}
 	}
+	m.settleReconnected(ctx, start, findings)
 	sort.Slice(findings, func(i, j int) bool { return findings[i].Key < findings[j].Key })
 	if src, err := OpenPortSources(ctx, m.Rules); err != nil {
 		m.Logger.Warn("nodewatch: open_port sources unreadable; redacting the last known", "error", err)

@@ -29,6 +29,10 @@ type Finding struct {
 	// already told is not resolved by it either (its age starts anew when the control
 	// plane does).
 	Settling bool
+	// Node, if set, is the common name of the node that the finding is about, and says
+	// that the node's having just connected explains it: what is missing may be on its
+	// way. Monitor makes such a finding Settling for a while (settleReconnected).
+	Node string
 }
 
 // ToolCaller runs one read-only tool by name with no arguments and returns its raw
@@ -36,8 +40,9 @@ type Finding struct {
 type ToolCaller func(ctx context.Context, tool string) (string, error)
 
 // RuleTools are the read tools a Monitor's rule caller must make available: the ones
-// CheckRules calls, plus open_port_list for the sources notices redact.
-var RuleTools = []string{"node_list", "expected_node_list", "container_diff", "wasm_diff", "open_port_diff", "vip_list", "alert_list", "open_port_list"}
+// CheckRules calls, plus open_port_list for the sources notices redact and
+// connection_list for the nodes that just connected.
+var RuleTools = []string{"node_list", "expected_node_list", "container_diff", "wasm_diff", "open_port_diff", "vip_list", "alert_list", "open_port_list", "connection_list"}
 
 // drainForgotten is how long a node may be in maintenance (`node drain`) before
 // that is a finding by itself: a reboot takes minutes, and nothing ends a drain but
@@ -152,11 +157,15 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 		for _, e := range diff.Entries {
 			subject, detail, _ := strings.Cut(e, ": ")
 			key := d.prefix + ":" + subject
+			node := ""
+			if awaitsPush(detail) {
+				node, _, _ = strings.Cut(subject, " ")
+			}
 			if disk, ok := strings.CutPrefix(detail, "Disk/"); ok && d.tool == "container_diff" {
 				reason, _, _ := strings.Cut(disk, ":")
 				key = "container_disk:" + subject + " " + reason
 			}
-			out = append(out, Finding{Key: key, Text: d.prefix + " drift: " + e})
+			out = append(out, Finding{Key: key, Text: d.prefix + " drift: " + e, Node: node})
 		}
 	}
 
@@ -189,4 +198,25 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
+}
+
+// awaitsPush reports whether a line of container_diff or wasm_diff, without its subject,
+// says no more than that something which the control plane sends to an agent once it has
+// connected is not there: the container, the module, or the datapath object that a
+// container's network needs. A container that exited, an update that failed or an error
+// is not explained by that. Open ports are the router's, and their lines are none of these.
+func awaitsPush(detail string) bool {
+	switch detail {
+	case "+missing (desired, not present)", "+missing (desired, not attached)":
+		return true
+	}
+	if !strings.Contains(detail, "(LocalPorts/PodNotFenced: ") && !strings.Contains(detail, "(PodNetwork/NotInDatapath: ") {
+		return false
+	}
+	for _, other := range []string{"state=EXITED", "state=UNKNOWN", "(update ", "(pull of ", "(Container/", "(limits: "} {
+		if strings.Contains(detail, other) {
+			return false
+		}
+	}
+	return true
 }

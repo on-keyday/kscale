@@ -327,7 +327,7 @@ func missingEgress(ctx context.Context, call ToolCaller, nics map[string]map[str
 	var out []Finding
 	for _, n := range nodes.Items {
 		if n.AppStatus == "Running" && len(nics[n.CommonName]) == 0 {
-			out = append(out, Finding{Key: "check:egress:" + n.CommonName,
+			out = append(out, Finding{Key: "check:egress:" + n.CommonName, Node: n.CommonName,
 				Text: fmt.Sprintf("check egress: node %s is Running but reports no send counters of an uplink NIC", n.CommonName)})
 		}
 	}

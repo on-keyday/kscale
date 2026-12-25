@@ -58,7 +58,7 @@ func CheckMetrics(ctx context.Context, call ToolCaller, scrape func(context.Cont
 	}
 	for _, n := range nodes.Items {
 		if n.AppStatus == "Running" && !seen[n.CommonName] {
-			out = append(out, Finding{Key: "metrics:" + n.CommonName,
+			out = append(out, Finding{Key: "metrics:" + n.CommonName, Node: n.CommonName,
 				Text: fmt.Sprintf("metrics: node %s is Running but has no metrics in metricsgw (Prometheus records nothing for it)", n.CommonName)})
 		}
 	}

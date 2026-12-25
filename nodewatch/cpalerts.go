@@ -109,6 +109,9 @@ func addAlerts(out []Finding, alerts []cpAlert) []Finding {
 				// Told again if it was told without the reason: the failure may be about
 				// more than what this finding names.
 				out[i].Level = max(out[i].Level, 1)
+				if !f.Settling {
+					out[i].Node = "" // it has failed for longer than a new connection explains
+				}
 				continue
 			}
 			f.Key += ":" + resource
