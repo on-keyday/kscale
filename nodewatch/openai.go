@@ -92,6 +92,9 @@ type oaResponse struct {
 	Choices []struct {
 		Message oaReply `json:"message"`
 		Delta   oaReply `json:"delta"`
+		// FinishReason is "length" when the context, or a limit of the server's own on an
+		// answer, was used up: the request sets none.
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 }
 
@@ -183,7 +186,11 @@ func (o *openaiClient) chat(ctx context.Context, msgs []chatMessage, tools []too
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return chatMessage{}, fmt.Errorf("openai chat: %s: %s", resp.Status, b)
+		err := fmt.Errorf("openai chat: %s: %s", resp.Status, b)
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
+			err = requestRefused{err}
+		}
+		return chatMessage{}, err
 	}
 	// A server that ignores stream:true answers with plain JSON; reading that as SSE
 	// would silently yield an empty message, so dispatch on what actually came back.
@@ -196,7 +203,8 @@ func (o *openaiClient) chat(ctx context.Context, msgs []chatMessage, tools []too
 			return chatMessage{}, fmt.Errorf("openai chat: response has no choices")
 		}
 		m := or.Choices[0].Message
-		out := chatMessage{Role: "assistant", Content: m.Content, Thinking: m.reasoning()}
+		out := chatMessage{Role: "assistant", Content: m.Content, Thinking: m.reasoning(),
+			cut: or.Choices[0].FinishReason == "length"}
 		for _, tc := range m.ToolCalls {
 			out.ToolCalls = append(out.ToolCalls, fromOpenAIToolCall(tc.Function.Name, tc.Function.Arguments))
 		}
@@ -231,6 +239,9 @@ func (o *openaiClient) chat(ctx context.Context, msgs []chatMessage, tools []too
 		}
 		if len(or.Choices) == 0 {
 			continue // e.g. a trailing usage-only chunk
+		}
+		if or.Choices[0].FinishReason == "length" {
+			full.cut = true
 		}
 		d := or.Choices[0].Delta
 		if r := d.reasoning(); r != "" {

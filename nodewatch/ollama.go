@@ -21,6 +21,8 @@ type chatMessage struct {
 	Thinking  string     `json:"thinking,omitempty"` // role=assistant: the model's reasoning (thinking models with think enabled)
 	ToolCalls []toolCall `json:"tool_calls,omitempty"`
 	ToolName  string     `json:"tool_name,omitempty"` // role=tool: the tool that produced Content
+	// cut is set when the server stopped the answer for want of tokens (openaiClient only).
+	cut bool
 }
 
 type toolCall struct {

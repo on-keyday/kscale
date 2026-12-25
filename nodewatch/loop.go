@@ -15,7 +15,8 @@ import (
 // DefaultMaxToolResult caps how much of a tool result is fed back to the model, so a
 // large JSON dump can't blow the context window mid-loop (the "forgetting" failure).
 // Sized for the 8192 default context; raise it together with NumCtx on GPU hosts
-// (Config.MaxToolResult / --max-tool-result).
+// (Config.MaxToolResult / --max-tool-result). What many results add up to is
+// chatInWindow's matter.
 const DefaultMaxToolResult = 4000
 
 func truncate(s string, n int) string {
@@ -33,6 +34,15 @@ func nowStamp() string { return time.Now().Format("2006-01-02 15:04:05") }
 // stampToolResult tags a tool/probe result with when it was gathered.
 func stampToolResult(result string) string {
 	return "[gathered " + nowStamp() + "] " + result
+}
+
+// cutStamp splits what stampToolResult made into the stamp, "] " included, and the result.
+func cutStamp(content string) (stamp, result string) {
+	stamp, result, ok := strings.Cut(content, "] ")
+	if !ok {
+		return "", content
+	}
+	return stamp + "] ", result
 }
 
 const systemPrompt = `You are nodewatch, a monitoring agent for a kscale self-hosted CDN control plane.
@@ -238,11 +248,12 @@ func (a *Agent) modelLoop(ctx context.Context, msgs []chatMessage, emit emitFunc
 		if err := emit("model_call", "", "", ""); err != nil {
 			return msgs, nil, nil, err
 		}
-		resp, err := a.model.chat(ctx, msgs, specs, onDelta)
+		sent, resp, err := a.chatInWindow(ctx, msgs, specs, onDelta)
 		if err != nil {
 			return msgs, nil, nil, err
 		}
-		msgs = append(msgs, resp)
+		recordRead(ctx, sent)
+		msgs = append(sent, resp)
 		if resp.Thinking != "" {
 			a.logger.Debug("nodewatch thinking", "step", step, "len", len(resp.Thinking))
 			if err := emit("thinking", truncate(resp.Thinking, a.maxToolResult), "", ""); err != nil {
@@ -282,14 +293,6 @@ func (a *Agent) modelLoop(ctx context.Context, msgs []chatMessage, emit emitFunc
 // pending[0] (with the rest of the calls as pending[1:]) after emitting tool_request
 // so the frontend can run it. pending == nil means every call was handled.
 func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []toolCall, emit emitFunc) (updated []chatMessage, pending []toolCall, retries int, err error) {
-	// The model reads the results only once all calls of its message have run: a call must
-	// not take the result of one beside it for something the model knew.
-	var results []string
-	defer func() {
-		for _, r := range results {
-			recordGiven(ctx, r)
-		}
-	}()
 	for i, tc := range tcs {
 		if a.registry.isClientSide(tc.Function.Name) {
 			// Hand off to the frontend: announce the request and suspend with this
@@ -308,7 +311,6 @@ func (a *Agent) processTools(ctx context.Context, msgs []chatMessage, tcs []tool
 			retries++
 		}
 		result := truncate(raw, a.maxToolResult)
-		results = append(results, result)
 		a.logger.Info("nodewatch tool call", "tool", tc.Function.Name,
 			"args", string(tc.Function.Arguments), "result_len", len(result))
 		if err := emit("tool_result", result, tc.Function.Name, ""); err != nil {
@@ -363,6 +365,19 @@ func recordGiven(ctx context.Context, text string) {
 		l.mu.Lock()
 		l.given = append(l.given, text+"\n")
 		l.mu.Unlock()
+	}
+}
+
+// recordRead records the tool results at the end of msgs, a history the model has just
+// answered. Only then, and from what was sent: while the calls of one message run the
+// model knows none of their results, and chatInWindow may have left some out.
+func recordRead(ctx context.Context, msgs []chatMessage) {
+	for _, m := range slices.Backward(msgs) {
+		if m.Role != "tool" {
+			return
+		}
+		_, result := cutStamp(m.Content)
+		recordGiven(ctx, result)
 	}
 }
 

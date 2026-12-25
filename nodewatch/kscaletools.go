@@ -46,7 +46,11 @@ func (k *kscaleTool) Exec(ctx context.Context, raw json.RawMessage) (string, err
 			args[kk] = fmt.Sprint(vv)
 		}
 	}
-	return client.DispatchResource(ctx, k.src, k.resource, k.action, args)
+	out, err := client.DispatchResource(ctx, k.src, k.resource, k.action, args)
+	if err == nil && k.resource == "stats" && k.action == "get" {
+		out = readableStats(out)
+	}
+	return out, err
 }
 
 // readActions are the resource verbs safe to expose to the agent (no mutation, no

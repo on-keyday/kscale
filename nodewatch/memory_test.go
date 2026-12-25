@@ -562,6 +562,7 @@ func TestVerifyIsAboutTheTextTheModelRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		recordRead(ctx, msgs)
 		return msgs[2].Content
 	}
 	for _, text := range []string{"all nodes run B", "all nodes run A"} {
