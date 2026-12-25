@@ -6,22 +6,29 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/on-keyday/objtrsf/objproto"
 	"github.com/on-keyday/objtrsf/trsf"
+	"github.com/on-keyday/objtrsf/trsf/mock"
 
 	"github.com/on-keyday/kscale/access"
 	"github.com/on-keyday/kscale/access/audit"
 	"github.com/on-keyday/kscale/access/predefined"
 	"github.com/on-keyday/kscale/ca"
+	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dpbroker"
 	"github.com/on-keyday/kscale/logbuf"
 	"github.com/on-keyday/kscale/peer"
 	pbexec "github.com/on-keyday/kscale/protobuf/proto/exec"
 	"github.com/on-keyday/kscale/remoteexec"
+	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/service"
 )
 
@@ -211,6 +218,174 @@ func TestCommandWithNonzeroExitIsRecordedAllowed(t *testing.T) {
 		}
 	}
 	if strings.Contains(log.String(), "exit 3") {
+		t.Errorf("a record holds the arguments:\n%s", log.String())
+	}
+}
+
+// nodeConn is the broker's view of a mocked dataplane node: its ConnectionID is the address
+// a remote shell is addressed to, Done is what takes the node out of the inventory. The
+// bytes of that connection belong to the mock transport pair, not to it.
+type nodeConn struct {
+	objproto.Connection
+	done chan struct{}
+	once sync.Once
+}
+
+func (c *nodeConn) ConnectionID() objproto.ConnectionID {
+	return objproto.NewConnectionID("udp", netip.MustParseAddrPort("127.0.0.1:4010"), 7)
+}
+func (c *nodeConn) Done() <-chan struct{} { return c.done }
+func (c *nodeConn) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return nil
+}
+
+type nodeClient struct {
+	conn *nodeConn
+	mux  trsf.Multiplexer
+}
+
+func (c nodeClient) Connection() objproto.Connection { return c.conn }
+func (c nodeClient) Streams() trsf.Multiplexer       { return c.mux }
+
+// relayStream is a remote-shell stream that answers with what its peer appended and then
+// stays open, which is what a session the caller has not closed yet looks like to the relay:
+// the gate reads the ExecCommand preamble out of it, and the relay copies in both directions
+// until one side ends. A stream that answers EOF as soon as the peer has appended nothing
+// more — bufferStream, sessionStream — would end the relay, and tear down the node's stream,
+// before the node's answer came back. The relay calls CloseBoth from each of its two copies,
+// so it is called here more than once.
+type relayStream struct {
+	trsf.BidirectionalStream
+	in     bytes.Buffer // what the stream's peer appended: Read answers from this, until it runs out
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (s *relayStream) Read(p []byte) (int, error) {
+	if s.in.Len() > 0 {
+		return s.in.Read(p)
+	}
+	<-s.closed
+	return 0, io.EOF
+}
+
+// AppendData is where the relay's copy from the node lands. What the node's session wrote
+// belongs to the node's own log, and this test hands the node nothing to write, so it is
+// taken and dropped.
+func (s *relayStream) AppendData(_ bool, d ...[]byte) error { return nil }
+func (s *relayStream) CloseBoth() error {
+	s.once.Do(func() { close(s.closed) })
+	return nil
+}
+
+// relayStreamPeer is a relayStream as its peer writes to it: what the peer appends is what
+// the gate, and after it the relay, reads.
+type relayStreamPeer struct {
+	trsf.BidirectionalStream
+	s *relayStream
+}
+
+func (p relayStreamPeer) AppendData(_ bool, d ...[]byte) error {
+	p.s.in.Write(bytes.Join(d, nil))
+	return nil
+}
+
+// The branch where the node is connected and the stream is handed to it. The pair of records
+// is the same shape the cplane shell keeps — started, then allowed — and here "allowed" says
+// the session reached the node and was relayed to its end, not that a command ran on the
+// control plane. The command arrives at the node with its arguments, which is what the relay
+// is for; the records hold none of them. The other exec tests stop at the gate or at the
+// node that is not connected: nothing checked the relayed command nor the pair the successful
+// relay ends with, so a relay that never opened the node's stream, or a node handed the wrong
+// command, recorded allowed all the same.
+func TestRelayToTheNodeIsRecordedAllowed(t *testing.T) {
+	const (
+		domain = "kscale.local"
+		secret = "secret"
+	)
+	root := access.NewRootAuthority(domain)
+	leaf, err := root.CreateLeafDescendant(access.NewFullName([]string{"admin", "ca", "manager", "admin"}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := newUserContext(leaf, "admin", func() []string { return []string{"admin"} }, time.Now())
+	ctx := peer.WithPeer(context.Background(), peer.NewPeer(nil, access.NewContextCollector().CollectUser(user)))
+
+	// One mock transport pair per side, as reconcile/sourceblock_test.go's servePeer does:
+	// the broker's peer holds the client side — the multiplexer the control plane opens the
+	// relayed stream on — and the node role below accepts on the other end of the pair.
+	cpSide, nodeSide := mock.SetupClientServerEx(t, slog.LevelWarn)
+	mock.BackgroundIO(t, cpSide, nodeSide)
+	conn := &nodeConn{done: make(chan struct{})}
+	t.Cleanup(func() { conn.Close() })
+	broker := dpbroker.New()
+	broker.Add("workload", peer.NewPeer(nodeClient{conn: conn, mux: cpSide},
+		access.NewContextCollector().CollectUser(access.NewUserContext(
+			access.NewRootAuthority("node1.workload.dp.system."+domain), nil))))
+	address := conn.ConnectionID().String()
+
+	// The node end: consume the EXEC magic, read the ExecCommand the relay carried over, hand
+	// it to the test, and end the stream as a node does when the session ends. It does not
+	// run the command: what is being recorded here is the control plane's handing it over.
+	arrived := make(chan *pbexec.ExecCommand, 1)
+	go func() {
+		nctx := t.Context()
+		stream, err := nodeSide.AcceptBidirectionalStream(nctx)
+		if err != nil {
+			return
+		}
+		defer stream.CloseBoth()
+		if magic, err := rpc.DecodeMagic(nctx, stream); err != nil || magic != consts.StreamMagicEXEC {
+			return
+		}
+		if cmd, err := remoteexec.ReadCommand(stream); err == nil {
+			arrived <- cmd
+		}
+	}()
+
+	stream := &relayStream{closed: make(chan struct{})}
+	if err := remoteexec.WriteCommand(relayStreamPeer{s: stream}, &pbexec.ExecCommand{
+		Cmd: "sh", Args: []string{"-c", secret}, DpType: "workload", Address: address,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	returned := make(chan struct{})
+	go func() {
+		handleExecStream(ctx, slog.New(slog.DiscardHandler), service.GateDeps{
+			Controller: access.NewAccessController(predefined.PolicyMap), Resources: predefined.ResourceMap(), Root: root,
+			Audit: audit.WithChangeLog(audit.NewLoggerAudit(nil), slog.New(slog.NewTextHandler(&log, nil))),
+		}, broker, stream)
+		close(returned)
+	}()
+
+	var got *pbexec.ExecCommand
+	select {
+	case got = <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay never carried the command to the node")
+	}
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay never ended")
+	}
+	if got.Cmd != "sh" || !slices.Equal(got.Args, []string{"-c", secret}) {
+		t.Errorf("the node was handed %+v, want sh with args -c %s", got, secret)
+	}
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	prefix := "caller=admin.manager.ca.admin." + domain + " resource=remote_shell action=dp_execute_command key=workload/" + address + "/sh "
+	want := []string{prefix + "outcome=started", prefix + "outcome=allowed"}
+	if len(lines) != len(want) {
+		t.Fatalf("records:\n%s", log.String())
+	}
+	for i, w := range want {
+		if !strings.Contains(lines[i], w) {
+			t.Errorf("record %q lacks %q", lines[i], w)
+		}
+	}
+	if strings.Contains(log.String(), secret) {
 		t.Errorf("a record holds the arguments:\n%s", log.String())
 	}
 }
