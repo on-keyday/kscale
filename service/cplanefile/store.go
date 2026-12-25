@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,8 +34,9 @@ import (
 // same way. The rename of index.json is the commit point for readers: a failure before
 // it undoes the flat file and the blob and leaves the index as it was; once it has
 // happened the write counts as done, even if the fsync of the directory after it
-// fails. A crash after the flat file changed but before the index rename is completed
-// on the next open, which takes the flat file in (syncFlat). A blob no index entry
+// fails. A write cut off by a crash after the flat file changed but before the index
+// rename is completed on the next open, which takes the flat directory in (syncFlat);
+// only a delete that left that directory empty is reverted there. A blob no index entry
 // references is removed under the lock and again on open, as are temp files a crash
 // left behind.
 
@@ -46,11 +48,11 @@ const (
 	// flatTempPrefix names this store's temp files in the flat directory, where any
 	// other name may be a stored file; CleanName refuses names that start with it.
 	flatTempPrefix = ".cplane-store-tmp-"
-	// flatMarkDir/flatMarkFile, inside the flat directory, mark it as complete and
-	// kept by this store, so a name missing there was deleted there. A non-empty
+	// flatMarkDir/flatMarkFile, inside the flat directory, mark it as holding a file
+	// for every index name, so a name missing there was deleted there. A non-empty
 	// directory: the previous binary lists only files, and can neither upload over
-	// nor delete it. Created last when the flat directory is (re)built, removed when
-	// the flat directory may no longer match the index.
+	// nor delete it. Created last when the flat directory is (re)built, removed before
+	// missing files are written back and when a file could not be put back.
 	flatMarkDir  = ".cplane-store"
 	flatMarkFile = "in-sync"
 	// DigestPrefix starts every digest the store reports (the OCI descriptor form).
@@ -89,7 +91,9 @@ type Options struct {
 	MaxFileBytes int64 // largest content one upload may carry
 	// MaxTotalBytes bounds the distinct blobs the index references, history included.
 	// An upload over it first drops the oldest previous versions of its own name, and
-	// is refused only when the current contents alone would not fit.
+	// is refused only when the current contents alone would not fit. Not counted: the
+	// second copy of each current content in FlatDir. Not refused: files taken in from
+	// FlatDir, which nodes were already served.
 	MaxTotalBytes int64
 	// FlatDir is the directory of the store's previous format (one file per name).
 	// Every write keeps it holding each name's current content, and open takes in
@@ -421,10 +425,17 @@ func (s *Store) put(name string, content []byte, by string, cond PutCondition, g
 			}
 		}
 		if s.opts.FlatDir != "" {
+			remark, err := s.refillFlat(name)
+			if err != nil {
+				return PutResult{}, err
+			}
 			if b, err := os.ReadFile(s.flatPath(name)); err != nil || Digest(b) != digest {
 				if _, err := s.writeAtomic(s.flatPath(name), content, flatTempPrefix); err != nil {
 					return PutResult{}, err
 				}
+			}
+			if remark {
+				s.remarkFlat()
 			}
 		}
 		return PutResult{Current: old.Current}, nil
@@ -522,7 +533,8 @@ func (s *Store) Delete(name string, inUse func(name string) error) error {
 }
 
 // commit makes next current for name: d's content becomes name's (d.Digest empty:
-// name is deleted). In order: the blob (when not already stored intact), the flat
+// name is deleted). In order: files missing from the flat directory (when flat;
+// refillFlat), the blob (when not already stored intact), the flat
 // file (when flat), the index. Each step's directory fsync must succeed before the
 // next starts, so the committed index never points at a blob whose directory entry
 // is not durable. A failure before the index rename puts the flat file back to the
@@ -531,6 +543,13 @@ func (s *Store) Delete(name string, inUse func(name string) error) error {
 func (s *Store) commit(name string, next *index, d Descriptor, content []byte, flat bool) error {
 	prev := s.idx.Files[name]
 	flat = flat && s.opts.FlatDir != ""
+	remark := false
+	if flat {
+		var err error
+		if remark, err = s.refillFlat(name); err != nil {
+			return err
+		}
+	}
 	wroteBlob := false
 	undo := func(flatTouched bool) {
 		if flatTouched {
@@ -567,6 +586,9 @@ func (s *Store) commit(name string, next *index, d Descriptor, content []byte, f
 			s.logger.Warn("cplane_file: index written, but syncing its directory failed", "error", err)
 		}
 		s.idx = next
+		if remark {
+			s.remarkFlat()
+		}
 		s.gc()
 		return nil
 	}
@@ -604,7 +626,9 @@ func (s *Store) restoreFlat(name string, prev *Entry) {
 	case restored:
 		s.logger.Warn("cplane_file: flat copy put back, but syncing its directory failed", "file", s.flatPath(name), "error", err)
 	default:
-		os.RemoveAll(filepath.Join(s.opts.FlatDir, flatMarkDir))
+		if uerr := s.unmarkFlat(); uerr != nil {
+			err = errors.Join(err, uerr)
+		}
 		s.logger.Error("cplane_file: could not put the flat copy back after a failed write; the next start takes the file there as the current content", "file", s.flatPath(name), "error", err)
 	}
 }
@@ -619,6 +643,119 @@ func mustMarshal(idx *index) []byte {
 
 func (s *Store) flatMarkPath() string {
 	return filepath.Join(s.opts.FlatDir, flatMarkDir, flatMarkFile)
+}
+
+// markFlat marks the flat directory (flatMarkDir). Every index name must have its file
+// there, durably.
+func (s *Store) markFlat() error {
+	if err := os.MkdirAll(filepath.Dir(s.flatMarkPath()), 0o755); err != nil {
+		return err
+	}
+	if _, err := s.writeAtomic(s.flatMarkPath(), []byte("this directory holds the current content of every cplane_file; do not remove files here, delete them through the control plane\n"), flatTempPrefix); err != nil {
+		return err
+	}
+	return s.syncDir(s.opts.FlatDir)
+}
+
+// unmarkFlat removes the mark, durably: a file written after it returned is never on
+// disk together with the mark.
+func (s *Store) unmarkFlat() error {
+	if err := os.RemoveAll(filepath.Dir(s.flatMarkPath())); err != nil {
+		return err
+	}
+	return s.syncDir(s.opts.FlatDir)
+}
+
+func (s *Store) flatMarked() bool {
+	_, err := os.Stat(s.flatMarkPath())
+	return err == nil
+}
+
+// flatNames returns the names in entries, the flat directory's, that are files there
+// (also ones that cannot be read).
+func flatNames(entries []fs.DirEntry) map[string]bool {
+	names := map[string]bool{}
+	for _, de := range entries {
+		if !de.IsDir() && !strings.HasPrefix(de.Name(), flatTempPrefix) {
+			names[de.Name()] = true
+		}
+	}
+	return names
+}
+
+// missingFrom returns the index names not in present, sorted.
+func (idx *index) missingFrom(present map[string]bool) []string {
+	var missing []string
+	for name := range idx.Files {
+		if !present[name] {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+// fillFlat writes the files of names into the flat directory from the index and
+// reports whether all were written. The directory must not be marked when they are
+// missing there: cut off halfway, a marked one would have the rest deleted on the next open. The blobs are checked
+// against their digests, as the next open takes in what is written here.
+func (s *Store) fillFlat(names []string) bool {
+	complete := true
+	for _, name := range names {
+		d := s.idx.Files[name].Current
+		s.verified.Delete(d.Digest)
+		b, err := s.readBlob(d)
+		if err == nil {
+			_, err = s.writeAtomic(s.flatPath(name), b, flatTempPrefix)
+		}
+		if err != nil {
+			s.logger.Error("cplane_file: could not write a file into the flat directory", "file", name, "error", err)
+			complete = false
+			continue
+		}
+		s.logger.Info("cplane_file: wrote a missing file into the flat directory", "file", name)
+	}
+	return complete
+}
+
+// refillFlat, before a write of name, puts back the other files the flat directory
+// lost while this store runs. No older binary runs beside this one, so a file missing
+// now was not deleted by one; left missing, it would be taken as deleted on the next
+// open. The mark is off while files are missing, name's included; remark reports that
+// it is to be set (remarkFlat) once name is written. Caller holds s.mu.
+func (s *Store) refillFlat(name string) (remark bool, err error) {
+	dir := s.opts.FlatDir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	missing := s.idx.missingFrom(flatNames(entries))
+	marked := s.flatMarked()
+	if marked && len(missing) == 0 {
+		return false, nil
+	}
+	if len(missing) > 0 {
+		s.logger.Warn("cplane_file: files are missing from the flat directory; writing them back (a delete goes through the control plane, not through this directory)", "dir", dir, "files", missing)
+	}
+	if marked {
+		if err := s.unmarkFlat(); err != nil {
+			return false, err
+		}
+	} else if err := s.syncDir(filepath.Dir(dir)); err != nil { // dir may be new
+		return false, err
+	}
+	return s.fillFlat(slices.DeleteFunc(missing, func(n string) bool { return n == name })), nil
+}
+
+// remarkFlat marks the flat directory after a write. Failing that, the directory stays
+// unmarked: the next open deletes nothing, and the next write tries again.
+func (s *Store) remarkFlat() {
+	if err := s.markFlat(); err != nil {
+		s.logger.Warn("cplane_file: could not mark the flat directory", "dir", s.opts.FlatDir, "error", err)
+	}
 }
 
 func (s *Store) removeFlat(name string) error {
@@ -736,9 +873,17 @@ func (s *Store) loadIndex() (*index, error) {
 //     (by this store, or empty by an older binary), a rebuild was cut off, or a write
 //     could not be undone — a missing file is written from the index instead.
 //
+// A marked directory with no file left but dot files is what `rm cplane_files/*` leaves.
+// An older binary that deleted every file leaves the same, but a wrong guess that way
+// brings back files to delete again, and the other way loses every content and its
+// history. So it is taken as unmarked.
+//
 // uploaded_at is the file's mtime and the uploader unknown. An unreadable file is
-// logged and left alone: its name keeps what the index has (or stays absent), and the
-// mark is not set, so its name is never deleted for it. Caller holds s.mu.
+// logged, and its name keeps what the index has (or stays absent). It is there, not
+// missing, so it does not keep the directory from being marked. It is left alone, since
+// it may hold content the index lacks, except a dangling link of an index name: that
+// holds nothing and is replaced from the index, or removing it by hand would delete the
+// name. Caller holds s.mu.
 func (s *Store) syncFlat() error {
 	dir := s.opts.FlatDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -747,25 +892,35 @@ func (s *Store) syncFlat() error {
 	if err := syncDir(filepath.Dir(dir)); err != nil {
 		return err
 	}
+	if err := s.moveFromMarkName(); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
-	_, merr := os.Stat(s.flatMarkPath())
-	marked := merr == nil
-	complete := true // every index name ends up with its file in the flat directory
-	present := map[string]bool{}
+	present := flatNames(entries)
+	marked := s.flatMarked()
+	if marked && s.idx.clearedIn(present) {
+		s.logger.Warn("cplane_file: the flat directory was emptied; keeping the files and writing them back (if they were deleted by an older control plane, or by a delete here that was cut off, delete them again)", "dir", dir)
+		if err := s.unmarkFlat(); err != nil {
+			return err
+		}
+		marked = false
+	}
 	for _, de := range entries {
 		name := de.Name()
-		if de.IsDir() || strings.HasPrefix(name, flatTempPrefix) {
+		if !present[name] {
 			continue
 		}
-		present[name] = true
 		p := s.flatPath(name)
 		content, err := os.ReadFile(p) // follows a symlink, as the old store's reads did
 		if err != nil {
-			s.logger.Error("cplane_file: a file in the flat directory is unreadable; left as is", "file", p, "error", err)
-			complete = false
+			_, ok := s.idx.Files[name]
+			s.logger.Error("cplane_file: a file in the flat directory is unreadable (upload it again to replace it; removing it there deletes the name)", "file", p, "stored", ok, "error", err)
+			if ok && errors.Is(err, fs.ErrNotExist) {
+				s.fillFlat([]string{name}) // replaces the link; failing that, it stays
+			}
 			continue
 		}
 		info, err := os.Stat(p)
@@ -790,46 +945,68 @@ func (s *Store) syncFlat() error {
 			return err
 		}
 	}
-	var missing []string
-	for name := range s.idx.Files {
-		if !present[name] {
-			missing = append(missing, name)
+	missing := s.idx.missingFrom(present)
+	if !marked {
+		if !s.fillFlat(missing) {
+			return nil
 		}
+		return s.markFlat() // every file is in place
 	}
-	sort.Strings(missing)
 	for _, name := range missing {
-		e := s.idx.Files[name]
-		if marked {
-			s.logger.Warn("cplane_file: deleting a file that is gone from the flat directory (an older control plane deleted it, or a delete here was cut off)", "file", name, "was", e.Current.Digest)
-			next := s.idx.clone()
-			delete(next.Files, name)
-			if err := s.commit(name, next, Descriptor{}, nil, false); err != nil {
-				return err
-			}
-			continue
+		s.logger.Warn("cplane_file: deleting a file that is gone from the flat directory (an older control plane deleted it, or a delete here was cut off)", "file", name, "was", s.idx.Files[name].Current.Digest)
+		next := s.idx.clone()
+		delete(next.Files, name)
+		if err := s.commit(name, next, Descriptor{}, nil, false); err != nil {
+			return err
 		}
-		b, err := s.readBlob(e.Current)
-		if err == nil {
-			_, err = s.writeAtomic(s.flatPath(name), b, flatTempPrefix)
-		}
-		if err != nil {
-			s.logger.Error("cplane_file: could not write a file into the flat directory", "file", name, "error", err)
-			complete = false
-			continue
-		}
-		s.logger.Info("cplane_file: wrote a missing file into the unmarked flat directory", "file", name)
 	}
-	if marked || !complete {
+	return nil
+}
+
+// clearedIn reports whether the flat directory, holding the files present, has none
+// left that a shell's `*` matches, while the index has such a name.
+func (idx *index) clearedIn(present map[string]bool) bool {
+	for name := range present {
+		if !strings.HasPrefix(name, ".") {
+			return false
+		}
+	}
+	for name := range idx.Files {
+		if !strings.HasPrefix(name, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// moveFromMarkName renames a file that has the mark directory's name, which an older
+// binary can store while there is no mark, to a name this store can hold.
+func (s *Store) moveFromMarkName() error {
+	from := s.flatPath(flatMarkDir)
+	info, err := os.Lstat(from)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && info.IsDir()) {
 		return nil
 	}
-	// Every file is in place: mark the directory, last.
-	if err := os.MkdirAll(filepath.Dir(s.flatMarkPath()), 0o755); err != nil {
+	if err != nil {
 		return err
 	}
-	if _, err := s.writeAtomic(s.flatMarkPath(), []byte("this directory holds the current content of every cplane_file\n"), flatTempPrefix); err != nil {
+	base := flatMarkDir + ".uploaded"
+	to := base
+	for n := 2; ; n++ {
+		_, err := os.Lstat(s.flatPath(to))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if _, ok := s.idx.Files[to]; err != nil && !ok {
+			break
+		}
+		to = fmt.Sprintf("%s-%d", base, n)
+	}
+	if err := s.rename(from, s.flatPath(to)); err != nil {
 		return err
 	}
-	return syncDir(dir)
+	s.logger.Warn("cplane_file: renamed a file of the flat directory that has a name reserved for this store", "file", flatMarkDir, "to", to)
+	return s.syncDir(s.opts.FlatDir)
 }
 
 // removeTemps deletes temp files an interrupted write left. Caller holds s.mu.
