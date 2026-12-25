@@ -280,6 +280,40 @@ func TestDesiredKeyOutlivesAStartThatNeverSaved(t *testing.T) {
 	}
 }
 
+// The key is written with a strict save: when the directory fsync after the rename fails,
+// loadDesiredKeys reports it (ErrDirSyncAfterRename) and returns no current key, so the
+// start does not run on a key whose durability is in doubt. The key it renamed into place
+// is still on disk, and the next start -- with the disk usable again -- reads that same
+// key rather than making another.
+func TestDesiredKeySaveWithFailedDirSync(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("KSCALE_CA_SECRET", "")
+	t.Setenv("KSCALE_DESIRED_SECRET", "")
+	path := filepath.Join(dir, desiredKeyFile)
+
+	prev := castorage.SetSyncDirForTest(func(d *os.File) error { return errors.New("sync directory: input/output error") })
+	t.Cleanup(func() { castorage.SetSyncDirForTest(prev) })
+	keys, err := loadDesiredKeys(dir, nil)
+	castorage.SetSyncDirForTest(prev)
+	if !errors.Is(err, castorage.ErrDirSyncAfterRename) {
+		t.Fatalf("loadDesiredKeys whose key save could not sync the directory = %v, want the failed directory sync reported", err)
+	}
+	if keys.Current.Secret != nil {
+		t.Errorf("the load returned the current key %v though its save failed", keys.Current)
+	}
+	made, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the key was not renamed into place before the sync failed: %v", err)
+	}
+	keys, err = loadDesiredKeys(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(keys.Current.Secret, made) {
+		t.Errorf("the next start returned %v, want the key left on disk: %s", keys.Current, hex.EncodeToString(made))
+	}
+}
+
 // A secret file that cannot be read, or has another length, is not replaced.
 func TestSecretIsNotReplaced(t *testing.T) {
 	t.Setenv("KSCALE_CA_SECRET", "")
