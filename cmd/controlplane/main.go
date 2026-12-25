@@ -449,7 +449,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	expiredRenewWindow := fs.Duration("expired-renew-window", 0, "how long after its expiry a machine (system.*) or monitor certificate may still RENEW (update_cert only; nothing else accepts an expired certificate), as long as it is not revoked and its name was not enrolled again. Lets the fleet renew by itself after a control-plane outage longer than the certificate lifetime. The CA storage keeps an expired certificate's record this long. 0 (default) disables it. A node taken out of service must then be revoked, not left to expire.")
 	auditTrace := fs.Bool("audit", false, "print the full ABAC policy evaluation (resolved attribute values + per-condition results + decision) to stderr — use to see why a request is allowed/denied")
 	domainFlag := fs.String("ca-domain", demo.Domain, "CA domain: the authority-tree root + cert CommonName suffix. MUST match every client and dataplane agent's --ca-domain.")
-	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Set it before declaring a wasm_module with can_block_sources (docs/source-block-verdicts.md). Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected.")
+	sourceBlockProtect := fs.String("source-block-protect", "", "comma-separated CIDRs or addresses no source_block may overlap: the router, the administrators' addresses, the out-of-band path to the nodes. Set it before declaring a wasm_module with can_block_sources (docs/source-block-verdicts.md). Non-global ranges (private, CGNAT, loopback, link-local, multicast, ULA) are always protected, and no single block may cover a whole allow_sources entry of an l4_route.")
 	alertDiskPct := fs.Float64("alert-disk-low-pct", alert.DefaultDiskLowPct, "alert disk_low when less than this percentage of a node's root filesystem is available, and less than --alert-disk-low-bytes; critical at half; 0 = the default, negative = never")
 	alertDiskBytes := fs.Uint64("alert-disk-low-bytes", alert.DefaultDiskLowBytes, "see --alert-disk-low-pct; 0 = the default")
 	alertMemoryPct := fs.Float64("alert-memory-low-pct", alert.DefaultMemoryLowPct, "alert memory_low when less than this percentage of a node's memory is available, and less than --alert-memory-low-bytes; critical at half; 0 = the default, negative = never")
@@ -897,13 +897,16 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	})
 	// source_block: source prefixes every l4lb drops (VIP-destined) until an expiry.
 	// The Service wrapper adds the apply-time bounds (width, non-global and
-	// --source-block-protect ranges, overlap, count) and Diff.
+	// --source-block-protect ranges, sources an l4_route admits, overlap, count) and Diff.
 	// The popcache nodes' wasm modules add single addresses for a short time
 	// (reconcile.SourceVerdicts); those are kept in memory only.
 	sourceBlockStore := stores.sourceBlock
-	sourceVerdicts := sourceblock.NewVerdicts(sourceBlockProtected, stores.wasm.SourceBlockers)
+	sourceBlockGuard := sourceblock.Protect(sourceBlockProtected, func() []*pbaccess.ResourceL4RouteActionGetResponseDTO {
+		return append(netservice.Claims(netServiceStore.Desired()), l4RouteStore.Desired()...)
+	})
+	sourceVerdicts := sourceblock.NewVerdicts(sourceBlockGuard, stores.wasm.SourceBlockers)
 	service.RegisterSourceBlock(mgr, gd, &sourceblock.Service{
-		Handlers: sourceBlockStore, Protected: sourceBlockProtected, FromNodes: sourceVerdicts,
+		Handlers: sourceBlockStore, Protected: sourceBlockGuard, FromNodes: sourceVerdicts,
 		PushError: func() error { return reconcileStatus.ResourceError("source_block") }, Logger: logger,
 	})
 	// bgp_speaker: the BGP session each l4lb node announces its VIP routes over.
@@ -1237,7 +1240,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	l4RouteGate := reconcile.L4Route(ctx, routeSource, statCache, portReadiness, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Push every l4lb its full set of live source blocks (DataplaneService.SetSourceBlocks)
 	// plus the popcache nodes' verdicts, and delete expired declarations.
-	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceVerdicts, sourceBlockProtected, broker, reconcileStatus, automaticLog, logger, nil, 5*time.Second)
+	reconcile.SourceBlocks(ctx, sourceBlockStore, sourceVerdicts, sourceBlockGuard, broker, reconcileStatus, automaticLog, logger, nil, 5*time.Second)
 	reconcile.SourceVerdicts(ctx, sourceVerdicts, sourceBlockStore, broker, logger, nil, 5*time.Second)
 	// Push every l4lb its port filter (DataplaneService.SetPortFilter, B7): for each
 	// VIP with port_filter on, the TCP/UDP ports the router ACL declarations

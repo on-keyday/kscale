@@ -3,11 +3,13 @@ package l4lbdrv
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -285,6 +287,30 @@ func TestL4LBSourceBlock(t *testing.T) {
 		t.Fatalf("drops after the expiry = %v, want %v", got, want)
 	}
 
+	// The wall clock is set: nothing to do before, new deadlines after.
+	if done, err := lb.ResyncSourceBlocks(); done || err != nil {
+		t.Fatalf("resync with the clock as it was: %v, %v", done, err)
+	}
+	realClock := sourceBlockClock
+	defer func() { sourceBlockClock = realClock }()
+	sourceBlockClock = func() (time.Time, uint64) { w, m := realClock(); return w.Add(90 * time.Minute), m }
+	if done, err := lb.ResyncSourceBlocks(); !done || err != nil {
+		t.Fatalf("resync with the clock 90 minutes ahead: %v, %v", done, err)
+	}
+	expect(t, "tcp6 from the /48, ended by the clock now", tcp6(t, "2001:db8:bad::1", vip6.String()), XDP_TX)
+	if n := entries(t); n != 1 { // the /24, which lasts longer
+		t.Fatalf("source_block_map has %d entries, want 1", n)
+	}
+	sourceBlockClock = realClock
+	if done, err := lb.ResyncSourceBlocks(); !done || err != nil {
+		t.Fatalf("resync with the clock put right: %v, %v", done, err)
+	}
+	expect(t, "tcp6 from the /48, back in force", tcp6(t, "2001:db8:bad::1", vip6.String()), XDP_DROP)
+	want = map[string]uint64{"203.0.113.0/24": 3, "2001:db8:bad::/48": 1} // the /48's is a new count
+	if got := drops(t); !equalCounts(got, want) {
+		t.Fatalf("drops after the clock was put right = %v, want %v", got, want)
+	}
+
 	// A new entry takes the freed slot with its count zeroed.
 	if err := lb.UpdateSourceBlocks([]SourceBlock{
 		block("203.0.113.0/24", hour),
@@ -323,4 +349,121 @@ func equalCounts(a, b map[string]uint64) bool {
 		}
 	}
 	return true
+}
+
+// fakeMap is a source_block_map (or its counts) whose writes of some keys fail.
+type fakeMap struct {
+	m   map[any]any
+	bad map[any]bool
+	max int // 0: no limit; when full, no Put at all, as LPM tries of some kernels
+}
+
+var errFakeMap = errors.New("no")
+
+func (f *fakeMap) Put(k, v any) error {
+	if f.bad[k] {
+		return errFakeMap
+	}
+	if f.max > 0 && len(f.m) >= f.max {
+		return syscall.ENOSPC
+	}
+	f.m[k] = v
+	return nil
+}
+
+func (f *fakeMap) Delete(k any) error {
+	if f.bad[k] {
+		return errFakeMap
+	}
+	delete(f.m, k)
+	return nil
+}
+
+// A write that fails keeps neither the entries after it out nor the stale ones in, and
+// the next round completes the set.
+func TestSourceBlockSyncGoesOnPastAnError(t *testing.T) {
+	wall, mono := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), uint64(1_000)
+	key := func(p string) SourceBlockKey { return sourceBlockKey(netip.MustParsePrefix(p)) }
+	exp := wall.Add(time.Hour)
+	m := &fakeMap{m: map[any]any{}, bad: map[any]bool{}}
+	counts := &fakeMap{m: map[any]any{}}
+	var s sourceBlockSlots
+	if err := s.sync([]SourceBlock{block("192.0.2.1/32", exp), block("192.0.2.2/32", exp)}, m, counts, 1, wall, mono); err != nil || s.needsSync(wall, mono) {
+		t.Fatalf("first sync: %v", err)
+	}
+	next := []SourceBlock{block("198.51.100.1/32", exp), block("198.51.100.2/32", exp), block("203.0.113.0/24", exp)}
+	m.bad[key("192.0.2.1/32")], m.bad[key("198.51.100.1/32")] = true, true
+	err := s.sync(next, m, counts, 1, wall, mono)
+	if !errors.Is(err, errFakeMap) || !strings.Contains(err.Error(), "1 more") {
+		t.Fatalf("sync with two failures: %v", err)
+	}
+	has := func(want ...string) {
+		t.Helper()
+		slots := map[uint32]bool{}
+		for _, p := range want {
+			v, ok := m.m[key(p)].(SourceBlockValue)
+			if !ok || slots[v.Index] {
+				t.Errorf("%s: programmed %v, slot %d (taken: %v)", p, ok, v.Index, slots[v.Index])
+			}
+			slots[v.Index] = true
+		}
+		if len(m.m) != len(want) {
+			t.Errorf("%d entries, want %d", len(m.m), len(want))
+		}
+	}
+	has("192.0.2.1/32", "198.51.100.2/32", "203.0.113.0/24")
+	if !s.needsSync(wall, mono) {
+		t.Fatal("nothing left to do after a failure")
+	}
+	clear(m.bad)
+	if err := s.sync(next, m, counts, 1, wall, mono); err != nil || s.needsSync(wall, mono) {
+		t.Fatalf("the round after: %v", err)
+	}
+	has("198.51.100.1/32", "198.51.100.2/32", "203.0.113.0/24")
+}
+
+// A full map takes new deadlines, and an entry keeps its slot.
+func TestSourceBlockSyncOfAFullMap(t *testing.T) {
+	wall, mono := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), uint64(1_000)
+	m, counts := &fakeMap{m: map[any]any{}, max: 2}, &fakeMap{m: map[any]any{}}
+	set := []SourceBlock{block("192.0.2.1/32", wall.Add(time.Hour)), block("192.0.2.2/32", wall.Add(time.Hour))}
+	var s sourceBlockSlots
+	for _, d := range []time.Duration{0, 10 * time.Minute} {
+		if err := s.sync(set, m, counts, 1, wall.Add(d), mono); err != nil {
+			t.Fatal(err)
+		}
+		for i, b := range set {
+			want := SourceBlockValue{ExpiresMonoNs: mono + uint64(time.Hour-d), Index: uint32(i)}
+			if got := m.m[sourceBlockKey(b.Prefix)]; got != want {
+				t.Errorf("clock %v ahead: %s: %+v, want %+v", d, b.Prefix, got, want)
+			}
+		}
+	}
+}
+
+// A sync is due once the wall clock moved against the monotonic one, not as both go on.
+func TestSourceBlockNeedsSync(t *testing.T) {
+	wall, mono := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), uint64(1_000)
+	var s sourceBlockSlots
+	m, counts := &fakeMap{m: map[any]any{}}, &fakeMap{m: map[any]any{}}
+	exp := wall.Add(time.Hour)
+	set := []SourceBlock{block("203.0.113.0/24", exp)}
+	// Restored with the clock a year behind: cut to the longest lifetime.
+	behind := wall.AddDate(-1, 0, 0)
+	if err := s.sync(set, m, counts, 1, behind, mono); err != nil {
+		t.Fatal(err)
+	}
+	day := uint64(24 * time.Hour)
+	if s.needsSync(behind.Add(24*time.Hour+time.Millisecond), mono+day) {
+		t.Error("due although only time passed")
+	}
+	if !s.needsSync(wall, mono) || !s.needsSync(behind.Add(-time.Hour), mono) {
+		t.Error("not due although the clock was set")
+	}
+	if err := s.sync(set, m, counts, 1, wall, mono); err != nil {
+		t.Fatal(err)
+	}
+	if v := m.m[sourceBlockKey(set[0].Prefix)].(SourceBlockValue); v.ExpiresMonoNs != mono+uint64(time.Hour) {
+		t.Errorf("deadline %d after the clock was set, want an hour ahead", v.ExpiresMonoNs)
+	}
 }

@@ -11,15 +11,25 @@ control plane refused.
 
 Set the control plane's `--source-block-protect` to the public addresses that must
 never be blocked: the administrators', the router's, monitoring from outside. It is
-empty by default, and then every global address can be blocked, yours included.
-Nothing warns about that when the module is declared. Private and other non-global
-addresses are always refused.
+empty by default, and then every global address can be blocked, yours included, except
+those below. Nothing warns about that when the module is declared; applying a
+`source_block` does, if an `l4_route` or a `net_service` lets in sources of its prefix.
+Private and other non-global addresses are always refused.
+
+What an `l4_route` lists in `allow_sources` is protected in part without the flag: a
+module's request for a listed address is refused, and so is a `source_block` that covers a
+whole entry. A block inside a wider entry is accepted, so only entries of one address are
+safe; ranges belong in the flag. An address added to `allow_sources` later ends a module's
+block of it within seconds, on every port. A `source_block` that was there before stays in
+force; `source-block diff` lists it, and it has to be deleted or declared narrower. To block
+an address that is listed, take it off `allow_sources`, or add it to the route's
+`deny_sources`.
 
 The permission also decides what a popcache node that was taken over can do. Without
 a declared module that has it, the control plane refuses everything the nodes send.
 With one, such a node can block addresses of its choice, in the module's name,
-outside `--source-block-protect`: up to 128 at a time, and other ones every few
-seconds.
+outside `--source-block-protect` and the addresses in `allow_sources`: up to 128 at a
+time, and other ones every few seconds.
 
 A block only affects packets to the VIP. ssh to a node's own address and the control
 plane's connections keep working.

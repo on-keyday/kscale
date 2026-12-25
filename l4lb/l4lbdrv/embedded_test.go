@@ -41,11 +41,14 @@ func TestCheckRefusesOtherObjects(t *testing.T) {
 	if err := (&ObjectPair{LB: p.Crypto, Crypto: p.LB}).Check(); err == nil {
 		t.Fatal("swapped objects pass")
 	}
-	shape := writtenMaps["port_route_map"]
-	defer func() { writtenMaps["port_route_map"] = shape }()
-	writtenMaps["port_route_map"] = mapShape{shape.key, shape.value + 14, shape.entries}
-	if err := p.LB.CheckBalancer(); err == nil || !strings.Contains(err.Error(), "port_route_map") {
-		t.Fatalf("another port route value size: %v", err)
+	for _, name := range []string{"port_route_map", "source_block_map", "source_block_dropped_map"} {
+		shape := writtenMaps[name]
+		writtenMaps[name] = mapShape{shape.key, shape.value + 14, shape.entries}
+		err := p.LB.CheckBalancer()
+		writtenMaps[name] = shape
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("another %s value size: %v", name, err)
+		}
 	}
 	cut := Object{Name: "cut.o", Data: p.LB.Data[:len(p.LB.Data)/2]}
 	if err := cut.CheckBalancer(); err == nil || !strings.Contains(err.Error(), "cut.o") {

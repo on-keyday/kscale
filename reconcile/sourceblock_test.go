@@ -113,7 +113,7 @@ func TestSourceBlocksReconcile(t *testing.T) {
 	store := sourceblock.New()
 	status := NewStatus()
 	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("source_block", gen) }
-	svc := &sourceblock.Service{Handlers: store, Now: clock, Protected: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}
+	svc := &sourceblock.Service{Handlers: store, Now: clock, Protected: sourceblock.Protect([]netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}, nil)}
 	var changes changeRecorder
 	SourceBlocks(ctx, store, nil, svc.Protected, b, status, &changes, slog.New(slog.NewTextHandler(io.Discard, nil)), clock, 20*time.Millisecond)
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +33,7 @@ const sourceBlockPushTimeout = 10 * time.Second
 // A failed push is recorded as the l4lb's "source_block" status, which the
 // apply of a declaration returns (ConfirmPush). The whole loop runs under one
 // lock, so its pushes never overlap. changes (nil = none) records the deletions.
-func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected []netip.Prefix, broker *dpbroker.Broker, status *Status, changes audit.ChangeAudit, logger *slog.Logger, now func() time.Time, tick time.Duration) {
+func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected sourceblock.ProtectedFunc, broker *dpbroker.Broker, status *Status, changes audit.ChangeAudit, logger *slog.Logger, now func() time.Time, tick time.Duration) {
 	if now == nil {
 		now = time.Now
 	}
@@ -107,8 +106,8 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *so
 
 // sourceBlockRequest is the push: the declared blocks live and pushable at now, and
 // the verdicts (nil = none) beside them.
-func sourceBlockRequest(store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected []netip.Prefix, now time.Time) *pb.DataplaneServiceSetSourceBlocksRequest {
-	live, _ := sourceblock.Pushable(store.Desired(), now, protected)
+func sourceBlockRequest(store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected sourceblock.ProtectedFunc, now time.Time) *pb.DataplaneServiceSetSourceBlocksRequest {
+	live, _ := sourceblock.Pushable(store.Desired(), now, protected.Now().Ranges)
 	live = verdicts.AddTo(live, now)
 	req := &pb.DataplaneServiceSetSourceBlocksRequest{}
 	for _, b := range live {

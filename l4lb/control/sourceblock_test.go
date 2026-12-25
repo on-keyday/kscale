@@ -1,10 +1,13 @@
 package control
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +18,14 @@ import (
 type blockDriver struct {
 	StubDriver
 	got [][]l4lbdrv.SourceBlock
+	// what ResyncSourceBlocks answers
+	resynced  int
+	resyncErr error
+}
+
+func (d *blockDriver) ResyncSourceBlocks() (bool, error) {
+	d.resynced++
+	return true, d.resyncErr
 }
 
 func (d *blockDriver) UpdateSourceBlocks(b []l4lbdrv.SourceBlock) error {
@@ -67,5 +78,32 @@ func TestSetSourceBlocksStagedThenApplied(t *testing.T) {
 	}
 	if len(d.got) != 1 {
 		t.Fatalf("a refused set reached the driver: %v", d.got)
+	}
+}
+
+// A round of the resync does nothing before the start, and logs an error that stays once.
+func TestResyncSourceBlocks(t *testing.T) {
+	var log bytes.Buffer
+	d := &blockDriver{StubDriver: StubDriver{logger: slog.New(slog.DiscardHandler)}}
+	c := New(&l4lbdrv.FixedConfig{}, func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) {
+		return d, nil
+	}, slog.New(slog.NewTextHandler(&log, nil)))
+	last := c.resyncSourceBlocks("")
+	if d.resynced != 0 {
+		t.Fatal("resynced before the start")
+	}
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d.resyncErr = errors.New("map full")
+	for range 3 {
+		last = c.resyncSourceBlocks(last)
+	}
+	if n := strings.Count(log.String(), "map full"); d.resynced != 3 || n != 1 {
+		t.Errorf("%d rounds logged the error %d times, want 3 and 1", d.resynced, n)
+	}
+	d.resyncErr = nil
+	if last = c.resyncSourceBlocks(last); last != "" || !strings.Contains(log.String(), "programmed again") {
+		t.Errorf("after it worked: %q, log %s", last, log.String())
 	}
 }

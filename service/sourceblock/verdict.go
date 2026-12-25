@@ -22,9 +22,9 @@ import (
 // effect: the control plane goes by its own declarations, not by what the node says
 // its modules may do. With such a module, a taken-over node can report in its name,
 // and so stop a bounded number of single global addresses, outside
-// --source-block-protect, for as long as it keeps asking and an hour after. It
-// cannot change a declared block, take a place in the l4lb's map from one, or use
-// up the places of the other nodes.
+// --source-block-protect and what the l4_routes admit by address, for as long as it
+// keeps asking and an hour after. It cannot change a declared block, take a place in
+// the l4lb's map from one, or use up the places of the other nodes.
 //
 // The control plane keeps verdicts in memory only: the nodes hold them and are read
 // again after its restart, and an attack does not turn into writes of the desired
@@ -79,7 +79,8 @@ type nodeVerdicts struct {
 // Verdicts holds the accepted verdicts of every node. The zero value is not
 // usable; a nil *Verdicts is an empty one.
 type Verdicts struct {
-	protected []netip.Prefix
+	// protected is called without mu held, as permitted is.
+	protected ProtectedFunc
 	// permitted returns the ids of the modules declared now that may block. It is
 	// called without mu held.
 	permitted func() map[uint32]bool
@@ -90,9 +91,9 @@ type Verdicts struct {
 	onChange []func()
 }
 
-// NewVerdicts returns an empty set. protected is --source-block-protect; permitted
+// NewVerdicts returns an empty set. protected is what no verdict may block; permitted
 // returns the declared modules that may block (wasmmodule.Handlers.SourceBlockers).
-func NewVerdicts(protected []netip.Prefix, permitted func() map[uint32]bool) *Verdicts {
+func NewVerdicts(protected ProtectedFunc, permitted func() map[uint32]bool) *Verdicts {
 	return &Verdicts{protected: protected, permitted: permitted, nodes: map[string]*nodeVerdicts{}, held: map[netip.Prefix]time.Time{}}
 }
 
@@ -121,7 +122,7 @@ func (v *Verdicts) Notify() {
 // places: new ones cannot push them out.
 func (v *Verdicts) Set(node string, reported []Reported, declared []*pbaccess.ResourceSourceBlockActionGetResponseDTO, now time.Time) (changed bool) {
 	live, _ := Live(declared, now)
-	permitted := v.permitted()
+	permitted, protected := v.permitted(), v.protected.Now()
 	reported = reported[:min(len(reported), MaxReported)]
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -163,7 +164,7 @@ func (v *Verdicts) Set(node string, reported []Reported, declared []*pbaccess.Re
 	var fresh []verdict
 	var freshReq []Reported
 	for _, r := range reported {
-		b, err := v.check(r, permitted, live, now)
+		b, err := v.check(r, permitted, protected, live, now)
 		if err != nil {
 			refuse(r, err)
 			continue
@@ -212,7 +213,7 @@ func (v *Verdicts) Set(node string, reported []Reported, declared []*pbaccess.Re
 
 // check turns r into a block, or says why it may not be one. permitted are the
 // modules that may block, live the declared blocks in force.
-func (v *Verdicts) check(r Reported, permitted map[uint32]bool, live []Block, now time.Time) (Block, error) {
+func (v *Verdicts) check(r Reported, permitted map[uint32]bool, protected Protected, live []Block, now time.Time) (Block, error) {
 	if !permitted[r.ModuleID] {
 		return Block{}, fmt.Errorf("no wasm_module %d with can_block_sources is declared", r.ModuleID)
 	}
@@ -223,7 +224,7 @@ func (v *Verdicts) check(r Reported, permitted map[uint32]bool, live []Block, no
 	if !p.IsSingleIP() {
 		return Block{}, fmt.Errorf("a verdict covers one address, not a /%d", p.Bits())
 	}
-	if err := CheckPrefix(p, v.protected); err != nil {
+	if err := CheckPrefix(p, protected); err != nil {
 		return Block{}, err
 	}
 	if !r.Expires.After(now) {
@@ -283,19 +284,20 @@ func (v *Verdicts) Release(p netip.Prefix, now time.Time) {
 // that no declared block overlaps, up to MaxBlocks in all: declared blocks come
 // first, and the nodes take turns at the places left. An address several nodes
 // reported is there once, until the last expiry. A verdict whose module lost the
-// permission since is left out, also when its node can no longer be asked.
+// permission since, or whose address is protected since, is left out, also when its
+// node can no longer be asked.
 func (v *Verdicts) AddTo(declared []Block, now time.Time) []Block {
 	if v == nil {
 		return declared
 	}
-	permitted := v.permitted()
+	permitted, protected := v.permitted(), v.protected.Now()
 	last := map[netip.Prefix]time.Time{}
 	v.mu.Lock()
 	byNode := make([][]netip.Prefix, 0, len(v.nodes))
 	for _, node := range slices.Sorted(maps.Keys(v.nodes)) {
 		var ps []netip.Prefix
 		for p, d := range v.nodes[node].accepted {
-			if !d.Expires.After(now) || !permitted[d.moduleID] || overlapsAny(p, declared) {
+			if !d.Expires.After(now) || !permitted[d.moduleID] || overlapsAny(p, declared) || protected.check(p) != nil {
 				continue
 			}
 			ps = append(ps, p)
@@ -352,7 +354,7 @@ func (v *Verdicts) describe(pushed []Block, now time.Time) (entries, refused []s
 			}
 			line := fmt.Sprintf("%s until %s by %s (module %d): %q", p.Addr(), d.Expires.UTC().Format(time.RFC3339), node, d.moduleID, d.reason)
 			if !in[p] {
-				line += " (not pushed: a declared block covers it, or the l4lb's map is full)"
+				line += " (not pushed: a declared block covers it, it is protected by now, or the l4lb's map is full)"
 			}
 			entries = append(entries, line)
 		}

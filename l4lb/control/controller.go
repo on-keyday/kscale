@@ -46,6 +46,9 @@ type Driver interface {
 	SyncSecret(secret []byte, logger *slog.Logger) error
 	UpdatePortRoutes(routes []l4lbdrv.PortRoute, policies []l4lbdrv.SourcePolicy) error
 	UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error
+	// ResyncSourceBlocks programs them again if the wall clock was set since, or if the
+	// last time failed in part; done is whether it had to.
+	ResyncSourceBlocks() (done bool, err error)
 	UpdatePortFilter(f *l4lbdrv.PortFilter) error
 	Sync() error
 	// Close stops the dataplane: it detaches what the driver attached.
@@ -450,6 +453,49 @@ func (c *Controller) SetSourceBlocks(blocks []dataplane.SourceBlock) error {
 		return nil
 	}
 	return c.drv.UpdateSourceBlocks(out)
+}
+
+// sourceBlockResyncEvery is how soon source blocks follow a change of the node's clock
+// and a failed write is tried again: the control plane's own retry of a push.
+const sourceBlockResyncEvery = 5 * time.Second
+
+// RunSourceBlockResync keeps the programmed source blocks right between two pushes,
+// until ctx ends. The control plane pushes a set only when it changes, and may be out of
+// reach: neither a clock that was set after a restore nor a write that failed then would
+// be made up for.
+func (c *Controller) RunSourceBlockResync(ctx context.Context) {
+	t := time.NewTicker(sourceBlockResyncEvery)
+	defer t.Stop()
+	last := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			last = c.resyncSourceBlocks(last)
+		}
+	}
+}
+
+// resyncSourceBlocks is one round of RunSourceBlockResync. It returns the error it
+// met ("": none); last is the round before's, not logged again.
+func (c *Controller) resyncSourceBlocks(last string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.drv == nil {
+		return ""
+	}
+	done, err := c.drv.ResyncSourceBlocks()
+	if err != nil {
+		if c.logger != nil && err.Error() != last {
+			c.logger.Error("l4lb: source blocks are not all programmed; trying again", "every", sourceBlockResyncEvery, "error", err)
+		}
+		return err.Error()
+	}
+	if done && c.logger != nil {
+		c.logger.Info("l4lb: source blocks programmed again: the clock was set, or a write had failed", "blocks", len(c.dyn.SourceBlocks))
+	}
+	return ""
 }
 
 // SetPortFilter stages (before start) or applies (after) the port filter: per
@@ -1100,6 +1146,7 @@ func (s *StubDriver) UpdateSourceBlocks(blocks []l4lbdrv.SourceBlock) error {
 	s.logger.Info("l4lb stub: UpdateSourceBlocks", "blocks", blocks)
 	return nil
 }
+func (s *StubDriver) ResyncSourceBlocks() (bool, error) { return false, nil }
 func (s *StubDriver) UpdatePortFilter(f *l4lbdrv.PortFilter) error {
 	s.logger.Info("l4lb stub: UpdatePortFilter", "port_filter", f.String())
 	return nil

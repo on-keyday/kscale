@@ -95,9 +95,9 @@ func ParsePrefix(s string) (netip.Prefix, error) {
 }
 
 // CheckPrefix refuses a prefix that is too wide, that covers IPv4 through the
-// IPv4-mapped range, or that overlaps a non-global range or one of protected.
+// IPv4-mapped range, or that overlaps a non-global range or cuts off something protected.
 // p must be canonical (ParsePrefix).
-func CheckPrefix(p netip.Prefix, protected []netip.Prefix) error {
+func CheckPrefix(p netip.Prefix, protected Protected) error {
 	if p.Addr().Is4() {
 		if p.Bits() < MinBits4 {
 			return fmt.Errorf("%s: an IPv4 block must be /%d or narrower", p, MinBits4)
@@ -115,12 +115,7 @@ func CheckPrefix(p netip.Prefix, protected []netip.Prefix) error {
 			return fmt.Errorf("%s: overlaps %s, which is not a global address range (the platform's own sources live there)", p, n)
 		}
 	}
-	for _, n := range protected {
-		if p.Overlaps(n) {
-			return fmt.Errorf("%s: overlaps the protected range %s (--source-block-protect)", p, n)
-		}
-	}
-	return nil
+	return protected.check(p)
 }
 
 // ParseProtected reads --source-block-protect: comma-separated CIDRs or bare
@@ -238,7 +233,8 @@ func Live(items []*pbaccess.ResourceSourceBlockActionGetResponseDTO, now time.Ti
 // stored block it leaves out. Apply already refuses all of these, so this only
 // matters for a set stored some other way: one restored from before a range
 // was added to --source-block-protect (protected is re-checked here), or
-// written by a version with other rules. Left out: an unreadable or expired
+// written by a version with other rules. (One that covers a source an l4_route
+// admitted later is pushed: Protected.Admitted.) Left out: an unreadable or expired
 // entry (expired ones silently), one that fails CheckPrefix, one that overlaps
 // a block before it in address order, and those past MaxBlocks. Without this an
 // l4lb would refuse the whole set, and no block would change anywhere.
@@ -253,7 +249,7 @@ func Pushable(items []*pbaccess.ResourceSourceBlockActionGetResponseDTO, now tim
 		if !b.Expires.After(now) {
 			continue
 		}
-		if err := CheckPrefix(b.Prefix, protected); err != nil {
+		if err := CheckPrefix(b.Prefix, Protected{Ranges: protected}); err != nil {
 			skipped = append(skipped, fmt.Sprintf("%s: not pushed: %v", it.Prefix, err))
 			continue
 		}

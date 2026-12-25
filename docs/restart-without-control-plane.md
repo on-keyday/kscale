@@ -34,6 +34,8 @@ is"), so its restored value stays until the agent restarts. Nor is the deletion 
 - A record is refused when a connected control plane last confirmed it longer ago
   than `--restore-max-age` (default 7 days, 0 = no limit), when it is damaged or of another
   version, or when others can read it. The log says why.
+- A restored `source_block` ends by the node's clock. If that is wrong at the restore, the
+  l4lb computes the ends again within seconds of the clock being set.
 - What the control plane changed or stopped while the node could not hear of it is
   in force again after a restart, until the node connects.
 - The records are private to the agent's user (0600). l4lb's and popcache's hold the

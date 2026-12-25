@@ -1,10 +1,13 @@
 package l4lbdrv
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
-	"sort"
+	"slices"
+	"syscall"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -151,6 +154,11 @@ func monoDeadline(expires, wallNow time.Time, monoNow uint64) (uint64, bool) {
 // add 1 to the reused count.
 type sourceBlockSlots struct {
 	byPrefix map[netip.Prefix]uint32
+	// offset is the wall clock less CLOCK_MONOTONIC (ns) the programmed deadlines
+	// were computed with.
+	offset int64
+	// incomplete: the last sync could not write everything.
+	incomplete bool
 }
 
 // freeSlot returns the lowest slot no prefix holds.
@@ -167,82 +175,141 @@ func (s *sourceBlockSlots) freeSlot() (uint32, error) {
 	return 0, fmt.Errorf("no free source block slot (%d in use)", len(s.byPrefix))
 }
 
-// syncSourceBlocks makes source_block_map hold exactly the unexpired blocks of
-// the config, each with its deadline recomputed from its wall-clock expiry.
-// Expired ones are removed (the XDP program already ignores them). The
-// deadline is only as right as the node's wall clock at this moment: a node
-// whose clock is off (booted before time sync, then restored from its
-// checkpoint) keeps the skewed deadline until the next sync (the next push),
-// but the skew cannot stretch one past SourceBlockMaxLifetime (monoDeadline).
-func (lb *L4LB) syncSourceBlocks() error {
-	if lb.blocks.byPrefix == nil {
-		lb.blocks.byPrefix = map[netip.Prefix]uint32{}
+// mapWriter is the part of *ebpf.Map that sync uses.
+type mapWriter interface {
+	Put(key, value any) error
+	Delete(key any) error
+}
+
+// sourceBlockClockStep is how far the wall clock may move against CLOCK_MONOTONIC
+// before the deadlines are recomputed. Expiries are whole seconds.
+const sourceBlockClockStep = time.Second
+
+func clockOffset(wallNow time.Time, monoNow uint64) int64 {
+	return wallNow.UnixNano() - int64(monoNow)
+}
+
+// needsSync reports whether the programmed deadlines no longer follow from the
+// expiries (the wall clock was set, or drifted), or the last sync was incomplete.
+func (s *sourceBlockSlots) needsSync(wallNow time.Time, monoNow uint64) bool {
+	d := clockOffset(wallNow, monoNow) - s.offset
+	return s.incomplete || d >= int64(sourceBlockClockStep) || d <= -int64(sourceBlockClockStep)
+}
+
+// sync makes m hold exactly the blocks unexpired at wallNow, each with its deadline
+// computed from its expiry; counts is source_block_dropped_map on ncpu CPUs. An entry
+// that cannot be written does not keep the others from being: what failed is as it
+// was before, and needsSync says so until a sync succeeds.
+func (s *sourceBlockSlots) sync(blocks []SourceBlock, m, counts mapWriter, ncpu int, wallNow time.Time, monoNow uint64) error {
+	if s.byPrefix == nil {
+		s.byPrefix = map[netip.Prefix]uint32{}
 	}
-	wallNow, monoNow := sourceBlockClock()
+	s.offset = clockOffset(wallNow, monoNow)
+	var first error
+	failed := 0
+	fail := func(err error) {
+		if failed++; first == nil {
+			first = err
+		}
+	}
 	want := map[netip.Prefix]uint64{}
-	for _, b := range lb.cfg.SourceBlocks {
+	for _, b := range blocks {
 		if d, ok := monoDeadline(b.Expires, wallNow, monoNow); ok {
 			want[NormalizeSourcePrefix(b.Prefix)] = d
 		}
 	}
-	m, counts := lb.bindings.SourceBlockMap, lb.bindings.SourceBlockDropped
+
+	// In a fixed order: slots are handed out the same way for the same set, and the
+	// same failure reads the same each time.
+	order := func(a, b netip.Prefix) int {
+		return cmp.Or(a.Addr().Compare(b.Addr()), a.Bits()-b.Bits())
+	}
 
 	// Remove first, so the slots of removed entries can be reused below.
-	var gone []netip.Prefix
-	for p := range lb.blocks.byPrefix {
-		if _, ok := want[p]; !ok {
-			gone = append(gone, p)
+	for _, p := range slices.SortedFunc(maps.Keys(s.byPrefix), order) {
+		if _, ok := want[p]; ok {
+			continue
 		}
-	}
-	for _, p := range gone {
 		if err := m.Delete(sourceBlockKey(p)); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
-			return fmt.Errorf("delete source block %v: %w", p, err)
+			fail(fmt.Errorf("delete source block %v: %w", p, err))
+			continue
 		}
-		delete(lb.blocks.byPrefix, p)
+		delete(s.byPrefix, p)
 	}
 
-	// Deterministic order: slots are handed out the same way for the same set.
-	prefixes := make([]netip.Prefix, 0, len(want))
-	for p := range want {
-		prefixes = append(prefixes, p)
-	}
-	sort.Slice(prefixes, func(i, j int) bool {
-		if c := prefixes[i].Addr().Compare(prefixes[j].Addr()); c != 0 {
-			return c < 0
-		}
-		return prefixes[i].Bits() < prefixes[j].Bits()
-	})
-	ncpu, err := ebpf.PossibleCPU()
-	if err != nil {
-		return fmt.Errorf("possible CPUs: %w", err)
-	}
-	for _, p := range prefixes {
-		slot, ok := lb.blocks.byPrefix[p]
+	for _, p := range slices.SortedFunc(maps.Keys(want), order) {
+		slot, ok := s.byPrefix[p]
 		if !ok {
-			if slot, err = lb.blocks.freeSlot(); err != nil {
-				return err
+			var err error
+			if slot, err = s.freeSlot(); err != nil {
+				fail(fmt.Errorf("source block %v: %w", p, err))
+				continue
 			}
 			// Zero the count before the entry can match.
 			if err := counts.Put(slot, make([]uint64, ncpu)); err != nil {
-				return fmt.Errorf("reset source block count %d: %w", slot, err)
+				fail(fmt.Errorf("reset source block count %d: %w", slot, err))
+				continue
 			}
 		}
 		v := SourceBlockValue{ExpiresMonoNs: want[p], Index: slot}
-		if err := m.Put(sourceBlockKey(p), v); err != nil {
-			return fmt.Errorf("put source block %v: %w", p, err)
+		err := m.Put(sourceBlockKey(p), v)
+		if ok && errors.Is(err, syscall.ENOSPC) {
+			// Some kernels refuse to replace an entry of a full trie. Without it the
+			// prefix is let through for the moment until the next line.
+			if err = m.Delete(sourceBlockKey(p)); err == nil {
+				delete(s.byPrefix, p)
+				err = m.Put(sourceBlockKey(p), v)
+			}
 		}
-		lb.blocks.byPrefix[p] = slot
+		if err != nil {
+			fail(fmt.Errorf("put source block %v: %w", p, err))
+			continue
+		}
+		s.byPrefix[p] = slot
 	}
-	return nil
+	s.incomplete = failed > 0
+	if failed > 1 {
+		return fmt.Errorf("%w (and %d more source block errors)", first, failed-1)
+	}
+	return first
 }
 
-// UpdateSourceBlocks replaces the source blocks and programs them.
+// syncSourceBlocks makes source_block_map hold exactly the unexpired blocks of
+// the config, each with its deadline recomputed from its wall-clock expiry.
+// Expired ones are removed (the XDP program already ignores them). The
+// deadline is only as right as the node's wall clock at this moment; when the
+// clock is set later, ResyncSourceBlocks recomputes it. Until then the skew cannot
+// stretch one past SourceBlockMaxLifetime (monoDeadline).
+func (lb *L4LB) syncSourceBlocks() error {
+	ncpu, err := ebpf.PossibleCPU()
+	if err != nil {
+		lb.blocks.incomplete = true
+		return fmt.Errorf("possible CPUs: %w", err)
+	}
+	wallNow, monoNow := sourceBlockClock()
+	return lb.blocks.sync(lb.cfg.SourceBlocks, lb.bindings.SourceBlockMap, lb.bindings.SourceBlockDropped, ncpu, wallNow, monoNow)
+}
+
+// UpdateSourceBlocks replaces the source blocks and programs them. On an error from
+// the kernel the new set is the config all the same, in force as far as it could be
+// written: ResyncSourceBlocks completes it.
 func (lb *L4LB) UpdateSourceBlocks(blocks []SourceBlock) error {
 	if err := ValidateSourceBlocks(blocks); err != nil {
 		return err
 	}
 	lb.cfg.SourceBlocks = blocks
 	return lb.syncSourceBlocks()
+}
+
+// ResyncSourceBlocks programs the source blocks again if the node's wall clock was
+// set since they were programmed (a block that had ended by the wrong clock comes
+// back, one it had stretched ends in time), or if that failed in part. done is
+// whether there was anything to do.
+func (lb *L4LB) ResyncSourceBlocks() (done bool, err error) {
+	if !lb.blocks.needsSync(sourceBlockClock()) {
+		return false, nil
+	}
+	return true, lb.syncSourceBlocks()
 }
 
 // SourceBlockDrops returns, per programmed prefix, how many packets it has

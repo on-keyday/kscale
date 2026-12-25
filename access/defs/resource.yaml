@@ -1423,14 +1423,17 @@ resources:
     # it programs the entry), so a block ends even when the control plane cannot
     # reach the l4lb, as long as the l4lb's clock is right; the control plane
     # deletes expired declarations. diff lists blocks it does not push (one that
-    # overlaps a range added to --source-block-protect after it was declared). reason (required) says why, for whoever reads the list later.
+    # overlaps a range added to --source-block-protect after it was declared), and those
+    # that cover a source an l4_route admitted later (they stay in force). reason (required) says why, for whoever reads the list later.
     # Only packets bound for a VIP are dropped: traffic to a node's own address
     # (ssh, the control plane's connection) is never affected. Refused at apply:
     # IPv4 wider than /16, IPv6 wider than /32 (or covering ::ffff:0:0/96), a
     # prefix that overlaps another block, one that overlaps a non-global range
     # (private, CGNAT, loopback, link-local, multicast, reserved, ULA) or a range
     # the control plane protects (--source-block-protect: the router,
-    # administrators, the out-of-band path), and more than 1024 blocks.
+    # administrators, the out-of-band path), one that covers a whole allow_sources
+    # entry of an l4_route (a block inside a wider entry is accepted), and more than
+    # 1024 blocks.
     # Every l4lb gets the FULL set (DataplaneService.SetSourceBlocks ->
     # source_block_map). Custom reconcile (reconcile/sourceblock.go).
     # verdicts lists what is dropped besides the declared blocks: single addresses
@@ -1455,6 +1458,8 @@ resources:
           key: prefix
           declarative: true
           generated_store: true
+          # apply_warnings came after the revision fields.
+          revision_after: reason
           verbs: [apply, get, list, delete]
           reconcile:
               custom: true
@@ -1467,6 +1472,12 @@ resources:
                 type: string
               - name: reason
                 type: string
+              # apply_warnings: --source-block-protect is empty and a port of the VIP lets
+              # in sources of prefix, so the block may cut off an administrator's own way in. Set
+              # in apply's response only (never stored): service/sourceblock/service.go.
+              - name: apply_warnings
+                type: "[]string"
+                readonly: true
       actions:
           - name: diff
             command_name: diff

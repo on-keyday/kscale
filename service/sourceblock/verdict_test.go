@@ -34,7 +34,7 @@ func (s *Service) report(node string, rs ...Reported) bool {
 
 // pushed is what the l4lbs get.
 func (s *Service) pushed() []string {
-	declared, _ := Pushable(s.Handlers.Desired(), s.now(), s.Protected)
+	declared, _ := Pushable(s.Handlers.Desired(), s.now(), s.Protected.Now().Ranges)
 	var out []string
 	for _, b := range s.FromNodes.AddTo(declared, s.now()) {
 		out = append(out, b.Prefix.String()+"@"+b.Expires.UTC().Format("15:04"))

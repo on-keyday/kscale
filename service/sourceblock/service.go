@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -20,9 +19,9 @@ import (
 // ConfirmPush.
 type Service struct {
 	*Handlers
-	// Protected are ranges no block may overlap (--source-block-protect): the
-	// router, the administrators' addresses, the out-of-band path.
-	Protected []netip.Prefix
+	// Protected is what no block may cut off: --source-block-protect (the router, the
+	// administrators' addresses, the out-of-band path) and the l4_routes' allow_sources.
+	Protected ProtectedFunc
 	// FromNodes are the blocks the popcache nodes asked for; nil = none.
 	FromNodes *Verdicts
 	// PushError reports the last SetSourceBlocks push failures (reconcile status).
@@ -46,10 +45,11 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// Apply refuses a block that is malformed, too wide, overlaps a non-global or
-// protected range or another block, or would exceed MaxBlocks; otherwise it
+// Apply refuses a block that is malformed, too wide, overlaps a non-global range or
+// another block, cuts off something protected, or would exceed MaxBlocks; otherwise it
 // stores it with the prefix in canonical form and the expiry as an RFC 3339
-// time. Re-applying a prefix replaces its expiry and reason.
+// time. Re-applying a prefix replaces its expiry and reason. With no
+// --source-block-protect, apply_warnings says what the block may cut off.
 func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceSourceBlockActionApplyArgsDTO) (*pbaccess.ResourceSourceBlockActionApplyResponseDTO, error) {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
@@ -58,7 +58,8 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceSourceBlockAc
 	if err != nil {
 		return nil, fmt.Errorf("source_block: %w", err)
 	}
-	if err := CheckPrefix(p, s.Protected); err != nil {
+	protected := s.Protected.Now()
+	if err := CheckPrefix(p, protected); err != nil {
 		return nil, fmt.Errorf("source_block: %w", err)
 	}
 	expires, err := ParseExpiry(req.ExpiresAt, now)
@@ -97,7 +98,19 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceSourceBlockAc
 		}
 	}
 	// An expired entry of the same prefix may still be stored: replace it.
-	return s.Handlers.Apply(ctx, &stored)
+	resp, err := s.Handlers.Apply(ctx, &stored)
+	if resp == nil {
+		return resp, err
+	}
+	resp.ApplyWarnings = protected.warnings(p)
+	if err != nil {
+		// Stored, and in force where the push did not fail. A client drops the response of
+		// a failed apply, and with it the warnings.
+		for _, w := range resp.ApplyWarnings {
+			err = fmt.Errorf("%w; %s", err, w)
+		}
+	}
+	return resp, err
 }
 
 // Get and Delete take the prefix in any spelling ParsePrefix reads (a bare
@@ -130,7 +143,7 @@ func (s *Service) Delete(ctx context.Context, req *pbaccess.ResourceSourceBlockA
 // verdicts that are not applied and why.
 func (s *Service) Verdicts(context.Context, *pbaccess.ResourceSourceBlockActionVerdictsArgsDTO) (*pbaccess.ResourceSourceBlockActionVerdictsResponseDTO, error) {
 	now := s.now()
-	declared, _ := Pushable(s.Handlers.Desired(), now, s.Protected)
+	declared, _ := Pushable(s.Handlers.Desired(), now, s.Protected.Now().Ranges)
 	entries, refused := s.FromNodes.describe(s.FromNodes.AddTo(declared, now), now)
 	return &pbaccess.ResourceSourceBlockActionVerdictsResponseDTO{Entries: entries, Refused: refused}, nil
 }
@@ -140,6 +153,7 @@ func (s *Service) Verdicts(context.Context, *pbaccess.ResourceSourceBlockActionV
 //
 //	<prefix>: expired at <time>, not yet removed   (the l4lbs no longer drop it; deleted within seconds)
 //	<prefix>: not pushed: <why>                     (unreadable, overlaps a protected range or another block, or past MaxBlocks)
+//	<prefix>: in force: <prefix>: covers <source>, which l4_route <name> admits   (admitted after the block was declared)
 //	l4lb push: <error>                              (the last SetSourceBlocks push failed)
 //
 // Empty means every stored block is live and pushed, and the l4lbs took the
@@ -152,7 +166,13 @@ func (s *Service) Diff(ctx context.Context, _ *pbaccess.ResourceSourceBlockActio
 			entries = append(entries, fmt.Sprintf("%s: expired at %s, not yet removed", it.Prefix, it.ExpiresAt))
 		}
 	}
-	_, skipped := Pushable(s.Handlers.Desired(), now, s.Protected)
+	protected := s.Protected.Now()
+	push, skipped := Pushable(s.Handlers.Desired(), now, protected.Ranges)
+	for _, b := range push {
+		if err := protected.checkAdmitted(b.Prefix); err != nil {
+			entries = append(entries, fmt.Sprintf("%s: in force: %v", b.Prefix, err))
+		}
+	}
 	for _, why := range skipped {
 		entries = append(entries, why)
 	}

@@ -54,7 +54,7 @@ func TestSourceVerdictsReachTheL4lb(t *testing.T) {
 	}
 
 	store := sourceblock.New()
-	protected := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	protected := sourceblock.Protect([]netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}, nil)
 	verdicts := sourceblock.NewVerdicts(protected, func() map[uint32]bool { return map[uint32]bool{1: true} })
 	SourceBlocks(ctx, store, verdicts, protected, b, NewStatus(), nil, logger, clock, 10*time.Millisecond)
 	SourceVerdicts(ctx, verdicts, store, b, logger, clock, 10*time.Millisecond)

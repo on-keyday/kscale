@@ -70692,10 +70692,11 @@ func (p *ResourceSessionManagementActionSelfInfoResponseDTO) Append(w []byte) ([
 }
 
 type ResourceSourceBlockActionApplyResponseDTO struct {
-	Prefix    string `json:"prefix,omitempty"`
-	ExpiresAt string `json:"expires_at,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Revision  uint64 `json:"revision,omitempty"`
+	Prefix        string   `json:"prefix,omitempty"`
+	ExpiresAt     string   `json:"expires_at,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	Revision      uint64   `json:"revision,omitempty"`
+	ApplyWarnings []string `json:"apply_warnings,omitempty"`
 }
 
 func (p *ResourceSourceBlockActionApplyResponseDTO) Read(data io.Reader) error {
@@ -70733,6 +70734,16 @@ func (p *ResourceSourceBlockActionApplyResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApplyWarnings unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ApplyWarnings = append(p.ApplyWarnings, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -70774,6 +70785,16 @@ func (p *ResourceSourceBlockActionApplyResponseDTO) ReadBuffer(data *bytes.Reade
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApplyWarnings unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ApplyWarnings = append(p.ApplyWarnings, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -70812,6 +70833,16 @@ func (p *ResourceSourceBlockActionApplyResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApplyWarnings unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ApplyWarnings = append(p.ApplyWarnings, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -70857,6 +70888,15 @@ func (p *ResourceSourceBlockActionApplyResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.ApplyWarnings {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceSourceBlockActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -70892,6 +70932,15 @@ func (p *ResourceSourceBlockActionApplyResponseDTO) EncodeBuffer(w *bytes.Buffer
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.ApplyWarnings {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -70937,6 +70986,17 @@ func (p *ResourceSourceBlockActionApplyResponseDTO) Append(w []byte) ([]byte, er
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.ApplyWarnings {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -71187,10 +71247,11 @@ func (p *ResourceSourceBlockActionDiffResponseDTO) Append(w []byte) ([]byte, err
 }
 
 type ResourceSourceBlockActionGetResponseDTO struct {
-	Prefix    string `json:"prefix,omitempty"`
-	ExpiresAt string `json:"expires_at,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Revision  uint64 `json:"revision,omitempty"`
+	Prefix        string   `json:"prefix,omitempty"`
+	ExpiresAt     string   `json:"expires_at,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	Revision      uint64   `json:"revision,omitempty"`
+	ApplyWarnings []string `json:"apply_warnings,omitempty"`
 }
 
 func (p *ResourceSourceBlockActionGetResponseDTO) Read(data io.Reader) error {
@@ -71228,6 +71289,16 @@ func (p *ResourceSourceBlockActionGetResponseDTO) Read(data io.Reader) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApplyWarnings unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ApplyWarnings = append(p.ApplyWarnings, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -71269,6 +71340,16 @@ func (p *ResourceSourceBlockActionGetResponseDTO) ReadBuffer(data *bytes.Reader)
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApplyWarnings unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ApplyWarnings = append(p.ApplyWarnings, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -71307,6 +71388,16 @@ func (p *ResourceSourceBlockActionGetResponseDTO) Decode(data []byte) error {
 				return fmt.Errorf("field Revision unexpected wire type. expect Varint but got %s", field.Tag.Type())
 			}
 			p.Revision = uint64((*val).Value)
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field ApplyWarnings unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.ApplyWarnings = append(p.ApplyWarnings, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -71352,6 +71443,15 @@ func (p *ResourceSourceBlockActionGetResponseDTO) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.ApplyWarnings {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *ResourceSourceBlockActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) error {
@@ -71387,6 +71487,15 @@ func (p *ResourceSourceBlockActionGetResponseDTO) EncodeBuffer(w *bytes.Buffer) 
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.ApplyWarnings {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -71432,6 +71541,17 @@ func (p *ResourceSourceBlockActionGetResponseDTO) Append(w []byte) ([]byte, erro
 	if p.Revision != 0 {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(p.Revision)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.ApplyWarnings {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

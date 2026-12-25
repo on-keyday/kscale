@@ -109,6 +109,10 @@ func main() {
 			defer safe.Recover(logger, "path probes")
 			ctrl.RunPathProbes(ctx)
 		}()
+		go func() {
+			defer safe.Recover(logger, "source block resync")
+			ctrl.RunSourceBlockResync(ctx)
+		}()
 	}
 	if err := dataplane.Run(ctx, dataplane.Config{
 		Addr:         *addr,

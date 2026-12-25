@@ -1967,6 +1967,7 @@ message ResourceSourceBlockActionApplyResponseDTO {
     string expires_at = 2;
     string reason = 3;
     uint64 revision = 4;
+    repeated string apply_warnings = 5;
 }
 
 message ResourceSourceBlockActionDeleteResponseDTO {
@@ -1982,6 +1983,7 @@ message ResourceSourceBlockActionGetResponseDTO {
     string expires_at = 2;
     string reason = 3;
     uint64 revision = 4;
+    repeated string apply_warnings = 5;
 }
 
 message ResourceSourceBlockActionListResponseDTO {

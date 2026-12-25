@@ -52,7 +52,7 @@ func TestParsePrefix(t *testing.T) {
 // CheckPrefix is the lockout guard: too wide, the IPv4-mapped range, a
 // non-global range or a protected one (either containing the other) is refused.
 func TestCheckPrefix(t *testing.T) {
-	protected := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:aa::/48")}
+	protected := Protected{Ranges: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:aa::/48")}}
 	ok := []string{"203.0.113.7", "203.0.0.0/16", "2001:db8:1::/48", "192.0.2.0/24"}
 	bad := map[string]string{
 		"203.0.0.0/15":     "/16 or narrower",
@@ -91,7 +91,7 @@ func TestCheckPrefix(t *testing.T) {
 		}
 	}
 	// Without protected ranges the IPv6 /32 is fine.
-	if err := CheckPrefix(netip.MustParsePrefix("2001:db8::/32"), nil); err != nil {
+	if err := CheckPrefix(netip.MustParsePrefix("2001:db8::/32"), Protected{}); err != nil {
 		t.Errorf("CheckPrefix(2001:db8::/32) = %v", err)
 	}
 }
@@ -167,7 +167,7 @@ func newService(t *testing.T, c *clock) *Service {
 	t.Helper()
 	return &Service{
 		Handlers:  New(),
-		Protected: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
+		Protected: Protect([]netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}, nil),
 		Now:       c.now,
 	}
 }
