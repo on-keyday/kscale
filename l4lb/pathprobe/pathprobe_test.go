@@ -184,19 +184,24 @@ func TestReplyChecks(t *testing.T) {
 		})
 	}
 
+	// The answers are given at the rtt they claim: at b.now every one of them is an hour
+	// old, and the prober would drop it as late before it sees what is wrong with it.
 	b := newBench(t)
 	frame := b.next()[testD1.Addr]
+	b.mu.Lock()
+	sent := b.pending[decodeRequest(b.t, frame).Echo.Sequence].sent
+	b.mu.Unlock()
 	corrupt := answer(t, frame, nil)
 	corrupt[len(corrupt)-1] ^= 1
-	b.receive(corrupt, b.now)
+	b.receive(corrupt, sent.Add(time.Millisecond))
 	for _, short := range [][]byte{nil, corrupt[:20], corrupt[:60]} {
-		b.receive(short, b.now)
+		b.receive(short, sent.Add(time.Millisecond))
 	}
 	if s := b.stat(testD1); s.SentTotal != 0 {
 		t.Fatalf("a corrupt reply counted: %+v", s)
 	}
 	b.reply(frame, 2*time.Millisecond, nil)
-	b.receive(append(answer(t, frame, nil), 0, 0), b.now) // again, with padding
+	b.receive(append(answer(t, frame, nil), 0, 0), sent.Add(3*time.Millisecond)) // again, with padding
 	if s := b.stat(testD1); s.SentTotal != 1 || s.LostTotal != 0 || s.State != StateReachable || s.ProbeRTT != 2*time.Millisecond || s.LastSuccess == 0 {
 		t.Fatalf("the answer: %+v", s)
 	}
