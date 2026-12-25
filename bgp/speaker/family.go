@@ -71,13 +71,16 @@ func prefixFamily(p netip.Prefix) (Family, error) {
 	return IPv6Unicast, nil
 }
 
-// CheckNextHop refuses a next hop that routes of family f cannot carry. An IPv6
-// one must be a global address (RFC 2545 3; unique local ones count): alone, a
-// link-local address does not tell the peer which link it is on.
+// CheckNextHop refuses a next hop that routes of family f cannot carry: it must be
+// the address of a host (RFC 4271 6.3), so not 0.0.0.0, a loopback, multicast or
+// broadcast one. Nor a link-local one, of either family: alone, it does not tell the
+// peer which link it is on (RFC 2545 3; unique local addresses count as global).
 func CheckNextHop(f Family, nh netip.Addr) error {
 	switch {
 	case f == IPv4Unicast && !nh.Is4():
 		return fmt.Errorf("next hop %v is not an IPv4 address", nh)
+	case f == IPv4Unicast && !nh.IsGlobalUnicast():
+		return fmt.Errorf("next hop %v is not the address of a host (zero, loopback, link-local, multicast or broadcast)", nh)
 	case f == IPv6Unicast && (!nh.Is6() || nh.Is4In6() || !nh.IsGlobalUnicast()):
 		return fmt.Errorf("next hop %v is not a global IPv6 address", nh)
 	}

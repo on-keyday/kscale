@@ -90,11 +90,11 @@ func newBGPController(t *testing.T) (*Controller, *portFilterDriver) {
 	c := New(&l4lbdrv.FixedConfig{}, func(_ *l4lbdrv.FixedConfig, _ *l4lbdrv.DynamicConfig, _ Driver) (Driver, error) {
 		return d, nil
 	}, quietLogger())
-	c.ifaceAddr = func(name string) (netip.Addr, error) {
+	c.ifaceAddr = func(name string, router netip.Addr, vips []netip.Addr) (netip.Addr, bool, error) {
 		if name != "eth-test" {
-			return interfaceIPv4(name) // "" -> no interface bound
+			return interfaceIPv4(name, router, vips) // "" -> no interface bound
 		}
-		return bgpNode, nil
+		return bgpNode, false, nil // the router stand-in is on loopback
 	}
 	c.ifaceAddr6 = func(name string, vips []netip.Addr) (netip.Addr, error) {
 		if name != "eth-test" {
@@ -330,5 +330,51 @@ func TestSetBgpSpeakerRefusesBadSession(t *testing.T) {
 	defer c.bgpMu.Unlock()
 	if c.bgpCancel != nil {
 		t.Fatal("a refused session started the loop")
+	}
+}
+
+// TestPickIPv4: the address in the router's subnet goes before the ones listed earlier,
+// and only that one is a source to dial from.
+func TestPickIPv4(t *testing.T) {
+	addrs := func(cidrs ...string) []net.Addr {
+		var out []net.Addr
+		for _, c := range cidrs {
+			ip, n, err := net.ParseCIDR(c)
+			must(t, err)
+			out = append(out, &net.IPNet{IP: ip, Mask: n.Mask})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name   string
+		addrs  []net.Addr
+		router string
+		want   string // "": none
+		onLink bool
+	}{
+		{"one address", addrs("198.51.100.11/24"), "198.51.100.1", "198.51.100.11", true},
+		{"the second is in the router's subnet", addrs("192.0.2.11/24", "2001:db8::11/64", "198.51.100.11/24"), "198.51.100.1", "198.51.100.11", true},
+		{"two in the router's subnet", addrs("198.51.100.11/24", "198.51.100.12/24"), "198.51.100.1", "198.51.100.11", true},
+		{"the router is in no subnet", addrs("192.0.2.11/24", "198.51.100.11/24"), "203.0.113.1", "192.0.2.11", false},
+		{"a host address", addrs("198.51.100.11/32"), "198.51.100.1", "198.51.100.11", false},
+		{"a VIP in the router's subnet", addrs("198.51.100.11/24", "203.0.113.10/24"), "203.0.113.1", "198.51.100.11", false},
+		{"link-local only", addrs("169.254.0.11/16"), "169.254.0.1", "", false},
+		{"IPv6 only", addrs("2001:db8::11/64"), "198.51.100.1", "", false},
+	} {
+		var want netip.Addr
+		if tc.want != "" {
+			want = netip.MustParseAddr(tc.want)
+		}
+		if got, onLink := pickIPv4(tc.addrs, netip.MustParseAddr(tc.router), []netip.Addr{bgpVIP}); got != want || onLink != tc.onLink {
+			t.Errorf("%s: %v on link %v, want %v on link %v", tc.name, got, onLink, want, tc.onLink)
+		}
+	}
+	c, _ := newBGPController(t)
+	for _, onLink := range []bool{true, false} {
+		cfg, err := c.speakerConfig(session(netip.MustParseAddrPort("198.51.100.1:179")), bgpNode, onLink)
+		must(t, err)
+		if cfg.RouterID != bgpNode || cfg.LocalAddr.IsValid() != onLink || onLink && cfg.LocalAddr != bgpNode {
+			t.Errorf("on link %v: router ID %v, source %v", onLink, cfg.RouterID, cfg.LocalAddr)
+		}
 	}
 }

@@ -224,7 +224,7 @@ type Controller struct {
 	// ifaceAddr and ifaceAddr6 find the bound interface's IPv4 and IPv6 address
 	// (interfaceIPv4, interfaceIPv6; tests replace them), bgpPollEvery and bgpRetryMin pace the loop and the
 	// speaker's redial (0: the speaker's default).
-	ifaceAddr    func(string) (netip.Addr, error)
+	ifaceAddr    func(iface string, router netip.Addr, vips []netip.Addr) (addr netip.Addr, onLink bool, err error)
 	ifaceAddr6   func(string, []netip.Addr) (netip.Addr, error)
 	bgpPollEvery time.Duration
 	bgpRetryMin  time.Duration

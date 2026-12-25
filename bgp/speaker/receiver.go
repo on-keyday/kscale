@@ -245,6 +245,9 @@ func (r *Receiver) session(ctx context.Context, nc net.Conn) (err error) {
 	if err != nil {
 		return c.notify(err)
 	}
+	if err := checkPeerID(o, r.cfg.LocalAS, r.cfg.RouterID); err != nil {
+		return c.notify(err)
+	}
 	peerAS, peerID := o.As, idAddr(o.Id)
 	// The peer's routes outlive the connection only when both sides advertised
 	// the capability, and then only in the families the peer named in it (RFC
@@ -371,7 +374,8 @@ var errAttributeList = &NotificationError{Code: 3, Subcode: 1}
 // MP_REACH_NLRI and MP_UNREACH_NLRI RFC 4760 3 and 4). families is what the
 // session carries: the MP attributes of another one are ignored. Of the UPDATE
 // error checks (RFC 4271 6.3, RFC 7606) a missing NEXT_HOP, a bad prefix, a
-// repeated MP attribute and a next hop of the wrong length are enforced.
+// repeated MP attribute and a next hop that is no host address (CheckNextHop) are
+// enforced.
 func (r *Receiver) apply(id int, peerAS uint16, peerID netip.Addr, families familySet, u *wire.Update) error {
 	badPrefix := &NotificationError{Code: 3, Subcode: 10} // invalid network field
 	withdrawn, err := fromPrefixes(IPv4Unicast, u.WithdrawnRoutes.Data)
@@ -389,6 +393,13 @@ func (r *Receiver) apply(id int, peerAS uint16, peerID netip.Addr, families fami
 		a := &u.PathAttr.Data[i]
 		if nh := a.NextHop(); nh != nil {
 			path.NextHop = netip.AddrFrom4(*nh)
+			if len(announced) > 0 && CheckNextHop(IPv4Unicast, path.NextHop) != nil {
+				b, err := a.Append(nil)
+				if err != nil {
+					return err
+				}
+				return &NotificationError{Code: 3, Subcode: 8, Data: b} // invalid NEXT_HOP attribute
+			}
 		}
 		if med := a.MultiExitDisc(); med != nil {
 			path.MED = *med

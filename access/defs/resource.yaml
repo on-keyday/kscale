@@ -1621,10 +1621,15 @@ resources:
     # the l4lb to its destinations: the node does not check that. node is a
     # selector (a node, "l4lb/*" or "*"); the most specific entry wins as a
     # whole, so a per-node entry restates the session and sets that node's med
-    # or drain. peer: the router's IPv4 address (port 179) or address:port.
+    # or drain. peer: the router's IPv4 address (port 179) or address:port. The node
+    # dials from the bound interface's address in the router's subnet, which is also the
+    # router ID and the IPv4 next hop: that is the neighbor to configure at the router.
+    # To a router in none of that interface's subnets it dials from the address the
+    # node's routes choose.
     # local_as / peer_as: 2-octet ASes (private ones in practice). hold_time: 0
-    # = 90 s. med: equal on every node spreads flows (ECMP), distinct makes the
-    # lowest active and the rest standby. drain: withdraw every route while the
+    # = 90 s. med: equal on every node spreads flows (ECMP, with BGP multipath on at the
+    # router), distinct makes the lowest active and the rest standby: in the router's BGP
+    # table, not its FIB, so a failover waits for the router to choose again. drain: withdraw every route while the
     # session stays up. An l4lb with no matching entry runs no speaker. A
     # VIP is announced only while the l4lb's port filter covers it (vip
     # port_filter on, and an lb.o that enforces it): a VIP route sends

@@ -34,7 +34,11 @@ import (
 //     (detachedLocked), the IPv4 and the IPv6 VIP the driver last programmed
 //     without an error, and whether the port filter (B7) drops undeclared
 //     proto:port to each of them (portFilterOnLocked);
-//   - the router ID and IPv4 next hop: the bound interface's IPv4 address;
+//   - the router ID and IPv4 next hop: the bound interface's IPv4 address, the one in
+//     the router's subnet if it has several (pickIPv4). The session is dialed from it
+//     too, so it is the one address the router needs as a neighbor; only for a router
+//     in no subnet of that interface is the source left to the kernel's routes, as it
+//     may be reached over another interface;
 //   - the IPv6 next hop: the bound interface's global IPv6 address (pickIPv6).
 //     Without one only the IPv6 VIPs are left out; while it cannot be read the
 //     last one stays.
@@ -124,30 +128,46 @@ const bgpPoll = 5 * time.Second
 // protection was changed.
 const bgpProtectionRetryMax = 10 * time.Second
 
-// interfaceIPv4 is the first global unicast IPv4 address on the interface.
-func interfaceIPv4(name string) (netip.Addr, error) {
+// interfaceIPv4 is the interface's IPv4 address to use toward router (pickIPv4).
+func interfaceIPv4(name string, router netip.Addr, vips []netip.Addr) (addr netip.Addr, onLink bool, err error) {
 	if name == "" {
-		return netip.Addr{}, errors.New("no interface bound")
+		return netip.Addr{}, false, errors.New("no interface bound")
 	}
 	ifi, err := net.InterfaceByName(name)
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, false, err
 	}
 	addrs, err := ifi.Addrs()
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, false, err
 	}
+	if addr, onLink = pickIPv4(addrs, router, vips); !addr.IsValid() {
+		return netip.Addr{}, false, fmt.Errorf("no IPv4 address on interface %s", name)
+	}
+	return addr, onLink, nil
+}
+
+// pickIPv4 is the first global unicast IPv4 address of addrs whose subnet router is in
+// (onLink), or else the first one at all; invalid when there is none. One of vips is not
+// taken, as in pickIPv6: every l4lb would have the same router ID and next hop.
+func pickIPv4(addrs []net.Addr, router netip.Addr, vips []netip.Addr) (addr netip.Addr, onLink bool) {
 	for _, a := range addrs {
 		ipn, ok := a.(*net.IPNet)
 		if !ok {
 			continue
 		}
 		ip, ok := netip.AddrFromSlice(ipn.IP)
-		if ip = ip.Unmap(); ok && ip.Is4() && ip.IsGlobalUnicast() {
-			return ip, nil
+		if ip = ip.Unmap(); !ok || !ip.Is4() || !ip.IsGlobalUnicast() || slices.Contains(vips, ip) {
+			continue
+		}
+		if ipn.Contains(router.AsSlice()) {
+			return ip, true
+		}
+		if !addr.IsValid() {
+			addr = ip
 		}
 	}
-	return netip.Addr{}, fmt.Errorf("no IPv4 address on interface %s", name)
+	return addr, false
 }
 
 // errNoIPv6 says that the interface was read and has no address for a next hop. Any
@@ -352,13 +372,17 @@ func protection(d *dataplane.BgpSpeakerConfig) speaker.Protection {
 }
 
 // speakerConfig is the speaker's configuration for the declared session, with
-// the node's own address as its BGP identifier.
-func (c *Controller) speakerConfig(d *dataplane.BgpSpeakerConfig, routerID netip.Addr) (speaker.Config, error) {
+// the node's own address as its BGP identifier and, with onLink, as the source.
+func (c *Controller) speakerConfig(d *dataplane.BgpSpeakerConfig, routerID netip.Addr, onLink bool) (speaker.Config, error) {
 	if err := checkSpeaker(d); err != nil {
 		return speaker.Config{}, err
 	}
+	var source netip.Addr
+	if onLink {
+		source = routerID
+	}
 	return speaker.Config{
-		Peer: d.Peer.String(), LocalAS: d.LocalAS, PeerAS: d.PeerAS, RouterID: routerID,
+		Peer: d.Peer.String(), LocalAddr: source, LocalAS: d.LocalAS, PeerAS: d.PeerAS, RouterID: routerID,
 		HoldTime: d.HoldTime, RetryMin: c.bgpRetryMin, Logger: c.logger,
 		GracefulRestart: speaker.GracefulRestart{
 			RestartTime: uint16(min(c.bgpRestartTime/time.Second, 4095)),
@@ -521,10 +545,11 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 			want     speaker.Config
 			notReady string
 		)
-		nextHop, err := c.ifaceAddr(iface)
+		vips := slices.Concat(set.VIPs, health.Serving)
+		nextHop, onLink, err := c.ifaceAddr(iface, set.Speaker.Peer.Addr(), vips)
 		if err != nil {
 			notReady = "no router ID / next hop: " + err.Error()
-		} else if want, err = c.speakerConfig(set.Speaker, nextHop); err != nil {
+		} else if want, err = c.speakerConfig(set.Speaker, nextHop, onLink); err != nil {
 			notReady = err.Error()
 		}
 		if nextHop.IsValid() {
@@ -570,9 +595,9 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 		}
 
 		// No IPv6 address is no error: Decide leaves out the IPv6 VIPs, if any.
-		hop6Known := hop6.read(c, iface, slices.Concat(set.VIPs, health.Serving))
+		hop6Known := hop6.read(c, iface, vips)
 		d := vipadvert.Decide(vipadvert.Input{
-			VIPs: set.VIPs, NextHop: nextHop, NextHop6: hop6.addr, MED: set.Speaker.MED, Drain: set.Speaker.Drain, Health: health,
+			VIPs: set.VIPs, NextHop: nextHop, NextHop6: hop6.addr, Router: set.Speaker.Peer.Addr(), MED: set.Speaker.MED, Drain: set.Speaker.Drain, Health: health,
 		})
 		if sp != nil {
 			// A family's set is complete once this agent's balancer has replaced

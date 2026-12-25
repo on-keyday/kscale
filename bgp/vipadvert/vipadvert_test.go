@@ -114,6 +114,25 @@ func TestDecide(t *testing.T) {
 			leftOut: []string{"IPv4-mapped"},
 		},
 		{
+			name: "VIPs that are no host address, or the router's: the others go on",
+			in: Input{VIPs: []netip.Addr{netip.MustParseAddr("0.0.0.0"), netip.MustParseAddr("127.0.0.1"), routerI, vip, netip.MustParseAddr("224.0.0.5"), netip.MustParseAddr("::1"), vip6},
+				NextHop: nodeA, NextHop6: nodeA6, Router: routerI,
+				Health: healthy(netip.MustParseAddr("0.0.0.0"), netip.MustParseAddr("127.0.0.1"), routerI, vip, netip.MustParseAddr("224.0.0.5"), netip.MustParseAddr("::1"), vip6)},
+			want:    []speaker.Route{route(vip, nodeA, 0), route(vip6, nodeA6, 0)},
+			leftOut: []string{"0.0.0.0: not the address of a host", "127.0.0.1: not the", "198.51.100.1: the router's own", "224.0.0.5: not the", "::1: not the"},
+		},
+		{
+			name:    "a loopback address is no IPv4 next hop",
+			in:      Input{VIPs: []netip.Addr{vip}, NextHop: netip.MustParseAddr("127.0.0.1"), Health: healthy(vip)},
+			leftOut: []string{"all IPv4 VIPs: next hop 127.0.0.1 is not the address of a host"},
+		},
+		{
+			name:    "the router is no next hop",
+			in:      Input{VIPs: []netip.Addr{vip, vip6}, NextHop: routerI, NextHop6: nodeA6, Router: routerI, Health: healthy(vip, vip6)},
+			want:    []speaker.Route{route(vip6, nodeA6, 0)},
+			leftOut: []string{"all IPv4 VIPs: next hop 198.51.100.1 is the router's own"},
+		},
+		{
 			name:    "balancer not running",
 			in:      Input{VIPs: []netip.Addr{vip}, NextHop: nodeA, Health: Health{Serving: []netip.Addr{vip}, DropsUndeclaredPorts: true}},
 			leftOut: []string{"not running"},

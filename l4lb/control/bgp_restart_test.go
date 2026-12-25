@@ -69,11 +69,11 @@ func newNodeController(t *testing.T, node netip.Addr, link *xdpLink) (*Controlle
 		link.attached.Store(true)
 		return d, nil
 	}, quietLogger())
-	c.ifaceAddr = func(name string) (netip.Addr, error) {
+	c.ifaceAddr = func(name string, router netip.Addr, vips []netip.Addr) (netip.Addr, bool, error) {
 		if name != "eth-test" {
-			return interfaceIPv4(name)
+			return interfaceIPv4(name, router, vips)
 		}
-		return node, nil
+		return node, false, nil // the router stand-in is on loopback
 	}
 	c.ifaceAddr6 = func(name string, vips []netip.Addr) (netip.Addr, error) {
 		if name != "eth-test" {

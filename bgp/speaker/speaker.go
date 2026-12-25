@@ -19,13 +19,18 @@ import (
 )
 
 type Config struct {
-	Peer     string // host:port of the peer; the speaker always dials
-	LocalAS  uint16
-	PeerAS   uint16
-	RouterID netip.Addr
-	HoldTime uint16 // proposed hold time in seconds; 0 means 90
+	Peer string // host:port of the peer; the speaker always dials
+	// LocalAddr is the IPv4 address to dial from: a router takes a session only from
+	// an address it has as a neighbor. The zero Addr leaves the choice to the kernel's
+	// routes, which may take any address of a node that has several.
+	LocalAddr netip.Addr
+	LocalAS   uint16
+	PeerAS    uint16
+	RouterID  netip.Addr
+	HoldTime  uint16 // proposed hold time in seconds; 0 means 90
 	// RetryMin is the first wait before redialing after a session ends; it
-	// doubles up to RetryMax. 0 means 5s.
+	// doubles up to RetryMax, and starts over after a session that lasted (see
+	// redial). 0 means 5s.
 	RetryMin time.Duration
 	RetryMax time.Duration // 0 means one minute
 	Logger   *slog.Logger
@@ -201,7 +206,7 @@ func (s *Speaker) PathUp() {
 
 // SetRoutes replaces the set of routes to announce. A prefix given twice keeps
 // the last route. A set with a route whose next hop does not fit its prefix's
-// family is refused as a whole. The set is complete: once it is announced the
+// family (CheckNextHop), or is the peer itself, is refused as a whole. The set is complete: once it is announced the
 // speaker sends End-of-RIB for each family, if it has not in this session.
 // Routes of a family the peer does not offer are kept back (Status.NotOffered)
 // and do not hinder the others.
@@ -224,6 +229,9 @@ func (s *Speaker) SetPendingRoutes(routes []Route, pending ...Family) error {
 		}
 		if err := CheckNextHop(f, r.NextHop); err != nil {
 			return fmt.Errorf("bgp: route %v: %w", r.Prefix, err)
+		}
+		if peer, err := netip.ParseAddrPort(s.cfg.Peer); err == nil && r.NextHop == peer.Addr() {
+			return fmt.Errorf("bgp: route %v: next hop %v is the peer itself (RFC 4271 5.1.3)", r.Prefix, r.NextHop)
 		}
 		r.Prefix = r.Prefix.Masked()
 		want[r.Prefix] = r
@@ -261,6 +269,9 @@ func (c *Config) validate() error {
 	if !c.RouterID.Is4() || c.RouterID.IsUnspecified() {
 		return fmt.Errorf("bgp: router id %v must be a non-zero IPv4 address", c.RouterID)
 	}
+	if c.LocalAddr.IsValid() && !c.LocalAddr.Is4() {
+		return fmt.Errorf("bgp: local address %v must be an IPv4 address", c.LocalAddr)
+	}
 	if c.LocalAS == 0 {
 		return errors.New("bgp: local AS must be set")
 	}
@@ -273,7 +284,44 @@ func (c *Config) validate() error {
 	return c.Protection.Check()
 }
 
-// Run keeps a session up until ctx is done, reconnecting with backoff. When ctx
+// redial is how long the speaker waits before it dials again: min, doubled with each
+// failure up to max.
+//
+// Reaching Established does not end a row of failures by itself: a peer that takes every
+// session and ends it at once (over its prefix limit, say) would be dialed every min for
+// ever (RFC 4271 8.1.1, DampPeerOscillations). Only a session that lasted max does. One
+// that ended before is counted apart from the dials that got no session, so that the
+// first after a long outage of the peer does not wait as long as the outage has made it.
+type redial struct {
+	min, max time.Duration
+	next     time.Duration // the next wait
+	short    time.Duration // the wait after the next session that does not last
+}
+
+func newRedial(first, longest time.Duration) *redial {
+	return &redial{min: first, max: longest, next: first, short: first}
+}
+
+// wait is the wait after an attempt that ended; established and lasted say whether it
+// reached Established and for how long.
+func (r *redial) wait(established bool, lasted time.Duration) time.Duration {
+	if established {
+		if lasted >= r.max {
+			r.short = r.min
+		}
+		r.next = r.short
+		r.short = min(r.short*2, r.max)
+	}
+	d := r.next
+	r.next = min(r.next*2, r.max)
+	return d
+}
+
+// pathUp: the path to the peer works again, so the dials that failed before say nothing
+// any more. Sessions that did not last still count.
+func (r *redial) pathUp() { r.next = r.min }
+
+// Run keeps a session up until ctx is done, reconnecting with backoff (redial). When ctx
 // is done it sends a Cease NOTIFICATION, so the peer drops our routes at once
 // rather than at hold-timer expiry; but when ctx was cancelled with ErrRestart
 // as its cause and graceful restart was negotiated in the session, it closes
@@ -283,13 +331,15 @@ func (s *Speaker) Run(ctx context.Context) error {
 	if err := s.cfg.validate(); err != nil {
 		return err
 	}
-	backoff := s.cfg.RetryMin
+	backoff := newRedial(s.cfg.RetryMin, s.cfg.RetryMax)
 	for {
 		established := false
+		var lasted time.Duration
 		err := s.session(ctx, &established)
 		s.setStatus(func(st *Status) {
 			var ne *NotificationError
 			if established {
+				lasted = time.Since(st.Since)
 				st.HeldUntil = time.Time{}
 				// One that we sent may not have arrived (the path was dead).
 				if st.GracefulRestart && !(errors.As(err, &ne) && ne.FromPeer) {
@@ -305,19 +355,15 @@ func (s *Speaker) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if established {
-			backoff = s.cfg.RetryMin // a session that came up starts the backoff over
-		}
-		s.log.Warn("bgp session ended", "peer", s.cfg.Peer, "err", err, "retry_in", backoff)
+		wait := backoff.wait(established, lasted)
+		s.log.Warn("bgp session ended", "peer", s.cfg.Peer, "err", err, "retry_in", wait)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-s.pathUp:
-			backoff = s.cfg.RetryMin
-			continue
-		case <-time.After(backoff):
+			backoff.pathUp()
+		case <-time.After(wait):
 		}
-		backoff = min(backoff*2, s.cfg.RetryMax)
 	}
 }
 
@@ -423,6 +469,17 @@ func readPacket(r io.Reader) (wire.BGPPacket, error) {
 	if err := p.DecodeExactCopy(msg); err != nil {
 		return wire.BGPPacket{Header: h}, &malformedError{Type: h.Type, Msg: msg, Err: err}
 	}
+	// It has one gap: a list whose last element is cut (a prefix, a capability, an
+	// AS_PATH segment) can read as a list without that element, as the io.EOF from
+	// within the element is also how a list ends. What was read is then shorter than
+	// the message and its length fields say, and EncodedSize checks those.
+	n, err := p.EncodedSize()
+	if err == nil && n != len(msg) {
+		err = fmt.Errorf("%d of %d octets read", n, len(msg))
+	}
+	if err != nil {
+		return wire.BGPPacket{Header: h}, &malformedError{Type: h.Type, Msg: msg, Err: fmt.Errorf("a list is cut: %w", err)}
+	}
 	return p, nil
 }
 
@@ -526,6 +583,17 @@ func checkOpen(o *wire.Open, wantAS, localHold uint16) (uint16, error) {
 	return min(o.Hold, localHold), nil
 }
 
+// checkPeerID refuses a peer in our own AS that has our own BGP identifier: to the
+// rest of the AS our routes would look like the peer's own (RFC 4271 6.2, RFC 6286
+// 2.2). The same identifier with a different AS passes: each AS names its own
+// speakers.
+func checkPeerID(o *wire.Open, localAS uint16, routerID netip.Addr) error {
+	if o.As == localAS && idAddr(o.Id) == routerID {
+		return &NotificationError{Code: 2, Subcode: 3} // bad BGP identifier
+	}
+	return nil
+}
+
 // holdDuration is the wait for the OPEN's answer in OpenConfirm. Hold time 0
 // has no timer; a long wait stands in for it there, and Established arms no
 // hold timer at all (holdTimer).
@@ -551,6 +619,9 @@ func holdTimer(hold uint16) (expired, keepalive <-chan time.Time, reset func(), 
 
 func (s *Speaker) session(ctx context.Context, established *bool) error {
 	d := net.Dialer{Timeout: s.dialTimeout, Control: s.cfg.Protection.control}
+	if s.cfg.LocalAddr.IsValid() {
+		d.LocalAddr = &net.TCPAddr{IP: s.cfg.LocalAddr.AsSlice()}
+	}
 	nc, err := d.DialContext(ctx, "tcp", s.cfg.Peer)
 	if err != nil {
 		return s.cfg.Protection.explain(err)
@@ -592,14 +663,8 @@ func (s *Speaker) session(ctx context.Context, established *bool) error {
 	if err != nil {
 		return c.notify(err)
 	}
-	// checkOpen cannot know our own identifier, so the one identifier error it
-	// cannot catch is answered here: an iBGP session whose two ends answer to
-	// the same BGP identifier makes our routes look like the peer's own to the
-	// rest of the AS, which is a bad BGP identifier refused before anything is
-	// announced (RFC 4271 6.2, RFC 6286 2.2). The same identifier with a
-	// different AS passes: each AS names its own speakers.
-	if o.As == s.cfg.LocalAS && idAddr(o.Id) == s.cfg.RouterID {
-		return c.notify(&NotificationError{Code: 2, Subcode: 3}) // bad BGP identifier
+	if err := checkPeerID(o, s.cfg.LocalAS, s.cfg.RouterID); err != nil {
+		return c.notify(err)
 	}
 
 	// OpenConfirm

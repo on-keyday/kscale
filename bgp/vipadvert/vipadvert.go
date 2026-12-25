@@ -5,14 +5,20 @@
 // (IPv6) with its own address of that family as the next hop, and only while its
 // balancer can carry that VIP. The
 // router learns one path per healthy node: with equal MEDs it spreads flows
-// over all of them (ECMP), with distinct MEDs it uses the lowest and keeps the
-// others as installed backups (active / standby). A node that stops, or whose
+// over all of them (ECMP, if it is configured for BGP multipath), with distinct
+// MEDs it uses the lowest (active / standby). It keeps the other paths in its BGP
+// table only: a router puts none but the best into its RIB and FIB, unless a feature
+// of its own (Cisco: BGP PIC, "additional-paths install") has it install a backup.
+// So a failover takes as long as the router needs to lose the active path (a
+// withdrawal, or the end of the session by NOTIFICATION, BFD or hold timer), choose
+// again and reprogram its FIB. A node that stops, or whose
 // session drops, loses its paths at the router without anyone else acting;
 // a node whose agent restarts while its data plane keeps forwarding keeps
 // them over the restart by graceful restart (see the l4lb's bgp.go).
 package vipadvert
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -52,6 +58,9 @@ type Input struct {
 	// of that family's VIPs. Without one, only that family is left out.
 	NextHop  netip.Addr
 	NextHop6 netip.Addr
+	// Router is the address the session goes to. Neither a VIP nor a next hop may be
+	// it. Of the router's other addresses, the IPv6 ones too, nothing is known here.
+	Router netip.Addr
 	// MED is put on every route. Equal on every node: ECMP. Distinct: the
 	// lowest is active, the rest standby.
 	MED uint32
@@ -87,6 +96,19 @@ func FamilyOf(vip netip.Addr) (speaker.Family, bool) {
 		return speaker.IPv6Unicast, true
 	}
 	return 0, false
+}
+
+// checkVIP refuses a VIP whose route would do harm or nothing at the router: one that
+// is not the address of a host (zero, loopback, link-local, multicast, broadcast), and
+// the router's own.
+func checkVIP(vip, router netip.Addr) error {
+	switch {
+	case !vip.IsGlobalUnicast():
+		return errors.New("not the address of a host (zero, loopback, link-local, multicast or broadcast)")
+	case vip == router:
+		return errors.New("the router's own address")
+	}
+	return nil
 }
 
 // allVIPs starts the LeftOut entry about every VIP.
@@ -169,11 +191,19 @@ func Decide(in Input) Decision {
 			family(err.Error())
 			continue
 		}
+		if f.nextHop == in.Router {
+			family(fmt.Sprintf("next hop %v is the router's own address", f.nextHop))
+			continue
+		}
 		if !f.drops {
 			family("balancer does not drop undeclared ports (a route to the VIP would expose every port)")
 			continue
 		}
 		for _, v := range mine {
+			if err := checkVIP(v, in.Router); err != nil {
+				d.LeftOut = append(d.LeftOut, fmt.Sprintf("%v: %v", v, err))
+				continue
+			}
 			if !serving[v] {
 				d.LeftOut = append(d.LeftOut, fmt.Sprintf("%v: not programmed in the balancer", v))
 				continue
