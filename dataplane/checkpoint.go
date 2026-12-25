@@ -162,6 +162,7 @@ type AppliedRoute struct {
 	Proto string      `json:"proto"`
 	Port  uint16      `json:"port"`
 	Dest  AppliedDest `json:"dest"`
+	Node  string      `json:"node,omitempty"`
 }
 
 // AppliedFilteredRoutes are the source policies and the routes of their ports.
@@ -182,7 +183,7 @@ func (c *AppliedConfig) setPortRoutes(routes []PortRoute, policies []SourcePolic
 	}
 	open, rest := []AppliedRoute{}, []AppliedRoute{}
 	for _, r := range routes {
-		a := AppliedRoute{Proto: r.Proto, Port: r.Port, Dest: (*toApplied([]stat.DestEntry{r.Dest}))[0]}
+		a := AppliedRoute{Proto: r.Proto, Port: r.Port, Dest: (*toApplied([]stat.DestEntry{r.Dest}))[0], Node: r.Node}
 		if filtered[port{r.Proto, r.Port}] {
 			rest = append(rest, a)
 		} else {
@@ -206,7 +207,7 @@ func (c *AppliedConfig) portRoutes() (routes []PortRoute, policies []SourcePolic
 	}
 	routes = make([]PortRoute, len(applied))
 	for i, r := range applied {
-		routes[i] = PortRoute{Proto: r.Proto, Port: r.Port, Dest: fromApplied([]AppliedDest{r.Dest})[0]}
+		routes[i] = PortRoute{Proto: r.Proto, Port: r.Port, Dest: fromApplied([]AppliedDest{r.Dest})[0], Node: r.Node}
 	}
 	return routes, policies
 }
@@ -797,8 +798,9 @@ func (c *checkpoint) checkAge(savedAt time.Time, maxAge time.Duration) error {
 }
 
 // keepRoutesLocked is routes plus, for each incomplete port, up to Keep of the
-// destinations the checkpoint has for it that are neither in routes nor in Drop. So a set that the control
-// plane sends before it knows every node takes none away from an l4lb that does not run,
+// destinations the checkpoint has for it that are neither in routes nor in Drop, and are on
+// one of Nodes if the checkpoint knows on which node they are. So a set that the control plane
+// sends before it knows every node takes none away from an l4lb that does not run,
 // nor from one whose agent has just restarted, for which only the file knows them. A
 // checkpoint too old to be restored gives nothing, nor does a route that closes its port
 // (to 0.0.0.0, which this agent was sent when it did not know source policies).
@@ -819,6 +821,7 @@ func (c *checkpoint) keepRoutesLocked(routes []PortRoute, incomplete []*pb.Incom
 			}
 			if r.Proto != p.Proto || uint32(r.Port) != p.Port || r.Dest.IPAddr.IsUnspecified() ||
 				slices.Contains(p.Drop, r.Dest.IPAddr.String()) ||
+				len(p.Nodes) > 0 && r.Node != "" && !slices.Contains(p.Nodes, r.Node) ||
 				slices.ContainsFunc(routes, func(n PortRoute) bool {
 					return n.Proto == r.Proto && n.Port == r.Port && n.Dest.IPAddr == r.Dest.IPAddr
 				}) {

@@ -454,20 +454,29 @@ func (t *Target) leaveOutDrained(ready Readiness, last []netip.Addr, held []bool
 	return st, why
 }
 
+// Machine is the name of the machine that sel, a selector of one node ("<dp_type>/<node>",
+// "<node>") or a CommonName, is on.
+func Machine(sel string) string {
+	name, _ := splitSelector(sel)
+	return name
+}
+
+// splitSelector is the node name and the dp type ("": not said) of sel.
+func splitSelector(sel string) (name, dpType string) {
+	if t, n, ok := strings.Cut(sel, "/"); ok {
+		return n, t
+	}
+	name, rest, _ := strings.Cut(sel, ".")
+	dpType, _, _ = strings.Cut(rest, ".")
+	return name, dpType
+}
+
 // sameMachine reports whether sel ("<dp_type>/<node>" or a CommonName) and the node cn
 // are the net and the workload agent of one machine. Either stands for it in a pool: they
 // have one address, and neither is what serves (agentlessDatapath in reconcile).
 func sameMachine(sel, cn string) bool {
-	split := func(s string) (name, dpType string) {
-		if t, n, ok := strings.Cut(s, "/"); ok {
-			return n, t
-		}
-		name, rest, _ := strings.Cut(s, ".")
-		dpType, _, _ = strings.Cut(rest, ".")
-		return name, dpType
-	}
-	an, at := split(sel)
-	bn, bt := split(cn)
+	an, at := splitSelector(sel)
+	bn, bt := splitSelector(cn)
 	return an == bn && (at == "net" && bt == "workload" || at == "workload" && bt == "net")
 }
 

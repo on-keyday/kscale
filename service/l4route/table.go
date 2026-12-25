@@ -9,11 +9,13 @@ import (
 
 // PortTable is the declarations whose ports share the l4lbs' port table
 // (l4lbdrv.ValidatePortTable). An l4lb refuses a set of routes, or a port filter, with
-// which it would not fit: it keeps the set before, in which a port that has just got a
-// source policy is still open, and node_run does not start it.
+// which it would not fit: it takes of it only what adds no port (nothing, if it has none of
+// that kind yet), a port that has just got a source policy may still be open, and node_run
+// does not start it.
 type PortTable struct {
-	// Routes are the l4_routes and the net_services' ports (netservice.Claims), connected
-	// or not. A port with a source policy takes room without a node that resolves, too.
+	// Routes are the l4_routes and the net_services' ports (netservice.Claims), also those
+	// that take no room now, without a connected connector or a node that resolves: they do
+	// as soon as one comes, which nothing checks or could refuse.
 	Routes []*pbaccess.ResourceL4RouteActionGetResponseDTO
 	// ACLs are the open_ports, whose ports the port filter lets through.
 	ACLs []*pbaccess.ResourceOpenPortActionGetResponseDTO
@@ -61,7 +63,7 @@ func (t PortTable) Check(before PortTable) error {
 		return nil
 	}
 	if !t.Filtered {
-		return fmt.Errorf("%d ports in l4_routes and net_services: the l4lb takes at most %d", len(ports), MaxRoutes)
+		return fmt.Errorf("%d ports in l4_routes and net_services, connected or not: the l4lb takes at most %d", len(ports), MaxRoutes)
 	}
-	return fmt.Errorf("%d ports in l4_routes, net_services and, because a vip has port_filter on, open_ports: the l4lb takes at most %d together", len(ports), MaxRoutes)
+	return fmt.Errorf("%d ports in l4_routes, net_services (connected or not) and, because a vip has port_filter on, open_ports: the l4lb takes at most %d together", len(ports), MaxRoutes)
 }

@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -381,47 +382,112 @@ func (c *Controller) UpdateDestinations(dests []stat.DestEntry) error {
 // without one takes every source). The staged set is part of the dynamic config, so a
 // driver rebuilt by Start or SetBalancerObject programs it too. With a balancer object
 // that predates source policies the set is still staged, and the error says that the
-// ports with a policy are closed.
+// ports with a policy are closed. A set that does not fit the port table beside the port
+// filter is taken only in part (dataplane.PortTableFullError).
 func (c *Controller) SetPortRoutes(routes []dataplane.PortRoute, policies []dataplane.SourcePolicy) error {
+	out, pols, err := driverRoutes(routes, policies)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Routes and the port filter share one table: a set it cannot hold is
+	// not stored (the running driver's config is c.dyn).
+	if err := l4lbdrv.ValidatePortTable(out, pols, c.dyn.PortFilter); err != nil {
+		err = fmt.Errorf("l4lb: %w", err)
+		if c.dyn.PortRoutes == nil {
+			return err // none were pushed yet: there is nothing to take away
+		}
+		had := c.tablePortsLocked()
+		routes = slices.DeleteFunc(slices.Clone(routes), func(r dataplane.PortRoute) bool { return !had[tablePort{r.Proto, r.Port}] })
+		policies = slices.DeleteFunc(slices.Clone(policies), func(p dataplane.SourcePolicy) bool { return !had[tablePort{p.Proto, p.Port}] })
+		out, pols, terr := driverRoutes(routes, policies)
+		if terr != nil {
+			return errors.Join(err, terr)
+		}
+		// Once stored it is what this process goes by, whatever the driver says of it: the
+		// checkpoint must have it too, or its two sets may not fit together.
+		terr = c.applyRoutesLocked(out, pols)
+		return &dataplane.PortTableFullError{Err: errors.Join(err, terr), Routes: routes, Policies: policies}
+	}
+	return c.applyRoutesLocked(out, pols)
+}
+
+// applyRoutesLocked stores routes and policies, which fit the port table, and programs
+// them. Caller holds mu.
+func (c *Controller) applyRoutesLocked(routes []l4lbdrv.PortRoute, policies []l4lbdrv.SourcePolicy) error {
+	c.dyn.PortRoutes, c.dyn.SourcePolicies = routes, policies
+	if c.drv == nil {
+		return nil
+	}
+	err := c.drv.UpdatePortRoutes(routes, policies)
+	if errors.Is(err, l4lbdrv.ErrSourcePolicyUnsupported) {
+		return fmt.Errorf("l4lb: %w: %w", dataplane.ErrSourcePolicyWithheld, err)
+	}
+	return err
+}
+
+// tablePort is a port in the port table.
+type tablePort struct {
+	proto string
+	port  uint16
+}
+
+// tablePortsLocked is the ports that take room in the port table now
+// (l4lbdrv.ValidatePortTable). A set of routes, or a filter, without others fits beside
+// what is there. Caller holds mu.
+func (c *Controller) tablePortsLocked() map[tablePort]bool {
+	had := map[tablePort]bool{}
+	add := func(proto uint8, port uint16) {
+		name := "tcp"
+		if proto == syscall.IPPROTO_UDP {
+			name = "udp"
+		}
+		had[tablePort{name, port}] = true
+	}
+	for _, r := range c.dyn.PortRoutes {
+		add(r.Proto, r.Port)
+	}
+	for _, p := range c.dyn.SourcePolicies {
+		add(p.Proto, p.Port)
+	}
+	if c.dyn.PortFilter != nil {
+		for _, v := range c.dyn.PortFilter.VIPs {
+			for _, p := range v.Allow {
+				add(p.Proto, p.Port)
+			}
+		}
+	}
+	return had
+}
+
+// driverRoutes is routes and policies as the driver takes them, checked but for the room
+// in the port table.
+func driverRoutes(routes []dataplane.PortRoute, policies []dataplane.SourcePolicy) ([]l4lbdrv.PortRoute, []l4lbdrv.SourcePolicy, error) {
 	out := make([]l4lbdrv.PortRoute, 0, len(routes))
 	for _, r := range routes {
 		proto, err := ipProto(r.Proto)
 		if err != nil {
-			return fmt.Errorf("l4lb: port route %s:%d: %w", r.Proto, r.Port, err)
+			return nil, nil, fmt.Errorf("l4lb: port route %s:%d: %w", r.Proto, r.Port, err)
 		}
 		out = append(out, l4lbdrv.PortRoute{Proto: proto, Port: r.Port,
 			Dest: l4lbdrv.DestinationEntry{IPAddr: r.Dest.IPAddr, HardwareAddr: r.Dest.HardwareAddr}})
 	}
 	if err := l4lbdrv.ValidatePortRoutes(out); err != nil {
-		return fmt.Errorf("l4lb: %w", err)
+		return nil, nil, fmt.Errorf("l4lb: %w", err)
 	}
 	pols := make([]l4lbdrv.SourcePolicy, 0, len(policies))
 	for _, p := range policies {
 		proto, err := ipProto(p.Proto)
 		if err != nil {
-			return fmt.Errorf("l4lb: source policy %s:%d: %w", p.Proto, p.Port, err)
+			return nil, nil, fmt.Errorf("l4lb: source policy %s:%d: %w", p.Proto, p.Port, err)
 		}
 		pols = append(pols, l4lbdrv.SourcePolicy{Proto: proto, Port: p.Port, Allow: p.Allow, Deny: p.Deny})
 	}
 	if err := l4lbdrv.ValidateSourcePolicies(pols); err != nil {
-		return fmt.Errorf("l4lb: %w", err)
+		return nil, nil, fmt.Errorf("l4lb: %w", err)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Routes and the port filter share one table: a set it cannot hold is
-	// refused before it is stored (the running driver's config is c.dyn).
-	if err := l4lbdrv.ValidatePortTable(out, pols, c.dyn.PortFilter); err != nil {
-		return fmt.Errorf("l4lb: %w", err)
-	}
-	c.dyn.PortRoutes, c.dyn.SourcePolicies = out, pols
-	if c.drv == nil {
-		return nil
-	}
-	err := c.drv.UpdatePortRoutes(out, pols)
-	if errors.Is(err, l4lbdrv.ErrSourcePolicyUnsupported) {
-		return fmt.Errorf("l4lb: %w: %w", dataplane.ErrSourcePolicyWithheld, err)
-	}
-	return err
+	return out, pols, nil
 }
 
 // ipProto is the IP protocol number of "tcp" or "udp".
@@ -504,29 +570,66 @@ func (c *Controller) resyncSourceBlocks(last string) string {
 // the control plane from the router ACL declarations, switched on per VIP by
 // the vip resource's port_filter). Part of the dynamic config like the routes,
 // so a rebuilt driver programs it too. With a balancer object that predates the
-// filter the set is still staged, and the error says every port is forwarded.
+// filter the set is still staged, and the error says every port is forwarded. A set
+// that does not fit the port table beside the routes is taken only in part
+// (dataplane.PortTableFullError); a VIP not filtered so far then stays so, for its declared
+// ports would be closed.
 func (c *Controller) SetPortFilter(vips []dataplane.PortFilterVIP) error {
+	f, err := driverFilter(vips)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Not stored, as for the routes (shared table).
+	if err := l4lbdrv.ValidatePortTable(c.dyn.PortRoutes, c.dyn.SourcePolicies, f); err != nil {
+		err = fmt.Errorf("l4lb: %w", err)
+		if c.dyn.PortFilter == nil {
+			return err // none was pushed yet: there is nothing to take away
+		}
+		had, filtered := c.tablePortsLocked(), map[netip.Addr]bool{}
+		for _, v := range c.dyn.PortFilter.VIPs {
+			filtered[v.VIP.Unmap()] = true
+		}
+		part := []dataplane.PortFilterVIP{}
+		for _, v := range vips {
+			if filtered[v.VIP.Unmap()] {
+				v.Ports = slices.DeleteFunc(slices.Clone(v.Ports), func(p dataplane.PortFilterPort) bool { return !had[tablePort{p.Proto, p.Port}] })
+				part = append(part, v)
+			}
+		}
+		f, terr := driverFilter(part)
+		if terr != nil {
+			return errors.Join(err, terr)
+		}
+		terr = c.applyFilterLocked(f) // stored whatever it says, as for the routes
+		return &dataplane.PortTableFullError{Err: errors.Join(err, terr), Filter: part}
+	}
+	return c.applyFilterLocked(f)
+}
+
+// driverFilter is vips as the driver takes them, checked but for the room in the port table.
+func driverFilter(vips []dataplane.PortFilterVIP) (*l4lbdrv.PortFilter, error) {
 	f := &l4lbdrv.PortFilter{VIPs: make([]l4lbdrv.PortFilterVIP, 0, len(vips))}
 	for _, v := range vips {
 		fv := l4lbdrv.PortFilterVIP{VIP: v.VIP, Allow: make([]l4lbdrv.PortFilterPort, 0, len(v.Ports))}
 		for _, p := range v.Ports {
 			proto, err := ipProto(p.Proto)
 			if err != nil {
-				return fmt.Errorf("l4lb: port filter %s: %s:%d: %w", v.VIP, p.Proto, p.Port, err)
+				return nil, fmt.Errorf("l4lb: port filter %s: %s:%d: %w", v.VIP, p.Proto, p.Port, err)
 			}
 			fv.Allow = append(fv.Allow, l4lbdrv.PortFilterPort{Proto: proto, Port: p.Port})
 		}
 		f.VIPs = append(f.VIPs, fv)
 	}
 	if err := l4lbdrv.ValidatePortFilter(f); err != nil {
-		return fmt.Errorf("l4lb: %w", err)
+		return nil, fmt.Errorf("l4lb: %w", err)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Refused before it is stored, as for the routes (shared table).
-	if err := l4lbdrv.ValidatePortTable(c.dyn.PortRoutes, c.dyn.SourcePolicies, f); err != nil {
-		return fmt.Errorf("l4lb: %w", err)
-	}
+	return f, nil
+}
+
+// applyFilterLocked stores f, which fits the port table, and programs it. Caller holds mu.
+func (c *Controller) applyFilterLocked(f *l4lbdrv.PortFilter) error {
 	// Stored whatever the live driver says (as the routes are): a rebuilt
 	// driver (another object) programs it, and with an object that predates
 	// the filter it waits there for one that has it.

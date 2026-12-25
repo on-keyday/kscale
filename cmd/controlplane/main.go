@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"filippo.io/age"
@@ -825,16 +824,6 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// and l4_route's sets (aclSource / routeSource below feed those loops).
 	netServiceStore := stores.netService
 	connectorStore := stores.connector
-	// One lock over the applies of l4_route, net_service, connector, open_port and vip: each
-	// checks the others' stores before it stores, and two at once could both pass.
-	publishLock := &sync.Mutex{}
-	// What those applies put in the l4lbs' port table.
-	portTable := func() l4route.PortTable {
-		return l4route.PortTable{
-			Routes: append(netservice.Claims(netServiceStore.Desired()), stores.l4Route.Desired()...),
-			ACLs:   openPortStore.Desired(), Filtered: stores.vip.Filtered(),
-		}
-	}
 	// Which backend containers are up, for the routes' pools (started below).
 	portReadiness := reconcile.NewPortReadiness(stores.container, statCache, broker, logger)
 	aclSource, routeSource := publishSources(stores, knownNodes, portReadiness)
@@ -843,13 +832,8 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// store is still used for persistence and ConfirmPush below.
 	// The ACLs the open_port loop leaves alone for now, for the applies that change them.
 	aclWithheld := func(acl string) []string { return reconcileStatus.Withheld("open_port", acl) }
-	service.RegisterOpenPort(mgr, gd, &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired, Withheld: aclWithheld,
-		Lock: publishLock, CheckTable: func(after []*pbaccess.ResourceOpenPortActionGetResponseDTO) error {
-			before := portTable()
-			t := before
-			t.ACLs = after
-			return t.Check(before)
-		}})
+	openPorts := &openport.Service{Handlers: openPortStore, Broker: broker, Logger: logger, ACLs: aclSource.Desired, Withheld: aclWithheld}
+	service.RegisterOpenPort(mgr, gd, openPorts)
 	nodeFileStore := stores.nodeFile
 	service.RegisterNodeFile(mgr, gd, nodeFileStore)
 	// What writes files on the nodes on request (dp-file, acme) leaves the declared ones alone.
@@ -887,15 +871,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// announcements leave out.
 	nodeDrains := reconcile.NewNodeDrains(stores.expectedNode, statCache)
 	portReadiness.Drains = nodeDrains
-	service.RegisterL4Route(mgr, gd, &l4route.Service{
+	l4Routes := &l4route.Service{
 		Handlers: l4RouteStore, Broker: broker, Cache: statCache, OpenPorts: aclSource, Ready: portReadiness,
-		Lock: publishLock, Table: portTable,
-		Claimed: func() []*pbaccess.ResourceL4RouteActionGetResponseDTO {
-			return netservice.Claims(netServiceStore.Desired())
-		},
 		PushError: func() error { return reconcileStatus.ResourceError("l4_route") }, Logger: logger,
 		Withheld: func(port string) []string { return reconcileStatus.Withheld("l4_route", port) },
-	})
+	}
+	service.RegisterL4Route(mgr, gd, l4Routes)
 	// source_block: source prefixes every l4lb drops (VIP-destined) until an expiry.
 	// The Service wrapper adds the apply-time bounds (width, non-global and
 	// --source-block-protect ranges, sources an l4_route admits, overlap, count) and Diff.
@@ -914,14 +895,16 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// The Service wrapper refuses a session the l4lb could not run.
 	bgpSpeakerStore := stores.bgpSpeaker
 	service.RegisterBgpSpeaker(mgr, gd, &bgpspeaker.Service{Handlers: bgpSpeakerStore})
-	service.RegisterNetService(mgr, gd, &netservice.Service{
+	netServices := &netservice.Service{
 		Handlers: netServiceStore, Connectors: connectorStore, L4Routes: l4RouteStore, OpenPorts: openPortStore, Placement: routeSource.Placement,
-		Broker: broker, Cache: statCache, Ready: portReadiness, Lock: publishLock, Table: portTable, Withheld: aclWithheld,
+		Broker: broker, Cache: statCache, Ready: portReadiness, Withheld: aclWithheld,
 		PushError: func() error {
 			return errors.Join(reconcileStatus.ResourceError("open_port"), reconcileStatus.ResourceError("l4_route"))
 		},
-	})
-	service.RegisterConnector(mgr, gd, &connector.Service{Handlers: connectorStore, Services: netServiceStore, Placement: routeSource.Placement, Withheld: aclWithheld, Lock: publishLock})
+	}
+	service.RegisterNetService(mgr, gd, netServices)
+	connectors := &connector.Service{Handlers: connectorStore, Services: netServiceStore, Placement: routeSource.Placement, Withheld: aclWithheld}
+	service.RegisterConnector(mgr, gd, connectors)
 	netdpObjectStore := stores.netdpObject
 	service.RegisterWorkloadNetdpObject(mgr, gd, netdpObjectStore)
 	// pod_subnet: each workload node's pod subnet; the Service wrapper refuses
@@ -958,17 +941,14 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	vipObserver := reconcile.NewVipObserver(statCache, broker)
 	// Which VIPs the l4lbs serve: the dns nodes answer with those.
 	vipHealth := reconcile.NewVipHealth(statCache, broker, logger)
-	service.RegisterVip(mgr, gd, &vip.Handlers{Store: vipStore, Observer: vipObserver, DnsWithheld: vipHealth.Withheld, Withheld: func(v string) []string { return reconcileStatus.Withheld("vip", v) }, Lock: publishLock, CheckTable: func() error {
-		before := portTable()
-		t := before
-		t.Filtered = true
-		return t.Check(before)
-	}, ConfirmPush: func(gen uint64) error {
+	vips := &vip.Handlers{Store: vipStore, Observer: vipObserver, DnsWithheld: vipHealth.Withheld, Withheld: func(v string) []string { return reconcileStatus.Withheld("vip", v) }, ConfirmPush: func(gen uint64) error {
 		// port_filter is pushed by reconcile.PortFilter, not with UpdateVip, and the
 		// dns nodes publish the set reconcile.DnsVips pushes.
 		return errors.Join(reconcileStatus.ResourceErrorSince("vip", gen), reconcileStatus.ResourceErrorSince(reconcile.PortFilterResource, gen),
 			reconcileStatus.ResourceErrorSince(reconcile.DnsVipsResource, gen))
-	}})
+	}}
+	sharePortTable(stores, openPorts, l4Routes, netServices, connectors, vips)
+	service.RegisterVip(mgr, gd, vips)
 	secretStore := stores.secret
 	service.RegisterSecret(mgr, gd, &secret.Handlers{Store: secretStore, ConfirmPush: func(gen uint64) error { return reconcileStatus.ResourceErrorSince("secret", gen) }})
 	// interface: the XDP interface l4lb nodes attach to, reconciled via BindInterface.

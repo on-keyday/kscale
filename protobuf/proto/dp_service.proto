@@ -338,6 +338,9 @@ message PortRoute {
     string proto = 1; // "tcp" | "udp"
     uint32 port = 2;
     Destination dest = 3; // the node's bound interface address (server_id unused)
+    // The machine dest is on ("g1"). The l4lb records it with the route, for
+    // IncompletePort.nodes. Empty from a control plane from before the field.
+    string node = 4;
 }
 
 // SetPortRoutes carries an l4lb node's FULL port-route set; routes absent from it
@@ -358,14 +361,20 @@ message PortSourcePolicy {
 }
 
 // IncompletePort is a (proto, port) for which the control plane does not know the
-// address of every node yet: it has just started. The l4lb adds up to keep of the
-// destinations it had for the port to those in routes, but none in drop: the nodes known
-// not to be up, or to be in maintenance.
+// address of every node yet: it has just started. The l4lb adds to routes up to keep of
+// the destinations it had for the port on the machines in nodes, which are the ones the
+// control plane waits for: a node that is no longer declared, has told its address, or is in
+// maintenance while another serves is not among them, nor is one that is in the pool only
+// by its container and that the control plane does not know of (no expected_node). It adds
+// none in drop, the addresses of the nodes known not to be up, or to be in maintenance.
+// A destination recorded without its node (by an agent or from a control plane from before
+// PortRoute.node) is judged by drop only, as every one is while nodes is empty.
 message IncompletePort {
     string proto = 1; // "tcp" | "udp"
     uint32 port = 2;
     uint32 keep = 3;
     repeated string drop = 4; // IP addresses
+    repeated string nodes = 5; // as PortRoute.node
 }
 
 // SetFilteredPortRoutes carries an l4lb node's FULL port-route set and the source
@@ -524,7 +533,9 @@ service DataplaneService {
     // the northbound Stats resource (get/watch).
     rpc StreamStats(google.protobuf.Empty) returns (stream ksdk.stat.StatBatch);
     // SetPortRoutes replaces an l4lb node's port routes (l4_route resource). Errors
-    // on non-l4lb nodes.
+    // on non-l4lb nodes. Routes and the port filter (SetPortFilter) share one table: a set
+    // that does not fit beside the other is an error too, but the ports it no longer has are
+    // given up, so that the other set may fit, and this one when it is sent again.
     rpc SetPortRoutes(DataplaneServiceSetPortRoutesRequest) returns (google.protobuf.Empty);
     // SetFilteredPortRoutes is SetPortRoutes for a set in which some port has a source
     // policy or is incomplete; without either the control plane calls SetPortRoutes. An RPC of its own, not
@@ -533,14 +544,15 @@ service DataplaneService {
     // routes without a policy, and for the other ports a route to 0.0.0.0, which every
     // balancer object drops. An l4lb whose balancer object predates source policies
     // closes those ports by itself and says so in the response; that is no error either.
-    // Errors on non-l4lb nodes.
+    // Errors on non-l4lb nodes, and on a set that does not fit, as SetPortRoutes.
     rpc SetFilteredPortRoutes(DataplaneServiceSetFilteredPortRoutesRequest) returns (DataplaneServiceSetFilteredPortRoutesResponse);
     // SetSourceBlocks replaces an l4lb node's source blocks (source_block
     // resource). Errors on non-l4lb nodes.
     rpc SetSourceBlocks(DataplaneServiceSetSourceBlocksRequest) returns (google.protobuf.Empty);
     // SetPortFilter replaces an l4lb node's port filter. Errors on non-l4lb
     // nodes, and on an l4lb whose balancer object predates the filter while the
-    // filter names one of its VIPs (it keeps the set and forwards every port).
+    // filter names one of its VIPs (it keeps the set and forwards every port). Of a set that
+    // does not fit it takes a part, as SetPortRoutes.
     rpc SetPortFilter(DataplaneServiceSetPortFilterRequest) returns (google.protobuf.Empty);
     // SetBgpSpeaker sets (or, without a speaker, removes) an l4lb node's BGP
     // session and its desired VIP set (bgp_speaker resource). Errors on non-l4lb

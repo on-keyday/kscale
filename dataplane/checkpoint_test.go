@@ -407,6 +407,31 @@ func TestCheckpointKeepsIncompleteRoutes(t *testing.T) {
 	if got := push(s, hooks, down); !strings.HasPrefix(got, "SetPortRoutes [tcp/22->198.51.100.2 tcp/22->198.51.100.3 tcp/8443->") {
 		t.Fatalf("with a node known to be down: %q", got)
 	}
+	// Of the destinations whose node was told, only those on a node that is waited for stay:
+	// .1 is on one that is not declared any more, .3 on one that has another address now
+	// (and is waited for by no one). .4 was recorded without its node.
+	named := func(ip, node string) *pb.PortRoute { r := route(22, ip); r.Node = node; return r }
+	hadNodes := &pb.DataplaneServiceSetFilteredPortRoutesRequest{Policies: policy, Routes: []*pb.PortRoute{
+		named("198.51.100.1", "g1"), named("198.51.100.2", "g2"), named("198.51.100.3", "g3"), route(22, "198.51.100.4"), named("198.51.100.5", "g5")}}
+	waits := partial(15)
+	waits.Incomplete[0].Nodes = []string{"g5"}
+	const waited = "SetPortRoutes [tcp/22->198.51.100.2 tcp/22->198.51.100.4 tcp/22->198.51.100.5 tcp/8443 allow"
+	push(s, hooks, hadNodes)
+	again := &restoreHooks{}
+	cp3, s3 := f.process(again)
+	cp3.markConnected()
+	for range 2 { // what was kept keeps its node
+		if got := push(s3, again, waits); !strings.HasPrefix(got, waited) {
+			t.Fatalf("after a restart, waiting for g5: %q", got)
+		}
+	}
+	push(s, hooks, hadNodes)
+	if got := push(s, hooks, waits); !strings.HasPrefix(got, waited) {
+		t.Fatalf("waiting for g5: %q", got)
+	}
+	if got := push(s, hooks, partial(15)); !strings.HasPrefix(got, waited) {
+		t.Fatalf("a control plane that names no node: %q", got)
+	}
 	done := partial(0)
 	done.Incomplete = nil
 	const only = "SetPortRoutes [tcp/22->198.51.100.2 tcp/8443 allow[203.0.113.0/24] deny[]]"

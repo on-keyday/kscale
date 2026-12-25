@@ -82,15 +82,15 @@ func TestL4RouteRequestPool(t *testing.T) {
 	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "net/g9") {
 		t.Fatalf("unresolved = %q", unresolved)
 	}
-	if inc == nil || inc.Proto != "tcp" || inc.Port != 8443 || inc.Keep != l4route.MaxNodes-3 {
-		t.Fatalf("incomplete = %v, want tcp:8443 with room for the rest of the pool", inc)
+	if inc == nil || inc.Proto != "tcp" || inc.Port != 8443 || inc.Keep != l4route.MaxNodes-3 || !reflect.DeepEqual(inc.Nodes, []string{"g9"}) || routes[0].Node != "g1" {
+		t.Fatalf("incomplete = %v, want tcp:8443 with room for the rest of the pool, for g9", inc)
 	}
 	full := fingerprint(&pb.DataplaneServiceSetFilteredPortRoutesRequest{Routes: routes})
 
 	delete(cache, "g2.net.dp.system.kscale.local") // g2 stops reporting an address
 	unresolved = nil
 	routes, inc = l4routeRequest(pool, b, cache, nil, &unresolved, nil, nil, nil)
-	if inc == nil || inc.Keep != l4route.MaxNodes-2 {
+	if inc == nil || inc.Keep != l4route.MaxNodes-2 || !reflect.DeepEqual(inc.Nodes, []string{"g2", "g9"}) {
 		t.Fatalf("incomplete without g2 = %v", inc)
 	}
 	if len(routes) != 2 || routes[0].Dest.IpAddr != "198.51.100.1" || routes[1].Dest.IpAddr != "198.51.100.3" {
@@ -570,6 +570,77 @@ func TestL4RouteStartGate(t *testing.T) {
 	web.AllowSources, web.DenySources = nil, nil
 	if why := gate.StartBlocked(again); why != "" {
 		t.Fatalf("blocked without a source policy: %s", why)
+	}
+}
+
+// TestL4RouteHoldEndsIncomplete: when the startup hold runs out with a member still
+// missing, that member is down: the set names no incomplete port, so that the l4lb drops
+// what it kept.
+func TestL4RouteHoldEndsIncomplete(t *testing.T) {
+	const lb, g1 = "lb1.l4lb.dp.system.kscale.local", "g1.net.dp.system.kscale.local"
+	stopped := uint32(consts.AppStatusInitialized)
+	b := dpbroker.New()
+	cache := l4Stats{g1: l4Batch(1), lb: {Stats: []*pbstat.Stats{{CdnAppRealtime: &pbstat.CdnAppRealtimeStat{Appstat: &stopped}}}}}
+	web := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "web", Port: "tcp:8081", Nodes: []string{"net/g1", "net/g2", "net/g3"}}
+	store := &l4Store{items: []*pbaccess.ResourceL4RouteActionGetResponseDTO{web}}
+	var sent []*pb.DataplaneServiceSetFilteredPortRoutesRequest
+	push := func(_ context.Context, _ *peer.Peer, req *pb.DataplaneServiceSetFilteredPortRoutesRequest) error {
+		sent = append(sent, req)
+		return nil
+	}
+	start := time.Unix(1000, 0)
+	now := start
+	l4routeLoop(t.Context(), store, cache, nil, b, NewStatus(), newStartupHold(start, time.Minute, func() time.Time { return now }), push, time.Hour, slog.New(slog.DiscardHandler))
+	b.Add("net", l4Peer(t, g1))
+	b.Add("l4lb", l4Peer(t, lb))
+	if len(sent) != 1 || len(sent[0].Incomplete) != 1 || !reflect.DeepEqual(sent[0].Incomplete[0].Nodes, []string{"g2", "g3"}) {
+		t.Fatalf("during the hold: %v", sent)
+	}
+	// g3 is taken out of the declaration: the l4lb is told at once not to keep it.
+	web.Nodes = web.Nodes[:2]
+	store.onChange()
+	if len(sent) != 2 || len(sent[1].Incomplete) != 1 || !reflect.DeepEqual(sent[1].Incomplete[0].Nodes, []string{"g2"}) {
+		t.Fatalf("a member taken out during the hold: %v", sent)
+	}
+	now = start.Add(time.Minute)
+	store.onChange()
+	if len(sent) != 3 || len(sent[2].Routes) != 1 || len(sent[2].Incomplete) != 0 {
+		t.Fatalf("after the hold: %v", sent)
+	}
+}
+
+// awayDrained is a Readiness that judges nothing but that sel is in maintenance.
+type awayDrained struct{ sel string }
+
+func (awayDrained) PortState(netip.Addr, string, uint16) (l4route.PortState, string) {
+	return l4route.PortReady, ""
+}
+func (awayDrained) LastPool(string, uint16) []netip.Addr     { return nil }
+func (awayDrained) Resolved(string, l4route.Member) string   { return "" }
+func (awayDrained) Unresolved(string) (l4route.Member, bool) { return l4route.Member{}, false }
+func (d awayDrained) Drained(sel string) bool                { return sel == d.sel }
+
+// TestIncompleteLeavesOutDrainedAway: a node in maintenance that is not connected is not
+// waited for while another member serves, although a third one is missing. With none that
+// serves it may be the one that does.
+func TestIncompleteLeavesOutDrainedAway(t *testing.T) {
+	const g1 = "g1.net.dp.system.kscale.local"
+	b := dpbroker.New()
+	it := &pbaccess.ResourceL4RouteActionGetResponseDTO{Name: "web", Port: "tcp:8081", Nodes: []string{"net/g1", "net/g2", "net/g3"}}
+	nodes := func() []string {
+		var unresolved, missing []string
+		_, inc := l4routeRequest(it, b, l4Stats{g1: l4Batch(1)}, awayDrained{"net/g2"}, &unresolved, &missing, nil, nil)
+		if inc == nil {
+			t.Fatal("no incomplete port")
+		}
+		return inc.Nodes
+	}
+	if got := nodes(); !reflect.DeepEqual(got, []string{"g1", "g3", "g2"}) {
+		t.Errorf("no node resolves: waits for %q", got)
+	}
+	b.Add("net", l4Peer(t, g1))
+	if got := nodes(); !reflect.DeepEqual(got, []string{"g3"}) {
+		t.Errorf("g1 serves: waits for %q, want g3 only", got)
 	}
 }
 

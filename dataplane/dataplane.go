@@ -806,6 +806,7 @@ type PortRoute struct {
 	Proto string // "tcp" | "udp"
 	Port  uint16
 	Dest  stat.DestEntry
+	Node  string // the machine Dest is on; "": not told
 }
 
 // SourcePolicy says which sources may send to one (proto, port) of the VIPs: none in
@@ -821,6 +822,26 @@ type SourcePolicy struct {
 // a source policy are not programmed, for the balancer cannot enforce it: it drops what
 // is sent to those ports.
 var ErrSourcePolicyWithheld = errors.New("the routes with a source policy are withheld")
+
+// PortTableFullError: SetPortRoutes or SetPortFilter did not take the pushed set, for it
+// does not fit the port table together with the other set as it is now. The l4lb has taken
+// what adds no port to the table, and that is in Routes and Policies, or in Filter: the
+// ports that the pushed set takes away are gone, which makes room for the other set. The
+// two are pushed on their own, and a change of many ports in both would otherwise not fit
+// in either order. Err also has what the driver says of the part, if it could not program
+// it. To the control plane it is an error like any other: it pushes the set again.
+type PortTableFullError struct {
+	Err      error
+	Routes   []PortRoute
+	Policies []SourcePolicy
+	Filter   []PortFilterVIP
+}
+
+func (e *PortTableFullError) Error() string {
+	return e.Err.Error() + "; only what adds no port was taken, the rest waits for the next push"
+}
+
+func (e *PortTableFullError) Unwrap() error { return e.Err }
 
 // portRouteSetter is the optional l4lb capability behind SetPortRoutes and
 // SetFilteredPortRoutes.
@@ -875,7 +896,8 @@ func (s *dpService) SetFilteredPortRoutes(ctx context.Context, req *pb.Dataplane
 }
 
 // setPortRoutes applies and records the set. withheld (an ErrSourcePolicyWithheld) says
-// that the routes with a policy are not programmed.
+// that the routes with a policy are not programmed. Of a set that does not fit
+// (PortTableFullError) it records what was taken, and returns the error.
 func (s *dpService) setPortRoutes(pushed []*pb.PortRoute, policies []SourcePolicy, incomplete []*pb.IncompletePort) (withheld, err error) {
 	setter, ok := s.hooks.(portRouteSetter)
 	if !ok {
@@ -897,8 +919,10 @@ func (s *dpService) setPortRoutes(pushed []*pb.PortRoute, policies []SourcePolic
 			Proto: r.Proto,
 			Port:  uint16(r.Port),
 			Dest:  stat.DestEntry{IPAddr: ip, HardwareAddr: net.HardwareAddr(r.Dest.HardwareAddr)},
+			Node:  r.Node,
 		})
 	}
+	var full *PortTableFullError
 	// Withheld routes are a set in force like any other: the checkpoint must have it, or
 	// a restart would restore the set before it, with the port open.
 	err = s.apply(fieldPortRoutes, func() error {
@@ -906,13 +930,19 @@ func (s *dpService) setPortRoutes(pushed []*pb.PortRoute, policies []SourcePolic
 			routes = s.cp.keepRoutesLocked(routes, incomplete)
 		}
 		err := setter.SetPortRoutes(routes, policies)
-		if errors.Is(err, ErrSourcePolicyWithheld) {
+		switch {
+		case errors.As(err, &full): // first: it can wrap ErrSourcePolicyWithheld
+			routes, policies, err = full.Routes, full.Policies, nil
+		case errors.Is(err, ErrSourcePolicyWithheld):
 			withheld, err = err, nil
 		}
 		return err
 	}, func(c *AppliedConfig) {
 		c.setPortRoutes(routes, policies)
 	})
+	if err == nil && full != nil {
+		err = full
+	}
 	return withheld, err
 }
 
@@ -998,12 +1028,22 @@ func (s *dpService) SetPortFilter(ctx context.Context, req *pb.DataplaneServiceS
 		}
 		vips = append(vips, PortFilterVIP{VIP: vip, Ports: ports})
 	}
-	err := s.apply(fieldPortFilter, func() error { return setter.SetPortFilter(vips) }, func(c *AppliedConfig) {
+	var full *PortTableFullError
+	err := s.apply(fieldPortFilter, func() error {
+		err := setter.SetPortFilter(vips)
+		if errors.As(err, &full) { // recorded: what was taken
+			vips, err = full.Filter, nil
+		}
+		return err
+	}, func(c *AppliedConfig) {
 		out := append([]PortFilterVIP{}, vips...)
 		c.PortFilter = &out
 	})
 	if err != nil {
 		return nil, err
+	}
+	if full != nil {
+		return nil, full
 	}
 	return &wkt.Empty{}, nil
 }

@@ -50,6 +50,11 @@ type PortFilterVips interface {
 // started on its own (node start force=true overrides, as for any error). The
 // whole loop runs under one lock, so its pushes never overlap.
 func PortFilter(ctx context.Context, vips PortFilterVips, acls OpenPortDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
+	portFilterLoop(ctx, vips, acls, broker, status, logger, tick, l4routePushTimeout)
+}
+
+// portFilterLoop is PortFilter with the bound of one push.
+func portFilterLoop(ctx context.Context, vips PortFilterVips, acls OpenPortDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick, pushTimeout time.Duration) {
 	var mu sync.Mutex
 	pushed := map[string]string{} // l4lb CN -> fingerprint of the last successful push
 	var lastProblems string
@@ -74,7 +79,7 @@ func PortFilter(ctx context.Context, vips PortFilterVips, acls OpenPortDesired, 
 			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 			// Bounded: an apply of open_port, net_service or connector waits for this with
 			// the lock those of l4_route and vip need too.
-			pctx, cancel := context.WithTimeout(ctx, l4routePushTimeout)
+			pctx, cancel := context.WithTimeout(ctx, pushTimeout)
 			_, err := c.SetPortFilter(pctx, req)
 			cancel()
 			if err != nil && len(req.Vips) == 0 && isUnimplemented(err) {

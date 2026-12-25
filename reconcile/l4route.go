@@ -78,10 +78,12 @@ type L4RouteDesired interface {
 // not run gets the sets of the hold too, for node_run is about to start it: started
 // without one, it would send every routed port to the consistent hash, and those with a
 // source policy from every source. Such a set names the ports that miss a member
-// (Incomplete), for which the agent keeps the destinations its checkpoint has (it has
-// none with --restore-after 0), except those of members that resolve and are left out: a
+// (Incomplete) and the machines it waits for, for which the agent keeps the destinations its
+// checkpoint has there (it has none with --restore-after 0): a
 // stopped l4lb, or one whose agent restarted, then starts with the pools it had and not
-// only with what resolves. Waiting instead would leave an l4lb that booted without any
+// only with what resolves. A node without an expected_node that is in a pool only by its
+// container is not known yet, so not waited for: it is back in the pool when it connects.
+// Waiting instead would leave an l4lb that booted without any
 // VIP for as long as one member is missing. The first set after the hold names none and
 // replaces what was kept.
 func L4Route(ctx context.Context, store L4RouteDesired, cache l4route.StatSource, ready *PortReadiness, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger) *L4RouteGate {
@@ -461,13 +463,13 @@ func loadedObjects(batch *pbstat.StatBatch) string {
 func fingerprint(req *pb.DataplaneServiceSetFilteredPortRoutesRequest) string {
 	var b strings.Builder
 	for _, r := range req.Routes {
-		fmt.Fprintf(&b, "%s:%d>%s/%x;", r.Proto, r.Port, r.Dest.IpAddr, r.Dest.HardwareAddr)
+		fmt.Fprintf(&b, "%s:%d>%s/%x@%s;", r.Proto, r.Port, r.Dest.IpAddr, r.Dest.HardwareAddr, r.Node)
 	}
 	for _, p := range req.Policies {
 		fmt.Fprintf(&b, "%s:%d allow%q deny%q;", p.Proto, p.Port, p.Allow, p.Deny)
 	}
 	for _, p := range req.Incomplete {
-		fmt.Fprintf(&b, "%s:%d keep%d drop%q;", p.Proto, p.Port, p.Keep, p.Drop)
+		fmt.Fprintf(&b, "%s:%d keep%d drop%q nodes%q;", p.Proto, p.Port, p.Keep, p.Drop, p.Nodes)
 	}
 	return b.String()
 }
@@ -496,7 +498,7 @@ func l4routePolicy(it *pbaccess.ResourceL4RouteActionGetResponseDTO) (*pb.PortSo
 // it may be the one that serves. Those in maintenance that stay are added to kept.
 // incomplete, nil if there is none, says that a member is left out because its address is
 // not known (one of missing, but not of unknown readiness), how many more the pool takes,
-// and which addresses the l4lb must not keep.
+// on which machines those members are, and which addresses the l4lb must not keep.
 func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dpbroker.Broker, cache l4route.StatSource, ready l4route.Readiness, unresolved, missing, notReady *[]string, kept poolDrainNotes) (routes []*pb.PortRoute, incomplete *pb.IncompletePort) {
 	t, err := l4route.Resolve(it, broker, cache, ready)
 	for _, u := range t.Unresolved {
@@ -506,20 +508,24 @@ func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dp
 			*missing = append(*missing, m)
 		}
 	}
-	away := len(t.Unresolved) > 0
+	away := slices.Clone(t.Unresolved) // "<selector>: <reason>"
 	if missing != nil {
 		for _, u := range t.Unknown {
 			*missing = append(*missing, fmt.Sprintf("%s (%s): %s", it.Name, it.Port, u))
 		}
 		if err != nil || t.FailOpen {
-			away = away || len(t.DrainedAway) > 0
+			away = append(away, t.DrainedAway...)
 			for _, u := range t.DrainedAway {
 				*missing = append(*missing, fmt.Sprintf("%s (%s): %s", it.Name, it.Port, u))
 			}
 		}
 	}
-	if room := l4route.MaxNodes - len(t.Members); away && room > 0 {
+	if room := l4route.MaxNodes - len(t.Members); len(away) > 0 && room > 0 {
 		incomplete = &pb.IncompletePort{Proto: t.Proto, Port: uint32(t.Port), Keep: uint32(room)}
+		for _, u := range away {
+			sel, _, _ := strings.Cut(u, ": ")
+			incomplete.Nodes = append(incomplete.Nodes, l4route.Machine(sel))
+		}
 		for _, a := range t.LeftOut {
 			incomplete.Drop = append(incomplete.Drop, a.String())
 		}
@@ -542,6 +548,7 @@ func l4routeRequest(it *pbaccess.ResourceL4RouteActionGetResponseDTO, broker *dp
 			Proto: t.Proto,
 			Port:  uint32(t.Port),
 			Dest:  &pb.Destination{IpAddr: m.Dest.IPAddr.String(), HardwareAddr: m.Dest.HardwareAddr},
+			Node:  l4route.Machine(m.Node),
 		})
 	}
 	return out, incomplete

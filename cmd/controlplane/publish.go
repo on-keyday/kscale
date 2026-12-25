@@ -1,9 +1,46 @@
 package main
 
 import (
+	"sync"
+
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/reconcile"
+	"github.com/on-keyday/kscale/service/connector"
+	"github.com/on-keyday/kscale/service/l4route"
 	"github.com/on-keyday/kscale/service/netservice"
+	"github.com/on-keyday/kscale/service/openport"
+	"github.com/on-keyday/kscale/service/vip"
 )
+
+// sharePortTable makes the applies of the five resources, which are over stores, check
+// what they put together in the l4lbs' port table, under one lock: each checks the
+// others' stores before it stores, and two at once could both pass.
+func sharePortTable(stores *desiredStores, openPorts *openport.Service, l4Routes *l4route.Service, netServices *netservice.Service, connectors *connector.Service, vips *vip.Handlers) {
+	lock := &sync.Mutex{}
+	openPorts.Lock, l4Routes.Lock, netServices.Lock, connectors.Lock, vips.Lock = lock, lock, lock, lock, lock
+	claimed := func() []*pbaccess.ResourceL4RouteActionGetResponseDTO {
+		return netservice.Claims(stores.netService.Desired())
+	}
+	table := func() l4route.PortTable {
+		return l4route.PortTable{
+			Routes: append(claimed(), stores.l4Route.Desired()...),
+			ACLs:   stores.openPort.Desired(), Filtered: stores.vip.Filtered(),
+		}
+	}
+	l4Routes.Claimed, l4Routes.Table, netServices.Table = claimed, table, table
+	openPorts.CheckTable = func(after []*pbaccess.ResourceOpenPortActionGetResponseDTO) error {
+		before := table()
+		t := before
+		t.ACLs = after
+		return t.Check(before)
+	}
+	vips.CheckTable = func() error {
+		before := table()
+		t := before
+		t.Filtered = true
+		return t.Check(before)
+	}
+}
 
 // publishSources is what the open_port loop (acls) and the l4_route loop (routes) read:
 // their own resource with the net_services and connectors merged in. A connector's

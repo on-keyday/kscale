@@ -207,3 +207,41 @@ func TestPortFilterOldAgent(t *testing.T) {
 		t.Fatal("a filter the old agent cannot enforce was confirmed")
 	}
 }
+
+// silentL4lb never answers SetPortFilter.
+type silentL4lb struct {
+	pb.UnimplementedDataplaneServiceServer
+	end chan struct{}
+}
+
+func (f *silentL4lb) SetPortFilter(context.Context, *pb.DataplaneServiceSetPortFilterRequest) (*wkt.Empty, error) {
+	<-f.end
+	return nil, fmt.Errorf("the test is over")
+}
+
+// TestPortFilterPushIsBounded: an l4lb that does not answer holds up an apply only for the
+// time of one push, and the apply reports it.
+func TestPortFilterPushIsBounded(t *testing.T) {
+	ctx := t.Context()
+	b := dpbroker.New()
+	stuck := &silentL4lb{end: make(chan struct{})}
+	status := NewStatus()
+	vipStore := vip.NewStore()
+	vips := &vip.Handlers{Store: vipStore, ConfirmPush: func(gen uint64) error { return status.ResourceErrorSince(PortFilterResource, gen) }}
+	portFilterLoop(ctx, vipStore, openport.New(), b, status, slog.New(slog.DiscardHandler), time.Hour, 50*time.Millisecond)
+	serveL4lb(t, b, "s1.l4lb.dp.system.kscale.local", stuck)
+	t.Cleanup(func() { close(stuck.end) }) // before serveL4lb's own, which waits for the call
+	done := make(chan error, 1)
+	go func() {
+		_, err := vips.Apply(ctx, &pbaccess.ResourceVipActionApplyArgsDTO{Vip: "192.0.2.10", PortFilter: true})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("vip apply succeeded although the l4lb did not answer")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("vip apply still waits for an l4lb that does not answer")
+	}
+}

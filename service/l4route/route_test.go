@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -383,14 +384,14 @@ func TestResolveReadiness(t *testing.T) {
 		if strings.Join(got, " ") != strings.Join(c.members, " ") || len(tg.NotReady) != c.notReady || tg.FailOpen != c.failOpen || len(tg.Unknown) != c.unknown {
 			t.Errorf("%s: %+v", c.name, tg)
 		}
-		resolved := 0
-		for _, n := range c.nodes {
-			if n != "net/g5" {
-				resolved++
+		var leftOut []netip.Addr
+		for sel, m := range map[string]struct{ cn, addr string }{"net/g1": {g1, "198.51.100.1"}, "net/g2": {g2, "198.51.100.2"}} {
+			if slices.Contains(c.nodes, sel) && !slices.Contains(c.members, m.cn) {
+				leftOut = append(leftOut, netip.MustParseAddr(m.addr))
 			}
 		}
-		if len(tg.LeftOut) != resolved-len(tg.Members) {
-			t.Errorf("%s: LeftOut %v beside the members %v", c.name, tg.LeftOut, got)
+		if !slices.Equal(tg.LeftOut, leftOut) { // never more than one of the two
+			t.Errorf("%s: LeftOut %v beside the members %v, want %v", c.name, tg.LeftOut, got, leftOut)
 		}
 	}
 }

@@ -8282,6 +8282,7 @@ type PortRoute struct {
 	Proto string       `json:"proto,omitempty"`
 	Port  uint32       `json:"port,omitempty"`
 	Dest  *Destination `json:"dest,omitempty"`
+	Node  string       `json:"node,omitempty"`
 }
 
 func (p *PortRoute) Read(data io.Reader) error {
@@ -8316,6 +8317,12 @@ func (p *PortRoute) Read(data io.Reader) error {
 			if err := p.Dest.Decode((*val)); err != nil {
 				return err
 			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -8354,6 +8361,12 @@ func (p *PortRoute) ReadBuffer(data *bytes.Reader) error {
 			if err := p.Dest.Decode((*val)); err != nil {
 				return err
 			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -8389,6 +8402,12 @@ func (p *PortRoute) Decode(data []byte) error {
 			if err := p.Dest.Decode((*val)); err != nil {
 				return err
 			}
+		case 4:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Node unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			p.Node = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 		default:
 			// skip unknown
 		}
@@ -8433,6 +8452,15 @@ func (p *PortRoute) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(4)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *PortRoute) EncodeBuffer(w *bytes.Buffer) error {
@@ -8467,6 +8495,15 @@ func (p *PortRoute) EncodeBuffer(w *bytes.Buffer) error {
 			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
 			field.SetValueData(mBuf)
 		}
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -8509,6 +8546,17 @@ func (p *PortRoute) Append(w []byte) ([]byte, error) {
 			field.SetLength(wire.Varint{Value: uint64(len(mBuf))})
 			field.SetValueData(mBuf)
 		}
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(4)
+	if len(p.Node) > 0 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(p.Node))})
+		field.SetValueData([]byte(p.Node))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
@@ -8961,6 +9009,7 @@ type IncompletePort struct {
 	Port  uint32   `json:"port,omitempty"`
 	Keep  uint32   `json:"keep,omitempty"`
 	Drop  []string `json:"drop,omitempty"`
+	Nodes []string `json:"nodes,omitempty"`
 }
 
 func (p *IncompletePort) Read(data io.Reader) error {
@@ -9001,6 +9050,16 @@ func (p *IncompletePort) Read(data io.Reader) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Drop = append(p.Drop, tmp)
+			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Nodes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Nodes = append(p.Nodes, tmp)
 			}
 		default:
 			// skip unknown
@@ -9047,6 +9106,16 @@ func (p *IncompletePort) ReadBuffer(data *bytes.Reader) error {
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Drop = append(p.Drop, tmp)
 			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Nodes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Nodes = append(p.Nodes, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -9088,6 +9157,16 @@ func (p *IncompletePort) Decode(data []byte) error {
 				var tmp string
 				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
 				p.Drop = append(p.Drop, tmp)
+			}
+		case 5:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Nodes unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Nodes = append(p.Nodes, tmp)
 			}
 		default:
 			// skip unknown
@@ -9133,6 +9212,15 @@ func (p *IncompletePort) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.Nodes {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *IncompletePort) EncodeBuffer(w *bytes.Buffer) error {
@@ -9164,6 +9252,15 @@ func (p *IncompletePort) EncodeBuffer(w *bytes.Buffer) error {
 	}
 	field.Tag.SetNumber(4)
 	for _, v := range p.Drop {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.Nodes {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
@@ -9208,6 +9305,17 @@ func (p *IncompletePort) Append(w []byte) ([]byte, error) {
 	}
 	field.Tag.SetNumber(4)
 	for _, v := range p.Drop {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	for _, v := range p.Nodes {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(v))})
 		field.SetValueData([]byte(v))
