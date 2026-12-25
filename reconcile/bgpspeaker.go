@@ -45,93 +45,152 @@ type BgpVipSource interface {
 // they stand in for the rest (bgpDrain). A failed push is recorded as the node's
 // "bgp_speaker" status, which apply returns (ConfirmPush). An l4lb whose agent predates
 // SetBgpSpeaker starts all the same (startableError): it announces nothing itself, and
-// serves what reaches it by another way. The loop runs under one
-// lock, so its pushes never overlap.
+// serves what reaches it by another way. Pushes to one node run one
+// at a time (pushQueue), those to different nodes side by side: one that does not
+// answer holds up no other, nor another's connect.
 func BgpSpeakers(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSource, drains *NodeDrains, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger, tick time.Duration) {
 	bgpSpeakersLoop(ctx, store, vips, newBgpDrain(drains, startupGrace, time.Now), broker, status, logger, tick)
 }
 
 func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSource, drain *bgpDrain, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
-	var mu sync.Mutex
-	pushed := map[string]string{} // l4lb CN -> fingerprint of the last successful push
+	var mu sync.Mutex                 // of pushed, running and drain; not held during a push
+	pushed := map[*peer.Peer]string{} // fingerprint of the last successful push
+	running := map[*peer.Peer]bool{}  // a tick must not queue a second push behind one of these
 
-	reconcile := func() {
-		mu.Lock()
-		defer mu.Unlock()
-		gen := store.Generation() // before Desired(): the push includes every change up to gen
-		items := store.Desired()
+	// next is the request p is to get now and what it tells p. With wait that is not
+	// known yet. Caller holds mu.
+	next := func(p *peer.Peer, l4lbs []string) (req *pb.DataplaneServiceSetBgpSpeakerRequest, told bgpTold, vipCount int, wait bool) {
 		var vipList []string
 		for _, v := range vips.Desired() {
 			vipList = append(vipList, v.Vip)
 		}
-		peers := broker.List("l4lb")
-		var l4lbs []string
-		for _, p := range peers {
-			l4lbs = append(l4lbs, p.CommonName())
-		}
-		for _, p := range peers {
-			cn := p.CommonName()
-			req := bgpSpeakerRequest(items, vipList, func(sel string) int { return broker.MatchSpecificity(sel, "l4lb", p) })
-			told := bgpTold{}
-			if req.Speaker != nil {
-				withdraw, keep, wait := drain.decide(cn, l4lbs, vipList)
-				if wait && !req.Speaker.Drain {
-					continue // evaluated again on the next tick, change or connect
-				}
-				if req.Speaker.Drain = req.Speaker.Drain || withdraw; !req.Speaker.Drain {
-					told.why = bgpAnnounce
-					if drain.drains.Drained(cn) {
-						told.kept, told.partly = keep, len(keep) < len(vipList)
-						req.Vips = keep
-					}
+		cn := p.CommonName()
+		req = bgpSpeakerRequest(store.Desired(), vipList, func(sel string) int { return broker.MatchSpecificity(sel, "l4lb", p) })
+		if req.Speaker != nil {
+			withdraw, keep, wait := drain.decide(cn, l4lbs, vipList)
+			if wait && !req.Speaker.Drain {
+				return nil, bgpTold{}, 0, true
+			}
+			if req.Speaker.Drain = req.Speaker.Drain || withdraw; !req.Speaker.Drain {
+				told.why = bgpAnnounce
+				if drain.drains.Drained(cn) {
+					told.kept, told.partly = keep, len(keep) < len(vipList)
+					req.Vips = keep
 				}
 			}
-			fp := bgpSpeakerFingerprint(req)
-			if last, ok := pushed[cn]; ok && last == fp {
-				drain.drains.setBgp(cn, told) // the same push, but the maintenance may be new
-				continue
-			}
-			drain.drains.setBgp(cn, bgpTold{why: bgpNotTold})
-			c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
-			pctx, cancel := context.WithTimeout(ctx, bgpSpeakerPushTimeout)
-			_, err := c.SetBgpSpeaker(pctx, req)
-			cancel()
-			if req.Speaker == nil && isUnimplemented(err) {
-				// An agent older than this control plane, and nothing to run on
-				// it: not an error (it runs no speaker either way).
-				err = nil
-			}
-			err = startableIfOlder(err)
-			status.Record("bgp_speaker", cn, gen, time.Now(), err)
-			if err != nil {
-				delete(pushed, cn) // retried on the next tick
-				logger.Error("reconcile bgp_speaker: SetBgpSpeaker failed", "node", cn, "error", err)
-				continue
-			}
-			pushed[cn] = fp
-			drain.drains.setBgp(cn, told)
-			if req.Speaker != nil {
-				logger.Info("reconcile bgp_speaker: pushed", "node", cn, "peer", req.Speaker.Peer, "med", req.Speaker.Med, "drain", req.Speaker.Drain, "vips", len(req.Vips), "vips_withdrawn_for_drain", len(vipList)-len(req.Vips))
-			}
 		}
+		return req, told, len(vipList), false
 	}
 
-	store.OnChange(reconcile)
-	drain.drains.OnChange(reconcile)
+	q := newPushQueue("bgp_speaker", status, store.Generation, func(_ string, p *peer.Peer) {
+		cn := p.CommonName()
+		mu.Lock()
+		defer mu.Unlock()
+		peers := broker.List("l4lb")
+		if !slices.Contains(peers, p) {
+			return // gone, or the node has a new connection: what is recorded by its name is about that one
+		}
+		var l4lbs []string
+		for _, o := range peers {
+			l4lbs = append(l4lbs, o.CommonName())
+		}
+		gen := store.Generation() // before Desired(): the push includes every change up to gen
+		req, told, vipCount, wait := next(p, l4lbs)
+		if wait {
+			return // evaluated again on the next tick or change
+		}
+		fp := bgpSpeakerFingerprint(req)
+		if last, ok := pushed[p]; ok && last == fp {
+			drain.drains.setBgp(cn, told) // the same push, but the maintenance may be new
+			return
+		}
+		drain.drains.setBgp(cn, bgpTold{why: bgpNotTold})
+		running[p] = true
+		defer delete(running, p)
+		err := func() error {
+			mu.Unlock()
+			defer mu.Lock()
+			pctx, cancel := context.WithTimeout(ctx, bgpSpeakerPushTimeout)
+			defer cancel()
+			_, err := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger)).SetBgpSpeaker(pctx, req)
+			return err
+		}()
+		if req.Speaker == nil && isUnimplemented(err) {
+			// An agent older than this control plane, and nothing to run on
+			// it: not an error (it runs no speaker either way).
+			err = nil
+		}
+		err = startableIfOlder(err)
+		if err != nil {
+			delete(pushed, p) // retried on the next tick
+			logger.Error("reconcile bgp_speaker: SetBgpSpeaker failed", "node", cn, "error", err)
+		}
+		if !slices.Contains(broker.List("l4lb"), p) {
+			return // as above: a late outcome must not replace the new connection's
+		}
+		status.Record("bgp_speaker", cn, gen, time.Now(), err)
+		if err != nil {
+			return
+		}
+		pushed[p] = fp
+		drain.drains.setBgp(cn, told)
+		if req.Speaker != nil {
+			logger.Info("reconcile bgp_speaker: pushed", "node", cn, "peer", req.Speaker.Peer, "med", req.Speaker.Med, "drain", req.Speaker.Drain, "vips", len(req.Vips), "vips_withdrawn_for_drain", vipCount-len(req.Vips))
+		}
+	})
+
+	// pushAll converges every l4lb and returns when each push has ended, also on a
+	// connection that replaced one meanwhile: an apply answers with the outcomes.
+	pushAll := func() {
+		done := map[*peer.Peer]bool{}
+		for again := true; again; {
+			again = false
+			var wg sync.WaitGroup
+			for _, p := range broker.List("l4lb") {
+				if done[p] {
+					continue
+				}
+				done[p], again = true, true
+				wg.Add(1)
+				safe.Go(logger, "bgp_speaker-push", func() {
+					defer wg.Done()
+					q.Push("l4lb", p)
+				})
+			}
+			wg.Wait()
+		}
+	}
+	store.OnChange(pushAll)
+	drain.drains.OnChange(pushAll)
 	// A VIP apply / delete must not wait for these pushes (the UpdateVip loop
 	// pushes asynchronously too); a bgp_speaker apply does, so ConfirmPush sees
 	// its result.
-	vips.OnChange(func() { safe.Go(logger, "bgp_speaker-vips", reconcile) })
+	vips.OnChange(func() { safe.Go(logger, "bgp_speaker-vips", pushAll) })
 	broker.OnConnect(func(dpType string, p *peer.Peer) {
 		if dpType != "l4lb" {
 			return
 		}
 		mu.Lock()
-		delete(pushed, p.CommonName()) // a reconnected l4lb may have restarted: push again
-		drain.drains.setBgp(p.CommonName(), bgpTold{why: bgpNotTold})
+		if slices.Contains(broker.List("l4lb"), p) {
+			drain.drains.setBgp(p.CommonName(), bgpTold{why: bgpNotTold}) // it may have restarted
+		}
 		mu.Unlock()
-		reconcile()
+		q.Push(dpType, p) // the others do not depend on it before it has reported: the tick sees to them
 	})
+	tickPass := func() {
+		peers := broker.List("l4lb")
+		mu.Lock()
+		for p := range pushed {
+			if !slices.Contains(peers, p) {
+				delete(pushed, p)
+			}
+		}
+		peers = slices.DeleteFunc(slices.Clone(peers), func(p *peer.Peer) bool { return running[p] })
+		mu.Unlock()
+		for _, p := range peers {
+			safe.Go(logger, "bgp_speaker-push", func() { q.Push("l4lb", p) })
+		}
+	}
 	safe.Go(logger, "bgp_speaker", func() {
 		t := time.NewTicker(tick)
 		defer t.Stop()
@@ -140,13 +199,14 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				reconcile()
+				tickPass()
 			}
 		}
 	})
 }
 
-// bgpSpeakerPushTimeout bounds one push, so a stuck l4lb cannot hold the loop.
+// bgpSpeakerPushTimeout bounds one push, so a stuck l4lb cannot hold up an apply
+// for long.
 const bgpSpeakerPushTimeout = 15 * time.Second
 
 // bgpSpeakerRequest is the push for one node: the most specific entry by

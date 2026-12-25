@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/protobuf/wkt"
+	"github.com/on-keyday/kscale/rpc"
 	"github.com/on-keyday/kscale/service/bgpspeaker"
 	"github.com/on-keyday/kscale/service/vip"
 )
@@ -312,4 +314,160 @@ func TestBgpSpeakerRequestTieBreak(t *testing.T) {
 			t.Fatalf("order %s,%s: picked %+v", items[0].Node, items[1].Node, req.Speaker)
 		}
 	}
+}
+
+// stuckBgp is an l4lb that answers no push before release has its answer.
+type stuckBgp struct {
+	pb.UnimplementedDataplaneServiceServer
+	entered chan struct{}
+	release chan error
+}
+
+func (f *stuckBgp) SetBgpSpeaker(context.Context, *pb.DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
+	f.entered <- struct{}{}
+	return &wkt.Empty{}, <-f.release
+}
+
+// TestBgpSpeakersStuckNode: an l4lb that does not answer holds up neither the connect of
+// another one nor its pushes, on a change or a tick; and once it has reconnected, the late
+// failure of the push on its old connection is not taken for the new one's.
+func TestBgpSpeakersStuckNode(t *testing.T) {
+	const s1, s2 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local"
+	b, status := dpbroker.New(), NewStatus()
+	stuck := &stuckBgp{entered: make(chan struct{}, 8), release: make(chan error, 1)}
+	serveL4lb(t, b, s1, stuck)
+	vips := &vip.Handlers{Store: vip.NewStore()}
+	failed := make(chan struct{}, 8)
+	logger := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		if strings.Contains(string(p), "SetBgpSpeaker failed") && strings.Contains(string(p), "node="+s1) {
+			failed <- struct{}{}
+		}
+		return len(p), nil
+	}), nil))
+	BgpSpeakers(t.Context(), bgpspeaker.New(), vips.Store, nil, b, status, 0, logger, 50*time.Millisecond)
+	apply := func(v string) {
+		t.Helper()
+		if _, err := vips.Apply(t.Context(), &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("203.0.113.10")
+	<-stuck.entered
+
+	start := time.Now()
+	node2 := &bgpL4lb{}
+	serveL4lb(t, b, s2, node2) // returns when every connect callback has
+	if node2.count() != 1 {
+		t.Fatalf("%d pushes when the connect was over, want 1", node2.count())
+	}
+	apply("203.0.113.11")
+	for node2.last() != "none vips=203.0.113.10,203.0.113.11" {
+		if time.Since(start) > bgpSpeakerPushTimeout/2 {
+			t.Fatalf("held up by the other node: last push %q", node2.last())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if took := time.Since(start); took > bgpSpeakerPushTimeout/2 {
+		t.Fatalf("held up by the other node for %v", took)
+	}
+
+	refusing := &refusingBgp{}
+	serveL4lb(t, b, "s3.l4lb.dp.system.kscale.local", refusing)
+	for refusing.calls.Load() < 3 { // its connect, then ticks
+		if time.Since(start) > bgpSpeakerPushTimeout/2 {
+			t.Fatal("the ticks are held up by the other node")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	again := &bgpL4lb{}
+	serveL4lb(t, b, s1, again)
+	if again.count() != 1 {
+		t.Fatalf("%d pushes on the new connection, want 1", again.count())
+	}
+	stuck.release <- fmt.Errorf("refused")
+	<-failed
+	time.Sleep(200 * time.Millisecond) // the rest of that push, and several ticks
+	if err := status.NodeError("bgp_speaker", s1); err != nil {
+		t.Fatalf("the old connection's failure is the node's status: %v", err)
+	}
+	if again.count() != 1 || node2.count() != 2 {
+		t.Fatalf("unchanged requests were pushed again: %d and %d pushes", again.count(), node2.count())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// TestBgpSpeakersOldAgent: an agent from before SetBgpSpeaker is in no error while no
+// session is declared for it, and in one while one is. A failed push is tried again.
+func TestBgpSpeakersOldAgent(t *testing.T) {
+	const s1, s2 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local"
+	b, status, store := dpbroker.New(), NewStatus(), bgpspeaker.New()
+	BgpSpeakers(t.Context(), store, vip.NewStore(), nil, b, status, 0, slog.New(slog.DiscardHandler), 20*time.Millisecond)
+	servePeer(t, b, "l4lb", s1, func(*rpc.RPCManager) {}) // no method registered: Unimplemented
+	if e, ok := status.Get("bgp_speaker", s1); !ok || !e.OK {
+		t.Fatalf("nothing declared: %+v (recorded %v)", e, ok)
+	}
+	refusing := &refusingBgp{}
+	serveL4lb(t, b, s2, refusing)
+	if err := status.NodeError("bgp_speaker", s2); err == nil {
+		t.Fatal("nothing declared, and another error than Unimplemented: not recorded")
+	}
+	for deadline := time.Now().Add(5 * time.Second); refusing.calls.Load() < 3; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a failed push was not tried again")
+		}
+	}
+	if _, err := (&bgpspeaker.Service{Handlers: store}).Apply(t.Context(), &pbaccess.ResourceBgpSpeakerActionApplyArgsDTO{Node: "s1", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496}); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.NodeError("bgp_speaker", s1); err == nil || !strings.Contains(err.Error(), "Unimplemented") {
+		t.Fatalf("a session the agent cannot run: %v", err)
+	}
+}
+
+// refusingBgp is an l4lb that refuses every push.
+type refusingBgp struct {
+	pb.UnimplementedDataplaneServiceServer
+	calls atomic.Int32
+}
+
+func (f *refusingBgp) SetBgpSpeaker(context.Context, *pb.DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
+	f.calls.Add(1)
+	return nil, fmt.Errorf("refused")
+}
+
+// TestBgpSpeakersApplyOverReconnect: an apply during which a node reconnects answers with
+// the outcome of the push on the new connection.
+func TestBgpSpeakersApplyOverReconnect(t *testing.T) {
+	const s1 = "s1.l4lb.dp.system.kscale.local"
+	b, status, store := dpbroker.New(), NewStatus(), bgpspeaker.New()
+	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("bgp_speaker", gen) }
+	old := &stuckBgp{entered: make(chan struct{}, 1), release: make(chan error, 1)}
+	serveL4lb(t, b, s1, old)
+	BgpSpeakers(t.Context(), store, vip.NewStore(), nil, b, status, 0, slog.New(slog.DiscardHandler), time.Hour)
+	applied := make(chan error, 1)
+	go func() {
+		_, err := (&bgpspeaker.Service{Handlers: store}).Apply(t.Context(), &pbaccess.ResourceBgpSpeakerActionApplyArgsDTO{Node: "s1", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496})
+		applied <- err
+	}()
+	<-old.entered
+	next := &stuckBgp{entered: make(chan struct{}, 2), release: make(chan error, 2)}
+	connected := make(chan struct{})
+	go func() { defer close(connected); serveL4lb(t, b, s1, next) }()
+	<-next.entered // the push of its connect
+	old.release <- nil
+	select {
+	case err := <-applied:
+		t.Fatalf("answered (%v) before the new connection's push", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	next.release <- fmt.Errorf("refused")
+	next.release <- fmt.Errorf("refused")
+	if err := <-applied; err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("apply = %v, want the new connection's failure", err)
+	}
+	<-connected
 }

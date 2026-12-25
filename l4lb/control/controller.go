@@ -203,8 +203,11 @@ type Controller struct {
 	// announces a VIP only while the filter covers it (bgp.go).
 	portFilterLive bool
 	// destsLive: the running driver has destinations, programmed without an error. It
-	// carries no packet without (bgp.go).
+	// carries no packet without (bgp.go). They start with the node itself, so they alone
+	// do not say that there is a backend (hasBackendLocked).
 	destsLive bool
+	// routesLive: the running driver programmed c.dyn.PortRoutes without an error.
+	routesLive bool
 
 	// BGP speaker (bgp.go). bgpMu serializes starting and stopping bgpLoop and
 	// is never taken with mu held; the fields below it are under mu, except
@@ -322,6 +325,7 @@ func (c *Controller) buildLocked(why string, fix *l4lbdrv.FixedConfig, id object
 	}
 	c.portFilterLive = true // a built driver programmed the staged filter
 	c.destsLive = len(c.dyn.Dests) > 0
+	c.routesLive = true // likewise
 	c.kickBGP()
 	if idErr != nil {
 		c.loaded = objectIdentity{} // unknown: the next SetBalancerObject reloads
@@ -420,7 +424,10 @@ func (c *Controller) applyRoutesLocked(routes []l4lbdrv.PortRoute, policies []l4
 	if c.drv == nil {
 		return nil
 	}
+	defer c.kickBGP()
 	err := c.drv.UpdatePortRoutes(routes, policies)
+	// Without source policies in the object the routes are programmed all the same.
+	c.routesLive = err == nil || errors.Is(err, l4lbdrv.ErrSourcePolicyUnsupported)
 	if errors.Is(err, l4lbdrv.ErrSourcePolicyUnsupported) {
 		return fmt.Errorf("l4lb: %w: %w", dataplane.ErrSourcePolicyWithheld, err)
 	}

@@ -1634,7 +1634,9 @@ resources:
     # session stays up. An l4lb with no matching entry runs no speaker. A
     # VIP is announced only while the l4lb's port filter covers it (vip
     # port_filter on, and an lb.o that enforces it): a VIP route sends
-    # every port to the node. The router must accept only the VIP /32s and /128s from
+    # every port to the node. Nor is it while the l4lb has no node at all to forward to (no
+    # popcache node and no port route): with none in the whole cluster no l4lb announces, and
+    # the router answers for the VIP as it does for any address without a route. The router must accept only the VIP /32s and /128s from
     # each node, with a maximum-prefix; by default nothing else guards the session
     # (see gtsm_hops and tcp_auth below). The port filter admits routed (l4_route) ports and
     # source-limited open_port ports from any source, so the router keeps its

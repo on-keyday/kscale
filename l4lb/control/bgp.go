@@ -31,9 +31,10 @@ import (
 //   - the desired VIP set and the session (SetBgpSpeaker);
 //   - the balancer's health, from the controller's own state: the driver is
 //     built on a bound interface and its XDP program is not off it
-//     (detachedLocked), the IPv4 and the IPv6 VIP the driver last programmed
-//     without an error, and whether the port filter (B7) drops undeclared
-//     proto:port to each of them (portFilterOnLocked);
+//     (detachedLocked), it has a node to forward to (hasBackendLocked), the IPv4
+//     and the IPv6 VIP the driver last programmed without an error, and whether
+//     the port filter (B7) drops undeclared proto:port to each of them
+//     (portFilterOnLocked);
 //   - the router ID and IPv4 next hop: the bound interface's IPv4 address, the one in
 //     the router's subnet if it has several (pickIPv4). The session is dialed from it
 //     too, so it is the one address the router needs as a neighbor; only for a router
@@ -73,7 +74,7 @@ import (
 //     own balancer replaces that program (or the family has no desired VIP, or
 //     nothing is attached any more, or bgpRestartTime has passed). From then on
 //     the routes are what Decide says of the new balancer: if it is not ready for
-//     a family (no port filter, no destinations), the router drops that family's
+//     a family (no port filter, no backend), the router drops that family's
 //     stale routes at once and other nodes take over. As a rule it is ready:
 //     Start takes what the control plane has not sent yet from the node's
 //     checkpoint (dataplane, checkpoint.fillLocked);
@@ -400,6 +401,38 @@ const reasonDetached = "the balancer's XDP program is not attached to the interf
 // the routed ports included.
 const reasonNoDestinations = "the balancer has no destinations yet"
 
+// reasonNoBackend is why they are while it has only the node's own entry and no port
+// route: it would drop every connection.
+const reasonNoBackend = "the balancer has no backend: no popcache node and no port route to a node"
+
+// sourcePolicySupporter reports whether the loaded balancer object enforces source
+// policies (l4lbdrv.L4LB.SourcePolicySupported). Without, a port that has one is closed.
+// The stub driver does not implement it: it closes nothing.
+type sourcePolicySupporter interface {
+	SourcePolicySupported() bool
+}
+
+var _ sourcePolicySupporter = (*l4lbdrv.L4LB)(nil)
+
+// hasBackendLocked reports whether the balancer has a node to forward to: a popcache
+// node (the destinations after the first, which is this node), or the node of a port
+// route. A route to the unspecified address closes its port (reconcile.closedRoute), and
+// so does a source policy that the balancer object cannot enforce.
+// Which ports that covers is not looked at: a VIP route is for all of them, and the
+// control plane sends every l4lb the same backends. Caller holds mu.
+func (c *Controller) hasBackendLocked() bool {
+	if len(c.dyn.Dests) > 1 {
+		return true
+	}
+	sp, ok := c.drv.(sourcePolicySupporter)
+	closes := ok && !sp.SourcePolicySupported()
+	return c.routesLive && slices.ContainsFunc(c.dyn.PortRoutes, func(r l4lbdrv.PortRoute) bool {
+		return !r.Dest.IPAddr.IsUnspecified() && !(closes && slices.ContainsFunc(c.dyn.SourcePolicies, func(p l4lbdrv.SourcePolicy) bool {
+			return p.Proto == r.Proto && p.Port == r.Port
+		}))
+	})
+}
+
 // bgpHealthLocked is what the controller knows about the balancer. Caller
 // holds mu.
 func (c *Controller) bgpHealthLocked() vipadvert.Health {
@@ -412,6 +445,8 @@ func (c *Controller) bgpHealthLocked() vipadvert.Health {
 		h.NotRunning = reasonDetached
 	case !c.destsLive:
 		h.NotRunning = reasonNoDestinations
+	case !c.hasBackendLocked():
+		h.NotRunning = reasonNoBackend
 	default:
 		h.Running = true
 	}

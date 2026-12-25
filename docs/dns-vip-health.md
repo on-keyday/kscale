@@ -24,6 +24,8 @@ not left out.
 - The nameservers, their addresses, the SOA and the ACME challenge are never left out: the
   parent zone names the same nameservers, stopped or not.
 - Whether the backends behind an l4lb work is not looked at: all VIPs lead to the same ones.
+  An l4lb with a `bgp_speaker` that has no backend at all announces no route, so it counts as
+  not serving.
 - An l4lb with a BGP session that is down counts as not serving, even if the router also has a
   static route to it.
 - An l4lb agent from before this behaviour reports every VIP it was told, so none of them is

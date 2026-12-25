@@ -210,6 +210,10 @@ func sourcePolicySlot(k protoPort) uint32 {
 // (reconcile.closedRoute).
 var closedDest = DestinationEntry{IPAddr: netip.IPv4Unspecified(), HardwareAddr: make(net.HardwareAddr, 6)}
 
+// SourcePolicySupported reports whether the loaded lb.o enforces source policies; without,
+// a port that has one is closed (closePolicedPorts).
+func (lb *L4LB) SourcePolicySupported() bool { return !lb.bindings.sourcePolicyMissing }
+
 // closePolicedPorts is cfg with every port that has a source policy closed, routed or
 // not, for an lb.o that cannot enforce one. Left unrouted, the port would go to the
 // popcache backends from every source.
