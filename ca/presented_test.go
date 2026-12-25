@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"crypto/ed25519"
 	"log/slog"
 	"testing"
 	"time"
@@ -73,6 +74,42 @@ func TestPresentedCertificate(t *testing.T) {
 	}
 	if p, ok := e.ca.PresentedCertificate(cn); ok {
 		t.Fatalf("the earlier holder's certificate was recorded: %+v", p)
+	}
+}
+
+// A connection that presents a valid certificate under a signature it could not have made is
+// refused, and it records nothing: what the CA remembers is what a holder of the private key
+// presented, so the refused connection must leave the record — and the grace of the held
+// certificate — exactly as they were.
+func TestPresentedNotRecordedOnBadSignature(t *testing.T) {
+	e := newGraceEnv(t)
+	const cn = "node1.grace.test"
+	boot := e.enroll(t, cn, time.Hour)
+	if err := e.handshake(boot); err != nil {
+		t.Fatal(err)
+	}
+	held := parse(t, boot.SelfCert)
+	lost := e.renewAndDiscard(t, cn, boot)
+
+	// The lost certificate is the current one, but the connection signs with a key picked
+	// now: it shows nothing about who holds the certificate's key.
+	forged := *boot
+	forged.SelfCert = lost
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged.PrivateKey = priv
+	if err := e.handshake(&forged); err == nil {
+		t.Fatal("connection signing the presented certificate with another key accepted")
+	}
+	p, ok := e.ca.PresentedCertificate(cn)
+	if !ok || p.SerialNumber != held.SerialNumber.String() {
+		t.Fatalf("the refused connection recorded its certificate: %+v", p)
+	}
+	// The held certificate still presents: the refused connection did not retire it.
+	if err := e.handshake(boot); err != nil {
+		t.Fatalf("held certificate after the refused connection: %v", err)
 	}
 }
 
