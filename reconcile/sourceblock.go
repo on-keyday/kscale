@@ -31,7 +31,9 @@ const sourceBlockPushTimeout = 10 * time.Second
 // reach still stops at the expiry as its own clock reads it; the deletion keeps
 // the declared list to what is in force.
 // A failed push is recorded as the l4lb's "source_block" status, which the
-// apply of a declaration returns (ConfirmPush). The whole loop runs under one
+// apply of a declaration returns (ConfirmPush). An l4lb whose agent predates
+// SetSourceBlocks starts all the same (startableError): kept stopped, it would serve
+// nobody, because of one address, which a popcache module may have named. The whole loop runs under one
 // lock, so its pushes never overlap. changes (nil = none) records the deletions.
 func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *sourceblock.Verdicts, protected sourceblock.ProtectedFunc, broker *dpbroker.Broker, status *Status, changes audit.ChangeAudit, logger *slog.Logger, now func() time.Time, tick time.Duration) {
 	if now == nil {
@@ -58,6 +60,7 @@ func SourceBlocks(ctx context.Context, store *sourceblock.Handlers, verdicts *so
 			if len(req.Blocks) == 0 && isUnimplemented(err) {
 				err = nil // an agent without source blocks: nothing is blocked, as asked
 			}
+			err = startableIfOlder(err)
 			status.Record("source_block", cn, gen, time.Now(), err)
 			if err != nil {
 				delete(pushed, cn) // retried on the next tick

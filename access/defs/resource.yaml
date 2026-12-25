@@ -2565,7 +2565,8 @@ resources:
                   type: string
                 # refuse to start a node whose declarative config last failed to reconcile
                 # (reconcile_errors non-empty) unless force=true — so you don't unknowingly
-                # start a misconfigured node.
+                # start a misconfigured node. A source_block or bgp_speaker that the node's
+                # agent is too old for does not count: it starts without.
                 - name: force
                   type: bool
             response:

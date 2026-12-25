@@ -43,7 +43,9 @@ type BgpVipSource interface {
 // changed. An l4lb in maintenance (drains) is pushed its session with the drain
 // flag set while others stand in for it, or with the VIPs only it announces while
 // they stand in for the rest (bgpDrain). A failed push is recorded as the node's
-// "bgp_speaker" status, which apply returns (ConfirmPush). The loop runs under one
+// "bgp_speaker" status, which apply returns (ConfirmPush). An l4lb whose agent predates
+// SetBgpSpeaker starts all the same (startableError): it announces nothing itself, and
+// serves what reaches it by another way. The loop runs under one
 // lock, so its pushes never overlap.
 func BgpSpeakers(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSource, drains *NodeDrains, broker *dpbroker.Broker, status *Status, startupGrace time.Duration, logger *slog.Logger, tick time.Duration) {
 	bgpSpeakersLoop(ctx, store, vips, newBgpDrain(drains, startupGrace, time.Now), broker, status, logger, tick)
@@ -99,6 +101,7 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 				// it: not an error (it runs no speaker either way).
 				err = nil
 			}
+			err = startableIfOlder(err)
 			status.Record("bgp_speaker", cn, gen, time.Now(), err)
 			if err != nil {
 				delete(pushed, cn) // retried on the next tick

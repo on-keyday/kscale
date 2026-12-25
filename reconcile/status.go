@@ -45,6 +45,28 @@ type Entry struct {
 	// failedItems are the items of the push that failed, if it told (ItemsError): the
 	// others were delivered.
 	failedItems []string
+	// startable: the error does not hold back a start of the node (startableError).
+	startable bool
+}
+
+// startableError is a push's error that is no reason to keep the node stopped: its agent
+// predates the RPC, and runs without the feature as it did before the feature existed.
+// The declaration is not in force there, so it is an error everywhere else (the apply,
+// reconcile_errors, the alerts). Not for a feature without which the node would let
+// through what the operator closed (port_filter).
+type startableError struct{ err error }
+
+func (e *startableError) Error() string {
+	return "the node's agent predates it and runs without it: " + e.err.Error()
+}
+func (e *startableError) Unwrap() error { return e.err }
+
+// startableIfOlder is err, as a startableError if it is an older agent's Unimplemented.
+func startableIfOlder(err error) error {
+	if isUnimplemented(err) {
+		return &startableError{err}
+	}
+	return err
 }
 
 // ItemsError is a push's error that is about some of its items only.
@@ -119,6 +141,8 @@ func (s *Status) Record(resource, node string, gen uint64, now time.Time, err er
 		if errors.As(err, &items) {
 			e.failedItems = items.Items
 		}
+		var startable *startableError
+		e.startable = errors.As(err, &startable)
 	}
 	k := statusKey{resource, node}
 	s.mu.Lock()
@@ -215,19 +239,21 @@ func (s *Status) ClearNode(node string) {
 // ErrorsForNode returns "<resource>: <message>" for every resource currently in error on
 // node (the last push failed), sorted. Empty when the node is clean.
 func (s *Status) ErrorsForNode(node string) []string {
-	return s.ErrorsForNodeExcept(node, "")
+	return s.errorsForNode(node, func(string, Entry) bool { return true })
 }
 
-// ErrorsForNodeExcept is ErrorsForNode minus one resource's own entries — for a
-// consumer that both writes status and gates on the OTHERS' status (node_run
-// refuses to start a node whose config failed to reconcile, but must not block
-// on its own previous start failure, which its backoff already handles).
-func (s *Status) ErrorsForNodeExcept(node, except string) []string {
+// StartBlockers is what of ErrorsForNode node_run does not start the node with: not its
+// own previous start failure, which its backoff handles, nor a startableError.
+func (s *Status) StartBlockers(node string) []string {
+	return s.errorsForNode(node, func(resource string, e Entry) bool { return resource != NodeRunResource && !e.startable })
+}
+
+func (s *Status) errorsForNode(node string, want func(resource string, e Entry) bool) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
 	for k, e := range s.m {
-		if k.node == node && !e.OK && k.resource != except {
+		if k.node == node && !e.OK && want(k.resource, e) {
 			out = append(out, k.resource+": "+e.Message)
 		}
 	}

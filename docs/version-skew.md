@@ -13,6 +13,11 @@ kscale has to keep working in that time, and how to test it.
 - **"Works" means:** what was declared before the rollout keeps running, and nodes connect,
   report, restart and take pushes. A feature that only one side has does not work yet. It
   must then be refused or reported, not half applied.
+- **The eBPF objects are a third side.** The l4lb's and the workload agent's are declared and
+  delivered on their own (`dp_object`, `l4lb_object`), so an object can be of another release
+  than both the agent and the control plane. The agent runs an object from before a feature
+  without it, or refuses it and says so ([what the nodes run](ebpf-object-versions.md),
+  [netdp.o](#the-workload-agent-and-netdpo)).
 - **More than one release apart** is not supported. Often it works, because nothing removes
   old handling on a schedule, but nobody has tested it.
 
@@ -61,8 +66,15 @@ in the RPC's comment (the same check asks for it):
 | What the call asks for | What the caller does on `Unimplemented` |
 |---|---|
 | Nothing: an empty set, a feature that is off | Success. The older agent already does that. An error here would keep `node_run` from starting the agent. |
-| Something the agent cannot do | An error in the node's reconcile status, or the item withheld with the reason. Never success. |
+| Something the agent cannot do | An error in the node's reconcile status, or the item withheld with the reason. Never success. See below for what the error does to a start. |
 | A question whose answer decides what to send | Assume only what every older agent does (`Features`), or send nothing (`ObjectTrials`). |
+
+An error in the reconcile status also keeps `node_run` from starting the node, so after a
+rollback one declaration that the older agent does not know would keep all of the node
+stopped. If the node is of use without the feature, record the error with `startableIfOlder`
+(`source_block`, `bgp_speaker`): it is reported like any other, and the node starts. Hold the
+start back only if the node would let through what the operator closed (`port_filter`) or send
+traffic to the wrong place (`l4_route`).
 
 `isUnimplemented` in `reconcile/` finds the existing cases. Any other error is not a sign of
 an older peer: do not guess from it.
@@ -100,6 +112,14 @@ see the package comment of `desiredstate`.
   agent is: new connections to the VIP fail for a few seconds, until its balancer runs again
   ([l4lb-xdp-link.md](l4lb-xdp-link.md#while-dpagent-is-away)). Here the control plane goes
   first; with the agents first, each replacement has that gap.
+- **Source blocks.** An l4lb agent from before `source_block` starts and lets the blocked
+  addresses through, those that a popcache module asked for too. `node list` and the apply of
+  a `source_block` say so until the agent is updated.
+- **What keeps an older l4lb stopped.** While a VIP has `port_filter` on, an l4lb agent from
+  before it is not started: it would forward the closed ports. Nor is one from before
+  `l4_route` while a route is declared: it would send the port to the popcache nodes. One
+  that already runs goes on. Before rolling an l4lb back that far, take the declaration back,
+  or start the node with `force=true`; either has the effect that the stop prevents.
 - **BGP session protection.** `gtsm_hops`, `tcp_auth` and `tcp_auth_key` of `bgp_speaker` go
   to the agent as plain fields. An l4lb agent from before them runs the session without
   protection, and the push counts as successful. Update the l4lb agents before setting them,
@@ -129,6 +149,8 @@ see the package comment of `desiredstate`.
   on its node. So delete the IPv6 VIP before rolling back either side.
 - **Private files.** `SendFile.private` is a plain field too: an older agent writes a private
   key with the mode of any other file.
+- **The digest of a file.** So is `SendFile.digest`: an older agent stores what it is sent
+  without comparing it with the digest, and the push counts as successful.
 - **A client whose key is in a TPM.** Its certificate has a P-256 key, which a control plane
   from before that kind refuses to connect. Update the control plane first; a rollback of it
   disconnects such clients until the upgrade ([node-key.md](node-key.md)).
@@ -218,11 +240,15 @@ The compose e2e builds one side from another commit:
 
 ```sh
 cd e2e/compose
-E2E_CP_REF=main sh ./phase6_workload_pod.sh      # main's control plane, this tree's agents
-E2E_AGENTS_REF=main sh ./phase6_workload_pod.sh  # the other way round
+REL=<commit>  # the release that the deployment runs: cli --resource cplane --op version
+E2E_CP_REF=$REL sh ./phase6_workload_pod.sh      # its control plane, this tree's agents
+E2E_AGENTS_REF=$REL sh ./phase6_workload_pod.sh  # the other way round
 ```
 
-The ref to use is the release that the deployment runs. The usual phases run everything from
+Do not write `main` for the release: with `main` checked out, both sides are the same commit
+(`build.sh` says so). All agents of a run are of one commit, with the eBPF objects of that
+commit, so agents of two releases beside each other, or an object of another release than its
+agent, are not tested this way. The usual phases run everything from
 one build and cannot find these errors, so run both directions before a rollout, and for a
 change to an RPC, to the stats or to what the control plane pushes. Run a phase that covers
 the change, and `phase7_cp_restart.sh`, in which the agents connect twice. A phase that tests

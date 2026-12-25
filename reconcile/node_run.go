@@ -211,7 +211,7 @@ func (c *NodeRunController) Evaluate(ctx context.Context) {
 			}
 			// Initialized / Stopped / Error (= a failed start; nothing running).
 			if c.pushDue(st, now) {
-				rerrs := c.status.ErrorsForNodeExcept(cn, NodeRunResource)
+				rerrs := c.status.StartBlockers(cn)
 				if c.startBlocked != nil {
 					if why := c.startBlocked(p); why != "" {
 						rerrs = append(rerrs, why)
