@@ -12,7 +12,9 @@ oneof / extend field and each enum value against the same file at a base git
 revision (default HEAD) and reports:
 
   ERROR  an existing field or enum value got a different number
-  ERROR  a number now carries a field/value of a different type (reuse)
+  ERROR  a number now carries a field/value of a different type (reuse). A type includes
+         its `repeated` label: int32 and repeated int32 are different fields, and a
+         singular one becoming a list is an error. `optional` is not part of a type.
   WARN   a number now carries a differently NAMED field of the same type (a
          rename: wire-compatible, but JSON/CLI names change)
   WARN   a field/value was removed (reserve its number so it is never reused)
@@ -34,13 +36,19 @@ Exit 1 on any ERROR.
   script/check_proto_compat.py [--base REV] [FILE.proto ...]
   PROTO_COMPAT_BASE=REV  same as --base
   PROTO_COMPAT_SKIP=1    skip the check (an intentional, coordinated break)
+
+A base named by --base or PROTO_COMPAT_BASE that git cannot read is an error (exit 1):
+a mistyped one checked nothing and still exited 0. Only the default HEAD, where there is
+no git history to name it, is skipped.
+
+script/check_proto_compat_test.py runs these rules against made-up .proto files.
 """
 import os
 import re
 import subprocess
 import sys
 
-FIELD = re.compile(r"^\s*(?:optional\s+|repeated\s+)?(map<[^>]+>|[\w.]+)\s+(\w+)\s*=\s*(\d+)\s*[;\[]")
+FIELD = re.compile(r"^\s*(optional\s+|repeated\s+)?(map<[^>]+>|[\w.]+)\s+(\w+)\s*=\s*(\d+)\s*[;\[]")
 ENUM_VALUE = re.compile(r"^\s*(\w+)\s*=\s*(-?\d+)\s*[;\[]")
 RPC = re.compile(r"^\s*rpc\s+(\w+)\s*\(\s*(stream\s+)?([\w.]+)\s*\)\s*returns\s*\(\s*(stream\s+)?([\w.]+)\s*\)")
 SKEW_COMMENT = re.compile(r"\b(older|predates?)\b", re.I)
@@ -50,7 +58,8 @@ BLOCK = re.compile(r"^\s*(message|enum|oneof|extend|service)\s+([\w.]+)\s*\{")
 def parse(text):
     """-> {container: {number: (name, type)}} for message/oneof/extend fields and
     enum values. A oneof's fields belong to its enclosing message (one number
-    space), so they are recorded under the message."""
+    space), so they are recorded under the message. A type is written with its
+    `repeated` label ("repeated int32") and without `optional`."""
     out = {}
     stack = []  # (kind, name)
     for raw in text.splitlines():
@@ -69,7 +78,13 @@ def parse(text):
             if kind in ("message", "oneof", "extend"):
                 f = FIELD.match(line)
                 if f:
-                    typ, name, num = f.group(1), f.group(2), int(f.group(3))
+                    label, typ, name, num = f.group(1), f.group(2), f.group(3), int(f.group(4))
+                    if label and label.strip() == "repeated":
+                        # `repeated` belongs to the type: a field that held one value and
+                        # now holds a list is not the same field, even though the numbers
+                        # of a singular int32 and a repeated unpacked int32 look alike.
+                        typ = "repeated " + typ
+                    # `optional` is left out: it changes nothing on the wire.
                     out.setdefault(container, {})[num] = (name, typ)
             elif kind == "enum":
                 e = ENUM_VALUE.match(line)
@@ -157,11 +172,26 @@ def main(argv):
     if os.environ.get("PROTO_COMPAT_SKIP") == "1":
         print("proto compat: skipped (PROTO_COMPAT_SKIP=1)")
         return 0
-    base = os.environ.get("PROTO_COMPAT_BASE", "HEAD")
+    base = os.environ.get("PROTO_COMPAT_BASE") or ""
+    named = bool(base)  # a base the caller asked for: a bad one must not pass quietly
     args = list(argv)
     if args[:1] == ["--base"]:
+        if len(args) < 2 or not args[1].strip():
+            print("proto compat: ERROR --base needs a revision git can read "
+                  "(HEAD, HEAD~7, a tag, a commit)", file=sys.stderr)
+            return 1
         base, args = args[1], args[2:]
+        named = True
+    if not base:
+        base = "HEAD"
     if subprocess.run(["git", "rev-parse", "--verify", "-q", base], capture_output=True).returncode != 0:
+        if named:
+            # A mistyped --base or PROTO_COMPAT_BASE once ended in exit 0 and a line about
+            # missing history: the check looked like it passed and compared nothing.
+            print(f"proto compat: ERROR base {base!r} is not a revision git can read "
+                  f"(a typo in --base or PROTO_COMPAT_BASE?). Name one that exists, or "
+                  "drop it to compare against HEAD.", file=sys.stderr)
+            return 1
         print(f"proto compat: base {base!r} not found (no git history?) — skipped")
         return 0
     paths = args or subprocess.run(
