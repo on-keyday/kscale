@@ -173,7 +173,12 @@ func (p *Prober) round(now time.Time) {
 	}
 	if err != nil || t == nil {
 		p.closeLink()
-		p.forget()
+		if err != nil {
+			// The destinations stand; it is this front that cannot probe them now.
+			p.pause()
+		} else {
+			p.forget()
+		}
 		p.setProblem(err)
 		return
 	}
@@ -192,12 +197,25 @@ func (p *Prober) expire(now time.Time) {
 	}
 }
 
-// forget drops what is known of the paths while nothing is probed: it would go stale.
+// forget drops what is known of the paths while there is nothing to probe: it would go stale.
 func (p *Prober) forget() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	clear(p.pairs)
 	clear(p.pending)
+}
+
+// pause keeps each destination and what it totals but drops the results of the last probes,
+// which no probe of this round answers any more. forget would make sent and lost begin
+// again at 0 over a problem that lasts a second, and the counters of a destination would
+// jump back every time.
+func (p *Prober) pause() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.pending)
+	for _, pr := range p.pairs {
+		pr.results = nil
+	}
 }
 
 func (p *Prober) setProblem(err error) {

@@ -357,6 +357,70 @@ func TestNotProbing(t *testing.T) {
 	problem(b, "MTU 60", 0)
 }
 
+// TestPauseKeepsCounts: a socket that cannot be opened any more drops the results of the
+// last probes but keeps what was counted of each destination, and the probes go on from
+// there. A problem that lasts a second would else make the totals begin again at 0.
+func TestPauseKeepsCounts(t *testing.T) {
+	b := newBench(t)
+	round := func(answerD2 bool) {
+		t.Helper()
+		sent := b.next()
+		b.reply(sent[testD1.Addr], time.Millisecond, nil)
+		if answerD2 {
+			b.reply(sent[testD2.Addr], 2*time.Millisecond, nil)
+		}
+	}
+	round(true)
+	round(true)
+	before1, before2 := b.stat(testD1), b.stat(testD2)
+	if before1.State != StateReachable || before1.SentTotal != 2 || before1.LostTotal != 0 ||
+		before1.LastSuccess == 0 || before1.ProbeRTT == 0 {
+		t.Fatalf("before: %+v", before1)
+	}
+	if before2.State != StateReachable || before2.SentTotal != 2 || before2.LostTotal != 0 || before2.LastSuccess == 0 {
+		t.Fatalf("before: %+v", before2)
+	}
+
+	// The socket is gone and a new one cannot be opened.
+	last := b.links[len(b.links)-1]
+	close(last.closed) // Read fails
+	for end := time.Now().Add(5 * time.Second); !b.link.ended.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the reader goes on")
+		}
+	}
+	last.closed = make(chan struct{}) // for Close
+	b.openErr = errors.New("operation not permitted")
+	b.next()
+	if len(b.pending) != 0 {
+		t.Fatalf("%d probes under way while nothing can be sent", len(b.pending))
+	}
+	after1, after2 := b.stat(testD1), b.stat(testD2)
+	for _, s := range []stat.PathProbeStat{after1, after2} {
+		if s.State != StateUnknown || s.Loss != 0 || s.ProbeRTT != 0 {
+			t.Errorf("the last results are not dropped: %+v", s)
+		}
+	}
+	if after1.SentTotal != before1.SentTotal || after1.LostTotal != before1.LostTotal || after1.LastSuccess != before1.LastSuccess {
+		t.Errorf("paused: %+v, want the counts of %+v", after1, before1)
+	}
+	if after2.SentTotal != before2.SentTotal || after2.LostTotal != before2.LostTotal || after2.LastSuccess != before2.LastSuccess {
+		t.Errorf("paused: %+v, want the counts of %+v", after2, before2)
+	}
+
+	// The socket opens again: the counts go on from where they were.
+	b.openErr = nil
+	round(false) // what D2 does not answer settles as lost
+	b.next()
+	got1, got2 := b.stat(testD1), b.stat(testD2)
+	if got1.SentTotal != before1.SentTotal+1 || got1.LostTotal != 0 || got1.State != StateReachable || got1.LastSuccess < before1.LastSuccess {
+		t.Errorf("D1 goes on: %+v, want %d sent of %+v", got1, before1.SentTotal+1, before1)
+	}
+	if got2.SentTotal != before2.SentTotal+1 || got2.LostTotal != 1 || got2.LastSuccess != before2.LastSuccess {
+		t.Errorf("D2 goes on: %+v, want %d sent and 1 lost of %+v", got2, before2.SentTotal+1, before2)
+	}
+}
+
 // TestReopen: a socket that failed is replaced.
 func TestReopen(t *testing.T) {
 	b := newBench(t)
