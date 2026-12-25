@@ -90,8 +90,9 @@ func TestDesiredKeyMigration(t *testing.T) {
 	openTestCP(t, src.dir).wantPassword(t)
 }
 
-// The CA was replaced while the desired state was still under its secret: the earlier
-// secret, given as an old key, opens it beside the new CA.
+// The CA was replaced while the desired state was still under its secret: the control plane
+// says so and makes no key; the earlier secret, given as an old key, opens it beside the new
+// CA.
 func TestDesiredStateUnderReplacedCASecret(t *testing.T) {
 	src := populated(t)
 	snap, err := src.desired.Snapshot()
@@ -105,13 +106,10 @@ func TestDesiredStateUnderReplacedCASecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := bytes.Repeat([]byte{9}, 32)
-	keys, err := loadDesiredKeys(src.dir, other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := desiredstate.ReadFile(path, keys); !errors.Is(err, desiredstate.ErrDamaged) || !strings.Contains(err.Error(), "CA secret") {
+	if _, err := loadDesiredKeys(src.dir, other); !errors.Is(err, desiredstate.ErrDamaged) || !strings.Contains(err.Error(), "CA secret") {
 		t.Errorf("got %v, want an error that names the CA secret", err)
 	}
+	missing(t, src.dir, desiredKeyFile)
 	rename(t, src.dir, "set-aside", "desired_secret.key.old")
 	got := openTestCP(t, src.dir)
 	got.wantPassword(t)
@@ -221,6 +219,35 @@ func TestDesiredKeyNotMadeForAFileWithoutHeader(t *testing.T) {
 	missing(t, src.dir, "desired_secret.key")
 	missing(t, src.dir, "ca_secret.key")
 	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, before) {
+		t.Errorf("desired.dat changed: %v, %q", err, b)
+	}
+}
+
+// A file cut off before its header -- the first 8 bytes are the magic that says there is one
+// -- names no key, so Keys.Check is silent about it too. It is not the file of a control
+// plane from before the desired state had its own key either: the CA secret does not open
+// it. Reading it before the key is made says the file is damaged, and no key is made for it.
+func TestDesiredKeyNotMadeForAFileCutOffBeforeItsHeader(t *testing.T) {
+	src := populated(t)
+	src.save() // under its own key, and the header that names it
+	path := filepath.Join(src.dir, "desired.dat")
+	full, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := full[len("KSDESIRE"):]
+	if err := os.WriteFile(path, cut, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remove(t, src.dir, "desired_secret.key")
+	if err := (desiredstate.Keys{}).Check(path); err != nil {
+		t.Fatalf("the file says which key it needs: %v", err)
+	}
+	if _, err := loadDesiredKeys(src.dir, src.secret); !errors.Is(err, desiredstate.ErrDamaged) || !strings.Contains(err.Error(), "no key was made") {
+		t.Errorf("got %v, want ErrDamaged, and the error to say that no key was made", err)
+	}
+	missing(t, src.dir, "desired_secret.key")
+	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, cut) {
 		t.Errorf("desired.dat changed: %v, %q", err, b)
 	}
 }

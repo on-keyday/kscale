@@ -55,6 +55,9 @@ func loadCASecret(dir string) ([]byte, error) {
 //
 //   - not when desired.dat names a key that is not here. A new key would not open the
 //     file, and would hide that the right one is missing;
+//   - not when desired.dat is there and none of the keys here opens it. What it holds is
+//     already lost; a key made for it would be the key of a state this control plane cannot
+//     read, and the start would fail at that read anyway;
 //   - not when the CA secret comes from the environment. That is done to keep it off the
 //     data disk, and the desired state was under it: a key written beside desired.dat
 //     would undo that without a word.
@@ -89,12 +92,22 @@ func loadDesiredKeys(dir string, caSecret []byte) (desiredstate.Keys, error) {
 		}
 		return keys, nil
 	}
-	if err := keys.Check(filepath.Join(dir, cpbackup.DesiredPath)); err != nil {
+	path := filepath.Join(dir, cpbackup.DesiredPath)
+	if err := keys.Check(path); err != nil {
 		return keys, fmt.Errorf("no key to encrypt the desired state with ($%s, or %s in the data directory), and none was made: %w", desiredSecretEnv, desiredKeyFile, err)
 	}
 	if strings.TrimSpace(os.Getenv(caSecretEnv)) != "" {
 		return keys, fmt.Errorf("$%s is set but $%s is not: the desired state has a key of its own now, and it is not written to the data directory when the CA secret is kept out of it. "+
 			"Set $%s to another 64 hex characters (openssl rand -hex 32), or put 32 random bytes in %s yourself", caSecretEnv, desiredSecretEnv, desiredSecretEnv, desiredKeyFile)
+	}
+	// Before a key is made: the file Check is silent about has no header, so it is either
+	// what a control plane from before this key wrote, which the CA secret or an old key
+	// opens, or it is damaged. Only the first is a file a new key is wanted for; making one
+	// for the other leaves a key that opens nothing, and the read that follows still fails.
+	if _, _, err := desiredstate.ReadFile(path, keys); err != nil {
+		if err = castorage.NotThere(path, err); err != nil {
+			return keys, fmt.Errorf("no key was made: %s does not open with the CA secret or the keys here: %w", path, err)
+		}
 	}
 	b, err := createSecretFile(filepath.Join(dir, desiredKeyFile))
 	if err != nil {
