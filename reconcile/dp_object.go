@@ -16,6 +16,7 @@ import (
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	framewire "github.com/on-keyday/kscale/rpc/wire"
@@ -73,7 +74,8 @@ type dpObjectNode interface {
 // confirmed it. Before such a push the node is asked for its trials (ObjectTrials):
 // a trial it reports confirmed is recorded and not sent again, and an agent that
 // does not know trials (Unimplemented) gets no push at all, since it would load the
-// set at once with nothing to revert it.
+// set at once with nothing to revert it. A trial the node reports reverted is sent as
+// before: the slot stays declared, and the agent leaves it as it is.
 func pushDpObjects(ctx context.Context, items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dpType, node string, trials *DpObjectTrials, files NodeFileContent, c dpObjectNode) error {
 	sel, err := dpObjectsForNode(items, dpType, node)
 	if err != nil {
@@ -84,7 +86,7 @@ func pushDpObjects(ctx context.Context, items []*pbaccess.ResourceDpObjectAction
 		resp, err := c.ObjectTrials(ctx, &wkt.Empty{})
 		if err != nil {
 			if isUnimplemented(err) {
-				return fmt.Errorf("dp_object %s: the node's agent does not support trials (confirm_within); update the agent; the node keeps what it runs", trialEntries(want))
+				return fmt.Errorf("dp_object %s: the node's agent does not support trials (confirm_within); update the agent, or apply without confirm_within; the node keeps what it runs, and gets no other dp_object either", trialEntries(want))
 			}
 			return fmt.Errorf("dp_object: ask the node for its trials: %w", err)
 		}
@@ -161,12 +163,12 @@ func attachContents(objects []*pb.DesiredObject, files NodeFileContent, wanted f
 
 // DpObjectTrials is what the control plane knows of dp_object trials that nodes
 // confirmed: per node and slot, the confirmed trial ID. Only the control plane can
-// call a node's ConfirmObject, so whatever does it records the confirm here. The
+// call a node's ConfirmObject; dpobject.Service.Confirm does, and records it here. The
 // record lives in memory: a restarted control plane learns it again from each
 // node's ObjectTrials, asked before the push on reconnect that would carry the
-// trial. An agent that restarts after the control plane restarted and before that
-// push has forgotten the confirm too: it gets the trial again (on a slot that runs
-// nothing) and unloads the slot unless confirmed again.
+// trial. An agent that restarts before that push has forgotten the confirm too, but
+// its checkpoint names the set, and a trial of the recorded set is confirmed at once
+// (dataplane.Restorable). Only without that does the slot need another confirm.
 type DpObjectTrials struct {
 	mu        sync.Mutex
 	confirmed map[string]map[string]string // node -> slot -> trial ID
@@ -270,6 +272,13 @@ func dpObjectsForNode(items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dp
 	return out, errors.Join(errs...)
 }
 
+// DpObjectsOn returns, by slot, the entries in force on a node. A slot that two entries
+// tie for is not among them.
+func DpObjectsOn(items []*pbaccess.ResourceDpObjectActionGetResponseDTO, dpType, commonName string) map[string]*pbaccess.ResourceDpObjectActionGetResponseDTO {
+	sel, _ := dpObjectsForNode(items, dpType, commonName)
+	return sel
+}
+
 // describeObjects turns the selected entries into the node's set, each
 // "<role>=<cplane_file>" with the digest of its content but not the content. Any broken
 // slot fails the whole push. trials (slot -> trial) are the slots pushed on trial.
@@ -329,4 +338,26 @@ func DpObjectReferences(items []*pbaccess.ResourceDpObjectActionGetResponseDTO, 
 func isUnimplemented(err error) bool {
 	var rpcErr *rpc.RPCError
 	return errors.As(err, &rpcErr) && rpcErr.Status == framewire.RPCStatus_Unimplemented
+}
+
+// RevertedTrials returns what a node's stats say of dp_object trials that nobody confirmed
+// in time (Stats dp_object.object_trials, "<slot> <id> <state> deadline=..."), as
+// "<slot> <id> <state> deadline=...".
+func RevertedTrials(batch *pbstat.StatBatch) []string {
+	if batch == nil {
+		return nil
+	}
+	var out []string
+	for _, st := range batch.Stats {
+		if st == nil || st.DpObject == nil || st.DpObject.ObjectTrials == nil {
+			continue
+		}
+		for _, item := range st.DpObject.ObjectTrials.Items {
+			head, _, _ := strings.Cut(item, " deadline=")
+			if strings.HasSuffix(head, " reverted") || strings.HasSuffix(head, " revert_failed") {
+				out = append(out, item)
+			}
+		}
+	}
+	return out
 }

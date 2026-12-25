@@ -71,6 +71,9 @@ const (
 	KindObjectMismatch = "object_mismatch"
 	// A node runs another content of an eBPF object than is declared for it.
 	KindObjectOutdated = "object_outdated"
+	// Nobody confirmed a dp_object's trial on a node in time: the node went back to what it
+	// ran before, or tries to.
+	KindObjectReverted = "object_reverted"
 
 	// A net node's kernel lacks what it takes the packets of a declared VIP with, although
 	// the VIP was pushed to it: what the l4lbs send there for that VIP is lost.
@@ -417,7 +420,7 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 		received := e.Stat.ReceivedAt(cn)
 		fresh := now.Sub(received) <= statMaxAge
 		if !fresh {
-			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow, KindContainerRuntime, KindVolumeFilesLeft, KindVipNotTaken} {
+			for _, kind := range []string{KindResourceHigh, KindDiskLow, KindMemoryLow, KindContainerRuntime, KindVolumeFilesLeft, KindVipNotTaken, KindObjectReverted} {
 				keep(kind)
 			}
 			if !received.IsZero() { // zero: it connected just now
@@ -430,6 +433,9 @@ func (e *Evaluator) evaluate(now time.Time) map[string]Alert {
 			} else if why != "" {
 				add(KindVipNotTaken, SevWarning, cn, why)
 			}
+		}
+		if reverted := reconcile.RevertedTrials(sb); fresh && len(reverted) > 0 {
+			add(KindObjectReverted, SevWarning, cn, "dp_object not confirmed in time: "+strings.Join(reverted, "; ")+" (dp-object diff)")
 		}
 		for _, st := range sb.Stats {
 			if st == nil {

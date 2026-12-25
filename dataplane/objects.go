@@ -100,10 +100,13 @@ type ObjectManager struct {
 // declares the slot, which changes only when that entry is written. The control
 // plane re-pushes the full set on every change and reconnect, so a push of the same
 // set under the same ID is the same attempt: it neither restarts the deadline nor,
-// after a revert, loads the reverted set again (it reports the revert instead);
+// after a revert, loads the reverted set again (no error: Trials reports the revert);
 // otherwise an object that cuts the node off from the control plane would be
 // reverted, reconnect, be pushed again and cut it again, once per deadline. To retry
-// a reverted set, push it under a new ID. A revert that keeps failing is retried
+// a reverted set, push it under a new ID. A push of the set without a trial declares it
+// in force: it ends the trial in any state, and loads the set if it was reverted, as a
+// plain commit after a confirmed one does (RFC 6241 8.4). A pusher that still
+// wants the trial therefore always sends it. A revert that keeps failing is retried
 // until it succeeds, another set or a new ID is pushed, or the slot is undeclared
 // and unloaded; it cannot be confirmed any more. A trial on a slot that is
 // undeclared but failed to unload still reverts at its deadline (the next push
@@ -112,8 +115,8 @@ type ObjectManager struct {
 // Trials live in memory only, and a set on an unresolved trial is not restored
 // after a restart (Recorded); one that is pinned runs on, though (AdoptedSlot),
 // and nothing reverts it until the control plane pushes. A pusher sends a trial until it is confirmed and
-// not after: an agent restarted with nothing loaded would take a confirmed set
-// pushed under its old trial as a new trial, and unload it at the deadline.
+// not after: an agent restarted with nothing loaded and nothing recorded would take a
+// confirmed set pushed under its old trial as a new trial, and unload it at the deadline.
 type ObjectTrial struct {
 	ID     string
 	Within time.Duration
@@ -181,9 +184,9 @@ func (m *ObjectManager) Sync(objects []*pb.DesiredObject) error {
 }
 
 // SyncTrials is Sync where trials (slot -> trial) loads those slots' sets on trial.
-// A trial is resolved by Confirm, by its deadline (revert), or by a push of another
-// set for the slot (or of the same set under another trial ID). A push of the trial
-// set without a trial does not resolve it: only Confirm confirms. A new trial
+// A trial is resolved by Confirm, by its deadline (revert), or by a push for the slot
+// that is not the same attempt: another set, the same one under another trial ID, or
+// the same one without a trial, which puts it in force (ObjectTrial). A new trial
 // started while one is unresolved reverts, if unconfirmed, to the set the slot ran
 // before the first of them (the last set nobody left unconfirmed).
 //
@@ -357,7 +360,7 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 		held = nil
 	}
 	if held != nil && held.state != trialPending {
-		return m.holdTrialLocked(d.Slot, held)
+		return m.retryRevertLocked(d.Slot, held)
 	}
 	// Also for a set the slot runs already: its files are what a restart or a revert
 	// loads, and one may have been lost.
@@ -365,7 +368,7 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 		return err
 	}
 	if held != nil {
-		return m.holdTrialLocked(d.Slot, held) // the same attempt pushed again
+		return nil // the same attempt pushed again: it keeps its deadline
 	}
 	if !onTrial {
 		if sameSet(m.loaded[d.Slot], want) && m.trials[d.Slot] == nil {
@@ -373,6 +376,9 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 		}
 		if err := m.loadLocked(d, want); err != nil {
 			return err
+		}
+		if tr := m.trials[d.Slot]; tr != nil {
+			m.logger.Info("dp_object: a set declared without a trial ends the slot's trial", "slot", d.Slot, "trial", tr.id, "state", tr.state)
 		}
 		m.dropTrialLocked(d.Slot)
 		delete(m.confirmed, d.Slot)
@@ -414,7 +420,7 @@ func (m *ObjectManager) syncSlotLocked(d *pb.DesiredObject, all []*pb.DesiredObj
 
 // sameAttempt reports whether a push of want is the attempt tr (which may be nil) again.
 func (tr *slotTrial) sameAttempt(want map[string]objectFile, trial ObjectTrial, onTrial bool) bool {
-	return tr != nil && sameSet(want, tr.set) && (!onTrial || trial.ID == tr.id)
+	return tr != nil && onTrial && trial.ID == tr.id && sameSet(want, tr.set)
 }
 
 // storeLocked writes the files of d (want: resolved) that dir does not hold.
@@ -452,19 +458,14 @@ func (m *ObjectManager) loadLocked(d *pb.DesiredObject, want map[string]objectFi
 	return nil
 }
 
-// holdTrialLocked answers a re-push of a trial's own attempt: a pending trial keeps
-// its deadline, a failed revert is tried again, and a reverted set stays unloaded.
-func (m *ObjectManager) holdTrialLocked(slot string, tr *slotTrial) error {
-	switch tr.state {
-	case trialPending:
-		return nil
-	case trialRevertFailed:
-		if err := m.revertLocked(slot, tr); err != nil {
-			return err
-		}
+// retryRevertLocked answers a re-push of an attempt past its deadline: a failed revert is
+// tried again, and a reverted set stays unloaded. That is what the trial asked for and no
+// failure of the push, which may be about other slots: Trials reports it.
+func (m *ObjectManager) retryRevertLocked(slot string, tr *slotTrial) error {
+	if tr.state == trialRevertFailed {
+		return m.revertLocked(slot, tr)
 	}
-	return fmt.Errorf("dp_object slot %q: trial %q was not confirmed by %s and was reverted; push the set under a new trial ID to load it again",
-		slot, tr.id, tr.deadline.Format(time.RFC3339))
+	return nil
 }
 
 // armLocked (re)starts tr's timer; when it fires, expire reverts the trial.
@@ -598,6 +599,10 @@ type ObjectTrialStatus struct {
 func (m *ObjectManager) Trials() []ObjectTrialStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.trialsLocked()
+}
+
+func (m *ObjectManager) trialsLocked() []ObjectTrialStatus {
 	var out []ObjectTrialStatus
 	for slot, tr := range m.trials {
 		out = append(out, ObjectTrialStatus{Slot: slot, ID: tr.id, State: tr.state.String(), Deadline: tr.deadline, Err: tr.err})
@@ -612,6 +617,17 @@ func (m *ObjectManager) Trials() []ObjectTrialStatus {
 func (m *ObjectManager) ConfirmedTrials() map[string]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.confirmedLocked()
+}
+
+// allTrials is Trials and ConfirmedTrials of one moment: a slot is in one of them at most.
+func (m *ObjectManager) allTrials() (trials []ObjectTrialStatus, confirmed map[string]string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.trialsLocked(), m.confirmedLocked()
+}
+
+func (m *ObjectManager) confirmedLocked() map[string]string {
 	out := make(map[string]string, len(m.confirmed))
 	for slot, id := range m.confirmed {
 		out[slot] = id

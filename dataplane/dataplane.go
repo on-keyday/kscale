@@ -1152,14 +1152,15 @@ func (s *dpService) ObjectTrials(ctx context.Context, _ *wkt.Empty) (*pb.Datapla
 // runs a confirmed trial's set, sorted by slot.
 func objectTrialReport(m *ObjectManager) []*pb.ObjectTrialStatus {
 	var out []*pb.ObjectTrialStatus
-	for _, t := range m.Trials() {
+	trials, confirmed := m.allTrials()
+	for _, t := range trials {
 		st := &pb.ObjectTrialStatus{Slot: t.Slot, Id: t.ID, State: t.State, Deadline: t.Deadline}
 		if t.Err != nil {
 			st.Error = t.Err.Error()
 		}
 		out = append(out, st)
 	}
-	for slot, id := range m.ConfirmedTrials() {
+	for slot, id := range confirmed {
 		out = append(out, &pb.ObjectTrialStatus{Slot: slot, Id: id, State: "confirmed"})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Slot < out[j].Slot })

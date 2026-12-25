@@ -200,3 +200,36 @@ func TestNoObjectMismatchWithARefusedObject(t *testing.T) {
 		}
 	}
 }
+
+// A trial that nobody confirmed is an alert until the node is on another attempt; stats that
+// stop coming do not end it.
+func TestObjectReverted(t *testing.T) {
+	e := resourceEnv(t, "w1")
+	reports := func(trials ...string) {
+		e.Stat.Set("w1", &pbstat.StatBatch{Stats: []*pbstat.Stats{{DpObject: &pbstat.DpObjectStat{ObjectTrials: &pbstat.StringList{Items: trials}}}}})
+	}
+	at := func(now time.Time) Alert {
+		e.tick(now)
+		for _, a := range e.Active() {
+			if a.Kind == KindObjectReverted {
+				return a
+			}
+		}
+		return Alert{}
+	}
+	reports("netdp netdp@7 pending deadline=2026-01-02T03:04:05Z")
+	if a := at(time.Now()); a.Kind != "" {
+		t.Fatalf("a pending trial: %+v", a)
+	}
+	reports("netdp netdp@7 reverted deadline=2026-01-02T03:04:05Z")
+	if a := at(time.Now()); a.Node != "w1" || !strings.Contains(a.Message, "netdp@7") {
+		t.Fatalf("a reverted trial: %+v", a)
+	}
+	if a := at(time.Now().Add(time.Hour)); a.Kind == "" {
+		t.Fatal("the alert ended with the stats")
+	}
+	reports("netdp netdp@8 pending deadline=2026-01-02T03:04:05Z")
+	if a := at(time.Now()); a.Kind != "" {
+		t.Fatalf("a new attempt: %+v", a)
+	}
+}

@@ -113,3 +113,22 @@ func (s *DpObjectGated) DeleteIf(ctx context.Context, req *pbaccess.ResourceDpOb
 	}
 	return s.Delete(ctx, req)
 }
+
+func (s *DpObjectGated) Confirm(ctx context.Context, req *pbaccess.ResourceDpObjectActionConfirmArgsDTO) (resp *pbaccess.ResourceDpObjectActionConfirmResponseDTO, err error) {
+	change := audit.ChangeRecord{Resource: "dp_object", Action: "confirm", Key: req.Name + "/" + req.Node, Outcome: audit.ChangeDenied}
+	defer func() { recordChange(ctx, s.Audit, &change, err) }()
+	if err := s.authorize(ctx, "confirm", []access.Attribute{access.NewAttribute("name", req.Name), access.NewAttribute("node", req.Node), access.NewAttribute("revision", int64(req.Revision))}); err != nil {
+		return nil, err
+	}
+	startChange(ctx, s.Audit, &change)
+	resp, err = s.Inner.Confirm(ctx, req)
+	change.Outcome = changeOutcome(err)
+	return resp, err
+}
+
+func (s *DpObjectGated) Diff(ctx context.Context, req *pbaccess.ResourceDpObjectActionDiffArgsDTO) (*pbaccess.ResourceDpObjectActionDiffResponseDTO, error) {
+	if err := s.authorize(ctx, "diff", nil); err != nil {
+		return nil, err
+	}
+	return s.Inner.Diff(ctx, req)
+}

@@ -114,6 +114,37 @@ func DispatchDpObject(ctx context.Context, c pb.DpObjectServiceClient, action st
 			return "", err
 		}
 		return string(b), nil
+	case "confirm":
+		dto := &pbaccess.ResourceDpObjectActionConfirmArgsDTO{}
+		dto.Name = args["name"]
+		dto.Node = args["node"]
+		if v, ok := args["revision"]; ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return "", fmt.Errorf("arg revision: %w", err)
+			}
+			dto.Revision = uint64(n)
+		}
+		resp, err := c.Confirm(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "diff":
+		dto := &pbaccess.ResourceDpObjectActionDiffArgsDTO{}
+		resp, err := c.Diff(ctx, dto)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
 	}

@@ -3401,6 +3401,8 @@ type DpObjectServiceServer interface {
 	List(context.Context, *access.ResourceDpObjectActionListArgsDTO) (*access.ResourceDpObjectActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceDpObjectActionDeleteArgsDTO) (*access.ResourceDpObjectActionDeleteResponseDTO, error)
 	DeleteIf(context.Context, *access.ResourceDpObjectActionDeleteArgsDTO) (*access.ResourceDpObjectActionDeleteResponseDTO, error)
+	Confirm(context.Context, *access.ResourceDpObjectActionConfirmArgsDTO) (*access.ResourceDpObjectActionConfirmResponseDTO, error)
+	Diff(context.Context, *access.ResourceDpObjectActionDiffArgsDTO) (*access.ResourceDpObjectActionDiffResponseDTO, error)
 }
 
 type UnimplementedDpObjectServiceServer struct {
@@ -3430,6 +3432,14 @@ func (s *UnimplementedDpObjectServiceServer) DeleteIf(context.Context, *access.R
 	return nil, errors.New("method ksdk.rpc.DpObjectService.DeleteIf not implemented")
 }
 
+func (s *UnimplementedDpObjectServiceServer) Confirm(context.Context, *access.ResourceDpObjectActionConfirmArgsDTO) (*access.ResourceDpObjectActionConfirmResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.DpObjectService.Confirm not implemented")
+}
+
+func (s *UnimplementedDpObjectServiceServer) Diff(context.Context, *access.ResourceDpObjectActionDiffArgsDTO) (*access.ResourceDpObjectActionDiffResponseDTO, error) {
+	return nil, errors.New("method ksdk.rpc.DpObjectService.Diff not implemented")
+}
+
 type DpObjectServiceClient interface {
 	Apply(context.Context, *access.ResourceDpObjectActionApplyArgsDTO) (*access.ResourceDpObjectActionApplyResponseDTO, error)
 	ApplyIf(context.Context, *access.ResourceDpObjectActionApplyArgsDTO) (*access.ResourceDpObjectActionApplyResponseDTO, error)
@@ -3437,6 +3447,8 @@ type DpObjectServiceClient interface {
 	List(context.Context, *access.ResourceDpObjectActionListArgsDTO) (*access.ResourceDpObjectActionListResponseDTO, error)
 	Delete(context.Context, *access.ResourceDpObjectActionDeleteArgsDTO) (*access.ResourceDpObjectActionDeleteResponseDTO, error)
 	DeleteIf(context.Context, *access.ResourceDpObjectActionDeleteArgsDTO) (*access.ResourceDpObjectActionDeleteResponseDTO, error)
+	Confirm(context.Context, *access.ResourceDpObjectActionConfirmArgsDTO) (*access.ResourceDpObjectActionConfirmResponseDTO, error)
+	Diff(context.Context, *access.ResourceDpObjectActionDiffArgsDTO) (*access.ResourceDpObjectActionDiffResponseDTO, error)
 }
 
 type DefaultDpObjectServiceClient struct {
@@ -3465,6 +3477,14 @@ func (c *DefaultDpObjectServiceClient) Delete(arg0 context.Context, arg1 *access
 
 func (c *DefaultDpObjectServiceClient) DeleteIf(arg0 context.Context, arg1 *access.ResourceDpObjectActionDeleteArgsDTO) (*access.ResourceDpObjectActionDeleteResponseDTO, error) {
 	return wire.NewCall[access.ResourceDpObjectActionDeleteArgsDTO, access.ResourceDpObjectActionDeleteResponseDTO](arg0, "ksdk.rpc.DpObjectService", "DeleteIf", c.stream, arg1)
+}
+
+func (c *DefaultDpObjectServiceClient) Confirm(arg0 context.Context, arg1 *access.ResourceDpObjectActionConfirmArgsDTO) (*access.ResourceDpObjectActionConfirmResponseDTO, error) {
+	return wire.NewCall[access.ResourceDpObjectActionConfirmArgsDTO, access.ResourceDpObjectActionConfirmResponseDTO](arg0, "ksdk.rpc.DpObjectService", "Confirm", c.stream, arg1)
+}
+
+func (c *DefaultDpObjectServiceClient) Diff(arg0 context.Context, arg1 *access.ResourceDpObjectActionDiffArgsDTO) (*access.ResourceDpObjectActionDiffResponseDTO, error) {
+	return wire.NewCall[access.ResourceDpObjectActionDiffArgsDTO, access.ResourceDpObjectActionDiffResponseDTO](arg0, "ksdk.rpc.DpObjectService", "Diff", c.stream, arg1)
 }
 
 func NewDpObjectServiceClient(stream *wire.StreamSource) DpObjectServiceClient {
@@ -3539,6 +3559,30 @@ func RegisterDpObjectServiceServer(reg rpc.Registry, impl DpObjectServiceServer)
 				return nil, err
 			}
 			resp, err := impl.DeleteIf(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DpObjectService", "Confirm",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceDpObjectActionConfirmArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Confirm(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return resp.Append(nil)
+		})
+	reg.RegisterMethod("ksdk.rpc.DpObjectService", "Diff",
+		func(ctx context.Context, body []byte) ([]byte, error) {
+			req := &access.ResourceDpObjectActionDiffArgsDTO{}
+			if err := req.Decode(body); err != nil {
+				return nil, err
+			}
+			resp, err := impl.Diff(ctx, req)
 			if err != nil {
 				return nil, err
 			}

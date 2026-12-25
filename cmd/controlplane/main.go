@@ -72,6 +72,7 @@ import (
 	"github.com/on-keyday/kscale/service/dataplanenode"
 	"github.com/on-keyday/kscale/service/dnsconfig"
 	"github.com/on-keyday/kscale/service/dpfile"
+	"github.com/on-keyday/kscale/service/dpobject"
 	"github.com/on-keyday/kscale/service/edgecertificate"
 	"github.com/on-keyday/kscale/service/edgesite"
 	"github.com/on-keyday/kscale/service/expectednode"
@@ -928,7 +929,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	podSubnetStore := stores.podSubnet
 	service.RegisterPodSubnet(mgr, gd, &podsubnet.Service{Handlers: podSubnetStore})
 	dpObjectStore := stores.dpObject
-	service.RegisterDpObject(mgr, gd, dpObjectStore)
+	// The Service wrapper adds confirm and diff, for the sets on trial (confirm_within).
+	dpObjectTrials := reconcile.NewDpObjectTrials()
+	service.RegisterDpObject(mgr, gd, &dpobject.Service{
+		Handlers: dpObjectStore, Trials: dpObjectTrials, Logger: logger, Nodes: dpobject.ConnectedNodes(broker, logger),
+		PushError: func() error { return reconcileStatus.ResourceError("dp_object") },
+	})
 	// agent_memory: notes the monitoring agents carry across runs (CP-only, nothing
 	// reconciled); persisted with the rest of the desired state.
 	agentMemoryStore := stores.agentMemory
@@ -1263,7 +1269,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	reconcile.PeerEndpoints(ctx, containerStore, podSubnetStore, statCache, broker, reconcileStatus, l4RouteStartupGrace, logger)
 	// Reconcile dp_object: each node's full set of slot load units, with the contents
 	// the node does not hold (DataplaneService.SyncObjectsByDigest).
-	reconcile.DpObject(ctx, dpObjectStore, reconcile.NewDpObjectTrials(), broker, cplaneFiles, reconcileStatus, logger)
+	reconcile.DpObject(ctx, dpObjectStore, dpObjectTrials, broker, cplaneFiles, reconcileStatus, logger)
 	// node_run: converge each declared node's desired run-state (`node start`/`stop`
 	// intent) — start survives agent/CP restarts, failures back off then hold.
 	// Registered LAST so its OnConnect fires after every config plane has pushed:

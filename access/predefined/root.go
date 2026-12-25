@@ -180,6 +180,8 @@ func Resources() []access.ResourceTemplate {
 			ResourceDpObjectActionGet,
 			ResourceDpObjectActionList,
 			ResourceDpObjectActionDelete,
+			ResourceDpObjectActionConfirm,
+			ResourceDpObjectActionDiff,
 		}),
 		access.NewResourceTemplate("agent_memory", nil, []access.Attribute{}, []access.Action{
 			ResourceAgentMemoryActionApply,
@@ -926,6 +928,14 @@ var ResourceDpObjectActionDelete = access.NewAction("delete", []string{"name", "
 
 const ResourceDpObjectActionDeleteArgName = "name"
 const ResourceDpObjectActionDeleteArgExpectRevision = "expect_revision"
+
+var ResourceDpObjectActionConfirm = access.NewAction("confirm", []string{"name", "node", "revision"})
+
+const ResourceDpObjectActionConfirmArgName = "name"
+const ResourceDpObjectActionConfirmArgNode = "node"
+const ResourceDpObjectActionConfirmArgRevision = "revision"
+
+var ResourceDpObjectActionDiff = access.NewAction("diff", []string{})
 
 const ResourceAgentMemory = "agent_memory"
 
@@ -1769,6 +1779,8 @@ var PolicyDpObjectManager = policy.NewAndPolicy("DpObjectManager",
 		policy.MustParsePolicy("ActionIsList", "$action.name == `list`"),
 		policy.MustParsePolicy("ActionIsGet", "$action.name == `get`"),
 		policy.MustParsePolicy("ActionIsDelete", "$action.name == `delete`"),
+		policy.MustParsePolicy("ActionIsConfirm", "$action.name == `confirm`"),
+		policy.MustParsePolicy("ActionIsDiff", "$action.name == `diff`"),
 	),
 	policy.NewOrPolicy("DpObjectManager",
 		policy.NewAndPolicy("CanManageDpObjects",
@@ -3257,6 +3269,18 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			},
 		},
 		"delete": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyDpObjectManager,
+			},
+		},
+		"confirm": &access.PolicyList{
+			Deny: []access.Policy{},
+			Allow: []access.Policy{
+				PolicyDpObjectManager,
+			},
+		},
+		"diff": &access.PolicyList{
 			Deny: []access.Policy{},
 			Allow: []access.Policy{
 				PolicyDpObjectManager,

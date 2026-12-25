@@ -143,17 +143,15 @@ func TestObjectTrialUnconfirmedRevertsToPreviousSet(t *testing.T) {
 	}
 
 	// The control plane pushes the same attempt again (e.g. on reconnect): it is
-	// not loaded again, and the push reports the revert.
-	err := m.SyncTrials([]*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB2")}, trial("balancer", "r2"))
-	if err == nil || !strings.Contains(err.Error(), "reverted") {
-		t.Fatalf("re-push of the reverted attempt: err = %v, want the revert reported", err)
+	// not loaded again. The push is no failure; Trials goes on to report the revert.
+	if err := m.SyncTrials([]*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB2")}, trial("balancer", "r2")); err != nil {
+		t.Fatalf("re-push of the reverted attempt: %v", err)
 	}
 	if len(lb.loads) != 3 {
 		t.Fatalf("loads = %d, want no load for the reverted attempt", len(lb.loads))
 	}
-	// So does a push of the same set without a trial: only Confirm confirms.
-	if err := m.Sync([]*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB2")}); err == nil {
-		t.Fatal("plain push of the reverted set succeeded, want the revert reported")
+	if tr := m.Trials(); len(tr) != 1 || tr[0].State != "reverted" {
+		t.Fatalf("Trials = %+v after the re-push, want r2 reverted", tr)
 	}
 	// A new attempt loads it again.
 	if err := m.SyncTrials([]*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB2")}, trial("balancer", "r3")); err != nil {
@@ -321,21 +319,69 @@ func TestObjectTrialSupersededRevertsToLastConfirmedSet(t *testing.T) {
 	}
 }
 
-func TestObjectTrialPlainPushOfTrialSetDoesNotConfirm(t *testing.T) {
-	lb := &fakeSlot{}
-	m, _, ft := newTrialManager(t, map[string]ObjectSlot{"balancer": lb})
-	if err := m.Sync([]*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB1")}); err != nil {
-		t.Fatal(err)
+// A push of the trial's set without a trial puts it in force, whatever became of the trial.
+func TestObjectTrialPlainPushOfTheSetPutsItInForce(t *testing.T) {
+	lb1, lb2 := []*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB1")}, []*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB2")}
+	for _, c := range []struct {
+		state string
+		loads int // tried in all
+	}{{"pending", 2}, {"revert_failed", 3}, {"reverted", 4}} {
+		t.Run(c.state, func(t *testing.T) {
+			lb := &fakeSlot{}
+			m, _, ft := newTrialManager(t, map[string]ObjectSlot{"balancer": lb})
+			if err := m.Sync(lb1); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.SyncTrials(lb2, trial("balancer", "r2")); err != nil {
+				t.Fatal(err)
+			}
+			if c.state == "revert_failed" {
+				lb.loadErr = errors.New("busy")
+			}
+			if c.state != "pending" {
+				ft.fire()
+			}
+			lb.loadErr = nil
+			if tr := m.Trials(); len(tr) != 1 || tr[0].State != c.state {
+				t.Fatalf("Trials = %+v, want %s", tr, c.state)
+			}
+			if c.state == "reverted" {
+				// The set's file is gone; the control plane is asked for it.
+				left := obj("balancer", "main", "lb.o", "LB2")
+				left.Files[0].Digest, left.Files[0].Content = "sha256:"+m.trials["balancer"].set["main"].sum, nil
+				missing, err := m.SyncHeld([]*pb.DesiredObject{left}, nil)
+				if err != nil || len(missing) != 1 {
+					t.Fatalf("missing = %v, %v, want the set's content asked for", missing, err)
+				}
+			}
+			if err := m.Sync(lb2); err != nil {
+				t.Fatal(err)
+			}
+			ft.fireAll()
+			if len(m.Trials()) != 0 || len(lb.loads) != c.loads || m.LoadedItems()[0] != itemFor("balancer", "main", "lb.o", "LB2") {
+				t.Fatalf("loads = %v, runs %v, trials = %+v, want LB2 in force", lb.loads, m.LoadedItems(), m.Trials())
+			}
+			if r := m.Recorded(); len(r) != 1 || r[0].Files[0].SHA256 != m.loaded["balancer"]["main"].sum {
+				t.Fatalf("Recorded = %+v, want LB2", r)
+			}
+		})
 	}
-	if err := m.SyncTrials([]*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB2")}, trial("balancer", "r2")); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Sync([]*pb.DesiredObject{obj("balancer", "main", "lb.o", "LB2")}); err != nil {
+}
+
+// A slot whose trial was reverted does not fail the push of the others.
+func TestObjectTrialRevertedDoesNotFailOtherSlots(t *testing.T) {
+	lb, c := &fakeSlot{}, &fakeSlot{}
+	m, _, ft := newTrialManager(t, map[string]ObjectSlot{"balancer": lb, "capture": c})
+	onTrial := obj("balancer", "main", "lb.o", "LB1")
+	if err := m.SyncTrials([]*pb.DesiredObject{onTrial}, trial("balancer", "r1")); err != nil {
 		t.Fatal(err)
 	}
 	ft.fire()
-	if lastLoad(t, lb) != "LB1" {
-		t.Fatalf("last load = %q, want LB1: a push without the trial must not confirm it", lastLoad(t, lb))
+	if err := m.SyncTrials([]*pb.DesiredObject{onTrial, obj("capture", "main", "c.o", "C1")}, trial("balancer", "r1")); err != nil {
+		t.Fatal(err)
+	}
+	if len(lb.loads) != 1 || lastLoad(t, c) != "C1" {
+		t.Fatalf("loads = %v and %v, want only capture loaded", lb.loads, c.loads)
 	}
 }
 

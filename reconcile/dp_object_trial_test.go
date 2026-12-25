@@ -2,12 +2,14 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	pb "github.com/on-keyday/kscale/protobuf/proto"
 	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
+	pbstat "github.com/on-keyday/kscale/protobuf/proto/stat"
 	"github.com/on-keyday/kscale/protobuf/wkt"
 	"github.com/on-keyday/kscale/rpc"
 	framewire "github.com/on-keyday/kscale/rpc/wire"
@@ -204,5 +206,100 @@ func TestPushDpObjectsForgetsAConfirmWhenTheSlotMovesOn(t *testing.T) {
 	}
 	if tr := n.lastTrial(t, "netdp"); tr == nil || tr.Id != "netdp@7" {
 		t.Fatalf("trial = %v, want netdp@7 again once the slot ran another set", tr)
+	}
+}
+
+// Any other failure of the question is no sign of what the agent supports: no push.
+func TestPushDpObjectsWithoutAnAnswerAboutTrials(t *testing.T) {
+	items := []*pbaccess.ResourceDpObjectActionGetResponseDTO{trialEntry("netdp", "*", "netdp", 7, 30, "main=n.o")}
+	lost := errors.New("connection lost")
+	n := &fakeObjectNode{trialsErr: lost}
+	if err := pushDpObjects(t.Context(), items, "workload", s1Workload, NewDpObjectTrials(), readAny, n); !errors.Is(err, lost) {
+		t.Fatalf("err = %v, want %v", err, lost)
+	}
+	if len(n.pushes) != 0 {
+		t.Fatalf("pushes = %v, want none", n.pushes)
+	}
+}
+
+// noObjects is an agent from before dp_object.
+type noObjects struct{ fakeObjectNode }
+
+func (*noObjects) SyncObjects(context.Context, *pb.DataplaneServiceSyncObjectsRequest) (*wkt.Empty, error) {
+	return nil, &rpc.RPCError{Status: framewire.RPCStatus_Unimplemented}
+}
+
+func (*noObjects) SyncObjectsByDigest(context.Context, *pb.DataplaneServiceSyncObjectsByDigestRequest) (*pb.DataplaneServiceSyncObjectsByDigestResponse, error) {
+	return nil, &rpc.RPCError{Status: framewire.RPCStatus_Unimplemented}
+}
+
+// Nothing to converge is a success on such an agent; a declared set is not.
+func TestPushDpObjectsToAnAgentWithoutDpObject(t *testing.T) {
+	if err := pushDpObjects(t.Context(), nil, "workload", s1Workload, NewDpObjectTrials(), readAny, &noObjects{}); err != nil {
+		t.Fatalf("empty set: %v", err)
+	}
+	items := []*pbaccess.ResourceDpObjectActionGetResponseDTO{trialEntry("netdp", "*", "netdp", 7, 0, "main=n.o")}
+	if err := pushDpObjects(t.Context(), items, "workload", s1Workload, NewDpObjectTrials(), readAny, &noObjects{}); !isUnimplemented(err) {
+		t.Fatalf("err = %v, want the agent's Unimplemented", err)
+	}
+}
+
+// After a revert the other entries still reach the node, and the entry has two ways back:
+// applied without confirm_within it is in force, applied with it it is on trial again.
+func TestPushDpObjectsAfterARevert(t *testing.T) {
+	for _, within := range []uint32{0, 3600} {
+		f := newObjectFixture(t)
+		trials := NewDpObjectTrials()
+		push := func(items ...*pbaccess.ResourceDpObjectActionGetResponseDTO) {
+			t.Helper()
+			if err := pushDpObjects(t.Context(), items, "l4lb", "s1.l4lb.dp.system.kscale.local", trials, f.files, localNode{f.agent}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state := func() string {
+			t.Helper()
+			resp, err := f.agent.ObjectTrials(t.Context(), &wkt.Empty{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Trials) == 0 {
+				return ""
+			}
+			return resp.Trials[0].Id + " " + resp.Trials[0].State
+		}
+		push(trialEntry("lb", "*", "balancer", 1, 0, "main=lb.o"))
+		push(trialEntry("lb", "*", "balancer", 2, 1, "main=lb2.o"))
+		for end := time.Now().Add(20 * time.Second); state() != "lb@2 reverted"; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("trial = %q, want lb@2 reverted", state())
+			}
+		}
+		push(trialEntry("lb", "*", "balancer", 2, 1, "main=lb2.o"))
+		if f.slot.runs["main"] != "LB" || state() != "lb@2 reverted" {
+			t.Fatalf("the slot runs %v, trial %q: want LB, and lb@2 reverted", f.slot.runs, state())
+		}
+		push(trialEntry("lb", "*", "balancer", 3, within, "main=lb2.o"))
+		want := ""
+		if within > 0 {
+			want = "lb@3 pending"
+		}
+		if f.slot.runs["main"] != "LB2" || state() != want {
+			t.Fatalf("applied with confirm_within %d: the slot runs %v, trial %q", within, f.slot.runs, state())
+		}
+	}
+}
+
+func TestRevertedTrials(t *testing.T) {
+	batch := &pbstat.StatBatch{Stats: []*pbstat.Stats{nil, {}, {DpObject: &pbstat.DpObjectStat{ObjectTrials: &pbstat.StringList{Items: []string{
+		"a a@1 pending deadline=2026-01-02T03:04:05Z",
+		"b b@1 reverted deadline=2026-01-02T03:04:05Z",
+		`c c@1 revert_failed deadline=2026-01-02T03:04:05Z error="x"`,
+		"d reverted@1 confirmed",
+	}}}}}}
+	if got := RevertedTrials(batch); len(got) != 2 || got[0][0] != 'b' || got[1][0] != 'c' {
+		t.Fatalf("got %q, want b and c", got)
+	}
+	if got := RevertedTrials(nil); got != nil {
+		t.Fatalf("no stats: %q", got)
 	}
 }

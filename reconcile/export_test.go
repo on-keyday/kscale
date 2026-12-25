@@ -14,3 +14,9 @@ import (
 func ContainerLoopForTest(ctx context.Context, store ContainerDesired, nodes containerNodes, status *Status, send func(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error) {
 	containerLoop(ctx, store, nil, nodes, status, slog.Default(), fakeAgent{send: send})
 }
+
+// PushDpObjectsForTest is one push of items to a node's agent.
+var PushDpObjectsForTest = pushDpObjects
+
+// AnyFilesForTest has the cplane_files the dp_object tests name.
+var AnyFilesForTest NodeFileContent = readAny

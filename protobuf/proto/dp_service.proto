@@ -267,7 +267,10 @@ message DesiredObject {
 // ObjectTrial names one attempt to load a set (id; e.g. "<dp_object entry>@<its
 // revision>", not the set's content) and how long it may run unconfirmed. A push
 // of the same set under the same id is the same attempt: it neither restarts the
-// deadline nor, after a revert, loads the set again. A pusher sends the trial
+// deadline nor, after a revert, loads the set again (no error: ObjectTrials reports it;
+// an older agent answers an error). A push of the set without a trial puts it in force in
+// any state of the trial (an older agent goes on with a pending trial, and refuses the set
+// after a revert). A pusher sends the trial
 // until it is confirmed and not after (trials live in the agent's memory only).
 message ObjectTrial {
     string id = 1;

@@ -116,9 +116,8 @@ func TestSyncByDigestTrial(t *testing.T) {
 	if lastLoad(t, lb) != "LB1" || len(dirFiles(t, s.objects.dir)) != 1 {
 		t.Fatalf("runs %q with files %v; want LB1 alone", lastLoad(t, lb), dirFiles(t, s.objects.dir))
 	}
-	_, err := s.SyncObjectsByDigest(t.Context(), &pb.DataplaneServiceSyncObjectsByDigestRequest{Objects: []*pb.DesiredObject{bare(attempt())}})
-	if err == nil || !strings.Contains(err.Error(), "reverted") {
-		t.Fatalf("the reverted attempt again: %v, want the revert reported", err)
+	if missing := syncByDigest(t, s, bare(attempt())); len(missing) != 0 || len(lb.loads) != 3 {
+		t.Fatalf("missing = %v, %d loads after the reverted attempt again; want nothing asked for or loaded", missing, len(lb.loads))
 	}
 }
 

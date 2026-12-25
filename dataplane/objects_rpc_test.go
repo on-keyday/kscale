@@ -161,8 +161,11 @@ func TestSyncObjectsRPCTrialRevertsWithoutConfirm(t *testing.T) {
 		t.Fatal("ConfirmObject after the revert succeeded, want an error")
 	}
 	// The control plane pushing the same attempt again does not load it again.
-	if _, err := s.SyncObjects(ctx, syncReq(trialObj("balancer", "main", "lb.o", "LB2", "lb@2", time.Minute))); err == nil || !strings.Contains(err.Error(), "reverted") {
-		t.Fatalf("re-push of the reverted attempt: err = %v, want the revert reported", err)
+	if _, err := s.SyncObjects(ctx, syncReq(trialObj("balancer", "main", "lb.o", "LB2", "lb@2", time.Minute))); err != nil {
+		t.Fatalf("re-push of the reverted attempt: %v", err)
+	}
+	if tr := reportedTrials(t, s); len(tr) != 1 || tr[0].State != "reverted" {
+		t.Fatalf("ObjectTrials after the re-push = %v, want lb@2 reverted", tr)
 	}
 	if len(lb.loads) != 3 {
 		t.Fatalf("loads = %d, want no load for the reverted attempt", len(lb.loads))

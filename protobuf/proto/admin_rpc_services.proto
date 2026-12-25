@@ -284,6 +284,8 @@ service DpObjectService {
     // Delete with a precondition (expect_*). An older control plane without this RPC answers
     // Unimplemented and writes nothing; by Delete one that lacks the field would skip it and write.
     rpc DeleteIf(ksdk.access.ResourceDpObjectActionDeleteArgsDTO) returns (ksdk.access.ResourceDpObjectActionDeleteResponseDTO);
+    rpc Confirm(ksdk.access.ResourceDpObjectActionConfirmArgsDTO) returns (ksdk.access.ResourceDpObjectActionConfirmResponseDTO);
+    rpc Diff(ksdk.access.ResourceDpObjectActionDiffArgsDTO) returns (ksdk.access.ResourceDpObjectActionDiffResponseDTO);
 }
 
 service AgentMemoryService {

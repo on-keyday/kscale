@@ -53,6 +53,7 @@ In `cli --resource alert --op list`, in the control plane's log, and told by nod
 | `object_outdated` | a node runs another content of the selected file than is declared for it: the `cplane_file` that its `node_file` or `dp_object` names. An l4lb loads the new one at the next push of `l4lb_object`, which every reconnect makes, or when it starts. A workload node loads it when it arrives, so there it did not load | l4lb: apply `l4lb_object` again to load it now, or upload the content that is meant to run. Workload node: see why in the log of its agent |
 | `object_mismatch` | nodes run different contents under one name, and none is declared. For an embedded object: their agents are of different builds | bring the nodes to one version |
 | `reconcile_error` | with `l4lb_object:`, `dp_object:` or `workload_netdp_object:`, the selected object was refused. The node then has neither of the other two for it | see the reason in the message |
+| `object_reverted` | a `dp_object` with `confirm_within` was not confirmed on the node in time: it went back to what it ran before, or tries to | see [dp-object-trial.md](dp-object-trial.md) |
 
 nodewatch tells of the first two only when they have lasted for 15 minutes: nodes are
 updated one after the other, and `l4lb_object` is applied after its file was sent.

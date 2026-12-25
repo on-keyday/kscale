@@ -384,9 +384,18 @@ message ResourceDpObjectActionApplyArgsDTO {
     uint32 confirm_within = 7;
 }
 
+message ResourceDpObjectActionConfirmArgsDTO {
+    string name = 1;
+    string node = 2;
+    uint64 revision = 3;
+}
+
 message ResourceDpObjectActionDeleteArgsDTO {
     string name = 1;
     uint64 expect_revision = 2;
+}
+
+message ResourceDpObjectActionDiffArgsDTO {
 }
 
 message ResourceDpObjectActionGetArgsDTO {
@@ -1502,8 +1511,16 @@ message ResourceDpObjectActionApplyResponseDTO {
     uint32 confirm_within = 6;
 }
 
+message ResourceDpObjectActionConfirmResponseDTO {
+    repeated string confirmed = 1;
+}
+
 message ResourceDpObjectActionDeleteResponseDTO {
     string name = 1;
+}
+
+message ResourceDpObjectActionDiffResponseDTO {
+    repeated string entries = 1;
 }
 
 message ResourceDpObjectActionGetResponseDTO {

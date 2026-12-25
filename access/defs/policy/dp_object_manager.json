@@ -1,13 +1,15 @@
 {
     "name": "DpObjectManager",
     "policy": "Allow",
-    "description": "Declare which eBPF object sets dataplane nodes load. Admin only.",
+    "description": "Declare which eBPF object sets dataplane nodes load, and confirm the ones on trial. Admin only.",
     "resource": "dp_object",
     "action": [
         "apply",
         "list",
         "get",
-        "delete"
+        "delete",
+        "confirm",
+        "diff"
     ],
     "or": [
         {
