@@ -23,20 +23,25 @@ import (
 // Its header authenticates the record counter and, through its key, the size of the file, so
 // a record and the header have to change together. They used to be two writes in place, and
 // a stop between them left an index that did not open: the control plane did not start. Now
-// every change writes the whole index to indexTempName, syncs it, and renames it over
-// index.dat: whenever the process or the machine stops, index.dat is the index before the
+// every change writes the whole index to indexTempName, syncs it, and exchanges the names of
+// the two files: whenever the process or the machine stops, index.dat is the index before the
 // change or the one after it. The format is the same, so a control plane from before this
 // opens it. The cost is a copy of the index (some hundred bytes per record) for each change.
 //
+// The file that was index.dat stays as indexTempName, and the next change writes over it. So a
+// certificate or a token can be revoked on a full disk just as safely: the space for the new
+// index is there already (reserveSpare), except on a file system that copies on write (btrfs,
+// ZFS).
+//
 // Two cases still see the two writes: an index that such an older control plane left between
-// them, which openIndex and finishCutRewrite repair, and a full disk (rewriteInPlace). The
-// repairs need no space either. The control plane as a whole does: it saves its CA state at
-// every start (docs/cp-data-dir.md).
+// them, which openIndex and finishCutRewrite repair, and a full disk without that reserve
+// (rewriteInPlace). The repairs need no space either. The control plane as a whole does: it
+// saves its CA state at every start (docs/cp-data-dir.md).
 
 const (
 	indexName = "index.dat"
-	// indexTempName is not IsStorageFile's: no backup takes it, and nothing reads it. A stop
-	// leaves at most this one, which the next change overwrites.
+	// indexTempName is not IsStorageFile's: no backup takes it, and nothing reads it. It is the
+	// next index while that is written, and in between the space for it.
 	indexTempName = "index.dat.new"
 )
 
@@ -47,18 +52,27 @@ func noSpace(err error) bool {
 	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
-// syncStorageDir makes the names in dir durable. A file system that cannot sync a directory
-// at all is no error, as in saveToFile. Tests replace it.
+// syncNames makes the names in dir durable. A file system that cannot sync a directory at all
+// is no error, as in saveToFile, but durable is false: nothing is known of the disk then.
+func syncNames(dir *os.Root) (durable bool, _ error) {
+	err := syncStorageDir(dir)
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("sync storage directory: %w", err)
+	}
+	return true, nil
+}
+
+// syncStorageDir syncs dir. Tests replace it.
 var syncStorageDir = func(dir *os.Root) error {
 	d, err := dir.Open(".")
 	if err != nil {
 		return err
 	}
 	defer d.Close()
-	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
-		return fmt.Errorf("sync storage directory: %w", err)
-	}
-	return nil
+	return d.Sync()
 }
 
 func readIndex(f *os.File) ([]byte, error) {
@@ -115,28 +129,80 @@ func openHeader(data []byte, size int, secret []byte) (uint64, error) {
 }
 
 // writeIndexFile makes data the content of index.dat in dir and returns the open file. The
-// file is not nil when index.dat was replaced. With an error, that may then not be on the disk.
-func writeIndexFile(dir *os.Root, data []byte) (_ *os.File, err error) {
-	f, err := dir.OpenFile(indexTempName, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0600)
-	if err != nil {
-		return nil, err
+// file is not nil when index.dat was replaced. With an error, that may then not be on the
+// disk; durable says that it is.
+//
+// useSpare writes over the file indexTempName. That needs durable names: when the disk may
+// still have that file as index.dat, a power loss during the write would leave a cut index.
+// Without useSpare a new file is made.
+func writeIndexFile(dir *os.Root, data []byte, useSpare bool) (_ *os.File, durable bool, err error) {
+	if !useSpare {
+		if err := dir.Remove(indexTempName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, false, err
+		}
 	}
-	err = writeTemp(f, data)
+	f, err := dir.OpenFile(indexTempName, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, false, err
+	}
+	reserved := int64(0)
+	info, err := f.Stat()
+	if err == nil {
+		reserved = info.Size()
+		err = writeTemp(f, data)
+	}
+	if err == nil {
+		err = f.Truncate(int64(len(data)))
+	}
 	if err == nil {
 		err = f.Sync()
 	}
-	if err == nil {
+	if err == nil && exchangeNames(dir, indexTempName, indexName) != nil {
+		// Not every file system can. The next change then needs space for a new file,
+		// which reserveSpare takes beforehand.
 		err = dir.Rename(indexTempName, indexName)
 	}
 	if err != nil {
+		// The disk gets back what this write took of it, and the reserve stays.
+		if reserved == 0 {
+			dir.Remove(indexTempName)
+		} else {
+			f.Truncate(reserved)
+		}
 		f.Close()
-		dir.Remove(indexTempName)
-		return nil, err
+		return nil, false, err
 	}
-	if err := syncStorageDir(dir); err != nil {
-		return f, err
+	durable, err = syncNames(dir)
+	return f, durable, err
+}
+
+// syncNamesAgain makes the names durable when that is not known of them. certFileLock held.
+func (c *dirStorage) syncNamesAgain() (err error) {
+	if !c.spareUsable {
+		c.spareUsable, err = syncNames(c.dir)
 	}
-	return f, nil
+	return err
+}
+
+// reserveSpare gives the file indexTempName the space that an index of size bytes needs, so
+// that a record can be rewritten when the disk is full. Without the space for that it leaves
+// the file as it was. certFileLock held.
+func (c *dirStorage) reserveSpare(size int64) {
+	if !c.spareUsable {
+		return
+	}
+	f, err := c.dir.OpenFile(indexTempName, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	have, err := f.Seek(0, io.SeekEnd)
+	if err != nil || have >= size {
+		return
+	}
+	if err := writeTemp(f, make([]byte, size-have)); err != nil {
+		f.Truncate(have)
+	}
 }
 
 // writeIndexAt and syncIndexInPlace are what rewriteInPlace does to the file. Tests replace them.
@@ -156,14 +222,16 @@ func (c *dirStorage) currentIndex() ([]byte, error) {
 // replaceIndex makes data, a whole index with its header, the index. replaced with an error:
 // the index is data, but may not be on the disk. certFileLock held.
 func (c *dirStorage) replaceIndex(data []byte) (replaced bool, _ error) {
-	f, err := writeIndexFile(c.dir, data)
+	f, durable, err := writeIndexFile(c.dir, data, c.spareUsable)
 	if f == nil {
 		return false, err
 	}
 	c.certIndex.Close()
 	c.certIndex = f
+	c.spareUsable = durable
 	if err == nil {
 		c.intactIndex = nil
+		c.reserveSpare(int64(len(data)))
 	} else if c.intactIndex != nil {
 		c.intactIndex = data // a power loss may bring the damaged file back
 	}
@@ -174,9 +242,10 @@ func (c *dirStorage) replaceIndex(data []byte) (replaced bool, _ error) {
 // place of a revoked one.
 //
 // When that is left in doubt, old is put back. Nobody is told that the record was saved, so
-// the storage does not know it, and every new try would append one more. (One still does when
-// old cannot be put back at all, for example because the disk is full by then.) A rewritten record
-// is not put back: it may be a revocation, which is better kept than lost. certFileLock held.
+// the storage does not know it, and every new try would append one more. When that fails too, old
+// is kept as intactIndex: the next change is made to old, not to what index.dat has. Only a stop
+// before the next change or repairIndex leaves the record, one at most. A rewritten record is not
+// put back: it may be a revocation, which is better kept than lost. certFileLock held.
 func (c *dirStorage) addToIndex(old, data []byte, counter uint64) error {
 	if err := sealHeader(data, counter, c.storageMasterKey); err != nil {
 		return err
@@ -186,7 +255,8 @@ func (c *dirStorage) addToIndex(old, data []byte, counter uint64) error {
 		return err
 	}
 	// With its own header: after a rewrite in doubt that is ahead of c.recordCounter.
-	if _, undoErr := c.replaceIndex(old); undoErr != nil {
+	c.intactIndex = old
+	if undoErr := c.writeIntactIndex(); undoErr != nil {
 		return fmt.Errorf("%w: %w", errIndexInDoubt, errors.Join(err, undoErr))
 	}
 	return fmt.Errorf("the record was not saved: %w", err)
@@ -200,8 +270,9 @@ func (c *dirStorage) changeIndex(old, data []byte, offset int64, n int) error {
 		return fmt.Errorf("%w: %w", errIndexInDoubt, err)
 	}
 	if noSpace(err) {
-		// A full disk must not keep a certificate or a token from being revoked. This needs
-		// no new space, except on a file system that copies on write (btrfs, ZFS).
+		// A full disk must not keep a certificate or a token from being revoked, also when
+		// there was no space to reserve. This needs none, except on a file system that copies
+		// on write.
 		return c.rewriteInPlace(old, data, offset, n)
 	}
 	return err
@@ -209,29 +280,35 @@ func (c *dirStorage) changeIndex(old, data []byte, offset int64, n int) error {
 
 // rewriteInPlace changes index.dat from old to data, which differ in the n bytes at offset
 // and in the header. After a stop between the two the next start repairs the index
-// (finishCutRewrite). A stop that cuts the record itself leaves an index that does not open.
+// (finishCutRewrite). A stop that cuts a record itself leaves an index that does not open.
 //
 // A write that fails is undone. When that fails too, or the sync does, index.dat may hold a
 // cut record on the disk, and then does not open: what it should hold is kept as intactIndex,
 // from which the next change, or repairIndex, writes all of it. (Syncing again would not do: a
 // file system may drop what it could not write.) certFileLock held.
 func (c *dirStorage) rewriteInPlace(old, data []byte, offset int64, n int) error {
-	if c.intactIndex != nil { // index.dat is not old
+	if c.intactIndex != nil { // index.dat is not old, and may be longer
 		offset, n = index.IndexFileHeaderSize, len(data)-index.IndexFileHeaderSize
 	}
 	write := func(b []byte) error {
 		if _, err := writeIndexAt(c.certIndex, b[offset:offset+int64(n)], offset); err != nil {
 			return err
 		}
-		_, err := writeIndexAt(c.certIndex, b[:index.IndexFileHeaderSize], 0)
-		return err
+		if _, err := writeIndexAt(c.certIndex, b[:index.IndexFileHeaderSize], 0); err != nil {
+			return err
+		}
+		// Last: before it, a longer index.dat has one record after those of its header, which
+		// openIndex drops.
+		return c.certIndex.Truncate(int64(len(b)))
 	}
 	want, err := data, write(data)
 	var undoErr error
 	if err != nil {
 		want, undoErr = old, write(old)
 	}
-	syncErr := syncIndexInPlace(c.certIndex)
+	// The names too: the disk may still have another file as index.dat, after a change whose
+	// sync of the names failed.
+	syncErr := errors.Join(syncIndexInPlace(c.certIndex), c.syncNamesAgain())
 	c.intactIndex = nil
 	if undoErr != nil || syncErr != nil {
 		c.intactIndex = want
@@ -242,17 +319,30 @@ func (c *dirStorage) rewriteInPlace(old, data []byte, offset int64, n int) error
 	return nil
 }
 
-// repairIndex writes index.dat again when rewriteInPlace may have left it damaged. DeleteExpired
-// calls it, so the control plane does every minute.
+// writeIntactIndex makes index.dat what intactIndex says it should be. certFileLock held.
+func (c *dirStorage) writeIntactIndex() error {
+	data := c.intactIndex
+	return c.changeIndex(data, data, index.IndexFileHeaderSize, len(data)-index.IndexFileHeaderSize)
+}
+
+// repairIndex writes index.dat again when a change that failed may have left it damaged or with
+// a record nobody knows. Otherwise it sees to the reserve, which a storage from before there was
+// one, or a disk that was full, does not have. DeleteExpired calls it, so the control plane does
+// every minute.
 func (c *dirStorage) repairIndex() error {
 	c.certFileLock.Lock()
 	defer c.certFileLock.Unlock()
 	if c.intactIndex == nil {
+		if err := c.syncNamesAgain(); err != nil {
+			return fmt.Errorf("the last change of the CA storage's index may not be on the disk: %w", err)
+		}
+		if info, err := c.certIndex.Stat(); err == nil {
+			c.reserveSpare(info.Size())
+		}
 		return nil
 	}
-	data := c.intactIndex
-	if err := c.changeIndex(data, data, index.IndexFileHeaderSize, len(data)-index.IndexFileHeaderSize); err != nil {
-		return fmt.Errorf("a write to the CA storage's index failed part way, and writing it again did too; until that works, a restarted control plane may refuse to start: %w", err)
+	if err := c.writeIntactIndex(); err != nil {
+		return fmt.Errorf("a write to the CA storage's index failed part way, and writing it again did too; until that works, a restarted control plane may refuse to start, or have a record that was reported as not saved: %w", err)
 	}
 	return nil
 }
@@ -307,7 +397,7 @@ func openIndex(dir *os.Root, secret []byte) (_ *os.File, counter uint64, err err
 		if err := sealHeader(data, 0, secret); err != nil {
 			return nil, 0, err
 		}
-		nf, err := writeIndexFile(dir, data)
+		nf, _, err := writeIndexFile(dir, data, false)
 		if nf != nil {
 			f.Close()
 			f = nf
@@ -364,7 +454,7 @@ func finishCutRewrite(dir *os.Root, f *os.File, headerCounter, recordCounter uin
 	if err := sealHeader(data, recordCounter, secret); err != nil {
 		return nil, err
 	}
-	nf, err := writeIndexFile(dir, data)
+	nf, _, err := writeIndexFile(dir, data, false)
 	if nf == nil && noSpace(err) {
 		// The disk that made rewriteInPlace necessary may still be full.
 		nf = f
@@ -403,6 +493,11 @@ func RemoveUnreferencedFiles(st CertificateStorage) (removed int, _ error) {
 	}
 	s.certMapLock.Lock()
 	defer s.certMapLock.Unlock()
+	// The index that was read may not be the one on the disk yet, when the control plane before
+	// this one stopped between the two. The files that one names have to outlive it.
+	if _, err := syncNames(s.dir); err != nil {
+		return 0, err
+	}
 	info, err := s.certIndex.Stat()
 	if err != nil {
 		return 0, err

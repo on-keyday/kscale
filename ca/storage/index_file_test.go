@@ -85,7 +85,7 @@ func failIndexWrites(t *testing.T, err error) (restore func()) {
 }
 
 // Whatever a stop leaves of the write of an index, index.dat is the index before it. A write
-// that failed leaves no file behind, and the storage goes on.
+// that failed leaves no file behind but the reserve, and the storage goes on.
 func TestIndexWriteCut(t *testing.T) {
 	e := newIndexEnv(t)
 	before, counter := e.index(t), e.st.GetRecordCounter()

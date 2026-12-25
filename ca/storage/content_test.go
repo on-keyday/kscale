@@ -121,7 +121,7 @@ func TestUpdateRemovesPreviousFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
-		t.Fatalf("%d files (%v), want index.dat and one content", len(entries), err)
+	if got := names(t, dir); len(got) != 2 {
+		t.Fatalf("%v, want index.dat and one content", got)
 	}
 }

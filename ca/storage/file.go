@@ -187,8 +187,11 @@ type dirStorage struct {
 	certFileLock sync.Locker
 	certIndex    *os.File
 	// intactIndex, when not nil, is the index, and certIndex perhaps a damaged copy of it
-	// (rewriteInPlace). Under certFileLock.
+	// (rewriteInPlace) or one with a record too many (addToIndex). Under certFileLock.
 	intactIndex []byte
+	// spareUsable says that the file indexTempName is not index.dat on the disk either, so
+	// that the next index may be written over it. Under certFileLock.
+	spareUsable bool
 	fileCounter uint64
 	now         func() time.Time
 	// certRetention keeps a certificate record this long past its NotAfter, in the loader
@@ -325,6 +328,9 @@ func NewDirStorageWithOptions(path string, now func() time.Time, storageMasterSe
 	storage.blobs = blobs
 	storage.fileCounter = maxIndex
 	storage.recordCounter = recordCounter
+	// The control plane before this one may have stopped before it synced the names. If this
+	// fails, repairIndex tries again, and a change before that makes a new file.
+	storage.spareUsable, _ = syncNames(dir)
 	return storage, nil
 }
 
@@ -648,21 +654,74 @@ func (c *dirStorage) revokeStaleCerts() error {
 		}
 		return false
 	}
-	var errs []error
-	var left []indexEntry[index.CertIndex]
-	for _, e := range c.staleCerts {
+	var recs []indexRecord
+	for i := range c.staleCerts {
+		e := &c.staleCerts[i]
 		e.Value.Common.SetRevoked(true)
-		if err := c.rewriteIndex(e.FileOffset, &e.Value, index.IndexKind_Cert, e.Manager); err != nil {
-			errs = append(errs, err)
-			left = append(left, e)
-			continue
-		}
+		recs = append(recs, indexRecord{e.FileOffset, &e.Value, index.IndexKind_Cert, e.Manager})
+	}
+	if err := c.rewriteIndex(recs...); err != nil {
+		return err
+	}
+	for _, e := range c.staleCerts {
 		if ptr := e.Value.Pointer.Pointer; !inUse(ptr) {
 			c.dir.Remove(fileName(ptr))
 		}
 	}
-	c.staleCerts = left
-	return errors.Join(errs...)
+	c.staleCerts = nil
+	return nil
+}
+
+// expiredRecord is a record to revoke because it has expired, the number of its file, and what
+// takes it out of the storage's maps.
+type expiredRecord struct {
+	revoked indexRecord
+	file    uint64
+	forget  func()
+}
+
+// expiredRecords lists the records in entries, of the given kind, whose validity ended before at.
+func expiredRecords[T any](entries MapPerManager[T], kind index.IndexKind, at time.Time, content func(*T) (uint64, *index.IndexCommonInfo)) []expiredRecord {
+	var out []expiredRecord
+	for mgrID, m := range entries {
+		for name, e := range m {
+			value := e.Value // a copy: the record counts until the revoked one is written
+			file, common := content(&value)
+			validity := ValidityInfo{NotAfter: time.Unix(int64(common.NotAfter.Seconds), 0)}
+			if !validity.Expired(at) {
+				continue
+			}
+			common.SetRevoked(true)
+			var x any = &value
+			out = append(out, expiredRecord{
+				revoked: indexRecord{e.FileOffset, x.(encoder), kind, mgrID},
+				file:    file,
+				forget:  func() { entries.Delete(mgrID, name) },
+			})
+		}
+	}
+	return out
+}
+
+// revokeExpired revokes the records in expired with one write of the index, all or none, and
+// removes their files. The write takes as long for one record as for all of them, and nobody
+// can use the storage meanwhile. certMapLock held.
+func (c *dirStorage) revokeExpired(expired []expiredRecord) error {
+	if len(expired) == 0 {
+		return nil
+	}
+	var recs []indexRecord
+	for _, e := range expired {
+		recs = append(recs, e.revoked)
+	}
+	if err := c.rewriteIndex(recs...); err != nil {
+		return err
+	}
+	for _, e := range expired {
+		c.dir.Remove(fileName(e.file))
+		e.forget()
+	}
+	return nil
 }
 
 // loadIndex reads every record of the index file. A certificate record is kept until
@@ -793,9 +852,17 @@ func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.
 	return offset, nil
 }
 
-// rewriteIndex replaces the record at offset, which has the same length.
-func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID) error {
-	return c.replaceRecord(offset, idx, kind, mgrID, func(old, data []byte, counter uint64, n int) error {
+// indexRecord is what to write as the record at offset, which has the same length.
+type indexRecord struct {
+	offset int64
+	idx    encoder
+	kind   index.IndexKind
+	mgrID  index.ManagerID
+}
+
+// rewriteIndex replaces the records in recs, all with one write.
+func (c *dirStorage) rewriteIndex(recs ...indexRecord) error {
+	return c.replaceRecords(recs, func(old, data []byte, counter uint64, offset int64, n int) error {
 		if err := sealHeader(data, counter, c.storageMasterKey); err != nil {
 			return err
 		}
@@ -806,35 +873,41 @@ func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKin
 // reuseRecord is rewriteIndex for a new record in place of a revoked one. As with an
 // appended one, the index before it is put back when the write is left in doubt: the storage
 // goes on without the record, and would never revoke what a restart then finds.
-func (c *dirStorage) reuseRecord(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID) error {
-	return c.replaceRecord(offset, idx, kind, mgrID, func(old, data []byte, counter uint64, _ int) error {
+func (c *dirStorage) reuseRecord(rec indexRecord) error {
+	return c.replaceRecords([]indexRecord{rec}, func(old, data []byte, counter uint64, _ int64, _ int) error {
 		return c.addToIndex(old, data, counter)
 	})
 }
 
-// replaceRecord makes the record at offset that of idx, of the same length, and has write
-// write the index: data, which was old, for counter; n is the length of the record.
-func (c *dirStorage) replaceRecord(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID, write func(old, data []byte, counter uint64, n int) error) error {
+// replaceRecords puts recs in the index and has write write it: data, which was old, for
+// counter. They differ within the n bytes at offset. All of recs get the same counter: the
+// repair of a cut write takes records that are ahead of the header by one (finishCutRewrite).
+func (c *dirStorage) replaceRecords(recs []indexRecord, write func(old, data []byte, counter uint64, offset int64, n int) error) error {
 	c.certFileLock.Lock()
 	defer c.certFileLock.Unlock()
-	data, err := c.currentIndex()
+	old, err := c.currentIndex()
 	if err != nil {
 		return err
 	}
+	data := bytes.Clone(old)
 	counter := c.recordCounter + 1
-	rec, err := packRecord(idx, kind, c.storageMasterKey, mgrID, uint64(offset), counter)
-	if err != nil {
-		return err
+	start, end := int64(len(data)), int64(0)
+	for _, r := range recs {
+		rec, err := packRecord(r.idx, r.kind, c.storageMasterKey, r.mgrID, uint64(r.offset), counter)
+		if err != nil {
+			return err
+		}
+		recEnd := r.offset + int64(len(rec))
+		if r.offset < index.IndexFileHeaderSize || recEnd > int64(len(data)) {
+			return fmt.Errorf("the index has no record at offset %d", r.offset)
+		}
+		if have := int(binary.BigEndian.Uint16(data[r.offset:])) + index.RecordHeaderSize; have != len(rec) {
+			return fmt.Errorf("data size mismatch: %d vs %d", have, len(rec))
+		}
+		copy(data[r.offset:], rec)
+		start, end = min(start, r.offset), max(end, recEnd)
 	}
-	if offset < index.IndexFileHeaderSize || offset+int64(len(rec)) > int64(len(data)) {
-		return fmt.Errorf("the index has no record at offset %d", offset)
-	}
-	if have := int(binary.BigEndian.Uint16(data[offset:])) + index.RecordHeaderSize; have != len(rec) {
-		return fmt.Errorf("data size mismatch: %d vs %d", have, len(rec))
-	}
-	old := bytes.Clone(data)
-	copy(data[offset:], rec)
-	if err := write(old, data, counter, len(rec)); err != nil {
+	if err := write(old, data, counter, start, int(end-start)); err != nil {
 		return err
 	}
 	c.recordCounter = counter
@@ -888,7 +961,8 @@ func (c *dirStorage) writeContent(fileNumber uint64, kind index.IndexKind, mgrID
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return syncStorageDir(c.dir)
+	_, err = syncNames(c.dir)
+	return err
 }
 
 // dropContent removes the file fileNumber after the write of the record that was to name it
@@ -910,7 +984,7 @@ func (c *dirStorage) saveContent(fileNumber uint64, idx encoder, kind index.Inde
 	reuse = reuse && kind == index.IndexKind_Blob
 	var err error
 	if reuse {
-		err = c.reuseRecord(offset, idx, kind, mgrID)
+		err = c.reuseRecord(indexRecord{offset, idx, kind, mgrID})
 	} else {
 		offset, err = c.commitIndex(idx, kind, mgrID)
 	}
@@ -931,7 +1005,7 @@ func (c *dirStorage) updateContent(previous, fileNumber uint64, offset int64, in
 	if err := c.writeContent(fileNumber, kind, mgrID, data); err != nil {
 		return err
 	}
-	if err := c.rewriteIndex(offset, index, kind, mgrID); err != nil {
+	if err := c.rewriteIndex(indexRecord{offset, index, kind, mgrID}); err != nil {
 		c.dropContent(fileNumber, err)
 		return err
 	}
@@ -1017,7 +1091,7 @@ func deleteInternal[T any](c *dirStorage, mgrMaps MapPerManager[T], kind index.I
 	ptr := getPointerAndRevoke(entry)
 	certFileName := fmt.Sprintf("file_%d", ptr)
 	var x any = &entry.Value
-	err := c.rewriteIndex(entry.FileOffset, x.(encoder), kind, id)
+	err := c.rewriteIndex(indexRecord{entry.FileOffset, x.(encoder), kind, id})
 	if err != nil {
 		return err
 	}
@@ -1082,13 +1156,6 @@ func (c *dirStorage) DeleteCertificate(id ManagerID, name string) error {
 	})
 }
 
-func (c *dirStorage) deleteCertificate(id ManagerID, name string, entry *indexEntry[index.CertIndex]) error {
-	return deleteInternal(c, c.certs, index.IndexKind_Cert, id, name, entry, func(entry *indexEntry[index.CertIndex]) uint64 {
-		entry.Value.Common.SetRevoked(true)
-		return entry.Value.Pointer.Pointer
-	})
-}
-
 func (c *dirStorage) LoadCertificate(id ManagerID, name string) ([]byte, error) {
 	return load(c, &c.certMapLock, c.certs, id, name, index.IndexKind_Cert, func(entry *indexEntry[index.CertIndex]) uint64 {
 		return entry.Value.Pointer.Pointer
@@ -1138,25 +1205,6 @@ func (c *dirStorage) DeleteKeyPair(id ManagerID, name string) error {
 		return c.deleteKeyPair(id, name, entry)
 	*/
 	return deleteLock(c, &c.certMapLock, c.keypairs, index.IndexKind_Keypair, id, name, func(entry *indexEntry[index.KeyPairIndex]) uint64 {
-		entry.Value.Cert.Common.SetRevoked(true)
-		return entry.Value.Cert.Pointer.Pointer
-	})
-}
-
-func (c *dirStorage) deleteKeyPair(mgrID ManagerID, name string, entry *indexEntry[index.KeyPairIndex]) error {
-	/*
-		ptr := entry.Value.Cert.Pointer.Pointer
-		certFileName := fmt.Sprintf("file_%d", ptr)
-		entry.Value.Cert.Common.SetRevoked(true)
-		err := c.rewriteIndex(entry.FileOffset, &entry.Value, index.IndexKind_Keypair, mgrID)
-		if err != nil {
-			return err
-		}
-		c.dir.Remove(certFileName)
-		c.keypairs.Delete(mgrID, name)
-		return nil
-	*/
-	return deleteInternal(c, c.keypairs, index.IndexKind_Keypair, mgrID, name, entry, func(entry *indexEntry[index.KeyPairIndex]) uint64 {
 		entry.Value.Cert.Common.SetRevoked(true)
 		return entry.Value.Cert.Pointer.Pointer
 	})
@@ -1239,13 +1287,6 @@ func (c *dirStorage) LoadPrivateKey(id ManagerID, name string) ([]byte, error) {
 
 func (c *dirStorage) DeletePrivateKey(id ManagerID, name string) error {
 	return deleteLock(c, &c.certMapLock, c.privKeys, index.IndexKind_Priv, id, name, func(entry *indexEntry[index.PrivateKeyIndex]) uint64 {
-		entry.Value.Common.SetRevoked(true)
-		return entry.Value.Pointer.Pointer
-	})
-}
-
-func (c *dirStorage) deletePrivateKey(mgrID ManagerID, name string, entry *indexEntry[index.PrivateKeyIndex]) error {
-	return deleteInternal(c, c.privKeys, index.IndexKind_Priv, mgrID, name, entry, func(entry *indexEntry[index.PrivateKeyIndex]) uint64 {
 		entry.Value.Common.SetRevoked(true)
 		return entry.Value.Pointer.Pointer
 	})
@@ -1380,48 +1421,16 @@ func (c *dirStorage) DeleteExpired(at time.Time) error {
 	defer c.certMapLock.Unlock()
 	var errs []error
 	errs = append(errs, c.repairIndex(), c.revokeStaleCerts())
-	for mgrID, certs := range c.certs {
-		for name, entry := range certs {
-			validity := &ValidityInfo{
-				NotBefore: time.Unix(int64(entry.Value.Common.NotBefore.Seconds), 0),
-				NotAfter:  time.Unix(int64(entry.Value.Common.NotAfter.Seconds), 0),
-			}
-			if validity.Expired(at.Add(-c.certRetention)) {
-				err := c.deleteCertificate(mgrID, name, entry)
-				if err != nil {
-					errs = append(errs, err)
-				}
-			}
-		}
-	}
-	for mgrID, keypairs := range c.keypairs {
-		for name, entry := range keypairs {
-			validity := &ValidityInfo{
-				NotBefore: time.Unix(int64(entry.Value.Cert.Common.NotBefore.Seconds), 0),
-				NotAfter:  time.Unix(int64(entry.Value.Cert.Common.NotAfter.Seconds), 0),
-			}
-			if validity.Expired(at) {
-				err := c.deleteKeyPair(mgrID, name, entry)
-				if err != nil {
-					errs = append(errs, err)
-				}
-			}
-		}
-	}
-	for mgrID, privKeys := range c.privKeys {
-		for name, entry := range privKeys {
-			validity := &ValidityInfo{
-				NotBefore: time.Unix(int64(entry.Value.Common.NotBefore.Seconds), 0),
-				NotAfter:  time.Unix(int64(entry.Value.Common.NotAfter.Seconds), 0),
-			}
-			if validity.Expired(at) {
-				err := c.deletePrivateKey(mgrID, name, entry)
-				if err != nil {
-					errs = append(errs, err)
-				}
-			}
-		}
-	}
+	expired := expiredRecords(c.certs, index.IndexKind_Cert, at.Add(-c.certRetention), func(v *index.CertIndex) (uint64, *index.IndexCommonInfo) {
+		return v.Pointer.Pointer, &v.Common
+	})
+	expired = append(expired, expiredRecords(c.keypairs, index.IndexKind_Keypair, at, func(v *index.KeyPairIndex) (uint64, *index.IndexCommonInfo) {
+		return v.Cert.Pointer.Pointer, &v.Cert.Common
+	})...)
+	expired = append(expired, expiredRecords(c.privKeys, index.IndexKind_Priv, at, func(v *index.PrivateKeyIndex) (uint64, *index.IndexCommonInfo) {
+		return v.Pointer.Pointer, &v.Common
+	})...)
+	errs = append(errs, c.revokeExpired(expired))
 	for mgrID, blobs := range c.blobs {
 		for name, entry := range blobs {
 			validity := &ValidityInfo{

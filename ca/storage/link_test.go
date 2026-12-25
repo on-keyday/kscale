@@ -31,7 +31,9 @@ func names(t *testing.T, dir string) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		out = append(out, e.Name())
+		if e.Name() != indexTempName { // the index's reserve, which every storage has
+			out = append(out, e.Name())
+		}
 	}
 	return out
 }
