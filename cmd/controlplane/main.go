@@ -1005,6 +1005,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// closures guard nil so registration order stays a non-issue — nothing calls
 	// them until the server starts serving.
 	var nodeRunCtrl *reconcile.NodeRunController
+	var containerDeliveries *reconcile.ContainerDeliveries
 	service.RegisterDataplaneNode(mgr, gd, &dataplanenode.Handlers{
 		Broker: broker, Logger: logger,
 		// surface each node's dataplane running state (Running/Stopped/…) from the stat
@@ -1016,7 +1017,12 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		ReconcileErrors: func(cn string) []string {
 			return reconcile.WithRefusedObjects(reconcileStatus.ErrorsForNode(cn), statCache.Get(cn))
 		},
-		ReconcilePending: reconcileStatus.PendingForNode,
+		ReconcilePending: func(cn, dpType string) []string {
+			if dpType == "workload" && containerDeliveries.Pending(cn) {
+				return []string{"container"}
+			}
+			return nil
+		},
 		// the build each node's agent reports on its stat stream (Stats.build), so
 		// `node list/get` shows which commit every node really runs.
 		Build: statCache.Build,
@@ -1226,7 +1232,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		reconcile.NodeFileTimes{Check: fileCheckInterval, Retry: 30 * time.Second, Answer: time.Minute})
 	// Reconcile desired containers onto workload nodes via WorkloadService.ApplyContainers
 	// (each node gets its full matching set; the agent converges it to containerd over CRI).
-	reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,
+	containerDeliveries = reconcile.Container(ctx, containerStore, workloadSecretStore, broker, reconcileStatus, logger,
 		&reconcile.ContainerIdentities{CA: caObj, Root: root, Domain: demo.Domain, Desired: containerStore.Desired, Changes: automaticLog, Logger: logger})
 	// Reconcile desired router ACLs (open_port, with the net_services' ports merged in)
 	// onto router nodes via RouterService.DesireOpenPort — hand-written
@@ -1310,9 +1316,7 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 	// apply's pushed_to / pending_on: the declared and connected workload nodes the
 	// change targets.
 	containerSvc.Nodes = knownNodes
-	containerSvc.Reached = func(gen uint64, targets []string) ([]string, []string) {
-		return reconcileStatus.Delivery("container", gen, targets)
-	}
+	containerSvc.Reached = containerDeliveries.Split
 	containerStore.Delivery = containerSvc.Delivery
 	// A secret apply re-pushes the container reconcile, whose pushes carry the larger of
 	// the container and secret generations, so it confirms like a container apply.

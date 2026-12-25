@@ -890,10 +890,10 @@ resources:
           reconcile:
               custom: true
               dp_type: workload
-          # apply answers which nodes the change reached (pushed_to) and which get
-          # it when they connect (pending_on: declared workload nodes that are not
-          # connected). node must name a declared (expected_node) or connected
-          # workload node; "*" and "workload/*" may match none yet. Fields added
+          # apply answers which nodes hold the change (pushed_to) and which do not yet
+          # (pending_on: declared workload nodes that are not connected get it when
+          # they connect). A node that names no declared (expected_node) or connected
+          # workload node is stored with a warning (apply_warnings). Fields added
           # to container from now on go after peer_ports (delivery_after), so
           # apply's pushed_to / pending_on keep their proto numbers.
           delivery: true
@@ -1181,7 +1181,8 @@ resources:
               # is within its limit. docs/container-disk.md.
               - name: disk_limit_action
                 type: string
-              # apply_warnings: what of the declaration is stored but not in effect: the
+              # apply_warnings: what of the declaration is stored but not in effect: all of
+              # it while no declared or connected workload node matches node, the
               # DNS names in egress on a node whose agent predates them, which was sent the
               # container without them. As l4_route's: `cli --apply` prints it and goes on
               # with the next entry; container diff has the state now. Set in apply's
@@ -2475,13 +2476,17 @@ resources:
                 type: string
               - name: modified
                 type: bool
-              # declarative resources with a change this node has not received yet
-              # ("<resource>"): an apply targeted it while it was not connected (or
-              # before its push finished). It gets the change when it connects; the
-              # entry goes away when a push to it records an outcome (then a failure
-              # shows in reconcile_errors). Kept in the control plane's memory only:
-              # a control plane restart forgets it (the node still gets its whole
-              # desired state when it connects). Empty = nothing pending.
+              # reconcile_pending: "container" while this workload node is not known to
+              # hold the containers declared for it now, with the workload_secrets they
+              # use: it was not connected when they changed (it gets them when it
+              # connects), the push has not finished or failed (reconcile_errors has the
+              # reason while it is connected), or one of them is withheld from its older
+              # agent (container diff). What a node took before it disconnected counts as
+              # held until it is back, also if its disk is replaced meanwhile. Which
+              # set a node took last is kept in memory: after a restart of the control
+              # plane every workload node is listed until it has connected and taken its
+              # set, also one with no container. Other resources are not tracked: that
+              # they are not listed says nothing about them.
               - name: reconcile_pending
                 type: "[]string"
               # drained_at: the node is in maintenance (node drain) since then

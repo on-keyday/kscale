@@ -296,13 +296,11 @@ type ActionSpec struct {
 }
 
 // Key is the schema field that names one instance ("" for a resource
-// without a schema); Sensitive lists the fields list/get blank out;
-// Delivery marks a resource whose apply answers pushed_to / pending_on.
+// without a schema); Sensitive lists the fields list/get blank out.
 type ResourceSpec struct {
 	Command   string
 	Key       string
 	Sensitive []string
-	Delivery  bool
 	Actions   []ActionSpec
 }
 
@@ -390,7 +388,7 @@ var ResourceSpecs = []ResourceSpec{
 		{Command: "list", Stream: false, Description: "List the image policies: the images container apply accepts. None = every image.", Args: []ArgSpec{}},
 		{Command: "delete", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}}},
 	}},
-	{Command: "container", Key: "name", Delivery: true, Actions: []ActionSpec{
+	{Command: "container", Key: "name", Actions: []ActionSpec{
 		{Command: "apply", Stream: false, Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}, {Name: "node", Type: "string", Default: ""}, {Name: "image", Type: "string", Default: ""}, {Name: "command", Type: "[]string", Default: ""}, {Name: "args", Type: "[]string", Default: ""}, {Name: "env", Type: "[]string", Default: ""}, {Name: "mounts", Type: "[]string", Default: ""}, {Name: "restart", Type: "string", Default: ""}, {Name: "network", Type: "string", Default: ""}, {Name: "ports", Type: "[]string", Default: ""}, {Name: "volumes", Type: "[]string", Default: ""}, {Name: "devices", Type: "[]string", Default: ""}, {Name: "capabilities", Type: "[]string", Default: ""}, {Name: "env_files", Type: "[]string", Default: ""}, {Name: "stop_timeout", Type: "uint32", Default: ""}, {Name: "local_ports", Type: "[]string", Default: ""}, {Name: "cpu_limit_millicores", Type: "uint32", Default: ""}, {Name: "memory_limit_bytes", Type: "uint64", Default: ""}, {Name: "secret_env", Type: "[]string", Default: ""}, {Name: "egress", Type: "[]string", Default: ""}, {Name: "expect_revision", Type: "uint64", Default: ""}, {Name: "expect_absent", Type: "bool", Default: ""}, {Name: "peer_ports", Type: "[]string", Default: ""}, {Name: "update_deadline", Type: "uint32", Default: ""}, {Name: "seccomp", Type: "string", Default: ""}, {Name: "secret_files", Type: "[]string", Default: ""}, {Name: "user_namespace", Type: "string", Default: ""}, {Name: "run_as", Type: "string", Default: ""}, {Name: "no_new_privs", Type: "string", Default: ""}, {Name: "readonly_rootfs", Type: "bool", Default: ""}, {Name: "identity_dir", Type: "string", Default: ""}, {Name: "dns", Type: "[]string", Default: ""}, {Name: "image_pull_secret", Type: "string", Default: ""}, {Name: "egress_max_age", Type: "uint32", Default: ""}, {Name: "peer_groups", Type: "[]string", Default: ""}, {Name: "pids_limit", Type: "uint32", Default: ""}, {Name: "runtime_handler", Type: "string", Default: ""}, {Name: "apparmor_profile", Type: "string", Default: ""}, {Name: "disk_limit_bytes", Type: "uint64", Default: ""}, {Name: "disk_limit_action", Type: "string", Default: ""}}},
 		{Command: "get", Stream: false, Description: "Get one declared container workload by name, with how its nodes differ from it (drift), the image digest each runs (images) and the disk it uses there (disk_usage).", Args: []ArgSpec{{Name: "name", Type: "string", Default: ""}}},
 		{Command: "list", Stream: false, Description: "List declared container workloads per node (image, command, restart policy), with the image digest each node runs (images).", Args: []ArgSpec{}},

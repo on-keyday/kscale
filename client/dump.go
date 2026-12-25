@@ -128,10 +128,9 @@ const expectedNodeResource = "expected-node"
 // imagePolicyResource is the command name of the policies that limit the containers' images.
 const imagePolicyResource = "image-policy"
 
-// dumpOrder is ResourceSpecs with the declared node inventory first: an apply
-// that names a node checks it against the declared nodes (container refuses a
-// node no declared or connected workload node matches), so on a control plane
-// with no node connected yet the inventory has to be in place before them.
+// dumpOrder is ResourceSpecs with the declared node inventory first: container apply
+// warns of a node that no declared or connected workload node matches, so on a control
+// plane with no node connected yet the inventory has to be in place before it.
 func dumpOrder() []ResourceSpec {
 	out := make([]ResourceSpec, 0, len(ResourceSpecs))
 	for _, r := range ResourceSpecs {

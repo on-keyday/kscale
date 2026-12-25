@@ -39,10 +39,10 @@ type Handlers struct {
 	// ReconcileErrors returns the declarative resources whose last reconcile push to a
 	// node failed ("<resource>: <error>"). Optional — nil yields none.
 	ReconcileErrors func(commonName string) []string
-	// ReconcilePending returns the declarative resources with a change the node has
-	// not received yet (it was not connected when the change was applied). Shown
-	// for connected and declared-but-unconnected rows alike. Optional — nil yields none.
-	ReconcilePending func(commonName string) []string
+	// ReconcilePending returns the declarative resources of which the node is not known
+	// to hold what is declared for it now. Asked for connected and
+	// declared-but-unconnected rows alike. Optional — nil yields none.
+	ReconcilePending func(commonName, dpType string) []string
 	// Build returns the build a node's agent reported on its stat stream over the
 	// given connection (Stats.build), or nil when it reported none there: an agent
 	// from before the field, or one whose first stat on this connection has not
@@ -120,7 +120,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 			RemoteAddress:    n.RemoteAddr,
 			AppStatus:        status,
 			ReconcileErrors:  rerrs,
-			ReconcilePending: h.pending(n.CommonName),
+			ReconcilePending: h.pending(n.CommonName, n.DpType),
 		}
 		if h.Build != nil {
 			if b := h.Build(n.CommonName, n.ConnID); b != nil {
@@ -150,7 +150,7 @@ func (h *Handlers) snapshot() []*pbaccess.ResourceDataplaneNodeActionGetResponse
 				CommonName:       cn,
 				DpType:           declared[cn],
 				AppStatus:        AppStatusNotConnected,
-				ReconcilePending: h.pending(cn),
+				ReconcilePending: h.pending(cn, declared[cn]),
 			}
 			h.addDrain(row)
 			h.addCapacity(row)
@@ -187,11 +187,11 @@ func (h *Handlers) addCert(row *pbaccess.ResourceDataplaneNodeActionGetResponseD
 	}
 }
 
-func (h *Handlers) pending(cn string) []string {
+func (h *Handlers) pending(cn, dpType string) []string {
 	if h.ReconcilePending == nil {
 		return nil
 	}
-	return h.ReconcilePending(cn)
+	return h.ReconcilePending(cn, dpType)
 }
 
 func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceDataplaneNodeActionListArgsDTO) (*pbaccess.ResourceDataplaneNodeActionListResponseDTO, error) {

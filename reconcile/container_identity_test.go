@@ -140,7 +140,7 @@ func newIdentityEnv(t *testing.T) *identityEnv {
 		}
 		return e.applyErr
 	}
-	e.push, e.redeliver = containerLoopTicked(context.Background(), e.store, nil, e.nodes, e.stat, e.ids.Logger,
+	e.push, e.redeliver, _ = containerLoopTicked(context.Background(), e.store, nil, e.nodes, e.stat, e.ids.Logger,
 		identityNode{containerNode: fakeAgent{send: send}, agent: e, ids: e.ids, status: e.stat},
 		containerTiming{nil, pushWaitLimit, 500 * time.Millisecond})
 	return e

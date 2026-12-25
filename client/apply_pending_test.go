@@ -6,33 +6,23 @@ import (
 	"testing"
 )
 
-// Delivery reads pushed_to / pending_on from a successful apply of a resource
-// whose apply reports them (container); another resource, a failed apply and
-// output that is not JSON report nothing.
-func TestApplyResultDelivery(t *testing.T) {
+// PendingOn reads pending_on from a successful apply; one that has none, from an older
+// control plane too, a failed apply and output that is not JSON have no such nodes.
+func TestApplyResultPendingOn(t *testing.T) {
 	r := ApplyResult{Resource: "container", Output: `{"name": "web", "pushed_to": ["w1"], "pending_on": ["w2", "w3"]}`}
-	pushed, pending, ok := r.Delivery()
-	if !ok || !slices.Equal(pushed, []string{"w1"}) || !slices.Equal(pending, []string{"w2", "w3"}) {
-		t.Errorf("Delivery = %v %v %v", pushed, pending, ok)
+	if got := r.PendingOn(); !slices.Equal(got, []string{"w2", "w3"}) {
+		t.Errorf("PendingOn = %v", got)
 	}
-	// No target at all: reported, both empty (omitempty drops the fields).
-	if pushed, pending, ok := (ApplyResult{Resource: "container", Output: `{"name": "web"}`}).Delivery(); !ok || len(pushed)+len(pending) != 0 {
-		t.Errorf("no targets: %v %v %v", pushed, pending, ok)
-	}
-	for _, r := range []ApplyResult{
-		{Resource: "vip", Output: `{"vip": "192.0.2.10"}`},
-		{Resource: "container", Output: `{"pending_on": ["w2"]}`, Err: errors.New("push failed")},
-		{Resource: "container", Output: "not json"},
-	} {
-		if _, _, ok := r.Delivery(); ok {
-			t.Errorf("%+v: reported", r)
+	for _, r := range []ApplyResult{{Output: `{"name": "web"}`}, {Output: "not json"}, {Output: r.Output, Err: errors.New("push failed")}} {
+		if got := r.PendingOn(); got != nil {
+			t.Errorf("%+v: %v", r, got)
 		}
 	}
 }
 
 // A dump lists the declared nodes before every resource that names one, so
-// re-applying it to a control plane with no node connected passes container's
-// node check; the order is otherwise ResourceSpecs'.
+// re-applying it to a control plane with no node connected brings no warning
+// from container; the order is otherwise ResourceSpecs'.
 func TestDumpOrderDeclaresNodesFirst(t *testing.T) {
 	order := dumpOrder()
 	if len(order) != len(ResourceSpecs) || order[0].Command != expectedNodeResource {

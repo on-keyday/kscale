@@ -123,7 +123,7 @@ func TestLostPushIsRepeated(t *testing.T) {
 			nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
 			store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}}
 			tick := make(chan time.Time, 1)
-			push, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent, containerTiming{tick, pushWaitLimit, prepareLimit})
+			push, _, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent, containerTiming{tick, pushWaitLimit, prepareLimit})
 			push(nodes.p)
 			tick <- time.Time{}
 			<-agent.confirms
@@ -340,7 +340,7 @@ func TestPushDoesNotWaitForPrepare(t *testing.T) {
 	store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}}
 	tick := make(chan time.Time)
 	nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
-	push, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
+	push, _, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
 		containerTiming{tick, pushWaitLimit, 300 * time.Millisecond})
 	go push(nodes.p) // connects
 	recv(t, agent.prepares, "preparation")
@@ -389,7 +389,7 @@ func TestGenerationNamesOneSet(t *testing.T) {
 	agent := newSlowPrepare(t)
 	store := &changingStore{fakeContainerStore: fakeContainerStore{gen: 1, items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{"a": {Name: "a", Node: "*"}}}}
 	nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
-	push, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
+	push, _, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
 		containerTiming{nil, pushWaitLimit, prepareLimit})
 	push(nodes.p)
 	if first, sent, set := <-agent.prepares, <-agent.applies, <-agent.sets; first != store.Generation() || sent != first || len(set) != 0 {

@@ -31,8 +31,8 @@ type Handlers struct {
 	ConfirmPush func(gen uint64) error
 	// Delivery, set by the control plane, returns the nodes apply's change of
 	// generation gen targets (prev, nil when the entry is new, and obj, the stored
-	// entry): pushed, whose push of gen or later succeeded, and pending, with no
-	// outcome yet (not connected: they get it when they connect). A node whose
+	// entry): pushed, which hold the change, and pending, which do not yet
+	// (not connected: they get it when they connect). A node whose
 	// push failed is in neither; ConfirmPush reports it. Optional.
 	Delivery func(gen uint64, prev, obj *pbaccess.ResourceContainerActionGetResponseDTO) (pushed, pending []string)
 }

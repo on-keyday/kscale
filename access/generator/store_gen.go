@@ -128,8 +128,8 @@ func emitStore(w *Writer, r *ResourceTemplate) {
 			if r.Schema.Delivery {
 				w.Printf("// Delivery, set by the control plane, returns the nodes apply's change of\n")
 				w.Printf("// generation gen targets (prev, nil when the entry is new, and obj, the stored\n")
-				w.Printf("// entry): pushed, whose push of gen or later succeeded, and pending, with no\n")
-				w.Printf("// outcome yet (not connected: they get it when they connect). A node whose\n")
+				w.Printf("// entry): pushed, which hold the change, and pending, which do not yet\n")
+				w.Printf("// (not connected: they get it when they connect). A node whose\n")
 				w.Printf("// push failed is in neither; ConfirmPush reports it. Optional.\n")
 				w.Printf("Delivery func(gen uint64, prev, obj *%s) (pushed, pending []string)\n", getDTO)
 			}

@@ -40,12 +40,11 @@ type Service struct {
 	NamesLeftOut func(name string) []string
 	// Nodes returns the nodes a selector can name: the declared ones
 	// (expected_node) and the connected ones, common_name -> dp_type. apply
-	// refuses a selector that picks no workload node among them (checkNode), and
-	// Delivery reports the change's targets among them. nil = no check, no report.
+	// warns of a selector that picks no workload node among them (nodeWarning), and
+	// Delivery reports the change's targets among them. nil = no warning, no report.
 	Nodes func() map[string]string
 	// Reached splits the target nodes of a container change of generation gen
-	// into pushed and pending (reconcile.Status.Delivery for "container"), and
-	// marks the pending ones in the reconcile status. nil = no report.
+	// into pushed and pending (reconcile.ContainerDeliveries.Split). nil = no report.
 	Reached func(gen uint64, targets []string) (pushed, pending []string)
 	// CheckImage returns why no image_policy allows an image, nil if one does or there is
 	// none (imagepolicy.Handlers.Check). nil = no check.
@@ -84,6 +83,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name>: ... (Container/CreateFailed: M; failed 3 times in 1m0s)   (on any of the above, or alone: a part of the declaration that is not in force, as the agent reports it)
 //	<node> <name>: withheld (the node's workload agent does not support F, ...; update the agent)   (not sent: the agent would drop fields the spec uses)
 //	<name>: image I is not the same on all nodes: R@sha256:A on <node>, <node>; R@sha256:B on <node>   (one line for all nodes: the tag led to another image; imageDiff)
+//	<name> node: no declared (expected-node) or connected workload node matches "N" now; ...   (one line, only of a selector that names a single node; unplaced)
 //	<name> image_policy: image I is not allowed by any image_policy; ...   (one line for all nodes, connected or not: most often declared before the policy; policyDiff)
 //
 // The limits line catches every way a declared limit is not in force: an agent
@@ -120,7 +120,7 @@ func (s *Service) Get(ctx context.Context, req *pbaccess.ResourceContainerAction
 	ctx, cancel := context.WithTimeout(ctx, getDriftTimeout)
 	defer cancel()
 	states := s.askNodes(ctx, req.Name, false)
-	got.Drift = slices.Concat(diffLines(states), s.policyDiff(req.Name), s.emptyGroups(req.Name))
+	got.Drift = slices.Concat(diffLines(states), s.unplaced(req.Name), s.policyDiff(req.Name), s.emptyGroups(req.Name))
 	got.Images = imageLines(req.Name, states)
 	got.DiskUsage = diskLines(req.Name, states)
 	return &got, nil
@@ -148,7 +148,24 @@ func (s *Service) List(ctx context.Context, req *pbaccess.ResourceContainerActio
 // diff is Diff's lines, for the container only (and the nodes it is declared on)
 // unless that is "".
 func (s *Service) diff(ctx context.Context, only string) []string {
-	return append(diffLines(s.askNodes(ctx, only, only == "")), s.policyDiff(only)...)
+	return slices.Concat(diffLines(s.askNodes(ctx, only, only == "")), s.unplaced(only), s.policyDiff(only))
+}
+
+// unplaced is one line for each declared container (with only set, for that one alone) that
+// goes to no node now (nodeWarning). For all of them, and so for Diff, which nodewatch
+// alerts on, without those declared for every workload node: having none yet is no fault.
+func (s *Service) unplaced(only string) []string {
+	var lines []string
+	for _, item := range s.Handlers.Desired() {
+		if only != "" && item.Name != only || only == "" && strings.HasSuffix(item.Node, "*") {
+			continue
+		}
+		if w := s.nodeWarning(item.Node); w != "" {
+			lines = append(lines, item.Name+" node: "+w)
+		}
+	}
+	slices.Sort(lines)
+	return lines
 }
 
 // emptyGroups is one line for each group that a declared container opens peer ports to and

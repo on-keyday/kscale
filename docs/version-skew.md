@@ -149,7 +149,8 @@ see the package comment of `desiredstate`.
 - **An older cli or katui, and an l4_route whose nodes do not resolve.** `apply` stores it and
   succeeds with `apply_warnings`, which such a client does not show: it says only `OK`. Check
   with `l4-route diff`. Likewise for a container that a node was sent without the DNS names in
-  its `egress`: check with `container diff`.
+  its `egress`, or whose `node` matches no declared or connected workload node: check with
+  `container diff`.
 - **An older control plane, and the sources of an l4_route.** After a rollback of the control
   plane a route that has them is not routed and not listed: its port goes to the popcache
   nodes from every source, which matters for a port they listen on (80, 443). An l4lb agent

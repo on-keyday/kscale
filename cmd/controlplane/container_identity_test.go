@@ -226,9 +226,9 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 	containers := pb.NewContainerServiceClient(admin)
 	apply := func(name, identityDir string) {
 		t.Helper()
-		waitUntil("apply "+name, func() bool { // refused until the node has joined
-			_, err = containers.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: name, Node: nodeCN, Image: "img:1", IdentityDir: identityDir})
-			return err == nil
+		waitUntil("apply "+name, func() bool { // reaches no node until this one has joined
+			resp, err := containers.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: name, Node: nodeCN, Image: "img:1", IdentityDir: identityDir})
+			return err == nil && slices.Equal(resp.PushedTo, []string{nodeCN})
 		})
 	}
 	apply("web", "/run/kscale")
@@ -240,6 +240,7 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 
 	checkNodeCapacity(ctx, t, admin, nodeCN, waitUntil)
 	checkImages(ctx, t, containers, nodeCN)
+	checkDelivery(ctx, t, admin, nodeCN, "node2.workload.dp.system."+domain)
 	checkImagePolicy(ctx, t, pb.NewImagePolicyServiceClient(admin), containers, nodeCN)
 
 	web := stub.boot("web")
@@ -434,6 +435,51 @@ func checkNodeCapacity(ctx context.Context, t *testing.T, admin *wire.StreamSour
 		t.Fatalf("apply over the capacity: %+v, %v", resp, err)
 	}
 	if _, err := containers.Delete(ctx, &pbaccess.ResourceContainerActionDeleteArgsDTO{Name: "big"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkDelivery: container apply names the node that is away and warns of a name no node
+// has, and node get shows what a node does not hold, also after a delete.
+func checkDelivery(ctx context.Context, t *testing.T, admin *wire.StreamSource, nodeCN, away string) {
+	t.Helper()
+	containers, declared := pb.NewContainerServiceClient(admin), pb.NewExpectedNodeServiceClient(admin)
+	apply := func(node string) *pbaccess.ResourceContainerActionApplyResponseDTO {
+		t.Helper()
+		resp, err := containers.Apply(ctx, &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "delivery", Node: node, Image: "img:1"})
+		if err != nil {
+			t.Fatalf("apply to %s: %v", node, err)
+		}
+		return resp
+	}
+	pending := func(cn string, want ...string) {
+		t.Helper()
+		row, err := pb.NewDataplaneNodeServiceClient(admin).Get(ctx, &pbaccess.ResourceDataplaneNodeActionGetArgsDTO{CommonName: cn})
+		if err != nil || !slices.Equal(row.ReconcilePending, want) {
+			t.Fatalf("node get %s: %+v, %v, want reconcile_pending %v", cn, row, err, want)
+		}
+	}
+	if resp := apply(away); len(resp.ApplyWarnings) != 1 || len(resp.PushedTo)+len(resp.PendingOn) != 0 {
+		t.Fatalf("apply to a node nobody declared: %+v", resp)
+	}
+	// The next apply of a set does not repeat an unchanged entry, nor its warning: diff has it.
+	if diff, err := containers.Diff(ctx, &pbaccess.ResourceContainerActionDiffArgsDTO{}); err != nil || !slices.ContainsFunc(diff.Entries, func(e string) bool { return strings.HasPrefix(e, "delivery node: ") }) {
+		t.Fatalf("diff with a container for a node nobody declared: %+v, %v", diff, err)
+	}
+	if _, err := declared.Apply(ctx, &pbaccess.ResourceExpectedNodeActionApplyArgsDTO{CommonName: away, DpType: "workload"}); err != nil {
+		t.Fatal(err)
+	}
+	if resp := apply("workload/*"); len(resp.ApplyWarnings) != 0 || !slices.Equal(resp.PushedTo, []string{nodeCN}) || !slices.Equal(resp.PendingOn, []string{away}) {
+		t.Fatalf("apply to a node that is away: %+v", resp)
+	}
+	pending(nodeCN)
+	pending(away, "container")
+	if _, err := containers.Delete(ctx, &pbaccess.ResourceContainerActionDeleteArgsDTO{Name: "delivery"}); err != nil {
+		t.Fatal(err)
+	}
+	pending(nodeCN)
+	pending(away, "container")
+	if _, err := declared.Delete(ctx, &pbaccess.ResourceExpectedNodeActionDeleteArgsDTO{CommonName: away}); err != nil {
 		t.Fatal(err)
 	}
 }

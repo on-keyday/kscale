@@ -258,9 +258,8 @@ type ResourceSchema struct {
 	RevisionAfter string `json:"revision_after,omitempty"`
 	// Delivery, on a reconciled generated store, adds to apply's response the
 	// nodes the change targets, split by whether it reached them: pushed_to
-	// (their push of the change, or of a later one, succeeded) and pending_on
-	// (no outcome yet, such as a declared node that is not connected: it gets
-	// the change when it connects). The store gets a Delivery hook the control
+	// (they hold it) and pending_on (they do not yet, such as a
+	// declared node that is not connected: it gets the change when it connects). The store gets a Delivery hook the control
 	// plane sets; a failed push stays apply's error (ConfirmPush). The two
 	// fields follow DeliveryAfter.
 	Delivery bool `json:"delivery,omitempty"`

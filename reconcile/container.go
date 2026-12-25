@@ -438,17 +438,20 @@ func ContainersUsingSecret(desired []*pbaccess.ResourceContainerActionGetRespons
 //
 // identities, when not nil, issues and revokes the certificates of the containers that
 // declare identity_dir (container_identity.go).
-func Container(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker *dpbroker.Broker, status *Status, logger *slog.Logger, identities *ContainerIdentities) {
+//
+// The result tells which nodes hold what is declared for them.
+func Container(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker *dpbroker.Broker, status *Status, logger *slog.Logger, identities *ContainerIdentities) *ContainerDeliveries {
 	rpc := workloadRPC{logger}
 	if identities == nil {
-		containerLoop(ctx, store, secrets, broker, status, logger, rpc)
-		return
+		_, _, deliveries := containerLoop(ctx, store, secrets, broker, status, logger, rpc)
+		return deliveries
 	}
 	// Before the loop registers its own: a deleted container's certificate is revoked first,
 	// not after the pushes, which may wait for a node that does not answer.
 	store.OnChange(identities.Reap)
-	_, redeliver := containerLoop(ctx, store, secrets, broker, status, logger, identityNode{containerNode: rpc, agent: rpc, ids: identities, status: status})
+	_, redeliver, deliveries := containerLoop(ctx, store, secrets, broker, status, logger, identityNode{containerNode: rpc, agent: rpc, ids: identities, status: status})
 	safe.Go(logger, "container-identities", func() { identities.run(ctx, broker, redeliver) })
+	return deliveries
 }
 
 // containerNode is the agent side of a container push: which spec fields the
@@ -659,7 +662,7 @@ func confirmLoop(ctx context.Context, tick <-chan time.Time, broker containerNod
 // the node. push sends one connected workload node its set again. redeliver only does what
 // comes before a push (containerNode.prepare), and pushes if that brought something to a
 // node that is not known to have applied its set: perhaps for want of it.
-func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) (push, redeliver func(*peer.Peer)) {
+func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) (push, redeliver func(*peer.Peer), deliveries *ContainerDeliveries) {
 	return containerLoopTicked(ctx, store, secrets, broker, status, logger, node, containerTiming{time.Tick(confirmEvery), pushWaitLimit, prepareLimit})
 }
 
@@ -670,7 +673,7 @@ type containerTiming struct {
 	prepare time.Duration
 }
 
-func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode, timing containerTiming) (push, redeliver func(*peer.Peer)) {
+func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode, timing containerTiming) (push, redeliver func(*peer.Peer), deliveries *ContainerDeliveries) {
 	// The push sends peer p its complete desired container set (every desired
 	// container whose Node selector matches p, with the secrets those containers
 	// reference). Always called for workload peers, even with an empty set. A secret
@@ -685,6 +688,12 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		gen = func() uint64 { return max(store.Generation(), secrets.Generation()) }
 	}
 	pushes := newNodePushes()
+	deliveries = &ContainerDeliveries{status: status, taken: map[string]takenSet{},
+		request: func(cn string, known ContainerSpecFields) (*pb.WorkloadServiceApplyContainersRequest, map[string]string) {
+			return containerRequest(store.Desired(), func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
+				return dpbroker.MatchSelector(item.Node, "workload", cn) > 0
+			}, secrets, known)
+		}}
 	// The set of p as it is now, stamped with its generation. The same generation before
 	// and after: one generation never names two sets, or the agent could take the word
 	// that one is current for the other. names is namesLeftOut of the same set.
@@ -729,6 +738,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		// Not before prepare: until the agent has this push, it can match a confirmation
 		// only with the one before.
 		pushes.markSent(p, sentPush{req, known})
+		deliveries.sending(p.CommonName(), req, known)
 		err = node.apply(ctx, p, req)
 		if err != nil {
 			if !answered(err) {
@@ -738,6 +748,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 			logger.Error("reconcile container: ApplyContainers failed", "node", p.CommonName(), "count", len(req.Containers), "error", err)
 		} else {
 			pushes.markApplied(p)
+			deliveries.took(p.CommonName(), req, known)
 		}
 		for name, reason := range withheld {
 			logger.Warn("reconcile container: withheld from node", "node", p.CommonName(), "container", name, "reason", reason)
@@ -813,5 +824,5 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		}
 		push(p)
 	}
-	return push, redeliver
+	return push, redeliver, deliveries
 }

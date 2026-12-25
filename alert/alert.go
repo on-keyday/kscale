@@ -592,7 +592,7 @@ func (e *Evaluator) vipNotTaken(cn string, batch *pbstat.StatBatch, received tim
 	}
 	push, ok := e.Reconcile.Get("vip", cn)
 	switch {
-	case !ok || push.Pending || push.OK && !received.After(push.Time.Add(statDelay)):
+	case !ok || push.OK && !received.After(push.Time.Add(statDelay)):
 		return "", false
 	case !push.OK:
 		return "", true

@@ -295,33 +295,6 @@ func TestNodeFileFailureCutKeepsWholeRunes(t *testing.T) {
 	}
 }
 
-// TestNodeFilePendingMarkClearedWhenNothingTargetsTheNode: an apply marked the node pending
-// for a change whose push had not finished (Status.Delivery's Pending mark, not an error).
-// The next change targets only another node, so this node's push sends it nothing — and the
-// mark must go with it, because the node has no change left to receive. It is not an error
-// and no other path drops it: without the clear, PendingForNode reports it forever.
-func TestNodeFilePendingMarkClearedWhenNothingTargetsTheNode(t *testing.T) {
-	store, _, node, status, nodeCN := nodeFileHarness(t)
-	if _, ok := status.Get("node_file", nodeCN); ok {
-		t.Fatal("the harness node has a recorded outcome before any entry exists")
-	}
-	gen := uint64(time.Now().UnixNano()) // the generation of the apply whose push had not finished
-	if pushed, pending := status.Delivery("node_file", gen, []string{nodeCN}); len(pushed) != 0 || len(pending) != 1 {
-		t.Fatalf("Delivery: pushed %v pending %v, want the node pending at generation %d", pushed, pending, gen)
-	}
-
-	applyNodeFile(t, store, "a", unconnectedNode, "a.bin", "missing-a") // this node's push finds no entry
-	if got := status.PendingForNode(nodeCN); len(got) != 0 {
-		t.Fatalf("PendingForNode = %v after a push that found no entry for the node: the pending mark lingered", got)
-	}
-	if errs := status.ErrorsForNode(nodeCN); len(errs) != 0 {
-		t.Fatalf("ErrorsForNode = %v, want empty", errs)
-	}
-	if node.count("a.bin") != 0 {
-		t.Fatal("a.bin reached a node no entry targets")
-	}
-}
-
 // TestNodeFileUnconfirmedMarkClearedWhenNothingTargetsTheNode: a "push not confirmed" mark
 // (the queue gave up waiting behind a slower push to the node) reads as an error. A later
 // push that finds no entry targeting the node leaves the node clean instead of keeping the
@@ -339,9 +312,6 @@ func TestNodeFileUnconfirmedMarkClearedWhenNothingTargetsTheNode(t *testing.T) {
 	applyNodeFile(t, store, "b", unconnectedNode, "b.bin", "missing-b") // a later push finds no entry for this node
 	if errs := status.ErrorsForNode(nodeCN); len(errs) != 0 {
 		t.Fatalf("ErrorsForNode = %v after a push that found no entry for the node: the unconfirmed mark lingered", errs)
-	}
-	if got := status.PendingForNode(nodeCN); len(got) != 0 {
-		t.Fatalf("PendingForNode = %v, want empty", got)
 	}
 }
 

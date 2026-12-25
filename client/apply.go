@@ -30,22 +30,17 @@ type ApplyResult struct {
 	Err      error
 }
 
-// Delivery returns where a successful apply's change went, for a resource whose
-// apply reports it (ResourceSpec.Delivery): pushed, the nodes its push reached,
-// and pending, the declared nodes that are not connected and get it when they
-// connect. reported is false for another resource and for a failed apply.
-func (r ApplyResult) Delivery() (pushed, pending []string, reported bool) {
-	if r.Err != nil || !deliveryResource(r.Resource) {
-		return nil, nil, false
-	}
+// PendingOn returns the nodes that a successful apply's change is for and that do not have
+// it yet (pending_on), as they are not connected or their push has not finished; empty for
+// a resource that does not report it, and from a control plane from before the field.
+func (r ApplyResult) PendingOn() []string {
 	var resp struct {
-		PushedTo  []string `json:"pushed_to"`
 		PendingOn []string `json:"pending_on"`
 	}
-	if json.Unmarshal([]byte(r.Output), &resp) != nil {
-		return nil, nil, false
+	if r.Err != nil || json.Unmarshal([]byte(r.Output), &resp) != nil {
+		return nil
 	}
-	return resp.PushedTo, resp.PendingOn, true
+	return resp.PendingOn
 }
 
 // CapacityNotes returns what a successful container apply noted about the capacity
@@ -108,15 +103,6 @@ func (r ApplyResult) DeleteNote() string {
 		return ""
 	}
 	return resp.Note
-}
-
-func deliveryResource(command string) bool {
-	for _, s := range ResourceSpecs {
-		if s.Command == command {
-			return s.Delivery
-		}
-	}
-	return false
 }
 
 // ApplyConfig reads a yaml list of declarative resources and applies each via the

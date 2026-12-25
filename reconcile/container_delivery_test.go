@@ -51,10 +51,10 @@ func (n *workloadNodes) OnConnect(fn func(string, *peer.Peer)) { n.onConnect = a
 func (n *workloadNodes) MatchSpecificity(selector, dpType string, p *peer.Peer) int {
 	return dpbroker.MatchSelector(selector, dpType, p.CommonName())
 }
-func (n *workloadNodes) connected(cn string) bool {
+func (n *workloadNodes) disconnect(cn string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.peers[cn] != nil
+	delete(n.peers, cn)
 }
 func (n *workloadNodes) connect(cn string) {
 	p := namedPeer(cn)
@@ -68,10 +68,9 @@ func (n *workloadNodes) connect(cn string) {
 
 // An apply of a container answers which targeted nodes its push reached
 // (pushed_to) and which get it when they connect (pending_on, a declared node
-// that is not connected); node get shows the pending change on that node until
-// a push to it records an outcome. A selector that picks no declared or
-// connected workload node is refused; one that picks only connected nodes is
-// answered as before (no error), with those nodes in pushed_to.
+// that is not connected); node get shows it on that node until the node has taken it, also
+// for a delete. A selector that picks no declared or connected workload node is stored with
+// a warning, and one that never can is refused.
 func TestContainerApplyReportsPendingNodes(t *testing.T) {
 	ctx := context.Background()
 	declared := map[string]string{w1: "workload", w2: "workload", p1: "popcache"}
@@ -105,15 +104,18 @@ func TestContainerApplyReportsPendingNodes(t *testing.T) {
 			}
 			return m
 		},
-		Reached: func(gen uint64, targets []string) ([]string, []string) {
-			return status.Delivery("container", gen, targets)
-		},
 	}
 	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("container", gen) }
 	store.Delivery = svc.Delivery
-	reconcile.ContainerLoopForTest(ctx, store, nodes, status, send)
+	deliveries := reconcile.ContainerLoopForTest(ctx, store, nodes, status, send)
+	svc.Reached = deliveries.Split
 	nodeGet := &dataplanenode.Handlers{Broker: dpbroker.New(),
-		ExpectedNodes: func() map[string]string { return declared }, ReconcilePending: status.PendingForNode}
+		ExpectedNodes: func() map[string]string { return declared }, ReconcilePending: func(cn, dpType string) []string {
+			if dpType == "workload" && deliveries.Pending(cn) {
+				return []string{"container"}
+			}
+			return nil
+		}}
 	pendingOnNode := func(cn string) []string {
 		t.Helper()
 		row, err := nodeGet.Get(ctx, &pbaccess.ResourceDataplaneNodeActionGetArgsDTO{CommonName: cn})
@@ -161,17 +163,70 @@ func TestContainerApplyReportsPendingNodes(t *testing.T) {
 		t.Fatalf("node get %s after its push: reconcile_pending %v", w2, p)
 	}
 
-	// Refused: a name no node has, and a node that is not a workload node.
+	// A deleted container is pending on a node that is away, and no longer once the node is
+	// out of the inventory.
+	nodes.disconnect(w2)
+	if p := pendingOnNode(w2); len(p) != 0 {
+		t.Fatalf("%s disconnected with its set: reconcile_pending %v", w2, p)
+	}
+	// Applied again unchanged: the node has it, as node get says too.
+	if resp, err = apply("b", "*"); err != nil || !slices.Equal(resp.PushedTo, []string{w1, w2}) || len(resp.PendingOn) != 0 {
+		t.Fatalf("unchanged apply while %s is away: %+v, %v", w2, resp, err)
+	}
+	if _, err := store.Delete(ctx, &pbaccess.ResourceContainerActionDeleteArgsDTO{Name: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := pendingOnNode(w2); !slices.Equal(p, []string{"container"}) {
+		t.Fatalf("delete while %s is away: reconcile_pending %v", w2, p)
+	}
+	if p := pendingOnNode(w1); len(p) != 0 {
+		t.Fatalf("delete: %s took it, reconcile_pending %v", w1, p)
+	}
+	delete(declared, w2)
+	resp, err = apply("b", "*")
+	if err != nil || !slices.Equal(resp.PushedTo, []string{w1}) || len(resp.PendingOn) != 0 || len(resp.ApplyWarnings) != 0 {
+		t.Fatalf("after the node left the inventory: %+v, %v", resp, err)
+	}
+
+	// Stored with a warning: a name no node has (yet), and one of another node.
 	for _, tc := range []struct{ node, want string }{
-		{"w9", "matches no declared (expected-node) or connected workload node"},
+		{"w9", `no declared (expected-node) or connected workload node matches "w9" now`},
 		{"p1", "only " + p1 + " (popcache)"},
-		{"popcache/*", "only " + p1 + " (popcache)"},
 	} {
-		if _, err := apply("c", tc.node); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("node %q: err %v, want %q", tc.node, err, tc.want)
+		resp, err := apply("c", tc.node)
+		if err != nil || len(resp.ApplyWarnings) != 1 || !strings.Contains(resp.ApplyWarnings[0], tc.want) || len(resp.PushedTo)+len(resp.PendingOn) != 0 {
+			t.Errorf("node %q: %+v, %v, want a warning with %q", tc.node, resp, err, tc.want)
 		}
 	}
-	if _, err := store.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "c"}); err == nil {
+	// A failed removal from the former node is the error, which then has the warning.
+	if _, err := apply("c", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	failOn = w1
+	if _, err := apply("c", "w9"); err == nil || !strings.Contains(err.Error(), w1+": refused") || !strings.Contains(err.Error(), `matches "w9" now`) {
+		t.Fatalf("failed removal: %v", err)
+	}
+	failOn = ""
+	// It goes to the node once that connects.
+	const w9 = "w9.workload.dp.system.example"
+	if _, err := apply("c", "w9"); err != nil {
+		t.Fatal(err)
+	}
+	nodes.connect(w9)
+	mu.Lock()
+	onW9 := got[w9]
+	mu.Unlock()
+	if !slices.Equal(onW9, []string{"b", "c"}) {
+		t.Fatalf("%s holds %v, want [b c]", w9, onW9)
+	}
+	nodes.disconnect(w9)
+	// Refused: what no workload node ever matches.
+	for _, node := range []string{"", "popcache/*", "popcache/w1", "*/*", "workload/", "workload/a/b"} {
+		if _, err := apply("d", node); err == nil {
+			t.Errorf("node %q: accepted", node)
+		}
+	}
+	if _, err := store.Get(ctx, &pbaccess.ResourceContainerActionGetArgsDTO{Name: "d"}); err == nil {
 		t.Fatal("a refused container was stored")
 	}
 
@@ -181,7 +236,7 @@ func TestContainerApplyReportsPendingNodes(t *testing.T) {
 	declared[w4] = "workload"
 	failOn = w1
 	_, err = apply("d", "workload/*")
-	if err == nil || !strings.Contains(err.Error(), w1+": refused") || !strings.Contains(err.Error(), "also pending on 1 node(s) not connected: "+w4) {
+	if err == nil || !strings.Contains(err.Error(), w1+": refused") || !strings.Contains(err.Error(), "also pending on 1 node(s) that do not have it yet: "+w4) {
 		t.Fatalf("failed push: err %v", err)
 	}
 	failOn = ""
@@ -197,7 +252,15 @@ func TestContainerApplyReportsPendingNodes(t *testing.T) {
 	if err != nil || !slices.Equal(resp.PushedTo, []string{w1}) || !slices.Equal(resp.PendingOn, []string{"w3.workload.dp.system.example"}) {
 		t.Fatalf("move off an unconnected node: %+v, %v", resp, err)
 	}
-	if nodes.connected("w3.workload.dp.system.example") {
-		t.Fatal("w3 connected")
+}
+
+// A group with no workload node in it is stored with a warning, whatever other nodes there are.
+func TestContainerApplyToAnEmptyGroup(t *testing.T) {
+	svc := &container.Service{Handlers: container.New(), Nodes: func() map[string]string { return map[string]string{p1: "popcache"} }}
+	for _, node := range []string{"*", "workload/*"} {
+		resp, err := svc.Apply(t.Context(), &pbaccess.ResourceContainerActionApplyArgsDTO{Name: "a", Node: node, Image: "busybox:1.37"})
+		if err != nil || len(resp.ApplyWarnings) != 1 || !strings.Contains(resp.ApplyWarnings[0], `workload node matches "`+node+`" now`) || strings.Contains(resp.ApplyWarnings[0], p1) {
+			t.Errorf("node %q: %+v, %v", node, resp, err)
+		}
 	}
 }

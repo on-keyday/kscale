@@ -19,7 +19,7 @@ import (
 // that is not a uid, a malformed runtime handler), a DNS server that the container's
 // egress does not let it ask, a VIP port of a net_service's connected container on the
 // same node (CheckVIPPorts), an image that no image_policy allows (while there is one),
-// and a node selector that picks no declared or connected
+// and a node selector that can pick no
 // workload node (checkNode), before it is stored, so the caller gets
 // the error instead of a desired entry that silently never converges. The agent
 // validates again on its side: this is feedback, not the enforcement point. For the image
@@ -27,6 +27,9 @@ import (
 //
 // Limits that add up to more than a node has are not refused but noted in the
 // response (capacityNotes).
+//
+// A selector that picks no workload node declared or connected now is a success with
+// apply_warnings too (nodeWarning), as l4_route's is.
 //
 // A node that was sent the container without the DNS names of its egress is a success
 // with apply_warnings: the container runs there and reaches less than declared, and an
@@ -68,7 +71,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	if err := s.checkPeerGroups(req); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
-	if err := s.checkNode(req.Node); err != nil {
+	if err := checkNode(req.Node); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
 	// Like peerPortConflict an up-front error: a connector applied at the same moment can
@@ -80,14 +83,21 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 		}
 	}
 	resp, err := s.store(ctx, req)
+	nodeWarning := s.nodeWarning(req.Node)
 	if err != nil {
 		// Refused, or its push not confirmed: the withheld record may describe
 		// an older spec.
+		if resp != nil && nodeWarning != "" { // stored: a push that removes it elsewhere failed
+			err = fmt.Errorf("%w; %s", err, nodeWarning)
+		}
 		return resp, withPending(resp, err)
+	}
+	if nodeWarning != "" {
+		resp.ApplyWarnings = append(resp.ApplyWarnings, nodeWarning)
 	}
 	if s.NamesLeftOut != nil {
 		if w := s.NamesLeftOut(req.Name); len(w) > 0 {
-			resp.ApplyWarnings = []string{fmt.Sprintf("sent to %d node(s) without the DNS names in its egress: %s (see container diff)", len(w), strings.Join(w, "; "))}
+			resp.ApplyWarnings = append(resp.ApplyWarnings, fmt.Sprintf("sent to %d node(s) without the DNS names in its egress: %s (see container diff)", len(w), strings.Join(w, "; ")))
 		}
 	}
 	if err := s.withheldError(req.Name); err != nil {
@@ -118,7 +128,7 @@ func withPending(resp *pbaccess.ResourceContainerActionApplyResponseDTO, err err
 	if resp == nil || len(resp.PendingOn) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w (also pending on %d node(s) not connected: %s)", err, len(resp.PendingOn), strings.Join(resp.PendingOn, ", "))
+	return fmt.Errorf("%w (also pending on %d node(s) that do not have it yet: %s)", err, len(resp.PendingOn), strings.Join(resp.PendingOn, ", "))
 }
 
 // withoutWithheld drops from pushed the nodes withheld ("<node>: <reason>")

@@ -116,7 +116,6 @@ func GenerateClientUsage(input *Input) ClientDispatchFile {
 	resSpecs := map[string][]actSpec{}         // resource cmd -> ordered actions (richer)
 	resKey := map[string]string{}              // resource cmd -> schema key field
 	resSensitive := map[string][]string{}      // resource cmd -> sensitive schema fields
-	resDelivery := map[string]bool{}           // resource cmd -> apply reports pushed_to / pending_on
 	width := 0
 	for i := range input.Definition.Resources {
 		r := &input.Definition.Resources[i]
@@ -131,7 +130,6 @@ func GenerateClientUsage(input *Input) ClientDispatchFile {
 		specs[name] = map[string][]argspec{}
 		if r.Schema != nil {
 			resKey[name] = r.Schema.Key
-			resDelivery[name] = r.Schema.Delivery
 			for _, f := range r.Schema.Fields {
 				if f.Sensitive {
 					resSensitive[name] = append(resSensitive[name], f.Name)
@@ -221,10 +219,9 @@ func GenerateClientUsage(input *Input) ClientDispatchFile {
 	w.Printf("\tCommand string\n\tArgs []ArgSpec\n\tStream bool\n\tDescription string\n")
 	w.Printf("}\n\n")
 	w.Printf("// Key is the schema field that names one instance (\"\" for a resource\n")
-	w.Printf("// without a schema); Sensitive lists the fields list/get blank out;\n")
-	w.Printf("// Delivery marks a resource whose apply answers pushed_to / pending_on.\n")
+	w.Printf("// without a schema); Sensitive lists the fields list/get blank out.\n")
 	w.Printf("type ResourceSpec struct {\n")
-	w.Printf("\tCommand string\n\tKey string\n\tSensitive []string\n\tDelivery bool\n\tActions []ActionSpec\n")
+	w.Printf("\tCommand string\n\tKey string\n\tSensitive []string\n\tActions []ActionSpec\n")
 	w.Printf("}\n\n")
 	w.Printf("var ResourceSpecs = []ResourceSpec{\n")
 	for _, rname := range resOrder {
@@ -238,9 +235,6 @@ func GenerateClientUsage(input *Input) ClientDispatchFile {
 				w.Printf("%q, ", f)
 			}
 			w.Printf("}, ")
-		}
-		if resDelivery[rname] {
-			w.Printf("Delivery: true, ")
 		}
 		w.Printf("Actions: []ActionSpec{\n")
 		for _, a := range resSpecs[rname] {

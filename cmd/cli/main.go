@@ -391,33 +391,32 @@ func enroll(ctx context.Context, ep objproto.Endpoint, cid objproto.ConnectionID
 	return client.EnrollFromDataDir(ctx, ep, cid, dataDir, role, cn, requireCAPin, keys)
 }
 
-func printOutcome(verb string, r client.ApplyResult) {
+func printOutcome(verb string, r client.ApplyResult) { writeOutcome(os.Stdout, verb, r) }
+
+func writeOutcome(w io.Writer, verb string, r client.ApplyResult) {
 	if r.Err != nil {
-		fmt.Printf("%s %s: FAILED: %v\n", verb, r.Resource, r.Err)
-	} else if pushed, pending, ok := r.Delivery(); ok && len(pending) > 0 {
-		// Stored, and not a failure: these nodes are declared but not connected,
-		// and get the change when they connect.
-		fmt.Printf("%s %s: OK, pending on %d node(s) not connected: %s\n", verb, r.Resource, len(pending), strings.Join(pending, ", "))
-	} else if ok && len(pushed) == 0 {
-		// A group selector ("*") with no node in it yet: stored, sent nowhere.
-		fmt.Printf("%s %s: OK, no declared or connected node is targeted yet\n", verb, r.Resource)
+		fmt.Fprintf(w, "%s %s: FAILED: %v\n", verb, r.Resource, r.Err)
+	} else if pending := r.PendingOn(); len(pending) > 0 {
+		// Stored, and not a failure: these nodes get the change when they connect, or are
+		// getting it now.
+		fmt.Fprintf(w, "%s %s: OK, pending on %d node(s) that do not have it yet: %s\n", verb, r.Resource, len(pending), strings.Join(pending, ", "))
 	} else {
-		fmt.Printf("%s %s: OK\n", verb, r.Resource)
+		fmt.Fprintf(w, "%s %s: OK\n", verb, r.Resource)
 	}
 	if s := r.SecretStatus(); s != "" {
 		// kept: the entry left it empty and the stored one stays; none: nothing is stored.
-		fmt.Printf("  secrets: %s\n", s)
+		fmt.Fprintf(w, "  secrets: %s\n", s)
 	}
 	for _, n := range r.Warnings() {
-		fmt.Printf("  warning: %s\n", n)
+		fmt.Fprintf(w, "  warning: %s\n", n)
 	}
 	for _, n := range r.CapacityNotes() {
-		fmt.Printf("  capacity: %s\n", n)
+		fmt.Fprintf(w, "  capacity: %s\n", n)
 	}
 	if n := r.DeleteNote(); n != "" {
-		fmt.Printf("  %s\n", n)
+		fmt.Fprintf(w, "  %s\n", n)
 	}
 	if out := r.OutsideContainers(); len(out) > 0 {
-		fmt.Printf("  allowed by no image policy, but left running: %s\n", strings.Join(out, ", "))
+		fmt.Fprintf(w, "  allowed by no image policy, but left running: %s\n", strings.Join(out, ", "))
 	}
 }

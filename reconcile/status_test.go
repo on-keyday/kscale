@@ -39,18 +39,6 @@ func TestStatusClearFailureIfUnchangedClearsTheFailureItRead(t *testing.T) {
 	if err := s.NodeError("node_file", "n1"); err != nil {
 		t.Fatalf("NodeError = %v after the clear, want nil", err)
 	}
-
-	s.Record("container", "n2", 4, time.Now(), errors.New("boom"))
-	if pushed, pending := s.Delivery("container", 9, []string{"n2"}); len(pushed) != 0 || len(pending) != 1 {
-		t.Fatalf("Delivery: pushed %v pending %v, want n2 pending at generation 9", pushed, pending)
-	}
-	was, _ = s.Get("container", "n2")
-	if !s.ClearFailureIfUnchanged("container", "n2", 9, was) {
-		t.Fatal("the clear refused the pending mark it was handed")
-	}
-	if got := s.PendingForNode("n2"); len(got) != 0 {
-		t.Fatalf("PendingForNode = %v after the clear, want empty", got)
-	}
 }
 
 // TestStatusClearFailureIfUnchangedKeepsADifferentFailureOfTheSameGeneration: the race the

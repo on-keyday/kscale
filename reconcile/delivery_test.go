@@ -5,75 +5,101 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	pb "github.com/on-keyday/kscale/protobuf/proto"
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 )
 
-// Delivery splits a change's targets by their push outcome: an outcome of the
-// change's generation or later is pushed (OK) or neither (failed: the error
-// reports it); no such outcome is pending, and leaves a Pending mark that is
-// not an error, survives a disconnect, and goes away with the next outcome.
-func TestStatusDelivery(t *testing.T) {
-	s := NewStatus()
-	s.Record("container", "ok", 5, time.Now(), nil)
-	s.Record("container", "failed", 5, time.Now(), errors.New("boom"))
-	s.Record("container", "stale", 4, time.Now(), nil) // pushed before the change
-	pushed, pending := s.Delivery("container", 5, []string{"ok", "failed", "stale", "away"})
-	if !slices.Equal(pushed, []string{"ok"}) || !slices.Equal(pending, []string{"away", "stale"}) {
-		t.Fatalf("pushed %v pending %v, want [ok] [away stale]", pushed, pending)
+// Whether a node holds what is declared for it follows from what it took and what is
+// declared now: every kind of change counts, one that is undone does not, and neither the
+// push of a replaced connection nor a failed one is taken for more than it is.
+func TestContainerDeliveries(t *testing.T) {
+	const cn = "w1.workload.dp.system.example"
+	secret := "v1"
+	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{
+		{Name: "a", Node: "w1", Image: "a:1", SecretEnv: []string{"K=s"}},
+		{Name: "b", Node: "w2", Image: "b:1"},
 	}
-	if err := s.ResourceErrorSince("container", 5); err == nil || err.Error() != "push failed on 1 node(s): failed: boom" {
-		t.Fatalf("ResourceErrorSince = %v, want only the failed node", err)
+	status := NewStatus()
+	d := &ContainerDeliveries{status: status, taken: map[string]takenSet{},
+		request: func(cn string, known ContainerSpecFields) (*pb.WorkloadServiceApplyContainersRequest, map[string]string) {
+			return containerRequest(desired, func(item *pbaccess.ResourceContainerActionGetResponseDTO) bool {
+				return item.Node == "w1"
+			}, fakeSecrets{"s": secret}, known)
+		}}
+	req := func(gen uint64) *pb.WorkloadServiceApplyContainersRequest {
+		r, _ := d.request(cn, AllContainerSpecFields())
+		r.Generation = gen
+		return r
 	}
-	for _, n := range []string{"away", "stale"} {
-		if got := s.PendingForNode(n); !slices.Equal(got, []string{"container"}) {
-			t.Errorf("%s pending %v", n, got)
+	want := func(what string, pending bool) {
+		t.Helper()
+		if got := d.Pending(cn); got != pending {
+			t.Errorf("%s: pending %v, want %v", what, got, pending)
 		}
-		if errs := s.ErrorsForNode(n); len(errs) != 0 {
-			t.Errorf("%s: a pending mark reads as an error: %v", n, errs)
-		}
-		if err := s.NodeError("container", n); err != nil {
-			t.Errorf("%s: NodeError %v", n, err)
+	}
+	split := func(what string, gen uint64, wantPushed, wantPending bool) {
+		t.Helper()
+		pushed, pending := d.Split(gen, []string{cn})
+		if slices.Contains(pushed, cn) != wantPushed || slices.Contains(pending, cn) != wantPending {
+			t.Errorf("%s: pushed %v pending %v", what, pushed, pending)
 		}
 	}
 
-	s.ClearNode("away") // a disconnect does not deliver the change
-	if got := s.PendingForNode("away"); len(got) != 1 {
-		t.Fatalf("ClearNode dropped the pending mark")
+	want("before any push, as after a restart", true)
+	split("before any push", 1, false, true)
+	first := req(10)
+	d.sending(cn, first, AllContainerSpecFields())
+	want("while the push runs", true)
+	d.took(cn, first, AllContainerSpecFields())
+	want("after the push", false)
+	split("after the push", 10, true, false)
+
+	secret = "v2"
+	want("a secret changed", true)
+	split("a secret changed", 11, false, true)
+	split("the change before that", 10, true, false)
+	secret = "v1"
+	want("the secret is as before", false)
+	desired[1].Image = "b:2"
+	want("a container of another node changed", false)
+
+	deleted := desired
+	desired = nil
+	want("its container deleted", true)
+	desired = deleted
+
+	// Sent again and failed: the node still holds the set, and the failure is told apart.
+	d.sending(cn, req(12), AllContainerSpecFields())
+	status.Record("container", cn, 12, time.Now(), errors.New("boom"))
+	want("the same set sent again without success", false)
+	split("a failed push", 12, false, false)
+	status.ClearNode(cn)
+
+	// Another set was sent and its outcome is not known: not even the former one is sure.
+	desired[0].Image = "a:2"
+	second := req(13)
+	d.sending(cn, second, AllContainerSpecFields())
+	desired[0].Image = "a:1"
+	want("back to the former set after a failed push", true)
+
+	// The late push of the connection before.
+	d.took(cn, first, AllContainerSpecFields())
+	want("a late older push", true)
+	desired[0].Image = "a:2"
+	d.took(cn, second, AllContainerSpecFields())
+	d.sending(cn, first, AllContainerSpecFields())
+	want("a late older push after a newer one", false)
+
+	// An agent too old for a container is not sent it: the node does not hold all.
+	desired[0].MemoryLimitBytes = 1 << 30
+	old := fieldsUpTo(16)
+	r, withheld := d.request(cn, old)
+	if len(withheld) != 1 {
+		t.Fatalf("withheld %v", withheld)
 	}
-	s.Record("container", "away", 4, time.Now(), nil) // a push that read the state before the change
-	if got := s.PendingForNode("away"); len(got) != 1 {
-		t.Fatalf("an older outcome cleared the pending mark")
-	}
-	// A later apply of an older generation's view does not lower the mark.
-	if _, pending := s.Delivery("container", 3, []string{"away"}); !slices.Equal(pending, []string{"away"}) {
-		t.Fatalf("pending %v", pending)
-	}
-	if e, _ := s.Get("container", "away"); e.Generation != 5 {
-		t.Fatalf("pending mark lowered to %d", e.Generation)
-	}
-	s.Record("container", "away", 6, time.Now(), errors.New("refused"))
-	if got := s.PendingForNode("away"); len(got) != 0 {
-		t.Fatalf("an outcome did not replace the pending mark: %v", got)
-	}
-	if errs := s.ErrorsForNode("away"); len(errs) != 1 {
-		t.Fatalf("the failed push is not an error: %v", errs)
-	}
-	// The node drops off after that failed push: it still lacks the change.
-	s.ClearNode("away")
-	if got := s.PendingForNode("away"); !slices.Equal(got, []string{"container"}) {
-		t.Fatalf("after a failed push and a disconnect: pending %v", got)
-	}
-	if errs := s.ErrorsForNode("away"); len(errs) != 0 {
-		t.Fatalf("after a disconnect: errors %v", errs)
-	}
-	// A successful push delivers it; a later disconnect leaves nothing.
-	s.Record("container", "away", 7, time.Now(), nil)
-	s.ClearNode("away")
-	if _, ok := s.Get("container", "away"); ok {
-		t.Fatal("a delivered node kept an entry after its disconnect")
-	}
-	// An ordinary failure (never pending) is dropped on disconnect, as before.
-	s.ClearNode("failed")
-	if _, ok := s.Get("container", "failed"); ok {
-		t.Fatal("a failure that was not pending survived the disconnect")
-	}
+	r.Generation = 14
+	d.took(cn, r, old)
+	want("a container withheld", true)
+	split("applied again while the node is away", 15, false, true)
 }
