@@ -507,9 +507,10 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 		}
 		spCancel(cause)
 		<-spDone
+		held := sp.Status().HeldUntil
 		sp = nil
 		c.mu.Lock()
-		c.bgpSp = nil
+		c.bgpSp, c.bgpHeldUntil = nil, held
 		c.mu.Unlock()
 	}
 	defer func() { stop(context.Cause(ctx)) }()
@@ -525,6 +526,9 @@ func (c *Controller) bgpLoop(ctx context.Context) {
 	// started bounds how long End-of-RIB is held for a balancer that is not
 	// back (complete below).
 	started := time.Now()
+	c.mu.Lock()
+	c.bgpHeldUntil = started.Add(c.bgpRestartTime) // of an agent before this one, as in speaker.New
+	c.mu.Unlock()
 	var hop6 ipv6NextHop
 	for {
 		c.mu.Lock()
@@ -690,11 +694,13 @@ func (c *Controller) drainBGPBeforeStop() {
 
 // bgpWithdrawnLocked reports whether the router has no route of this node: the session
 // is Established, nothing is announced in it and End-of-RIB is sent; or it is down and
-// the router keeps nothing as stale; or no speaker can run (bgpLoop ended the last one
-// with Cease, or never had one to withdraw anything with). Caller holds mu, and bgpLoop runs.
+// the router keeps nothing as stale; or no speaker can run, and the same is so of the last
+// one (or of an earlier agent's). That one's Cease is not taken to have arrived: it had no
+// session to send it in, or had just lost the address it sends from. Caller holds mu, and
+// bgpLoop runs.
 func (c *Controller) bgpWithdrawnLocked() bool {
 	if c.bgpSp == nil {
-		return c.bgpNotRunning != ""
+		return c.bgpNotRunning != "" && !time.Now().Before(c.bgpHeldUntil)
 	}
 	st := c.bgpSp.Status()
 	if st.Established {

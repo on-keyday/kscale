@@ -1174,6 +1174,46 @@ func TestStartFillsFromTheCheckpoint(t *testing.T) {
 		start(t, s)
 		expect(t, h, "BindInterface eth1", "Start")
 	})
+	// A push that a running balancer refuses may be in the Hooks' staged config all the
+	// same, and is newer than the checkpoint.
+	refuseFilter := func(t *testing.T, h *restoreHooks, s *dpService) {
+		t.Helper()
+		h.fail, h.failOnce = "SetPortFilter", true
+		if _, err := s.SetPortFilter(bg, &pb.DataplaneServiceSetPortFilterRequest{}); err == nil {
+			t.Fatal("the push was not refused")
+		}
+	}
+	t.Run("already running", func(t *testing.T) {
+		_, h, _, s := setup(t)
+		start(t, s)
+		refuseFilter(t, h, s)
+		h.calls, h.fail = nil, "Start"
+		if _, err := s.StartDataplane(bg, nil); err == nil {
+			t.Fatal("the second start was not refused")
+		}
+		expect(t, h)
+	})
+	t.Run("stopped and started again", func(t *testing.T) {
+		_, h, _, s := setup(t)
+		start(t, s)
+		refuseFilter(t, h, s)
+		h.calls = nil
+		if _, err := s.StopDataplane(bg, nil); err != nil {
+			t.Fatal(err)
+		}
+		start(t, s)
+		expect(t, h, "Stop", "Start")
+	})
+	t.Run("a failed start is filled again", func(t *testing.T) {
+		_, h, _, s := setup(t)
+		h.fail, h.failOnce = "Start", true
+		if _, err := s.StartDataplane(bg, nil); err == nil {
+			t.Fatal("the start did not fail")
+		}
+		h.calls = nil
+		start(t, s)
+		expect(t, h, filled...)
+	})
 	t.Run("restored", func(t *testing.T) {
 		f := newCPFixture(t)
 		f.confirmedProcess(t)

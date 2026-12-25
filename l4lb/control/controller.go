@@ -216,6 +216,7 @@ type Controller struct {
 	bgpSp         *speaker.Speaker // the running speaker, nil when none
 	bgpLeftOut    []string         // the last decision's VIPs left out, and why
 	bgpNotRunning string           // why no speaker runs while one is declared
+	bgpHeldUntil  time.Time        // with no speaker: until when the router may keep routes of the last one
 	// bgpStopping: Stop is withdrawing the routes before it detaches (the
 	// balancer counts as not running for the decision).
 	bgpStopping bool

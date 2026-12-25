@@ -6,9 +6,11 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/dataplane"
 	"github.com/on-keyday/kscale/l4lb/l4lbdrv"
+	pb "github.com/on-keyday/kscale/protobuf/proto"
 	"github.com/on-keyday/kscale/stat"
 )
 
@@ -125,5 +127,68 @@ func TestAcceptOnlyConfigLeavesTheKey(t *testing.T) {
 	}
 	if string(c.dyn.SharedKey) != string(active) {
 		t.Fatalf("staged key %q, want the active config's", c.dyn.SharedKey)
+	}
+}
+
+// refusingFilter is a driver that refuses port filters while fail is set.
+type refusingFilter struct {
+	StubDriver
+	fail bool
+	live []*l4lbdrv.PortFilter // every one it was told, the refused ones too
+}
+
+func (d *refusingFilter) UpdatePortFilter(f *l4lbdrv.PortFilter) error {
+	d.live = append(d.live, f)
+	if d.fail {
+		return errors.New("map update failed")
+	}
+	return nil
+}
+
+// TestRefusedFilterOutlivesStopAndStart: a port filter that the running balancer could
+// not take is still the newest one the node has. Neither a repeated Start nor a Stop and
+// Start before the control plane sends it again puts the checkpoint's in its place.
+func TestRefusedFilterOutlivesStopAndStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	filter := func(port uint32) *pb.DataplaneServiceSetPortFilterRequest {
+		return &pb.DataplaneServiceSetPortFilterRequest{Vips: []*pb.PortFilterVip{
+			{Vip: "203.0.113.10", Ports: []*pb.PortFilterPort{{Proto: "tcp", Port: port}}}}}
+	}
+	// agent is one process of the node's agent; built is the filter port of each balancer.
+	agent := func() (s *dataplane.Detached, drv *refusingFilter, built *[]uint16) {
+		drv, built = &refusingFilter{StubDriver: StubDriver{logger: quietLogger()}}, &[]uint16{}
+		c := New(&l4lbdrv.FixedConfig{}, func(_ *l4lbdrv.FixedConfig, dyn *l4lbdrv.DynamicConfig, _ Driver) (Driver, error) {
+			*built = append(*built, dyn.PortFilter.VIPs[0].Allow[0].Port)
+			return drv, nil
+		}, quietLogger())
+		s = dataplane.NewDetached(ctx, dataplane.Config{App: "l4lb", DataDir: dir, Hooks: c, Restore: dataplane.RestoreConfig{After: time.Hour}}, quietLogger())
+		s.Connect()
+		return s, drv, built
+	}
+	earlier, _, _ := agent()
+	_, err := earlier.SetPortFilter(ctx, filter(443))
+	must(t, err)
+
+	s, drv, built := agent()
+	_, err = s.StartDataplane(ctx, nil)
+	must(t, err)
+	drv.fail = true
+	if _, err := s.SetPortFilter(ctx, filter(8443)); err == nil {
+		t.Fatal("the filter was not refused")
+	}
+	if _, err := s.StartDataplane(ctx, nil); err == nil {
+		t.Fatal("started twice")
+	}
+	if len(drv.live) != 1 {
+		t.Errorf("the running balancer was told %d filters, want the pushed one only", len(drv.live))
+	}
+	_, err = s.StopDataplane(ctx, nil)
+	must(t, err)
+	_, err = s.StartDataplane(ctx, nil)
+	must(t, err)
+	if got := *built; len(got) != 2 || got[0] != 443 || got[1] != 8443 {
+		t.Fatalf("balancers built with the filter ports %v, want 443 (the checkpoint's), then 8443 (the pushed one)", got)
 	}
 }

@@ -541,9 +541,15 @@ func (c *checkpoint) record(f field, call func() error, update func(*AppliedConf
 // the node from starting: the control plane did not ask for it. The other fields are
 // not filled; the control plane sends them on connect, before the node has reported the
 // state that it waits for to push Start, and a refused one holds the start back
-// (reconcile, node_run). Caller holds mu.
+// (reconcile, node_run).
+//
+// Nothing is filled once a Start or Stop has succeeded in this process. The Hooks then have
+// what it was filled with, and perhaps something newer that no field here tells of: a set
+// that the running balancer could not program is refused, but staged (l4lb/control), and
+// the next Start is to have that one, not the checkpoint's. A repeated Start of a running
+// node would put the older set into the balancer that forwards. Caller holds mu.
 func (c *checkpoint) fillLocked(hooks Hooks) {
-	if c.restored {
+	if c.restored || c.procRun != "" {
 		return
 	}
 	fill := func(f field, what string, have bool, set func() error) {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,12 +23,18 @@ import (
 // the router.
 func startGRRouter(t *testing.T) (*speaker.Receiver, netip.AddrPort) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	return startRouterAt(t, "127.0.0.1:0", true)
+}
+
+// startRouterAt is startGRRouter on addr; without gr it does not help graceful restart.
+func startRouterAt(t *testing.T, addr string, gr bool) (*speaker.Receiver, netip.AddrPort) {
+	t.Helper()
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := speaker.NewReceiver(speaker.ReceiverConfig{LocalAS: bgpRouterAS, RouterID: netip.MustParseAddr("198.51.100.1"), HoldTime: 9,
-		Logger: quietLogger(), GracefulRestart: true, StalePathTime: time.Minute})
+		Logger: quietLogger(), GracefulRestart: gr, StalePathTime: time.Minute})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- r.Serve(ctx, ln) }()
@@ -247,6 +255,105 @@ func TestBGPStopWaitsWhileSessionDown(t *testing.T) {
 	must(t, c.Stop())
 	if el := time.Since(start); el < 900*time.Millisecond {
 		t.Fatalf("Stop detached after %v, without waiting for a session", el)
+	}
+}
+
+// downPeer is the address of a router that does not listen.
+func downPeer(t *testing.T) netip.AddrPort {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	defer ln.Close()
+	return netip.MustParseAddrPort(ln.Addr().String())
+}
+
+// TestBGPStopRedialsAtOnce: Stop does not leave the withdrawal to the backoff of a
+// speaker whose router was down for long (a minute here).
+func TestBGPStopRedialsAtOnce(t *testing.T) {
+	router := downPeer(t)
+	c, d := newNodeController(t, bgpNode, &xdpLink{})
+	c.bgpRetryMin, c.bgpDrainWait = time.Minute, 10*time.Second
+	must(t, c.Start(context.Background()))
+	must(t, c.SetBgpSpeaker(dataplane.BgpSpeakerSetting{Speaker: session(router), VIPs: []netip.Addr{bgpVIP}}))
+	waitFor(t, "failed dial", func() bool { return bgpStat(c).BgpLastError != "" })
+	r, _ := startRouterAt(t, router.String(), true)
+	atDetach := -1
+	d.onClose = func() { atDetach = r.Established() }
+	must(t, c.Stop())
+	if atDetach != 1 {
+		t.Fatalf("%d sessions at the detach; want the router told in a new one", atDetach)
+	}
+}
+
+// TestBGPStopWithoutAddress: without an address on the interface no speaker runs, and what
+// the last one sent may not have arrived. Stop waits as long as the router may still have
+// routes of this node, also those of an agent before this one.
+func TestBGPStopWithoutAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// router and up: what the speaker talks to, and when the address may go
+		// (nil: it is gone from the start).
+		router func(*testing.T) netip.AddrPort
+		up     func(*Controller) bool
+		waits  bool
+	}{
+		{"session down", downPeer, func(c *Controller) bool { return bgpStat(c).BgpLastError != "" }, true},
+		{"session up", func(t *testing.T) netip.AddrPort { _, a := startGRRouter(t); return a }, announced, true},
+		{"the router keeps no stale routes", func(t *testing.T) netip.AddrPort { _, a := startRouterAt(t, "127.0.0.1:0", false); return a }, announced, false},
+		{"no speaker yet", downPeer, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newNodeController(t, bgpNode, &xdpLink{})
+			c.bgpDrainWait = 2 * time.Second
+			loseAddress := func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				c.dyn.InterfaceName = "eth-gone"
+			}
+			must(t, c.Start(context.Background()))
+			if tc.up == nil {
+				loseAddress()
+			}
+			must(t, c.SetBgpSpeaker(dataplane.BgpSpeakerSetting{Speaker: session(tc.router(t)), VIPs: []netip.Addr{bgpVIP}}))
+			if tc.up != nil {
+				waitFor(t, "speaker", func() bool { return tc.up(c) })
+				loseAddress()
+			}
+			waitFor(t, "no speaker", func() bool { return strings.HasPrefix(bgpStat(c).BgpSession, "not running") })
+			start := time.Now()
+			must(t, c.Stop())
+			if el := time.Since(start); (el >= c.bgpDrainWait) != tc.waits {
+				t.Fatalf("Stop took %v; want it to wait: %v", el, tc.waits)
+			}
+		})
+	}
+}
+
+func announced(c *Controller) bool { return len(bgpStat(c).BgpAnnounced.Items) == 1 }
+
+// TestSystemStopping: only systemd's "stopping" counts, whatever the exit status.
+func TestSystemStopping(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		want         bool
+	}{
+		{"stopping", "echo stopping; exit 1", true},
+		{"running", "echo running", false},
+		{"degraded", "echo degraded; exit 1", false},
+		{"no bus", "echo offline; exit 1", false},
+		{"no systemctl", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.script != "" {
+				script := "#!/bin/sh\n[ \"$*\" = is-system-running ] || exit 2\n" + tc.script + "\n"
+				must(t, os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o755))
+			}
+			t.Setenv("PATH", dir)
+			if got := systemStopping(); got != tc.want {
+				t.Errorf("systemStopping() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
