@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,5 +131,86 @@ func TestRemoteShellIsRecorded(t *testing.T) {
 		if strings.Contains(log.String(), "secret") {
 			t.Errorf("%s: a record holds the arguments:\n%s", role, log.String())
 		}
+	}
+}
+
+// sessionStream is a remote-shell stream whose read side and write side are kept apart,
+// which is what a session that runs a command here needs: what the command writes must not
+// reappear as its stdin, and Cancel — objtrsf/exec ends its input handler with it — has to
+// be a method it has, not a nil-interface panic. The peer's bytes are all written before
+// the gate is called, and Read answers EOF once they run out. bufferStream joins the two
+// sides into one buffer and so cannot carry a session that runs.
+type sessionStream struct {
+	trsf.BidirectionalStream
+	in    bytes.Buffer // what the stream's peer appended: Read answers from this
+	out   bytes.Buffer // what AppendData collects: what the session wrote back
+	ended atomic.Bool  // set by Cancel and CloseBoth: the read side answers nothing more
+}
+
+func (s *sessionStream) Read(p []byte) (int, error) {
+	if s.ended.Load() {
+		return 0, io.EOF
+	}
+	return s.in.Read(p)
+}
+func (s *sessionStream) AppendData(_ bool, d ...[]byte) error {
+	s.out.Write(bytes.Join(d, nil))
+	return nil
+}
+func (s *sessionStream) CloseBoth() error {
+	s.ended.Store(true)
+	return nil
+}
+func (s *sessionStream) Cancel() { s.ended.Store(true) }
+
+// sessionStreamPeer is a sessionStream as its peer writes to it: what the peer appends is
+// what the control plane reads.
+type sessionStreamPeer struct {
+	trsf.BidirectionalStream
+	s *sessionStream
+}
+
+func (p sessionStreamPeer) AppendData(_ bool, d ...[]byte) error {
+	p.s.in.Write(bytes.Join(d, nil))
+	return nil
+}
+
+// A command that ran and ended with a non-zero status is not a failure of the operation:
+// "allowed" says the session was run, and how the command ended belongs to the session's
+// own log. This runs one on the control plane — sh, exiting 3 — which objtrsf/exec hands
+// back as an *exec.ExitError, and checks the pair of records ends allowed. exec.go's
+// ExitError branch is what keeps a status from marking the operation failed; without it
+// the pair would end failed with the status as its error.
+func TestCommandWithNonzeroExitIsRecordedAllowed(t *testing.T) {
+	const domain = "kscale.local"
+	root := access.NewRootAuthority(domain)
+	leaf, err := root.CreateLeafDescendant(access.NewFullName([]string{"admin", "ca", "manager", "admin"}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := newUserContext(leaf, "admin", func() []string { return []string{"admin"} }, time.Now())
+	ctx := peer.WithPeer(context.Background(), peer.NewPeer(nil, access.NewContextCollector().CollectUser(user)))
+	stream := &sessionStream{}
+	if err := remoteexec.WriteCommand(sessionStreamPeer{s: stream}, &pbexec.ExecCommand{Cmd: "sh", Args: []string{"-c", "exit 3"}}); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	handleExecStream(ctx, slog.New(slog.DiscardHandler), service.GateDeps{
+		Controller: access.NewAccessController(predefined.PolicyMap), Resources: predefined.ResourceMap(), Root: root,
+		Audit: audit.WithChangeLog(audit.NewLoggerAudit(nil), slog.New(slog.NewTextHandler(&log, nil))),
+	}, dpbroker.New(), stream)
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	const prefix = "caller=admin.manager.ca.admin." + domain + " resource=remote_shell action=cplane_execute_command key=sh "
+	want := []string{prefix + "outcome=started", prefix + "outcome=allowed"}
+	if len(lines) != len(want) {
+		t.Fatalf("records:\n%s", log.String())
+	}
+	for i, w := range want {
+		if !strings.Contains(lines[i], w) {
+			t.Errorf("record %q lacks %q", lines[i], w)
+		}
+	}
+	if strings.Contains(log.String(), "exit 3") {
+		t.Errorf("a record holds the arguments:\n%s", log.String())
 	}
 }
