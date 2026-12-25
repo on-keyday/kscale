@@ -187,6 +187,11 @@ type coreBindings struct {
 	// object that predates them gets unused stand-ins, like PortFilterDrop.
 	BFDConfig *ebpf.Map `ebpf:"bfd_config_map"`
 	BFDState  *ebpf.Map `ebpf:"bfd_state_map"`
+	// PathProbeTag and PathProbeReply are lb.c's path_probe_tag_map and
+	// path_probe_reply_map (pathprobe.go); an object that predates them gets unused
+	// stand-ins, like PortFilterDrop.
+	PathProbeTag   *ebpf.Map `ebpf:"path_probe_tag_map"`
+	PathProbeReply *ebpf.Map `ebpf:"path_probe_reply_map"`
 }
 
 // Close releases the programs and maps. A program that a pinned link still runs
@@ -214,6 +219,8 @@ func (b *Bindings) Close() error {
 		b.SourcePolicyDrop.Close(),
 		b.BFDConfig.Close(),
 		b.BFDState.Close(),
+		b.PathProbeTag.Close(),
+		b.PathProbeReply.Close(),
 		b.SrcIPSynCounters.Close(),
 	)
 }
@@ -262,6 +269,10 @@ func BindBalancer(logger *slog.Logger, obj Object, xdpcapHookPath, cryptoPinDirP
 		bindings.bfdMissing = true
 		logger.Warn("balancer object does not answer BFD; a router finds out by the BGP hold time that this node is gone",
 			slog.String("map", bfdConfigMapName))
+	}
+	if standInPathProbeMaps(spec) {
+		logger.Warn("balancer object does not tell the answers to the path probes from other packets; the per-source packet counts show them as ICMP from the VIP",
+			slog.String("map", pathProbeTagMapName))
 	}
 	assignTo := bindings.assignTarget(spec)
 	if assignTo != any(&bindings) {

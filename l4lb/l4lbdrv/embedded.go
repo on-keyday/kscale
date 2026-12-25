@@ -159,7 +159,7 @@ var writtenMaps = map[string]mapShape{
 // object lacks them (BindBalancer) are not required.
 func (o Object) balancerSpec() (*ebpf.CollectionSpec, error) {
 	spec, err := o.spec(reflect.TypeFor[coreBindings](), portFilterDropMapName, quicLongCountersMapName, fragNeededMapName, bfdConfigMapName, bfdStateMapName,
-		sourcePolicyMapName, sourcePolicyPortsMapName, sourcePolicyDropMapName)
+		sourcePolicyMapName, sourcePolicyPortsMapName, sourcePolicyDropMapName, pathProbeTagMapName, pathProbeReplyMapName)
 	if err != nil {
 		return nil, err
 	}

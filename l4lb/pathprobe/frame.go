@@ -20,10 +20,14 @@ const (
 	ipv4Len       = 20
 	echoLen       = 8 + challengeLen // without the padding
 	challengeLen  = 16
+	tagLen        = 8 // of the challenge
 	minProbeMTU   = 2*ipv4Len + echoLen
 	outerTTL      = 64
 )
 
+// challenge is what the echo data begins with. Its first tagLen bytes are the Prober's
+// tag, by which the balancer's XDP program knows the answers (count_path_probe_reply in
+// l4lb/c/lb.c); the others are random for each probe.
 type challenge [challengeLen]byte
 
 // path is all that decides how a probe travels: when one of these changes, what was

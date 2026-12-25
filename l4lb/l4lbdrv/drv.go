@@ -85,6 +85,7 @@ type DynamicConfig struct {
 	SourceBlocks   []SourceBlock // source prefixes whose VIP-destined packets are dropped (sourceblock.go)
 	PortFilter     *PortFilter   // per VIP, the only (proto, port)s forwarded besides routed ones; nil = not filtered (portfilter.go)
 	BFD            *BFDSession   // the BFD session with the router; nil = not known yet, a pinned one goes on (bfd.go)
+	PathProbeTag   PathProbeTag  // marks this node's path probes; read when the driver is built (pathprobe.go)
 }
 
 type L4LB struct {
@@ -220,6 +221,10 @@ func build(logger *slog.Logger, fixCfg *FixedConfig, cfg *DynamicConfig, prev *L
 	// refusing the balancer for: BFDStatus and the caller report it.
 	if err := lb.syncBFD(); err != nil {
 		logger.Warn("l4lb: bfd", slog.String("object", objects.LB.Name), slog.Any("error", err))
+	}
+	// Only counters depend on it.
+	if err := lb.syncPathProbeTag(); err != nil {
+		logger.Warn("l4lb: path probes", slog.String("object", objects.LB.Name), slog.Any("error", err))
 	}
 	if !lb.PortFilterSupported() && cfg.PortFilter.enforces(cfg) {
 		logger.Warn("l4lb: a port filter is set but the balancer object predates it: every port is forwarded",

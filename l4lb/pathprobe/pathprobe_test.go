@@ -157,6 +157,17 @@ func TestRequestFrame(t *testing.T) {
 	if other := decodeRequest(t, b.next()[testD1.Addr]); other.Echo.Challenge == r.Echo.Challenge || other.Echo.Sequence == r.Echo.Sequence {
 		t.Error("two probes with the same challenge or sequence number")
 	}
+	// The XDP program knows the answers by the tag: it is in every probe, at the start of
+	// the echo data, and another prober's is another.
+	tag := b.Tag()
+	for d, f := range b.next() {
+		if got := [tagLen]byte(f[54+8:]); got != tag || tag == [tagLen]byte{} {
+			t.Errorf("probe to %s begins with %x, the tag is %x", d, got, tag)
+		}
+	}
+	if newBench(t).Tag() == tag {
+		t.Error("two probers with the same tag")
+	}
 }
 
 // TestReplyChecks: only the answer to a probe under way counts, and once.

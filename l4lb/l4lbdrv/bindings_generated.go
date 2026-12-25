@@ -23,18 +23,19 @@ const (
 	PORT_FILTER_DROP_UDP         = 1      // ../c/lb.c:273
 	FRAG_NEEDED_FORWARDED        = 0      // ../c/lb.c:295
 	FRAG_NEEDED_DROPPED          = 1      // ../c/lb.c:296
-	SOURCE_BLOCK_MAP_SIZE        = 1024   // ../c/lb.c:328
-	SOURCE_POLICY_MAP_SIZE       = 8192   // ../c/lb.c:411
-	SOURCE_POLICY_ALLOW          = 1      // ../c/lb.c:412
-	SOURCE_POLICY_DENY           = 2      // ../c/lb.c:413
-	SOURCE_POLICY_FAMILY_V4      = 4      // ../c/lb.c:414
-	SOURCE_POLICY_FAMILY_V6      = 6      // ../c/lb.c:415
-	SOURCE_POLICY_PORTS_MAP_SIZE = 131072 // ../c/lb.c:435
-	SOURCE_POLICY_DROP_TCP       = 0      // ../c/lb.c:446
-	SOURCE_POLICY_DROP_UDP       = 1      // ../c/lb.c:447
-	POOL_FLOW_MAP_SIZE           = 65536  // ../c/lb.c:581
-	IP_KEY_FAMILY_IPV4           = 0      // ../c/lb.c:1538
-	IP_KEY_FAMILY_IPV6           = 1      // ../c/lb.c:1539
+	PATH_PROBE_TAG_SIZE          = 8      // ../c/lb.c:307
+	SOURCE_BLOCK_MAP_SIZE        = 1024   // ../c/lb.c:353
+	SOURCE_POLICY_MAP_SIZE       = 8192   // ../c/lb.c:436
+	SOURCE_POLICY_ALLOW          = 1      // ../c/lb.c:437
+	SOURCE_POLICY_DENY           = 2      // ../c/lb.c:438
+	SOURCE_POLICY_FAMILY_V4      = 4      // ../c/lb.c:439
+	SOURCE_POLICY_FAMILY_V6      = 6      // ../c/lb.c:440
+	SOURCE_POLICY_PORTS_MAP_SIZE = 131072 // ../c/lb.c:460
+	SOURCE_POLICY_DROP_TCP       = 0      // ../c/lb.c:471
+	SOURCE_POLICY_DROP_UDP       = 1      // ../c/lb.c:472
+	POOL_FLOW_MAP_SIZE           = 65536  // ../c/lb.c:606
+	IP_KEY_FAMILY_IPV4           = 0      // ../c/lb.c:1563
+	IP_KEY_FAMILY_IPV6           = 1      // ../c/lb.c:1564
 )
 
 type StatCounters struct { // ../c/lb.c:86
@@ -702,10 +703,10 @@ func PortRouteKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type SourceBlockKey struct { // ../c/lb.c:330
+type SourceBlockKey struct { // ../c/lb.c:355
 	_         structs.HostLayout
-	Prefixlen uint32    // ../c/lb.c:331
-	Addr      [16]uint8 // ../c/lb.c:332
+	Prefixlen uint32    // ../c/lb.c:356
+	Addr      [16]uint8 // ../c/lb.c:357
 }
 
 func SourceBlockKeyAssertLayout(s *DWARFStruct) error {
@@ -736,11 +737,11 @@ func SourceBlockKeyAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type SourceBlockValue struct { // ../c/lb.c:335
+type SourceBlockValue struct { // ../c/lb.c:360
 	_             structs.HostLayout
-	ExpiresMonoNs uint64 // ../c/lb.c:336
-	Index         uint32 // ../c/lb.c:337
-	Pad           uint32 // ../c/lb.c:338
+	ExpiresMonoNs uint64 // ../c/lb.c:361
+	Index         uint32 // ../c/lb.c:362
+	Pad           uint32 // ../c/lb.c:363
 }
 
 func SourceBlockValueAssertLayout(s *DWARFStruct) error {
@@ -776,11 +777,11 @@ func SourceBlockValueAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type TestDecrypt struct { // ../c/lb.c:1180
+type TestDecrypt struct { // ../c/lb.c:1205
 	_               structs.HostLayout
-	ConnectionId    [20]uint8 // ../c/lb.c:1181
-	Len             uint8     // ../c/lb.c:1182
-	IsShortServerId uint8     // ../c/lb.c:1183
+	ConnectionId    [20]uint8 // ../c/lb.c:1206
+	Len             uint8     // ../c/lb.c:1207
+	IsShortServerId uint8     // ../c/lb.c:1208
 }
 
 func TestDecryptAssertLayout(s *DWARFStruct) error {
@@ -816,13 +817,13 @@ func TestDecryptAssertLayout(s *DWARFStruct) error {
 	return nil
 }
 
-type IpKeyT struct { // ../c/lb.c:1541
+type IpKeyT struct { // ../c/lb.c:1566
 	_          structs.HostLayout
-	Family     uint8    // ../c/lb.c:1542
-	Protocol   uint8    // ../c/lb.c:1543
-	DestPort   uint16   // ../c/lb.c:1544
-	Pad        uint32   // ../c/lb.c:1545
-	AddrPrefix [8]uint8 // ../c/lb.c:1546
+	Family     uint8    // ../c/lb.c:1567
+	Protocol   uint8    // ../c/lb.c:1568
+	DestPort   uint16   // ../c/lb.c:1569
+	Pad        uint32   // ../c/lb.c:1570
+	AddrPrefix [8]uint8 // ../c/lb.c:1571
 }
 
 func IpKeyTAssertLayout(s *DWARFStruct) error {

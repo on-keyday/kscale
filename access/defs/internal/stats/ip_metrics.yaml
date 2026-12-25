@@ -155,7 +155,7 @@ prometheus:
         optional_condtition: $self.L4lbEbpfEnabled
     - 
         metric_name: ksdk_l4lb_ebpf_src_ip_map
-        help: L4LB eBPF Packet per Source IP and Protocol
+        help: L4LB eBPF Packet per Source IP and Protocol, without the answers to this node's path probes (ksdk_l4lb_ebpf_path_probe_reply_total)
         value_type: custom
         source_metric: src_ips
         labels:

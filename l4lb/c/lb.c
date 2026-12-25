@@ -301,6 +301,31 @@ struct {
   __type(value, __u64);
 } frag_needed_map SEC(".maps");
 
+// path_probe_tag_map holds the tag of this node's path probes (l4lb/pathprobe): the
+// first bytes of the data of each echo request, which the reply repeats. The agent draws
+// it at random when it starts; zero: no probes.
+#define PATH_PROBE_TAG_SIZE 8 /* go: */
+struct path_probe_tag {
+  uint32_t word[2];
+};
+_Static_assert(sizeof(struct path_probe_tag) == PATH_PROBE_TAG_SIZE, "l4lbdrv writes the tag as bytes");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, uint32_t);
+  __type(value, struct path_probe_tag);
+} path_probe_tag_map SEC(".maps");
+
+// path_probe_reply_map counts the answers to the path probes (one slot, per CPU). A map
+// of its own for the same reason as port_filter_drop_map.
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, uint32_t);
+  __type(value, __u64);
+} path_probe_reply_map SEC(".maps");
+
 __always_inline void count_frag_needed(uint32_t slot) {
   __u64* n = bpf_map_lookup_elem(&frag_needed_map, &slot);
   if (n) {
@@ -1639,6 +1664,32 @@ __always_inline void count_src_ip(uint8_t* src_ip, uint8_t ip_version,uint8_t pr
     }
 }
 
+// count_path_probe_reply counts the packet if it is an answer to a path probe of this
+// node, and reports whether it is. Its source is the VIP: count_src_ip would show it like
+// a packet that forges the VIP as its source. The address and the ICMP type do not tell
+// the two apart; the tag does, which only who saw a probe knows.
+__always_inline bool count_path_probe_reply(const struct iphdr* ip, const void* data_end, uint32_t vip, uint32_t self) {
+    if (vip == 0 || ip->saddr != vip || ip->daddr != self || ip->protocol != IPPROTO_ICMP ||
+        ip->version != 4 || ip->ihl != 5 || (ip->frag_off & htons(IP_MF | IP_OFFMASK)) != 0) {
+        return false;
+    }
+    const struct icmphdr* icmp = (const struct icmphdr*)(ip + 1);
+    const struct path_probe_tag* got = (const struct path_probe_tag*)(icmp + 1);
+    if ((const void*)(got + 1) > data_end || icmp->type != ICMP_ECHOREPLY || icmp->code != 0) {
+        return false;
+    }
+    const uint32_t zero = 0;
+    const struct path_probe_tag* tag = bpf_map_lookup_elem(&path_probe_tag_map, &zero);
+    if (!tag || (tag->word[0] | tag->word[1]) == 0 || got->word[0] != tag->word[0] || got->word[1] != tag->word[1]) {
+        return false;
+    }
+    __u64* n = bpf_map_lookup_elem(&path_probe_reply_map, &zero);
+    if (n) {
+        *n += 1; // per-CPU slot
+    }
+    return true;
+}
+
 // quic_long_counters_map counts, per source, the VIP-bound UDP datagrams whose
 // payload starts like a QUIC long header (RFC 8999 section 5.1: the first
 // byte's high bit set, a 32-bit version, the DCID length, the DCID, the SCID
@@ -2531,7 +2582,9 @@ int lb_main(struct xdp_md* ctx) {
       bool plain_ip = ip->ihl == 5 && (ip->frag_off & ntohs(IP_OFFMASK)) == 0;
       uint16_t dest_port = plain_ip ? get_dest_port(ip + 1, data_end, ip->protocol) : 0;
       bool pure_syn = plain_ip && is_pure_syn(ip + 1, data_end, ip->protocol);
-      count_src_ip((uint8_t*)&ip->saddr, 4, ip->protocol,dest_port, pure_syn);
+      if (!count_path_probe_reply(ip, data_end, config->vip_address, src_entry->ip_address)) {
+        count_src_ip((uint8_t*)&ip->saddr, 4, ip->protocol,dest_port, pure_syn);
+      }
 
       if (ip->version != 0x4) {
         ++c->non_ipv4_packet_total;

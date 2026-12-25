@@ -56,9 +56,19 @@ so in `path_probe_error`.
 
 ## In the balancer's own numbers
 
-The answers pass the front's XDP program on their way in. They are in its counters
-(`no_vip_match_total`, the packet sizes) and in the packets per source, as ICMP from the
-VIP: one a second and destination.
+The answers pass the front's XDP program on their way in, one a second and destination. It
+counts them in `path_probe_reply_total` (`ksdk_l4lb_ebpf_path_probe_reply_total`), late
+ones too, and leaves them out of the packets per source (`ksdk_l4lb_ebpf_src_ip_map`). The
+totals over all packets have them: `rx_hook_call_count`, `rx_byte_total`,
+`no_vip_match_total` and the packet sizes. The `icmp_*` counters, of ICMP to the VIP, do
+not.
+
+So a row of the packets per source with the VIP as its source is not a probe: somebody
+forges the address, or a node that has the VIP sends from it to the front. The program
+knows an answer by the first 8 bytes of its data, which the agent draws at random when it
+starts; who does not see the probes cannot forge one. Two cases do put answers into such a
+row: a balancer object from before `path_probe_tag_map` (the agent's log says so when it
+loads it), and an answer that arrives while an agent restarts.
 
 ## Privilege
 

@@ -2,7 +2,7 @@
 # per-source pure SYN counts (l4lb XDP src_ip_syn_counters_map), the port
 # filter's drop count, per-source QUIC long header counts, the ICMP Fragmentation
 # Needed counts, what is wrong with the XDP attachment, the path probes, the source
-# policies' drop count.
+# policies' drop count, the answers to the path probes.
 #
 # Kept in its own file, sorted after stat_metrics.json, because L4lbStat proto
 # field numbers follow the order metrics are loaded (files in name order):
@@ -202,6 +202,13 @@ metrics:
         display_name: Source Policy Drop Total
         type: uint64
         category: l4lb
+    # The answers to the path probes that the XDP program saw, late ones too; they are
+    # not in src_ips.
+    -
+        name: path_probe_reply_total
+        display_name: Path Probe Reply Total
+        type: uint64
+        category: l4lb
 
 prometheus:
     - 
@@ -294,6 +301,16 @@ prometheus:
         help: Number of ICMPv4 Fragmentation Needed and ICMPv6 Packet Too Big to the VIP dropped (malformed, fragmented (ICMPv4 only) or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).
         value_type: counter
         source_metric: frag_needed_drop_total
+        labels:
+            -
+                name: instance
+        optional: true
+        optional_condtition: $self.L4lbEbpfEnabled
+    -
+        metric_name: ksdk_l4lb_ebpf_path_probe_reply_total
+        help: Number of answers to this node's path probes (ksdk_l4lb_path_probe_*) that the XDP program saw (path_probe_reply_map). They come from the VIP and are not in ksdk_l4lb_ebpf_src_ip_map; other packets from the VIP are.
+        value_type: counter
+        source_metric: path_probe_reply_total
         labels:
             -
                 name: instance

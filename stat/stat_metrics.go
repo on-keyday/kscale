@@ -223,6 +223,8 @@ const StatLastSuccess = "last_success"
 
 const StatSourcePolicyDropTotal = "source_policy_drop_total"
 
+const StatPathProbeReplyTotal = "path_probe_reply_total"
+
 var StatMetricsL4lb = []string{
 	StatSourceIPPacketCount,
 	StatPacketSizeDistribution,
@@ -237,6 +239,7 @@ var StatMetricsL4lb = []string{
 	StatPathProbes,
 	StatPathProbeError,
 	StatSourcePolicyDropTotal,
+	StatPathProbeReplyTotal,
 }
 
 var StatMetricsConnection = []string{
@@ -1123,6 +1126,13 @@ func AppendSourcePolicyDropTotalString(buf *strings.Builder, indent string, valu
 	buf.WriteString("\n")
 }
 
+func AppendPathProbeReplyTotalString(buf *strings.Builder, indent string, value uint64) {
+	buf.WriteString(indent)
+	buf.WriteString("Path Probe Reply Total: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
 type L4lbStat struct {
 	SourceIPPacketCount                 l4lbdrv.SrcIPCounts                `json:"src_ips"`
 	PacketSizeDistribution              l4lbdrv.PacketSizeDist             `json:"packet_sizes"`
@@ -1137,6 +1147,7 @@ type L4lbStat struct {
 	PathProbes                          []PathProbeStat                    `json:"path_probes"`
 	PathProbeError                      string                             `json:"path_probe_error"`
 	SourcePolicyDropTotal               uint64                             `json:"source_policy_drop_total"`
+	PathProbeReplyTotal                 uint64                             `json:"path_probe_reply_total"`
 }
 
 type ConnectionStat struct {
@@ -1398,6 +1409,9 @@ func (s *L4lbStat) Equal(other *L4lbStat) bool {
 	if s.SourcePolicyDropTotal != other.SourcePolicyDropTotal {
 		return false
 	}
+	if s.PathProbeReplyTotal != other.PathProbeReplyTotal {
+		return false
+	}
 	return true
 }
 
@@ -1415,6 +1429,7 @@ func (s *L4lbStat) AppendString(buf *strings.Builder, indent string) {
 	AppendPathProbesString(buf, indent, s.PathProbes)
 	AppendPathProbeErrorString(buf, indent, s.PathProbeError)
 	AppendSourcePolicyDropTotalString(buf, indent, s.SourcePolicyDropTotal)
+	AppendPathProbeReplyTotalString(buf, indent, s.PathProbeReplyTotal)
 }
 
 func (s *ConnectionStat) Equal(other *ConnectionStat) bool {

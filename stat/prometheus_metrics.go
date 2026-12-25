@@ -77,6 +77,7 @@ type PromMetrics struct {
 	QUICLongHeaderCount                     l4lbdrv.QUICLongCounts
 	FragNeededForwardTotal                  uint64
 	FragNeededDropTotal                     uint64
+	PathProbeReplyTotal                     uint64
 	PopcacheRequestsTotal                   uint64
 	PopcacheRequestsEndTotal                uint64
 	PopcacheConnectTotal                    uint64
@@ -253,6 +254,7 @@ func (s *PromMetrics) UpdateL4lbStat(stat *L4lbStat) {
 	s.QUICLongHeaderCount = stat.QUICLongHeaderCount
 	s.FragNeededForwardTotal = stat.FragNeededForwardTotal
 	s.FragNeededDropTotal = stat.FragNeededDropTotal
+	s.PathProbeReplyTotal = stat.PathProbeReplyTotal
 }
 
 func (s *PromMetrics) UpdatePopcacheStat(stat *PopcacheStat) {
@@ -573,7 +575,7 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 		for ip, protoMap := range s.SourceIPPacketCount.Map {
 			for proto, ports := range protoMap {
 				for port, count := range ports {
-					ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_src_ip_map", "L4LB eBPF Packet per Source IP and Protocol", []string{"instance", "src_ip", "protocol", "port"}, nil), prometheus.CounterValue, float64(count), s.CommonName, ip.String(), proto.String(), fmt.Sprintf("%d", port))
+					ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_src_ip_map", "L4LB eBPF Packet per Source IP and Protocol, without the answers to this node's path probes (ksdk_l4lb_ebpf_path_probe_reply_total)", []string{"instance", "src_ip", "protocol", "port"}, nil), prometheus.CounterValue, float64(count), s.CommonName, ip.String(), proto.String(), fmt.Sprintf("%d", port))
 				}
 			}
 		}
@@ -606,6 +608,9 @@ func (s *PromMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 	if s.L4lbEbpfEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_frag_needed_drop_total", "Number of ICMPv4 Fragmentation Needed and ICMPv6 Packet Too Big to the VIP dropped (malformed, fragmented (ICMPv4 only) or too large, not about TCP from the VIP, about a port the port filter does not let in, or no destination; frag_needed_map; also counted in icmp_dropped_total).", []string{"instance"}, nil), prometheus.CounterValue, float64(s.FragNeededDropTotal), s.CommonName)
+	}
+	if s.L4lbEbpfEnabled {
+		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_l4lb_ebpf_path_probe_reply_total", "Number of answers to this node's path probes (ksdk_l4lb_path_probe_*) that the XDP program saw (path_probe_reply_map). They come from the VIP and are not in ksdk_l4lb_ebpf_src_ip_map; other packets from the VIP are.", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PathProbeReplyTotal), s.CommonName)
 	}
 	if s.PopcacheEnabled {
 		ch <- prometheus.MustNewConstMetric(prometheus.NewDesc("ksdk_popcache_requests_total", "Popcache metric requests_total", []string{"instance"}, nil), prometheus.CounterValue, float64(s.PopcacheRequestsTotal), s.CommonName)

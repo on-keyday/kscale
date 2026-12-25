@@ -95,6 +95,8 @@ func TestL4lbStatProtoRoundTrip(t *testing.T) {
 
 	s.SourcePolicyDropTotal = uint64(10000000)
 
+	s.PathProbeReplyTotal = uint64(10000000)
+
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -633,6 +635,8 @@ func TestL4lbStatAppendString(t *testing.T) {
 
 	s.SourcePolicyDropTotal = uint64(10000000)
 
+	s.PathProbeReplyTotal = uint64(10000000)
+
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -674,6 +678,9 @@ func TestL4lbStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Source Policy Drop Total: ") {
 		t.Errorf("AppendString output missing metric Source Policy Drop Total")
+	}
+	if !strings.Contains(output, "Path Probe Reply Total: ") {
+		t.Errorf("AppendString output missing metric Path Probe Reply Total")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

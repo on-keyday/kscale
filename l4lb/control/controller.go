@@ -124,6 +124,14 @@ type fragNeededStatSource interface {
 
 var _ fragNeededStatSource = (*l4lbdrv.L4LB)(nil)
 
+// pathProbeStatSource is the count of the answers to the path probes, read apart from
+// statSource like the port filter's.
+type pathProbeStatSource interface {
+	PathProbeReplies() (uint64, error)
+}
+
+var _ pathProbeStatSource = (*l4lbdrv.L4LB)(nil)
+
 // packetSizeBuckets / isnLsbBuckets are the histogram thresholds the eBPF stat
 // maps are aggregated into — copied verbatim from ksdk's sendEBPFStats so the
 // prometheus series line up with the data plane's kernel-side bucketing.
@@ -684,6 +692,7 @@ func New(fix *l4lbdrv.FixedConfig, factory DriverFactory, logger *slog.Logger) *
 		logger = slog.New(slog.DiscardHandler)
 	}
 	c.probes = pathprobe.New(c.probeTargets, logger)
+	c.dyn.PathProbeTag = c.probes.Tag()
 	return c
 }
 
@@ -882,6 +891,13 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 			return nil
 		}
 	}
+	var probeReplies uint64
+	if pp, ok := c.drv.(pathProbeStatSource); ok {
+		if probeReplies, err = pp.PathProbeReplies(); err != nil {
+			c.logf("get path probe reply count", err)
+			return nil
+		}
+	}
 	probes, probeErr := c.probes.Stat()
 	newStat := stat.L4lbStat{
 		EbpfStats:                           *counters,
@@ -897,6 +913,7 @@ func (c *Controller) sampleL4lbStatLocked() *pbstat.L4LbStat {
 		PathProbes:                          probes,
 		PathProbeError:                      probeErr,
 		SourcePolicyDropTotal:               spDrops,
+		PathProbeReplyTotal:                 probeReplies,
 	}
 	c.promMetrics.L4lbEbpfEnabled = true
 	c.promMetrics.UpdateL4lbStat(&newStat)

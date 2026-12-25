@@ -26,8 +26,10 @@ format EthernetHeader:
     source      :[6]u8
     ether_type  :u16
 
-# ICMP echo request / reply (RFC 792). The data is a random challenge, which the
-# reply repeats, and zeros up to the size to be probed.
+# ICMP echo request / reply (RFC 792). The data is a challenge, which the reply
+# repeats, and zeros up to the size to be probed. The first 8 bytes of the challenge
+# are the same in all probes of an agent (path_probe_tag in l4lb/c/lb.c reads them),
+# the other 8 are random.
 format Echo:
     type       :u8
     code       :u8

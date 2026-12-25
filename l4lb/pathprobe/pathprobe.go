@@ -21,7 +21,7 @@
 //     looks the same; its last_success stays 0.
 //
 // The result is a report and nothing acts on it. A machine on the front's link could
-// answer for a node only by seeing the probe, as each has its own random challenge.
+// answer for a node only by seeing the probe, as each has its own random bytes.
 //
 // Only the IPv4 VIP is probed, not the path of the IPv6 one (protocol 41).
 package pathprobe
@@ -85,6 +85,7 @@ type Prober struct {
 	logger  *slog.Logger
 
 	id   uint16
+	tag  [tagLen]byte
 	link *link // nil: none open. Only Run's goroutine uses the field.
 
 	mu      sync.Mutex
@@ -123,8 +124,12 @@ type result struct {
 // New returns a Prober. targets must not call it back.
 func New(targets func() (*Targets, error), logger *slog.Logger) *Prober {
 	return &Prober{targets: targets, open: openPacket, hasAddr: hasAddr, logger: logger,
-		id: binary.BigEndian.Uint16(random(2)), pairs: map[netip.Addr]*pair{}, pending: map[uint16]probe{}}
+		id: binary.BigEndian.Uint16(random(2)), tag: [tagLen]byte(random(tagLen)), pairs: map[netip.Addr]*pair{}, pending: map[uint16]probe{}}
 }
+
+// Tag is what the echo data of each of its probes begins with, and so of each answer.
+// It is random and stays the same as long as the Prober.
+func (p *Prober) Tag() [tagLen]byte { return p.tag }
 
 func random(n int) []byte {
 	b := make([]byte, n)
@@ -283,7 +288,7 @@ func (p *Prober) send(t *Targets) error {
 			continue
 		}
 		current[d.Addr] = true
-		c := challenge(random(challengeLen))
+		c := challenge(append(p.tag[:], random(challengeLen-tagLen)...))
 		seq := p.begin(pt, c)
 		frame, err := pt.request(p.id, seq, c)
 		if err == nil {
