@@ -65,6 +65,7 @@ func (d *Datapath) withholdLimitedLocked(coll *ebpf.Collection) error {
 	d.logger.Warn("netdp: the object was built before egress_max_age: the pods that declare it get no egress", "pods", len(d.maxAge))
 	limited := func(pod [4]byte) bool { _, ok := d.maxAge[pod]; return ok }
 	maps.DeleteFunc(d.egress, func(k egressAllowKey, _ uint8) bool { return limited(k.PodIP) })
+	maps.DeleteFunc(d.egress6, func(k egressAllow6Key, _ uint8) bool { return limited(k.PodIP) })
 	maps.DeleteFunc(d.names, func(k egressNameKey, _ egressName) bool { return limited(k.PodIP) })
 	maps.DeleteFunc(d.dns, func(k egressDNSKey, _ bool) bool { return limited(k.PodIP) })
 	return d.pruneNamesLocked(coll) // what they learned is carried over

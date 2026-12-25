@@ -763,13 +763,16 @@ func TestEgressDropsLocalReplyToForeignAddress(t *testing.T) {
 	}
 }
 
-func TestSetLocalAddrsKeepsIPv4Only(t *testing.T) {
+func TestSetLocalAddrsIPv4Only(t *testing.T) {
 	d := New(nil)
 	if err := d.SetLocalAddrs([]netip.Addr{nodeIP, netip.MustParseAddr("fe80::1"), netip.MustParseAddr("127.0.0.1")}); err != nil {
 		t.Fatal(err)
 	}
 	if len(d.localAddrs) != 2 || !d.localAddrs[nodeIP.As4()] || !d.localAddrs[netip.MustParseAddr("127.0.0.1").As4()] {
 		t.Fatalf("localAddrs = %v", d.localAddrs)
+	}
+	if d.localAddrs6 != nil {
+		t.Fatalf("localAddrs6 = %v", d.localAddrs6)
 	}
 }
 

@@ -33,7 +33,7 @@ metrics, as `ksdk_workload_netdp_<reason>_total`.
 
 A datapath object newer than the agent can have others, shown as `reason_<n>`.
 
-ICMP, IPv6 other than answers from the IPv6 VIP, and other protocols are dropped too. A
+ICMP and other protocols are dropped too, over IPv6 as well. A
 container with an IPv6 address may show a few `icmpv6` or `proto-0` (IPv6 options) lines to
 `ff02::` addresses from its own kernel. They do no harm.
 

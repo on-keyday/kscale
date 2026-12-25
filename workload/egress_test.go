@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/on-keyday/kscale/workload/podnet"
 )
 
 func TestParseEgress(t *testing.T) {
@@ -37,8 +39,6 @@ func TestParseEgressRejects(t *testing.T) {
 		"icmp:203.0.113.0/24",      // proto
 		"tcp",                      // no destination
 		"tcp:203.0.113.0/24:443:1", // too many parts
-		"tcp:2001:db8::/32",        // IPv6 (also splits wrong)
-		"tcp:[2001:db8::1]:443",    // IPv6
 		"tcp:example.com:443",      // a name without a dns: server
 		"tcp:203.0.113.1/24:443",   // host bits
 		"tcp:203.0.113.0/24:0",     // port 0
@@ -58,6 +58,57 @@ func TestParseEgressRejects(t *testing.T) {
 	}
 	if _, err := ParseEgress(many); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Errorf("%d rules: %v, want a limit error", len(many), err)
+	}
+}
+
+func TestParseEgressIPv6(t *testing.T) {
+	in := []string{"tcp:[2001:db8::/32]:443", "udp:[2001:db8::1]", "tcp:[::/0]:443", "tcp:[fd00:1::/64]"}
+	got, err := ParseEgress(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[tcp:[2001:db8::/32]:443 udp:[2001:db8::1/128] tcp:[::/0]:443 tcp:[fd00:1::/64]]"; fmt.Sprint(got) != want {
+		t.Fatalf("got %v, want %s", got, want)
+	}
+	for i, r := range got {
+		if again, err := ParseEgress([]string{r.String()}); err != nil || again[0] != got[i] || !r.IsIPv6() {
+			t.Errorf("%v: round trip %v, %v", r, again, err)
+		}
+	}
+	for s, want := range map[string]string{
+		"tcp:2001:db8::/32":              "brackets",
+		"tcp:2001:db8::1":                "brackets",
+		"tcp:[2001:db8::1":               "want proto:[",
+		"tcp:[2001:db8::1]443":           "want proto:[",
+		"tcp:[2001:db8::1]:":             "port",
+		"tcp:[2001:db8::1]:0":            "port",
+		"tcp:[2001:db8::1]:443:1":        "port",
+		"tcp:[2001:db8::1/64]:443":       "host bits",
+		"tcp:[2001:db8:1::1%eth0]:443":   "in the brackets",
+		"tcp:[203.0.113.7]:443":          "in the brackets",
+		"tcp:[203.0.113.0/24]:443":       "in the brackets",
+		"tcp:[example.com]:443":          "in the brackets",
+		"icmp:[2001:db8::1]":             "only tcp",
+		"dns:[2001:db8::53]":             "dns:<IPv4 address>",
+		"tcp:[::1]:443":                  "never reachable",
+		"tcp:[::ffff:203.0.113.7]:443":   "never reachable",
+		"tcp:[64:ff9b::203.0.113.7]:443": "never reachable",
+		"tcp:[2002:cb00:7107::/48]:443":  "never reachable",
+		"tcp:[fe80::1]:443":              "never reachable",
+		"udp:[ff02::fb]:5353":            "never reachable",
+		"tcp:[fd29:f031:e77e::/96]":      "never reachable",
+	} {
+		if got, err := ParseEgress([]string{s}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, %v; want an error with %q", s, got, err, want)
+		}
+	}
+	// The pods' addresses are in the hard range.
+	if pod := podnet.PodIPv6(netip.MustParseAddr("10.200.0.2")); (EgressRule{Prefix: netip.MustParsePrefix("::/0")}).reaches(pod) {
+		t.Errorf("a rule reaches the pod address %v", pod)
+	}
+	others, ipv6 := SplitEgressIPv6([]string{"tcp:[2001:db8::1]:443", "dns:198.51.100.53", "tcp:[bad", "tcp:api.example.com", "udp:[::/0]"})
+	if fmt.Sprint(others, ipv6) != "[dns:198.51.100.53 tcp:[bad tcp:api.example.com] [tcp:[2001:db8::1]:443 udp:[::/0]]" {
+		t.Errorf("split: %v, %v", others, ipv6)
 	}
 }
 

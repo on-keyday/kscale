@@ -56,10 +56,11 @@
 //     TCP from <pod IP, tcp, sport in local_out> (a local_ports reply to the
 //       agent's relay on the node), addressed to one of the node's own
 //       addresses (local_addrs) and not a pure SYN -> TC_ACT_OK, unchanged.
-//     IPv6: the same for a reply from the IPv6 VIP's ports, and nothing else.
+//     IPv6: the same for a reply from the IPv6 VIP's ports; the egress SNAT below for
+//       what the pod starts (see "egress over IPv6"); nothing else.
 //     anything else -> TC_ACT_SHOT: a pod starts nothing on its own — not to the
 //       node's addresses (which the relay's host route makes reachable), not to
-//       the LAN, not over IPv6 or ICMP
+//       the LAN, not over ICMP
 //       (notes/ai/2026_12_05_container_local_ports_design.md), unless the
 //       egress SNAT below lets it out.
 //     egress SNAT (a pod's own outbound TCP/UDP, declared per container as
@@ -99,7 +100,8 @@
 //        bpf_redirect_peer into the pod (RFC 5508 REQ-4), so path MTU discovery
 //        and unreachable ports work for the pod. The session is not refreshed
 //        (RFC 7857 §7.1).
-//     anything else -> TC_ACT_OK (the node's own traffic).
+//     anything else -> TC_ACT_OK (the node's own traffic). IPv6: the same two, for the
+//     node's IPv6 SNAT address.
 //
 // Peer ports across nodes. A pod dials a peer port at gateway:port wherever its
 // owner runs. When the owner is on another node, the dialler's node DNATs the
@@ -142,8 +144,8 @@
 // A UDP checksum of 0 means "not computed" and stays 0 (BPF_F_MARK_MANGLED_0).
 //
 // IPv6 VIP. A pod is known by its IPv4 address everywhere here; its IPv6 address
-// (netdp_pod_ip6, a pod may have none) serves the IPv6 VIP alone. The ports are
-// those of the IPv4 VIP. Egress, peer ports and local_ports stay IPv4. As on the
+// (netdp_pod_ip6, a pod may have none) serves the IPv6 VIP and the egress. The ports are
+// those of the IPv4 VIP. Peer ports and local_ports stay IPv4. As on the
 // l4lb, only TCP/UDP right behind the fixed IPv6 header is steered: extension
 // headers and fragments are left to the kernel. Of ICMPv6, only Packet Too Big
 // about a pod's TCP reply is passed on (ingress_vip6_icmp).
@@ -177,7 +179,10 @@
 #define ICMP_TIME_EXCEEDED 11
 #define ICMP_FRAG_NEEDED 4  // code of ICMP_DEST_UNREACH (RFC 792)
 #define ICMP_PARAMETERPROB 12
-#define ICMPV6_PKT_TOOBIG 2  // ICMPv6 type (RFC 4443)
+// ICMPv6 error types (RFC 4443), 1 to 4.
+#define ICMPV6_DEST_UNREACH 1
+#define ICMPV6_PKT_TOOBIG 2
+#define ICMPV6_PARAMPROB 4
 
 // The fixed head of an ICMPv4 or ICMPv6 message: type, code, checksum and 4 bytes
 // that depend on the type (for Fragmentation Needed and Packet Too Big, the
@@ -757,6 +762,101 @@ struct {
   __type(key, __u32);
   __type(value, struct dns_cfg);
 } netdp_dns_cfg SEC(".maps");
+
+// ---- egress over IPv6 ----
+//
+// A session to an IPv6 address is one of netdp_snat, like those to IPv4: with the same
+// ports, limits, sweep and record, so that a pod has them once and not once per family.
+// Its keys have 4 bytes for an address, so an IPv6 address stands in them by an ID out of
+// 240.0.0.0/4, which no IPv4 session has (a hard range of netdp_egress_except): that of
+// the remote end from netdp_remote6, that of the node's address from netdp_snat6_cfg.
+// What a pod may reach is looked up by the address itself, on every packet.
+
+// As netdp_egress_allow, with IPv6 prefixes. An entry counts only while the pod has the
+// mark in netdp_egress_allow: proto IPPROTO_IPV6, port 0, destination 0.0.0.0/32. An agent
+// from before this map that takes the maps over would leave the entries here in force,
+// also for the next pod with the pod IP; but it deletes the mark at its first sync, as an
+// allow that nobody declares.
+struct egress_allow6_key {
+  __u32 prefixlen;
+  __u32 pod_ip;  // network order
+  __u8 proto;
+  __u8 pad;
+  __u16 port;  // network order; 0 = every port
+  struct in6_addr dst;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LPM_TRIE);
+  __uint(max_entries, 8192);
+  __type(key, struct egress_allow6_key);
+  __type(value, __u8);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+} netdp_egress_allow6 SEC(".maps");
+
+// As netdp_egress_except. The node's networks are soft ranges here, too: they have
+// addresses of the internet, so no fixed range has them.
+struct egress_except6_key {
+  __u32 prefixlen;
+  struct in6_addr dst;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_LPM_TRIE);
+  __uint(max_entries, 1024);
+  __type(key, struct egress_except6_key);
+  __type(value, struct egress_except);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+} netdp_egress_except6 SEC(".maps");
+
+// The node's own IPv6 addresses (kept by the agent).
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, struct in6_addr);
+  __type(value, __u8);
+} netdp_local_addrs6 SEC(".maps");
+
+// The IPv6 source of the egress SNAT, set by the agent. id 0: none (nothing leaves).
+struct snat6_cfg {
+  struct in6_addr addr;
+  __u32 id;  // stands for addr in snat_rev_key.snat_ip
+  __u32 pad;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct snat6_cfg);
+} netdp_snat6_cfg SEC(".maps");
+
+// The ID of each remote IPv6 address (snat_key.remote_ip), and the reverse, which makes
+// sure that no two addresses share one and tells the agent the address of a session.
+// The programs add an address with its first session (remote6_id), the agent's sweep
+// removes it once no session has it. The agent hands the two to the next object together
+// with netdp_snat. More than netdp_snat holds: an address stays until a sweep.
+struct remote6 {
+  __u64 seen;  // bpf_ktime_get_coarse_ns, when a pod last sent there (as snat_val.seen)
+  __u32 id;
+  __u32 pad;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 131072);
+  __type(key, struct in6_addr);
+  __type(value, struct remote6);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+} netdp_remote6 SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 131072);
+  __type(key, __u32);
+  __type(value, struct in6_addr);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+} netdp_remote6_addr SEC(".maps");
 
 // Working memory of dns_learn, too large for the stack. A tc program is not
 // interrupted by another one on its CPU.
@@ -1509,63 +1609,43 @@ static __noinline int snat_opened(__u32 pod_ip, int room) {
   return 0;
 }
 
-// egress_snat lets a pod's own TCP/UDP packet out when its egress declaration
-// allows the destination: SNAT pod IP:port -> node IP:port of the session
-// (a new one for a pure TCP SYN or any UDP), out of the bound NIC. It gets the
-// packets for which egress_ipv4, which checked their source, returned OWN_OUTBOUND.
-// netdp_egress calls the two one after the other, not one from the other, and
-// this reads the headers again: together they do not fit the stack.
-static __noinline int egress_snat(struct __sk_buff *skb) {
-  void *data = (void *)(long)skb->data;
-  void *data_end = (void *)(long)skb->data_end;
-  struct ethhdr *eth = data;
-  struct iphdr *ip = (void *)(eth + 1);
-  if ((void *)(ip + 1) > data_end || !plain_ipv4(ip)) goto deny;
-  __u8 proto = ip->protocol;
-  struct l4_csum l4csum;
-  struct l4_csum *l4c = &l4csum;
-  struct l4_ports *l4 = l4_header(ip + 1, data_end, proto, l4c);
-  if (!l4) goto deny;
+// What session_port is told of the packet.
+#define SESSION_SYN 1      // a pure TCP SYN
+#define SESSION_CLOSING 2  // a FIN or RST
+#define SESSION_EXPIRED 4  // egress_allowed said EGRESS_EXPIRED
+
+// In what session_port returns: the lower 16 bits are the port. Without it, a verdict.
+#define SESSION_PORT 0x10000
+
+// session_port returns the SNAT port (network order) of the egress session fk, for a
+// packet of the pod that its declaration allows; how is SESSION_*. A pure TCP SYN or any
+// UDP opens a session if there is none. snat_ip is the address it leaves from. Both
+// addresses may stand for IPv6 ones (see "egress over IPv6").
+static __noinline int session_port(struct __sk_buff *skb, struct snat_key *fk, __u32 snat_ip, __u32 how) {
   __u32 zero = 0;
   struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
-  struct config *cfg = get_config();
-  if (!sc || sc->snat_ip == 0 || !cfg || cfg->nic_ifindex == 0) goto deny;
-  __u32 pod_ip = ip->saddr, dst = ip->daddr;
-  __u16 pod_port = l4->source, dport = l4->dest;
-  int allowed = egress_allowed(pod_ip, proto, dport, dst);
-  if (allowed == EGRESS_DENIED) goto deny;
-  if (egress_lapsed(pod_ip)) return DROP(C_OUT_EGRESS_LAPSED);
-  int pure_syn = 0, closing = 0;
-  if (proto == IPPROTO_TCP) {
-    // Checked again where the flags are read (see the local_out path).
-    struct tcphdr *th = (struct tcphdr *)l4;
-    if ((void *)(th + 1) > data_end) goto deny;
-    pure_syn = th->syn && !th->ack;
-    closing = th->fin || th->rst;
-  }
+  if (!sc) return DROP(C_OUT_DENIED);
+  __u32 pod_ip = fk->pod_ip;
+  __u16 pod_port = fk->pod_port;
+  __u8 proto = fk->proto;
+  int pure_syn = (how & SESSION_SYN) != 0, closing = (how & SESSION_CLOSING) != 0;
+  int expired = (how & SESSION_EXPIRED) != 0;
   __u64 now = bpf_ktime_get_coarse_ns();
-  __u32 snat_ip = sc->snat_ip;
-  // Kept across helper calls, so spilled: the compiler reuses stack slots, and
-  // a 32-bit spill over a slot that held a pointer is refused without
-  // CAP_PERFMON ("attempt to corrupt spilled pointer on stack", seen on 6.12).
-  // opaque64 hides that the upper bits are zero, so the spill stays 64-bit.
-  __u64 nic = cfg->nic_ifindex;
-  opaque64(nic);
-  struct snat_key fk = {.pod_ip = pod_ip, .remote_ip = dst, .pod_port = pod_port, .remote_port = dport, .proto = proto};
-  struct snat_rev_key rk = {.remote_ip = dst, .snat_ip = snat_ip, .remote_port = dport, .proto = proto};
+  struct snat_rev_key rk = {
+      .remote_ip = fk->remote_ip, .snat_ip = snat_ip, .remote_port = fk->remote_port, .proto = proto};
   __u16 snat_port = 0;  // network order; never 0 once chosen (port_lo >= 1)
   // The entry of a new session. When it replaces one that is over, it has that
   // one's port, if the reservation is still its own, else moved is set.
   struct snat_val nv = {.seen = now, .state = SNAT_NEW, .created = now >> SNAT_TICK_SHIFT};
   if (!nv.created) nv.created = 1;
-  struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
+  struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, fk);
   // Past its TTL, a learned address keeps the sessions it has, but a SYN on the
   // 4-tuple of one that was answered or closed is a new connection.
-  int reopen = allowed == EGRESS_EXPIRED && pure_syn;
+  int reopen = expired && pure_syn;
   if (fv) {
     // Past the TTL, a session nobody has answered runs out: refreshed, it would be a
     // new connection held in reserve.
-    int ends = allowed == EGRESS_EXPIRED && fv->state == SNAT_NEW;
+    int ends = expired && fv->state == SNAT_NEW;
     int live = fresh(fv->seen, ends ? now + SNAT_LAST_NS : now, session_timeout(fv, proto, sc)) &&
                !(reopen && fv->state != SNAT_NEW);
     nv.moved = 1;
@@ -1598,8 +1678,8 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
   if (!snat_port) {
     // TCP opens a session only with the handshake's first segment: a stray
     // segment (after its session expired) reserves no port.
-    if (proto == IPPROTO_TCP && !pure_syn) goto deny;
-    if (allowed == EGRESS_EXPIRED) {
+    if (proto == IPPROTO_TCP && !pure_syn) return DROP(C_OUT_DENIED);
+    if (expired) {
       return DROP(C_OUT_EGRESS_EXPIRED);
     }
     if (bpf_map_lookup_elem(&netdp_snat_over, &pod_ip)) {
@@ -1614,15 +1694,17 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
       // record of it, which this replaces, stays true.
       snat_port = nv.snat_port;
     } else {
+      struct ethhdr eth;
+      if (bpf_skb_load_bytes(skb, 0, &eth, sizeof(eth))) return DROP(C_OUT_ERR);
       struct snat_rev rv = {.pod_ip = pod_ip, .ifindex = skb->ifindex, .pod_port = pod_port};
-      __builtin_memcpy(rv.pod_mac, eth->h_source, ETH_ALEN);
-      __builtin_memcpy(rv.host_mac, eth->h_dest, ETH_ALEN);
+      __builtin_memcpy(rv.pod_mac, eth.h_source, ETH_ALEN);
+      __builtin_memcpy(rv.host_mac, eth.h_dest, ETH_ALEN);
       if (snat_alloc(&rk, &rv, sc, now)) {
         return DROP(C_OUT_EGRESS_FULL);
       }
       snat_port = nv.snat_port = rk.snat_port;
     }
-    if (bpf_map_update_elem(&netdp_snat, &fk, &nv, replaces ? BPF_ANY : BPF_NOEXIST)) {
+    if (bpf_map_update_elem(&netdp_snat, fk, &nv, replaces ? BPF_ANY : BPF_NOEXIST)) {
       // Give the port back.
       if (snat_reserved(&rk, pod_ip, pod_port, skb->ifindex) == 1) bpf_map_delete_elem(&netdp_snat_rev, &rk);
       if (replaces) return DROP(C_OUT_EGRESS_FULL);
@@ -1631,7 +1713,7 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
     }
     // Another CPU may have begun the same session, whose port this packet takes too: a
     // second port would be in no record. None: netdp_snat is full.
-    fv = bpf_map_lookup_elem(&netdp_snat, &fk);
+    fv = bpf_map_lookup_elem(&netdp_snat, fk);
     if (!fv) return DROP(C_OUT_EGRESS_FULL);
     snat_port = rk.snat_port = fv->snat_port;
     // Another CPU may have taken the port since this one looked (snat_take). The packet
@@ -1639,6 +1721,54 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
     __sync_lock_test_and_set(&fv->seen, now);
     if (snat_reserved(&rk, pod_ip, pod_port, skb->ifindex) != 1) return DROP(C_OUT_EGRESS_FULL);
   }
+  return SESSION_PORT | snat_port;
+}
+
+// egress_snat lets a pod's own TCP/UDP packet out when its egress declaration
+// allows the destination: SNAT pod IP:port -> node IP:port of the session
+// (session_port), out of the bound NIC. It gets the
+// packets for which egress_ipv4, which checked their source, returned OWN_OUTBOUND.
+// netdp_egress calls the two one after the other, not one from the other, and
+// this reads the headers again: together they do not fit the stack.
+static __noinline int egress_snat(struct __sk_buff *skb) {
+  void *data = (void *)(long)skb->data;
+  void *data_end = (void *)(long)skb->data_end;
+  struct ethhdr *eth = data;
+  struct iphdr *ip = (void *)(eth + 1);
+  if ((void *)(ip + 1) > data_end || !plain_ipv4(ip)) goto deny;
+  __u8 proto = ip->protocol;
+  struct l4_csum l4csum;
+  struct l4_csum *l4c = &l4csum;
+  struct l4_ports *l4 = l4_header(ip + 1, data_end, proto, l4c);
+  if (!l4) goto deny;
+  __u32 zero = 0;
+  struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
+  struct config *cfg = get_config();
+  if (!sc || sc->snat_ip == 0 || !cfg || cfg->nic_ifindex == 0) goto deny;
+  __u32 pod_ip = ip->saddr, dst = ip->daddr;
+  __u16 pod_port = l4->source, dport = l4->dest;
+  int allowed = egress_allowed(pod_ip, proto, dport, dst);
+  if (allowed == EGRESS_DENIED) goto deny;
+  if (egress_lapsed(pod_ip)) return DROP(C_OUT_EGRESS_LAPSED);
+  __u32 how = allowed == EGRESS_EXPIRED ? SESSION_EXPIRED : 0;
+  if (proto == IPPROTO_TCP) {
+    // Checked again where the flags are read (see the local_out path).
+    struct tcphdr *th = (struct tcphdr *)l4;
+    if ((void *)(th + 1) > data_end) goto deny;
+    if (th->syn && !th->ack) how |= SESSION_SYN;
+    if (th->fin || th->rst) how |= SESSION_CLOSING;
+  }
+  __u32 snat_ip = sc->snat_ip;
+  // Kept across helper calls, so spilled: the compiler reuses stack slots, and
+  // a 32-bit spill over a slot that held a pointer is refused without
+  // CAP_PERFMON ("attempt to corrupt spilled pointer on stack", seen on 6.12).
+  // opaque64 hides that the upper bits are zero, so the spill stays 64-bit.
+  __u64 nic = cfg->nic_ifindex;
+  opaque64(nic);
+  struct snat_key fk = {.pod_ip = pod_ip, .remote_ip = dst, .pod_port = pod_port, .remote_port = dport, .proto = proto};
+  int session = session_port(skb, &fk, snat_ip, how);
+  if (!(session & SESSION_PORT)) return session;
+  __u16 snat_port = session;
 
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, pod_ip, snat_ip, sizeof(snat_ip))) goto err;
   if (bpf_l4_csum_replace(skb, l4c->off, pod_ip, snat_ip, l4c->flags)) goto err;
@@ -2722,6 +2852,7 @@ static __always_inline int ipip_to_pod_drop(struct __sk_buff *skb, __u64 inner_o
 #define L4_OFF6 (IP_OFF + sizeof(struct ipv6hdr))
 #define ICMP6_OFF_CSUM (L4_OFF6 + __builtin_offsetof(struct icmp_head, checksum))
 #define QUOTE6_OFF_SADDR (L4_OFF6 + sizeof(struct icmp_head) + __builtin_offsetof(struct ipv6hdr, saddr))
+#define QUOTE6_OFF_L4 (L4_OFF6 + sizeof(struct icmp_head) + sizeof(struct ipv6hdr))
 
 static __always_inline int same_ip6(struct in6_addr *a, struct in6_addr *b) {
   return a->in6_u.u6_addr32[0] == b->in6_u.u6_addr32[0] && a->in6_u.u6_addr32[1] == b->in6_u.u6_addr32[1] &&
@@ -2742,7 +2873,9 @@ static __always_inline int get_vip6(struct in6_addr *vip) {
 struct packet6 {
   struct ipv6hdr ip;
   struct l4_ports ports;
-  int pure_syn;
+  __u8 pure_syn;
+  __u8 closing;  // a FIN or RST
+  __u8 pad[2];
 };
 
 // load6 reads the IPv6 packet at off. 0 when it is not TCP or UDP right behind
@@ -2760,6 +2893,7 @@ static __always_inline int load6(struct __sk_buff *skb, __u32 off, struct packet
     p->ports.source = th.source;
     p->ports.dest = th.dest;
     p->pure_syn = th.syn && !th.ack;
+    p->closing = th.fin || th.rst;
     return 1;
   }
   if (p->ip.nexthdr == IPPROTO_UDP) {
@@ -2797,6 +2931,34 @@ static __always_inline int nat6(struct __sk_buff *skb, __u32 addr_off, __u8 prot
   return bpf_skb_store_bytes(skb, addr_off, to, sizeof(*to), 0) ? -1 : 0;
 }
 
+// nat6_port rewrites the TCP or UDP port at port_off of the frame's IPv6 packet, and the
+// checksum with it. Returns as nat6.
+static __always_inline int nat6_port(struct __sk_buff *skb, __u32 port_off, __u8 proto, __u16 from, __u16 to) {
+  __u32 off = L4_OFF6 + __builtin_offsetof(struct tcphdr, check);
+  __u64 flags = sizeof(to);
+  if (proto == IPPROTO_UDP) {
+    off = L4_OFF6 + __builtin_offsetof(struct udphdr, check);
+    flags |= BPF_F_MARK_MANGLED_0;
+  }
+  if (bpf_l4_csum_replace(skb, off, from, to, flags)) return -1;
+  return bpf_skb_store_bytes(skb, port_off, &to, sizeof(to), 0) ? -1 : 0;
+}
+
+// icmp6_error_to_pod rewrites an ICMPv6 error (behind Ethernet + IPv6) about a packet that
+// left the pod from the address from into the error about the packet as the pod sent it,
+// from the address to: the destination, the quoted source, and the ICMPv6 checksum, which
+// covers both: the destination through the pseudo-header (RFC 4443 2.3), the quote as data.
+// IPv6 has no header checksum to fix. The quoted port, if it was translated too, and the
+// MACs are the caller's. Returns as nat6.
+static __always_inline int icmp6_error_to_pod(struct __sk_buff *skb, struct in6_addr *from, struct in6_addr *to) {
+  if (nat6(skb, IP6_OFF_DADDR, IPPROTO_ICMPV6, from, to)) return -1;
+  // Not pseudo-header (no BPF_F_PSEUDO_HDR): the change of the quoted source and that of
+  // the checksum cancel out in skb->csum.
+  __s64 diff = bpf_csum_diff((__be32 *)from, sizeof(*from), (__be32 *)to, sizeof(*to), 0);
+  if (diff < 0 || bpf_l4_csum_replace(skb, ICMP6_OFF_CSUM, 0, diff, 0)) return -1;
+  return bpf_skb_store_bytes(skb, QUOTE6_OFF_SADDR, to, sizeof(*to), 0) ? -1 : 0;
+}
+
 // sit_decap strips the outer IPv4 header in front of the frame's IPv6 packet. As
 // ipip_decap: a GRO packet that refuses the plain decap keeps its segment size.
 static __always_inline int sit_decap(struct __sk_buff *skb) {
@@ -2810,10 +2972,7 @@ static __always_inline int sit_decap(struct __sk_buff *skb) {
 // Packet Too Big that an l4lb front (outer_src) sent on in protocol 41 to the pod
 // whose TCP reply it quotes, while the client's flow is live. No IPv6 router
 // fragments, so without it a reply too big for the path is lost for good.
-// Rewritten: the destination and the quoted source, VIP -> the pod's IPv6
-// address, and the ICMPv6 checksum, which covers both: the destination through
-// the pseudo-header (RFC 4443 2.3), the quote as data. IPv6 has no header checksum
-// to fix, and the port is the pod's own.
+// Rewritten: VIP -> the pod's IPv6 address (icmp6_error_to_pod). The port is the pod's own.
 // The quoted packet is one a pod sent, so TCP is right behind its fixed header
 // (egress_vip6 lets no extension header out). The code is not looked at (RFC 4443 3.2).
 // Anything else is left to the kernel's decap (TC_ACT_OK).
@@ -2871,12 +3030,7 @@ static __noinline int ingress_vip6_icmp(struct __sk_buff *skb, __u32 outer_src) 
   struct in6_addr pod_ip6 = *pod;
 
   if (sit_decap(skb)) goto err;
-  if (nat6(skb, IP6_OFF_DADDR, IPPROTO_ICMPV6, &vip, &pod_ip6)) goto err;
-  // The quoted source is data to the checksum, not pseudo-header (no
-  // BPF_F_PSEUDO_HDR): its change and the checksum's cancel out in skb->csum.
-  __s64 diff = bpf_csum_diff((__be32 *)&vip, sizeof(vip), (__be32 *)&pod_ip6, sizeof(pod_ip6), 0);
-  if (diff < 0 || bpf_l4_csum_replace(skb, ICMP6_OFF_CSUM, 0, diff, 0)) goto err;
-  if (bpf_skb_store_bytes(skb, QUOTE6_OFF_SADDR, &pod_ip6, sizeof(pod_ip6), 0)) goto err;
+  if (icmp6_error_to_pod(skb, &vip, &pod_ip6)) goto err;
   if (bpf_skb_store_bytes(skb, 0, &eth, sizeof(eth), 0)) goto err;
   count(C_IN_VIP_ICMP);
   return bpf_redirect_peer(ifindex, 0);
@@ -2933,15 +3087,15 @@ err:
   return DROP(C_IN_ERR);
 }
 
-// egress_vip6 lets a pod's IPv6 packet out only as the reply from a port of the
-// VIP to a client that ingress_vip6 steered in, on the conditions netdp_egress
-// has for IPv4: the source is the address of the pod on this veth, the port is
-// declared, it is not a pure SYN, the flow is live. SNAT to the IPv6 VIP, out of
-// the bound NIC. Anything else is dropped (neighbour discovery too: the pod's
-// neighbour entry for its gateway is permanent).
+// egress_vip6 lets a pod's IPv6 packet from a port of the VIP out only as the reply to a
+// client that ingress_vip6 steered in, on the conditions netdp_egress has for IPv4: the
+// source is the address of the pod on this veth, the port is declared, it is not a pure
+// SYN, the flow is live. SNAT to the IPv6 VIP, out of the bound NIC. TCP or UDP from
+// another port is the pod's own (OWN_OUTBOUND, egress_snat6). Anything else is dropped
+// (neighbour discovery too: the pod's neighbour entry for its gateway is permanent).
 static __noinline int egress_vip6(struct __sk_buff *skb) {
   struct packet6 p;
-  if (!load6(skb, IP_OFF, &p) || p.pure_syn) goto deny;
+  if (!load6(skb, IP_OFF, &p)) goto deny;
   __u32 pod_ip = p.ip.saddr.in6_u.u6_addr32[3];
   struct in6_addr *own = bpf_map_lookup_elem(&netdp_pod_ip6, &pod_ip);
   if (!own || !same_ip6(own, &p.ip.saddr)) goto deny;
@@ -2949,7 +3103,12 @@ static __noinline int egress_vip6(struct __sk_buff *skb) {
   if (!veth || *veth != skb->ifindex) goto deny;
   __u8 proto = p.ip.nexthdr;
   struct out_key key = {.pod_ip = pod_ip, .proto = proto, .port = p.ports.source};
-  if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) goto deny;
+  if (!bpf_map_lookup_elem(&netdp_ports_out, &key)) {
+    // As over IPv4, a local_ports port starts nothing.
+    if (proto == IPPROTO_TCP && bpf_map_lookup_elem(&netdp_local_out, &key)) goto deny;
+    return OWN_OUTBOUND;
+  }
+  if (p.pure_syn) goto deny;
   struct flow6_key fk = {.client_ip = p.ip.daddr,
                          .pod_ip = pod_ip,
                          .client_port = p.ports.dest,
@@ -2973,6 +3132,243 @@ deny:
   return DROP(C_OUT_DENIED);
 }
 
+// egress6_allowed is egress_allowed for an IPv6 destination. The l4lb fronts are known by
+// their IPv4 addresses alone, and the pods' IPv6 addresses are a hard range.
+static __noinline int egress6_allowed(__u32 pod_ip, __u8 proto, __u16 port, struct in6_addr *dst) {
+  struct egress_allow_key mark = {
+      .prefixlen = EGRESS_ALLOW_FIXED_BITS + 32, .pod_ip = pod_ip, .proto = IPPROTO_IPV6};
+  if (!bpf_map_lookup_elem(&netdp_egress_allow, &mark)) return EGRESS_DENIED;
+  if (bpf_map_lookup_elem(&netdp_local_addrs6, dst)) return EGRESS_DENIED;
+  __u32 zero = 0;
+  struct in6_addr *vip = bpf_map_lookup_elem(&netdp_vip6, &zero);
+  if (vip && same_ip6(vip, dst)) return EGRESS_DENIED;
+  struct egress_allow6_key ak = {
+      .prefixlen = EGRESS_ALLOW_FIXED_BITS + 128, .pod_ip = pod_ip, .proto = proto, .port = port, .dst = *dst};
+  int bits = -1;
+  __u8 *b = bpf_map_lookup_elem(&netdp_egress_allow6, &ak);
+  if (b) bits = *b;
+  ak.port = 0;
+  b = bpf_map_lookup_elem(&netdp_egress_allow6, &ak);
+  if (b && (int)*b > bits) bits = *b;
+  if (bits < 0) return EGRESS_DENIED;
+  struct egress_except6_key ek = {.prefixlen = 128, .dst = *dst};
+  struct egress_except *ex = bpf_map_lookup_elem(&netdp_egress_except6, &ek);
+  return ex && (ex->hard || (int)ex->bits > bits) ? EGRESS_DENIED : EGRESS_ALLOWED;
+}
+
+#define REMOTE6_TRIES 4
+
+// remote6_id returns what stands for the remote address dst in the session tables, or 0.
+// An address without an ID gets one if make is set and the pod has room for the session
+// that it is for.
+static __noinline __u32 remote6_id(struct in6_addr *dst, __u32 pod_ip, int make) {
+  __u64 now = bpf_ktime_get_coarse_ns();
+  struct remote6 *r = bpf_map_lookup_elem(&netdp_remote6, dst);
+  if (r) {
+    // Before the session is looked up or made: the sweep keeps an address seen lately.
+    if (now - r->seen > FLOW_REFRESH_NS) r->seen = now;
+    return r->id;
+  }
+  if (!make || bpf_map_lookup_elem(&netdp_snat_over, &pod_ip) || !snat_room(pod_ip)) return 0;
+  struct remote6 v = {.seen = now};
+#pragma unroll
+  for (int i = 0; i < REMOTE6_TRIES; i++) {
+    v.id = bpf_htonl(0xF0000000 | bpf_get_prandom_u32());
+    if (bpf_map_update_elem(&netdp_remote6_addr, &v.id, dst, BPF_NOEXIST)) continue;
+    if (bpf_map_update_elem(&netdp_remote6, dst, &v, BPF_NOEXIST) == 0) return v.id;
+    // Another CPU was faster, or the table is full.
+    bpf_map_delete_elem(&netdp_remote6_addr, &v.id);
+    r = bpf_map_lookup_elem(&netdp_remote6, dst);
+    return r ? r->id : 0;
+  }
+  return 0;
+}
+
+// egress_snat6 is egress_snat for IPv6: for the packets for which egress_vip6, which
+// checked their source, returned OWN_OUTBOUND.
+static __noinline int egress_snat6(struct __sk_buff *skb) {
+  struct packet6 p;
+  if (!load6(skb, IP_OFF, &p)) goto deny;
+  __u32 zero = 0;
+  struct snat6_cfg *sc = bpf_map_lookup_elem(&netdp_snat6_cfg, &zero);
+  struct config *cfg = get_config();
+  if (!sc || sc->id == 0 || !cfg || cfg->nic_ifindex == 0) goto deny;
+  struct in6_addr snat = sc->addr;
+  __u32 snat_id = sc->id;
+  __u64 nic = cfg->nic_ifindex;
+  opaque64(nic);  // spilled across the helpers: keep it 64-bit (see egress_snat)
+  __u8 proto = p.ip.nexthdr;
+  struct snat_key fk = {.pod_ip = p.ip.saddr.in6_u.u6_addr32[3],
+                        .pod_port = p.ports.source,
+                        .remote_port = p.ports.dest,
+                        .proto = proto};
+  if (egress6_allowed(fk.pod_ip, proto, p.ports.dest, &p.ip.daddr) == EGRESS_DENIED) goto deny;
+  if (egress_lapsed(fk.pod_ip)) return DROP(C_OUT_EGRESS_LAPSED);
+  int opens = proto == IPPROTO_UDP || p.pure_syn;
+  fk.remote_ip = remote6_id(&p.ip.daddr, fk.pod_ip, opens);
+  if (!fk.remote_ip) {
+    if (!opens) goto deny;
+    return DROP(C_OUT_EGRESS_FULL);
+  }
+  int session = session_port(skb, &fk, snat_id, (p.pure_syn ? SESSION_SYN : 0) | (p.closing ? SESSION_CLOSING : 0));
+  if (!(session & SESSION_PORT)) return session;
+  if (nat6(skb, IP6_OFF_SADDR, proto, &p.ip.saddr, &snat) ||
+      nat6_port(skb, L4_OFF6, proto, p.ports.source, (__u16)session))
+    return DROP(C_OUT_ERR);
+  count(C_OUT_EGRESS);
+  return bpf_redirect_neigh(nic, NULL, 0, 0);
+deny:
+  return DROP(C_OUT_DENIED);
+}
+
+// What session6 finds.
+#define SESSION6_NONE 0   // the port is not reserved for this remote end: the node's own
+#define SESSION6_STALE 1  // reserved, but the session is over, moved, or no longer allowed
+#define SESSION6_LIVE 2
+
+// What session6 is asked for.
+#define SESSION6_REPLY 0
+#define SESSION6_CLOSING 1  // a reply with a FIN or RST
+#define SESSION6_ERROR 2    // an ICMPv6 error about it: its state stays
+
+// in_snat_range reports whether the port (network order) is one of the egress SNAT's.
+static __always_inline int in_snat_range(__u16 port) {
+  __u32 zero = 0;
+  struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
+  __u16 p = bpf_ntohs(port);
+  return sc && p >= sc->port_lo && p <= sc->port_hi;
+}
+
+// session6 finds the egress session that a packet from the NIC belongs to, on the
+// conditions ingress_snat_reply has, and copies its reservation to to. ports: the remote
+// end's, then the SNAT port.
+static __noinline int session6(struct in6_addr *remote, struct l4_ports *ports, __u8 proto, struct snat_rev *to,
+                               int what) {
+  __u32 zero = 0;
+  struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
+  struct snat6_cfg *sc6 = bpf_map_lookup_elem(&netdp_snat6_cfg, &zero);
+  if (!sc || !sc6) return SESSION6_NONE;
+  if (!in_snat_range(ports->dest)) return SESSION6_NONE;
+  struct remote6 *r = bpf_map_lookup_elem(&netdp_remote6, remote);
+  if (!r) return SESSION6_NONE;
+  struct snat_rev_key rk = {.remote_ip = r->id,
+                            .snat_ip = sc6->id,
+                            .remote_port = ports->source,
+                            .snat_port = ports->dest,
+                            .proto = proto};
+  struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, &rk);
+  if (!rv) return SESSION6_NONE;
+  if (!snat_rev_read(to, rv)) return SESSION6_STALE;
+  struct snat_key fk = {.pod_ip = to->pod_ip,
+                        .remote_ip = rk.remote_ip,
+                        .pod_port = to->pod_port,
+                        .remote_port = ports->source,
+                        .proto = proto};
+  struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
+  if (!fv || fv->snat_port != ports->dest || !fresh(fv->seen, bpf_ktime_get_coarse_ns(), session_timeout(fv, proto, sc)))
+    return SESSION6_STALE;
+  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &fk.pod_ip);
+  if (!veth || *veth != to->ifindex || egress6_allowed(fk.pod_ip, proto, ports->source, remote) == EGRESS_DENIED ||
+      egress_lapsed(fk.pod_ip))
+    return SESSION6_STALE;
+  if (what == SESSION6_CLOSING) {
+    if (fv->state != SNAT_CLOSING) fv->state = SNAT_CLOSING;
+  } else if (what == SESSION6_REPLY && fv->state == SNAT_NEW) {
+    fv->state = SNAT_REPLIED;
+  }
+  return SESSION6_LIVE;
+}
+
+// ingress_snat6_reply is ingress_snat_reply for IPv6.
+static __noinline int ingress_snat6_reply(struct __sk_buff *skb, struct in6_addr *snat) {
+  struct packet6 p;
+  if (!load6(skb, IP_OFF, &p) || !same_ip6(&p.ip.daddr, snat)) return TC_ACT_OK;
+  __u8 proto = p.ip.nexthdr;
+  struct snat_rev to = {};
+  int found = session6(&p.ip.saddr, &p.ports, proto, &to, p.closing ? SESSION6_CLOSING : SESSION6_REPLY);
+  if (found == SESSION6_NONE) return TC_ACT_OK;
+  struct in6_addr *pod = found == SESSION6_LIVE ? bpf_map_lookup_elem(&netdp_pod_ip6, &to.pod_ip) : NULL;
+  if (!pod) {
+    count(C_IN_EGRESS_STALE);
+    return TC_ACT_OK;
+  }
+  struct in6_addr pod_ip6 = *pod;
+  __u64 ifindex = to.ifindex;
+  opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
+  __u8 macs[2 * ETH_ALEN];
+  __builtin_memcpy(macs, to.pod_mac, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, to.host_mac, ETH_ALEN);
+  if (nat6(skb, IP6_OFF_DADDR, proto, &p.ip.daddr, &pod_ip6) ||
+      nat6_port(skb, L4_OFF6 + sizeof(__u16), proto, p.ports.dest, to.pod_port) ||
+      bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0))
+    return DROP(C_IN_ERR);
+  count(C_IN_EGRESS);
+  return bpf_redirect_peer(ifindex, 0);
+}
+
+// ingress_snat6_icmp is ingress_snat_icmp for ICMPv6 (RFC 4443): Destination Unreachable,
+// Packet Too Big, Time Exceeded and Parameter Problem. Packet Too Big is the one that a
+// connection needs to live: no IPv6 router fragments.
+static __noinline int ingress_snat6_icmp(struct __sk_buff *skb, struct in6_addr *snat) {
+  // The error's header, then what it quotes: both start with an IPv6 header.
+  struct ipv6hdr h;
+  struct icmp_head icmp;
+  struct l4_ports p;
+  __u32 off = IP_OFF;
+  if (bpf_skb_load_bytes(skb, off, &h, sizeof(h))) return TC_ACT_OK;
+  if (h.version != 6 || h.nexthdr != IPPROTO_ICMPV6 || !same_ip6(&h.daddr, snat) ||
+      bpf_ntohs(h.payload_len) < sizeof(icmp) + sizeof(h) + sizeof(p) ||
+      bpf_map_lookup_elem(&netdp_local_addrs6, &h.saddr))
+    return TC_ACT_OK;
+  off += sizeof(h);
+  if (bpf_skb_load_bytes(skb, off, &icmp, sizeof(icmp)) || icmp.type < ICMPV6_DEST_UNREACH ||
+      icmp.type > ICMPV6_PARAMPROB)
+    return TC_ACT_OK;
+  off += sizeof(icmp);
+  if (bpf_skb_load_bytes(skb, off, &h, sizeof(h))) return TC_ACT_OK;
+  if (h.version != 6 || (h.nexthdr != IPPROTO_TCP && h.nexthdr != IPPROTO_UDP) || !same_ip6(&h.saddr, snat))
+    return TC_ACT_OK;
+  off += sizeof(h);
+  if (bpf_skb_load_bytes(skb, off, &p, sizeof(p))) return TC_ACT_OK;
+  __u16 snat_port = p.source;
+  p.source = p.dest;  // as session6 has them
+  p.dest = snat_port;
+  struct snat_rev to = {};
+  int found = session6(&h.daddr, &p, h.nexthdr, &to, SESSION6_ERROR);
+  if (found == SESSION6_NONE && !in_snat_range(snat_port)) return TC_ACT_OK;
+  struct in6_addr *pod = found == SESSION6_LIVE ? bpf_map_lookup_elem(&netdp_pod_ip6, &to.pod_ip) : NULL;
+  if (!pod) {
+    count(C_IN_EGRESS_ICMP_STALE);
+    return TC_ACT_OK;
+  }
+  struct in6_addr pod_ip6 = *pod;
+  __u64 ifindex = to.ifindex;
+  opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
+  __u8 macs[2 * ETH_ALEN];
+  __builtin_memcpy(macs, to.pod_mac, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, to.host_mac, ETH_ALEN);
+  __u16 pod_port = to.pod_port;
+  if (icmp6_error_to_pod(skb, &h.saddr, &pod_ip6) ||
+      bpf_l4_csum_replace(skb, ICMP6_OFF_CSUM, snat_port, pod_port, sizeof(pod_port)) ||
+      bpf_skb_store_bytes(skb, QUOTE6_OFF_L4, &pod_port, sizeof(pod_port), 0) ||
+      bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0))
+    return DROP(C_IN_ERR);
+  count(C_IN_EGRESS_ICMP);
+  return bpf_redirect_peer(ifindex, 0);
+}
+
+// ingress6 takes IPv6 from the NIC: what belongs to the pods' egress sessions goes to
+// them, all else is the node's own (TC_ACT_OK).
+static __noinline int ingress6(struct __sk_buff *skb) {
+  __u32 zero = 0;
+  struct snat6_cfg *sc = bpf_map_lookup_elem(&netdp_snat6_cfg, &zero);
+  if (!sc || sc->id == 0) return TC_ACT_OK;
+  struct in6_addr snat = sc->addr;
+  __u8 nexthdr = 0;
+  bpf_skb_load_bytes(skb, IP_OFF + __builtin_offsetof(struct ipv6hdr, nexthdr), &nexthdr, sizeof(nexthdr));
+  return nexthdr == IPPROTO_ICMPV6 ? ingress_snat6_icmp(skb, &snat) : ingress_snat6_reply(skb, &snat);
+}
+
 static __always_inline int ingress(struct __sk_buff *skb) {
   void *data = (void *)(long)skb->data;
   void *data_end = (void *)(long)skb->data_end;
@@ -2981,6 +3377,7 @@ static __always_inline int ingress(struct __sk_buff *skb) {
   struct iphdr *outer = (void *)(eth + 1);
   struct iphdr *inner = (void *)(outer + 1);
   if ((void *)(outer + 1) > data_end) return TC_ACT_OK;
+  if (eth->h_proto == bpf_htons(ETH_P_IPV6)) return ingress6(skb);
   if (eth->h_proto != bpf_htons(ETH_P_IP)) return TC_ACT_OK;
   if (!plain_ipv4(outer)) {
     // IPIP with options or in fragments is never a peer packet (netdp
@@ -3189,7 +3586,10 @@ static __always_inline int egress(struct __sk_buff *skb) {
     int ret = egress_ipv4(skb);
     return ret == OWN_OUTBOUND ? egress_snat(skb) : ret;
   }
-  if (eth->h_proto == bpf_htons(ETH_P_IPV6)) return egress_vip6(skb);
+  if (eth->h_proto == bpf_htons(ETH_P_IPV6)) {
+    int ret = egress_vip6(skb);
+    return ret == OWN_OUTBOUND ? egress_snat6(skb) : ret;
+  }
 deny:
   return DROP(C_OUT_DENIED);
 }

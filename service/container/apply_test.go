@@ -209,12 +209,12 @@ func TestApplyReportsWithheldContainer(t *testing.T) {
 // The apply of a container that a node was sent without its DNS names succeeds and says
 // so, beside the capacity notes; the warning is not stored. If another node was not sent
 // the container at all, the apply fails, and its error has both.
-func TestApplyWarnsOfNamesLeftOut(t *testing.T) {
-	const warning = "sent to 1 node(s) without the DNS names in its egress: workload/n1: E"
+func TestApplyWarnsOfEgressLeftOut(t *testing.T) {
+	const warning = "sent to 1 node(s) without part of its egress: workload/n1: E"
 	var withheld []string
 	s := &container.Service{Handlers: container.New(),
 		Withheld: func(string) []string { return withheld },
-		NamesLeftOut: func(name string) []string {
+		EgressLeftOut: func(name string) []string {
 			if name == "named" {
 				return []string{"workload/n1: E"}
 			}

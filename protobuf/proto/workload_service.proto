@@ -42,7 +42,7 @@ message WorkloadServiceContainerSpec {
     uint32 cpu_limit_millicores = 16; // 0 = no CPU limit; a CFS quota over a 100ms period
     uint64 memory_limit_bytes = 17; // 0 = no memory limit; memory.max, swap held at 0
     repeated string secret_env = 18; // "KEY=<secret name>", resolved against the request's secrets
-    repeated string egress = 19; // "tcp|udp:<IPv4 CIDR>[:port]"; what the pod may start (SNATed); network "pod" only
+    repeated string egress = 19; // "tcp|udp:<IPv4 CIDR>[:port]"; what the pod may start (SNATed); network "pod" only; IPv6 destinations are in egress6
     repeated string peer_ports = 20; // "tcp|udp:<port>:<container>"; who on this node may reach the port at the pods' gateway; network "pod" only; entries that name a group are in peer_group_ports
     // Seconds (60-3600; 0 = off) an update has to become healthy before the agent
     // goes back to the last declaration that was (workload/rollout.go).
@@ -105,6 +105,9 @@ message WorkloadServiceContainerSpec {
     // "report" = nothing, "stop" = it stops it, and starts none while that is so. revision
     // is sent with "stop": a new one starts it again with an empty writable layer.
     string disk_limit_action = 39;
+    // The declaration's egress entries with an IPv6 destination ("tcp|udp:[<IPv6 CIDR>][:port]");
+    // egress has the others. An agent without this field is sent the container without them.
+    repeated string egress6 = 40;
 }
 
 // Secret is one workload_secret value a container on this node references. tag is

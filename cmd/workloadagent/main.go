@@ -26,6 +26,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -187,6 +188,9 @@ func main() {
 	local := newLocalSync(logger)
 	defer local.close()
 	epSync := newEndpointSync(engine, dp, local, objects, logger)
+	// A datapath taken over goes by the networks that the node was on when the agent before
+	// stopped. The first converge is one interval away.
+	epSync.node6()
 	remote := &remoteSync{dp: dp, logger: logger}
 
 	// Periodic converge: honour restart=always + heal crashed sandboxes using the
@@ -446,6 +450,7 @@ type podReadiness interface {
 // endpointDatapath is the part of netdp.Datapath endpointSync drives.
 type endpointDatapath interface {
 	SetLocalAddrs([]netip.Addr) error
+	SetLocal6(addrs []netip.Addr, nets []netip.Prefix) error
 	SetEndpoints([]workload.Endpoint) error
 	DropAdoptedRemote()
 	SweepSNAT() (netdp.SweepStats, error)
@@ -466,6 +471,8 @@ type endpointSync struct {
 	// endpointsSet (nil: nothing) runs after each SetEndpoints, before the containers
 	// that wait for the datapath start.
 	endpointsSet func()
+	// nodeIPv6 (nil: nodeIPv6) lists the node's IPv6 addresses and networks.
+	nodeIPv6 func() ([]netip.Addr, []netip.Prefix, error)
 
 	mu   sync.Mutex // run is called from the converge loop and the RPC handler
 	last string
@@ -496,9 +503,28 @@ func (s *endpointSync) synced() (eps []workload.Endpoint, ok bool) {
 	return s.eps, s.hasEps
 }
 
+// node6 tells the datapath of the node's IPv6 addresses and networks. Without them it keeps
+// those it has (none yet: no IPv6 egress).
+func (s *endpointSync) node6() {
+	list := s.nodeIPv6
+	if list == nil {
+		list = nodeIPv6
+	}
+	addrs, nets, err := list()
+	if err == nil {
+		err = s.dp.SetLocal6(addrs, nets)
+	}
+	if err != nil {
+		s.logger.Warn("netdp: node IPv6 addresses and networks", "error", err)
+	}
+}
+
 func (s *endpointSync) run(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// First, and whatever the rest comes to: also while the desired set is not known or the
+	// runtime does not answer, the pods go on sending, and the node may join a network.
+	s.node6()
 	if !s.engine.Known() {
 		// No desired set yet (a restarted agent before its control plane
 		// answers, or the recorded set is restored): the engine reports no
@@ -652,7 +678,7 @@ func specFromProto(c *pb.WorkloadServiceContainerSpec, secrets map[string]worklo
 		EnvFiles:     c.EnvFiles,
 		StopTimeout:  c.StopTimeout,
 		LocalPorts:   c.LocalPorts,
-		Egress:       c.Egress,
+		Egress:       slices.Concat(c.Egress, c.Egress6),
 		PeerPorts:    c.PeerPorts,
 
 		CPULimitMillicores: c.CpuLimitMillicores,

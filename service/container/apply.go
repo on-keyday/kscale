@@ -31,7 +31,7 @@ import (
 // A selector that picks no workload node declared or connected now is a success with
 // apply_warnings too (nodeWarning), as l4_route's is.
 //
-// A node that was sent the container without the DNS names of its egress is a success
+// A node that was sent the container without part of its egress is a success
 // with apply_warnings: the container runs there and reaches less than declared, and an
 // error would stop a document at this entry for as long as one node has such an agent.
 // A node that was not sent the container at all is an error (withheldError).
@@ -95,9 +95,9 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	if nodeWarning != "" {
 		resp.ApplyWarnings = append(resp.ApplyWarnings, nodeWarning)
 	}
-	if s.NamesLeftOut != nil {
-		if w := s.NamesLeftOut(req.Name); len(w) > 0 {
-			resp.ApplyWarnings = append(resp.ApplyWarnings, fmt.Sprintf("sent to %d node(s) without the DNS names in its egress: %s (see container diff)", len(w), strings.Join(w, "; ")))
+	if s.EgressLeftOut != nil {
+		if w := s.EgressLeftOut(req.Name); len(w) > 0 {
+			resp.ApplyWarnings = append(resp.ApplyWarnings, fmt.Sprintf("sent to %d node(s) without part of its egress: %s (see container diff)", len(w), strings.Join(w, "; ")))
 		}
 	}
 	if err := s.withheldError(req.Name); err != nil {

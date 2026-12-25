@@ -1,8 +1,8 @@
 # Egress by DNS name
 
 A pod-network container starts connections only to what its `egress` declares.
-A destination can be a DNS name instead of an IPv4 address or CIDR, for services
-whose addresses change:
+A destination can be a DNS name instead of an address or CIDR, for services
+whose IPv4 addresses change:
 
 ```
 container apply --name runner --node workload/n1 --image registry.example/runner:1 --network pod \

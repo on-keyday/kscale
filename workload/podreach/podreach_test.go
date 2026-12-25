@@ -107,9 +107,35 @@ func TestExpect(t *testing.T) {
 		{"d", "tcp:192.168.10.5:443", Blocked}, // a name opens no private range
 		{"e", "tcp:203.0.113.7:443", Unknown},
 		{"e", "tcp:203.0.113.7:80", Blocked},
+		{"e", "tcp:[2001:db8::1]:443", Blocked}, // a name opens no IPv6 address
 	} {
 		if got := p.Expect(Path{c.from, dest(c.to)}); got.Verdict != c.want || got.Why == "" {
 			t.Errorf("%s -> %s: %v (%s), want %v", c.from, c.to, got.Verdict, got.Why, c.want)
+		}
+	}
+}
+
+func TestExpectIPv6(t *testing.T) {
+	p := policy(t, Node{
+		Pods: []Pod{podOf("a", "10.200.0.11", func(s *workload.Spec) {
+			s.Egress = []string{"tcp:[::/0]:443", "udp:[2001:db8:5::/64]", "tcp:[2001:db8:a::7]:22"}
+		})},
+		NoEgress: []netip.Addr{netip.MustParseAddr("2001:db8:5::1")},
+		Nets:     []netip.Prefix{netip.MustParsePrefix("2001:db8:a::/64")},
+	})
+	for to, want := range map[string]Verdict{
+		"tcp:[2001:db8:1::1]:443":    Allowed,
+		"tcp:[2001:db8:1::1]:80":     Blocked,
+		"udp:[2001:db8:5::2]:53":     Allowed,
+		"udp:[2001:db8:5::1]:53":     Blocked, // the node's own
+		"tcp:[2001:db8:a::9]:443":    Blocked, // the node's network, and the rule is wider
+		"tcp:[2001:db8:a::7]:22":     Allowed,
+		"tcp:[fd00::1]:443":          Blocked,
+		"tcp:[64:ff9b::a01:203]:443": Blocked,
+		"tcp:203.0.113.7:443":        Blocked,
+	} {
+		if got := p.Expect(Path{"a", dest(to)}); got.Verdict != want {
+			t.Errorf("%s: %v (%s), want %v", to, got.Verdict, got.Why, want)
 		}
 	}
 }

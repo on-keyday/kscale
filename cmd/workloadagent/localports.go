@@ -1,13 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/on-keyday/kscale/workload"
 	"github.com/on-keyday/kscale/workload/localport"
@@ -151,4 +154,69 @@ func nodeIPv4Addrs() ([]netip.Addr, error) {
 		}
 	}
 	return out, nil
+}
+
+// nodeIPv6 lists the node's own IPv6 addresses, likewise, and the networks it is on.
+func nodeIPv6() ([]netip.Addr, []netip.Prefix, error) {
+	list, err := dump(func() ([]netlink.Addr, error) { return netlink.AddrList(nil, netlink.FAMILY_V6) })
+	if err != nil {
+		return nil, nil, fmt.Errorf("addresses: %w", err)
+	}
+	routes, err := dump(func() ([]netlink.Route, error) { return netlink.RouteList(nil, netlink.FAMILY_V6) })
+	if err != nil {
+		return nil, nil, fmt.Errorf("routes: %w", err)
+	}
+	var addrs []netip.Addr
+	for _, a := range list {
+		if ip, ok := netip.AddrFromSlice(a.IP); ok {
+			addrs = append(addrs, ip)
+		}
+	}
+	return addrs, nodeNets(list, routes), nil
+}
+
+// dump lists again if the kernel says that what it listed changed meanwhile: the list may
+// lack some then.
+func dump[T any](list func() ([]T, error)) (out []T, err error) {
+	for range 5 {
+		if out, err = list(); !errors.Is(err, netlink.ErrDumpInterrupted) {
+			break
+		}
+	}
+	return out, err
+}
+
+// minNetBits: a route to more than this is one to the internet through a tunnel (2000::/3,
+// ::/1), not to a network the node is on. Taken for one, it would close "::/0" altogether.
+const minNetBits = 16
+
+// nodeNets are the IPv6 networks that a node with these addresses and routes is on: those
+// of the addresses, and those it reaches without a gateway. An address by itself (/128, from
+// DHCPv6 for one) stands for its /64, the size of a subnet (RFC 4291 section 2.5.1): the
+// router may leave it to itself to say that there are neighbours.
+func nodeNets(addrs []netlink.Addr, routes []netlink.Route) []netip.Prefix {
+	var nets []netip.Prefix
+	add := func(n *net.IPNet, single int) {
+		if n == nil || n.IP.To4() != nil {
+			return
+		}
+		ip, ok := netip.AddrFromSlice(n.IP)
+		ones, bits := n.Mask.Size()
+		if !ok || bits != 128 || ones < minNetBits {
+			return
+		}
+		if ones == 128 {
+			ones = single
+		}
+		nets = append(nets, netip.PrefixFrom(ip, ones).Masked())
+	}
+	for _, a := range addrs {
+		add(a.IPNet, 64)
+	}
+	for _, r := range routes {
+		if r.Gw == nil && r.Via == nil && len(r.MultiPath) == 0 && r.Type == unix.RTN_UNICAST {
+			add(r.Dst, 128)
+		}
+	}
+	return nets
 }

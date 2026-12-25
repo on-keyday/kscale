@@ -30,7 +30,8 @@ type SweepStats struct {
 // port it happens to draw. It runs after every endpoint sync.
 //
 // It also removes the addresses learned from DNS answers that have expired and
-// that no session uses (sweepLearned), and what is old of the recorded drops
+// that no session uses (sweepLearned), the IDs of IPv6 addresses without a session
+// (sweepRemote6), and what is old of the recorded drops
 // (sweepDropsLocked), and keeps the SNAT ports reserved (snat_ports.go).
 //
 // An entry is checked again right before it is deleted: the datapath may have
@@ -86,6 +87,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		live[sessionEnd{k.PodIP, k.RemoteIP, k.RemotePort, k.Proto}] = true
 		live[sessionEnd{k.PodIP, k.RemoteIP, [2]byte{}, k.Proto}] = true
 	}
+	used6 := map[[4]byte]bool{} // the IDs of IPv6 addresses in the table
 	var stale []snatKey
 	open := openSessions{at: at, now: now}
 	var k snatKey
@@ -94,6 +96,9 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	for it.Next(&k, &v) {
 		if k == recordMark && d.egressLog != nil {
 			continue
+		}
+		if isID6(k.RemoteIP) {
+			used6[k.RemoteIP] = true
 		}
 		if expired(k, v) {
 			stale = append(stale, k)
@@ -139,6 +144,9 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 		// the second look at the sessions: one that goes on needs its address.
 		if st.Learned, st.Forgotten, st.LearnFull, err = sweepLearned(d.coll, now, d.dnsCfg.PodMax, live); err != nil {
 			errs = append(errs, fmt.Errorf("sweep netdp_egress_learned: %w", err))
+		}
+		if err := sweepRemote6(d.coll, now, used6); err != nil {
+			errs = append(errs, fmt.Errorf("sweep %s: %w", mapRemote6, err))
 		}
 	}
 	d.checkpointLocked(open)

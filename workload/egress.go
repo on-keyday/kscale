@@ -26,10 +26,10 @@ const maxEgressNameLabels = 32
 // destination is Prefix or, when Name is set, the addresses that a DNS server
 // the declaration trusts (EgressDNS) answers the pod with for that name.
 type EgressRule struct {
-	Proto  string // "tcp" | "udp" | EgressDNS
-	Prefix netip.Prefix
-	Port   uint16 // 0 = every port
-	Name   string // "api.example.com" | "*.example.com", lower case; "" = Prefix
+	Proto  string       // "tcp" | "udp" | EgressDNS
+	Prefix netip.Prefix // IPv4 or IPv6
+	Port   uint16       // 0 = every port
+	Name   string       // "api.example.com" | "*.example.com", lower case; "" = Prefix
 }
 
 // EgressDNS is the Proto of a "dns:<IPv4 address>" entry: the pod may ask that
@@ -60,6 +60,9 @@ func (r EgressRule) String() string {
 	dst := r.Name
 	if dst == "" {
 		dst = r.Prefix.String()
+		if r.IsIPv6() {
+			dst = "[" + dst + "]"
+		}
 	}
 	if r.Proto == EgressDNS {
 		return r.Proto + ":" + r.Prefix.Addr().String()
@@ -68,6 +71,23 @@ func (r EgressRule) String() string {
 		return r.Proto + ":" + dst
 	}
 	return fmt.Sprintf("%s:%s:%d", r.Proto, dst, r.Port)
+}
+
+// IsIPv6 reports whether the destination is an IPv6 address or range.
+func (r EgressRule) IsIPv6() bool { return r.Name == "" && r.Prefix.Addr().Is6() }
+
+// SplitEgressIPv6 returns the rules with an IPv6 destination apart from the others: an
+// agent from before them refuses a container that has one among its rules. A rule that
+// does not parse is one of the others.
+func SplitEgressIPv6(rules []string) (others, ipv6 []string) {
+	for _, s := range rules {
+		if r, err := parseEgressRule(s); err == nil && r.IsIPv6() {
+			ipv6 = append(ipv6, s)
+		} else {
+			others = append(others, s)
+		}
+	}
+	return others, ipv6
 }
 
 // EgressNameRules returns, for each name rules declares, every rule that applies
@@ -192,6 +212,14 @@ type EgressExcept struct {
 // addresses and the node's other pods are never reachable either (the datapath
 // checks those itself; another pod of the node is reached only on the peer
 // ports it declares, peer.go).
+//
+// IPv6, hard: ::/8, which has the unspecified address, the loopback and the forms that
+// hold an IPv4 address (IPv4-mapped, NAT64 64:ff9b::/96 and 64:ff9b:1::/48), and the
+// tunnels Teredo and 6to4, which hold one too: through a translator or relay they would
+// lead around the IPv4 ranges; link-local, site-local (deprecated) and multicast; and
+// the pods' own addresses (podnet.PodIPv6). Soft: the unique local addresses. The LAN of
+// a node has addresses of the internet in IPv6, so the datapath takes the networks that
+// the node is on as soft ranges besides these (netdp.SetLocal6).
 var EgressExcepts = []EgressExcept{
 	{netip.MustParsePrefix("0.0.0.0/8"), true},
 	{netip.MustParsePrefix("127.0.0.0/8"), true},
@@ -202,11 +230,21 @@ var EgressExcepts = []EgressExcept{
 	{netip.MustParsePrefix("100.64.0.0/10"), false},
 	{netip.MustParsePrefix("172.16.0.0/12"), false},
 	{netip.MustParsePrefix("192.168.0.0/16"), false},
+
+	{netip.MustParsePrefix("::/8"), true},
+	{netip.MustParsePrefix("2001::/32"), true},
+	{netip.MustParsePrefix("2002::/16"), true},
+	{netip.MustParsePrefix("fe80::/10"), true},
+	{netip.MustParsePrefix("fec0::/10"), true},
+	{netip.MustParsePrefix("ff00::/8"), true},
+	{netip.MustParsePrefix("fd29:f031:e77e::/48"), true},
+	{netip.MustParsePrefix("fc00::/7"), false},
 }
 
 // ParseEgress parses "proto:<destination>[:port]" entries, where proto is tcp or
-// udp and the destination an IPv4 address or CIDR (what the datapath SNATs) or a
-// DNS name, e.g. "tcp:203.0.113.0/24:443", "tcp:0.0.0.0/0" (every port),
+// udp and the destination an IPv4 address or CIDR, an IPv6 one in brackets, or a
+// DNS name, e.g. "tcp:203.0.113.0/24:443", "tcp:0.0.0.0/0" (every port, IPv4 only),
+// "tcp:[2001:db8::/32]:443", "udp:[2001:db8::1]",
 // "tcp:api.example.com:443", "tcp:*.example.com:443" (every name below
 // example.com, not example.com itself), and "dns:<IPv4 address>" entries, the
 // servers whose answers say which addresses a name has (EgressDNS). A name
@@ -243,18 +281,40 @@ func ParseEgress(rules []string) ([]EgressRule, error) {
 
 func parseEgressRule(s string) (EgressRule, error) {
 	var r EgressRule
+	proto, rest, _ := strings.Cut(s, ":")
 	parts := strings.Split(s, ":")
+	ip6, bracket := strings.CutPrefix(rest, "[")
+	if bracket {
+		dst, port, closed := strings.Cut(ip6, "]")
+		if !closed || port != "" && port[0] != ':' {
+			return r, fmt.Errorf("want proto:[IPv6 address or CIDR][:port]")
+		}
+		parts = []string{proto, dst}
+		if port != "" {
+			parts = append(parts, port[1:])
+		}
+	} else if proto == "tcp" || proto == "udp" {
+		if a, _, _ := strings.Cut(rest, "/"); strings.Count(a, ":") > 1 {
+			return r, fmt.Errorf("want an IPv6 address or CIDR in brackets: %s:[2001:db8::/32]:443", proto)
+		}
+	}
 	if len(parts) != 2 && len(parts) != 3 {
 		return r, fmt.Errorf("want proto:destination[:port]")
 	}
-	r.Proto = parts[0]
+	r.Proto = proto
 	if r.Proto != "tcp" && r.Proto != "udp" && r.Proto != EgressDNS {
 		return r, fmt.Errorf("only tcp, udp and dns are supported")
 	}
-	if strings.Contains(parts[1], "/") {
+	if bracket {
+		p, err := parseEgressIPv6(parts[1])
+		if err != nil {
+			return r, err
+		}
+		r.Prefix = p
+	} else if strings.Contains(parts[1], "/") {
 		p, err := netip.ParsePrefix(parts[1])
 		if err != nil || !p.Addr().Is4() {
-			return r, fmt.Errorf("want an IPv4 address or CIDR, or a DNS name")
+			return r, fmt.Errorf("want an IPv4 address or CIDR, an IPv6 one in brackets, or a DNS name")
 		}
 		if p != p.Masked() {
 			return r, fmt.Errorf("%v has host bits set (did you mean %v?)", p, p.Masked())
@@ -262,14 +322,14 @@ func parseEgressRule(s string) (EgressRule, error) {
 		r.Prefix = p
 	} else if a, err := netip.ParseAddr(parts[1]); err == nil {
 		if !a.Is4() {
-			return r, fmt.Errorf("want an IPv4 address or CIDR, or a DNS name")
+			return r, fmt.Errorf("want an IPv4 address or CIDR, an IPv6 one in brackets, or a DNS name")
 		}
 		r.Prefix = netip.PrefixFrom(a, a.BitLen())
 	} else if r.Name, err = parseEgressName(parts[1]); err != nil {
 		return r, err
 	}
 	if r.Proto == EgressDNS {
-		if r.Name != "" || !r.Prefix.IsSingleIP() || len(parts) == 3 {
+		if r.Name != "" || r.IsIPv6() || !r.Prefix.IsSingleIP() || len(parts) == 3 {
 			return r, fmt.Errorf("want dns:<IPv4 address> (its port is 53)")
 		}
 		r.Port = 53
@@ -289,4 +349,23 @@ func parseEgressRule(s string) (EgressRule, error) {
 		}
 	}
 	return r, nil
+}
+
+// parseEgressIPv6 parses what is between the brackets.
+func parseEgressIPv6(s string) (netip.Prefix, error) {
+	if !strings.Contains(s, "/") {
+		a, err := netip.ParseAddr(s)
+		if err != nil || !a.Is6() || a.Zone() != "" {
+			return netip.Prefix{}, fmt.Errorf("want an IPv6 address or CIDR in the brackets")
+		}
+		return netip.PrefixFrom(a, a.BitLen()), nil
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil || !p.Addr().Is6() {
+		return netip.Prefix{}, fmt.Errorf("want an IPv6 address or CIDR in the brackets")
+	}
+	if p != p.Masked() {
+		return netip.Prefix{}, fmt.Errorf("%v has host bits set (did you mean %v?)", p, p.Masked())
+	}
+	return p, nil
 }

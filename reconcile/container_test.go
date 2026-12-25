@@ -337,7 +337,7 @@ func TestNodeContainerSpecFields(t *testing.T) {
 // the generated ContainerSpec has, and the legacy set is part of it.
 func TestAllContainerSpecFieldsCoversTheSpec(t *testing.T) {
 	all := AllContainerSpecFields()
-	if len(all) != 39 {
+	if len(all) != 40 {
 		t.Fatalf("all = %v", all)
 	}
 	for n := range LegacyContainerSpecFields() {
@@ -588,18 +588,53 @@ func TestEgressNamesAreLeftOutForAnOlderAgent(t *testing.T) {
 		}
 		plain := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "plain", Egress: want}
 		elsewhere := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "elsewhere", Egress: egress}
-		if got := namesLeftOut(req, append(desired, plain, elsewhere), known); len(got) != 1 || got["a"] != NoEgressNames {
+		if got := egressLeftOut(req, append(desired, plain, elsewhere), known); len(got) != 1 || got["a"] != NoEgressNames {
 			t.Errorf("names left out: %q, want those of a", got)
 		}
 	}
 	for _, known := range []ContainerSpecFields{fieldsUpTo(identityDirSpecField), AllContainerSpecFields()} {
 		if req, _ := containerRequest(desired, all, nil, known); !slices.Equal(req.Containers[0].Egress, egress) {
 			t.Errorf("an agent that knows names got egress %q", req.Containers[0].Egress)
-		} else if got := namesLeftOut(req, desired, known); len(got) != 0 {
+		} else if got := egressLeftOut(req, desired, known); len(got) != 0 {
 			t.Errorf("an agent that knows names: left out %q", got)
 		}
 	}
 	if !slices.Equal(item.Egress, egress) {
+		t.Errorf("the declaration was changed: %q", item.Egress)
+	}
+}
+
+// IPv6 destinations travel in a field of their own, which an agent from before them is
+// not sent; it gets the rest of the container.
+func TestEgressIPv6IsLeftOutForAnOlderAgent(t *testing.T) {
+	if name := containerSpecFieldNames()[egress6SpecField]; name != "egress6" {
+		t.Fatalf("field %d is %q", egress6SpecField, name)
+	}
+	all := func(*pbaccess.ResourceContainerActionGetResponseDTO) bool { return true }
+	declared := []string{"tcp:[2001:db8::/32]:443", "dns:198.51.100.53", "tcp:api.example.com:443"}
+	item := &pbaccess.ResourceContainerActionGetResponseDTO{Name: "a", Node: "*", Image: "img", Network: workload.NetworkPod, Egress: slices.Clone(declared)}
+	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{item}
+	for _, c := range []struct {
+		known           ContainerSpecFields
+		egress, egress6 []string
+		why             string
+	}{
+		{AllContainerSpecFields(), declared[1:], declared[:1], ""},
+		{fieldsUpTo(egress6SpecField - 1), declared[1:], nil, NoEgressIPv6},
+		{LegacyContainerSpecFields(), []string{"udp:198.51.100.53:53", "tcp:198.51.100.53:53"}, nil, NoEgressNames + "; " + NoEgressIPv6},
+	} {
+		req, withheld := containerRequest(desired, all, nil, c.known)
+		if len(withheld) != 0 || len(req.Containers) != 1 {
+			t.Fatalf("%d fields: withheld %q", len(c.known), withheld)
+		}
+		if got := req.Containers[0]; !slices.Equal(got.Egress, c.egress) || !slices.Equal(got.Egress6, c.egress6) {
+			t.Errorf("%d fields: sent %q and %q, want %q and %q", len(c.known), got.Egress, got.Egress6, c.egress, c.egress6)
+		}
+		if got := egressLeftOut(req, desired, c.known); got["a"] != c.why {
+			t.Errorf("%d fields: left out %q, want %q", len(c.known), got["a"], c.why)
+		}
+	}
+	if !slices.Equal(item.Egress, declared) {
 		t.Errorf("the declaration was changed: %q", item.Egress)
 	}
 }
@@ -623,13 +658,13 @@ func TestPushRecordsNamesLeftOut(t *testing.T) {
 	}
 	known := fieldsUpTo(identityDirSpecField - 1)
 	containerLoop(context.Background(), store, nil, &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}, status, slog.Default(), fakeAgent{known: known, send: send})
-	record := func() []string { return status.Withheld(ContainerNamesResource, "named") }
+	record := func() []string { return status.Withheld(ContainerEgressResource, "named") }
 
 	store.apply("other")
 	if w := record(); len(w) != 1 || !strings.Contains(w[0], NoEgressNames) {
 		t.Fatalf("sent without its names, which were taken out during the push: %q", w)
 	}
-	if w := status.Withheld(ContainerNamesResource, "other"); len(w) != 0 {
+	if w := status.Withheld(ContainerEgressResource, "other"); len(w) != 0 {
 		t.Fatalf("other: %q", w)
 	}
 	during = withNames

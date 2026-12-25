@@ -35,9 +35,9 @@ type Service struct {
 	// Withheld returns "<node>: <reason>" for each node the last container push
 	// left the named container out of (reconcile.Status.Withheld). nil = none.
 	Withheld func(name string) []string
-	// NamesLeftOut is Withheld for the nodes that were sent the container without the DNS
-	// names of its egress (reconcile.ContainerNamesResource). nil = none.
-	NamesLeftOut func(name string) []string
+	// EgressLeftOut is Withheld for the nodes that were sent the container without part of
+	// its egress (reconcile.ContainerEgressResource). nil = none.
+	EgressLeftOut func(name string) []string
 	// Nodes returns the nodes a selector can name: the declared ones
 	// (expected_node) and the connected ones, common_name -> dp_type. apply
 	// warns of a selector that picks no workload node among them (nodeWarning), and
@@ -94,6 +94,7 @@ var _ pb.ContainerServiceServer = (*Service)(nil)
 //	<node> <name> disk: Disk/QuotaExceeded: M   (uses more than disk_limit_bytes, or it is not known whether it does; diskEntries)
 //
 //	<node> <name> egress: nothing is reachable by DNS name: ...   (sent without the names, which the agent would refuse; egressEntries)
+//	<node> <name> egress: nothing is reachable over IPv6: ...   (likewise)
 //
 // The disk has a line of its own, as it can stay for as long as the container is right in
 // all else: nodewatch tells a line once. What a container within its limit uses is not here
@@ -375,17 +376,19 @@ func nodeDiff(node string, desired map[string]*pbaccess.ResourceContainerActionG
 	return entries
 }
 
-// egressEntries is Diff's line about the DNS names in the egress of a container declared
-// as d, when its node (which reports a; nil = nothing) was sent it without them
-// (reconcile.ContainerWithheld).
+// egressEntries is Diff's lines about the DNS names and the IPv6 destinations in the
+// egress of a container declared as d, when its node (which reports a; nil = nothing) was
+// sent it without them (reconcile.ContainerWithheld).
 func egressEntries(node string, d *pbaccess.ResourceContainerActionGetResponseDTO, a *pb.WorkloadServiceContainerStatus, known reconcile.ContainerSpecFields) []string {
-	if a == nil || known.ReadsEgressNames() {
+	if a == nil {
 		return nil
 	}
-	if _, names := workload.EgressWithoutNames(d.Egress); !names {
-		return nil
+	missing := map[string]string{reconcile.NoEgressNames: "by DNS name", reconcile.NoEgressIPv6: "over IPv6"}
+	var out []string
+	for _, why := range reconcile.EgressLeftOut(d.Egress, known) {
+		out = append(out, fmt.Sprintf("%s %s egress: nothing is reachable %s: %s", node, d.Name, missing[why], why))
 	}
-	return []string{fmt.Sprintf("%s %s egress: nothing is reachable by DNS name: %s", node, d.Name, reconcile.NoEgressNames)}
+	return out
 }
 
 // limitsNotes compares a running container's declared limits with those its

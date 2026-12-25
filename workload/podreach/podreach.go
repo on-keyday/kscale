@@ -42,6 +42,9 @@ type Node struct {
 	// declared, besides those of Pods, Remote and workload.EgressExcepts: the node's own
 	// and the l4lb fronts.
 	NoEgress []netip.Addr
+	// Nets are the IPv6 networks the node is on, which only a rule as specific opens
+	// (netdp.SetLocal6).
+	Nets []netip.Prefix
 }
 
 // Dest is where a path ends.
@@ -111,13 +114,17 @@ type Policy struct {
 	owners   map[service][]string  // who declares a peer port, sorted
 	callers  map[service]map[string]bool
 	noEgress map[netip.Addr]bool
+	excepts  []workload.EgressExcept
 }
 
 // NewPolicy reads the declarations of n. A container that is not on the pod network is
 // left out: it neither dials nor owns a peer port.
 func NewPolicy(n Node) (*Policy, error) {
 	p := &Policy{pods: map[string]pod{}, byIP: map[netip.Addr]string{}, ips: map[string]netip.Addr{}, owners: map[service][]string{},
-		callers: map[service]map[string]bool{}, noEgress: map[netip.Addr]bool{}}
+		callers: map[service]map[string]bool{}, noEgress: map[netip.Addr]bool{}, excepts: slices.Clone(workload.EgressExcepts)}
+	for _, n := range n.Nets {
+		p.excepts = append(p.excepts, workload.EgressExcept{Prefix: n})
+	}
 	for _, a := range n.NoEgress {
 		p.noEgress[a] = true
 	}
@@ -236,8 +243,6 @@ func (p *Policy) Expect(path Path) Expectation {
 		return Expectation{Unknown, "does not leave the pod"}
 	case dst == podnet.GatewayIP:
 		return p.expectPeer(path.From, k)
-	case !dst.Is4():
-		return Expectation{Blocked, "a pod starts nothing over IPv6"}
 	}
 	if name, ok := p.byIP[dst]; ok {
 		return Expectation{Blocked, "the pod IP of " + name + ": peers dial the gateway"}
@@ -245,7 +250,7 @@ func (p *Policy) Expect(path Path) Expectation {
 	if p.noEgress[dst] {
 		return Expectation{Blocked, "an address that egress never opens"}
 	}
-	return from.expectEgress(k, dst)
+	return from.expectEgress(k, dst, p.excepts)
 }
 
 func (p *Policy) expectPeer(from string, k service) Expectation {
@@ -263,11 +268,11 @@ func (p *Policy) expectPeer(from string, k service) Expectation {
 	return Expectation{Allowed, "peer_ports of " + owners[0]}
 }
 
-func (c pod) expectEgress(k service, dst netip.Addr) Expectation {
+func (c pod) expectEgress(k service, dst netip.Addr, excepts []workload.EgressExcept) Expectation {
 	// The most specific range that egress is carved out by, and the most specific
 	// rule by address: a rule opens a soft range if it is at least as specific.
 	var except workload.EgressExcept
-	for _, e := range workload.EgressExcepts {
+	for _, e := range excepts {
 		if e.Prefix.Contains(dst) {
 			if e.Hard {
 				return Expectation{Blocked, e.Prefix.String() + " is never reachable"}
@@ -285,7 +290,9 @@ func (c pod) expectEgress(k service, dst netip.Addr) Expectation {
 			continue
 		}
 		if r.Name != "" {
-			named = r.String()
+			if dst.Is4() { // no name opens an IPv6 address
+				named = r.String()
+			}
 		} else if r.Prefix.Contains(dst) && (by == nil || r.Prefix.Bits() > by.Prefix.Bits()) {
 			by = &c.egress[i]
 		}

@@ -171,12 +171,13 @@ type slotDatapath struct {
 	synced map[string]netip.Addr // sandbox ID -> pod IP, from the last SetEndpoints
 }
 
-func (d *slotDatapath) SetLocalAddrs([]netip.Addr) error     { return nil }
-func (d *slotDatapath) DropAdoptedRemote()                   {}
-func (d *slotDatapath) SweepSNAT() (netdp.SweepStats, error) { return netdp.SweepStats{}, nil }
-func (d *slotDatapath) Confirm(uint64) error                 { return nil }
-func (d *slotDatapath) LocalReady(string) error              { return nil }
-func (d *slotDatapath) Ports() ([]string, error)             { return nil, nil }
+func (d *slotDatapath) SetLocalAddrs([]netip.Addr) error             { return nil }
+func (d *slotDatapath) SetLocal6([]netip.Addr, []netip.Prefix) error { return nil }
+func (d *slotDatapath) DropAdoptedRemote()                           {}
+func (d *slotDatapath) SweepSNAT() (netdp.SweepStats, error)         { return netdp.SweepStats{}, nil }
+func (d *slotDatapath) Confirm(uint64) error                         { return nil }
+func (d *slotDatapath) LocalReady(string) error                      { return nil }
+func (d *slotDatapath) Ports() ([]string, error)                     { return nil, nil }
 
 func (d *slotDatapath) SetEndpoints(eps []workload.Endpoint) error {
 	d.synced = map[string]netip.Addr{}
@@ -225,4 +226,50 @@ func TestEndpointSyncReplacesAPinnedDatapath(t *testing.T) {
 	if len(rt.starts) != 1 {
 		t.Fatalf("starts %v: want the pod-network container started on the object that stands in", rt.starts)
 	}
+}
+
+// deafRuntime is a gateRuntime that answers with err, if set.
+type deafRuntime struct {
+	*gateRuntime
+	err error
+}
+
+func (r *deafRuntime) ListPodSandbox(ctx context.Context, req *criapi.ListPodSandboxRequest) (*criapi.ListPodSandboxResponse, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.gateRuntime.ListPodSandbox(ctx, req)
+}
+
+// The node's IPv6 networks reach the datapath also while the container set is not known or
+// the runtime does not answer, and trouble with them does not hold up the IPv4 addresses.
+func TestEndpointSyncTellsOfTheNode(t *testing.T) {
+	ctx := context.Background()
+	dp := &rebootDatapath{}
+	rt := &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}
+	deaf := &deafRuntime{gateRuntime: rt}
+	engine := newEngine(deaf, dp, nil)
+	defer engine.Close()
+	var listErr error
+	s := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler),
+		nodeIPv6: func() ([]netip.Addr, []netip.Prefix, error) { return nil, nil, listErr }}
+	told := func(when string, node4, node6 int) {
+		t.Helper()
+		dp.node4, dp.node6 = 0, 0
+		s.run(ctx)
+		if dp.node4 != node4 || dp.node6 != node6 {
+			t.Errorf("%s: told %d times of the IPv4 addresses, %d of the IPv6 networks; want %d, %d", when, dp.node4, dp.node6, node4, node6)
+		}
+	}
+	told("container set not known", 0, 1)
+	if err := engine.Apply(ctx, []workload.Spec{{Name: "web", Image: "a:1", Network: workload.NetworkPod}}); err != nil {
+		t.Fatal(err)
+	}
+	told("container set known", 1, 1)
+	dp.node6Err = errors.New("no room")
+	told("the IPv6 networks do not go in", 1, 1)
+	listErr = errors.New("interrupted")
+	told("the IPv6 addresses cannot be listed", 1, 0)
+	listErr, deaf.err = nil, errors.New("no runtime")
+	told("the runtime does not answer", 0, 1)
 }

@@ -8,7 +8,7 @@ there, this says which container sent it:
 
     node1.workload.dp.system.example web: tcp 192.0.2.9:61234 to 203.0.113.7:443 pod=10.200.0.2:40312 sandbox=0f3a... first=2026-01-01T09:58:10Z last=2026-01-01T10:03:10Z
 
-- `--source`: the node's own address and the source port. If a router between the node and
+- `--source`: the node's own address and the source port, for IPv6 `[2001:db8::9]:61234`. If a router between the node and
   the internet translates addresses too, the reporter sees the router's: look the port up
   there first.
 - `--at`: RFC 3339, with a zone. `--within`: how far apart the two clocks may be (1m).

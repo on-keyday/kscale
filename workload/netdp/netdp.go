@@ -207,11 +207,22 @@ const (
 	defaultSNATPortHi = 65535
 )
 
-// egressExceptMap is workload.EgressExcepts as netdp_egress_except holds them.
-// A range inside a hard range is hard too: the datapath reads only the longest
-// matching range.
+// egressExceptMap is the IPv4 ranges of workload.EgressExcepts as netdp_egress_except
+// holds them.
 func egressExceptMap() map[egressExceptKey]egressExcept {
 	out := map[egressExceptKey]egressExcept{}
+	for p, e := range builtinExcepts() {
+		if p.Addr().Is4() {
+			out[egressExceptKey{Prefixlen: uint32(p.Bits()), Dst: p.Addr().As4()}] = e
+		}
+	}
+	return out
+}
+
+// builtinExcepts is workload.EgressExcepts by range. A range inside a hard range is hard
+// too: the datapath reads only the longest matching range.
+func builtinExcepts() map[netip.Prefix]egressExcept {
+	out := map[netip.Prefix]egressExcept{}
 	for _, r := range workload.EgressExcepts {
 		hard := r.Hard
 		for _, o := range workload.EgressExcepts {
@@ -223,7 +234,7 @@ func egressExceptMap() map[egressExceptKey]egressExcept {
 		if hard {
 			e.Hard = 1
 		}
-		out[egressExceptKey{Prefixlen: uint32(r.Prefix.Bits()), Dst: r.Prefix.Masked().Addr().As4()}] = e
+		out[r.Prefix.Masked()] = e
 	}
 	return out
 }
@@ -314,6 +325,13 @@ type Datapath struct {
 	podIP6 map[[4]byte][16]byte
 	// egress holds every pod's egress allows (netdp_egress_allow).
 	egress map[egressAllowKey]uint8
+	// egress6 is egress for the IPv6 destinations (netdp_egress_allow6), snat6 the source
+	// they are reached from. localAddrs6 are the node's own IPv6 addresses, nets6 the
+	// networks it is on (nil: not known); egress6.go.
+	egress6     map[egressAllow6Key]uint8
+	snat6       snat6Cfg
+	localAddrs6 map[[16]byte]bool
+	nets6       []netip.Prefix
 	// maxAge is how old the declarations may be for a pod's egress, in
 	// nanoseconds (netdp_egress_max_age; no entry: no limit), confirmed when the
 	// control plane last confirmed them (netdp_confirmed; BootTime, 0: never).
@@ -447,6 +465,7 @@ func blank(logger *slog.Logger) *Datapath {
 		veths:      map[string]int{},
 		vethPod:    map[uint32]vethPod{},
 		egress:     map[egressAllowKey]uint8{},
+		egress6:    map[egressAllow6Key]uint8{},
 		maxAge:     map[[4]byte]uint64{},
 		names:      map[egressNameKey]egressName{},
 		dns:        map[egressDNSKey]bool{},
@@ -616,7 +635,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath, sum string) erro
 // mapDropsN are what was dropped lately (drops.go), carried so that it can still be seen.
 var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn",
 	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", "netdp_flows6", "netdp_flows6_syn", mapLearned, mapLearnedN,
-	mapDrops, mapDropsN, mapSNATLimit, mapSNATOpened, mapSNATShared}
+	mapDrops, mapDropsN, mapSNATLimit, mapSNATOpened, mapSNATShared, mapRemote6, mapRemote6Addr}
 
 // carryFlows returns the options that hand the running object's flow tables to
 // a collection built from spec, each one that both declare with the same shape.
@@ -634,7 +653,7 @@ func (d *Datapath) carryFlows(spec *ebpf.CollectionSpec) ebpf.CollectionOptions 
 		if old == nil || ms == nil {
 			continue
 		}
-		if (name == mapSNATLimit || name == mapSNATOpened || name == mapSNATShared) && opts.MapReplacements["netdp_snat"] == nil {
+		if slices.Contains([]string{mapSNATLimit, mapSNATOpened, mapSNATShared, mapRemote6, mapRemote6Addr}, name) && opts.MapReplacements["netdp_snat"] == nil {
 			continue // they are about the sessions of a table that stays behind
 		}
 		if err := ms.Compatible(old); err != nil {
@@ -824,6 +843,7 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		writeConfirmed(coll, d.confirmed),
 		putMaxAge(coll, d.maxAge),   // before the allows it limits; coll has no others yet
 		d.syncSNATPortsLocked(coll), // before the allows, too: a pod without its ports draws from all
+		d.fillEgress6Locked(coll),
 		syncEgress(coll, d.egress),
 		d.fillNames(coll),
 		writeSNATCfg(coll, d.snat),
@@ -902,10 +922,10 @@ func writeSNATCfg(coll *ebpf.Collection, sc snatCfg) error {
 	return m.Put(uint32(0), sc)
 }
 
-// followNICLocked takes over what depends on the bound NIC: its address (the
-// egress SNAT source) and its MTU (the WireGuard device's).
+// followNICLocked takes over what depends on the bound NIC: its addresses (the
+// egress SNAT sources) and its MTU (the WireGuard device's).
 func (d *Datapath) followNICLocked() error {
-	return errors.Join(d.refreshSNATLocked(), d.refreshWGMTULocked())
+	return errors.Join(d.refreshSNATLocked(), d.refreshSNAT6Locked(), d.refreshWGMTULocked())
 }
 
 // refreshSNATLocked points the egress SNAT at the bound NIC's primary IPv4
@@ -1025,8 +1045,8 @@ func syncLocal(coll *ebpf.Collection, local map[outKey]bool, addrs map[[4]byte]b
 	return errors.Join(syncSet(m, local, uint8(1)), syncSet(a, addrs, uint8(1)))
 }
 
-// SetLocalAddrs replaces the node's own IPv4 addresses, the only destinations a
-// local_ports reply may have. Non-IPv4 entries are ignored.
+// SetLocalAddrs replaces the node's own IPv4 addresses, which no egress reaches: the only
+// destinations a local_ports reply may have. SetLocal6 is for the IPv6 ones.
 func (d *Datapath) SetLocalAddrs(addrs []netip.Addr) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1383,7 +1403,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	ipOwner := map[[4]byte]string{}
 	veths := map[string]int{}
 	owner := map[portKey]string{}
-	egress := map[egressAllowKey]uint8{}
+	egress, egress6 := map[egressAllowKey]uint8{}, map[egressAllow6Key]uint8{}
 	maxAge := map[[4]byte]uint64{}
 	names, dns := map[egressNameKey]egressName{}, map[egressDNSKey]bool{}
 	var peers []peerClaim
@@ -1421,7 +1441,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 			if ep.PodIP6 == podnet.PodIPv6(ep.PodIP) {
 				podIP6[dest.PodIP] = ep.PodIP6.As16()
 			} else {
-				errs = append(errs, fmt.Errorf("%s: pod IPv6 %v is not the one of pod IP %v: the IPv6 VIP does not reach it", ep.Name, ep.PodIP6, ep.PodIP))
+				errs = append(errs, fmt.Errorf("%s: pod IPv6 %v is not the one of pod IP %v: it has no IPv6 VIP and no IPv6 egress", ep.Name, ep.PodIP6, ep.PodIP))
 			}
 		}
 		if len(ep.PeerPorts) > 0 {
@@ -1450,6 +1470,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		}
 		if err == nil {
 			err = claimEgress(egress, ep.Name, dest.PodIP, ep.Egress)
+		}
+		if err == nil {
+			err = claimEgress6(egress, egress6, ep.Name, dest.PodIP, ep.Egress)
 		}
 		if err == nil {
 			err = claimNames(names, dns, ep.Name, dest.PodIP, ep.Egress)
@@ -1482,7 +1505,7 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, err)
 	}
 	d.in, d.out, d.local, d.podVeth, d.veths, d.egress = in, out, local, podVeth, veths, egress
-	d.names, d.dns, d.podIP6, d.maxAge, d.gateErr = names, dns, podIP6, maxAge, gateErr
+	d.egress6, d.names, d.dns, d.podIP6, d.maxAge, d.gateErr = egress6, names, dns, podIP6, maxAge, gateErr
 	d.dnsCfg.Marked = 1 // claimEgress marked the servers
 	d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods, d.egressErr = ps.in, ps.allow, ps.xin, ps.xpods, egressErr
 	if d.coll == nil {
@@ -1507,6 +1530,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 	// mapErrs are the writes PodReady relies on (see mapsErr).
 	var mapErrs []error
 	if err := pruneAllows(d.coll, d.egress, d.peerIn, d.peerAllow, d.xpeerIn, d.xpeerPods); err != nil {
+		mapErrs = append(mapErrs, err)
+	}
+	if err := pruneEgress6(d.coll, d.egress6); err != nil {
 		mapErrs = append(mapErrs, err)
 	}
 	if err := d.pruneNamesLocked(d.coll); err != nil {
@@ -1548,6 +1574,13 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		errs = append(errs, err)
 	}
 	if limitsIn {
+		// Not a reason to hold every pod: if it fails, no pod sends over IPv6.
+		if err := d.writeLimits6Locked(); err != nil {
+			errs = append(errs, err)
+		}
+		if err := syncAllow6(d.coll, d.egress6); err != nil {
+			mapErrs = append(mapErrs, err)
+		}
 		if err := syncEgress(d.coll, d.egress); err != nil {
 			mapErrs = append(mapErrs, err)
 		}
@@ -1555,6 +1588,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		if err := syncNames(d.coll, d.names, d.dns, d.dnsCfg); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if err := d.egress6MissingLocked(); err != nil {
+		errs = append(errs, err)
 	}
 	if err := syncPeers(d.coll, d.peerIn, d.peerAllow); err != nil {
 		errs = append(errs, err)
@@ -1944,11 +1980,11 @@ func checkRemote(ipOf map[string][4]byte, remote []workload.RemoteEndpoint) ([]w
 // claimEgress adds one endpoint's egress allows to the desired map: all of
 // them, or, when they would overflow netdp_egress_allow, none (reported). A
 // "dns" rule is UDP and TCP port 53 of its server. Rules with a DNS name are
-// claimNames's.
+// claimNames's, those with an IPv6 destination claimEgress6's.
 func claimEgress(egress map[egressAllowKey]uint8, name string, podIP [4]byte, rules []workload.EgressRule) error {
 	add := map[egressAllowKey]uint8{}
 	for _, r := range rules {
-		if r.Name != "" {
+		if r.Name != "" || r.IsIPv6() {
 			continue
 		}
 		protos := []uint8{ipprotoUDP, ipprotoTCP}

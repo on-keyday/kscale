@@ -68,8 +68,8 @@ effect on that node.
 
 ## Limits
 
-- **Every new field is must-understand, but for `disk_limit_bytes` and
-  `disk_limit_action`.** If an agent lacks
+- **Every new field is must-understand, but for `disk_limit_bytes`,
+  `disk_limit_action` and `egress6`.** If an agent lacks
   any other field that a spec sets, the container is withheld.
   The enforced limits, `secret_env` and `secret_files` change what runs. Without
   `user_namespace` the container's root is the node's root, and without `run_as`,
@@ -92,6 +92,9 @@ effect on that node.
   `disk_limit_action`: without it a container over its limit is only reported. Another field
   that changes nothing in what runs needs both parts too: leaving it out, and saying so.
   This is the ext4 compat / incompat split.
+- **`egress6` is left out for an agent that lacks it.** It has the entries of the declared
+  `egress` with an IPv6 destination. Without them the container reaches less than declared,
+  never more, and `container diff` and that container's `container apply` say so.
 - **A new kind of value in an old field is not detected**, because only field numbers
   are compared. DNS names in `egress` are one: an agent from before them refuses the
   whole container. They are left out for it (`reconcile.ContainerSpecFields.ReadsEgressNames`,

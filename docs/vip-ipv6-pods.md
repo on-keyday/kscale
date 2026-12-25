@@ -29,10 +29,10 @@ pod sends smaller segments (`ksdk_workload_netdp_in_vip_icmp_total` counts these
 
 ## Limits
 
-- Every new pod has the IPv6 address, with or without an IPv6 VIP, and it is for
-  these replies alone. `egress`, `peer_ports` and
-  `local_ports` are IPv4, and everything else a pod sends over IPv6 is dropped
-  without an answer. A program that dials an IPv6 address therefore waits until it
+- Every new pod has the IPv6 address, with or without an IPv6 VIP. It is for these
+  replies and for the IPv6 destinations in `egress` ([egress-ipv6.md](egress-ipv6.md)).
+  `peer_ports` and `local_ports` are IPv4, and everything else a pod sends over IPv6 is
+  dropped without an answer. A program that dials another IPv6 address therefore waits until it
   times out; before pods had an IPv6 address, it failed at once. For a name with
   addresses of both families, programs that follow RFC 6724 dial IPv4 first.
 - Path MTU discovery works for TCP only: a UDP program behind the VIP is not told

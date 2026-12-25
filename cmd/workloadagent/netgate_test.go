@@ -83,6 +83,9 @@ type gateDatapath struct {
 	// confirmed are the times Confirm got; early: a pod was asked for before any.
 	confirmed []uint64
 	early     bool
+	node6     int   // SetLocal6 calls
+	node6Err  error // what it returns
+	node4     int   // SetLocalAddrs calls
 }
 
 func (d *gateDatapath) Confirm(at uint64) error {
@@ -90,8 +93,15 @@ func (d *gateDatapath) Confirm(at uint64) error {
 	return nil
 }
 
-func (d *gateDatapath) SetLocalAddrs([]netip.Addr) error { return nil }
-func (d *gateDatapath) DropAdoptedRemote()               { d.dropped++ }
+func (d *gateDatapath) SetLocalAddrs([]netip.Addr) error {
+	d.node4++
+	return nil
+}
+func (d *gateDatapath) SetLocal6([]netip.Addr, []netip.Prefix) error {
+	d.node6++
+	return d.node6Err
+}
+func (d *gateDatapath) DropAdoptedRemote() { d.dropped++ }
 func (d *gateDatapath) SetEndpoints(eps []workload.Endpoint) error {
 	d.synced = map[string]netip.Addr{}
 	for _, ep := range eps {

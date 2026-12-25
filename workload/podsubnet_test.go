@@ -9,11 +9,11 @@ import (
 )
 
 // A node's pod subnet must lie where a broad egress allow does not reach, so
-// podnet's private ranges are exactly the soft egress excepts.
+// podnet's private ranges are exactly the soft egress excepts of IPv4.
 func TestPodSubnetRangesAreSoftEgressExcepts(t *testing.T) {
 	var soft []netip.Prefix
 	for _, ex := range EgressExcepts {
-		if !ex.Hard {
+		if !ex.Hard && ex.Prefix.Addr().Is4() {
 			soft = append(soft, ex.Prefix)
 		}
 	}

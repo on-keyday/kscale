@@ -188,4 +188,11 @@ func TestDiffEgressNamesOnAnOlderAgent(t *testing.T) {
 	if got := diff(reconcile.LegacyContainerSpecFields()); len(got) != 1 || !strings.HasPrefix(got[0], "n1 web egress: nothing is reachable by DNS name") {
 		t.Errorf("an older agent: %q", got)
 	}
+	st.desired["web"].Egress = []string{"tcp:[2001:db8::/32]:443", "tcp:203.0.113.0/24:443"}
+	if got := diff(reconcile.AllContainerSpecFields()); len(got) != 0 {
+		t.Errorf("an agent that knows IPv6 destinations: %q", got)
+	}
+	if got := diff(reconcile.LegacyContainerSpecFields()); len(got) != 1 || !strings.HasPrefix(got[0], "n1 web egress: nothing is reachable over IPv6") {
+		t.Errorf("an agent from before IPv6 destinations: %q", got)
+	}
 }

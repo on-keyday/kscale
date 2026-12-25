@@ -170,9 +170,9 @@ see the package comment of `desiredstate`.
   client that has them, and check with `l4-route get`.
 - **An older cli or katui, and an l4_route whose nodes do not resolve.** `apply` stores it and
   succeeds with `apply_warnings`, which such a client does not show: it says only `OK`. Check
-  with `l4-route diff`. Likewise for a container that a node was sent without the DNS names in
-  its `egress`, or whose `node` matches no declared or connected workload node: check with
-  `container diff`.
+  with `l4-route diff`. Likewise for a container that a node was sent without the DNS names or
+  IPv6 destinations in its `egress`, or whose `node` matches no declared or connected workload
+  node: check with `container diff`.
 - **An older control plane, and the sources of an l4_route.** After a rollback of the control
   plane a route that has them is not routed and not listed: its port goes to the popcache
   nodes from every source, which matters for a port they listen on (80, 443). An l4lb agent
@@ -182,6 +182,8 @@ see the package comment of `desiredstate`.
 - **DNS names in a container's `egress`.** A workload agent from before them is sent the
   container without them. Before the control plane goes back as well, take the names out
   ([egress-by-name.md](egress-by-name.md#older-versions)).
+- **IPv6 destinations in a container's `egress`.** The same, and take them out before both go
+  back ([egress-ipv6.md](egress-ipv6.md#older-versions)).
 
 An l4lb agent or balancer object (`lb.o`) from before `allow_sources` and `deny_sources` is no
 exception: under a control plane that has them it drops everything sent to the port of such a

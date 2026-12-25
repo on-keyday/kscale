@@ -53,6 +53,7 @@ type WorkloadServiceContainerSpec struct {
 	ApparmorProfile    string   `json:"apparmor_profile,omitempty"`
 	DiskLimitBytes     uint64   `json:"disk_limit_bytes,omitempty"`
 	DiskLimitAction    string   `json:"disk_limit_action,omitempty"`
+	Egress6            []string `json:"egress6,omitempty"`
 }
 
 func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
@@ -368,6 +369,16 @@ func (p *WorkloadServiceContainerSpec) Read(data io.Reader) error {
 				return fmt.Errorf("field DiskLimitAction unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DiskLimitAction = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 40:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Egress6 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Egress6 = append(p.Egress6, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -687,6 +698,16 @@ func (p *WorkloadServiceContainerSpec) ReadBuffer(data *bytes.Reader) error {
 				return fmt.Errorf("field DiskLimitAction unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DiskLimitAction = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 40:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Egress6 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Egress6 = append(p.Egress6, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1003,6 +1024,16 @@ func (p *WorkloadServiceContainerSpec) Decode(data []byte) error {
 				return fmt.Errorf("field DiskLimitAction unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
 			}
 			p.DiskLimitAction = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+		case 40:
+			val := field.ValueData()
+			if val == nil {
+				return fmt.Errorf("field Egress6 unexpected wire type. expect LengthDelimited but got %s", field.Tag.Type())
+			}
+			{
+				var tmp string
+				tmp = unsafe.String(unsafe.SliceData((*val)), len((*val)))
+				p.Egress6 = append(p.Egress6, tmp)
+			}
 		default:
 			// skip unknown
 		}
@@ -1361,6 +1392,15 @@ func (p *WorkloadServiceContainerSpec) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(40)
+	for _, v := range p.Egress6 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
@@ -1709,6 +1749,15 @@ func (p *WorkloadServiceContainerSpec) EncodeBuffer(w *bytes.Buffer) error {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.DiskLimitAction))})
 		field.SetValueData([]byte(p.DiskLimitAction))
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(40)
+	for _, v := range p.Egress6 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -2137,6 +2186,17 @@ func (p *WorkloadServiceContainerSpec) Append(w []byte) ([]byte, error) {
 		field.Tag.SetType(wire.WireType_LengthDelimited)
 		field.SetLength(wire.Varint{Value: uint64(len(p.DiskLimitAction))})
 		field.SetValueData([]byte(p.DiskLimitAction))
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(40)
+	for _, v := range p.Egress6 {
+		field.Tag.SetType(wire.WireType_LengthDelimited)
+		field.SetLength(wire.Varint{Value: uint64(len(v))})
+		field.SetValueData([]byte(v))
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {

@@ -113,7 +113,8 @@ type state struct {
 	table
 	// Addrs are the addresses the sessions leave from: now, and before.
 	Addrs  []netip.Addr         `json:"addrs"`
-	Owners map[netip.Addr]Owner `json:"owners"` // by pod IP, the last one each
+	Addrs6 []netip.Addr         `json:"addrs6,omitempty"` // likewise, of the sessions over IPv6
+	Owners map[netip.Addr]Owner `json:"owners"`           // by pod IP, the last one each
 	Gaps   []Gap                `json:"gaps"`
 	// Removed is until when each container's sessions were removed to make room.
 	Removed map[string]time.Time `json:"removed"`
@@ -511,33 +512,41 @@ func (l *Log) expireSegments(now time.Time) error {
 	return errors.Join(errs...)
 }
 
-// Addr is the address the sessions leave from (invalid: not set yet).
-func (l *Log) Addr() netip.Addr {
+// Addr is the address the sessions over IPv4 leave from (invalid: not set yet).
+func (l *Log) Addr() netip.Addr { return l.firstOf(&l.st.Addrs) }
+
+// Addr6 is Addr of the sessions over IPv6.
+func (l *Log) Addr6() netip.Addr { return l.firstOf(&l.st.Addrs6) }
+
+func (l *Log) firstOf(addrs *[]netip.Addr) netip.Addr {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.st.Addrs) == 0 {
+	if len(*addrs) == 0 {
 		return netip.Addr{}
 	}
-	return l.st.Addrs[0]
+	return (*addrs)[0]
 }
 
-// Addrs is Addr and those before it, the latest first.
+// Addrs is Addr and those before it, the latest first, then the same of Addr6.
 func (l *Log) Addrs() []netip.Addr {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return slices.Clone(l.st.Addrs)
+	return slices.Concat(l.st.Addrs, l.st.Addrs6)
 }
 
-// SetAddr sets Addr.
+// SetAddr sets Addr, or Addr6 if a is an IPv6 address.
 func (l *Log) SetAddr(a netip.Addr) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.st.Addrs) > 0 && l.st.Addrs[0] == a {
+	addrs := &l.st.Addrs
+	if a.Is6() {
+		addrs = &l.st.Addrs6
+	}
+	if len(*addrs) > 0 && (*addrs)[0] == a {
 		return
 	}
-	l.st.Addrs = slices.DeleteFunc(l.st.Addrs, func(o netip.Addr) bool { return o == a })
-	l.st.Addrs = append([]netip.Addr{a}, l.st.Addrs...)
-	l.st.Addrs = l.st.Addrs[:min(len(l.st.Addrs), maxAddrs)]
+	rest := slices.DeleteFunc(slices.Clone(*addrs), func(o netip.Addr) bool { return o == a })
+	*addrs = append([]netip.Addr{a}, rest[:min(len(rest), maxAddrs-1)]...)
 	l.wakeLocked()
 }
 
@@ -824,7 +833,7 @@ func (q *Query) overlaps(s *Session) bool {
 func (l *Log) Find(ctx context.Context, q Query, open []Session, noTable bool) (Result, error) {
 	l.mu.Lock()
 	st := l.st
-	st.Addrs, st.Gaps, st.Removed = slices.Clone(st.Addrs), slices.Clone(st.Gaps), maps.Clone(st.Removed)
+	st.Addrs, st.Gaps, st.Removed = slices.Concat(st.Addrs, st.Addrs6), slices.Clone(st.Gaps), maps.Clone(st.Removed)
 	segs := make([]segment, len(l.segs))
 	for i, s := range l.segs {
 		segs[i] = *s

@@ -418,8 +418,8 @@ func TestEgressNeedsSNATSource(t *testing.T) {
 
 func TestEgressExceptMapMarksNestedHard(t *testing.T) {
 	m := egressExceptMap()
-	if len(m) != len(workload.EgressExcepts) {
-		t.Fatalf("%d entries, want %d", len(m), len(workload.EgressExcepts))
+	if n := len(m) + len(egressExcept6Map(nil)); n != len(workload.EgressExcepts) {
+		t.Fatalf("%d entries, want %d", n, len(workload.EgressExcepts))
 	}
 	k := egressExceptKey{Prefixlen: 8, Dst: netip.MustParseAddr("10.0.0.0").As4()}
 	if e := m[k]; e.Hard != 0 || e.Bits != 8 {

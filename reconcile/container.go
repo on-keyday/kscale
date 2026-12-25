@@ -69,6 +69,9 @@ const diskActionSpecField = 39
 // identityDirSpecField is WorkloadServiceContainerSpec.identity_dir's field number.
 const identityDirSpecField = 29
 
+// egress6SpecField is WorkloadServiceContainerSpec.egress6's field number.
+const egress6SpecField = 40
+
 // ContainerSpecFields is the set of WorkloadServiceContainerSpec field numbers
 // one node's agent knows (decodes and applies).
 type ContainerSpecFields map[uint64]bool
@@ -169,35 +172,54 @@ func (k ContainerSpecFields) StopsAtDiskLimit() bool { return k[diskActionSpecFi
 // says so; the change right after the one that brought them added identity_dir.
 func (k ContainerSpecFields) ReadsEgressNames() bool { return k[identityDirSpecField] }
 
-// leaveOutNames takes the DNS names out of spec's egress for an agent with the fields k
-// that would refuse them.
-func leaveOutNames(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFields) {
+// ReadsEgressIPv6 reports whether the agent takes IPv6 destinations in egress.
+func (k ContainerSpecFields) ReadsEgressIPv6() bool { return k[egress6SpecField] }
+
+// leaveOutEgress takes out of spec's egress what an agent with the fields k does not
+// know: the DNS names, the IPv6 destinations.
+func leaveOutEgress(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFields) {
 	if !k.ReadsEgressNames() {
 		spec.Egress, _ = workload.EgressWithoutNames(spec.Egress)
 	}
+	if !k.ReadsEgressIPv6() {
+		spec.Egress6 = nil
+	}
+}
+
+// EgressLeftOut is why an agent with the fields k is sent the container without part of
+// its declared egress, a reason for each part; none if it is sent all.
+func EgressLeftOut(egress []string, k ContainerSpecFields) []string {
+	var why []string
+	if _, names := workload.EgressWithoutNames(egress); names && !k.ReadsEgressNames() {
+		why = append(why, NoEgressNames)
+	}
+	if _, ipv6 := workload.SplitEgressIPv6(egress); len(ipv6) > 0 && !k.ReadsEgressIPv6() {
+		why = append(why, NoEgressIPv6)
+	}
+	return why
 }
 
 // NoEgressNames is why the DNS names of a container's egress are left out.
 const NoEgressNames = "the node's workload agent does not support names in egress; update the agent"
 
-// ContainerNamesResource is the Status.Withheld resource of the containers that were sent
-// to a node without the DNS names of their egress.
-const ContainerNamesResource = "container egress names"
+// NoEgressIPv6 is why the IPv6 destinations of a container's egress are left out.
+const NoEgressIPv6 = "the node's workload agent does not support IPv6 destinations in egress; update the agent"
 
-// namesLeftOut are the containers of req that leaveOutNames changed for an agent with the
+// ContainerEgressResource is the Status.Withheld resource of the containers that were sent
+// to a node without part of their egress.
+const ContainerEgressResource = "container egress"
+
+// egressLeftOut are the containers of req that leaveOutEgress changed for an agent with the
 // fields k (name -> why), by their declarations.
-func namesLeftOut(req *pb.WorkloadServiceApplyContainersRequest, desired []*pbaccess.ResourceContainerActionGetResponseDTO, k ContainerSpecFields) map[string]string {
+func egressLeftOut(req *pb.WorkloadServiceApplyContainersRequest, desired []*pbaccess.ResourceContainerActionGetResponseDTO, k ContainerSpecFields) map[string]string {
 	out := map[string]string{}
-	if k.ReadsEgressNames() {
-		return out
-	}
 	sent := map[string]bool{}
 	for _, c := range req.Containers {
 		sent[c.Name] = true
 	}
 	for _, item := range desired {
-		if _, names := workload.EgressWithoutNames(item.Egress); names && sent[item.Name] {
-			out[item.Name] = NoEgressNames
+		if why := EgressLeftOut(item.Egress, k); len(why) > 0 && sent[item.Name] {
+			out[item.Name] = strings.Join(why, "; ")
 		}
 	}
 	return out
@@ -237,18 +259,20 @@ func withheldReason(missing []string) string {
 // would do what the limit is there to prevent others from suffering. containerRequest
 // leaves them out, and container diff says so (ChecksDiskLimit, StopsAtDiskLimit).
 //
-// DNS names in egress are left out likewise (ReadsEgressNames): the container then
-// reaches less than declared, never more. An agent that is sent them leaves the whole
-// container out of the datapath, its VIP ports too, and to withhold it would end it.
+// DNS names and IPv6 destinations in egress are left out likewise (leaveOutEgress): the
+// container then reaches less than declared, never more. An agent that is sent such names
+// leaves the whole container out of the datapath, its VIP ports too, and to withhold it
+// would end it.
 func ContainerWithheld(spec *pb.WorkloadServiceContainerSpec, k ContainerSpecFields) (string, bool) {
 	if !k[seccompSpecField] && spec.Seccomp == workload.SeccompUnconfined {
 		s := *spec
 		s.Seccomp = ""
 		spec = &s
 	}
-	if spec.DiskLimitBytes != 0 || spec.DiskLimitAction != "" {
+	if spec.DiskLimitBytes != 0 || spec.DiskLimitAction != "" || len(spec.Egress6) > 0 {
 		s := *spec
 		leaveOutDisk(&s, k)
+		leaveOutEgress(&s, k)
 		spec = &s
 	}
 	missing, err := k.Unsupported(spec)
@@ -313,6 +337,7 @@ func splitPeerPorts(self string, entries []string, groups map[string][]string) (
 // change what the nodes of others let in, not what its own node does with it.
 func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO, groups map[string][]string) *pb.WorkloadServiceContainerSpec {
 	peerPorts, peerGroupPorts, peerGroupMembers := splitPeerPorts(item.Name, item.PeerPorts, groups)
+	egress, egress6 := workload.SplitEgressIPv6(item.Egress)
 	spec := &pb.WorkloadServiceContainerSpec{
 		Name:         item.Name,
 		Image:        item.Image,
@@ -329,7 +354,8 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO, group
 		EnvFiles:     item.EnvFiles,
 		StopTimeout:  item.StopTimeout,
 		LocalPorts:   item.LocalPorts,
-		Egress:       item.Egress,
+		Egress:       egress,
+		Egress6:      egress6,
 		PeerPorts:    peerPorts,
 
 		CpuLimitMillicores: item.CpuLimitMillicores,
@@ -372,7 +398,7 @@ func ContainerSpecOf(item *pbaccess.ResourceContainerActionGetResponseDTO, group
 // A container that sets a field the node's agent does not know (known) is left
 // out too, with its secrets, and named in withheld (name -> reason): the agent
 // removes it (or never creates it) rather than run it without that field. Only
-// the disk limit and the DNS names of egress are left out of the container instead
+// the disk limit and what the agent does not know of egress are left out of the container instead
 // (ContainerWithheld).
 func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO, onNode func(*pbaccess.ResourceContainerActionGetResponseDTO) bool, secrets ContainerSecrets, known ContainerSpecFields) (req *pb.WorkloadServiceApplyContainersRequest, withheld map[string]string) {
 	req = &pb.WorkloadServiceApplyContainersRequest{}
@@ -389,7 +415,7 @@ func containerRequest(desired []*pbaccess.ResourceContainerActionGetResponseDTO,
 			continue
 		}
 		leaveOutDisk(spec, known)
-		leaveOutNames(spec, known)
+		leaveOutEgress(spec, known)
 		req.Containers = append(req.Containers, spec)
 		if secrets == nil {
 			continue
@@ -696,7 +722,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		}}
 	// The set of p as it is now, stamped with its generation. The same generation before
 	// and after: one generation never names two sets, or the agent could take the word
-	// that one is current for the other. names is namesLeftOut of the same set.
+	// that one is current for the other. names is egressLeftOut of the same set.
 	request := func(p *peer.Peer, known ContainerSpecFields) (req *pb.WorkloadServiceApplyContainersRequest, withheld, names map[string]string) {
 		for {
 			g := gen()
@@ -706,7 +732,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 			}, secrets, known)
 			if gen() == g {
 				req.Generation = g
-				return req, withheld, namesLeftOut(req, desired, known)
+				return req, withheld, egressLeftOut(req, desired, known)
 			}
 		}
 	}
@@ -760,7 +786,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		// one (the node gone, its record already cleared) must not write a record back.
 		if err == nil {
 			status.SetWithheld("container", p.CommonName(), gen, withheld)
-			status.SetWithheld(ContainerNamesResource, p.CommonName(), gen, names)
+			status.SetWithheld(ContainerEgressResource, p.CommonName(), gen, names)
 		}
 		status.Record("container", p.CommonName(), gen, time.Now(), err)
 	})

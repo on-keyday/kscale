@@ -122,6 +122,9 @@ func (d *Datapath) useTableLocked(coll *ebpf.Collection, adopted bool) {
 	if a := sourceAddr(coll); a.IsValid() {
 		d.egressLog.SetAddr(a)
 	}
+	if a := sourceAddr6(coll); a.IsValid() {
+		d.egressLog.SetAddr(a)
+	}
 }
 
 // sourceAddr is the address that coll's egress SNAT uses (invalid: none).
@@ -214,6 +217,7 @@ func (d *Datapath) recordReplacedLocked(prev *ebpf.Collection) {
 	} else if prev != nil {
 		d.useTableLocked(prev, false)
 		d.recordSNATIPLocked()
+		d.recordSNATIP6Locked()
 	}
 	d.recordTableLocked()
 }
@@ -249,7 +253,7 @@ func (d *Datapath) recordSNATIPLocked() {
 				d.logger.Warn("netdp: egress snat source", "error", err)
 			}
 		}
-		if err := d.endWhereLocked(d.coll, func(snatKey) bool { return true }, func(k snatKey, v snatVal) bool {
+		if err := d.endWhereLocked(d.coll, func(k snatKey) bool { return !isID6(k.RemoteIP) }, func(k snatKey, v snatVal) bool {
 			a, _, ok := d.reservationLocked(d.coll, k, v)
 			return ok && a == next // the new object's first ones
 		}); err != nil {
@@ -331,8 +335,20 @@ func (d *Datapath) reservationLocked(coll *ebpf.Collection, k snatKey, v snatVal
 	if d.snat.SNATIP != [4]byte{} { // the log is told of a new one after the old one's sessions went
 		addrs = append(addrs, netip.AddrFrom4(d.snat.SNATIP))
 	}
+	if a := d.snat6Addr(); a.IsValid() {
+		addrs = append(addrs, a)
+	}
 	for _, a := range addrs {
-		rk := snatRevKey{RemoteIP: k.RemoteIP, SNATIP: a.As4(), RemotePort: k.RemotePort, SNATPort: v.SNATPort, Proto: k.Proto}
+		if a.Is6() != isID6(k.RemoteIP) {
+			continue
+		}
+		var from [4]byte
+		if a.Is6() {
+			from = addrID6(a.As16())
+		} else {
+			from = a.As4()
+		}
+		rk := snatRevKey{RemoteIP: k.RemoteIP, SNATIP: from, RemotePort: k.RemotePort, SNATPort: v.SNATPort, Proto: k.Proto}
 		if rev.Lookup(rk, &rv) == nil && rv.PodIP == k.PodIP && rv.PodPort == k.PodPort {
 			return a, rv, true
 		}
@@ -430,7 +446,7 @@ func (d *Datapath) sessionsLocked(coll *ebpf.Collection, list []snatEntry) ([]eg
 		seen := time.Duration(max(int64(ktime-v.Seen), 0))
 		s := egresslog.Session{
 			Proto: k.Proto, PodPort: port(k.PodPort), Port: port(v.SNATPort),
-			Remote: netip.AddrPortFrom(netip.AddrFrom4(k.RemoteIP), port(k.RemotePort)),
+			Remote: netip.AddrPortFrom(remoteAddr(coll, k.RemoteIP), port(k.RemotePort)),
 			Last:   now.Add(-seen), Moved: v.Moved != 0,
 		}
 		if age, ok := sessionAge(v, ktime); ok {
@@ -446,7 +462,9 @@ func (d *Datapath) sessionsLocked(coll *ebpf.Collection, list []snatEntry) ([]eg
 			s.Until = now
 		}
 		s.Owner, _ = d.egressLog.Owner(netip.AddrFrom4(k.PodIP))
-		s.Addr = d.egressLog.Addr()
+		if s.Addr = d.egressLog.Addr(); isID6(k.RemoteIP) {
+			s.Addr = d.egressLog.Addr6()
+		}
 		// The reservation, while it is this session's, says which veth it came
 		// from and which address it left from. It says so also when the log could not
 		// be told of the pod, or an object ran on that nobody drove.

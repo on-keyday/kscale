@@ -965,6 +965,8 @@ resources:
               # egress: "tcp|udp:<IPv4 address or CIDR>[:port]" (no port = every
               # port) — what a pod container may start on its own; the workload
               # datapath SNATs it to the node's address and returns the replies.
+              # An IPv6 destination is in brackets ("tcp:[2001:db8::/32]:443",
+              # docs/egress-ipv6.md).
               # network "pod" only, at most 64. Never reaches the node itself, its
               # other pods, loopback, link-local or multicast; reaches a private
               # range (10/8, 100.64/10, 172.16/12, 192.168/16) only through a rule
@@ -1183,8 +1185,8 @@ resources:
                 type: string
               # apply_warnings: what of the declaration is stored but not in effect: all of
               # it while no declared or connected workload node matches node, the
-              # DNS names in egress on a node whose agent predates them, which was sent the
-              # container without them. As l4_route's: `cli --apply` prints it and goes on
+              # DNS names or IPv6 destinations in egress on a node whose agent predates them,
+              # which was sent the container without them. As l4_route's: `cli --apply` prints it and goes on
               # with the next entry; container diff has the state now. Set in apply's
               # response only (never stored): service/container/apply.go.
               - name: apply_warnings
