@@ -16,6 +16,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"github.com/on-keyday/kscale/popcache/reqlog"
+	"github.com/on-keyday/kscale/popcache/reqlog/quicwire"
 )
 
 // quicNode starts a popcache server on loopback and returns its HTTP/3 address.
@@ -55,13 +56,14 @@ func quicNode(t *testing.T, setup func(*Server)) (*Server, *net.UDPAddr) {
 }
 
 // udpSwitch stands where the load balancer does: it passes one client's datagrams
-// to a node, which the test may change, and those of that node back.
+// to a node, which the test may change, and those of that node back. onClient sees
+// a datagram of the client before it is passed on, onBack one of the node.
 type udpSwitch struct {
 	addr string
 	to   atomic.Pointer[net.UDPAddr]
 }
 
-func newUDPSwitch(t *testing.T, to *net.UDPAddr, onBack func(*udpSwitch, []byte)) *udpSwitch {
+func newUDPSwitch(t *testing.T, to *net.UDPAddr, onClient, onBack func(*udpSwitch, []byte)) *udpSwitch {
 	t.Helper()
 	lo := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}
 	front, err := net.ListenUDP("udp4", lo)
@@ -84,6 +86,9 @@ func newUDPSwitch(t *testing.T, to *net.UDPAddr, onBack func(*udpSwitch, []byte)
 				return
 			}
 			client.Store(from)
+			if onClient != nil {
+				onClient(w, b[:n])
+			}
 			back.WriteToUDP(b[:n], w.to.Load())
 		}
 	}()
@@ -104,6 +109,18 @@ func newUDPSwitch(t *testing.T, to *net.UDPAddr, onBack func(*udpSwitch, []byte)
 		}
 	}()
 	return w
+}
+
+// hasToken says whether a datagram starts with an Initial (version 1) with a token.
+func hasToken(p []byte) bool {
+	var h quicwire.LongHeader
+	rest, err := h.Decode(p)
+	if err != nil || h.FirstByte&0xf0 != 0xc0 || h.Version != uint32(quic.Version1) {
+		return false
+	}
+	var f quicwire.InitialFields
+	_, err = f.Decode(rest)
+	return err == nil && f.TokenLen.Value() > 0
 }
 
 func quicDial(t *testing.T, addr string, conf *quic.Config) *quic.Conn {
@@ -156,7 +173,7 @@ func TestStatelessResetAfterRestart(t *testing.T) {
 			}
 			first, second := node(tc.before), node(tc.after)
 			var switched, answers atomic.Int32
-			w := newUDPSwitch(t, first, func(*udpSwitch, []byte) { answers.Add(switched.Load()) })
+			w := newUDPSwitch(t, first, nil, func(*udpSwitch, []byte) { answers.Add(switched.Load()) })
 			// The first server confirms the handshake along with its token; a client that
 			// does not know it is confirmed repeats that and not what it sends below.
 			store := newTokenStore()
@@ -241,12 +258,18 @@ func TestAddressTokensAcrossNodes(t *testing.T) {
 	t.Run("Retry", func(t *testing.T) {
 		a, aAddr := node(t, qlbKey, NodeKey{1})
 		b, bAddr := node(t, qlbKey, NodeKey{2})
+		// Not at the Retry itself: a ClientHello takes two datagrams, and the second may
+		// still be on its way then. It has no token, so either node here answers it with a
+		// Retry.
 		w := newUDPSwitch(t, aAddr, func(w *udpSwitch, p []byte) {
-			if p[0]&0xf0 == 0xf0 { // a Retry (version 1)
+			if hasToken(p) {
 				w.to.Store(bAddr)
 			}
-		})
+		}, nil)
 		quicDial(t, w.addr, &quic.Config{Versions: []quic.Version{quic.Version1}})
+		if w.to.Load() != bAddr {
+			t.Error("the client sent no token, or the switch did not see it")
+		}
 		if ra, rb := retries(a), retries(b); ra == 0 || rb != 0 {
 			t.Errorf("Retries: %d by the first node, %d by the second", ra, rb)
 		}
