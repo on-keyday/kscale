@@ -96,6 +96,10 @@ func TestSilentConnectionsAreClosed(t *testing.T) {
 				if tc.plain {
 					addr = httpAddr
 				}
+				// What the limit took, from before the dial: the server's own timer
+				// starts when it accepts, which is after the dial returns, so a
+				// connection that the limit ended cannot close in less than it.
+				start := time.Now()
 				conn, err := net.Dial("tcp", addr)
 				if err != nil {
 					t.Fatal(err)
@@ -108,7 +112,6 @@ func TestSilentConnectionsAreClosed(t *testing.T) {
 					}
 					conn = tc
 				}
-				start := time.Now()
 				tc.send(conn)
 				conn.SetReadDeadline(start.Add(30 * time.Second))
 				if tc.leaves {
@@ -127,7 +130,7 @@ func TestSilentConnectionsAreClosed(t *testing.T) {
 				if ne, ok := err.(net.Error); ok && ne.Timeout() {
 					t.Fatal("still open")
 				}
-				if took := time.Since(start); took < tc.min/2 {
+				if took := time.Since(start); took < tc.min {
 					t.Errorf("closed after %v", took)
 				}
 				r := f.connRecord(t, conn.LocalAddr())
