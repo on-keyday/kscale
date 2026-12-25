@@ -1358,7 +1358,8 @@ static __always_inline int snat_over(struct snat_val *v, struct snat_rev_key *rk
 // (egress_snat): one of the two sees the other, as both write with an atomic operation
 // that fetches, which is a full barrier. The reservation is rewritten in place: were it
 // replaced, the kernel could use the old element for another one while a CPU still
-// looks at it. The agent's sweep deletes some, so that is checked too.
+// looks at it. The agent's sweep deletes some: the second lookup leaves only the moment
+// between it and the writes.
 //
 // Not inlined: its stack frame is needed only here.
 static __noinline int snat_take(struct snat_rev_key *rk, struct snat_rev *rv, __u64 now) {
@@ -1439,11 +1440,39 @@ static __always_inline int snat_alloc(struct snat_rev_key *rk, struct snat_rev *
   return -1;
 }
 
-// snat_reserved reports whether the reservation rk is the one of this pod's port.
-static __always_inline int snat_reserved(struct snat_rev_key *rk, __u32 pod_ip, __u16 pod_port, __u32 ifindex) {
+#define SNAT_BEING_TAKEN 2
+
+// snat_reserved reports whether the reservation rk is the one of this pod's port: 1 yes, 0
+// no, SNAT_BEING_TAKEN while another CPU decides whether the port goes to another pod
+// (snat_take). Not inlined: the tests change the reservation when it returns
+// (snat_race_test.go).
+static __noinline int snat_reserved(struct snat_rev_key *rk, __u32 pod_ip, __u16 pod_port, __u32 ifindex) {
   struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, rk);
-  return rv && rv->pod_ip == pod_ip && rv->pod_port == pod_port && rv->ifindex == ifindex;
+  if (!rv || rv->pod_ip != pod_ip || rv->pod_port != pod_port) return 0;
+  __u32 veth = *(volatile __u32 *)&rv->ifindex;
+  if (!veth) return SNAT_BEING_TAKEN;
+  return veth == ifindex;
 }
+
+// snat_rev_read copies the reservation rv and returns 1, or 0 while another CPU gives it to
+// another pod (snat_take, which writes in place): check the copy and use the copy.
+// snat_take changes the other fields only while ifindex is 0, so with the same ifindex
+// before and after they are of one pod. An element that the agent's sweep freed and the
+// kernel used again may still be mixed: the checks of the session are for that. (x86 keeps
+// the order of loads; the asm keeps the compiler's.)
+static __always_inline int snat_rev_read(struct snat_rev *to, struct snat_rev *rv) {
+  __u32 ifindex = *(volatile __u32 *)&rv->ifindex;
+  asm volatile("" ::: "memory");
+  *to = *rv;
+  asm volatile("" ::: "memory");
+  to->ifindex = ifindex;
+  return ifindex && *(volatile __u32 *)&rv->ifindex == ifindex;
+}
+
+// How much earlier a session that is not refreshed ends for its pod than for who wants its
+// port (snat_take). A session is refreshed by a write that the other CPU sees; without one
+// the two must not both use the port at the moment it expires.
+#define SNAT_LAST_NS (100ULL * 1000 * 1000)
 
 #define SNAT_NO_ROOM 0
 #define SNAT_ROOM_OWN 1
@@ -1534,25 +1563,31 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
   // 4-tuple of one that was answered or closed is a new connection.
   int reopen = allowed == EGRESS_EXPIRED && pure_syn;
   if (fv) {
-    int live = fresh(fv->seen, now, session_timeout(fv, proto, sc)) && !(reopen && fv->state != SNAT_NEW);
+    // Past the TTL, a session nobody has answered runs out: refreshed, it would be a
+    // new connection held in reserve.
+    int ends = allowed == EGRESS_EXPIRED && fv->state == SNAT_NEW;
+    int live = fresh(fv->seen, ends ? now + SNAT_LAST_NS : now, session_timeout(fv, proto, sc)) &&
+               !(reopen && fv->state != SNAT_NEW);
     nv.moved = 1;
     nv.created = fv->created;
     rk.snat_port = fv->snat_port;
     // The port is still this session's (a taken-over reservation, or a pod
     // made again on another veth, gets a new session).
     int ours = snat_reserved(&rk, pod_ip, pod_port, skb->ifindex);
+    // Moved to another port now, the session would look over to the CPU that takes this
+    // one, while a third may have begun it again on this one and not have sent yet.
+    if (ours == SNAT_BEING_TAKEN) return DROP(C_OUT_EGRESS_FULL);
     if (ours && !live) {
       nv.snat_port = fv->snat_port;
       nv.moved = fv->moved;
     }
     if (ours && live) {
       snat_port = fv->snat_port;
-      // Past the TTL, a session nobody has answered runs out: kept alive, it
-      // would be a new connection held in reserve.
-      if (now - fv->seen > FLOW_REFRESH_NS && !(allowed == EGRESS_EXPIRED && fv->state == SNAT_NEW)) {
+      // One seen within FLOW_REFRESH_NS is far from its end: every timeout is much longer.
+      if (now - fv->seen > FLOW_REFRESH_NS && !ends) {
         __sync_lock_test_and_set(&fv->seen, now);
         // It may have expired for another CPU, which takes the port (snat_take).
-        if (!snat_reserved(&rk, pod_ip, pod_port, skb->ifindex)) return DROP(C_OUT_EGRESS_FULL);
+        if (snat_reserved(&rk, pod_ip, pod_port, skb->ifindex) != 1) return DROP(C_OUT_EGRESS_FULL);
       }
       // A pure SYN on a closing session is a new connection on the same
       // 4-tuple: it waits for its own reply again.
@@ -1589,7 +1624,7 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
     }
     if (bpf_map_update_elem(&netdp_snat, &fk, &nv, replaces ? BPF_ANY : BPF_NOEXIST)) {
       // Give the port back.
-      if (snat_reserved(&rk, pod_ip, pod_port, skb->ifindex)) bpf_map_delete_elem(&netdp_snat_rev, &rk);
+      if (snat_reserved(&rk, pod_ip, pod_port, skb->ifindex) == 1) bpf_map_delete_elem(&netdp_snat_rev, &rk);
       if (replaces) return DROP(C_OUT_EGRESS_FULL);
     } else if (!replaces) {
       snat_opened(pod_ip, room);
@@ -1602,7 +1637,7 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
     // Another CPU may have taken the port since this one looked (snat_take). The packet
     // is dropped then, and the pod's next one gets another port.
     __sync_lock_test_and_set(&fv->seen, now);
-    if (!snat_reserved(&rk, pod_ip, pod_port, skb->ifindex)) return DROP(C_OUT_EGRESS_FULL);
+    if (snat_reserved(&rk, pod_ip, pod_port, skb->ifindex) != 1) return DROP(C_OUT_EGRESS_FULL);
   }
 
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, pod_ip, snat_ip, sizeof(snat_ip))) goto err;
@@ -1870,13 +1905,18 @@ static __noinline int ingress_snat_reply(struct __sk_buff *skb, struct iphdr *ip
       .remote_ip = ip->saddr, .snat_ip = ip->daddr, .remote_port = l4->source, .snat_port = l4->dest, .proto = proto};
   struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, &rk);
   if (!rv) return TC_ACT_OK;
+  struct snat_rev to;
+  if (!snat_rev_read(&to, rv)) {
+    count(C_IN_EGRESS_STALE);
+    return TC_ACT_OK;
+  }
   struct snat_key fk = {
-      .pod_ip = rv->pod_ip, .remote_ip = ip->saddr, .pod_port = rv->pod_port, .remote_port = l4->source, .proto = proto};
+      .pod_ip = to.pod_ip, .remote_ip = ip->saddr, .pod_port = to.pod_port, .remote_port = l4->source, .proto = proto};
   struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
-  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &rv->pod_ip);
+  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &to.pod_ip);
   if (!fv || fv->snat_port != l4->dest || !fresh(fv->seen, bpf_ktime_get_coarse_ns(), session_timeout(fv, proto, sc)) ||
-      !veth || *veth != rv->ifindex || !egress_allowed(rv->pod_ip, proto, l4->source, ip->saddr) ||
-      egress_lapsed(rv->pod_ip)) {
+      !veth || *veth != to.ifindex || !egress_allowed(to.pod_ip, proto, l4->source, ip->saddr) ||
+      egress_lapsed(to.pod_ip)) {
     count(C_IN_EGRESS_STALE);
     return TC_ACT_OK;
   }
@@ -1885,13 +1925,13 @@ static __noinline int ingress_snat_reply(struct __sk_buff *skb, struct iphdr *ip
   } else if (fv->state == SNAT_NEW) {
     fv->state = SNAT_REPLIED;
   }
-  __u32 snat_ip = ip->daddr, pod_ip = rv->pod_ip;
-  __u64 ifindex = rv->ifindex;
+  __u32 snat_ip = ip->daddr, pod_ip = to.pod_ip;
+  __u64 ifindex = to.ifindex;
   opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
-  __u16 snat_port = l4->dest, pod_port = rv->pod_port;
+  __u16 snat_port = l4->dest, pod_port = to.pod_port;
   __u8 macs[2 * ETH_ALEN];
-  __builtin_memcpy(macs, rv->pod_mac, ETH_ALEN);
-  __builtin_memcpy(macs + ETH_ALEN, rv->host_mac, ETH_ALEN);
+  __builtin_memcpy(macs, to.pod_mac, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, to.host_mac, ETH_ALEN);
   if (proto == IPPROTO_UDP && l4->source == DNS_PORT)
     dns_learn(skb, pod_ip, ip->saddr, IP_OFF + bpf_ntohs(ip->tot_len));
 
@@ -1999,21 +2039,23 @@ static __noinline int ingress_snat_icmp(struct __sk_buff *skb, __u32 daddr, __u3
       .remote_ip = q.daddr, .snat_ip = q.saddr, .remote_port = p.dest, .snat_port = p.source, .proto = proto};
   struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, &rk);
   if (!rv) goto stale;
+  struct snat_rev to;
+  if (!snat_rev_read(&to, rv)) goto stale;
   struct snat_key fk = {
-      .pod_ip = rv->pod_ip, .remote_ip = q.daddr, .pod_port = rv->pod_port, .remote_port = p.dest, .proto = proto};
+      .pod_ip = to.pod_ip, .remote_ip = q.daddr, .pod_port = to.pod_port, .remote_port = p.dest, .proto = proto};
   struct snat_val *fv = bpf_map_lookup_elem(&netdp_snat, &fk);
-  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &rv->pod_ip);
+  __u32 *veth = bpf_map_lookup_elem(&netdp_pod_veth, &to.pod_ip);
   if (!fv || fv->snat_port != p.source || !fresh(fv->seen, bpf_ktime_get_coarse_ns(), session_timeout(fv, proto, sc)) ||
-      !veth || *veth != rv->ifindex || !egress_allowed(rv->pod_ip, proto, p.dest, q.daddr) ||
-      egress_lapsed(rv->pod_ip))
+      !veth || *veth != to.ifindex || !egress_allowed(to.pod_ip, proto, p.dest, q.daddr) ||
+      egress_lapsed(to.pod_ip))
     goto stale;
-  __u32 snat_ip = daddr, pod_ip = rv->pod_ip;
-  __u64 ifindex = rv->ifindex;
+  __u32 snat_ip = daddr, pod_ip = to.pod_ip;
+  __u64 ifindex = to.ifindex;
   opaque64(ifindex);  // spilled across the helpers: keep it 64-bit (see egress_snat)
-  __u16 pod_port = rv->pod_port;
+  __u16 pod_port = to.pod_port;
   __u8 macs[2 * ETH_ALEN];
-  __builtin_memcpy(macs, rv->pod_mac, ETH_ALEN);
-  __builtin_memcpy(macs + ETH_ALEN, rv->host_mac, ETH_ALEN);
+  __builtin_memcpy(macs, to.pod_mac, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, to.host_mac, ETH_ALEN);
 
   if (icmp_error_to_pod(skb, snat_ip, p.source, pod_ip, pod_port, ports, q.check, macs)) goto err;
   count(C_IN_EGRESS_ICMP);

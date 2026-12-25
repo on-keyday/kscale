@@ -20,10 +20,24 @@ import (
 
 func openLog(t *testing.T, dir string) *egresslog.Log {
 	t.Helper()
-	l, warn, err := egresslog.Open(dir, egresslog.Options{MaxBytes: 1 << 20, Keep: time.Hour}, time.Now())
+	return openLogFor(t, dir, nil)
+}
+
+// openLogFor is openLog with a logger. The test does not end before the log's writer: the
+// test's directory cannot be removed while that writes.
+func openLogFor(t *testing.T, dir string, logger *slog.Logger) *egresslog.Log {
+	t.Helper()
+	l, warn, err := egresslog.Open(dir, egresslog.Options{MaxBytes: 1 << 20, Keep: time.Hour, Logger: logger}, time.Now())
 	if err != nil || warn != nil {
 		t.Fatal(err, warn)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := l.Flush(ctx); ctx.Err() != nil {
+			t.Error("the log's writer does not end:", err)
+		}
+	})
 	return l
 }
 
@@ -753,11 +767,7 @@ func TestDatapathDoesNotWaitForTheDisk(t *testing.T) {
 	d, _ := loadLoggedForTest(t)
 	st := &stopped{reached: make(chan struct{}, 1), resume: make(chan struct{})}
 	dir := t.TempDir()
-	log, _, err := egresslog.Open(dir, egresslog.Options{MaxBytes: 1 << 20, Keep: time.Hour,
-		Logger: slog.New(slog.NewTextHandler(st, nil))}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	log := openLogFor(t, dir, slog.New(slog.NewTextHandler(st, nil)))
 	web := egresslog.Owner{Container: "web", Sandbox: "a", PodIP: podIP, Ifindex: loIfindex, Boot: bootID()}
 	d.egressLog = log
 	log.SetOwners([]egresslog.Owner{web})
@@ -854,8 +864,11 @@ func TestReservationsOfAnotherLayout(t *testing.T) {
 	}
 	defer other.Close()
 	coll := d.coll
-	d.coll, d.frozen = nil, &ebpf.Collection{Maps: map[string]*ebpf.Map{"netdp_snat": coll.Maps["netdp_snat"], "netdp_snat_rev": other}}
-	defer func() { d.coll, d.frozen = coll, nil }()
+	defer func() { // the log's mark comes back in a goroutine that reads them
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.coll, d.frozen = coll, nil
+	}()
 	set := func(sandbox string, ifindex uint32) {
 		t.Helper()
 		d.mu.Lock()
@@ -864,10 +877,19 @@ func TestReservationsOfAnotherLayout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for range 2 { // each sync
-		set("new", loIfindex)
-		if got, _ := whoSent(t, d, p, time.Now()); got != "/+" {
-			t.Errorf("%q, want the session, nobody's", got)
+	for name, rev := range map[string]*ebpf.Map{"another size": other, "no pin": nil} {
+		pinned := &ebpf.Collection{Maps: map[string]*ebpf.Map{"netdp_snat": coll.Maps["netdp_snat"]}}
+		if rev != nil {
+			pinned.Maps["netdp_snat_rev"] = rev
+		}
+		d.mu.Lock()
+		d.coll, d.frozen = nil, pinned
+		d.mu.Unlock()
+		for range 2 { // each sync
+			set("new", loIfindex)
+			if got, _ := whoSent(t, d, p, time.Now()); got != "/+" {
+				t.Errorf("%s: %q, want the session, nobody's", name, got)
+			}
 		}
 	}
 	// This agent's object: the reservation says that it is the pod's.

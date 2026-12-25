@@ -27,7 +27,7 @@ metrics, as `ksdk_workload_netdp_<reason>_total`.
 | `out_no_flow` | an answer from one of its `ports` or `peer_ports` to a client that has not been heard of lately, or to a container made again since then under the same address | normal now and then, after a client went away |
 | `out_egress_expired` | a new connection to an address of a declared name whose DNS TTL has passed | the container keeps an old address: it must look the name up again |
 | `out_egress_lapsed` | allowed, but the control plane last confirmed the declarations longer ago than the container's `egress_max_age` | whether the node is connected, and its last push ([egress-max-age.md](egress-max-age.md)) |
-| `out_egress_full` | allowed, but there is no room for another session of the container, or no port is free | what opens so many connections, here or in the node's other containers ([egress-sessions.md](egress-sessions.md)) |
+| `out_egress_full` | allowed, but there is no room for another session of the container, or no port is free. Now and then a single packet of a connection that was idle for as long as its session lasts: another pod was taking its port at that moment | what opens so many connections, here or in the node's other containers ([egress-sessions.md](egress-sessions.md)) |
 | `xpeer_in_denied` | a packet from another node to a pod here that no `peer_ports` entry allows | the `peer_ports` of the container; the line has the sender's address |
 | `in_err`, `out_err` | the datapath failed to rewrite the packet | a bug: the addresses may be half rewritten |
 

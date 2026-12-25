@@ -270,9 +270,10 @@ func (d *Datapath) recordSNATIPLocked() {
 // a reservation goes. Even if it is the pod's own, that breaks nothing: the datapath
 // gives its next packet a new port in any case.
 //
-// When the reservations cannot be read (a pinned object of another layout, which runs on
-// until this agent's is loaded), all sessions stay, and the new owner is unsure: whose
-// of the pods that had the address a session is cannot be told.
+// When the reservations cannot be read (a pinned object of another layout, or without the
+// pin of their table, which runs on until this agent's is loaded), all sessions stay, and
+// the new owner is unsure: whose of the pods that had the address a session is cannot be
+// told.
 func (d *Datapath) recordOwnersLocked(owners []egresslog.Owner) error {
 	if d.egressLog == nil {
 		return nil
@@ -299,7 +300,7 @@ func (d *Datapath) recordOwnersLocked(owners []egresslog.Owner) error {
 				}
 			}
 		}
-		if rev := coll.Maps["netdp_snat_rev"]; rev != nil && sameSize[snatRevKey, snatRev](rev) != nil {
+		if rev := coll.Maps["netdp_snat_rev"]; rev == nil || sameSize[snatRevKey, snatRev](rev) != nil {
 			for i := range owners {
 				if _, ok := passed[owners[i].PodIP.As4()]; ok {
 					owners[i].Unsure = true

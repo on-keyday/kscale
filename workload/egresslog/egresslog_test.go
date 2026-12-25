@@ -25,11 +25,29 @@ func open(t *testing.T, dir string, opt Options) *Log {
 	if opt.Keep == 0 {
 		opt.Keep = 24 * time.Hour
 	}
-	l, warn, err := Open(dir, opt, t0)
-	if err != nil || warn != nil {
-		t.Fatal(err, warn)
+	l, warn := openAt(t, dir, opt, t0)
+	if warn != nil {
+		t.Fatal(warn)
 	}
 	return l
+}
+
+// openAt is Open for a test, which does not end before the log's writer: the test's
+// directory cannot be removed while that writes.
+func openAt(t *testing.T, dir string, opt Options, now time.Time) (l *Log, warn error) {
+	t.Helper()
+	l, warn, err := Open(dir, opt, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := l.Flush(ctx); ctx.Err() != nil {
+			t.Error("the log's writer does not end:", err)
+		}
+	})
+	return l, warn
 }
 
 // session is container's, on the SNAT port, from t0+first to t0+last.
@@ -200,10 +218,7 @@ func TestAdoptedTableIsAGap(t *testing.T) {
 func TestSinceIsNotInTheFuture(t *testing.T) {
 	dir := t.TempDir()
 	open(t, dir, Options{})
-	l, _, err := Open(dir, Options{MaxBytes: 1 << 20, Keep: time.Hour}, t0.Add(-time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
+	l, _ := openAt(t, dir, Options{MaxBytes: 1 << 20, Keep: time.Hour}, t0.Add(-time.Hour))
 	expect(t, l, 61000, -30*time.Minute, "")
 }
 
@@ -311,10 +326,7 @@ func TestExpireWithoutState(t *testing.T) {
 		t.Error("the segment is kept")
 	}
 	restore()
-	l, _, err := Open(dir, Options{MaxBytes: 1 << 20, Keep: time.Hour}, t0.Add(2*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
+	l, _ = openAt(t, dir, Options{MaxBytes: 1 << 20, Keep: time.Hour}, t0.Add(2*time.Hour))
 	expect(t, l, 61000, 0, "", "the record begins at")
 }
 
@@ -357,9 +369,9 @@ func TestDamagedFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l, warn, err := Open(dir, Options{MaxBytes: 1 << 20, Keep: time.Hour}, t0.Add(3*time.Minute))
-	if err != nil || warn == nil {
-		t.Fatalf("warn %v, err %v; want a warning", warn, err)
+	l, warn := openAt(t, dir, Options{MaxBytes: 1 << 20, Keep: time.Hour}, t0.Add(3*time.Minute))
+	if warn == nil {
+		t.Fatal("no warning")
 	}
 	expect(t, l, 61003, time.Second, "a", "a part of the record", "the record begins at 2026-01-02T03:03:00Z")
 }
