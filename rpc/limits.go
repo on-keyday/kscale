@@ -41,9 +41,22 @@ func (c *RPCManager) requestTimeout() time.Duration {
 	return DefaultRequestTimeout
 }
 
+// BodyTooLargeError reports a body the frame limit refuses, on either side. What
+// refused it is this side, not the peer: a request it will not send, a response it
+// will not read or build. A caller that decides whether to try again needs to tell it
+// from an RPCError, which is an answer that did come from the peer.
+type BodyTooLargeError struct {
+	What  string // "request" or "response"
+	Bytes uint64 // the length the limit refused
+}
+
+func (e *BodyTooLargeError) Error() string {
+	return fmt.Sprintf("rpc %s body of %d bytes exceeds the limit of %d", e.What, e.Bytes, wire.MAX_BODY_LEN)
+}
+
 // errBodyTooLarge reports a body the frame limit refuses, on either side.
 func errBodyTooLarge(what string, n uint64) error {
-	return fmt.Errorf("rpc %s body of %d bytes exceeds the limit of %d", what, n, wire.MAX_BODY_LEN)
+	return &BodyTooLargeError{What: what, Bytes: n}
 }
 
 func errNameTooLong(what string, n uint64) error {

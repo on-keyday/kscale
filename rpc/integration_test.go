@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -592,5 +594,56 @@ func TestCertificateService_DeleteRoundTrip(t *testing.T) {
 	}
 	if resp.CommonName != "example.com" {
 		t.Fatalf("expected response common_name example.com, got %q", resp.CommonName)
+	}
+}
+
+// mockWorkloadService answers only ApplyContainers; the rest comes from
+// UnimplementedWorkloadServiceServer. applied shows whether a request the client refused
+// before sending ever reached the agent.
+type mockWorkloadService struct {
+	pb.UnimplementedWorkloadServiceServer
+	applied atomic.Bool
+}
+
+func (s *mockWorkloadService) ApplyContainers(_ context.Context, _ *pb.WorkloadServiceApplyContainersRequest) (*wkt.Empty, error) {
+	s.applied.Store(true)
+	return &wkt.Empty{}, nil
+}
+
+// An ApplyContainers too big for the frame limit is refused by the client before it sends.
+// The call fails with the BodyTooLargeError, and it keeps that type up to the caller of
+// the generated client: it is not an answer from the agent (no RPCError), and the agent
+// never sees the request.
+func TestWorkloadService_ApplyContainersBodyOverLimit(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	clientT, serverT := mock.SetupClientServerEx(t, slog.LevelWarn)
+	mock.BackgroundIO(t, clientT, serverT)
+
+	mgr := rpc.NewRPCManager()
+	agent := &mockWorkloadService{}
+	pb.RegisterWorkloadServiceServer(mgr, agent)
+	runServerDispatch(t, t.Context(), mgr, serverT, logger)
+
+	client := pb.NewWorkloadServiceClient(rpc.NewTrsfStreamSource(clientT, logger))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	_, err := client.ApplyContainers(ctx, &pb.WorkloadServiceApplyContainersRequest{
+		Generation: 1,
+		Containers: []*pb.WorkloadServiceContainerSpec{{Name: "a", Image: strings.Repeat("i", int(framewire.MAX_BODY_LEN)+1)}},
+	})
+	var tooLarge *rpc.BodyTooLargeError
+	if !errors.As(err, &tooLarge) {
+		t.Fatalf("ApplyContainers err = %v (%T), want *rpc.BodyTooLargeError", err, err)
+	}
+	if tooLarge.What != "request" || tooLarge.Bytes <= framewire.MAX_BODY_LEN {
+		t.Errorf("got %+v, want the request over the frame limit", tooLarge)
+	}
+	var rpcErr *rpc.RPCError
+	if errors.As(err, &rpcErr) {
+		t.Errorf("%v is an RPCError, want a refusal of the bytes before they left", err)
+	}
+	if agent.applied.Load() {
+		t.Fatal("the agent answered ApplyContainers for a request that was never sent")
 	}
 }

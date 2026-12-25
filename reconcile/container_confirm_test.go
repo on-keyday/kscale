@@ -98,8 +98,9 @@ func (f flakyAgent) apply(_ context.Context, _ *peer.Peer, req *pb.WorkloadServi
 	return <-f.err
 }
 
-// A push that was lost on a connection that stays up is sent again; one that the agent
-// answered with an error is not (the agent has the set).
+// A push that was lost on a connection that stays up is sent again; one the agent
+// answered with an error is not (the agent has the set), nor one the frame limit refused
+// before it left (the same bytes are refused every time).
 func TestLostPushIsRepeated(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -111,7 +112,8 @@ func TestLostPushIsRepeated(t *testing.T) {
 		{"lost", errors.New("stream reset"), true},
 		{"cut short", &rpc.RPCError{Status: framewire.RPCStatus_DeadlineExceeded}, true},
 		{"answered", &rpc.RPCError{Status: framewire.RPCStatus_Unknown}, false},
-		{"too large", &rpc.RPCError{Status: framewire.RPCStatus_ResourceExhausted}, false},
+		{"refused by the node", &rpc.RPCError{Status: framewire.RPCStatus_ResourceExhausted}, false},
+		{"too large to send", &rpc.BodyTooLargeError{What: "request", Bytes: framewire.MAX_BODY_LEN + 1}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			agent := flakyAgent{confirmAgent{confirms: make(chan uint64, 1), answer: make(chan error, 1)}, make(chan uint64, 2), make(chan error, 2)}

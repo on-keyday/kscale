@@ -3,6 +3,7 @@ package rpc_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -265,6 +266,34 @@ func TestClient_NameOverLimit(t *testing.T) {
 	_, err := rpc.NewTrsfStreamSource(clientT, logger).Create(strings.Repeat("s", int(framewire.MAX_NAME_LEN)+1), limitMethod)
 	if err == nil || !strings.Contains(err.Error(), "exceeds the limit") {
 		t.Fatalf("Create err = %v, want the name limit", err)
+	}
+}
+
+// The client refuses to send a request body over the frame limit. The error names it
+// by type, not only by its text: this side refused the bytes, so they are not an answer
+// from the peer, and sending them again would refuse the same ones.
+func TestClient_SendBodyOverLimit(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	clientT, _ := mock.SetupClientServerEx(t, slog.LevelWarn)
+	raw, err := rpc.NewTrsfStreamSource(clientT, logger).Create(limitSvc, limitMethod)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	const over = framewire.MAX_BODY_LEN + 1
+	err = raw.SendMessage(t.Context(), make([]byte, int(over)))
+	var tooLarge *rpc.BodyTooLargeError
+	if !errors.As(err, &tooLarge) {
+		t.Fatalf("SendMessage err = %v, want a BodyTooLargeError", err)
+	}
+	if tooLarge.What != "request" || tooLarge.Bytes != over {
+		t.Errorf("got %+v, want the request of %d bytes", tooLarge, over)
+	}
+	if !strings.Contains(err.Error(), "exceeds the limit") {
+		t.Errorf("message %q does not name the limit", err.Error())
+	}
+	var rpcErr *rpc.RPCError
+	if errors.As(err, &rpcErr) {
+		t.Errorf("%v is an RPCError, want a refusal of this side's own", err)
 	}
 }
 

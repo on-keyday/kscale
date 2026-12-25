@@ -582,11 +582,18 @@ func sameSet(a, b *pb.WorkloadServiceApplyContainersRequest) bool {
 }
 
 // answered reports whether err is an answer that repeating the RPC would only bring
-// again: the agent has the request (Unknown: its handler failed), or refuses its size.
+// again: the agent has the request (Unknown: its handler failed), or refuses its size
+// (ResourceExhausted). It also covers a request the frame limit refused before it left
+// (BodyTooLargeError, from the client's own size check): nothing reached the agent, but
+// a repeat would send the same refused bytes, and only another set fits, which the next
+// change of a declaration pushes by itself.
 func answered(err error) bool {
 	var rpcErr *rpc.RPCError
-	return errors.As(err, &rpcErr) &&
-		(rpcErr.Status == framewire.RPCStatus_Unknown || rpcErr.Status == framewire.RPCStatus_ResourceExhausted)
+	if errors.As(err, &rpcErr) {
+		return rpcErr.Status == framewire.RPCStatus_Unknown || rpcErr.Status == framewire.RPCStatus_ResourceExhausted
+	}
+	var tooLarge *rpc.BodyTooLargeError
+	return errors.As(err, &tooLarge)
 }
 
 // confirmLoop tells every connected workload node, on each tick, that the set of its last
