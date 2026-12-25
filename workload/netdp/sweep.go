@@ -41,9 +41,7 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	defer d.mu.Unlock()
 	var st SweepStats
 	if d.egressLog != nil {
-		if err := d.egressLog.Expire(time.Now()); err != nil {
-			d.logger.Warn("netdp: egress log", "error", err)
-		}
+		d.egressLog.Expire(time.Now())
 	}
 	d.reserveSNATPortsLocked(d.runningLocked())
 	if d.coll == nil {

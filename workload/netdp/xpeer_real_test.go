@@ -38,10 +38,10 @@ import (
 // runs it in a privileged container.
 func TestXPeerRealFullSize(t *testing.T) {
 	if _, err := os.Stat(objPath); err != nil {
-		t.Skipf("%s not built", objPath)
+		cannotRun(t, "%s not built", objPath)
 	}
 	if _, err := os.Stat(podnet.BPFFSRoot); err != nil {
-		t.Skipf("no %s: %v", podnet.BPFFSRoot, err)
+		cannotRun(t, "no %s: %v", podnet.BPFFSRoot, err)
 	}
 	runtime.LockOSThread()
 	orig, err := netns.Get()
@@ -52,7 +52,7 @@ func TestXPeerRealFullSize(t *testing.T) {
 	if err != nil {
 		runtime.UnlockOSThread()
 		orig.Close()
-		t.Skipf("needs CAP_SYS_ADMIN for a netns: %v", err)
+		cannotRun(t, "needs CAP_SYS_ADMIN for a netns: %v", err)
 	}
 	nodeB, err := netns.New()
 	if err != nil {
@@ -150,7 +150,7 @@ func TestXPeerRealFullSize(t *testing.T) {
 			d = New(nil)
 			if err := d.LoadObject(objPath); err != nil {
 				if errors.Is(err, os.ErrPermission) {
-					t.Skipf("needs CAP_BPF: %v", err)
+					cannotRun(t, "needs CAP_BPF: %v", err)
 				}
 				t.Fatal(err)
 			}

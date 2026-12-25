@@ -74,10 +74,10 @@ func (l *wgLab) enter(ns netns.NsHandle, f func()) {
 func newWGLab(t *testing.T) *wgLab {
 	t.Helper()
 	if _, err := os.Stat(objPath); err != nil {
-		t.Skipf("%s not built", objPath)
+		cannotRun(t, "%s not built", objPath)
 	}
 	if _, err := os.Stat(podnet.BPFFSRoot); err != nil {
-		t.Skipf("no %s: %v", podnet.BPFFSRoot, err)
+		cannotRun(t, "no %s: %v", podnet.BPFFSRoot, err)
 	}
 	must := func(err error) {
 		t.Helper()
@@ -95,7 +95,7 @@ func newWGLab(t *testing.T) *wgLab {
 		ns, err := netns.New()
 		if err != nil {
 			_ = netns.Set(l.orig)
-			t.Skipf("needs CAP_SYS_ADMIN for a netns: %v", err)
+			cannotRun(t, "needs CAP_SYS_ADMIN for a netns: %v", err)
 		}
 		t.Cleanup(func() { ns.Close() })
 		return ns
@@ -158,7 +158,7 @@ func newWGLab(t *testing.T) *wgLab {
 	start := func(node netns.NsHandle, d *Datapath, eps []workload.Endpoint) {
 		if err := d.LoadObject(objPath); err != nil {
 			if ve := new(ebpf.VerifierError); errors.Is(err, os.ErrPermission) && !errors.As(err, &ve) {
-				t.Skipf("needs CAP_BPF: %v", err)
+				cannotRun(t, "needs CAP_BPF: %v", err)
 			}
 			t.Fatal(err)
 		}

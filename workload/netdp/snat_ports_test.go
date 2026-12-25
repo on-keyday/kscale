@@ -67,7 +67,7 @@ func portsNetns(t *testing.T) netns.NsHandle {
 	runtime.LockOSThread()
 	ns, err := netns.New()
 	if err != nil {
-		t.Skipf("needs CAP_SYS_ADMIN for a netns: %v", err)
+		cannotRun(t, "needs CAP_SYS_ADMIN for a netns: %v", err)
 	}
 	t.Cleanup(func() { ns.Close() })
 	lo, err := netlink.LinkByName("lo")

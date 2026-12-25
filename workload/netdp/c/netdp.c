@@ -227,7 +227,7 @@ enum counter {
   C_OUT_DENIED,     // anything else the pod sent (dropped)
   C_OUT_NO_FLOW,    // from a VIP or peer port, but to no client or dialler heard of recently (dropped)
   C_OUT_EGRESS,     // a pod's own outbound packet, SNATed to the node + redirected out
-  C_OUT_EGRESS_FULL,  // allowed, but no free SNAT port or no room for a new session (dropped)
+  C_OUT_EGRESS_FULL,  // allowed, but no free SNAT port, or another pod just took it, or no room for a new session (dropped)
   C_IN_EGRESS,      // a reply to an egress session, DNATed + redirected into the pod
   C_IN_EGRESS_STALE,  // to a reserved SNAT port whose session expired or moved (left alone)
   C_PEER_OUT,       // a pod's packet to a peer port of another pod, DNATed + redirected into it
@@ -1343,6 +1343,55 @@ static __always_inline int egress_lapsed(__u32 pod_ip) {
   return at == 0 || bpf_ktime_get_boot_ns() - at >= limit;
 }
 
+// snat_over reports whether the session v (NULL: gone) no longer needs the
+// SNAT port that it had.
+static __always_inline int snat_over(struct snat_val *v, struct snat_rev_key *rk, struct snat_cfg *sc, __u64 now) {
+  return !v || v->snat_port != rk->snat_port || !fresh(v->seen, now, session_timeout(v, rk->proto, sc));
+}
+
+// snat_take gives the reservation rk, which is another session's, to rv if that session is
+// over, and returns 1 then. See snat_alloc for when it may.
+//
+// Of the CPUs that take one over, the one that sets its ifindex to 0 has it. The session
+// may begin again, or be recorded, at that very moment. So who takes a reservation looks
+// at its session after that, and who writes a session looks at its reservation after that
+// (egress_snat): one of the two sees the other, as both write with an atomic operation
+// that fetches, which is a full barrier. The reservation is rewritten in place: were it
+// replaced, the kernel could use the old element for another one while a CPU still
+// looks at it. The agent's sweep deletes some, so that is checked too.
+//
+// Not inlined: its stack frame is needed only here.
+static __noinline int snat_take(struct snat_rev_key *rk, struct snat_rev *rv, __u64 now) {
+  __u32 zero = 0;
+  struct snat_cfg *sc = bpf_map_lookup_elem(&netdp_snat_cfg, &zero);
+  struct snat_rev *old = bpf_map_lookup_elem(&netdp_snat_rev, rk);
+  if (!sc || !old) return 0;
+  __u32 veth = old->ifindex;
+  if (!veth) return 0;  // another CPU is taking it
+  struct snat_key ok = {.pod_ip = old->pod_ip,
+                        .remote_ip = rk->remote_ip,
+                        .pod_port = old->pod_port,
+                        .remote_port = rk->remote_port,
+                        .proto = rk->proto};
+  struct snat_val *ov = bpf_map_lookup_elem(&netdp_snat, &ok);
+  if (!ov || !snat_over(ov, rk, sc, now)) return 0;
+  if (__sync_val_compare_and_swap(&old->ifindex, veth, 0) != veth) return 0;
+  struct snat_rev *mine = bpf_map_lookup_elem(&netdp_snat_rev, rk);
+  if (mine && !mine->ifindex && mine->pod_ip == ok.pod_ip && mine->pod_port == ok.pod_port) {
+    ov = bpf_map_lookup_elem(&netdp_snat, &ok);
+    if (snat_over(ov, rk, sc, now)) {
+      mine->pod_ip = rv->pod_ip;
+      mine->pod_port = rv->pod_port;
+      __builtin_memcpy(mine->pod_mac, rv->pod_mac, ETH_ALEN);
+      __builtin_memcpy(mine->host_mac, rv->host_mac, ETH_ALEN);
+      __sync_lock_test_and_set(&mine->ifindex, rv->ifindex);  // last: until then it is nobody's
+      return 1;
+    }
+  }
+  __sync_val_compare_and_swap(&old->ifindex, 0, veth);  // give it back
+  return 0;
+}
+
 // snat_alloc reserves a SNAT port for a new session in netdp_snat_rev: rk is the
 // reply's key without the port (snat_port is set on success), rv the session.
 // A port already reserved for the same remote endpoint is taken over only when
@@ -1385,19 +1434,15 @@ static __always_inline int snat_alloc(struct snat_rev_key *rk, struct snat_rev *
     if (!range) continue;
     rk->snat_port = bpf_htons((__u16)((i < SNAT_TRIES ? lo : lo2) + (start + i) % range));
     if (bpf_map_update_elem(&netdp_snat_rev, rk, rv, BPF_NOEXIST) == 0) return 0;
-    struct snat_rev *old = bpf_map_lookup_elem(&netdp_snat_rev, rk);
-    if (!old) continue;
-    struct snat_key ok = {.pod_ip = old->pod_ip,
-                          .remote_ip = rk->remote_ip,
-                          .pod_port = old->pod_port,
-                          .remote_port = rk->remote_port,
-                          .proto = rk->proto};
-    struct snat_val *ov = bpf_map_lookup_elem(&netdp_snat, &ok);
-    if (!ov) continue;
-    if (ov->snat_port == rk->snat_port && fresh(ov->seen, now, session_timeout(ov, rk->proto, sc))) continue;
-    if (bpf_map_update_elem(&netdp_snat_rev, rk, rv, BPF_EXIST) == 0) return 0;
+    if (snat_take(rk, rv, now)) return 0;
   }
   return -1;
+}
+
+// snat_reserved reports whether the reservation rk is the one of this pod's port.
+static __always_inline int snat_reserved(struct snat_rev_key *rk, __u32 pod_ip, __u16 pod_port, __u32 ifindex) {
+  struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, rk);
+  return rv && rv->pod_ip == pod_ip && rv->pod_port == pod_port && rv->ifindex == ifindex;
 }
 
 #define SNAT_NO_ROOM 0
@@ -1493,10 +1538,9 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
     nv.moved = 1;
     nv.created = fv->created;
     rk.snat_port = fv->snat_port;
-    struct snat_rev *rv = bpf_map_lookup_elem(&netdp_snat_rev, &rk);
     // The port is still this session's (a taken-over reservation, or a pod
     // made again on another veth, gets a new session).
-    int ours = rv && rv->pod_ip == pod_ip && rv->pod_port == pod_port && rv->ifindex == skb->ifindex;
+    int ours = snat_reserved(&rk, pod_ip, pod_port, skb->ifindex);
     if (ours && !live) {
       nv.snat_port = fv->snat_port;
       nv.moved = fv->moved;
@@ -1505,7 +1549,11 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
       snat_port = fv->snat_port;
       // Past the TTL, a session nobody has answered runs out: kept alive, it
       // would be a new connection held in reserve.
-      if (now - fv->seen > FLOW_REFRESH_NS && !(allowed == EGRESS_EXPIRED && fv->state == SNAT_NEW)) fv->seen = now;
+      if (now - fv->seen > FLOW_REFRESH_NS && !(allowed == EGRESS_EXPIRED && fv->state == SNAT_NEW)) {
+        __sync_lock_test_and_set(&fv->seen, now);
+        // It may have expired for another CPU, which takes the port (snat_take).
+        if (!snat_reserved(&rk, pod_ip, pod_port, skb->ifindex)) return DROP(C_OUT_EGRESS_FULL);
+      }
       // A pure SYN on a closing session is a new connection on the same
       // 4-tuple: it waits for its own reply again.
       if (pure_syn && fv->state == SNAT_CLOSING) fv->state = SNAT_NEW;
@@ -1541,16 +1589,20 @@ static __noinline int egress_snat(struct __sk_buff *skb) {
     }
     if (bpf_map_update_elem(&netdp_snat, &fk, &nv, replaces ? BPF_ANY : BPF_NOEXIST)) {
       // Give the port back.
-      bpf_map_delete_elem(&netdp_snat_rev, &rk);
+      if (snat_reserved(&rk, pod_ip, pod_port, skb->ifindex)) bpf_map_delete_elem(&netdp_snat_rev, &rk);
       if (replaces) return DROP(C_OUT_EGRESS_FULL);
-      // Another CPU has just begun the same session, whose port this packet
-      // takes too: a second port would be in no record. Else netdp_snat is full.
-      fv = bpf_map_lookup_elem(&netdp_snat, &fk);
-      if (!fv) return DROP(C_OUT_EGRESS_FULL);
-      snat_port = fv->snat_port;
     } else if (!replaces) {
       snat_opened(pod_ip, room);
     }
+    // Another CPU may have begun the same session, whose port this packet takes too: a
+    // second port would be in no record. None: netdp_snat is full.
+    fv = bpf_map_lookup_elem(&netdp_snat, &fk);
+    if (!fv) return DROP(C_OUT_EGRESS_FULL);
+    snat_port = rk.snat_port = fv->snat_port;
+    // Another CPU may have taken the port since this one looked (snat_take). The packet
+    // is dropped then, and the pod's next one gets another port.
+    __sync_lock_test_and_set(&fv->seen, now);
+    if (!snat_reserved(&rk, pod_ip, pod_port, skb->ifindex)) return DROP(C_OUT_EGRESS_FULL);
   }
 
   if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, pod_ip, snat_ip, sizeof(snat_ip))) goto err;

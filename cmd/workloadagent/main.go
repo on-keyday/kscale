@@ -299,6 +299,7 @@ func main() {
 		},
 	}, logger); err != nil && ctx.Err() == nil {
 		logger.Error("workloadagent exited", "error", err)
+		dp.Close() // writes the egress log to its end; a deferred call does not run
 		os.Exit(1)
 	}
 }
@@ -312,6 +313,7 @@ func openEgressLog(dir, dataDir string, opt egresslog.Options, logger *slog.Logg
 	case "":
 		dir = filepath.Join(dataDir, "egress_log")
 	}
+	opt.Logger = logger
 	l, warn, err := egresslog.Open(dir, opt, time.Now())
 	if err != nil {
 		logger.Error("workloadagent: egress sessions are not recorded", "dir", dir, "error", err)

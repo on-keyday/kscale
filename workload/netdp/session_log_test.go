@@ -3,6 +3,7 @@ package netdp
 import (
 	"context"
 	"encoding/binary"
+	"log/slog"
 	"net/netip"
 	"os"
 	"strings"
@@ -46,6 +47,22 @@ func whoSent(t *testing.T, d *Datapath, port uint16, at time.Time) (string, []st
 		names = append(names, n)
 	}
 	return strings.Join(names, " "), r.Unknown
+}
+
+// saved waits until the log has written what it can and recordMark is back, if it may be.
+func saved(t *testing.T, d *Datapath) {
+	t.Helper()
+	for range 1000 {
+		_ = d.egressLog.Flush(context.Background())
+		d.mu.Lock()
+		awaiting := d.awaiting
+		d.mu.Unlock()
+		if !awaiting {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the log does not come to rest")
 }
 
 // settle passes more than a tick of snatVal.Created and flowRefresh, so that the times
@@ -108,6 +125,7 @@ func TestEgressOwnerAcrossPodIPReuse(t *testing.T) {
 			if err := d.SetEndpoints([]workload.Endpoint{ep}); err != nil {
 				t.Fatal(err)
 			}
+			saved(t, d)
 			if n := countEntries(t, d, "netdp_snat"); n != 1 { // recordMark
 				t.Errorf("%d entries left, want the mark alone", n)
 			}
@@ -158,6 +176,9 @@ func TestEgressOwnerAcrossPodIPReuse(t *testing.T) {
 			if err := d.BindInterface("nic0"); err != nil {
 				t.Fatal(err)
 			}
+			if got, unknown := whoSent(t, d, portB, atB); got != "" || len(unknown) != 1 || !strings.Contains(unknown[0], "(1 known to be)") {
+				t.Errorf("before an object is loaded: %q, unknown %q", got, unknown)
+			}
 			if err := d.LoadObject(objPath); err != nil {
 				t.Fatal(err)
 			}
@@ -180,15 +201,14 @@ func loadLoggedForTest(t *testing.T) (d *Datapath, dir string) {
 	d = loadEgressForTest(t)
 	dir = t.TempDir()
 	d.egressLog = openLog(t, dir)
-	if err := d.egressLog.SetOwners([]egresslog.Owner{
+	d.egressLog.SetOwners([]egresslog.Owner{
 		{Container: "web", Sandbox: "a", PodIP: podIP, Ifindex: loIfindex, Boot: bootID()},
 		{Container: "other", Sandbox: "c", PodIP: podIP3, Ifindex: loIfindex, Boot: bootID()},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if _, err := d.SweepSNAT(); err != nil {
 		t.Fatal(err)
 	}
+	saved(t, d)
 	settle()
 	return d, dir
 }
@@ -295,6 +315,7 @@ func TestEgressSessionNotWritten(t *testing.T) {
 	if st, err := d.SweepSNAT(); err != nil || st.Expired != 1 {
 		t.Fatalf("sweep: %+v, %v", st, err)
 	}
+	saved(t, d)
 	if got, unknown := whoSent(t, d, p, at); got != "" || len(unknown) != 1 || !strings.Contains(unknown[0], "web could not be written") {
 		t.Errorf("%q, unknown %q", got, unknown)
 	}
@@ -350,6 +371,7 @@ func TestEgressSessionsRecordedBeforeTheyGo(t *testing.T) {
 			if d.snat.SNATIP != [4]byte{192, 0, 2, 77} {
 				t.Fatalf("the SNAT address is %v", d.snat.SNATIP)
 			}
+			saved(t, d)
 			if n := countEntries(t, d, "netdp_snat"); n != 1 { // recordMark
 				t.Errorf("%d entries left, want the mark alone", n)
 			}
@@ -390,6 +412,7 @@ func TestFirstSessionOfNewAddressStays(t *testing.T) {
 	}
 	p := sendFrom(t, d, loIfindex, podIP3, 40002)
 	d.recordSNATIPLocked()
+	saved(t, d)
 	if n := countEntries(t, d, "netdp_snat"); n != 2 { // and recordMark
 		t.Errorf("%d entries left, want the new address's session and the mark", n)
 	}
@@ -539,6 +562,7 @@ func TestPodReplacedWhileNotRecorded(t *testing.T) {
 				t.Fatal(err)
 			}
 			set(d, epB, other)
+			saved(t, d)
 			if n := countEntries(t, d, "netdp_snat"); n != 3 { // B's, the other pod's, recordMark
 				t.Errorf("%d entries, want 3", n)
 			}
@@ -601,6 +625,7 @@ func TestGapNotSavedBeforeRestart(t *testing.T) {
 		if _, err := d.SweepSNAT(); err != nil {
 			t.Fatal(err)
 		}
+		saved(t, d)
 	}
 	if n := d.egressLog.Lost(); n != 1 {
 		t.Errorf("Lost = %d, want 1", n)
@@ -656,9 +681,7 @@ func TestNewTableWithoutState(t *testing.T) {
 // An ifindex of another boot names no pod of this one.
 func TestOwnerOfAnotherBoot(t *testing.T) {
 	d, _ := loadLoggedForTest(t)
-	if err := d.egressLog.SetOwners([]egresslog.Owner{{Container: "old", Sandbox: "z", PodIP: podIP, Ifindex: loIfindex, Boot: "another"}}); err != nil {
-		t.Fatal(err)
-	}
+	d.egressLog.SetOwners([]egresslog.Owner{{Container: "old", Sandbox: "z", PodIP: podIP, Ifindex: loIfindex, Boot: "another"}})
 	_, p := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40001, 443, 0x02, false))
 	if got, _ := whoSent(t, d, p, time.Now()); got != "/+" {
 		t.Errorf("%q, want nobody's", got)
@@ -706,5 +729,153 @@ func TestSessionAge(t *testing.T) {
 		if got, ok := sessionAge(snatVal{Created: c.created}, now); ok != c.ok || ok && got != c.want+clockLag {
 			t.Errorf("created %d: %v, %v; want %v, %v", c.created, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+// stopped is a writer of a log's messages that does not return until it is closed.
+type stopped struct {
+	reached chan struct{}
+	resume  chan struct{}
+}
+
+func (s *stopped) Write(b []byte) (int, error) {
+	select {
+	case s.reached <- struct{}{}:
+	default:
+	}
+	<-s.resume
+	return len(b), nil
+}
+
+// The disk stands still: the sweep and the sync go on, whose the sessions were is still
+// known, and an agent that dies then leaves a gap, not a wrong answer.
+func TestDatapathDoesNotWaitForTheDisk(t *testing.T) {
+	d, _ := loadLoggedForTest(t)
+	st := &stopped{reached: make(chan struct{}, 1), resume: make(chan struct{})}
+	dir := t.TempDir()
+	log, _, err := egresslog.Open(dir, egresslog.Options{MaxBytes: 1 << 20, Keep: time.Hour,
+		Logger: slog.New(slog.NewTextHandler(st, nil))}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := egresslog.Owner{Container: "web", Sandbox: "a", PodIP: podIP, Ifindex: loIfindex, Boot: bootID()}
+	d.egressLog = log
+	log.SetOwners([]egresslog.Owner{web})
+	if _, err := d.SweepSNAT(); err != nil {
+		t.Fatal(err)
+	}
+	saved(t, d)
+	marked := func() bool {
+		var v snatVal
+		return d.coll.Maps["netdp_snat"].Lookup(recordMark, &v) == nil
+	}
+	if !marked() {
+		t.Fatal("no mark although all is written")
+	}
+	settle()
+	p := sendFrom(t, d, loIfindex, podIP, 40001)
+	at := time.Now()
+	settle()
+
+	// The writer fails once, and does not come back from saying so.
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	log.Checkpoint(time.Now(), 1, at.Add(-time.Second))
+	<-st.reached
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		d.mu.Lock()
+		err := d.recordOwnersLocked([]egresslog.Owner{{Container: "db", Sandbox: "b", PodIP: podIP, Ifindex: 9999, Boot: bootID()}})
+		d.mu.Unlock()
+		if _, sweepErr := d.SweepSNAT(); err == nil {
+			err = sweepErr
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the datapath waits for the disk")
+	}
+	if marked() {
+		t.Error("the mark is there although a session is not written")
+	}
+	if got, unknown := whoSent(t, d, p, at); got != "web/a" || len(unknown) != 0 {
+		t.Errorf("not written yet: %q, unknown %q", got, unknown)
+	}
+
+	// The next agent, if this one died now.
+	died := t.TempDir()
+	if err := os.CopyFS(died, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(died+"/state.json", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := New(nil, WithEgressLog(openLog(t, died)))
+	next.coll = d.coll
+	next.mu.Lock()
+	next.useTableLocked(next.coll, true)
+	next.mu.Unlock()
+	if got, unknown := whoSent(t, next, p, at); got != "" || len(unknown) != 1 || !strings.Contains(unknown[0], "could not save") {
+		t.Errorf("the next agent: %q, unknown %q", got, unknown)
+	}
+	saved(t, next)
+	if err := d.coll.Maps["netdp_snat"].Delete(recordMark); err != nil { // it put the mark back
+		t.Fatal(err)
+	}
+
+	close(st.resume)
+	saved(t, d)
+	if !marked() {
+		t.Error("no mark after all is written")
+	}
+	if got, unknown := whoSent(t, d, p, at); got != "web/a" || len(unknown) != 0 {
+		t.Errorf("written: %q, unknown %q", got, unknown)
+	}
+}
+
+// A pinned object of another layout runs on: the pod's sessions stay, and are given to
+// nobody by name, as it cannot be told whether they are of an earlier pod.
+func TestReservationsOfAnotherLayout(t *testing.T) {
+	d, _ := loadLoggedForTest(t)
+	p := sendFrom(t, d, loIfindex, podIP, 40001)
+	other, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 16, ValueSize: 32, MaxEntries: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	coll := d.coll
+	d.coll, d.frozen = nil, &ebpf.Collection{Maps: map[string]*ebpf.Map{"netdp_snat": coll.Maps["netdp_snat"], "netdp_snat_rev": other}}
+	defer func() { d.coll, d.frozen = coll, nil }()
+	set := func(sandbox string, ifindex uint32) {
+		t.Helper()
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if err := d.recordOwnersLocked([]egresslog.Owner{{Container: "web", Sandbox: sandbox, PodIP: podIP, Ifindex: ifindex, Boot: bootID()}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 { // each sync
+		set("new", loIfindex)
+		if got, _ := whoSent(t, d, p, time.Now()); got != "/+" {
+			t.Errorf("%q, want the session, nobody's", got)
+		}
+	}
+	// This agent's object: the reservation says that it is the pod's.
+	d.mu.Lock()
+	d.coll, d.frozen = coll, nil
+	d.mu.Unlock()
+	set("new", loIfindex)
+	if got, _ := whoSent(t, d, p, time.Now()); got != "web/new+" {
+		t.Errorf("%q, want the pod's", got)
 	}
 }

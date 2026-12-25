@@ -6,6 +6,12 @@
 // line for each session that is over, and state.json. The sessions that are not
 // over are the caller's (netdp's session table). What is known to be missing is
 // kept too, so that Find can tell "nobody" from "not known".
+//
+// The files are written by a goroutine of the Log's own: no method but Open, Find and
+// Flush waits for the disk. Until the sessions, the gaps and the owners are in the files,
+// Behind says so. It does not for the table and the address: the node may stop for
+// good between the first sessions of a table and the first state that names it. If the
+// state named no table before, the next process does not see that they are lost.
 package egresslog
 
 import (
@@ -17,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/netip"
 	"os"
@@ -70,6 +77,8 @@ type Options struct {
 	Keep time.Duration
 	// SegmentBytes is the size at which a segment is full (0: 1 MiB).
 	SegmentBytes int64
+	// Logger is told of what could not be written (nil: nobody).
+	Logger *slog.Logger
 }
 
 const (
@@ -84,6 +93,9 @@ const (
 	blockBytes = 4096
 	// maxFound bounds what Find returns.
 	maxFound = 500
+	// maxPending bounds the sessions that wait for the disk, about 250 bytes each: twice
+	// netdp's session table, all of which can be over at once.
+	maxPending = 2 * 65536
 )
 
 // Gap is a time in which sessions may have been that are not recorded.
@@ -98,18 +110,31 @@ type state struct {
 	Version int `json:"version"`
 	// Since is the start of the record: nothing before it is known.
 	Since time.Time `json:"since"`
-	// Table is the session table in use (""; none), and Checkpoint when it was
-	// last seen, with Open sessions, the oldest from Oldest (zero: not known).
-	Table      string    `json:"table"`
-	Checkpoint time.Time `json:"checkpoint"`
-	Open       int       `json:"open"`
-	Oldest     time.Time `json:"oldest"`
+	table
 	// Addrs are the addresses the sessions leave from: now, and before.
 	Addrs  []netip.Addr         `json:"addrs"`
 	Owners map[netip.Addr]Owner `json:"owners"` // by pod IP, the last one each
 	Gaps   []Gap                `json:"gaps"`
 	// Removed is until when each container's sessions were removed to make room.
 	Removed map[string]time.Time `json:"removed"`
+}
+
+// table is the session table in use (Table ""; none), and Checkpoint when it was last
+// seen, with Open sessions, the oldest from Oldest (zero: not known).
+type table struct {
+	Table      string    `json:"table"`
+	Checkpoint time.Time `json:"checkpoint"`
+	Open       int       `json:"open"`
+	Oldest     time.Time `json:"oldest"`
+}
+
+// gap is what is missing when the table is gone unrecorded by the time now.
+func (t *table) gap(now time.Time) Gap {
+	g := Gap{From: t.Checkpoint, To: now, Lost: t.Open, Cause: "the node restarted, or its sessions were lost with the datapath"}
+	if t.Open > 0 && t.Oldest.Before(g.From) {
+		g.From = t.Oldest
+	}
+	return g
 }
 
 type segment struct {
@@ -153,14 +178,29 @@ type Log struct {
 	dir string
 	opt Options
 
+	// mu is not held while a file is read or written.
 	mu   sync.Mutex
 	st   state
-	segs []*segment          // the oldest first
-	cur  map[header]*segment // those that take more
-	seq  int
+	segs []*segment // the oldest first
 	lost uint64
-	// behind: the state file lacks a gap or an owner.
-	behind bool
+	// pending are the sessions that wait to be written, the last from the time at, and
+	// writing those that the writer has taken and not written yet.
+	pending []Session
+	at      time.Time
+	writing map[header][]Session
+	expire  time.Time // Expire was called with it (zero: done)
+	// changed counts the gaps and owners that the state file must have, saved is up to
+	// which it has them, and savedTable the table it has.
+	changed, saved uint64
+	savedTable     table
+	// dirty: there is something to write. idle is closed when the writer ends (nil: none runs).
+	dirty bool
+	idle  chan struct{}
+	err   error // of the writer's last pass
+
+	// The writer's own. It alone changes segs and what they point at, with mu.
+	cur map[header]*segment // those that take more
+	seq int
 	// stubs are the files of removed segments, cut to their header, whose removal is
 	// not in the state file.
 	stubs []string
@@ -215,7 +255,7 @@ func Open(dir string, opt Options, now time.Time) (l *Log, warn, err error) {
 		s := &segment{name: e.Name(), size: info.Size(), last: info.ModTime()}
 		// Without a header it is still counted, and Find reports it.
 		if l.scan(s, func(h header) bool { s.head = h; return false }, nil) == nil && s.size == s.head.size() {
-			// makeRoomLocked could not save that it removed the sessions.
+			// makeRoom could not save that it removed the sessions.
 			if s.last.After(l.st.Removed[s.head.Container]) {
 				l.st.Removed[s.head.Container] = s.last
 			}
@@ -224,7 +264,7 @@ func Open(dir string, opt Options, now time.Time) (l *Log, warn, err error) {
 		}
 		l.segs = append(l.segs, s)
 	}
-	return l, warn, l.saveLocked()
+	return l, warn, l.save()
 }
 
 func (l *Log) readState(path string) error {
@@ -247,16 +287,96 @@ func (l *Log) readState(path string) error {
 	return nil
 }
 
-func (l *Log) saveLocked() error {
-	l.st.Version = stateVersion
-	b, err := json.Marshal(&l.st)
+// wakeLocked has the writer write what there is, or try again what it could not.
+func (l *Log) wakeLocked() {
+	l.dirty = true
+	if l.idle == nil {
+		l.idle = make(chan struct{})
+		go l.write()
+	}
+}
+
+// write is the writer: it runs until there is nothing to write. What fails is not
+// tried again before the next change.
+func (l *Log) write() {
+	for {
+		l.mu.Lock()
+		if !l.dirty {
+			close(l.idle)
+			l.idle = nil
+			l.mu.Unlock()
+			return
+		}
+		l.dirty = false
+		for _, s := range l.pending {
+			h := header{Container: s.Owner.Container, Sandbox: s.Owner.Sandbox, PodIP: s.Owner.PodIP, Addr: s.Addr}
+			if l.writing == nil {
+				l.writing = map[header][]Session{}
+			}
+			l.writing[h] = append(l.writing[h], s)
+		}
+		l.pending = nil
+		headers, at, expire := slices.Collect(maps.Keys(l.writing)), l.at, l.expire
+		l.expire = time.Time{}
+		l.mu.Unlock()
+
+		var errs []error
+		if !expire.IsZero() {
+			errs = append(errs, l.expireSegments(expire))
+		}
+		for _, h := range headers {
+			errs = append(errs, l.writeSessions(h, at))
+		}
+		errs = append(errs, l.makeRoom(), l.save())
+		err := errors.Join(errs...)
+		if err != nil && l.opt.Logger != nil {
+			l.opt.Logger.Warn("egress log: not all is written", "error", err)
+		}
+		l.mu.Lock()
+		l.err = err
+		l.mu.Unlock()
+	}
+}
+
+// Flush waits until the writer has nothing left to do, and returns what it could not
+// do in its last pass.
+func (l *Log) Flush(ctx context.Context) error {
+	for {
+		l.mu.Lock()
+		idle, err := l.idle, l.err
+		l.mu.Unlock()
+		if idle == nil {
+			return err
+		}
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// save writes the state file. While sessions wait to be written it keeps the table as it
+// was: a later one no longer counts them as open, and should they be lost, the next
+// process would not know of them.
+func (l *Log) save() error {
+	l.mu.Lock()
+	st, changed := l.st, l.changed
+	st.Version = stateVersion
+	if len(l.pending)+len(l.writing) > 0 {
+		st.table = l.savedTable
+	}
+	b, err := json.Marshal(&st)
+	l.mu.Unlock()
 	if err == nil {
 		err = privfile.WriteDurable(filepath.Join(l.dir, stateFile), b, 0o600)
 	}
 	if err != nil {
 		return fmt.Errorf("egress log: state: %w", err)
 	}
-	l.behind = false
+	l.mu.Lock()
+	l.saved, l.savedTable = changed, st.table
+	l.mu.Unlock()
 	l.stubs = slices.DeleteFunc(l.stubs, func(name string) bool {
 		err := os.Remove(filepath.Join(l.dir, name))
 		return err == nil || errors.Is(err, os.ErrNotExist)
@@ -264,12 +384,12 @@ func (l *Log) saveLocked() error {
 	return nil
 }
 
-// Behind: the log could not save that sessions are missing, or whose a pod IP is.
-// If the process ends now, the next one does not know.
+// Behind: the files lack sessions that are over, or that some are missing, or whose a
+// pod IP is. If the process ends now, the next one does not know.
 func (l *Log) Behind() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.behind
+	return len(l.pending)+len(l.writing) > 0 || l.changed > l.saved
 }
 
 // Lost is how many sessions are known to be missing from the record since the
@@ -285,7 +405,7 @@ func (l *Log) Lost() uint64 {
 
 func (l *Log) gapLocked(g Gap) {
 	l.lost += uint64(g.Lost)
-	l.behind = true
+	l.changed++
 	l.st.Gaps = append(l.st.Gaps, g)
 	if n := len(l.st.Gaps); n > maxGaps {
 		a, b := l.st.Gaps[0], l.st.Gaps[1]
@@ -321,17 +441,14 @@ func (l *Log) UseTable(id string, intact, adopted bool, now time.Time) {
 		}
 	}
 	if l.st.Table != "" || adopted && !intact && !l.st.Checkpoint.IsZero() {
-		g := Gap{From: l.st.Checkpoint, To: now, Lost: l.st.Open, Cause: "the node restarted, or its sessions were lost with the datapath"}
+		g := l.st.gap(now)
 		if l.st.Table == id || l.st.Table == "" {
 			g.Lost, g.Cause = 0, "an agent ran that did not record them, or could not save what it knew"
 		}
-		if l.st.Open > 0 && l.st.Oldest.Before(g.From) {
-			g.From = l.st.Oldest
-		}
 		l.gapLocked(g)
 	}
-	l.st.Table, l.st.Checkpoint, l.st.Open, l.st.Oldest = id, now, 0, time.Time{}
-	_ = l.saveLocked() // the next Checkpoint reports a failure
+	l.st.table = table{Table: id, Checkpoint: now}
+	l.wakeLocked()
 }
 
 // EndTable says that every session of the table is recorded and the table is gone.
@@ -341,48 +458,55 @@ func (l *Log) EndTable(id string, now time.Time) {
 	if l.st.Table != "" && l.st.Table != id {
 		return // of another one: UseTable finds the gap
 	}
-	l.st.Table, l.st.Checkpoint, l.st.Open, l.st.Oldest = "", now, 0, time.Time{}
-	_ = l.saveLocked()
+	l.st.table = table{Checkpoint: now}
+	l.wakeLocked()
 }
 
 // Checkpoint notes that the table holds open sessions, the oldest from oldest
 // (zero: not known).
-func (l *Log) Checkpoint(now time.Time, open int, oldest time.Time) error {
+func (l *Log) Checkpoint(now time.Time, open int, oldest time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.st.Checkpoint, l.st.Open, l.st.Oldest = now, open, oldest
-	return l.saveLocked()
+	l.wakeLocked()
 }
 
 // Expire removes what is older than the log keeps.
-func (l *Log) Expire(now time.Time) error {
+func (l *Log) Expire(now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.expire = now
+	l.wakeLocked()
+}
+
+func (l *Log) expireSegments(now time.Time) error {
 	for h, s := range l.cur {
 		if now.Sub(s.born) >= l.opt.Keep/30 {
 			delete(l.cur, h)
 		}
 	}
 	limit := now.Add(-l.opt.Keep)
-	since, gaps, removed := l.st.Since, len(l.st.Gaps), len(l.st.Removed)
 	var errs []error
 	for _, s := range slices.Clone(l.segs) {
 		if s.last.Before(limit) {
-			if err := l.removeLocked(s); err != nil {
+			if err := l.remove(s); err != nil {
 				errs = append(errs, err)
-			} else if s.last.After(l.st.Since) {
+				continue
+			}
+			l.mu.Lock()
+			if s.last.After(l.st.Since) {
 				l.st.Since = s.last
 			}
+			l.mu.Unlock()
 		}
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.st.Gaps = slices.DeleteFunc(l.st.Gaps, func(g Gap) bool { return g.To.Before(l.st.Since) || g.To.Before(limit) })
 	for c, t := range l.st.Removed {
 		if t.Before(l.st.Since) || t.Before(limit) {
 			delete(l.st.Removed, c)
 		}
-	}
-	if !l.st.Since.Equal(since) || len(l.st.Gaps) != gaps || len(l.st.Removed) != removed {
-		errs = append(errs, l.saveLocked())
 	}
 	return errors.Join(errs...)
 }
@@ -414,7 +538,7 @@ func (l *Log) SetAddr(a netip.Addr) {
 	l.st.Addrs = slices.DeleteFunc(l.st.Addrs, func(o netip.Addr) bool { return o == a })
 	l.st.Addrs = append([]netip.Addr{a}, l.st.Addrs...)
 	l.st.Addrs = l.st.Addrs[:min(len(l.st.Addrs), maxAddrs)]
-	_ = l.saveLocked()
+	l.wakeLocked()
 }
 
 // Owner is the pod that has podIP, or had it last.
@@ -426,7 +550,7 @@ func (l *Log) Owner(podIP netip.Addr) (Owner, bool) {
 }
 
 // SetOwners notes the pods of the pod IPs in owners. The other pod IPs keep theirs.
-func (l *Log) SetOwners(owners []Owner) error {
+func (l *Log) SetOwners(owners []Owner) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	changed := false
@@ -436,70 +560,125 @@ func (l *Log) SetOwners(owners []Owner) error {
 			changed = true
 		}
 	}
-	if !changed {
-		return nil
+	if changed {
+		l.changed++
+		l.wakeLocked()
 	}
-	l.behind = true
-	return l.saveLocked()
 }
 
-// Append records sessions that are over. Those it cannot write become a gap.
-func (l *Log) Append(ss []Session, now time.Time) error {
+// Append records sessions that are over. Those that cannot be written, or for which the
+// disk is too far behind, become a gap.
+func (l *Log) Append(ss []Session, now time.Time) {
+	if len(ss) == 0 {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	groups := map[header][]Session{}
 	for _, s := range ss {
-		h := header{Container: s.Owner.Container, Sandbox: s.Owner.Sandbox, PodIP: s.Owner.PodIP, Addr: s.Addr}
-		groups[h] = append(groups[h], s)
 		if s.Moved {
 			l.lost++
 		}
 	}
-	var errs []error
-	for h, g := range groups {
-		for len(g) > 0 {
-			n, err := l.writeLocked(h, g, now)
-			if err != nil {
-				errs = append(errs, err)
-				gap := Gap{From: g[0].First, To: g[0].Until, Lost: len(g), Cause: fmt.Sprintf("sessions of %s could not be written", cmp.Or(h.Container, "?"))}
-				for _, s := range g {
-					if s.First.Before(gap.From) {
-						gap.From = s.First
-					}
-					if s.Until.After(gap.To) {
-						gap.To = s.Until
-					}
-				}
-				l.gapLocked(gap)
-				break
-			}
-			g = g[n:]
-		}
+	waiting := len(l.pending)
+	for _, g := range l.writing {
+		waiting += len(g)
 	}
-	errs = append(errs, l.makeRoomLocked())
-	if l.behind {
-		errs = append(errs, l.saveLocked())
+	room := min(len(ss), max(maxPending-waiting, 0))
+	l.pending = append(l.pending, ss[:room]...)
+	l.at = now
+	if left := ss[room:]; len(left) > 0 {
+		l.gapLocked(notWritten("some containers", left))
 	}
-	return errors.Join(errs...)
+	l.wakeLocked()
 }
 
-// writeLocked writes the first of ss that fit into the segment of h, at least one,
-// and returns how many.
-func (l *Log) writeLocked(h header, ss []Session, now time.Time) (int, error) {
+// notWritten is the gap that the sessions leave.
+func notWritten(whose string, ss []Session) Gap {
+	g := Gap{From: ss[0].First, To: ss[0].Until, Lost: len(ss), Cause: fmt.Sprintf("sessions of %s could not be written", whose)}
+	for _, s := range ss {
+		if s.First.Before(g.From) {
+			g.From = s.First
+		}
+		if s.Until.After(g.To) {
+			g.To = s.Until
+		}
+	}
+	return g
+}
+
+// writeSessions writes the sessions of h in writing.
+func (l *Log) writeSessions(h header, now time.Time) error {
+	for {
+		l.mu.Lock()
+		ss := l.writing[h]
+		l.mu.Unlock()
+		if len(ss) == 0 {
+			return nil
+		}
+		if err := l.writeSegment(h, ss, now); err != nil {
+			return err
+		}
+	}
+}
+
+// writeSegment writes the first of ss that fit into the segment of h, at least one, and
+// takes them out of writing. If that fails, all go, and leave a gap.
+func (l *Log) writeSegment(h header, ss []Session, now time.Time) error {
+	seg := l.cur[h]
+	made := seg == nil
+	if made {
+		l.seq++
+		seg = &segment{name: fmt.Sprintf("%013d-%06d%s", now.UnixMilli(), l.seq, segSuffix), head: h, born: now}
+	}
+	b, n, err := l.encode(seg, made, ss)
+	written := 0
+	path := filepath.Join(l.dir, seg.name)
+	if err == nil {
+		flags := os.O_WRONLY | os.O_APPEND
+		if made {
+			flags |= os.O_CREATE | os.O_EXCL
+		}
+		written, err = l.appendFile(path, flags, b)
+	}
+	if err != nil && made && written == 0 {
+		_ = os.Remove(path)
+	}
+	full := seg.size+int64(written) >= l.opt.SegmentBytes
+	if err != nil || full {
+		delete(l.cur, h) // after a failure its end may be half a line
+	} else {
+		l.cur[h] = seg
+	}
+	// At once, so that Find has each session either from writing or from the segment.
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	seg.size += int64(written)
+	seg.last = now
+	if made && written > 0 {
+		l.segs = append(l.segs, seg)
+	}
+	if err != nil {
+		l.gapLocked(notWritten(cmp.Or(h.Container, "?"), ss))
+		delete(l.writing, h)
+		return fmt.Errorf("egress log: %w", err)
+	}
+	if l.writing[h] = ss[n:]; n == len(ss) {
+		delete(l.writing, h)
+	}
+	return nil
+}
+
+// encode is what to add to seg, which is empty if made, for the first n of ss.
+func (l *Log) encode(seg *segment, made bool, ss []Session) (b []byte, n int, err error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
-	seg := l.cur[h]
-	var size int64
-	if seg == nil {
-		if err := enc.Encode(h); err != nil {
-			return 0, err
+	if made {
+		if err := enc.Encode(seg.head); err != nil {
+			return nil, 0, err
 		}
-	} else {
-		size = seg.size
 	}
-	n := 0
 	for _, s := range ss {
-		if n > 0 && size+int64(buf.Len()) >= l.opt.SegmentBytes {
+		if n > 0 && seg.size+int64(buf.Len()) >= l.opt.SegmentBytes {
 			break
 		}
 		ln := line{Proto: s.Proto, PodPort: s.PodPort, Port: s.Port, Remote: s.Remote,
@@ -508,31 +687,11 @@ func (l *Log) writeLocked(h header, ss []Session, now time.Time) (int, error) {
 			ln.First = s.First.UnixMilli()
 		}
 		if err := enc.Encode(ln); err != nil {
-			return 0, err
+			return nil, 0, err
 		}
 		n++
 	}
-	flags := os.O_WRONLY | os.O_APPEND
-	if seg == nil {
-		l.seq++
-		seg = &segment{name: fmt.Sprintf("%013d-%06d%s", now.UnixMilli(), l.seq, segSuffix), head: h, born: now}
-		flags |= os.O_CREATE | os.O_EXCL
-		l.segs = append(l.segs, seg)
-		l.cur[h] = seg
-	}
-	written, err := l.appendFile(filepath.Join(l.dir, seg.name), flags, buf.Bytes())
-	seg.size += int64(written)
-	seg.last = now
-	if err != nil || seg.size >= l.opt.SegmentBytes {
-		delete(l.cur, h) // after a failure its end may be half a line
-	}
-	if err != nil {
-		if seg.size == 0 {
-			_ = l.removeLocked(seg)
-		}
-		return 0, fmt.Errorf("egress log: %w", err)
-	}
-	return n, nil
+	return buf.Bytes(), n, nil
 }
 
 func (l *Log) appendFile(path string, flags int, b []byte) (int, error) {
@@ -551,35 +710,38 @@ func (l *Log) appendFile(path string, flags int, b []byte) (int, error) {
 	return n, err
 }
 
-func (l *Log) removeLocked(s *segment) error {
+func (l *Log) remove(s *segment) error {
 	if err := os.Remove(filepath.Join(l.dir, s.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("egress log: %w", err)
 	}
-	l.segs = slices.DeleteFunc(l.segs, func(o *segment) bool { return o == s })
-	if l.cur[s.head] == s {
-		delete(l.cur, s.head)
-	}
+	l.forget(s)
 	return nil
 }
 
-// cutLocked is removeLocked for when the state file cannot be written, as on a
+func (l *Log) forget(s *segment) {
+	if l.cur[s.head] == s {
+		delete(l.cur, s.head)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.segs = slices.DeleteFunc(l.segs, func(o *segment) bool { return o == s })
+}
+
+// cut is remove for when the state file cannot be written, as on a
 // full disk: the header stays, and says to the next process what is gone.
-func (l *Log) cutLocked(s *segment) error {
+func (l *Log) cut(s *segment) error {
 	path := filepath.Join(l.dir, s.name)
 	if err := os.Truncate(path, min(s.size, s.head.size())); err != nil {
 		return fmt.Errorf("egress log: %w", err)
 	}
 	_ = os.Chtimes(path, s.last, s.last) // else it says that more is gone
-	l.segs = slices.DeleteFunc(l.segs, func(o *segment) bool { return o == s })
-	if l.cur[s.head] == s {
-		delete(l.cur, s.head)
-	}
+	l.forget(s)
 	l.stubs = append(l.stubs, s.name)
 	return nil
 }
 
-// makeRoomLocked removes segments until the rest is within MaxBytes.
-func (l *Log) makeRoomLocked() error {
+// makeRoom removes segments until the rest is within MaxBytes.
+func (l *Log) makeRoom() error {
 	var total int64
 	per := map[string]int64{}
 	for _, s := range l.segs {
@@ -600,9 +762,11 @@ func (l *Log) makeRoomLocked() error {
 		s := left[i]
 		left = slices.Delete(left, i, i+1)
 		victims = append(victims, s)
+		l.mu.Lock()
 		if s.last.After(l.st.Removed[most]) {
 			l.st.Removed[most] = s.last
 		}
+		l.mu.Unlock()
 		total -= s.disk()
 		if per[most] -= s.disk(); per[most] <= 0 {
 			delete(per, most)
@@ -612,18 +776,15 @@ func (l *Log) makeRoomLocked() error {
 		return nil
 	}
 	// Noted before they go: a crash in between leaves it said, not hidden.
-	remove, saved := l.removeLocked, l.saveLocked() == nil
-	if !saved {
-		remove = l.cutLocked
+	remove := l.remove
+	if l.save() != nil {
+		remove = l.cut
 	}
 	var errs []error
 	for _, s := range victims {
 		errs = append(errs, remove(s))
 	}
-	if !saved {
-		errs = append(errs, l.saveLocked()) // there may be room now
-	}
-	return errors.Join(errs...)
+	return errors.Join(errs...) // the writer saves the state after this: there may be room now
 }
 
 // Query asks who sent from Addr between From and To.
@@ -658,9 +819,9 @@ func (q *Query) overlaps(s *Session) bool {
 }
 
 // Find returns the sessions that match q: of the recorded ones and of open, the
-// caller's sessions that are not over. It reads the segments without the lock:
-// the datapath's sync does not wait for it.
-func (l *Log) Find(ctx context.Context, q Query, open []Session) (Result, error) {
+// caller's sessions that are not over. noTable: the caller has no session table to find
+// those in. If the log knows of one, it is lost, or not to be read for now.
+func (l *Log) Find(ctx context.Context, q Query, open []Session, noTable bool) (Result, error) {
 	l.mu.Lock()
 	st := l.st
 	st.Addrs, st.Gaps, st.Removed = slices.Clone(st.Addrs), slices.Clone(st.Gaps), maps.Clone(st.Removed)
@@ -668,7 +829,14 @@ func (l *Log) Find(ctx context.Context, q Query, open []Session) (Result, error)
 	for i, s := range l.segs {
 		segs[i] = *s
 	}
+	waiting := slices.Clone(l.pending)
+	for _, ss := range l.writing {
+		waiting = append(waiting, ss...)
+	}
 	l.mu.Unlock()
+	if noTable && st.Table != "" {
+		st.Gaps = append(st.Gaps, st.gap(time.Now()))
+	}
 	var r Result
 	r.KnownAddr = slices.Contains(st.Addrs, q.Addr.Addr())
 	more, moved := 0, map[string]bool{}
@@ -687,7 +855,7 @@ func (l *Log) Find(ctx context.Context, q Query, open []Session) (Result, error)
 		}
 		r.Sessions = append(r.Sessions, s)
 	}
-	for _, s := range open {
+	for _, s := range slices.Concat(open, waiting) {
 		take(s)
 	}
 	for i := range segs {

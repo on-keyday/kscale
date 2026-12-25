@@ -318,7 +318,7 @@ if (cd ../.. && CGO_ENABLED=0 go test -c -o e2e/compose/stage/netdp.test ./workl
 	docker cp stage/netdp.test "$($DC ps -q workloadnode)":/tmp/netdp.test
 	docker cp ../../workload/netdp/c/netdp.o "$($DC ps -q workloadnode)":/tmp/netdp.o
 	# The binary's exit status, not grep's: a FAIL line also matches the filter.
-	if ex workloadnode "mkdir -p /tmp/netdp/c && mv /tmp/netdp.o /tmp/netdp/c/ && cd /tmp/netdp && /tmp/netdp.test -test.v > /tmp/netdp.out 2>&1; rc=\$?; grep -E '^(--- |PASS|FAIL|ok)' /tmp/netdp.out; exit \$rc"; then
+	if ex workloadnode "mkdir -p /tmp/netdp/c && mv /tmp/netdp.o /tmp/netdp/c/ && cd /tmp/netdp && KSCALE_BPF_TEST=1 /tmp/netdp.test -test.v > /tmp/netdp.out 2>&1; rc=\$?; grep -E '^(--- |PASS|FAIL|ok)' /tmp/netdp.out; exit \$rc"; then
 		unit_ok=1
 	fi
 	# The fence tests must have run, not skipped.

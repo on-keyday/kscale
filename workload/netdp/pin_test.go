@@ -47,11 +47,11 @@ type pinEnv struct {
 func newPinEnv(t *testing.T) *pinEnv {
 	t.Helper()
 	if _, err := os.Stat(objPath); err != nil {
-		t.Skipf("%s not built", objPath)
+		cannotRun(t, "%s not built", objPath)
 	}
 	var st unix.Statfs_t
 	if err := unix.Statfs(podnet.BPFFSRoot, &st); err != nil || st.Type != unix.BPF_FS_MAGIC {
-		t.Skipf("no bpffs at %s", podnet.BPFFSRoot)
+		cannotRun(t, "no bpffs at %s", podnet.BPFFSRoot)
 	}
 	runtime.LockOSThread()
 	orig, err := netns.Get()
@@ -62,7 +62,7 @@ func newPinEnv(t *testing.T) *pinEnv {
 	if err != nil {
 		runtime.UnlockOSThread()
 		orig.Close()
-		t.Skipf("needs CAP_SYS_ADMIN for a netns: %v", err)
+		cannotRun(t, "needs CAP_SYS_ADMIN for a netns: %v", err)
 	}
 	dir := filepath.Join(podnet.BPFFSRoot, "kscale-netdp-test", t.Name())
 	_ = os.RemoveAll(dir)
@@ -139,7 +139,7 @@ func loadPinned(t *testing.T, e *pinEnv, spec *ebpf.CollectionSpec, opts ...Opti
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			t.Skipf("needs CAP_BPF: %v", err)
+			cannotRun(t, "needs CAP_BPF: %v", err)
 		}
 		t.Fatal(err)
 	}
@@ -710,11 +710,11 @@ func TestCheckVethSaysGoneOnlyWhenTheVethIsGone(t *testing.T) {
 func TestPinDirRefusedWhenOthersCanWrite(t *testing.T) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(podnet.BPFFSRoot, &st); err != nil || st.Type != unix.BPF_FS_MAGIC {
-		t.Skipf("no bpffs at %s", podnet.BPFFSRoot)
+		cannotRun(t, "no bpffs at %s", podnet.BPFFSRoot)
 	}
 	dir := filepath.Join(podnet.BPFFSRoot, "kscale-netdp-test", t.Name())
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Skipf("cannot make %s: %v", dir, err)
+		cannotRun(t, "cannot make %s: %v", dir, err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir); _ = os.Remove(filepath.Dir(dir)) })
 	if err := os.Chmod(dir, 0o770); err != nil {

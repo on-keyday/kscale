@@ -67,7 +67,7 @@ func currentSpec(t *testing.T) *ebpf.CollectionSpec {
 	t.Helper()
 	o, err := ebpfobj.Read(objPath)
 	if errors.Is(err, os.ErrNotExist) {
-		t.Skipf("%s not built (make -C workload/netdp/c)", objPath)
+		cannotRun(t, "%s not built (make -C workload/netdp/c)", objPath)
 	}
 	if err != nil {
 		t.Fatal(err)

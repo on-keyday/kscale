@@ -44,7 +44,7 @@ var (
 func loadForTest(t *testing.T) *Datapath {
 	t.Helper()
 	if _, err := os.Stat(objPath); err != nil {
-		t.Skipf("%s not built (make -C workload/netdp/c)", objPath)
+		cannotRun(t, "%s not built (make -C workload/netdp/c)", objPath)
 	}
 	// State first (as the agent may learn it before any object arrives), then load:
 	// LoadObject must fill the maps from it.
@@ -73,7 +73,7 @@ func loadForTest(t *testing.T) *Datapath {
 	d.podVeth = map[[4]byte]uint32{podIP.As4(): loIfindex}
 	if err := d.LoadObject(objPath); err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			t.Skipf("needs CAP_BPF: %v", err)
+			cannotRun(t, "needs CAP_BPF: %v", err)
 		}
 		t.Fatal(err)
 	}
@@ -260,14 +260,14 @@ func otherIfindex(t *testing.T) uint32 {
 	t.Helper()
 	links, err := netlink.LinkList()
 	if err != nil {
-		t.Skipf("list links: %v", err)
+		cannotRun(t, "list links: %v", err)
 	}
 	for _, l := range links {
 		if idx := l.Attrs().Index; idx != loIfindex {
 			return uint32(idx)
 		}
 	}
-	t.Skip("no device but the loopback in this netns")
+	cannotRun(t, "no device but the loopback in this netns")
 	return 0
 }
 

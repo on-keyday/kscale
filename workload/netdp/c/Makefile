@@ -4,7 +4,9 @@
 # a loader without CAP_PERFMON ("attempt to corrupt spilled pointer on stack").
 # Which slots collide changes with any edit, so it is turned off for the whole
 # object instead of worked around per variable. Check with e2e/verifier/run.sh.
-CFLAGS=-O2 -g -Wall -Werror -target bpf -fno-stack-protector -mllvm -no-stack-slot-sharing
+# -mcpu=v3: the default of clang 20 and later; an older one has no 32-bit compare and swap
+# without it.
+CFLAGS=-O2 -g -Wall -Werror -target bpf -mcpu=v3 -fno-stack-protector -mllvm -no-stack-slot-sharing
 
 all: netdp.o
 

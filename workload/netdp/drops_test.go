@@ -324,7 +324,7 @@ func TestDropEndpointOnTheNIC(t *testing.T) {
 func TestDropsMatchTheObject(t *testing.T) {
 	spec, err := ebpf.LoadCollectionSpec(objPath)
 	if err != nil {
-		t.Skipf("%s not built: %v", objPath, err)
+		cannotRun(t, "%s not built: %v", objPath, err)
 	}
 	if n := spec.Maps["netdp_counters"].MaxEntries; int(n) != len(counterNames) {
 		t.Errorf("%d counters in the object, %d names", n, len(counterNames))

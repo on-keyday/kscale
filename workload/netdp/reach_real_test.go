@@ -53,10 +53,10 @@ func reachDrops(d *Datapath) func() (podreach.Drops, error) {
 // others. It needs what TestPeerRealVeths needs, and skips without.
 func TestReachRealVeths(t *testing.T) {
 	if _, err := os.Stat(objPath); err != nil {
-		t.Skipf("%s not built", objPath)
+		cannotRun(t, "%s not built", objPath)
 	}
 	if _, err := os.Stat(podnet.BPFFSRoot); err != nil {
-		t.Skipf("no %s: %v", podnet.BPFFSRoot, err)
+		cannotRun(t, "no %s: %v", podnet.BPFFSRoot, err)
 	}
 	must := func(err error) {
 		t.Helper()
@@ -71,7 +71,7 @@ func TestReachRealVeths(t *testing.T) {
 	if err != nil {
 		runtime.UnlockOSThread()
 		orig.Close()
-		t.Skipf("needs CAP_SYS_ADMIN for a netns: %v", err)
+		cannotRun(t, "needs CAP_SYS_ADMIN for a netns: %v", err)
 	}
 	pinDir := podnet.GuardPinDir
 	podnet.GuardPinDir = filepath.Join(podnet.BPFFSRoot, "kscale-cni-test", t.Name())
@@ -128,7 +128,7 @@ func TestReachRealVeths(t *testing.T) {
 	d := New(nil)
 	if err := d.LoadObject(objPath); err != nil {
 		if ve := new(ebpf.VerifierError); errors.Is(err, os.ErrPermission) && !errors.As(err, &ve) {
-			t.Skipf("needs CAP_BPF: %v", err)
+			cannotRun(t, "needs CAP_BPF: %v", err)
 		}
 		t.Fatal(err)
 	}

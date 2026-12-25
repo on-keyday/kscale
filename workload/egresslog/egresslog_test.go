@@ -2,6 +2,7 @@ package egresslog
 
 import (
 	"context"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -40,7 +41,7 @@ func session(container string, port uint16, first, last time.Duration) Session {
 
 func find(t *testing.T, l *Log, port uint16, at time.Duration) (string, []string) {
 	t.Helper()
-	r, err := l.Find(context.Background(), Query{Addr: netip.AddrPortFrom(node, port), From: t0.Add(at), To: t0.Add(at)}, nil)
+	r, err := l.Find(context.Background(), Query{Addr: netip.AddrPortFrom(node, port), From: t0.Add(at), To: t0.Add(at)}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,13 @@ func expect(t *testing.T, l *Log, port uint16, at time.Duration, want string, un
 
 func appendAt(t *testing.T, l *Log, at time.Duration, ss ...Session) {
 	t.Helper()
-	if err := l.Append(ss, t0.Add(at)); err != nil {
+	l.Append(ss, t0.Add(at))
+	flush(t, l)
+}
+
+func flush(t *testing.T, l *Log) {
+	t.Helper()
+	if err := l.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -86,11 +93,11 @@ func TestFindByPortAndTime(t *testing.T) {
 	q := Query{Addr: netip.AddrPortFrom(node, 61000), From: t0, To: t0.Add(time.Minute)}
 	for r, want := range map[string]int{"203.0.113.7:0": 2, "203.0.113.7:443": 2, "203.0.113.7:80": 0, "198.51.100.1:0": 0} {
 		q.Remote = netip.MustParseAddrPort(r)
-		if got, err := l.Find(context.Background(), q, nil); err != nil || len(got.Sessions) != want {
+		if got, err := l.Find(context.Background(), q, nil, false); err != nil || len(got.Sessions) != want {
 			t.Errorf("remote %s: %d sessions, %v; want %d", r, len(got.Sessions), err, want)
 		}
 	}
-	if r, _ := l.Find(context.Background(), Query{Addr: netip.MustParseAddrPort("192.0.2.10:61000"), From: t0, To: t0}, nil); r.KnownAddr {
+	if r, _ := l.Find(context.Background(), Query{Addr: netip.MustParseAddrPort("192.0.2.10:61000"), From: t0, To: t0}, nil, false); r.KnownAddr {
 		t.Error("knows an address the node never had")
 	}
 }
@@ -131,13 +138,11 @@ func TestMakeRoomTakesFromTheLargest(t *testing.T) {
 func TestKeep(t *testing.T) {
 	l := open(t, t.TempDir(), Options{Keep: time.Hour})
 	appendAt(t, l, time.Minute, session("a", 61000, 0, time.Second))
-	if err := l.Expire(t0.Add(30 * time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	l.Expire(t0.Add(30 * time.Minute))
+	flush(t, l)
 	expect(t, l, 61000, 0, "a")
-	if err := l.Expire(t0.Add(2 * time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	l.Expire(t0.Add(2 * time.Hour))
+	flush(t, l)
 	expect(t, l, 61000, 0, "", "the record begins at 2026-01-02T03:01:00Z")
 }
 
@@ -145,9 +150,8 @@ func TestLostTableIsAGap(t *testing.T) {
 	dir := t.TempDir()
 	l := open(t, dir, Options{})
 	l.UseTable("boot1/7", true, false, t0)
-	if err := l.Checkpoint(t0.Add(time.Hour), 3, t0.Add(40*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	l.Checkpoint(t0.Add(time.Hour), 3, t0.Add(40*time.Minute))
+	flush(t, l)
 	l = open(t, dir, Options{})
 	l.UseTable("boot1/7", true, false, t0.Add(61*time.Minute)) // taken over
 	if l.Lost() != 0 {
@@ -178,9 +182,7 @@ func TestAdoptedTableIsAGap(t *testing.T) {
 		t.Errorf("gaps %+v at the start of the record", l.st.Gaps)
 	}
 	a := Owner{Container: "a", PodIP: netip.MustParseAddr("10.200.0.2"), Ifindex: 3}
-	if err := l.SetOwners([]Owner{a}); err != nil {
-		t.Fatal(err)
-	}
+	l.SetOwners([]Owner{a})
 	l.EndTable("boot1/7", t0.Add(10*time.Minute))
 	l.UseTable("boot1/8", false, true, t0.Add(20*time.Minute))
 	expect(t, l, 61000, 5*time.Minute, "")
@@ -188,9 +190,7 @@ func TestAdoptedTableIsAGap(t *testing.T) {
 	if o, _ := l.Owner(a.PodIP); !o.Unsure {
 		t.Error("the owner counts as sure")
 	}
-	if err := l.SetOwners([]Owner{a}); err != nil {
-		t.Fatal(err)
-	}
+	l.SetOwners([]Owner{a})
 	if o, _ := l.Owner(a.PodIP); o.Unsure {
 		t.Error("the owner is unsure after it was set")
 	}
@@ -212,9 +212,7 @@ func TestKeepOfAQuietContainer(t *testing.T) {
 	l := open(t, t.TempDir(), Options{Keep: 30 * time.Hour})
 	for h := range 40 {
 		at := time.Duration(h) * time.Hour
-		if err := l.Expire(t0.Add(at)); err != nil {
-			t.Fatal(err)
-		}
+		l.Expire(t0.Add(at))
 		appendAt(t, l, at, session("a", 61000+uint16(h), at-time.Second, at-time.Second))
 	}
 	if got, _ := find(t, l, 61005, 5*time.Hour-time.Second); got != "" {
@@ -258,7 +256,8 @@ func TestMakeRoomWithoutState(t *testing.T) {
 	restore := blockState(t, dir)
 	for i := range 300 {
 		at := time.Minute + time.Duration(i)*time.Second
-		_ = l.Append([]Session{session("a", 61000, at-time.Second, at-time.Second)}, t0.Add(at))
+		l.Append([]Session{session("a", 61000, at-time.Second, at-time.Second)}, t0.Add(at))
+		_ = l.Flush(context.Background())
 	}
 	var size int64
 	for _, s := range l.segs {
@@ -290,7 +289,7 @@ func TestSegmentCutMeanwhile(t *testing.T) {
 	l := open(t, t.TempDir(), Options{})
 	appendAt(t, l, time.Minute, session("a", 61000, 0, time.Second))
 	s := *l.segs[0]
-	if err := l.cutLocked(l.segs[0]); err != nil {
+	if err := l.cut(l.segs[0]); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.scan(&s, func(header) bool { return true }, func(line) {}); err == nil {
@@ -304,7 +303,8 @@ func TestExpireWithoutState(t *testing.T) {
 	l := open(t, dir, Options{Keep: time.Hour})
 	appendAt(t, l, time.Minute, session("a", 61000, 0, time.Second))
 	restore := blockState(t, dir)
-	if err := l.Expire(t0.Add(2 * time.Hour)); err == nil {
+	l.Expire(t0.Add(2 * time.Hour))
+	if err := l.Flush(context.Background()); err == nil {
 		t.Error("no error although the state cannot be saved")
 	}
 	if len(l.segs) != 0 {
@@ -323,11 +323,13 @@ func TestBehindUntilSaved(t *testing.T) {
 	l := open(t, dir, Options{})
 	restore := blockState(t, dir)
 	l.gapLocked(Gap{From: t0, To: t0.Add(time.Second), Lost: 1, Cause: "x"})
-	if err := l.Append(nil, t0); err == nil || !l.Behind() {
+	l.Checkpoint(t0, 0, t0)
+	if err := l.Flush(context.Background()); err == nil || !l.Behind() {
 		t.Errorf("%v, Behind %v", err, l.Behind())
 	}
 	restore()
-	if err := l.Append(nil, t0); err != nil || l.Behind() {
+	l.Checkpoint(t0, 0, t0)
+	if err := l.Flush(context.Background()); err != nil || l.Behind() {
 		t.Errorf("%v, Behind %v", err, l.Behind())
 	}
 	l = open(t, dir, Options{})
@@ -370,4 +372,150 @@ func TestGapsAreBounded(t *testing.T) {
 	if len(l.st.Gaps) != maxGaps || !l.st.Gaps[0].From.Equal(t0) || l.st.Gaps[0].Lost != 6 || l.Lost() != maxGaps+5 {
 		t.Errorf("%d gaps, first %+v, Lost %d", len(l.st.Gaps), l.st.Gaps[0], l.Lost())
 	}
+}
+
+// stopDisk makes l's writer stop, as at a disk that no longer answers, until the returned
+// function is called: it waits in the logger. l has to be opened with stall as its
+// logger's writer.
+func stopDisk(t *testing.T, l *Log, dir string, st *stall) (resume func()) {
+	t.Helper()
+	restore := blockState(t, dir)
+	l.Checkpoint(t0, 0, t0) // fails, and says so
+	<-st.reached
+	restore()
+	return func() { close(st.resume) }
+}
+
+type stall struct{ reached, resume chan struct{} }
+
+func (s *stall) Write(b []byte) (int, error) {
+	select {
+	case s.reached <- struct{}{}:
+	default:
+	}
+	<-s.resume
+	return len(b), nil
+}
+
+func newStall() (*stall, *slog.Logger) {
+	s := &stall{reached: make(chan struct{}, 1), resume: make(chan struct{})}
+	return s, slog.New(slog.NewTextHandler(s, nil))
+}
+
+// While the disk stands still nothing waits for it, and what is not written is known,
+// both here and to a process that finds only the files.
+func TestDiskStandsStill(t *testing.T) {
+	dir := t.TempDir()
+	st, logger := newStall()
+	l := open(t, dir, Options{Logger: logger})
+	l.UseTable("boot1/7", true, false, t0)
+	l.Checkpoint(t0.Add(time.Minute), 1, t0.Add(10*time.Second))
+	flush(t, l)
+	resume := stopDisk(t, l, dir, st)
+
+	l.Append([]Session{session("a", 61000, 10*time.Second, 70*time.Second)}, t0.Add(80*time.Second))
+	l.SetOwners([]Owner{{Container: "b", PodIP: netip.MustParseAddr("10.200.0.3")}})
+	l.Checkpoint(t0.Add(80*time.Second), 0, t0.Add(80*time.Second))
+	l.Expire(t0.Add(80 * time.Second))
+	if !l.Behind() {
+		t.Error("not behind")
+	}
+	expect(t, l, 61000, 65*time.Second, "a")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := l.Flush(ctx); err == nil {
+		t.Error("Flush did not wait")
+	}
+
+	// The process dies here, and the node with it.
+	died := t.TempDir()
+	if err := os.CopyFS(died, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(died, stateFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := open(t, died, Options{})
+	next.UseTable("boot2/3", false, false, t0.Add(2*time.Minute))
+	expect(t, next, 61000, 65*time.Second, "", "(1 known to be)")
+	flush(t, next)
+
+	resume()
+	flush(t, l)
+	if l.Behind() {
+		t.Error("behind after all is written")
+	}
+	for range 2 {
+		expect(t, l, 61000, 65*time.Second, "a")
+		if o, _ := l.Owner(netip.MustParseAddr("10.200.0.3")); o.Container != "b" {
+			t.Errorf("owner %+v", o)
+		}
+		l = open(t, dir, Options{})
+	}
+}
+
+// The state that is saved while sessions wait still has them as open.
+func TestStateDoesNotOvertakeSessions(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir, Options{})
+	l.UseTable("boot1/7", true, false, t0)
+	l.Checkpoint(t0.Add(time.Minute), 1, t0.Add(10*time.Second))
+	flush(t, l)
+	l.pending = []Session{session("a", 61000, 10*time.Second, 70*time.Second)}
+	l.st.table = table{Table: "boot1/7", Checkpoint: t0.Add(80 * time.Second)}
+	if err := l.save(); err != nil {
+		t.Fatal(err)
+	}
+	next := open(t, dir, Options{})
+	next.UseTable("boot2/3", false, false, t0.Add(2*time.Minute))
+	expect(t, next, 61000, 30*time.Second, "", "(1 known to be)")
+	flush(t, next)
+}
+
+// Sessions beyond what may wait are counted as missing.
+func TestPendingIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	st, logger := newStall()
+	l := open(t, dir, Options{Logger: logger, MaxBytes: 1 << 30})
+	resume := stopDisk(t, l, dir, st)
+	ss := make([]Session, maxPending-1)
+	for i := range ss {
+		ss[i] = session("a", 61001, 0, time.Second)
+	}
+	l.Append(ss, t0.Add(time.Minute))
+	l.Append([]Session{session("a", 61000, 0, time.Second), session("a", 61000, 0, time.Second), session("a", 61000, 0, 2*time.Second)}, t0.Add(time.Minute))
+	if len(l.pending) != maxPending || l.Lost() != 2 {
+		t.Errorf("%d wait, Lost = %d; want %d and 2", len(l.pending), l.Lost(), maxPending)
+	}
+	expect(t, l, 61000, 0, "a", "(2 known to be)")
+	resume()
+	flush(t, l)
+	expect(t, l, 61000, 0, "a", "(2 known to be)")
+}
+
+// The caller has no table although the log knows of one: its sessions may be lost.
+func TestFindWithoutTable(t *testing.T) {
+	l := open(t, t.TempDir(), Options{})
+	q := Query{Addr: netip.AddrPortFrom(node, 61000), From: t0.Add(time.Minute), To: t0.Add(time.Minute)}
+	for _, c := range []struct {
+		do   func()
+		want int
+	}{
+		{func() {}, 0},
+		{func() {
+			l.UseTable("boot1/7", true, false, t0)
+			l.Checkpoint(t0.Add(2*time.Minute), 3, t0.Add(30*time.Second))
+		}, 1},
+		{func() { l.EndTable("boot1/7", t0.Add(3*time.Minute)) }, 0},
+	} {
+		c.do()
+		r, err := l.Find(context.Background(), q, nil, true)
+		if err != nil || len(r.Unknown) != c.want || c.want == 1 && !strings.Contains(r.Unknown[0], "(3 known to be)") {
+			t.Errorf("unknown %q, %v; want %d", r.Unknown, err, c.want)
+		}
+	}
+	if l.Lost() != 0 {
+		t.Errorf("Lost = %d: asking is no loss", l.Lost())
+	}
+	flush(t, l)
 }

@@ -413,6 +413,8 @@ type Datapath struct {
 	egressLog *egresslog.Log
 	// unmarked is the table (tableID) that is without recordMark by this process.
 	unmarked string
+	// awaiting: markWhenSaved runs. closed: Close was called.
+	awaiting, closed bool
 
 	// afterScan, when not nil, runs in SweepSNAT after the scan of the sessions (tests).
 	afterScan func()
@@ -1156,6 +1158,7 @@ func (d *Datapath) closeLocked() error {
 	if d.pinDir == "" {
 		d.recordAllLocked(d.coll) // the sessions go with the maps
 	}
+	d.closeLogLocked()
 	if d.coll != nil {
 		d.coll.Close()
 	}

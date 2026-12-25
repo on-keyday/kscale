@@ -516,7 +516,7 @@ func bindTestNIC(t *testing.T, d *Datapath) int {
 	t.Helper()
 	links, err := netlink.LinkList()
 	if err != nil {
-		t.Skipf("list links: %v", err)
+		cannotRun(t, "list links: %v", err)
 	}
 	var nic uint32
 	mtu := 0
@@ -528,7 +528,7 @@ func bindTestNIC(t *testing.T, d *Datapath) int {
 		}
 	}
 	if nic == 0 {
-		t.Skip("no Ethernet device in this netns")
+		cannotRun(t, "no Ethernet device in this netns")
 	}
 	d.mu.Lock()
 	d.cfg.NICIfindex = nic

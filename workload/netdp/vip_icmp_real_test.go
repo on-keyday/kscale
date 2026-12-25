@@ -45,10 +45,10 @@ func TestVIPRealPathMTU(t *testing.T) {
 // client, the router clientGW on that link.
 func testVIPRealPathMTU(t *testing.T, to netip.Addr, client netip.Prefix, clientGW netip.Addr) {
 	if _, err := os.Stat(objPath); err != nil {
-		t.Skipf("%s not built", objPath)
+		cannotRun(t, "%s not built", objPath)
 	}
 	if _, err := os.Stat(podnet.BPFFSRoot); err != nil {
-		t.Skipf("no %s: %v", podnet.BPFFSRoot, err)
+		cannotRun(t, "no %s: %v", podnet.BPFFSRoot, err)
 	}
 	const linkMTU, port, size = 1300, 8080, 1 << 20
 	routerIP, nodeAddr := netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("198.51.100.2")
@@ -70,7 +70,7 @@ func testVIPRealPathMTU(t *testing.T, to netip.Addr, client netip.Prefix, client
 		t.Helper()
 		ns, err := netns.New() // and enters it
 		if errors.Is(err, os.ErrPermission) {
-			t.Skipf("needs CAP_SYS_ADMIN for a netns: %v", err)
+			cannotRun(t, "needs CAP_SYS_ADMIN for a netns: %v", err)
 		}
 		must(err)
 		t.Cleanup(func() { ns.Close() })
@@ -171,7 +171,7 @@ func testVIPRealPathMTU(t *testing.T, to netip.Addr, client netip.Prefix, client
 		}
 		if err := d.LoadObject(objPath); err != nil {
 			if errors.Is(err, os.ErrPermission) {
-				t.Skipf("needs CAP_BPF: %v", err)
+				cannotRun(t, "needs CAP_BPF: %v", err)
 			}
 			t.Fatal(err)
 		}

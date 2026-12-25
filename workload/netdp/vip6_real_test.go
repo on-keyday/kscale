@@ -31,10 +31,10 @@ import (
 // a bpffs, and the sit and ipip modules.
 func TestVIP6RealPod(t *testing.T) {
 	if _, err := os.Stat(objPath); err != nil {
-		t.Skipf("%s not built", objPath)
+		cannotRun(t, "%s not built", objPath)
 	}
 	if _, err := os.Stat(podnet.BPFFSRoot); err != nil {
-		t.Skipf("no %s: %v", podnet.BPFFSRoot, err)
+		cannotRun(t, "no %s: %v", podnet.BPFFSRoot, err)
 	}
 	const tcpPort, udpPort, size = 8080, 4433, 1 << 20
 	routerIP, nodeAddr := netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("198.51.100.2")
@@ -54,7 +54,7 @@ func TestVIP6RealPod(t *testing.T) {
 		t.Helper()
 		ns, err := netns.New() // and enters it
 		if errors.Is(err, os.ErrPermission) {
-			t.Skipf("needs CAP_SYS_ADMIN for a netns: %v", err)
+			cannotRun(t, "needs CAP_SYS_ADMIN for a netns: %v", err)
 		}
 		must(err)
 		t.Cleanup(func() { ns.Close() })
@@ -143,7 +143,7 @@ func TestVIP6RealPod(t *testing.T) {
 		must(w.IPv6Err)
 		if err := d.LoadObject(objPath); err != nil {
 			if errors.Is(err, os.ErrPermission) {
-				t.Skipf("needs CAP_BPF: %v", err)
+				cannotRun(t, "needs CAP_BPF: %v", err)
 			}
 			t.Fatal(err)
 		}

@@ -18,9 +18,11 @@ import (
 
 // Whose an egress session was, for later (docs/egress-owner.md). The table
 // netdp_snat is the record of the sessions that are not over, and it outlives the
-// agent (pin.go). The agent writes a session to the egresslog.Log before it takes
+// agent (pin.go). The agent hands a session to the egresslog.Log before it takes
 // it out of the table, which only the agent does: the sweep when it has expired,
-// and the functions here when its pod IP or the node's address passes on. So
+// and the functions here when its pod IP or the node's address passes on. The log writes
+// it to the disk later, so that nothing here waits for the disk with d.mu held:
+// until then recordMark is out of the table. So
 // every entry of the table belongs to the pod that has its address now, or had it last (but recordMark).
 
 // Option is an option of New and NewPinned.
@@ -32,8 +34,8 @@ func WithEgressLog(l *egresslog.Log) Option { return func(d *Datapath) { d.egres
 // recordMark is an entry of the table that is no session: its pod IP is 0.0.0.0, and it
 // counts as expired since it was made. An agent that records nothing (an older
 // one, or --egress-log-dir none) sweeps it with the sessions it removes, so when it is
-// gone, sessions may be too. The agent takes it out itself while the log cannot save
-// what it knows (markLocked): the next agent then finds a gap.
+// gone, sessions may be too. The agent takes it out itself while the log has not saved
+// what it knows (markLocked): if the agent dies then, the next one finds a gap.
 var recordMark = snatKey{}
 
 type snatEntry struct {
@@ -131,7 +133,9 @@ func sourceAddr(coll *ebpf.Collection) netip.Addr {
 	return netip.AddrFrom4(sc.SNATIP)
 }
 
-// markLocked puts recordMark into the table of coll, or takes it out.
+// markLocked puts recordMark into the table of coll, or takes it out until the log has
+// saved what it knows. Whatever leaves the table is handed to the log and followed by
+// this first.
 func (d *Datapath) markLocked(coll *ebpf.Collection) {
 	m := coll.Maps["netdp_snat"]
 	var v snatVal
@@ -139,6 +143,10 @@ func (d *Datapath) markLocked(coll *ebpf.Collection) {
 	if d.egressLog.Behind() {
 		if !marked || m.Delete(recordMark) == nil {
 			d.unmarked = tableID(coll)
+		}
+		if !d.awaiting {
+			d.awaiting = true
+			go d.markWhenSaved(d.egressLog)
 		}
 		return
 	}
@@ -152,6 +160,46 @@ func (d *Datapath) markLocked(coll *ebpf.Collection) {
 		return
 	}
 	d.unmarked = ""
+}
+
+// markWhenSaved puts recordMark back once the log has written everything. If the log
+// cannot, that is left to the next sweep, which has it try again.
+func (d *Datapath) markWhenSaved(log *egresslog.Log) {
+	for {
+		err := log.Flush(context.Background())
+		d.mu.Lock()
+		behind := log.Behind()
+		if behind && err == nil { // it was handed more since
+			d.mu.Unlock()
+			continue
+		}
+		d.awaiting = false
+		if coll := d.runningLocked(); !behind && !d.closed && d.egressLog == log && tableID(coll) != "" {
+			d.markLocked(coll)
+		}
+		d.mu.Unlock()
+		return
+	}
+}
+
+// closeLogTimeout is how long Close waits for the log. The disk may have stopped; what is
+// not written then is a gap for the next agent.
+const closeLogTimeout = 5 * time.Second
+
+// closeLogLocked has the log write everything before the agent ends.
+func (d *Datapath) closeLogLocked() {
+	d.closed = true
+	if d.egressLog == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), closeLogTimeout)
+	defer cancel()
+	if err := d.egressLog.Flush(ctx); err != nil {
+		d.logger.Warn("netdp: egress log not written to its end", "error", err)
+	}
+	if coll := d.runningLocked(); d.pinDir != "" && tableID(coll) != "" && !d.egressLog.Behind() {
+		d.markLocked(coll)
+	}
 }
 
 // recordReplacedLocked records the sessions of the object that ran before d.coll,
@@ -221,6 +269,10 @@ func (d *Datapath) recordSNATIPLocked() {
 // pod's veth stays, as does the pod's binding: that traffic goes on. A session without
 // a reservation goes. Even if it is the pod's own, that breaks nothing: the datapath
 // gives its next packet a new port in any case.
+//
+// When the reservations cannot be read (a pinned object of another layout, which runs on
+// until this agent's is loaded), all sessions stay, and the new owner is unsure: whose
+// of the pods that had the address a session is cannot be told.
 func (d *Datapath) recordOwnersLocked(owners []egresslog.Owner) error {
 	if d.egressLog == nil {
 		return nil
@@ -247,18 +299,20 @@ func (d *Datapath) recordOwnersLocked(owners []egresslog.Owner) error {
 				}
 			}
 		}
-		if err := d.endWhereLocked(coll, func(k snatKey) bool { _, ok := passed[k.PodIP]; return ok }, func(k snatKey, v snatVal) bool {
+		if rev := coll.Maps["netdp_snat_rev"]; rev != nil && sameSize[snatRevKey, snatRev](rev) != nil {
+			for i := range owners {
+				if _, ok := passed[owners[i].PodIP.As4()]; ok {
+					owners[i].Unsure = true
+				}
+			}
+		} else if err := d.endWhereLocked(coll, func(k snatKey) bool { _, ok := passed[k.PodIP]; return ok }, func(k snatKey, v snatVal) bool {
 			_, rv, ok := d.reservationLocked(coll, k, v)
 			return ok && rv.Ifindex == passed[k.PodIP]
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("egress sessions of a pod that is gone: %w", err))
 		}
 	}
-	if err := d.egressLog.SetOwners(owners); err != nil {
-		// No reason to hold the pods: a next agent that reads an older owner sees by
-		// the veth that a session is not its (sessionsLocked).
-		d.logger.Warn("netdp: egress log", "error", err)
-	}
+	d.egressLog.SetOwners(owners)
 	if tableID(coll) != "" {
 		d.markLocked(coll)
 	}
@@ -309,9 +363,9 @@ func (d *Datapath) endWhereLocked(coll *ebpf.Collection, match func(snatKey) boo
 	return errors.Join(scanErr, err)
 }
 
-// endSessionsLocked records the sessions, then removes them from the table, and
-// returns how many it removed. In this order an agent that dies in between
-// records a session twice, not never. One that the pod used in between is
+// endSessionsLocked hands the sessions to the log, then removes them from the table, and
+// returns how many it removed. An agent that dies before the log has written them
+// leaves a gap (recordMark). One that the pod used in between is
 // recorded again, now or, if it goes on, when it is over: goesOn (nil: none does)
 // is asked right before the removal.
 func (d *Datapath) endSessionsLocked(coll *ebpf.Collection, list []snatEntry, goesOn func(snatKey, snatVal) bool) (int, error) {
@@ -357,9 +411,9 @@ func (d *Datapath) writeSessionsLocked(coll *ebpf.Collection, list []snatEntry) 
 	if err != nil {
 		return err
 	}
-	err = d.egressLog.Append(ss, time.Now())
+	d.egressLog.Append(ss, time.Now())
 	d.markLocked(coll) // before the sessions go
-	return err
+	return nil
 }
 
 // sessionsLocked is the entries as the log has them.
@@ -421,38 +475,37 @@ func (d *Datapath) checkpointLocked(o openSessions) {
 	if !o.unknown {
 		oldest = o.at.Add(-o.oldest)
 	}
-	if err := d.egressLog.Checkpoint(now, o.n, oldest); err != nil {
-		d.logger.Warn("netdp: egress log", "error", err)
-	}
-	d.markLocked(d.coll) // it may just have saved a gap
+	d.egressLog.Checkpoint(now, o.n, oldest)
+	d.markLocked(d.coll)
 }
 
 // EgressSessions finds the sessions, open or over, that match q, and says what of
 // that time is not known. An error when they are not recorded.
 func (d *Datapath) EgressSessions(ctx context.Context, q egresslog.Query) (egresslog.Result, error) {
-	open, err := d.openSessionsNow(be16(q.Addr.Port()))
+	open, noTable, err := d.openSessionsNow(be16(q.Addr.Port()))
 	if err != nil {
 		return egresslog.Result{}, err
 	}
 	// After the table: a session that ends in between is found twice, not never.
-	return d.egressLog.Find(ctx, q, open)
+	return d.egressLog.Find(ctx, q, open, noTable)
 }
 
-// openSessionsNow is the sessions in the table on the SNAT port p.
-func (d *Datapath) openSessionsNow(p [2]byte) ([]egresslog.Session, error) {
+// openSessionsNow is the sessions in the table on the SNAT port p. noTable: there is no
+// table, as before the first object is loaded.
+func (d *Datapath) openSessionsNow(p [2]byte) (open []egresslog.Session, noTable bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.egressLog == nil {
-		return nil, errors.New("this node does not record egress sessions (--egress-log-dir)")
+		return nil, false, errors.New("this node does not record egress sessions (--egress-log-dir)")
 	}
 	coll := d.runningLocked()
 	if coll == nil || coll.Maps["netdp_snat"] == nil {
-		return nil, nil
+		return nil, true, nil
 	}
 	d.useTableLocked(coll, false)
 	m := coll.Maps["netdp_snat"]
 	if err := sameSize[snatKey, snatVal](m); err != nil {
-		return nil, fmt.Errorf("netdp_snat: %w", err)
+		return nil, false, fmt.Errorf("netdp_snat: %w", err)
 	}
 	var list []snatEntry
 	var k snatKey
@@ -464,11 +517,11 @@ func (d *Datapath) openSessionsNow(p [2]byte) ([]egresslog.Session, error) {
 		}
 	}
 	if err := it.Err(); err != nil {
-		return nil, fmt.Errorf("netdp_snat: %w", err)
+		return nil, false, fmt.Errorf("netdp_snat: %w", err)
 	}
 	ss, err := d.sessionsLocked(coll, list)
 	for i := range ss {
 		ss[i].Open = true
 	}
-	return ss, err
+	return ss, false, err
 }
