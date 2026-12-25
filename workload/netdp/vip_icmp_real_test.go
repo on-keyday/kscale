@@ -184,7 +184,12 @@ func testVIPRealPathMTU(t *testing.T, to netip.Addr, client netip.Prefix, client
 
 	var ln net.Listener
 	in(pod, func() {
-		// No other way to find the path MTU than the ICMP error (RFC 4821 off).
+		probing, err := os.ReadFile("/proc/sys/net/ipv4/tcp_mtu_probing")
+		must(err)
+		if string(probing) != "1\n" {
+			t.Errorf("tcp_mtu_probing is %q in the pod, want 1 (podnet.Setup)", probing)
+		}
+		// No other way to find the path MTU than the ICMP error.
 		sysctl("ipv4/tcp_mtu_probing", "0")
 		ln, err = net.Listen("tcp", fmt.Sprintf(":%d", port))
 		must(err)

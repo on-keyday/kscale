@@ -334,6 +334,9 @@ func add(stdout io.Writer, conf netConf, ipam *podnet.IPAM, id, ifName, netnsPat
 	} else {
 		fmt.Fprintf(os.Stderr, "kscale-cni: %s: no IPv6 address, an IPv6 VIP will not reach it: %v\n", id, w.IPv6Err)
 	}
+	if w.MTUProbingErr != nil {
+		fmt.Fprintf(os.Stderr, "kscale-cni: %s: a TCP connection stalls if its path MTU errors are lost: %v\n", id, w.MTUProbingErr)
+	}
 	return json.NewEncoder(stdout).Encode(map[string]any{
 		"cniVersion": conf.CNIVersion,
 		"interfaces": []map[string]any{

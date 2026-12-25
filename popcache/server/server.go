@@ -1227,8 +1227,11 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		TokenGeneratorKey:     tokenKey,
 		VerifySourceAddress:   s.verifySourceAddress(),
 	}
-	var conf *quic.Config
-	conf = &quic.Config{}
+	// The least limit quic-go has for its datagrams, so it has to be what every path for QUIC
+	// carries (RFC 9000 14). The default, 1280, makes IPv6 packets of 1328 bytes: over a link
+	// with the least IPv6 MTU, 1280, the handshake timed out. quic-go probes for more itself
+	// (RFC 8899), without ICMP errors (docs/path-mtu.md).
+	conf := &quic.Config{InitialPacketSize: 1200}
 	if s.qlogEnabled.Load() {
 		os.Setenv("QLOGDIR", "./logs/qlogs")    // set qlog dir TODO: make configurable
 		err = os.MkdirAll("./logs/qlogs", 0755) // ensure dir exists

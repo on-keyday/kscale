@@ -1,7 +1,7 @@
 // Command netagent is the node's network agent (dp_type "net"): the one owner, per
 // node, of the kernel state that lets l4lb-forwarded VIP traffic arrive — the VIP
 // on lo (an IPv4 and an IPv6 one), a decap tunnel to each l4lb front (IPIP, and sit
-// for the IPv6 VIP), and rp_filter on those devices.
+// for the IPv6 VIP), rp_filter on those devices, and TCP MTU probing (docs/path-mtu.md).
 //
 // It exists so the processes that face the internet hold no CAP_NET_ADMIN:
 // popcache serves the decapped traffic but no longer configures the network, and

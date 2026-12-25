@@ -11,6 +11,8 @@ import (
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
+
+	"github.com/on-keyday/kscale/netmgr"
 )
 
 // Wired describes a pod interface after Setup, for the CNI result.
@@ -26,6 +28,9 @@ type Wired struct {
 	// says why.
 	PodIP6  netip.Addr
 	IPv6Err error
+	// MTUProbingErr says why the pod is without TCP MTU probing
+	// (netmgr.EnableTCPMTUProbing), if it is.
+	MTUProbingErr error
 }
 
 // Setup wires a pod netns: a veth pair whose pod end (ifName, PodMAC) lives in
@@ -33,7 +38,8 @@ type Wired struct {
 // default route via it, and a permanent neighbor entry GatewayIP -> host-side
 // veth MAC (HostMAC, set at creation so udev does not replace it). Any leftover host veth of the same sandbox (a retried ADD) is
 // removed first. The pod gets its IPv6 address too (setupIPv6), unless that fails
-// (Wired.IPv6Err): it is then an IPv4 pod. The host veth gets its pod guard (AttachGuard) before it is
+// (Wired.IPv6Err): it is then an IPv4 pod. TCP MTU probing is turned on in the netns, if
+// possible (Wired.MTUProbingErr). The host veth gets its pod guard (AttachGuard) before it is
 // up, so the pod is fenced from its first packet whether or not workloadagent
 // runs. Runs as root (the CNI plugin).
 func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wired, error) {
@@ -154,6 +160,8 @@ func Setup(sandboxID, netnsPath, ifName string, podIP netip.Addr, mtu int) (*Wir
 		GatewayAddr: GatewayIP,
 		PodIP6:      podIP6,
 		IPv6Err:     ipv6Err,
+
+		MTUProbingErr: InNetns(ns, netmgr.EnableTCPMTUProbing),
 	}, nil
 }
 

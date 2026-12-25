@@ -2101,6 +2101,7 @@ __always_inline struct destination_entry* quoted_tcp_dest(struct lb_config* conf
 // hash. With several fronts the error may arrive at one that does not carry the
 // flow (its outer source is the router); that front has no entry for it, and after
 // a pool change its hash can name another member, whose kernel ignores the error.
+// The connection then waits for TCP MTU probing (docs/path-mtu.md).
 //
 // The table is not written: anybody can send such an error, and one must not
 // place, move or replace a flow (the lookup does mark an entry as recently used).
@@ -2119,7 +2120,8 @@ __always_inline struct destination_entry* quoted_tcp_dest(struct lb_config* conf
 //   - an error that would not fit the MTU once encapsulated: an ICMP error is not
 //     answered with another (RFC 1122 3.2.2).
 // UDP is dropped too: a QUIC connection is found by its connection ID, which the
-// quote need not hold.
+// quote need not hold; popcache's QUIC would ignore the error (docs/path-mtu.md); and a forged
+// one, which nothing in UDP tells, would lower the MTU of the client's TCP as well.
 __always_inline struct destination_entry* frag_needed_dest(const struct iphdr* ip, const void* data_end, struct lb_config* config) {
   const struct icmphdr* icmp = (const struct icmphdr*)(ip + 1);
   const struct iphdr* quote = (const struct iphdr*)(icmp + 1);
@@ -2152,7 +2154,8 @@ __always_inline struct destination_entry* frag_needed_dest(const struct iphdr* i
 // packet_too_big_dest is frag_needed_dest for an ICMPv6 Packet Too Big (RFC 4443
 // 3.2) to the IPv6 VIP; ip is the error's own header, right before the ICMPv6 header,
 // and in bounds together with it. It matters more than its IPv4 counterpart: no IPv6
-// router fragments, so without the error the connection stalls. What differs:
+// router fragments, so without the error the connection stalls until TCP MTU probing
+// starts. What differs:
 //   - the least next-hop MTU is 1280, below which a node ignores the error (RFC 8201
 //     4), and 0 has no meaning of its own;
 //   - "a TCP segment from the VIP" is one right behind the fixed IPv6 header. The

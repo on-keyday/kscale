@@ -24,11 +24,20 @@ import (
 // Gated as newDSRNet says.
 func TestL4LBPathMTUDiscovery(t *testing.T) {
 	for _, vip := range []netip.Addr{dsrVIP, dsrVIPv6} {
-		t.Run(vip.String(), func(t *testing.T) { testPathMTUDiscovery(t, vip) })
+		t.Run(vip.String(), func(t *testing.T) { testPathMTUDiscovery(t, vip, false) })
 	}
 }
 
-func testPathMTUDiscovery(t *testing.T, vip netip.Addr) {
+// TestL4LBPathMTUErrorsLost is TestL4LBPathMTUDiscovery with none of the errors getting
+// to the node (here a source block drops the router's; docs/path-mtu.md has the real
+// causes). The download completes because netmgr turned TCP MTU probing on.
+func TestL4LBPathMTUErrorsLost(t *testing.T) {
+	for _, vip := range []netip.Addr{dsrVIP, dsrVIPv6} {
+		t.Run(vip.String(), func(t *testing.T) { testPathMTUDiscovery(t, vip, true) })
+	}
+}
+
+func testPathMTUDiscovery(t *testing.T, vip netip.Addr, errorsLost bool) {
 	const linkMTU, port, size = 1300, 8443, 1 << 20
 	d := newDSRNet(t, linkMTU, vip)
 	must, in := d.must, d.in
@@ -36,15 +45,26 @@ func testPathMTUDiscovery(t *testing.T, vip netip.Addr) {
 	var ln net.Listener
 	var err error
 	in(d.node, func() {
+		if !errorsLost {
+			// No other way to find the path MTU than the ICMP error (netmgr turned it on).
+			d.sysctl("net/ipv4/tcp_mtu_probing", "0")
+		}
 		ln, err = net.ListenTCP("tcp", at)
 		must(err)
 	})
 	defer ln.Close()
 	lb := d.balancer(protoPort{syscall.IPPROTO_TCP, port})
+	if errorsLost {
+		var blocks []SourceBlock
+		for _, router := range []string{"198.51.100.1/32", "2001:db8:1::1/128"} {
+			blocks = append(blocks, SourceBlock{Prefix: netip.MustParsePrefix(router), Expires: time.Now().Add(time.Hour)})
+		}
+		must(lb.UpdateSourceBlocks(blocks))
+	}
 
 	type served struct {
-		pmtu uint32
-		err  error
+		pmtu, mss uint32
+		err       error
 	}
 	done := make(chan served, 1)
 	go func() {
@@ -54,7 +74,7 @@ func testPathMTUDiscovery(t *testing.T, vip netip.Addr) {
 			return
 		}
 		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(35 * time.Second))
 		if _, err := conn.Write(make([]byte, size)); err != nil {
 			done <- served{err: err}
 			return
@@ -75,7 +95,7 @@ func testPathMTUDiscovery(t *testing.T, vip netip.Addr) {
 				s.err = err
 				return
 			}
-			s.pmtu = info.Pmtu
+			s.pmtu, s.mss = info.Pmtu, info.Snd_mss
 		})
 		done <- s
 	}()
@@ -88,7 +108,7 @@ func testPathMTUDiscovery(t *testing.T, vip netip.Addr) {
 		must(err)
 	})
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	n, err := io.ReadFull(conn, make([]byte, size))
 	forwarded, dropped, cerr := lb.FragNeededCounts()
 	must(cerr)
@@ -98,6 +118,22 @@ func testPathMTUDiscovery(t *testing.T, vip netip.Addr) {
 	conn.Close()
 	s := <-done
 	must(s.err)
+	if errorsLost {
+		blocked, err := lb.SourceBlockDrops()
+		must(err)
+		var lost uint64
+		for _, n := range blocked {
+			lost += n
+		}
+		if forwarded != 0 || lost == 0 {
+			t.Fatalf("path MTU errors: %d forwarded, %d lost; want 0 and some", forwarded, lost)
+		}
+		if s.mss == 0 || s.mss > linkMTU-40 {
+			t.Fatalf("segments of %d bytes do not fit the link's MTU of %d", s.mss, linkMTU)
+		}
+		t.Logf("segments of %d bytes after %d lost path MTU errors", s.mss, lost)
+		return
+	}
 	if s.pmtu != linkMTU {
 		t.Fatalf("the node's connection has path MTU %d, want %d", s.pmtu, linkMTU)
 	}

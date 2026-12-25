@@ -249,9 +249,16 @@ func (m *VIPManager) UpdateRemote(remotes []RemoteInfo, logger *slog.Logger) err
 // other. The first IPv6 VIP also makes the tunnels its packets arrive by, if the
 // fronts are known already. What fails is returned, and tried again by Converge: from
 // here on that is about vip, not the one before it.
+//
+// It also turns TCP MTU probing on, for the connections to the VIP (the setting is the
+// whole node's). Without that they work but for a path that loses the ICMP errors, so a
+// failure is only logged.
 func (m *VIPManager) UpdateVIP(vip netip.Prefix, logger *slog.Logger) error {
 	m.mgrLock.Lock()
 	defer m.mgrLock.Unlock()
+	if err := EnableTCPMTUProbing(); err != nil {
+		logger.Warn("A connection to the VIP stalls if its path MTU errors are lost", "error", err)
+	}
 	if vip.Addr().Is4() {
 		m.VIP = vip
 		return m.setVIP(vip, &m.vipState, logger)

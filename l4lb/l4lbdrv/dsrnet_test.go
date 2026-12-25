@@ -118,8 +118,6 @@ func newDSRNet(t *testing.T, linkMTU int, vips ...netip.Addr) *dsrNet {
 		d.nodeMAC = d.link("fnnode").Attrs().HardwareAddr
 		d.route("0.0.0.0/0", "198.51.100.1")
 		d.route("::/0", "2001:db8:1::1")
-		// No other way to find the path MTU than the ICMP error (RFC 4821 off).
-		d.sysctl("net/ipv4/tcp_mtu_probing", "0")
 		d.mgr, err = netmgr.NewVIPManager()
 		must(err)
 		for _, vip := range vips {
