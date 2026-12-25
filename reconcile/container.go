@@ -447,16 +447,17 @@ func Container(ctx context.Context, store ContainerDesired, secrets ContainerSec
 	// Before the loop registers its own: a deleted container's certificate is revoked first,
 	// not after the pushes, which may wait for a node that does not answer.
 	store.OnChange(identities.Reap)
-	push := containerLoop(ctx, store, secrets, broker, status, logger, identityNode{containerNode: rpc, agent: rpc, ids: identities, status: status})
-	safe.Go(logger, "container-identities", func() { identities.run(ctx, broker, push) })
+	_, redeliver := containerLoop(ctx, store, secrets, broker, status, logger, identityNode{containerNode: rpc, agent: rpc, ids: identities, status: status})
+	safe.Go(logger, "container-identities", func() { identities.run(ctx, broker, redeliver) })
 }
 
 // containerNode is the agent side of a container push: which spec fields the
-// node's agent knows, what the node needs before the push, the push itself, and the
-// word that the set pushed at a generation is still current.
+// node's agent knows, what the node needs before the push (prepare reports whether it
+// brought the node something), the push itself, and the word that the set pushed at a
+// generation is still current.
 type containerNode interface {
 	fields(context.Context, *peer.Peer) (ContainerSpecFields, error)
-	prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest)
+	prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) bool
 	apply(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error
 	confirm(ctx context.Context, p *peer.Peer, gen uint64) error
 }
@@ -472,7 +473,9 @@ func (w workloadRPC) fields(ctx context.Context, p *peer.Peer) (ContainerSpecFie
 	return NodeContainerSpecFields(ctx, w.client(p))
 }
 
-func (workloadRPC) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) {}
+func (workloadRPC) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) bool {
+	return false
+}
 
 func (w workloadRPC) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
 	_, err := w.client(p).ApplyContainers(ctx, req)
@@ -494,11 +497,12 @@ const prepareLimit = 15 * time.Second
 const confirmEvery = 15 * time.Second
 
 // nodePushes is what the control plane knows of the last push on each connection: the
-// request, and whether it was lost on the way.
+// request, whether it was lost on the way, and whether the node applied it.
 type nodePushes struct {
-	mu   sync.Mutex
-	lost map[*peer.Peer]bool
-	sent map[*peer.Peer]sentPush
+	mu      sync.Mutex
+	lost    map[*peer.Peer]bool
+	sent    map[*peer.Peer]sentPush
+	applied map[*peer.Peer]bool
 }
 
 // sentPush is a request as sent, and the spec fields it was made for.
@@ -508,13 +512,27 @@ type sentPush struct {
 }
 
 func newNodePushes() *nodePushes {
-	return &nodePushes{lost: map[*peer.Peer]bool{}, sent: map[*peer.Peer]sentPush{}}
+	return &nodePushes{lost: map[*peer.Peer]bool{}, sent: map[*peer.Peer]sentPush{}, applied: map[*peer.Peer]bool{}}
 }
 
 func (n *nodePushes) markSent(p *peer.Peer, s sentPush) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.sent[p] = s
+	delete(n.applied, p)
+}
+
+// markApplied notes that the node applied the request markSent noted last.
+func (n *nodePushes) markApplied(p *peer.Peer) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.applied[p] = true
+}
+
+func (n *nodePushes) isApplied(p *peer.Peer) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.applied[p]
 }
 
 func (n *nodePushes) lastSent(p *peer.Peer) (sentPush, bool) {
@@ -555,6 +573,7 @@ func (n *nodePushes) forget(p *peer.Peer) {
 	defer n.mu.Unlock()
 	delete(n.lost, p)
 	delete(n.sent, p)
+	delete(n.applied, p)
 }
 
 // sameSet reports whether two requests bring a node the same, whatever their generation.
@@ -630,8 +649,10 @@ func confirmLoop(ctx context.Context, tick <-chan time.Time, broker containerNod
 }
 
 // containerLoop is Container with the node's RPCs passed in, so a test can stand in for
-// the node. push sends one connected workload node its set again.
-func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) (push func(*peer.Peer)) {
+// the node. push sends one connected workload node its set again. redeliver only does what
+// comes before a push (containerNode.prepare), and pushes if that brought something to a
+// node that is not known to have applied its set: perhaps for want of it.
+func containerLoop(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode) (push, redeliver func(*peer.Peer)) {
 	return containerLoopTicked(ctx, store, secrets, broker, status, logger, node, containerTiming{time.Tick(confirmEvery), pushWaitLimit, prepareLimit})
 }
 
@@ -642,7 +663,7 @@ type containerTiming struct {
 	prepare time.Duration
 }
 
-func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode, timing containerTiming) (push func(*peer.Peer)) {
+func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets ContainerSecrets, broker containerNodes, status *Status, logger *slog.Logger, node containerNode, timing containerTiming) (push, redeliver func(*peer.Peer)) {
 	// The push sends peer p its complete desired container set (every desired
 	// container whose Node selector matches p, with the secrets those containers
 	// reference). Always called for workload peers, even with an empty set. A secret
@@ -673,6 +694,11 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 			}
 		}
 	}
+	prepare := func(p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) bool {
+		ctx, cancel := context.WithTimeout(ctx, timing.prepare)
+		defer cancel()
+		return node.prepare(ctx, p, req)
+	}
 	q := newPushQueue("container", status, gen, func(_ string, p *peer.Peer) {
 		gen := gen()
 		// Asked on every push, not once per connection: one small round trip, and
@@ -686,9 +712,7 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 			return
 		}
 		req, _, _ := request(p, known)
-		prepareCtx, cancel := context.WithTimeout(ctx, timing.prepare)
-		node.prepare(prepareCtx, p, req)
-		cancel()
+		prepare(p, req)
 		// Again: the agent takes a push as current when it arrives, and the set may have
 		// changed while prepare waited. A container that is new since then has its own push.
 		// The agent refuses a push older than one it applied (a handler that waited while a
@@ -705,6 +729,8 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 			}
 			// The count only: the request carries secret values.
 			logger.Error("reconcile container: ApplyContainers failed", "node", p.CommonName(), "count", len(req.Containers), "error", err)
+		} else {
+			pushes.markApplied(p)
 		}
 		for name, reason := range withheld {
 			logger.Warn("reconcile container: withheld from node", "node", p.CommonName(), "container", name, "reason", reason)
@@ -762,5 +788,23 @@ func containerLoopTicked(ctx context.Context, store ContainerDesired, secrets Co
 		}
 		confirmLoop(ctx, timing.confirm, broker, current, node, pushes, func(p *peer.Peer) { q.Push("workload", p) }, logger)
 	})
-	return func(p *peer.Peer) { q.Push("workload", p) }
+	push = func(p *peer.Peer) { q.Push("workload", p) }
+	redeliver = func(p *peer.Peer) {
+		if last, ok := pushes.lastSent(p); ok {
+			req, _, _ := request(p, last.known)
+			// Not for a container whose first push is still to come: the agent may be busy
+			// with the push before that, at whose end it removes the identities of all that
+			// is not in it (workload.Engine.sweepIdentities).
+			had := map[string]bool{}
+			for _, spec := range last.req.Containers {
+				had[spec.Name] = spec.IdentityDir != ""
+			}
+			req.Containers = slices.DeleteFunc(req.Containers, func(spec *pb.WorkloadServiceContainerSpec) bool { return !had[spec.Name] })
+			if !prepare(p, req) || pushes.isApplied(p) {
+				return
+			}
+		}
+		push(p)
+	}
+	return push, redeliver
 }

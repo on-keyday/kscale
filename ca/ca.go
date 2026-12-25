@@ -61,7 +61,9 @@ type CA struct {
 	// NoSelfRenewal reports that a certificate of the app and CommonName may not renew
 	// itself (the update_cert role): the control plane replaces it (ReplaceCertificate), so
 	// a copy of it that got away is worth nothing after its NotAfter. nil = every one may.
-	// Set it after construction, as RenewCertExp.
+	// Such a certificate is issued with a mark and accepted only with it (no_self_renewal.go).
+	// Called with caLock held: it must not call the CA. Set it after construction, as
+	// RenewCertExp.
 	NoSelfRenewal func(app, commonName string) bool
 
 	// OnIssuance, when not nil, is told of every certificate issued in a handshake (an
@@ -714,12 +716,16 @@ func (ca *CA) makeCertificateTemplate(commonName string, pubKey any, appName str
 	// again. (The template used to share ca.serialNum's *big.Int, so the serial returned
 	// after the increment was the next one.)
 	serial := new(big.Int).Set(ca.serialNum)
+	units := []string{appName}
+	if ca.noSelfRenewal(appName, commonName) {
+		units = append(units, noSelfRenewalMark)
+	}
 	ca.serialNum.Add(ca.serialNum, big.NewInt(1))
 	return &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
 			CommonName:         commonName,
-			OrganizationalUnit: []string{appName},
+			OrganizationalUnit: units,
 		},
 		NotBefore:   now.Add(-CertBackdate),
 		NotAfter:    notAfter,
@@ -909,10 +915,11 @@ func (ca *CA) VerifyCertificate(certDER []byte, app string, validateApp func(cer
 	if _, err := cert.Verify(opts); err != nil {
 		return nil, ca.chainRefusal(cert, now, fmt.Errorf("failed to verify certificate: %w", err))
 	}
-	if len(cert.Subject.OrganizationalUnit) != 1 {
-		return nil, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("certificate organization is invalid"))
+	certApp, _, err := ca.certApp(cert)
+	if err != nil {
+		return nil, err
 	}
-	if err := validateApp(cert.Subject.OrganizationalUnit[0], app); err != nil {
+	if err := validateApp(certApp, app); err != nil {
 		return nil, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("failed to validate certificate organization: %w", err))
 	}
 	if err := ca.checkCertificate(cert); err != nil {
@@ -1273,7 +1280,7 @@ func (ca *CA) CAHandshake(ctx context.Context, logger *slog.Logger, active objpr
 		return nil, refuse(pbca.HandshakeRejectCode_REJECT_BAD_REQUEST, fmt.Errorf("failed to verify peer signature: %w", err))
 	}
 	logger.Info("peer certificate verified", "remote", active.ConnectionID(), "common_name", cert.Subject.CommonName, "app", app)
-	if peerRole == "update_cert" && ca.NoSelfRenewal != nil && ca.NoSelfRenewal(app, cert.Subject.CommonName) {
+	if _, marked, _ := ca.certApp(cert); marked && peerRole == "update_cert" {
 		return nil, refuse(pbca.HandshakeRejectCode_REJECT_RENEWAL_NOT_ALLOWED, fmt.Errorf("%q may not renew its own certificate", cert.Subject.CommonName))
 	}
 	// Only after the signature: presenting the current certificate proves its holder has

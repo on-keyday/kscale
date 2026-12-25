@@ -90,3 +90,50 @@ func TestNoSelfRenewal(t *testing.T) {
 		t.Fatalf("another name's renewal: %v", err)
 	}
 }
+
+// A control plane from before NoSelfRenewal must not renew such a certificate after a
+// rollback. It refuses every certificate that does not have exactly one organizational unit.
+func TestNoSelfRenewalIsRefusedByAnOlderControlPlane(t *testing.T) {
+	e := newGraceEnv(t)
+	const cn = "c.grace.test"
+	e.ca.NoSelfRenewal = func(_, name string) bool { return name == cn }
+	held := e.replace(t, cn, nil)
+	if ou := parse(t, held.SelfCert).Subject.OrganizationalUnit; len(ou) == 1 {
+		t.Fatalf("organizational units %q: an older control plane accepts them", ou)
+	}
+	if ou := parse(t, e.enroll(t, "d.grace.test", time.Hour).SelfCert).Subject.OrganizationalUnit; len(ou) != 1 {
+		t.Fatalf("another name's certificate has the organizational units %q", ou)
+	}
+	// The mark counts by itself, whatever the control plane's rule says now.
+	e.ca.NoSelfRenewal = nil
+	if err := e.handshake(held); err != nil {
+		t.Fatal(err)
+	}
+	var r *HandshakeRejectedError
+	if _, err := e.renew(cn, held); !errors.As(err, &r) || r.Code != pbca.HandshakeRejectCode_REJECT_RENEWAL_NOT_ALLOWED {
+		t.Fatalf("renewal of itself: %v", err)
+	}
+}
+
+// A certificate that renewed itself under an older control plane has no mark. Back under
+// this one it is refused at once, not only when its replacement is presented.
+func TestNoSelfRenewalRefusesAnUnmarkedCertificate(t *testing.T) {
+	e := newGraceEnv(t)
+	const cn = "c.grace.test"
+	stolen := e.replace(t, cn, nil) // as an older control plane issues it
+	stolen, err := e.renew(cn, stolen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ca.NoSelfRenewal = func(_, name string) bool { return name == cn }
+	var r *HandshakeRejectedError
+	if err := e.handshake(stolen); !errors.As(err, &r) || r.Code != pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT {
+		t.Fatalf("connect: %v", err)
+	}
+	if _, err := e.renew(cn, stolen); err == nil {
+		t.Fatal("renewed")
+	}
+	if err := e.handshake(e.replace(t, cn, nil)); err != nil {
+		t.Fatalf("its replacement: %v", err)
+	}
+}

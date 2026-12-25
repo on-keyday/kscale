@@ -121,7 +121,7 @@ func TestLostPushIsRepeated(t *testing.T) {
 			nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
 			store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}}
 			tick := make(chan time.Time, 1)
-			push := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent, containerTiming{tick, pushWaitLimit, prepareLimit})
+			push, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent, containerTiming{tick, pushWaitLimit, prepareLimit})
 			push(nodes.p)
 			tick <- time.Time{}
 			<-agent.confirms
@@ -284,7 +284,7 @@ func newSlowPrepare(t *testing.T) slowPrepare {
 	return slowPrepare{newHungAgent(t, nil), new(atomic.Bool), make(chan uint64, 10), make(chan []string, 10)}
 }
 
-func (s slowPrepare) prepare(ctx context.Context, _ *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) {
+func (s slowPrepare) prepare(ctx context.Context, _ *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) bool {
 	hold := s.hold.Load()
 	s.prepares <- req.Generation
 	if hold {
@@ -293,6 +293,7 @@ func (s slowPrepare) prepare(ctx context.Context, _ *peer.Peer, req *pb.Workload
 		case <-s.release:
 		}
 	}
+	return false
 }
 
 func (s slowPrepare) apply(_ context.Context, _ *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
@@ -337,7 +338,7 @@ func TestPushDoesNotWaitForPrepare(t *testing.T) {
 	store := &fakeContainerStore{items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{}}
 	tick := make(chan time.Time)
 	nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
-	push := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
+	push, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
 		containerTiming{tick, pushWaitLimit, 300 * time.Millisecond})
 	go push(nodes.p) // connects
 	recv(t, agent.prepares, "preparation")
@@ -386,7 +387,7 @@ func TestGenerationNamesOneSet(t *testing.T) {
 	agent := newSlowPrepare(t)
 	store := &changingStore{fakeContainerStore: fakeContainerStore{gen: 1, items: map[string]*pbaccess.ResourceContainerActionGetResponseDTO{"a": {Name: "a", Node: "*"}}}}
 	nodes := &fakeWorkloadNodes{p: peer.NewPeer(nil, nil)}
-	push := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
+	push, _ := containerLoopTicked(ctx, store, nil, nodes, NewStatus(), slog.New(slog.DiscardHandler), agent,
 		containerTiming{nil, pushWaitLimit, prepareLimit})
 	push(nodes.p)
 	if first, sent, set := <-agent.prepares, <-agent.applies, <-agent.sets; first != store.Generation() || sent != first || len(set) != 0 {

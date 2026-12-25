@@ -132,6 +132,9 @@ see the package comment of `desiredstate`.
 - **A client whose key is in a TPM.** Its certificate has a P-256 key, which a control plane
   from before that kind refuses to connect. Update the control plane first; a rollback of it
   disconnects such clients until the upgrade ([node-key.md](node-key.md)).
+- **The identity of a container.** A control plane from before the mark on these certificates
+  refuses them: after a rollback the containers cannot connect to it, instead of renewing the
+  certificates themselves ([container-identity.md](container-identity.md#when-the-control-plane-is-away)).
 - **A newer cli or katui.** An older control plane drops the arguments it does not know and
   answers `ALLOWED`. Update the control plane before using a new argument. Preconditions
   (`expect_revision`, `expect_absent`, `expect_digest`) are no exception: a control plane

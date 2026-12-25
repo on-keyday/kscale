@@ -63,7 +63,7 @@ func (e *indexEnv) wantHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	_, _, _, _, _, _, records, _, err := loadIndex(f, testKey(), time.Now(), 0, serialsPerManager{})
+	_, _, _, _, _, _, records, _, err := loadIndex(f, testKey(), time.Now(), 0, serialsPerManager{}, revokedRecords{})
 	if err != nil || header < records {
 		t.Fatalf("header with counter %d, records up to %d, %v", header, records, err)
 	}
@@ -557,4 +557,101 @@ func TestUndoneSaveAfterUpdateInDoubt(t *testing.T) {
 	}
 	e.wantHeader(t)
 	wantBlob(t, openContentTest(t, e.dir), e.id, "a", "second")
+}
+
+// A blob that is deleted and saved again under its name, as the CA's record of a replaced
+// certificate is with every replacement, does not make the index grow.
+func TestSaveBlobReusesItsRevokedRecord(t *testing.T) {
+	e := newIndexEnv(t)
+	if err := e.st.DeleteBlob(e.id, "a"); err != nil {
+		t.Fatal(err)
+	}
+	size := len(e.index(t))
+	for i, content := range []string{"one", "two", "three", "four"} {
+		if i%2 == 1 { // what is reused is known after a restart too
+			e.st = openContentTest(t, e.dir)
+		}
+		if err := e.st.SaveBlob(e.id, "a", indexTestValid, []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		e.wantHeader(t)
+		wantBlob(t, e.st, e.id, "a", content)
+		wantBlob(t, openContentTest(t, e.dir), e.id, "a", content)
+		wantBlob(t, openContentTest(t, e.dir), e.id, "b", "first")
+		if err := e.st.DeleteBlob(e.id, "a"); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			// The revoked record is not for another name, nor for another manager.
+			other := NewManagerID([16]byte{2})
+			if err := errors.Join(e.st.SaveBlob(e.id, "c", indexTestValid, []byte("other")), e.st.SaveBlob(other, "a", indexTestValid, []byte("other"))); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(e.index(t)); got <= size {
+				t.Fatal("another blob took the record")
+			}
+			size = len(e.index(t))
+			wantBlob(t, openContentTest(t, e.dir), other, "a", "other")
+		}
+		if got := len(e.index(t)); got != size {
+			t.Fatalf("round %d: the index has %d bytes, want %d", i, got, size)
+		}
+		if _, err := openContentTest(t, e.dir).LoadBlob(e.id, "a"); !errors.Is(err, ErrNotExist) {
+			t.Fatalf("round %d: deleted, but: %v", i, err)
+		}
+	}
+}
+
+// A save into a revoked record that fails leaves the record revoked, and can be repeated.
+func TestSaveBlobIntoRevokedRecordFails(t *testing.T) {
+	e := newIndexEnv(t)
+	if err := e.st.DeleteBlob(e.id, "a"); err != nil {
+		t.Fatal(err)
+	}
+	before, files := e.index(t), len(names(t, e.dir))
+	restore := failIndexWrites(t, errors.New("write cut"))
+	if err := e.st.SaveBlob(e.id, "a", indexTestValid, []byte("lost")); err == nil {
+		t.Fatal("succeeded")
+	}
+	restore()
+	if !bytes.Equal(e.index(t), before) || len(names(t, e.dir)) != files {
+		t.Fatalf("the failed save left something: %v", names(t, e.dir))
+	}
+	if err := e.st.SaveBlob(e.id, "a", indexTestValid, []byte("again")); err != nil {
+		t.Fatal(err)
+	}
+	wantBlob(t, openContentTest(t, e.dir), e.id, "a", "again")
+	if len(e.index(t)) != len(before) {
+		t.Fatal("the index grew")
+	}
+}
+
+// When it is in doubt whether a save into a revoked record reached the disk, the revoked
+// record is put back: the storage does not know the new one, so nothing would revoke it.
+func TestSaveBlobIntoRevokedRecordInDoubt(t *testing.T) {
+	e := newIndexEnv(t)
+	if err := e.st.DeleteBlob(e.id, "a"); err != nil {
+		t.Fatal(err)
+	}
+	before := e.index(t)
+	prev, syncs := syncStorageDir, 0
+	defer func() { syncStorageDir = prev }()
+	syncStorageDir = func(d *os.Root) error {
+		if syncs++; syncs == 2 { // the first is the content's
+			return errors.New("I/O error")
+		}
+		return prev(d)
+	}
+	if err := e.st.SaveBlob(e.id, "a", indexTestValid, []byte("doubt")); err == nil || syncs < 3 {
+		t.Fatalf("%v after %d syncs", err, syncs)
+	}
+	if !bytes.Equal(e.index(t), before) {
+		t.Fatal("the index is not the one before the save")
+	}
+	if err := e.st.SaveBlob(e.id, "b", indexTestValid, []byte("x")); !errors.Is(err, ErrExist) {
+		t.Fatal(err)
+	}
+	if _, err := openContentTest(t, e.dir).LoadBlob(e.id, "a"); !errors.Is(err, ErrNotExist) {
+		t.Fatalf("after a restart: %v", err)
+	}
 }

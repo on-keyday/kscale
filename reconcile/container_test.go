@@ -39,7 +39,9 @@ func (f fakeAgent) fields(ctx context.Context, _ *peer.Peer) (ContainerSpecField
 
 func (fakeAgent) confirm(context.Context, *peer.Peer, uint64) error { return nil }
 
-func (fakeAgent) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) {}
+func (fakeAgent) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) bool {
+	return false
+}
 
 func (f fakeAgent) apply(ctx context.Context, p *peer.Peer, req *pb.WorkloadServiceApplyContainersRequest) error {
 	return f.send(ctx, p, req)
@@ -295,7 +297,8 @@ func (erroringAgent) fields(context.Context, *peer.Peer) (ContainerSpecFields, e
 
 func (erroringAgent) confirm(context.Context, *peer.Peer, uint64) error { return nil }
 
-func (erroringAgent) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) {
+func (erroringAgent) prepare(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) bool {
+	return false
 }
 
 func (e erroringAgent) apply(context.Context, *peer.Peer, *pb.WorkloadServiceApplyContainersRequest) error {

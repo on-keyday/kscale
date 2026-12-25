@@ -170,13 +170,14 @@ func (c *dirStorage) replaceIndex(data []byte) (replaced bool, _ error) {
 	return true, err
 }
 
-// appendIndex replaces the index old with data, which has one record more.
+// addToIndex replaces the index old with data, which has one record more, at its end or in
+// place of a revoked one.
 //
 // When that is left in doubt, old is put back. Nobody is told that the record was saved, so
 // the storage does not know it, and every new try would append one more. (One still does when
 // old cannot be put back at all, for example because the disk is full by then.) A rewritten record
 // is not put back: it may be a revocation, which is better kept than lost. certFileLock held.
-func (c *dirStorage) appendIndex(old, data []byte, counter uint64) error {
+func (c *dirStorage) addToIndex(old, data []byte, counter uint64) error {
 	if err := sealHeader(data, counter, c.storageMasterKey); err != nil {
 		return err
 	}

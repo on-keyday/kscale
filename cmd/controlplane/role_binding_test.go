@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -47,53 +45,10 @@ func TestNewUserContextAsksForRolesPerEvaluation(t *testing.T) {
 // role while it is up, loses it (and the connection) with the binding, and is what it was
 // before after it reconnects.
 func TestRoleBindingOverRealConnections(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
 	logger := slog.New(slog.DiscardHandler)
-	dir, err := os.MkdirTemp("", "kscale-cp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		// The last save of the desired state may still be on its way after run returned.
-		for i := 0; os.RemoveAll(dir) != nil && i < 100; i++ {
-			time.Sleep(20 * time.Millisecond)
-		}
-	})
-	probe, err := net.ListenPacket("udp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := probe.LocalAddr().(*net.UDPAddr).Port
-	probe.Close()
 	// Before run starts: it writes demo.Domain, which ClientCN reads.
 	cns := map[string]string{"admin": demo.ClientCN("admin"), "monitor": demo.ClientCN("monitor")}
-	stopped := make(chan error, 1)
-	go func() {
-		stopped <- run(ctx, logger, []string{"--data", dir, "--port", fmt.Sprint(port), "--ws-port", "0", "--demo"})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-stopped:
-		case <-time.After(10 * time.Second):
-			t.Error("the control plane did not stop")
-		}
-	})
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		// The last file --demo writes before serving are the tokens; monitor's comes after admin's.
-		if _, err := os.Stat(client.BootstrapTokenPath(dir, "monitor")); err == nil {
-			break
-		}
-		select {
-		case err := <-stopped:
-			stopped <- err
-			t.Fatalf("control plane: %v", err)
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no bootstrap token")
-		}
-	}
+	ctx, dir, port := startDemoControlPlane(t)
 
 	connect := func(role string) (*peer.Peer, *wire.StreamSource) {
 		t.Helper()

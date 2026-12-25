@@ -87,10 +87,11 @@ func (ca *CA) verifyCertificateForRenewal(certDER []byte, app string, validateAp
 	}); err != nil {
 		return nil, true, refuse(pbca.HandshakeRejectCode_REJECT_CERT_UNTRUSTED, fmt.Errorf("failed to verify expired certificate: %w", err))
 	}
-	if len(cert.Subject.OrganizationalUnit) != 1 {
-		return nil, true, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("certificate organization is invalid"))
+	certApp, _, err := ca.certApp(cert)
+	if err != nil {
+		return nil, true, err
 	}
-	if err := validateApp(cert.Subject.OrganizationalUnit[0], app); err != nil {
+	if err := validateApp(certApp, app); err != nil {
 		return nil, true, refuse(pbca.HandshakeRejectCode_REJECT_USAGE_MISMATCH, fmt.Errorf("failed to validate certificate organization: %w", err))
 	}
 	window, err := ca.expiredRenewWindow(app, cert.Subject.CommonName)

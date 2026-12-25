@@ -26,7 +26,11 @@ cli --addr 203.0.113.10:9443 --data /run/kscale --role container --resource cont
   `identity_dir` must not overlap a volume or a secret file.
 - A pod-network container reaches the control plane only if its `egress` says so.
   `identity_dir` opens nothing.
-- Every process in the container can read the file, as with `secret_files`.
+- Every process in the container can read the file, as with `secret_files`. The certificate is
+  not bound to the node or to an address: whoever has a copy can use it from anywhere, until
+  it is replaced and the new one used, or for its hour at most. So it is as good as the
+  weakest process in the container, and a policy that gives containers more rights gives them
+  to such a copy too.
 - Changing `identity_dir` recreates the container. Replacing the certificate does not.
 
 ## What it may do
@@ -52,15 +56,17 @@ The control plane revokes the certificate, and closes the connections made with 
 
 - the container is deleted, moved off the node, or declared without `identity_dir`: at once,
   before the container is stopped, so it cannot use it while it shuts down;
-- the node's own certificate is revoked (`expected-node retire`): within a minute;
+- the node's own certificate is revoked (`expected-node retire`): within a minute. Nothing
+  new is issued on that node from then on;
 - the container has exited and its `restart` leaves it so: at the next replacement, within
   about 15 minutes.
 
 `certificate delete` revokes it too, but a container still declared gets a new one at the next
 replacement. To withdraw an identity, change the declaration.
 
-A certificate that could not be delivered or replaced is tried again every minute. Until then
-`node get` shows the reason as a `container_identity` reconcile error of the node.
+A certificate that could not be delivered or replaced is tried again every minute, without
+sending the node its containers again and without holding up those of other containers. Until
+then `node get` shows the reason as a `container_identity` reconcile error of the node.
 
 ## When the control plane is away
 
@@ -72,6 +78,12 @@ and the container is not created until the control plane is back: `container dif
 
 A failed update with `update_deadline` does not go back to a declaration with an identity if
 the current one has none.
+
+**An older control plane** (a rollback) refuses these certificates, for a connection as for a
+renewal, so none of them outlives its hour or its container there. Containers have no access
+to the control plane until the upgrade, or, if that version has `identity_dir` too, until it
+has issued new ones, which it does when the nodes connect. Back on this version, only the
+certificates it issues itself are accepted; each node gets them when it connects.
 
 An agent that does not know `identity_dir` does not get the container (`container diff` says
 `withheld`): update the agents first.

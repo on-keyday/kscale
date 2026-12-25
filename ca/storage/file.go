@@ -206,11 +206,25 @@ type dirStorage struct {
 	privKeys         PrivateKeyMapPerManager
 	blobs            BlobMapPerManager
 	storageMasterKey []byte
+	// revokedBlobs are the records the next SaveBlob of their name writes to. Under certMapLock.
+	revokedBlobs revokedRecords
 
 	recordCounter uint64
 	// highestSerials is, per manager, the highest serial any certificate or key pair
 	// record has held, revoked and expired records included. Under certMapLock.
 	highestSerials serialsPerManager
+}
+
+// revokedRecords has the offset of the last record of each blob name whose last record is a
+// revoked one. A blob that comes and goes under one name (the CA's record of a replaced
+// certificate does with every replacement) uses that record again: an index that got a new one
+// each time would grow without end, and every change writes all of it. Blobs only: the
+// other kinds seldom come back.
+type revokedRecords map[blobName]int64
+
+type blobName struct {
+	manager index.ManagerID
+	name    string
 }
 
 // serialsPerManager keeps the highest serial seen per manager.
@@ -289,7 +303,8 @@ func NewDirStorageWithOptions(path string, now func() time.Time, storageMasterSe
 		storageMasterKey: storageMasterSecret,
 	}
 	storage.highestSerials = make(serialsPerManager)
-	certs, keypairs, privKeys, blobs, staleCerts, maxIndex, maxRecordCounter, entryCount, err := loadIndex(certIndexFile, storage.storageMasterKey, now(), opts.ExpiredCertRetention, storage.highestSerials)
+	storage.revokedBlobs = make(revokedRecords)
+	certs, keypairs, privKeys, blobs, staleCerts, maxIndex, maxRecordCounter, entryCount, err := loadIndex(certIndexFile, storage.storageMasterKey, now(), opts.ExpiredCertRetention, storage.highestSerials, storage.revokedBlobs)
 	if err != nil {
 		certIndexFile.Close()
 		dir.Close()
@@ -653,8 +668,8 @@ func (c *dirStorage) revokeStaleCerts() error {
 // loadIndex reads every record of the index file. A certificate record is kept until
 // certRetention past its NotAfter (see DirStorageOptions); every other kind until its NotAfter.
 // serials receives the highest serial of every certificate and key pair record, the
-// records it does not keep included.
-func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetention time.Duration, serials serialsPerManager) (CertMapPerManager, KeyPairMapPerManager, PrivateKeyMapPerManager, BlobMapPerManager, []indexEntry[index.CertIndex], uint64, uint64, uint64, error) {
+// records it does not keep included, and revoked the revoked blob records to use again.
+func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetention time.Duration, serials serialsPerManager, revoked revokedRecords) (CertMapPerManager, KeyPairMapPerManager, PrivateKeyMapPerManager, BlobMapPerManager, []indexEntry[index.CertIndex], uint64, uint64, uint64, error) {
 	var staleCerts []indexEntry[index.CertIndex]
 	var offset int64 = index.IndexFileHeaderSize
 	certs := make(CertMapPerManager)
@@ -726,6 +741,11 @@ func loadIndex(certIndexFile *os.File, baseKey []byte, now time.Time, certRetent
 			}
 		} else if blob := loaded.Blob(); blob != nil {
 			ptr = blob.Pointer.Pointer
+			if key := (blobName{mgrID, string(blob.Name.Name)}); blob.Common.Revoked() {
+				revoked[key] = entryOffset
+			} else {
+				delete(revoked, key)
+			}
 			if !isGarbageRecord(&blob.Common, now) {
 				blobs.Add(mgrID, string(blob.Name.Name), &indexEntry[index.BlobIndex]{
 					FileOffset: entryOffset,
@@ -766,7 +786,7 @@ func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.
 	if err != nil {
 		return 0, err
 	}
-	if err := c.appendIndex(data, slices.Concat(data, rec), counter); err != nil {
+	if err := c.addToIndex(data, slices.Concat(data, rec), counter); err != nil {
 		return 0, err
 	}
 	c.recordCounter = counter
@@ -775,6 +795,26 @@ func (c *dirStorage) commitIndex(idx encoder, kind index.IndexKind, mgrID index.
 
 // rewriteIndex replaces the record at offset, which has the same length.
 func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID) error {
+	return c.replaceRecord(offset, idx, kind, mgrID, func(old, data []byte, counter uint64, n int) error {
+		if err := sealHeader(data, counter, c.storageMasterKey); err != nil {
+			return err
+		}
+		return c.changeIndex(old, data, offset, n)
+	})
+}
+
+// reuseRecord is rewriteIndex for a new record in place of a revoked one. As with an
+// appended one, the index before it is put back when the write is left in doubt: the storage
+// goes on without the record, and would never revoke what a restart then finds.
+func (c *dirStorage) reuseRecord(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID) error {
+	return c.replaceRecord(offset, idx, kind, mgrID, func(old, data []byte, counter uint64, _ int) error {
+		return c.addToIndex(old, data, counter)
+	})
+}
+
+// replaceRecord makes the record at offset that of idx, of the same length, and has write
+// write the index: data, which was old, for counter; n is the length of the record.
+func (c *dirStorage) replaceRecord(offset int64, idx encoder, kind index.IndexKind, mgrID index.ManagerID, write func(old, data []byte, counter uint64, n int) error) error {
 	c.certFileLock.Lock()
 	defer c.certFileLock.Unlock()
 	data, err := c.currentIndex()
@@ -794,10 +834,7 @@ func (c *dirStorage) rewriteIndex(offset int64, idx encoder, kind index.IndexKin
 	}
 	old := bytes.Clone(data)
 	copy(data[offset:], rec)
-	if err := sealHeader(data, counter, c.storageMasterKey); err != nil {
-		return err
-	}
-	if err := c.changeIndex(old, data, offset, len(rec)); err != nil {
+	if err := write(old, data, counter, len(rec)); err != nil {
 		return err
 	}
 	c.recordCounter = counter
@@ -862,16 +899,29 @@ func (c *dirStorage) dropContent(fileNumber uint64, err error) {
 	}
 }
 
-// saveContent writes the file of a new record, then the record.
-func (c *dirStorage) saveContent(fileNumber uint64, index encoder, kind index.IndexKind, mgrID index.ManagerID, data []byte) (int64, error) {
+// saveContent writes the file of a new record, then the record: over a revoked one of the
+// same name if there is one to use again (revokedRecords), else at the end of the index.
+func (c *dirStorage) saveContent(fileNumber uint64, idx encoder, kind index.IndexKind, mgrID index.ManagerID, name string, data []byte) (int64, error) {
 	if err := c.writeContent(fileNumber, kind, mgrID, data); err != nil {
 		return 0, err
 	}
-	offset, err := c.commitIndex(index, kind, mgrID)
+	key := blobName{mgrID, name}
+	offset, reuse := c.revokedBlobs[key]
+	reuse = reuse && kind == index.IndexKind_Blob
+	var err error
+	if reuse {
+		err = c.reuseRecord(offset, idx, kind, mgrID)
+	} else {
+		offset, err = c.commitIndex(idx, kind, mgrID)
+	}
 	if err != nil {
 		c.dropContent(fileNumber, err)
+		return 0, err
 	}
-	return offset, err
+	if reuse {
+		delete(c.revokedBlobs, key)
+	}
+	return offset, nil
 }
 
 // updateContent writes data as the file fileNumber, points the record at offset to it, and
@@ -927,7 +977,7 @@ func save[T any](c *dirStorage, locker sync.Locker, mgrMaps MapPerManager[T], ki
 		return err
 	}
 	var x any = indexInfo
-	entryOffset, err := c.saveContent(fileNumber, x.(encoder), kind, id, data)
+	entryOffset, err := c.saveContent(fileNumber, x.(encoder), kind, id, name, data)
 	if err != nil {
 		return err
 	}
@@ -973,6 +1023,9 @@ func deleteInternal[T any](c *dirStorage, mgrMaps MapPerManager[T], kind index.I
 	}
 	c.dir.Remove(certFileName)
 	mgrMaps.Delete(id, name)
+	if kind == index.IndexKind_Blob {
+		c.revokedBlobs[blobName{id, name}] = entry.FileOffset
+	}
 	return nil
 }
 

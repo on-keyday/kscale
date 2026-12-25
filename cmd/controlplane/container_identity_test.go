@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -170,37 +169,10 @@ func (s *identityNodeStub) serve(p *peer.Peer, logger *slog.Logger) {
 // over loopback: a declared container gets a certificate of its own, may read itself with
 // it and do nothing else, and loses it, and its connection, with the declaration.
 func TestContainerIdentityOverRealConnections(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
 	logger := slog.New(slog.DiscardHandler)
 	domain := demo.Domain // read before run, which sets it
-	dir, err := os.MkdirTemp("", "kscale-cp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		// The last save of the desired state may still be on its way after run returned.
-		for i := 0; os.RemoveAll(dir) != nil && i < 100; i++ {
-			time.Sleep(20 * time.Millisecond)
-		}
-	})
-	probe, err := net.ListenPacket("udp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := probe.LocalAddr().(*net.UDPAddr).Port
-	probe.Close()
-	stopped := make(chan error, 1)
-	go func() {
-		stopped <- run(ctx, logger, []string{"--data", dir, "--port", fmt.Sprint(port), "--ws-port", "0", "--demo"})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-stopped:
-		case <-time.After(10 * time.Second):
-			t.Error("the control plane did not stop")
-		}
-	})
+	ctx, dir, port := startDemoControlPlane(t)
+	var err error
 	waitUntil := func(what string, ok func() bool) {
 		t.Helper()
 		for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
@@ -208,9 +180,6 @@ func TestContainerIdentityOverRealConnections(t *testing.T) {
 				t.Fatalf("timed out: %s", what)
 			}
 		}
-	}
-	for _, role := range []string{"admin", "workload"} {
-		waitUntil("the "+role+" token", func() bool { _, err := os.Stat(client.BootstrapTokenPath(dir, role)); return err == nil })
 	}
 
 	dial := func(app string, boot func(context.Context) (*ca.BootstrapInfo, error)) (*peer.Peer, *wire.StreamSource, error) {
