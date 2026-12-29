@@ -132,7 +132,7 @@ func TestRulesDiffEntryWithoutSeparatorUsesWholeLine(t *testing.T) {
 
 func TestRulesVIPAppliedNowhere(t *testing.T) {
 	got := CheckRules(context.Background(), fakeCaller(map[string]string{
-		"vip_list": `{"items":[{"vip":"192.0.2.10","applied_on":["s3.l4lb"]},{"vip":"192.0.2.11"}]}`,
+		"vip_list": `{"items":[{"vip":"192.0.2.10","applied_on":["s3.l4lb"]},{"vip":"192.0.2.11"},{"vip":"192.0.2.12","dns_withheld":"on standby"}]}`,
 	}, nil))
 	if strings.Join(findingKeys(got), ",") != "vip:192.0.2.11" {
 		t.Fatalf("keys = %v, want [vip:192.0.2.11]", findingKeys(got))

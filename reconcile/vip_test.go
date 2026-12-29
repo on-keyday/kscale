@@ -72,14 +72,15 @@ func TestVipDeletionReachesTheNodes(t *testing.T) {
 
 	b, store, status, a := dpbroker.New(), vip.NewStore(), NewStatus(), &vipAgent{}
 	h := &vip.Handlers{Store: store}
-	Vip(ctx, store, b, status, logger)
+	Vip(ctx, vip.Assigned{Store: store}, b, status, logger)
 	serve(b, cn, a)
 	for _, v := range []string{"192.0.2.1", "192.0.2.2"} {
 		if _, err := h.Apply(ctx, &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want("applied", a, "+192.0.2.1 +192.0.2.1 +192.0.2.2")
+	// The second is on standby: no node is moved to it, and one that has it lets go of it.
+	want("applied", a, "+192.0.2.1 +192.0.2.1 -192.0.2.2")
 	del := func(v string) {
 		t.Helper()
 		if _, err := h.Delete(ctx, &pbaccess.ResourceVipActionDeleteArgsDTO{Vip: v}); err != nil {
@@ -87,10 +88,10 @@ func TestVipDeletionReachesTheNodes(t *testing.T) {
 		}
 	}
 	// The one that is left first: a node with one VIP a family moves to it.
-	del("192.0.2.2")
-	want("deleted", a, "+192.0.2.1 -192.0.2.2")
-	a.err = errors.New("the kernel refused")
 	del("192.0.2.1")
+	want("deleted", a, "+192.0.2.2 -192.0.2.1")
+	a.err = errors.New("the kernel refused")
+	del("192.0.2.2")
 	want("the last one", a, "-192.0.2.1,192.0.2.2")
 	if err := status.NodeError("vip", cn); err == nil || !strings.Contains(err.Error(), "the kernel refused") {
 		t.Fatalf("status %v, want the node's error", err)
@@ -108,7 +109,7 @@ func TestVipDeletionReachesTheNodes(t *testing.T) {
 		if err := errors.Join(store.Restore([]byte(`{"192.0.2.3":false}`)), vip.DeletedPersist{Store: store}.Restore([]byte(c.deleted))); err != nil {
 			t.Fatal(err)
 		}
-		Vip(ctx, store, b, NewStatus(), logger)
+		Vip(ctx, vip.Assigned{Store: store}, b, NewStatus(), logger)
 		serve(b, late, a)
 		want(c.name, a, c.want)
 	}
@@ -121,7 +122,7 @@ func TestVipDeletionOldAgent(t *testing.T) {
 	if err := (vip.DeletedPersist{Store: store}).Restore([]byte(`["192.0.2.1"]`)); err != nil {
 		t.Fatal(err)
 	}
-	Vip(t.Context(), store, b, status, slog.New(slog.DiscardHandler))
+	Vip(t.Context(), vip.Assigned{Store: store}, b, status, slog.New(slog.DiscardHandler))
 	const cn = "old.l4lb.dp.system.kscale.local"
 	serveOldL4lb(t, b, cn)
 	if _, ok := status.Get("vip", cn); !ok {
@@ -150,7 +151,7 @@ func TestIPv6VipIsWithheldFromOldAgents(t *testing.T) {
 	b, store, status := dpbroker.New(), vip.NewStore(), NewStatus()
 	h := &vip.Handlers{Store: store, Withheld: func(v string) []string { return status.Withheld("vip", v) },
 		ConfirmPush: func(gen uint64) error { return status.ResourceErrorSince("vip", gen) }}
-	Vip(ctx, store, b, status, logger)
+	Vip(ctx, vip.Assigned{Store: store}, b, status, logger)
 	a, old := &vipAgent{}, &vipAgent{}
 	servePeer(t, b, "net", cn, func(mgr *rpc.RPCManager) { pb.RegisterDataplaneServiceServer(mgr, a) })
 	servePeer(t, b, "net", oldCN, func(mgr *rpc.RPCManager) {

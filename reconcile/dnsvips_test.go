@@ -66,7 +66,7 @@ func TestDnsVipsReconcile(t *testing.T) {
 
 	store, status := vip.NewStore(), NewStatus()
 	h := &vip.Handlers{Store: store, ConfirmPush: func(gen uint64) error { return status.ResourceErrorSince(DnsVipsResource, gen) }}
-	DnsVips(ctx, store, nil, b, status, slog.New(slog.DiscardHandler), 20*time.Millisecond)
+	DnsVips(ctx, vip.Assigned{Store: store}, b, status, slog.New(slog.DiscardHandler), 20*time.Millisecond)
 	apply := func(v string, echo bool) error {
 		_, err := h.Apply(ctx, &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v, IcmpEcho: echo})
 		return err
@@ -87,7 +87,7 @@ func TestDnsVipsReconcile(t *testing.T) {
 	if _, err := h.Delete(ctx, &pbaccess.ResourceVipActionDeleteArgsDTO{Vip: "192.0.2.1"}); err != nil {
 		t.Fatal(err)
 	}
-	const sofar = "[] [192.0.2.1] [192.0.2.1 192.0.2.2] [192.0.2.2 -192.0.2.1]"
+	const sofar = "[] [192.0.2.1] [192.0.2.1 -192.0.2.2] [192.0.2.2 -192.0.2.1]" // one is on standby
 	wait(sofar)
 
 	// A refused push is the apply's result, and is sent again.
@@ -96,7 +96,7 @@ func TestDnsVipsReconcile(t *testing.T) {
 		t.Fatalf("apply = %v, want the node's error", err)
 	}
 	node.setErr(nil)
-	wait(sofar + " [192.0.2.2 192.0.2.3 -192.0.2.1]")
+	wait(sofar + " [192.0.2.2 -192.0.2.1 -192.0.2.3]")
 	for end := time.Now().Add(5 * time.Second); status.ResourceError(DnsVipsResource) != nil; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal(status.ResourceError(DnsVipsResource))
@@ -127,11 +127,11 @@ func TestDnsVipsReconcile(t *testing.T) {
 	if err := apply("192.0.2.1", false); err != nil {
 		t.Fatal(err)
 	}
-	wait(sofar + " [192.0.2.2 192.0.2.3 -192.0.2.1] [192.0.2.3 -192.0.2.1 -192.0.2.2] [ -192.0.2.1 -192.0.2.2 -192.0.2.3]" +
+	wait(sofar + " [192.0.2.2 -192.0.2.1 -192.0.2.3] [192.0.2.3 -192.0.2.1 -192.0.2.2] [ -192.0.2.1 -192.0.2.2 -192.0.2.3]" +
 		" [192.0.2.1 -192.0.2.2 -192.0.2.3]")
 }
 
-// Only a deletion is sent as one. Each case is a control plane's store as it is
+// Only a VIP that is deleted, or on standby, is withdrawn. Each case is a control plane's store as it is
 // when a dns node connects, and what the node is sent.
 func TestDnsVipsWithdrawsOnlyWhatWasDeleted(t *testing.T) {
 	ctx := t.Context()
@@ -166,6 +166,9 @@ func TestDnsVipsWithdrawsOnlyWhatWasDeleted(t *testing.T) {
 		{"lost, then a VIP it never had is deleted", del(restored(string(lost)), "192.0.2.1"), "[]"},
 		{"the last VIP deleted", del(restored(`{"192.0.2.1":false}`), "192.0.2.1"), "[ -192.0.2.1]"},
 		{"a VIP deleted, one left", del(restored(`{"192.0.2.1":false,"192.0.2.2":false}`), "192.0.2.1"), "[192.0.2.2 -192.0.2.1]"},
+		{"one on standby", restored(`{"192.0.2.1":false,"192.0.2.2":false}`), "[192.0.2.2 -192.0.2.1]"},
+		{"the one in use deleted", del(restored(`{"192.0.2.1":false,"192.0.2.2":false}`), "192.0.2.2"), "[192.0.2.1 -192.0.2.2]"},
+		{"one of each family", restored(`{"192.0.2.1":false,"2001:db8::1":false}`), "[192.0.2.1 2001:db8::1]"},
 		{"only one that is not an address", restored(`{"192.0.2.1/32":false}`), "[]"},
 		{"one that is not an address among others", restored(`{"192.0.2.1/32":false,"192.0.2.2":false}`), "[192.0.2.2]"},
 		{"that one deleted", del(restored(`{"192.0.2.1/32":false,"192.0.2.2":false}`), "192.0.2.1/32"), "[192.0.2.2]"},
@@ -173,7 +176,7 @@ func TestDnsVipsWithdrawsOnlyWhatWasDeleted(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, status, node := dpbroker.New(), NewStatus(), &vipDns{}
-			DnsVips(t.Context(), tc.store, nil, b, status, slog.New(slog.DiscardHandler), 10*time.Millisecond)
+			DnsVips(t.Context(), vip.Assigned{Store: tc.store}, b, status, slog.New(slog.DiscardHandler), 10*time.Millisecond)
 			const cn = "s1.dns.dp.system.kscale.local"
 			servePeer(t, b, "dns", cn, func(mgr *rpc.RPCManager) { pb.RegisterDnsControlServiceServer(mgr, node) })
 			for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {

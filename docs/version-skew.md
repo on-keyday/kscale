@@ -130,6 +130,12 @@ see the package comment of `desiredstate`.
 - **VIPs in DNS.** A dns agent from before `SetVips` publishes one VIP, and only when it
   starts. The control plane records success and logs a warning, so a deleted VIP can stay in
   the zone.
+- **Several VIPs of one address family.** A control plane from before
+  [the standby](vip-standby.md) sends the nodes all of them, and they hold the one whose name
+  sorts last, whichever was declared first. A rollback can so move the nodes, and the public
+  name, to another VIP, and the upgrade back moves them again: delete those on standby before
+  rolling back. The first upgrade changes nothing: the VIP that sorts last counts as declared
+  first (an IPv4 VIP spelled `::ffff:a.b.c.d` is left out of this, and never on standby).
 - **Deleted VIPs on the nodes.** An agent from before `RemoveVips` goes on serving a VIP that
   `vip delete` removed. The control plane records success and logs a warning: every VIP ever
   deleted is named again, and an error would keep such an agent from being started because of

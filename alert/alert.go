@@ -155,7 +155,7 @@ type Evaluator struct {
 	// DeclaredObjects returns the declared digest of each eBPF object of a node
 	// (reconcile.ObjectDeclarations.For; nil: none is declared).
 	DeclaredObjects func(dpType, commonName string) map[string]string
-	// DeclaredVIPs returns the declared VIPs (nil: not checked).
+	// DeclaredVIPs returns the VIPs that the nodes are given (nil: not checked).
 	DeclaredVIPs func() []string
 	// Clock returns the latest measurement of a node's clock (nil: not checked).
 	Clock func(commonName string) (nodeclock.Reading, bool)

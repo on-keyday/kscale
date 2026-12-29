@@ -169,17 +169,19 @@ func checkRules(ctx context.Context, call ToolCaller, now time.Time) []Finding {
 		}
 	}
 
-	// vip: a declared VIP that no node has applied. Where it SHOULD be applied is
+	// vip: a declared VIP that no node has applied, though it is not on standby. Where it SHOULD be applied is
 	// not in vip_list, so anything finer is left to the model.
 	var vips struct {
 		Items []struct {
 			VIP       string   `json:"vip"`
 			AppliedOn []string `json:"applied_on"`
+			// Why the control plane gives it to no node; "" if it does.
+			Standby string `json:"dns_withheld"`
 		} `json:"items"`
 	}
 	if get("vip_list", &vips) {
 		for _, v := range vips.Items {
-			if len(v.AppliedOn) == 0 {
+			if len(v.AppliedOn) == 0 && v.Standby == "" {
 				out = append(out, Finding{Key: "vip:" + v.VIP, Text: fmt.Sprintf("VIP %s is applied on no node", v.VIP)})
 			}
 		}

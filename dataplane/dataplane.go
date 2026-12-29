@@ -66,7 +66,7 @@ type Hooks interface {
 	Start(ctx context.Context) error                 // StartDataplane
 	Stop() error                                     // StopDataplane
 	UpdateVip(vip netip.Addr, icmpEcho bool) error   // l4lb: XDP VIP (+ICMP echo-reply mode); popcache: assign VIP to lo for IPIP decap; dns/router: real (icmpEcho ignored off-l4lb)
-	RemoveVip(vip netip.Addr) error                  // the VIP was deleted: stop serving it; one it does not have is no error
+	RemoveVip(vip netip.Addr) error                  // the VIP was deleted or is on standby: stop serving it; one it does not have is no error
 	SyncSecret(cfg SecretConfig) error               // install one QUIC-LB config (see SecretConfig)
 	BindInterface(iface string) error                // l4lb: stage the XDP interface; popcache: record serving iface
 	UpdateMtu(mtu uint16) error                      // l4lb: re-sync MTU; popcache: no-op

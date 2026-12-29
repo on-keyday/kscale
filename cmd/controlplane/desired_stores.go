@@ -110,6 +110,7 @@ func (s *desiredStores) register(m *desiredstate.Manager) {
 	m.Register("vip", s.vip)
 	m.Register("vip_port_filter", vip.PortFilterPersist{Store: s.vip})
 	m.Register("vip_deleted", vip.DeletedPersist{Store: s.vip})
+	m.Register("vip_order", vip.OrderPersist{Store: s.vip})
 	m.Register("secret", s.secret)
 	m.Register("secret_config_id_cursor", secret.CursorPersist{Store: s.secret})
 	m.Register("interface", s.iface)

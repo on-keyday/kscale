@@ -377,7 +377,7 @@ type ReconcileSpec struct {
 	// additive (a deleted item lingers on the node).
 	Prune *ReconcilePrune `json:"prune,omitempty"`
 	// RemoveDeleted, when set (multi-field broadcast only), sends the node the keys the
-	// store knows to have been deleted (its Deleted() []string). Unlike Prune, what is
+	// store says to take off (its Sets(): known to have been deleted, for one). Unlike Prune, what is
 	// merely not desired stays on the node: the control plane may have lost its state.
 	RemoveDeleted *ReconcileRemoveDeleted `json:"remove_deleted,omitempty"`
 	// IPv6, when set (multi-field broadcast only), sends an item whose key is an IPv6

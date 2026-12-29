@@ -225,6 +225,20 @@ func equal(t *testing.T, what, got, want string) {
 	}
 }
 
+// settle does now what the worker would do in the background: write what is owed to the
+// zone. So nothing written after it means that nothing was owed.
+func settle(t *testing.T, c *control.Controller) {
+	t.Helper()
+	_ = c.Server().SyncVIPs(t.Context()) // an error if the writes are paused, as they may be
+}
+
+// settleAfterNoSetVips is settle once the UpdateVips so far have waited for NoSetVips.
+func settleAfterNoSetVips(t *testing.T, c *control.Controller) {
+	t.Helper()
+	time.Sleep(c.NoSetVips + 100*time.Millisecond)
+	settle(t, c)
+}
+
 func TestCloudflareFollowsTheVipSetWhileRunning(t *testing.T) {
 	f := &fakeCloudflare{}
 	c := newCloudflare(t, f)
@@ -246,7 +260,7 @@ func TestCloudflareFollowsTheVipSetWhileRunning(t *testing.T) {
 
 	// An UpdateVip that started before the deletion and arrives after it.
 	must(t, c.UpdateVip(addrs("192.0.2.1")[0], false))
-	time.Sleep(50 * time.Millisecond) // it would be written in the background
+	settle(t, c)
 	equal(t, "writes at a late UpdateVip", f.takeWrites(), "")
 	must(t, c.SetVips(ctx, nil, addrs("192.0.2.1", "192.0.2.2", "192.0.2.3")))
 	equal(t, "writes at the deletion of all", f.takeWrites(), "delete A 192.0.2.2, delete A 192.0.2.3")
@@ -274,15 +288,21 @@ func TestCloudflareCollectsUpdateVips(t *testing.T) {
 	c.ControlPlaneConnected(conn)
 	must(t, c.UpdateVip(addrs("192.0.2.9")[0], false))
 	cut() // before it is known to be an older one
-	time.Sleep(200 * time.Millisecond)
+	settleAfterNoSetVips(t, c)
 	equal(t, "A records after a short connection", f.managed(), "192.0.2.1 192.0.2.2")
+
+	// The wait of one connection says nothing about the next, which was not sent the VIP.
 	c.ControlPlaneConnected(t.Context())
+	must(t, c.UpdateVip(addrs("192.0.2.9")[0], false))
+	c.ControlPlaneConnected(t.Context())
+	settleAfterNoSetVips(t, c)
+	equal(t, "A records on the next connection", f.managed(), "192.0.2.1 192.0.2.2")
 	must(t, c.UpdateVip(addrs("192.0.2.9")[0], false))
 	eventually(t, "A records", f.managed, "192.0.2.1 192.0.2.2 192.0.2.9")
 }
 
-// The control plane withdraws a VIP that no l4lb serves. A new connection starts with
-// an UpdateVip for every VIP, that one too: it is not published in between.
+// The control plane withdraws a VIP that is declared. An older one starts a new
+// connection with an UpdateVip for every VIP, that one too: it is not published in between.
 func TestCloudflareWithheldVip(t *testing.T) {
 	f := &fakeCloudflare{}
 	c := newCloudflare(t, f)
@@ -298,15 +318,47 @@ func TestCloudflareWithheldVip(t *testing.T) {
 		for _, v := range addrs("192.0.2.1", "192.0.2.2") {
 			must(t, c.UpdateVip(v, false))
 		}
-		time.Sleep(50 * time.Millisecond) // it would be written in the background
+		settle(t, c)
 		must(t, c.SetVips(ctx, addrs("192.0.2.2"), withdrawn))
 		must(t, c.UpdateVip(addrs("192.0.2.1")[0], false))
-		time.Sleep(700 * time.Millisecond) // past NoSetVips
+		settleAfterNoSetVips(t, c)
 		equal(t, "writes at a reconnect", f.takeWrites(), "")
 		equal(t, "reported", reported(c), "192.0.2.2")
 	}
 	must(t, c.SetVips(ctx, addrs("192.0.2.1", "192.0.2.2"), nil))
-	equal(t, "writes when it is served again", f.takeWrites(), "create A 192.0.2.1")
+	equal(t, "writes when it is no longer withdrawn", f.takeWrites(), "create A 192.0.2.1")
+}
+
+// What a control plane sends when one VIP is in use and another on standby (vip.Assigned).
+// A restart of the agent writes nothing, and the name has an address at every moment of a
+// replacement, also if the agent restarted before it.
+func TestCloudflareStandbyVip(t *testing.T) {
+	f := &fakeCloudflare{}
+	ctx := t.Context()
+	a, b := addrs("192.0.2.1"), addrs("192.0.2.2")
+	var c *control.Controller
+	for i, writes := range []string{"create A 192.0.2.1", "", ""} {
+		c = newCloudflare(t, f)
+		c.ControlPlaneConnected(ctx)
+		must(t, c.UpdateVip(a[0], false))
+		if i == 2 { // started before the push
+			must(t, c.Start(ctx))
+			settle(t, c)
+			must(t, c.SetVips(ctx, a, b))
+		} else {
+			must(t, c.SetVips(ctx, a, b))
+			must(t, c.Start(ctx))
+		}
+		settle(t, c)
+		equal(t, "writes", f.takeWrites(), writes)
+		equal(t, "reported", reported(c), "192.0.2.1")
+		if i < 2 {
+			must(t, c.Stop())
+		}
+	}
+	must(t, c.UpdateVip(b[0], false))
+	must(t, c.SetVips(ctx, b, a))
+	equal(t, "writes when the one in use is deleted", f.takeWrites(), "create A 192.0.2.2, delete A 192.0.2.1")
 }
 
 func TestCloudflareLeavesOtherRecordsAlone(t *testing.T) {

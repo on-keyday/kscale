@@ -964,8 +964,8 @@ func (c *Controller) logf(msg string, err error) {
 // plane is running on an XDP host) served at /metrics-over-transport.
 func (c *Controller) PromMetrics() *stat.PromMetrics { return c.promMetrics }
 
-// vipsLocked is the VIPs reported to the control plane (vip.applied_on, and
-// reconcile.VipHealth, by which the dns nodes answer): the one of each address family
+// vipsLocked is the VIPs reported to the control plane (vip.applied_on; an
+// older control plane has the dns nodes answer by it): the one of each address family
 // that the driver has programmed or, before the start, will. Not every VIP the node
 // was told: the one told last replaces the others of its family. Caller holds mu.
 func (c *Controller) vipsLocked() []string {

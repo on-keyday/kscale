@@ -131,8 +131,9 @@ func (c *Controller) Stop() error {
 // one is left out, which vip.applied_on shows). It does not wait for an external
 // DNS: SetVips, which follows it, does and reports the outcome.
 //
-// One that SetVips withdrew is left to the next SetVips: this push names every VIP,
-// also one that no l4lb serves, or it started before the VIP was deleted. On a new
+// One that SetVips withdrew is left to the next SetVips: this push may have started
+// before the VIP was deleted, and an older control plane's names every VIP, also one that
+// it withholds. On a new
 // connection the control plane may be an older one, without SetVips: the VIP is added
 // if none came within NoSetVips.
 func (c *Controller) UpdateVip(vip netip.Addr, _ bool) error { // icmpEcho: l4lb-only

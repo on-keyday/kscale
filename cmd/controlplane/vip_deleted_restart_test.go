@@ -55,3 +55,24 @@ func TestDeletedVipSurvivesARestart(t *testing.T) {
 		t.Fatalf("after re-applying: desired %+v, want both VIPs", got)
 	}
 }
+
+// The nodes keep the VIP they hold when the control plane restarts: the order in which the
+// VIPs were declared is its own desired-state entry (vip.OrderPersist).
+func TestVipInUseSurvivesARestart(t *testing.T) {
+	dir := t.TempDir()
+	cp := bootCP(t, dir)
+	for _, v := range []string{"203.0.113.7", "203.0.113.8"} {
+		if _, err := (&vip.Handlers{Store: cp.stores.vip}).Apply(t.Context(), &pbaccess.ResourceVipActionApplyArgsDTO{Vip: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cp.save(t)
+	after := bootCP(t, dir)
+	if got, _ := (vip.Assigned{Store: after.stores.vip}).Sets(); len(got) != 1 || got[0].Vip != "203.0.113.7" {
+		t.Fatalf("the restarted control plane gives the nodes %+v, want 203.0.113.7", got)
+	}
+	// The alerts do not expect the other one on a node.
+	if got := newAlertEvaluator(after.stores, nil).DeclaredVIPs(); !slices.Equal(got, []string{"203.0.113.7"}) {
+		t.Fatalf("the alerts expect %v on the nodes, want 203.0.113.7", got)
+	}
+}

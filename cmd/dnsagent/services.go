@@ -27,7 +27,7 @@ type dnsControl struct {
 }
 
 // appliedVips is what SetVips adds to the VIPs in the Hooks' part of the record, which
-// only grows by UpdateVip: those withdrawn (deleted, or served by no l4lb).
+// only grows by UpdateVip: those withdrawn (deleted, or on standby).
 type appliedVips struct {
 	Withdrawn []string `json:"withdrawn,omitempty"`
 }

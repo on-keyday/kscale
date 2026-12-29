@@ -18,12 +18,11 @@ import (
 
 // VipDesired is the desired-state source the Vip controller reconciles.
 type VipDesired interface {
-	Desired() []*pbaccess.ResourceVipActionGetResponseDTO
+	// Sets is, of one moment, what the nodes are to have and the keys to take off them.
+	Sets() (desired []*pbaccess.ResourceVipActionGetResponseDTO, deleted []string)
 	OnChange(func())
 	// Generation is the desired state's generation, bumped with every change.
 	Generation() uint64
-	// Deleted is the keys known to have been deleted and not applied again.
-	Deleted() []string
 }
 
 // Vip wires the reconcile loop: push the desired vip set to every "*"
@@ -31,11 +30,9 @@ type VipDesired interface {
 // Pushes to one node run one at a time (pushQueue).
 func Vip(ctx context.Context, store VipDesired, broker *dpbroker.Broker, status *Status, logger *slog.Logger) {
 	q := newPushQueue("vip", status, store.Generation, func(_ string, p *peer.Peer) {
-		// Read before Desired(): the set sent includes every change up to gen.
+		// Read before Sets(): what is sent includes every change up to gen.
 		gen := store.Generation()
-		items := store.Desired()
-		// After Desired(): one applied again in between is in neither, and a push follows.
-		deleted := store.Deleted()
+		items, deleted := store.Sets()
 		c := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger))
 		var pushErr error
 		withheld := map[string]string{}

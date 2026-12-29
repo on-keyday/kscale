@@ -12,6 +12,7 @@ import (
 	"github.com/on-keyday/kscale/internal/safe"
 	"github.com/on-keyday/kscale/peer"
 	pb "github.com/on-keyday/kscale/protobuf/proto"
+	pbaccess "github.com/on-keyday/kscale/protobuf/proto/access"
 	"github.com/on-keyday/kscale/rpc"
 )
 
@@ -22,20 +23,21 @@ const DnsVipsResource = "dns_vips"
 // answers, within a limit of its own that is shorter.
 const dnsVipsPushTimeout = 30 * time.Second
 
-// DnsVipSource is the vip store as the dns VIP loop reads it.
+// DnsVipSource is the vip store as the dns VIP loop reads it (vip.Assigned).
 type DnsVipSource interface {
-	PortFilterVips
-	// Deleted returns the VIPs known to have been deleted.
-	Deleted() []string
+	// Sets returns, of one moment, the VIPs to publish and those to withdraw: known to
+	// have been deleted, or on standby.
+	Sets() (desired []*pbaccess.ResourceVipActionGetResponseDTO, deleted []string)
+	OnChange(func())
+	Generation() uint64
 }
 
-// DnsVips pushes every dns node the desired VIPs, and those to withdraw: the deleted
-// ones and those that health withholds as no l4lb serves them (nil: withholds none)
+// DnsVips pushes every dns node the desired VIPs, and those to withdraw
 // (DnsControlService.SetVips). UpdateVip, which the dns nodes get too, only adds:
 // from this push a node learns that a VIP was deleted and withdraws its A record.
 //
-// It pushes on a change of what health withholds; on a change of the VIPs, inside the apply, so that apply returns a
-// provider's refusal (ConfirmPush); on dns (re)connect, in the background, as a
+// It pushes on a change of the VIPs, inside the apply, so that apply returns a provider's
+// refusal (ConfirmPush); on dns (re)connect, in the background, as a
 // slow provider must not hold up the node's other pushes; and on a tick, to every
 // node, changed or not: the answer says whether the zone is up to date now, which an
 // agent that started, or got another token or domain, after the last push may have
@@ -43,13 +45,12 @@ type DnsVipSource interface {
 // that predates SetVips keeps working from UpdateVip as it did: logged, not an
 // error, which would keep node_run from starting it.
 //
-// Of the VIPs that are not desired, only one that is known to have been deleted is
-// withdrawn; its mere absence is no reason: a
+// Of the VIPs that are not desired, only one that the source names is withdrawn; its mere absence is no reason: a
 // control plane that lost its state, or holds an entry that is not an address, must
 // not take the public name down. The cost: a VIP deleted before such a loss keeps its
 // record if the dns node had not taken the push by then. The node goes on reporting it,
 // so drift (WatchDrift) shows it; applying and deleting it again withdraws it.
-func DnsVips(ctx context.Context, vips DnsVipSource, health *VipHealth, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
+func DnsVips(ctx context.Context, vips DnsVipSource, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
 	var mu sync.Mutex // one round at a time
 	var pushedMu sync.Mutex
 	pushed := map[string]string{} // dns CN -> the last request it took
@@ -90,17 +91,6 @@ func DnsVips(ctx context.Context, vips DnsVipSource, health *VipHealth, broker *
 		logger.Info("reconcile dns_vips: pushed", "node", cn, "vips", req.Vips, "withdrawn", req.Withdrawn)
 	}
 
-	// split is the desired VIPs to publish and those to withhold.
-	split := func() (publish, withhold []string) {
-		for _, v := range vips.Desired() {
-			publish = append(publish, v.Vip)
-		}
-		if health == nil {
-			return publish, nil
-		}
-		return health.split(publish)
-	}
-
 	reconcile := func(again bool) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -116,11 +106,12 @@ func DnsVips(ctx context.Context, vips DnsVipSource, health *VipHealth, broker *
 			}
 			return out
 		}
-		// Deleted before Desired: a VIP applied again in between is in both, and the
-		// node takes it as desired.
-		deleted := vips.Deleted()
-		publish, withhold := split()
-		req := &pb.DnsControlServiceSetVipsRequest{Withdrawn: addrs(append(deleted, withhold...)), Vips: addrs(publish)}
+		desired, deleted := vips.Sets()
+		var publish []string
+		for _, v := range desired {
+			publish = append(publish, v.Vip)
+		}
+		req := &pb.DnsControlServiceSetVipsRequest{Withdrawn: addrs(deleted), Vips: addrs(publish)}
 		if p := strings.Join(invalid, ","); p != lastInvalid {
 			lastInvalid = p
 			if p != "" {
@@ -153,27 +144,6 @@ func DnsVips(ctx context.Context, vips DnsVipSource, health *VipHealth, broker *
 			reconcile(false)
 		})
 	})
-	if health != nil {
-		split() // what is desired now is what was restored
-		safe.Go(logger, "dns_vips-health", func() {
-			t := time.NewTicker(health.tick)
-			defer t.Stop()
-			var last string
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-				}
-				publish, withhold := split()
-				if now := strings.Join(publish, ",") + "|" + strings.Join(withhold, ","); now != last {
-					last = now
-					// Apart: the l4lbs are looked at while a slow provider holds up a round.
-					safe.Go(logger, "dns_vips-health-push", func() { reconcile(false) })
-				}
-			}
-		})
-	}
 	safe.Go(logger, DnsVipsResource, func() {
 		t := time.NewTicker(tick)
 		defer t.Stop()

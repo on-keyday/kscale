@@ -34,6 +34,7 @@ type Store struct {
 	notify     []func()
 	gen        uint64          // desired-state generation, bumped under mu with every change
 	deleted    map[string]bool // see Deleted
+	order      []string        // the keys of vips, declared first to last
 }
 
 func NewStore() *Store {
@@ -64,6 +65,10 @@ func (s *Store) Generation() uint64 {
 func (s *Store) Desired() []*pbaccess.ResourceVipActionGetResponseDTO {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.desiredLocked()
+}
+
+func (s *Store) desiredLocked() []*pbaccess.ResourceVipActionGetResponseDTO {
 	names := make([]string, 0, len(s.vips))
 	for v := range s.vips {
 		names = append(names, v)
@@ -111,6 +116,9 @@ func (s *Store) Filtered() bool {
 // apply stores the VIP; the caller calls changed.
 func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 	s.mu.Lock()
+	if _, ok := s.vips[vip]; !ok {
+		s.order = append(s.order, vip)
+	}
 	s.vips[vip] = icmpEcho
 	delete(s.deleted, vip)
 	if portFilter {
@@ -131,6 +139,10 @@ func (s *Store) apply(vip string, icmpEcho, portFilter bool) uint64 {
 func (s *Store) Deleted() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.deletedLocked()
+}
+
+func (s *Store) deletedLocked() []string {
 	desired := map[netip.Addr]bool{}
 	for v := range s.vips {
 		if a, err := netip.ParseAddr(v); err == nil {
@@ -147,12 +159,65 @@ func (s *Store) Deleted() []string {
 	return out
 }
 
+// standby returns the desired VIPs that no node is given, each with the VIP that the
+// nodes hold instead.
+//
+// A node (l4lb, net, workload, router) holds one VIP per address family. It is the one
+// declared first: one that is added does not take the place of the one in use, and
+// takes over when that is deleted. An IPv4 address in its IPv6 spelling (::ffff:a.b.c.d)
+// has no part in it: the nodes do not agree on its family.
+func (s *Store) standby() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.standbyLocked()
+}
+
+func (s *Store) standbyLocked() map[string]string {
+	out := map[string]string{}
+	held := map[bool]string{} // by whether it is IPv4
+	for _, v := range s.order {
+		a, err := netip.ParseAddr(v)
+		if err != nil || a.Is4In6() {
+			continue
+		}
+		first, ok := held[a.Is4()]
+		if !ok {
+			held[a.Is4()] = v
+			continue
+		}
+		if b, _ := netip.ParseAddr(first); b != a { // else another spelling of it
+			out[v] = first
+		}
+	}
+	return out
+}
+
+// Assigned is the Store as the nodes are to see it: a VIP on standby is not desired
+// there, and is taken off like a deleted one.
+type Assigned struct{ Store *Store }
+
+func (a Assigned) OnChange(f func())  { a.Store.OnChange(f) }
+func (a Assigned) Generation() uint64 { return a.Store.Generation() }
+
+// Sets returns the VIPs to give the nodes, and those to take off them (sorted): the
+// Store's Deleted and the VIPs on standby. Both are of one moment: of two, a VIP deleted
+// in between would go before the one that takes over is given.
+func (a Assigned) Sets() (desired []*pbaccess.ResourceVipActionGetResponseDTO, deleted []string) {
+	s := a.Store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	standby := s.standbyLocked()
+	desired = slices.DeleteFunc(s.desiredLocked(), func(v *pbaccess.ResourceVipActionGetResponseDTO) bool { return standby[v.Vip] != "" })
+	return desired, slices.Sorted(slices.Values(slices.AppendSeq(s.deletedLocked(), maps.Keys(standby))))
+}
+
 func (s *Store) delete(vip string) uint64 {
 	s.mu.Lock()
 	if _, ok := s.vips[vip]; ok {
 		s.deleted[vip] = true
 	}
 	delete(s.vips, vip)
+	s.order = slices.DeleteFunc(s.order, func(v string) bool { return v == vip })
 	delete(s.portFilter, vip)
 	s.gen = desiredstate.NextGeneration(s.gen)
 	gen := s.gen
@@ -175,9 +240,6 @@ type Handlers struct {
 	pb.UnimplementedVipServiceServer
 	Store    *Store
 	Observer Observer
-	// DnsWithheld returns why the dns nodes are told not to answer with a VIP, "" if
-	// they are not (reconcile.VipHealth). Optional.
-	DnsWithheld func(vip string) string
 	// Withheld returns "<node>: <reason>" for the nodes a VIP is not sent to
 	// (reconcile.Status.Withheld). Optional.
 	Withheld func(vip string) []string
@@ -204,11 +266,12 @@ func (h *Handlers) appliedOn(vip string) []string {
 	return h.Observer.AppliedNodes(vip)
 }
 
-func (h *Handlers) dnsWithheld(vip string) string {
-	if h.DnsWithheld == nil {
+// dnsWithheld returns why vip is on standby, "" if it is not.
+func dnsWithheld(standby map[string]string, vip string) string {
+	if standby[vip] == "" {
 		return ""
 	}
-	return h.DnsWithheld(vip)
+	return fmt.Sprintf("on standby: a node holds one VIP per address family, and %s was declared first", standby[vip])
 }
 
 func (h *Handlers) withheldFrom(vip string) []string {
@@ -250,19 +313,37 @@ func (h *Handlers) Apply(ctx context.Context, req *pbaccess.ResourceVipActionApp
 
 func (h *Handlers) Get(ctx context.Context, req *pbaccess.ResourceVipActionGetArgsDTO) (*pbaccess.ResourceVipActionGetResponseDTO, error) {
 	echo, pf := h.Store.flags(req.Vip)
-	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: echo, PortFilter: pf, AppliedOn: h.appliedOn(req.Vip), DnsWithheld: h.dnsWithheld(req.Vip), WithheldFrom: h.withheldFrom(req.Vip)}, nil
+	return &pbaccess.ResourceVipActionGetResponseDTO{Vip: req.Vip, IcmpEcho: echo, PortFilter: pf, AppliedOn: h.appliedOn(req.Vip), DnsWithheld: dnsWithheld(h.Store.standby(), req.Vip), WithheldFrom: h.withheldFrom(req.Vip)}, nil
 }
 
 func (h *Handlers) List(ctx context.Context, _ *pbaccess.ResourceVipActionListArgsDTO) (*pbaccess.ResourceVipActionListResponseDTO, error) {
-	desired := h.Store.Desired()
+	desired, standby := h.Store.Desired(), h.Store.standby()
 	items := make([]*pbaccess.ResourceVipActionGetResponseDTO, 0, len(desired))
 	for _, d := range desired {
-		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, PortFilter: d.PortFilter, AppliedOn: h.appliedOn(d.Vip), DnsWithheld: h.dnsWithheld(d.Vip), WithheldFrom: h.withheldFrom(d.Vip)})
+		items = append(items, &pbaccess.ResourceVipActionGetResponseDTO{Vip: d.Vip, IcmpEcho: d.IcmpEcho, PortFilter: d.PortFilter, AppliedOn: h.appliedOn(d.Vip), DnsWithheld: dnsWithheld(standby, d.Vip), WithheldFrom: h.withheldFrom(d.Vip)})
 	}
 	return &pbaccess.ResourceVipActionListResponseDTO{Items: items}, nil
 }
 
 func (h *Handlers) Delete(ctx context.Context, req *pbaccess.ResourceVipActionDeleteArgsDTO) (*pbaccess.ResourceVipActionDeleteResponseDTO, error) {
-	h.Store.delete(req.Vip)
-	return &pbaccess.ResourceVipActionDeleteResponseDTO{Vip: req.Vip}, nil
+	before := h.Store.standby()
+	gen := h.Store.delete(req.Vip)
+	resp := &pbaccess.ResourceVipActionDeleteResponseDTO{Vip: req.Vip}
+	// If one on standby took over, the nodes were given it just now: say if one refused.
+	after := h.Store.standby()
+	var errs []error
+	for _, v := range slices.Sorted(maps.Keys(before)) {
+		if before[v] != req.Vip || after[v] != "" || v == req.Vip {
+			continue
+		}
+		if h.ConfirmPush != nil {
+			if err := h.ConfirmPush(gen); err != nil {
+				errs = append(errs, fmt.Errorf("vip %q deleted, but %q, which takes over, is not in place everywhere: %w", req.Vip, v, err))
+			}
+		}
+		if w := h.withheldFrom(v); len(w) > 0 {
+			errs = append(errs, fmt.Errorf("vip %q deleted, but %q, which takes over, is withheld from %d node(s): %s", req.Vip, v, len(w), strings.Join(w, "; ")))
+		}
+	}
+	return resp, errors.Join(errs...)
 }

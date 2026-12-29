@@ -39,6 +39,10 @@ func (s *Store) Restore(raw json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.vips = m
+	// Without an OrderPersist entry: an older control plane sent the nodes every VIP in
+	// the order of their names, and they hold the last one.
+	s.order = slices.Sorted(maps.Keys(m))
+	slices.Reverse(s.order)
 	s.gen = desiredstate.NextGeneration(s.gen)
 	return nil
 }
@@ -119,6 +123,36 @@ func (p DeletedPersist) Restore(raw json.RawMessage) error {
 		}
 	}
 	p.Store.deleted = m
+	p.Store.gen = desiredstate.NextGeneration(p.Store.gen)
+	return nil
+}
+
+// OrderPersist persists the order in which the VIPs were declared as its own
+// desired-state entry (a []string), so that the nodes keep the VIP they hold when the
+// control plane restarts (standby). Register it after the Store: the VIPs that the entry
+// does not name, applied by an older control plane, come after those that it does.
+type OrderPersist struct{ Store *Store }
+
+func (p OrderPersist) Snapshot() (json.RawMessage, error) {
+	p.Store.mu.Lock()
+	defer p.Store.mu.Unlock()
+	return json.Marshal(append([]string{}, p.Store.order...))
+}
+
+func (p OrderPersist) Restore(raw json.RawMessage) error {
+	var vips []string
+	if err := json.Unmarshal(raw, &vips); err != nil {
+		return err
+	}
+	p.Store.mu.Lock()
+	defer p.Store.mu.Unlock()
+	order := make([]string, 0, len(p.Store.order))
+	for _, v := range slices.Concat(vips, p.Store.order) {
+		if _, ok := p.Store.vips[v]; ok && !slices.Contains(order, v) {
+			order = append(order, v)
+		}
+	}
+	p.Store.order = order
 	p.Store.gen = desiredstate.NextGeneration(p.Store.gen)
 	return nil
 }

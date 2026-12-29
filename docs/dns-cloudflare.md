@@ -1,17 +1,16 @@
 # The public name on Cloudflare
 
 With the Cloudflare backend (the default), a running `dnsagent` keeps an A record of
-`dns_config`'s domain for every `vip`, and removes the record of a deleted one.
+`dns_config`'s domain for the IPv4 `vip` that the nodes hold, and removes the record of a deleted one.
 
-- **Every IPv4 VIP is published**, except one that no l4lb serves while another is
-  served ([dns-vip-health.md](dns-vip-health.md)): its record is deleted, and created
-  again when it is served. A VIP applied for a test gets an A record under the public
-  name too, and clients are sent to it until it is deleted (and up to 5 minutes longer,
-  the TTL). There is no switch to leave one out. An IPv6 VIP is not published.
+- **One IPv4 VIP is published**, the one declared first. Another one is on standby and has
+  no record ([vip-standby.md](vip-standby.md)). When the first is deleted, the next one's
+  record is created before the old one is deleted; resolvers keep the old answer for up to
+  5 minutes, the TTL. An IPv6 VIP is not published.
 - **Only kscale's own records are deleted:** type A, named exactly the domain, with
   the comment `Created via kscale`. Editing that comment takes a record out of
   kscale's hands.
-- **Otherwise only `vip delete` withdraws a VIP.** One that the control plane merely does not
+- **Of the VIPs in use, only `vip delete` withdraws one.** One that the control plane merely does not
   know, because it lost its state, keeps its record. The drift warning for `vip` names
   such a VIP; apply it and delete it again to withdraw it. A dns node that was away or
   stopped when a VIP was deleted withdraws it when it is back.

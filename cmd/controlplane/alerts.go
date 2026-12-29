@@ -12,6 +12,13 @@ func newAlertEvaluator(s *desiredStores, files reconcile.NodeFileContent) *alert
 		Balancer: s.l4lbObject, Netdp: s.netdpObject, DpObjects: s.dpObject,
 		NodeFiles: s.nodeFile, Certs: s.edgeCert, Files: files,
 	}
+	assigned := func() (out []string) {
+		vips, _ := vip.Assigned{Store: s.vip}.Sets()
+		for _, v := range vips {
+			out = append(out, v.Vip)
+		}
+		return out
+	}
 	return &alert.Evaluator{EdgeCertificates: s.edgeCertRenewer.Statuses, DeclaredObjects: objects.For,
-		DeclaredVIPs: vip.DriftLister{Store: s.vip}.Desired}
+		DeclaredVIPs: assigned}
 }

@@ -33,8 +33,8 @@ func (d *refusingDriver) UpdateVIP(vip netip.Addr, icmpEcho bool) error {
 	return d.StubDriver.UpdateVIP(vip, icmpEcho)
 }
 
-// The node reports the VIPs its balancer has, not every one it was told: the dns
-// nodes answer by it (reconcile.VipHealth).
+// The node reports the VIPs its balancer has, not every one it was told: an older
+// control plane has the dns nodes answer by it.
 func TestStatsReportTheProgrammedVips(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	drv := &refusingDriver{StubDriver: StubDriver{logger: logger}, refuse: netip.MustParseAddr("192.0.2.3")}

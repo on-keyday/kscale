@@ -2210,9 +2210,9 @@ resources:
               # and the routed ones are more than 128 (see l4_route).
               - name: port_filter
                 type: bool
-              # status (observed): why the dns nodes are told not to answer with this
-              # VIP (no l4lb serves it, or not for long enough yet); empty = they are
-              # not told so. reconcile.VipHealth.
+              # status: why this VIP is on standby (another one of its address family
+              # was declared first): no node is given it, and the dns nodes do not
+              # answer with it. Empty = it is not on standby. vip.Assigned.
               - name: dns_withheld
                 type: string
                 readonly: true

@@ -91,14 +91,15 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 	w.Printf("// %sDesired is the desired-state source the %s controller reconciles.\n", svc, svc)
 	w.Printf("type %sDesired interface {\n", svc)
 	w.Indented(func(w *Writer) {
-		w.Printf("Desired() []%s\n", elemType)
+		if rec.RemoveDeleted != nil {
+			w.Printf("// Sets is, of one moment, what the nodes are to have and the keys to take off them.\n")
+			w.Printf("Sets() (desired []%s, deleted []string)\n", elemType)
+		} else {
+			w.Printf("Desired() []%s\n", elemType)
+		}
 		w.Printf("OnChange(func())\n")
 		w.Printf("// Generation is the desired state's generation, bumped with every change.\n")
 		w.Printf("Generation() uint64\n")
-		if rec.RemoveDeleted != nil {
-			w.Printf("// Deleted is the keys known to have been deleted and not applied again.\n")
-			w.Printf("Deleted() []string\n")
-		}
 	})
 	w.Printf("}\n\n")
 
@@ -117,12 +118,14 @@ func emitReconcile(w *Writer, r *ResourceTemplate) {
 	w.Indented(func(w *Writer) {
 		w.Printf("q := newPushQueue(%q, status, store.Generation, func(_ string, p *peer.Peer) {\n", r.Name)
 		w.Indented(func(w *Writer) {
-			w.Printf("// Read before Desired(): the set sent includes every change up to gen.\n")
-			w.Printf("gen := store.Generation()\n")
-			w.Printf("items := store.Desired()\n")
 			if rec.RemoveDeleted != nil {
-				w.Printf("// After Desired(): one applied again in between is in neither, and a push follows.\n")
-				w.Printf("deleted := store.Deleted()\n")
+				w.Printf("// Read before Sets(): what is sent includes every change up to gen.\n")
+				w.Printf("gen := store.Generation()\n")
+				w.Printf("items, deleted := store.Sets()\n")
+			} else {
+				w.Printf("// Read before Desired(): the set sent includes every change up to gen.\n")
+				w.Printf("gen := store.Generation()\n")
+				w.Printf("items := store.Desired()\n")
 			}
 			w.Printf("c := pb.New%sClient(rpc.NewTrsfStreamSource(p.Streams(), logger))\n", rec.Service)
 			itemExpr := "item"

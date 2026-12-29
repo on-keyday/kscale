@@ -100,7 +100,8 @@ message DataplaneServiceUpdateIpv6VipRequest {
     bool icmp_echo = 2; // as in DataplaneServiceUpdateVipRequest
 }
 
-// RemoveVips names VIPs that were deleted (the vip resource): the node stops serving
+// RemoveVips names VIPs that were deleted (the vip resource) or are on standby behind
+// another one of their address family: the node stops serving
 // those it still has. UpdateVip only adds, and a VIP that the control plane merely does
 // not name may be one it lost, so a node drops none for being absent. A VIP the node
 // does not have is no error, nor is one the control plane names again on every connect.
