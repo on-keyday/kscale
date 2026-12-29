@@ -48,8 +48,6 @@ type quicTrace struct {
 	producers int
 }
 
-func (q *quicTrace) SupportsSchemas(schema string) bool { return true }
-
 func (q *quicTrace) AddProducer() qlogwriter.Recorder {
 	q.mu.Lock()
 	q.producers++
@@ -62,7 +60,7 @@ type quicRecorder struct {
 	once sync.Once
 }
 
-func udpAddr(ep qlog.PathEndpointInfo) net.Addr {
+func udpAddr(ep qlog.TupleEndpointInfo) net.Addr {
 	ap := ep.IPv4
 	if !ap.IsValid() {
 		ap = ep.IPv6
@@ -158,12 +156,16 @@ func TeeTrace(a, b qlogwriter.Trace) qlogwriter.Trace {
 
 type teeTrace struct{ a, b qlogwriter.Trace }
 
-func (t teeTrace) SupportsSchemas(s string) bool {
-	return t.a.SupportsSchemas(s) || t.b.SupportsSchemas(s)
-}
-
 func (t teeTrace) AddProducer() qlogwriter.Recorder {
-	return teeRecorder{t.a.AddProducer(), t.b.AddProducer()}
+	a, b := t.a.AddProducer(), t.b.AddProducer()
+	// quic-go's own trace gives nil once the connection has closed.
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	}
+	return teeRecorder{a, b}
 }
 
 type teeRecorder struct{ a, b qlogwriter.Recorder }

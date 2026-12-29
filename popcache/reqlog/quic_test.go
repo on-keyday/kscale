@@ -18,6 +18,8 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
+	"github.com/quic-go/quic-go/qlog"
+	"github.com/quic-go/quic-go/qlogwriter"
 )
 
 func selfSigned(t *testing.T) tls.Certificate {
@@ -105,5 +107,33 @@ func TestQUICFailedHandshakeRecord(t *testing.T) {
 	c := conns[0].Conn
 	if c.Transport != "quic" || c.HandshakeOK || c.HandshakeErr == "" || c.Requests != 0 || c.Hello == nil || c.Hello.SNI != "probe.test" {
 		t.Fatalf("conn %+v hello %+v", c, c.Hello)
+	}
+}
+
+type closedTrace struct{}
+
+func (closedTrace) AddProducer() qlogwriter.Recorder { return nil }
+
+type countingTrace struct{ events int }
+
+func (c *countingTrace) AddProducer() qlogwriter.Recorder { return c }
+func (c *countingTrace) RecordEvent(qlogwriter.Event)     { c.events++ }
+func (c *countingTrace) Close() error                     { return nil }
+
+// HTTP/3 may start to record when quic-go's trace has ended: the other one goes on.
+func TestTeeTraceOneSideEnded(t *testing.T) {
+	c := &countingTrace{}
+	for _, tr := range []qlogwriter.Trace{TeeTrace(c, closedTrace{}), TeeTrace(closedTrace{}, c)} {
+		r := tr.AddProducer()
+		r.RecordEvent(qlog.MTUUpdated{})
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.events != 2 {
+		t.Errorf("%d events, want 2", c.events)
+	}
+	if r := TeeTrace(closedTrace{}, closedTrace{}).AddProducer(); r != nil {
+		t.Errorf("both ended: got %v, want nil", r)
 	}
 }

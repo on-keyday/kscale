@@ -35,7 +35,7 @@ import (
 	"github.com/on-keyday/kscale/stat"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
-	"github.com/quic-go/quic-go/http3/qlog"
+	"github.com/quic-go/quic-go/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
 	"github.com/tetratelabs/wazero"
 	"golang.org/x/net/http2"
@@ -1132,6 +1132,25 @@ type ObservedPacketConn struct {
 	observe func(remote net.Addr, b []byte)
 }
 
+// clearPktinfoIfindex zeroes the interface index of the packet info in oob, if oob starts
+// with one. quic-go adds packet info only on a socket bound to the unspecified address; on
+// another one oob starts with UDP_SEGMENT or the ECN bits, which have to stay as they are.
+func clearPktinfoIfindex(oob []byte) {
+	if len(oob) < unix.SizeofCmsghdr {
+		return
+	}
+	h, body, _, err := unix.ParseOneSocketControlMessage(oob)
+	if err != nil {
+		return
+	}
+	switch {
+	case h.Level == unix.IPPROTO_IP && h.Type == unix.IP_PKTINFO && len(body) >= unix.SizeofInet4Pktinfo:
+		clear(body[:4]) // in_pktinfo.ipi_ifindex comes first
+	case h.Level == unix.IPPROTO_IPV6 && h.Type == unix.IPV6_PKTINFO && len(body) >= unix.SizeofInet6Pktinfo:
+		clear(body[16:20]) // in6_pktinfo.ipi6_ifindex comes after the address
+	}
+}
+
 func (c *ObservedPacketConn) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (n, oobn int, err error) {
 	//c.logger.Info("WritePacket", "to", addr.String(), "len", len(b), "oob_len", len(oob), "oob_bytes", oob)
 	// 非対称ルーティング実現のために送信元ifindexを指定しているOOBを書き換える。
@@ -1161,33 +1180,7 @@ func (c *ObservedPacketConn) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (n, o
 	// 	}
 	// 	return cm.Marshal()
 	// }
-	// 先頭に以下が16バイトある
-	// struct cmsghdr {
-	// 	size_t cmsg_len;    /* Data byte count, including header
-	// 							(type is socklen_t in POSIX) */
-	// 	int    cmsg_level;  /* Originating protocol */
-	// 	int    cmsg_type;   /* Protocol-specific type */
-	// /* followed by
-	// 	unsigned char cmsg_data[]; */
-	// };
-	const cmsghdrLen = unix.SizeofCmsghdr
-	if addr.IP.To4() != nil {
-		c.logger.Debug("IPv4 packet detected, zeroing ifindex in OOB", "addr", addr.String())
-		// 先頭4バイトを0にすることでifindexを0にする
-		if len(oob) >= cmsghdrLen+4 {
-			for i := 0; i < 4; i++ {
-				oob[cmsghdrLen+i] = 0
-			}
-		}
-	} else if addr.IP.To16() != nil {
-		c.logger.Debug("IPv6 packet detected, zeroing ifindex in OOB", "addr", addr.String())
-		// +16バイト目から4バイトを0にすることでifindexを0にする
-		if len(oob) >= cmsghdrLen+16+4 {
-			for i := 0; i < 4; i++ {
-				oob[cmsghdrLen+16+i] = 0
-			}
-		}
-	}
+	clearPktinfoIfindex(oob)
 	return c.OOBCapablePacketConn.WriteMsgUDP(b, oob, addr)
 }
 
@@ -1259,11 +1252,10 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		TokenGeneratorKey:     tokenKey,
 		VerifySourceAddress:   s.verifySourceAddress(),
 	}
-	// The least limit quic-go has for its datagrams, so it has to be what every path for QUIC
-	// carries (RFC 9000 14). The default, 1280, makes IPv6 packets of 1328 bytes: over a link
-	// with the least IPv6 MTU, 1280, the handshake timed out. quic-go probes for more itself
-	// (RFC 8899), without ICMP errors (docs/path-mtu.md).
-	conf := &quic.Config{InitialPacketSize: 1200}
+	// Datagrams of 1200 bytes always, which every path for QUIC carries (RFC 9000 14). quic-go
+	// could find by probes that a path carries more, but not that it no longer does: the
+	// connection then stalled (docs/path-mtu.md).
+	conf := &quic.Config{InitialPacketSize: 1200, DisablePathMTUDiscovery: true}
 	if s.qlogEnabled.Load() {
 		os.Setenv("QLOGDIR", "./logs/qlogs")    // set qlog dir TODO: make configurable
 		err = os.MkdirAll("./logs/qlogs", 0755) // ensure dir exists

@@ -27,7 +27,7 @@ require (
 	github.com/prometheus/client_golang v1.23.2
 	github.com/prometheus/client_model v0.6.2
 	github.com/prometheus/common v0.66.1
-	github.com/quic-go/quic-go v0.60.0
+	github.com/quic-go/quic-go v0.66.0
 	github.com/scrapli/scrapligo v1.3.3
 	github.com/shirou/gopsutil/v4 v4.25.9
 	github.com/spaolacci/murmur3 v1.1.0

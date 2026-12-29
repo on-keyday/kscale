@@ -43,11 +43,13 @@ restarts.
 Errors about UDP are dropped at the front (`ksdk_l4lb_ebpf_frag_needed_drop_total` counts
 them, with other refused ones).
 
-- **popcache's HTTP/3 has no use for them.** It starts with datagrams of 1200 bytes, which
-  every path for QUIC has to carry, and finds out by probes whether larger ones arrive
-  (RFC 8899). Its socket ignores what the kernel learns from these errors. Not covered: if
-  the path of an open connection gets a smaller MTU than the probes found, quic-go does not
-  go back to smaller datagrams, and the connection stalls until it times out.
+- **popcache's HTTP/3 has no use for them.** It never sends datagrams of more than 1200
+  bytes, which every path for QUIC has to carry. quic-go could find by probes that a path
+  carries larger ones (RFC 8899), but does not notice when the path stops carrying them. The
+  connection then stalled for 30 seconds, and without end if the client kept sending. The
+  price of 1200 bytes instead of up to 1452: about a fifth more packets, and about 10% more
+  CPU time of the server for the same bytes (measured on loopback, with segmentation
+  offload).
 - **They would do harm.** An error about UDP quotes nothing that a forger does not know, and
   the kernel applies the smaller MTU to everything it sends to that client, TCP included.
 - **Another UDP program behind an `l4_route`** has to keep its datagrams small enough by
