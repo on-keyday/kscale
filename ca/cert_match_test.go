@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/on-keyday/kscale/ca/storage"
+	pbca "github.com/on-keyday/kscale/protobuf/proto/ca"
 	"github.com/on-keyday/objtrsf/transport"
 )
 
@@ -50,11 +51,14 @@ func sameSerial(t *testing.T, a, b *BootstrapInfo) {
 	}
 }
 
-// refused checks that boot's certificate neither authenticates nor renews.
+// refused checks that boot's certificate neither authenticates nor renews, and that the refusal
+// is the finding these tests are about: the name holds another certificate now. Any error would
+// pass a bare "not accepted" — a storage failure, an untrusted chain — and say nothing about
+// which certificate the name holds.
 func (e *graceEnv) refused(t *testing.T, cn, when string, boot *BootstrapInfo) {
 	t.Helper()
-	if _, err := e.ca.VerifyCertificate(boot.SelfCert, "app", EqualAppName); err == nil {
-		t.Errorf("%s: certificate accepted", when)
+	if _, err := e.ca.VerifyCertificate(boot.SelfCert, "app", EqualAppName); err == nil || rejectCodeOf(err) != pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT {
+		t.Errorf("%s: VerifyCertificate: %v (code %v), want %v", when, err, rejectCodeOf(err), pbca.HandshakeRejectCode_REJECT_CERT_NOT_CURRENT)
 	}
 	// At the same time: a refused client waits seconds for the answer that does not come.
 	var wg sync.WaitGroup
@@ -171,4 +175,48 @@ func TestSerialOnlyPreviousRecordStillAccepted(t *testing.T) {
 		t.Fatalf("handshake with the current certificate: %v", err)
 	}
 	e.refused(t, cn, "retired", held)
+}
+
+// A previous-certificate record that stops part way through the certificate — what a renewal
+// that died while it was being written leaves behind — names no certificate. It is read as the
+// damaged record it is, so the certificate it used to name is refused with the code for a
+// control plane that could not answer (REJECT_INTERNAL: a retry may succeed), not the one that
+// tells the node to enroll again (REJECT_CERT_NOT_CURRENT). The name's current certificate
+// still verifies: a broken record must not lock out a node that holds the certificate it has.
+func TestCutOffPreviousRecordDoesNotAdmitCertificate(t *testing.T) {
+	t.Parallel()
+	e := newGraceEnv(t)
+	const cn = "node3.grace.test"
+	boot := e.enroll(t, cn, time.Hour)
+	current := e.renewAndDiscard(t, cn, boot) // boot is now the previous certificate
+
+	// Cut the record that renewal wrote in half. A record is the certificate's length followed
+	// by the certificate, so the cut-off half still starts with a length longer than the bytes
+	// left under it, and only reading it as a certificate can fail.
+	mgr := e.ca.prevCertManagerID()
+	body, err := e.ca.LoadBlob(mgr, cn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) <= 2*serialRecordSize {
+		t.Fatalf("record of %d bytes: not a record holding a whole certificate", len(body))
+	}
+	if n := len(body) / 2; n == serialRecordSize {
+		t.Fatalf("cut to %d bytes: the record would read as one holding only the serial", n)
+	}
+	prev := parse(t, boot.SelfCert)
+	validity := storage.ValidityInfo{NotBefore: prev.NotBefore, NotAfter: prev.NotAfter}
+	if err := e.ca.UpdateBlob(mgr, cn, validity, body[:len(body)/2]); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.ca.VerifyCertificate(boot.SelfCert, "app", EqualAppName); err == nil {
+		t.Fatal("accepted the certificate a cut-off record names")
+	} else if code := rejectCodeOf(err); code != pbca.HandshakeRejectCode_REJECT_INTERNAL {
+		t.Errorf("the certificate a cut-off record names: %v (code %v), want %v",
+			err, code, pbca.HandshakeRejectCode_REJECT_INTERNAL)
+	}
+	if _, err := e.ca.VerifyCertificate(current, "app", EqualAppName); err != nil {
+		t.Errorf("the name's current certificate: %v", err)
+	}
 }
