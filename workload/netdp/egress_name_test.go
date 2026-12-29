@@ -54,7 +54,7 @@ func declareNames(t *testing.T, d *Datapath, pod netip.Addr, rules ...string) {
 	}
 }
 
-// rec is one answer record: an A record for addr, or a CNAME to target.
+// rec is one answer record: an A or AAAA record for addr, or a CNAME to target.
 type rec struct {
 	name   string
 	ttl    uint32
@@ -65,14 +65,21 @@ type rec struct {
 // dnsMsg builds the answer to an A question for name.
 func dnsMsg(t *testing.T, name string, recs ...rec) []byte {
 	t.Helper()
+	return dnsMsgOf(t, dnsmessage.TypeA, name, recs...)
+}
+
+func dnsMsgOf(t *testing.T, qtype dnsmessage.Type, name string, recs ...rec) []byte {
+	t.Helper()
 	m := dnsmessage.Message{
 		Header:    dnsmessage.Header{ID: 7, Response: true, RecursionDesired: true, RecursionAvailable: true},
-		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name + "."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name + "."), Type: qtype, Class: dnsmessage.ClassINET}},
 	}
 	for _, r := range recs {
 		h := dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(r.name + "."), Class: dnsmessage.ClassINET, TTL: r.ttl}
 		if r.target != "" {
 			m.Answers = append(m.Answers, dnsmessage.Resource{Header: h, Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(r.target + ".")}})
+		} else if r.addr.Is6() {
+			m.Answers = append(m.Answers, dnsmessage.Resource{Header: h, Body: &dnsmessage.AAAAResource{AAAA: r.addr.As16()}})
 		} else {
 			m.Answers = append(m.Answers, dnsmessage.Resource{Header: h, Body: &dnsmessage.AResource{A: r.addr.As4()}})
 		}
@@ -899,7 +906,7 @@ func testPinnedNamesTakenOver(t *testing.T, marked bool) {
 		// As an agent that has the names but not the mark leaves the maps.
 		d.dnsCfg.Marked = 0
 		for k := range d.egress {
-			d.egress[k] &^= egressAllowTrusted
+			d.egress[k] &^= egressAllowTrusted | egressAllowTrusted6
 		}
 		if err := errors.Join(syncEgress(d.coll, d.egress), d.fillNames(d.coll)); err != nil {
 			t.Fatal(err)
@@ -979,7 +986,7 @@ func TestClaimNamesAllOrNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		k := egressAllowKey{Prefixlen: egressAllowFixedBits + 32, PodIP: podIP.As4(), Proto: ipprotoUDP, Port: be16(53), Dst: remoteDNS.As4()}
-		if egress[k] != 32|egressAllowTrusted {
+		if egress[k] != 32|egressAllowTrusted|egressAllowTrusted6 {
 			t.Errorf("%v: %#x, want the server marked", rules, egress[k])
 		}
 	}

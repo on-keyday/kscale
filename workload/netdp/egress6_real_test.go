@@ -15,6 +15,7 @@ import (
 
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 
 	"github.com/on-keyday/kscale/workload"
@@ -22,7 +23,7 @@ import (
 )
 
 // TestEgress6RealPod: a pod reaches a declared IPv6 host over TCP and UDP with real
-// sockets, and no other.
+// sockets, and one that a declared name's AAAA record gave it, and no other.
 //
 //	[pod] node == router -- host
 //
@@ -79,6 +80,17 @@ func TestEgress6RealPod(t *testing.T) {
 		}
 	}
 	hostAddr, other := netip.MustParseAddr("2001:db8:c::7"), netip.MustParseAddr("2001:db8:c::8")
+	up4 := func(name, addr, gw string) {
+		t.Helper()
+		l, err := netlink.LinkByName(name)
+		must(err)
+		a, err := netlink.ParseAddr(addr)
+		must(err)
+		must(netlink.AddrAdd(l, a))
+		if gw != "" {
+			must(netlink.RouteAdd(&netlink.Route{Dst: &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}, Gw: net.ParseIP(gw)}))
+		}
+	}
 	in(router, func() {
 		for _, p := range []struct {
 			name, peer string
@@ -91,13 +103,20 @@ func TestEgress6RealPod(t *testing.T) {
 		up("rnode", "2001:db8:a::1/64", "")
 		up("rhost", "2001:db8:c::1/64", "")
 		must(os.WriteFile("/proc/sys/net/ipv6/conf/all/forwarding", []byte("1"), 0o644))
+		up4("rnode", "203.0.113.1/24", "")
+		up4("rhost", "198.51.100.1/24", "")
+		must(os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644))
 	})
-	in(node, func() { up("lan0", node6.String()+"/64", "2001:db8:a::1") })
+	in(node, func() {
+		up("lan0", node6.String()+"/64", "2001:db8:a::1")
+		up4("lan0", "203.0.113.4/24", "203.0.113.1")
+	})
 	in(host, func() {
 		up("eth0", hostAddr.String()+"/64", "2001:db8:c::1")
 		l, err := netlink.LinkByName("eth0")
 		must(err)
 		must(netlink.AddrAdd(l, &netlink.Addr{IPNet: &net.IPNet{IP: other.AsSlice(), Mask: net.CIDRMask(64, 128)}, Flags: unix.IFA_F_NODAD}))
+		up4("eth0", remoteDNS.String()+"/24", "198.51.100.1")
 	})
 
 	pinDir := podnet.GuardPinDir
@@ -129,19 +148,39 @@ func TestEgress6RealPod(t *testing.T) {
 			t.Errorf("the IPv6 source is %v, want %v", a, node6)
 		}
 		must(d.SetEndpoints([]workload.Endpoint{{Name: "web", SandboxID: sandbox, PodIP: podIP, PodIP6: w.PodIP6,
-			Egress: egressRules(t, "tcp:["+hostAddr.String()+"]:443", "udp:["+hostAddr.String()+"]:53")}}))
+			Egress: egressRules(t, "tcp:["+hostAddr.String()+"]:443", "udp:["+hostAddr.String()+"]:53",
+				"dns:"+remoteDNS.String(), "tcp:api.example.com:443")}}))
 	})
 
 	var ln net.Listener
-	var pc net.PacketConn
+	var pc, dns net.PacketConn
+	// The net package looks once per process whether sockets take both families, by binding to
+	// the loopback: here, not in a netns where that is down.
+	if l, err := net.Listen("tcp", ":0"); err == nil {
+		l.Close()
+	}
 	in(host, func() {
 		ln, err = net.Listen("tcp6", ":443")
 		must(err)
 		pc, err = net.ListenPacket("udp6", netip.AddrPortFrom(hostAddr, 53).String())
 		must(err)
+		dns, err = net.ListenPacket("udp4", netip.AddrPortFrom(remoteDNS, 53).String())
+		must(err)
 	})
 	defer ln.Close()
 	defer pc.Close()
+	defer dns.Close()
+	aaaa := dnsMsgOf(t, dnsmessage.TypeAAAA, "api.example.com", rec{name: "api.example.com", ttl: 300, addr: other})
+	go func() {
+		b := make([]byte, 512)
+		for {
+			_, a, err := dns.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			_, _ = dns.WriteTo(aaaa, a)
+		}
+	}()
 	froms := make(chan string, 8)
 	from := func(a net.Addr) string { return netip.MustParseAddrPort(a.String()).Addr().String() }
 	go func() {
@@ -179,6 +218,21 @@ func TestEgress6RealPod(t *testing.T) {
 			c.Close()
 			t.Error("the pod reaches an address that it does not declare")
 		}
+		q, err := net.Dial("udp", netip.AddrPortFrom(remoteDNS, 53).String())
+		must(err)
+		defer q.Close()
+		_ = q.SetDeadline(time.Now().Add(5 * time.Second))
+		_, err = q.Write([]byte("which address?")) // the server above answers anything
+		must(err)
+		b := make([]byte, 512)
+		if n, err := q.Read(b); err != nil || !bytes.Equal(b[:n], aaaa) {
+			t.Fatalf("the DNS answer: %x, %v", b[:n], err)
+		}
+		c, err := net.DialTimeout("tcp", netip.AddrPortFrom(other, 443).String(), 5*time.Second)
+		if err != nil {
+			t.Fatalf("the address in the AAAA record: %v", err)
+		}
+		c.Close()
 	})
 	defer conn.Close()
 	defer uc.Close()
@@ -196,7 +250,7 @@ func TestEgress6RealPod(t *testing.T) {
 	if n, err := uc.Read(got); err != nil || string(got[:n]) != "ping" {
 		t.Errorf("udp: got %q, %v; want ping", got[:n], err)
 	}
-	for range 2 {
+	for range 3 {
 		if a := <-froms; a != node6.String() {
 			t.Errorf("the host saw %s, want the node's address %v", a, node6)
 		}

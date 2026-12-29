@@ -77,7 +77,8 @@
 //          netdp_snat_rev. SNAT pod IP:port -> node IP:port,
 //          bpf_redirect_neigh out of the bound NIC.
 //       -> also allowed to an address learned for a declared DNS name
-//          (netdp_egress_learned), which no except range contains. Once the
+//          (netdp_egress_learned, over IPv6 netdp_egress_learned6), which no
+//          except range contains. Once the
 //          address has expired, only sessions that exist go on.
 //       -> never, by either way, for a pod with a limit in netdp_egress_max_age
 //          once the control plane last confirmed the declarations
@@ -90,8 +91,8 @@
 //     -> DNAT back to pod IP:port, bpf_redirect_peer into the pod. If it is a DNS
 //        answer from a server the pod's declaration trusts (netdp_egress_dns)
 //        about a name it allows (netdp_egress_names), the addresses in it are
-//        put into netdp_egress_learned first (dns_learn), so the pod never
-//        knows an address before it may dial it.
+//        put into netdp_egress_learned or netdp_egress_learned6 first
+//        (dns_learn), so the pod never knows an address before it may dial it.
 //   netdp_ingress, an ICMP error (Destination Unreachable, Time Exceeded,
 //   Parameter Problem) to the SNAT address whose quoted packet is one of those
 //   sessions' (by the same checks as a reply; the error's own source may be any
@@ -416,7 +417,8 @@ struct {
 // for every port is stored with port 0, so a packet takes two lookups (its port,
 // then 0). The pod IP, proto and port are always matched whole: prefixlen is
 // 64 + the destination prefix length. Value: the destination prefix length, with
-// EGRESS_ALLOW_TRUSTED on UDP port 53 of a server whose answers are believed.
+// EGRESS_ALLOW_TRUSTED and EGRESS_ALLOW_TRUSTED6 on UDP port 53 of a server whose
+// answers are believed.
 struct egress_allow_key {
   __u32 prefixlen;
   __u32 pod_ip;  // network order
@@ -431,6 +433,12 @@ struct egress_allow_key {
 // See dns_cfg.marked. An object from before this bit takes the value for a prefix
 // longer than 32, which passes the same checks as the 32 it stands on.
 #define EGRESS_ALLOW_TRUSTED 0x80
+// The same for the server's AAAA records, and what was learned from them. An agent that
+// has the names but not netdp_egress_learned6 would leave that map as it is when it takes
+// the maps over, also for the next pod with the pod IP; but it writes the allows without
+// this bit at its first sync.
+#define EGRESS_ALLOW_TRUSTED6 0x40
+#define EGRESS_ALLOW_MARKS (EGRESS_ALLOW_TRUSTED | EGRESS_ALLOW_TRUSTED6)
 
 struct {
   __uint(type, BPF_MAP_TYPE_LPM_TRIE);
@@ -742,6 +750,32 @@ struct {
   __type(value, __u32);
 } netdp_egress_learned_n SEC(".maps");
 
+// The same two for the IPv6 addresses, from AAAA records. With a count of their own, so
+// that they take no room from the IPv4 ones: most programs ask for both families, and dial
+// one. An entry counts only while the server has EGRESS_ALLOW_TRUSTED6.
+struct learned6_key {
+  __u32 pod_ip;  // network order
+  struct in6_addr dst;
+  __u16 port;  // network order; 0 = every port
+  __u8 proto;
+  __u8 pad;
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 32768);
+  __type(key, struct learned6_key);
+  __type(value, struct learned);
+  __uint(map_flags, BPF_F_NO_PREALLOC);
+} netdp_egress_learned6 SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 1024);
+  __type(key, __u32);  // pod IPv4, network order
+  __type(value, __u32);
+} netdp_egress_learned6_n SEC(".maps");
+
 // Bounds on what is learned, set by the agent. All zero: nothing (fail closed).
 // marked: the agent puts EGRESS_ALLOW_TRUSTED on the allows of the servers it
 // trusts, and a server without it is not believed, nor what it said before. An agent
@@ -752,7 +786,7 @@ struct {
 struct dns_cfg {
   __u64 min_ttl_ns;
   __u64 max_ttl_ns;
-  __u32 pod_max;  // entries of netdp_egress_learned per pod
+  __u32 pod_max;  // entries per pod of netdp_egress_learned, and of netdp_egress_learned6
   __u32 marked;
 };
 
@@ -874,6 +908,8 @@ struct dns_scratch {
   __u32 left;    // answer records not read yet
   __u32 ttl;     // the lowest TTL read so far, seconds
   __u32 server_ip;  // network order
+  __u32 qtype;      // DNS_TYPE_*: what was asked for, and the records that are read
+  struct learned6_key key6;
 };
 
 struct {
@@ -1370,16 +1406,23 @@ static __always_inline __u64 session_timeout(struct snat_val *v, __u8 proto, str
 #define EGRESS_EXPIRED 2  // learned from DNS, its TTL passed: only a session that exists goes on
 
 // server_trusted reports whether the agent that keeps the maps now trusts the DNS
-// server for the pod (dns_cfg.marked).
-static __always_inline int server_trusted(__u32 pod_ip, __u32 server_ip) {
+// server for the pod (dns_cfg.marked). mark: EGRESS_ALLOW_TRUSTED, or
+// EGRESS_ALLOW_TRUSTED6 for its AAAA records, which every agent that knows them sets.
+static __always_inline int server_trusted(__u32 pod_ip, __u32 server_ip, __u8 mark) {
   __u32 zero = 0;
   struct dns_cfg *cfg = bpf_map_lookup_elem(&netdp_dns_cfg, &zero);
   if (!cfg) return 0;
-  if (!cfg->marked) return 1;
+  if (!cfg->marked && mark == EGRESS_ALLOW_TRUSTED) return 1;
   struct egress_allow_key k = {
       .prefixlen = EGRESS_ALLOW_FIXED_BITS + 32, .pod_ip = pod_ip, .proto = IPPROTO_UDP, .port = bpf_htons(53), .dst = server_ip};
   __u8 *b = bpf_map_lookup_elem(&netdp_egress_allow, &k);
-  return b && (*b & EGRESS_ALLOW_TRUSTED);
+  return b && (*b & mark);
+}
+
+// learned_state is what a learned entry (NULL: none) allows now.
+static __always_inline int learned_state(struct learned *l, __u32 pod_ip, __u8 mark, __u64 now) {
+  if (!l || !server_trusted(pod_ip, l->server_ip, mark)) return EGRESS_DENIED;
+  return (__s64)(l->expires - now) > 0 ? EGRESS_ALLOWED : EGRESS_EXPIRED;
 }
 
 // learned_allowed looks for an address learned from DNS: for this port, then
@@ -1387,19 +1430,11 @@ static __always_inline int server_trusted(__u32 pod_ip, __u32 server_ip) {
 static __always_inline int learned_allowed(__u32 pod_ip, __u8 proto, __u16 port, __u32 dst) {
   struct learned_key k = {.pod_ip = pod_ip, .dst = dst, .port = port, .proto = proto};
   __u64 now = bpf_ktime_get_coarse_ns();
-  int found = EGRESS_DENIED;
-  struct learned *l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
-  if (l && server_trusted(pod_ip, l->server_ip)) {
-    if ((__s64)(l->expires - now) > 0) return EGRESS_ALLOWED;
-    found = EGRESS_EXPIRED;
-  }
+  int found = learned_state(bpf_map_lookup_elem(&netdp_egress_learned, &k), pod_ip, EGRESS_ALLOW_TRUSTED, now);
+  if (found == EGRESS_ALLOWED) return found;
   k.port = 0;
-  l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
-  if (l && server_trusted(pod_ip, l->server_ip)) {
-    if ((__s64)(l->expires - now) > 0) return EGRESS_ALLOWED;
-    found = EGRESS_EXPIRED;
-  }
-  return found;
+  int every = learned_state(bpf_map_lookup_elem(&netdp_egress_learned, &k), pod_ip, EGRESS_ALLOW_TRUSTED, now);
+  return every != EGRESS_DENIED ? every : found;
 }
 
 // egress_allowed decides whether the pod may send proto to dst:port (network
@@ -1414,7 +1449,7 @@ static __always_inline int egress_allowed(__u32 pod_ip, __u8 proto, __u16 port, 
       .prefixlen = EGRESS_ALLOW_FIXED_BITS + 32, .pod_ip = pod_ip, .proto = proto, .port = port, .dst = dst};
   int bits = -1;
   __u8 *b = bpf_map_lookup_elem(&netdp_egress_allow, &ak);
-  if (b) bits = *b & ~EGRESS_ALLOW_TRUSTED;
+  if (b) bits = *b & ~EGRESS_ALLOW_MARKS;
   ak.port = 0;
   b = bpf_map_lookup_elem(&netdp_egress_allow, &ak);
   if (b && (int)*b > bits) bits = *b;  // never marked: the mark is on port 53
@@ -1804,6 +1839,7 @@ struct dns_rr {  // what follows a record's name
 #define DNS_PORT bpf_htons(53)
 #define DNS_FLAG_TC 0x02  // in dns_head.flags1
 #define DNS_TYPE_A bpf_htons(1)
+#define DNS_TYPE_AAAA bpf_htons(28)
 #define DNS_CLASS_IN bpf_htons(1)
 // How far the walks go. A question's name has at most 127 labels. Of those, the
 // first 32 are looked at for a declared name, which has no more
@@ -1869,12 +1905,12 @@ static long dns_match(__u32 i, struct dns_ctx *c) {
   return 0;
 }
 
-// learn_addr allows the pod dst on what one rule of the name says, until
-// expires. An entry that is there already keeps the later of the two times.
-static __always_inline void learn_addr(struct dns_scratch *s, struct egress_name_rule *r, __u32 dst, __u64 expires) {
-  struct learned_key k = {.pod_ip = s->pod_ip, .dst = dst, .port = r->port, .proto = r->proto};
+// learn_entry puts key into map (netdp_egress_learned or netdp_egress_learned6), which
+// allows the pod an address until expires; counts is the map with how many each pod holds.
+// An entry that is there already keeps the later of the two times.
+static __always_inline void learn_entry(void *map, void *counts, void *key, struct dns_scratch *s, __u64 expires) {
   struct learned v = {.expires = expires, .owner = s->rules.owner, .server_ip = s->server_ip};
-  struct learned *l = bpf_map_lookup_elem(&netdp_egress_learned, &k);
+  struct learned *l = bpf_map_lookup_elem(map, key);
   if (l) {
     if ((__s64)(expires - l->expires) > 0) {
       l->owner = v.owner;
@@ -1884,13 +1920,13 @@ static __always_inline void learn_addr(struct dns_scratch *s, struct egress_name
     return;
   }
   __u32 pod = s->pod_ip, none = 0;
-  __u32 *n = bpf_map_lookup_elem(&netdp_egress_learned_n, &pod);
+  __u32 *n = bpf_map_lookup_elem(counts, &pod);
   if (!n) {
-    bpf_map_update_elem(&netdp_egress_learned_n, &pod, &none, BPF_NOEXIST);
-    n = bpf_map_lookup_elem(&netdp_egress_learned_n, &pod);
+    bpf_map_update_elem(counts, &pod, &none, BPF_NOEXIST);
+    n = bpf_map_lookup_elem(counts, &pod);
   }
   // A pod that cannot be counted learns nothing.
-  if (!n || *n >= s->pod_max || bpf_map_update_elem(&netdp_egress_learned, &k, &v, BPF_NOEXIST)) {
+  if (!n || *n >= s->pod_max || bpf_map_update_elem(map, key, &v, BPF_NOEXIST)) {
     count(C_DNS_FULL);
     return;
   }
@@ -1898,37 +1934,73 @@ static __always_inline void learn_addr(struct dns_scratch *s, struct egress_name
   count(C_DNS_LEARNED);
 }
 
-// dns_answer is a bpf_loop step over the answer section: past one label of a
-// record's name, or past the rest of a record, whose address is learned if it
-// is an A record. It is allowed for the lowest TTL seen up to it, so an address
-// at the end of a CNAME chain lasts no longer than the chain.
-static long dns_answer(__u32 i, struct dns_ctx *c) {
+// answer_expires is until when the record that the walk is at allows its address.
+static __always_inline __u64 answer_expires(struct dns_scratch *s) {
+  __u64 life = s->ttl * 1000000000ULL;
+  if (life < s->min_ttl_ns) life = s->min_ttl_ns;
+  if (life > s->max_ttl_ns) life = s->max_ttl_ns;
+  return s->now + life;
+}
+
+static __always_inline int same_ip6(struct in6_addr *a, struct in6_addr *b) {
+  return a->in6_u.u6_addr32[0] == b->in6_u.u6_addr32[0] && a->in6_u.u6_addr32[1] == b->in6_u.u6_addr32[1] &&
+         a->in6_u.u6_addr32[2] == b->in6_u.u6_addr32[2] && a->in6_u.u6_addr32[3] == b->in6_u.u6_addr32[3];
+}
+
+// own_ip6 reports whether the address is one of the node, or the VIP.
+static __always_inline int own_ip6(struct in6_addr *a) {
+  if (bpf_map_lookup_elem(&netdp_local_addrs6, a)) return 1;
+  __u32 zero = 0;
+  struct in6_addr *vip = bpf_map_lookup_elem(&netdp_vip6, &zero);
+  return vip && same_ip6(vip, a);
+}
+
+// What dns_record finds.
+#define DNS_RECORD_NONE 0     // nothing to learn: go on
+#define DNS_RECORD_END 1      // the walk is over
+#define DNS_RECORD_ADDRESS 2  // a record of the type asked for, with len bytes of data
+
+// dns_record is one step over the answer section: past one label of a record's name, or
+// past the rest of a record, whose data is then at data. An address is allowed for the
+// lowest TTL seen up to it (s->ttl), so one at the end of a CNAME chain lasts no longer
+// than the chain.
+static __always_inline int dns_record(struct dns_ctx *c, __u16 len, __u32 *data) {
   struct dns_scratch *s = c->s;
   __u32 off = s->off;
   __u8 b;
-  if (s->left == 0 || off >= s->end || bpf_skb_load_bytes(c->skb, off, &b, sizeof(b))) return 1;
+  if (s->left == 0 || off >= s->end || bpf_skb_load_bytes(c->skb, off, &b, sizeof(b))) return DNS_RECORD_END;
   if (b != 0 && b < 64) {
     s->off = off + 1 + b;
-    return 0;
+    return DNS_RECORD_NONE;
   }
   if (b == 0)
     off += 1;
   else if (b >= 0xc0)
     off += 2;  // a pointer ends the name
   else
-    return 1;
+    return DNS_RECORD_END;
   struct dns_rr rr;
-  if (bpf_skb_load_bytes(c->skb, off, &rr, sizeof(rr))) return 1;
+  if (bpf_skb_load_bytes(c->skb, off, &rr, sizeof(rr))) return DNS_RECORD_END;
   off += sizeof(rr);
   __u32 next = off + bpf_ntohs(rr.rdlen);
-  if (next > s->end) return 1;
+  if (next > s->end) return DNS_RECORD_END;
   __u32 ttl = bpf_ntohl(rr.ttl);
   if (ttl >> 31) ttl = 0;  // RFC 2181 section 8
   if (ttl < s->ttl) s->ttl = ttl;
   s->off = next;
   s->left--;
-  if (rr.type != DNS_TYPE_A || rr.class != DNS_CLASS_IN || rr.rdlen != bpf_htons(4)) return 0;
-  __u32 dst;
+  if (rr.type != s->qtype || rr.class != DNS_CLASS_IN || rr.rdlen != bpf_htons(len)) return DNS_RECORD_NONE;
+  *data = off;
+  return DNS_RECORD_ADDRESS;
+}
+
+// dns_answer is a bpf_loop step over the answer to an A question, which learns the
+// addresses in it.
+static long dns_answer(__u32 i, struct dns_ctx *c) {
+  struct dns_scratch *s = c->s;
+  __u32 off, dst;
+  int found = dns_record(c, sizeof(dst), &off);
+  if (found != DNS_RECORD_ADDRESS) return found;
   if (bpf_skb_load_bytes(c->skb, off, &dst, sizeof(dst))) return 1;
   // egress_allowed refuses these on every packet; not learned either, so they
   // use up no quota.
@@ -1938,16 +2010,52 @@ static long dns_answer(__u32 i, struct dns_ctx *c) {
     count(C_DNS_REFUSED);
     return 0;
   }
-  __u64 life = s->ttl * 1000000000ULL;
-  if (life < s->min_ttl_ns) life = s->min_ttl_ns;
-  if (life > s->max_ttl_ns) life = s->max_ttl_ns;
-  __u64 expires = s->now + life;
+  __u64 expires = answer_expires(s);
 #pragma unroll
   for (int r = 0; r < DNS_RULES; r++) {
     if (r >= s->rules.n) break;
-    learn_addr(s, &s->rules.r[r], dst, expires);
+    struct learned_key k = {.pod_ip = s->pod_ip, .dst = dst, .port = s->rules.r[r].port, .proto = s->rules.r[r].proto};
+    learn_entry(&netdp_egress_learned, &netdp_egress_learned_n, &k, s, expires);
   }
   return 0;
+}
+
+// dns_answer6 is dns_answer for an AAAA question. A step of its own rather than a function
+// that dns_answer calls: a frame more would not fit the stack.
+static long dns_answer6(__u32 i, struct dns_ctx *c) {
+  struct dns_scratch *s = c->s;
+  __u32 off;
+  int found = dns_record(c, sizeof(struct in6_addr), &off);
+  if (found != DNS_RECORD_ADDRESS) return found;
+  if (bpf_skb_load_bytes(c->skb, off, &s->key6.dst, sizeof(s->key6.dst))) return 1;
+  // As in dns_answer: what egress6_allowed refuses on every packet.
+  struct egress_except6_key ek = {.prefixlen = 128, .dst = s->key6.dst};
+  if (bpf_map_lookup_elem(&netdp_egress_except6, &ek) || own_ip6(&s->key6.dst)) {
+    count(C_DNS_REFUSED);
+    return 0;
+  }
+  __u64 expires = answer_expires(s);
+  s->key6.pod_ip = s->pod_ip;
+  s->key6.pad = 0;
+#pragma unroll
+  for (int r = 0; r < DNS_RULES; r++) {
+    if (r >= s->rules.n) break;
+    s->key6.port = s->rules.r[r].port;
+    s->key6.proto = s->rules.r[r].proto;
+    learn_entry(&netdp_egress_learned6, &netdp_egress_learned6_n, &s->key6, s, expires);
+  }
+  return 0;
+}
+
+// learns6 reports whether the pod could send to an IPv6 address: the node has a source for
+// it, and the pod an address. If not, what the server's AAAA records say is not kept. The
+// answer goes to the pod all the same: rewriting it would break a signed one (RFC 4035),
+// and a program that sorts by RFC 6724 dials IPv4 first from the pod's unique local address.
+static __always_inline int learns6(__u32 pod_ip, __u32 server_ip) {
+  __u32 zero = 0;
+  struct snat6_cfg *sc = bpf_map_lookup_elem(&netdp_snat6_cfg, &zero);
+  return sc && sc->id != 0 && bpf_map_lookup_elem(&netdp_pod_ip6, &pod_ip) &&
+         server_trusted(pod_ip, server_ip, EGRESS_ALLOW_TRUSTED6);
 }
 
 // dns_learn reads a DNS answer on its way to the pod (UDP from server_ip:53, on a
@@ -1970,7 +2078,7 @@ static long dns_answer(__u32 i, struct dns_ctx *c) {
 // place on the stack would be refused without CAP_PERFMON (see the Makefile).
 static __noinline void dns_learn(struct __sk_buff *skb, __u32 pod_ip, __u32 server_ip, __u32 ip_end) {
   struct egress_dns_key dk = {.pod_ip = pod_ip, .server_ip = server_ip};
-  if (!bpf_map_lookup_elem(&netdp_egress_dns, &dk) || !server_trusted(pod_ip, server_ip)) return;
+  if (!bpf_map_lookup_elem(&netdp_egress_dns, &dk) || !server_trusted(pod_ip, server_ip, EGRESS_ALLOW_TRUSTED)) return;
   __u32 zero = 0;
   struct dns_cfg *cfg = bpf_map_lookup_elem(&netdp_dns_cfg, &zero);
   if (!cfg) return;
@@ -2002,13 +2110,18 @@ static __noinline void dns_learn(struct __sk_buff *skb, __u32 pod_ip, __u32 serv
   if (s->q_end == 0) return;
   __u16 qtype[2];  // and class
   if (bpf_skb_load_bytes(skb, s->q_end, qtype, sizeof(qtype))) return;
-  if (qtype[0] != DNS_TYPE_A || qtype[1] != DNS_CLASS_IN) return;
+  if (qtype[1] != DNS_CLASS_IN) return;
+  if (qtype[0] != DNS_TYPE_A && !(qtype[0] == DNS_TYPE_AAAA && learns6(pod_ip, server_ip))) return;
+  s->qtype = qtype[0];
   s->off = q;
   bpf_loop(DNS_LABELS, dns_match, &c, 0);
   if (s->rules.n == 0) return;
   if (h.flags1 & DNS_FLAG_TC) count(C_DNS_TRUNCATED);
   s->off = s->q_end + sizeof(qtype);
-  bpf_loop(DNS_ANSWER_STEPS, dns_answer, &c, 0);
+  if (s->qtype == DNS_TYPE_AAAA)
+    bpf_loop(DNS_ANSWER_STEPS, dns_answer6, &c, 0);
+  else
+    bpf_loop(DNS_ANSWER_STEPS, dns_answer, &c, 0);
 }
 
 // ingress_snat_reply returns a reply to an egress session to its pod: TCP/UDP
@@ -2854,11 +2967,6 @@ static __always_inline int ipip_to_pod_drop(struct __sk_buff *skb, __u64 inner_o
 #define QUOTE6_OFF_SADDR (L4_OFF6 + sizeof(struct icmp_head) + __builtin_offsetof(struct ipv6hdr, saddr))
 #define QUOTE6_OFF_L4 (L4_OFF6 + sizeof(struct icmp_head) + sizeof(struct ipv6hdr))
 
-static __always_inline int same_ip6(struct in6_addr *a, struct in6_addr *b) {
-  return a->in6_u.u6_addr32[0] == b->in6_u.u6_addr32[0] && a->in6_u.u6_addr32[1] == b->in6_u.u6_addr32[1] &&
-         a->in6_u.u6_addr32[2] == b->in6_u.u6_addr32[2] && a->in6_u.u6_addr32[3] == b->in6_u.u6_addr32[3];
-}
-
 // get_vip6 copies the IPv6 VIP to vip; 0 when there is none.
 static __always_inline int get_vip6(struct in6_addr *vip) {
   __u32 zero = 0;
@@ -3132,28 +3240,39 @@ deny:
   return DROP(C_OUT_DENIED);
 }
 
+// learned6_allowed is learned_allowed for an IPv6 address.
+static __noinline int learned6_allowed(__u32 pod_ip, __u8 proto, __u16 port, struct in6_addr *dst) {
+  struct learned6_key k = {.pod_ip = pod_ip, .dst = *dst, .port = port, .proto = proto};
+  __u64 now = bpf_ktime_get_coarse_ns();
+  int found = learned_state(bpf_map_lookup_elem(&netdp_egress_learned6, &k), pod_ip, EGRESS_ALLOW_TRUSTED6, now);
+  if (found == EGRESS_ALLOWED) return found;
+  k.port = 0;
+  int every = learned_state(bpf_map_lookup_elem(&netdp_egress_learned6, &k), pod_ip, EGRESS_ALLOW_TRUSTED6, now);
+  return every != EGRESS_DENIED ? every : found;
+}
+
 // egress6_allowed is egress_allowed for an IPv6 destination. The l4lb fronts are known by
 // their IPv4 addresses alone, and the pods' IPv6 addresses are a hard range.
 static __noinline int egress6_allowed(__u32 pod_ip, __u8 proto, __u16 port, struct in6_addr *dst) {
+  if (own_ip6(dst)) return EGRESS_DENIED;
+  int bits = -1;
   struct egress_allow_key mark = {
       .prefixlen = EGRESS_ALLOW_FIXED_BITS + 32, .pod_ip = pod_ip, .proto = IPPROTO_IPV6};
-  if (!bpf_map_lookup_elem(&netdp_egress_allow, &mark)) return EGRESS_DENIED;
-  if (bpf_map_lookup_elem(&netdp_local_addrs6, dst)) return EGRESS_DENIED;
-  __u32 zero = 0;
-  struct in6_addr *vip = bpf_map_lookup_elem(&netdp_vip6, &zero);
-  if (vip && same_ip6(vip, dst)) return EGRESS_DENIED;
-  struct egress_allow6_key ak = {
-      .prefixlen = EGRESS_ALLOW_FIXED_BITS + 128, .pod_ip = pod_ip, .proto = proto, .port = port, .dst = *dst};
-  int bits = -1;
-  __u8 *b = bpf_map_lookup_elem(&netdp_egress_allow6, &ak);
-  if (b) bits = *b;
-  ak.port = 0;
-  b = bpf_map_lookup_elem(&netdp_egress_allow6, &ak);
-  if (b && (int)*b > bits) bits = *b;
-  if (bits < 0) return EGRESS_DENIED;
+  if (bpf_map_lookup_elem(&netdp_egress_allow, &mark)) {
+    struct egress_allow6_key ak = {
+        .prefixlen = EGRESS_ALLOW_FIXED_BITS + 128, .pod_ip = pod_ip, .proto = proto, .port = port, .dst = *dst};
+    __u8 *b = bpf_map_lookup_elem(&netdp_egress_allow6, &ak);
+    if (b) bits = *b;
+    ak.port = 0;
+    b = bpf_map_lookup_elem(&netdp_egress_allow6, &ak);
+    if (b && (int)*b > bits) bits = *b;
+  }
   struct egress_except6_key ek = {.prefixlen = 128, .dst = *dst};
   struct egress_except *ex = bpf_map_lookup_elem(&netdp_egress_except6, &ek);
-  return ex && (ex->hard || (int)ex->bits > bits) ? EGRESS_DENIED : EGRESS_ALLOWED;
+  if (bits >= 0 && !(ex && (ex->hard || (int)ex->bits > bits))) return EGRESS_ALLOWED;
+  // As over IPv4, a learned address opens no except range: the node's networks are among them.
+  if (ex) return EGRESS_DENIED;
+  return learned6_allowed(pod_ip, proto, port, dst);
 }
 
 #define REMOTE6_TRIES 4
@@ -3202,15 +3321,20 @@ static __noinline int egress_snat6(struct __sk_buff *skb) {
                         .pod_port = p.ports.source,
                         .remote_port = p.ports.dest,
                         .proto = proto};
-  if (egress6_allowed(fk.pod_ip, proto, p.ports.dest, &p.ip.daddr) == EGRESS_DENIED) goto deny;
+  int allowed = egress6_allowed(fk.pod_ip, proto, p.ports.dest, &p.ip.daddr);
+  if (allowed == EGRESS_DENIED) goto deny;
   if (egress_lapsed(fk.pod_ip)) return DROP(C_OUT_EGRESS_LAPSED);
   int opens = proto == IPPROTO_UDP || p.pure_syn;
-  fk.remote_ip = remote6_id(&p.ip.daddr, fk.pod_ip, opens);
+  // Past its TTL, a learned address opens no session, so it needs no ID.
+  fk.remote_ip = remote6_id(&p.ip.daddr, fk.pod_ip, opens && allowed != EGRESS_EXPIRED);
   if (!fk.remote_ip) {
     if (!opens) goto deny;
+    if (allowed == EGRESS_EXPIRED) return DROP(C_OUT_EGRESS_EXPIRED);
     return DROP(C_OUT_EGRESS_FULL);
   }
-  int session = session_port(skb, &fk, snat_id, (p.pure_syn ? SESSION_SYN : 0) | (p.closing ? SESSION_CLOSING : 0));
+  int session = session_port(skb, &fk, snat_id,
+                             (p.pure_syn ? SESSION_SYN : 0) | (p.closing ? SESSION_CLOSING : 0) |
+                                 (allowed == EGRESS_EXPIRED ? SESSION_EXPIRED : 0));
   if (!(session & SESSION_PORT)) return session;
   if (nat6(skb, IP6_OFF_SADDR, proto, &p.ip.saddr, &snat) ||
       nat6_port(skb, L4_OFF6, proto, p.ports.source, (__u16)session))

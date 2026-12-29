@@ -641,7 +641,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath, sum string) erro
 // Carrying them keeps the pods' connections alive across a swap. mapDrops and
 // mapDropsN are what was dropped lately (drops.go), carried so that it can still be seen.
 var flowTables = []string{"netdp_flows", "netdp_flows_syn", "netdp_snat", "netdp_snat_rev", "netdp_peer_flows", "netdp_peer_flows_syn",
-	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", "netdp_flows6", "netdp_flows6_syn", mapLearned, mapLearnedN,
+	"netdp_xpeer_flows", "netdp_xpeer_flows_syn", "netdp_flows6", "netdp_flows6_syn", mapLearned, mapLearnedN, mapLearned6, mapLearned6N,
 	mapDrops, mapDropsN, mapSNATLimit, mapSNATOpened, mapSNATShared, mapRemote6, mapRemote6Addr}
 
 // carryFlows returns the options that hand the running object's flow tables to
@@ -2015,7 +2015,7 @@ func claimEgress(egress map[egressAllowKey]uint8, name string, podIP [4]byte, ru
 			}
 			add[k] |= uint8(p.Bits()) // the same key has the same bits
 			if r.Proto == workload.EgressDNS && proto == ipprotoUDP {
-				add[k] |= egressAllowTrusted
+				add[k] |= egressAllowTrusted | egressAllowTrusted6
 			}
 		}
 	}

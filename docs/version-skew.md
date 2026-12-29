@@ -181,7 +181,9 @@ see the package comment of `desiredstate`.
   the control plane drops it and logs that.
 - **DNS names in a container's `egress`.** A workload agent from before them is sent the
   container without them. Before the control plane goes back as well, take the names out
-  ([egress-by-name.md](egress-by-name.md#older-versions)).
+  ([egress-by-name.md](egress-by-name.md#older-versions)). An agent that has the names but
+  does not read AAAA records opens their IPv4 addresses only, and nothing reports it. Its
+  update opens the IPv6 ones for the containers that declare names already.
 - **IPv6 destinations in a container's `egress`.** The same, and take them out before both go
   back, or before an agent goes back that cannot reach the control plane
   ([egress-ipv6.md](egress-ipv6.md#older-versions)).

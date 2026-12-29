@@ -14,7 +14,10 @@ container apply --name runner --node workload/n1 --image registry.example/runner
 | `tcp:[2001:db8:5::7]` | that address on every port |
 | `tcp:[::/0]:443` | the IPv6 internet; `tcp:0.0.0.0/0:443` allows IPv4 only |
 
-A container without such an entry sends nothing over IPv6, except answers from the
+A [DNS name](egress-by-name.md) (`tcp:api.example.com:443`) allows the IPv6 addresses in its
+AAAA records, as well as the IPv4 ones in its A records.
+
+A container without such entries sends nothing over IPv6, except answers from the
 [IPv6 VIP](vip-ipv6-pods.md).
 
 ## How it works
@@ -43,9 +46,13 @@ and looks for new ones when it starts, right before a new container gets its egr
 hangs. Until it has read them once, and while it cannot write them into the datapath, nothing
 leaves over IPv6. If it cannot read them later, those it read last stay in force.
 
+A DNS name opens none of these, however specific the address in the answer is: whoever runs
+the name chooses it.
+
 ## Limits
 
-- **Other networks of the same site are not known to the node**, and `[::/0]` reaches them.
+- **Other networks of the same site are not known to the node**, and `[::/0]` reaches them, as
+  does a DNS name whose AAAA record points there.
   Declare the ranges the container needs, or filter at the router. The same goes for the
   IPv6 addresses of the l4lb fronts, which the datapath knows by their IPv4 addresses only.
 - **A network that the node joins while the agent is stopped** is reached by `[::/0]` until the
@@ -53,11 +60,12 @@ leaves over IPv6. If it cannot read them later, those it read last stay in force
   datapath (`--netdp-pin-dir`) goes on with the networks of before. If the agent logs that it
   cannot drive that datapath, this lasts until an object loads.
 - NAT64 with a prefix of the site's own is not recognised either: `[::/0]` reaches IPv4
-  addresses through it, private ones too if the translator lets them pass.
-- No names: a DNS name in `egress` opens the IPv4 addresses in the answers, not AAAA
-  records. `dns:` servers are IPv4.
+  addresses through it, private ones too if the translator lets them pass. So does a DNS
+  name.
+- `dns:` servers are IPv4.
 - The pod's own address is a unique local one. For a name with addresses of both families,
-  programs that follow RFC 6724 dial IPv4 first.
+  programs that follow RFC 6724 dial IPv4 first. One that dials IPv6 first, on a node without
+  an IPv6 source, waits until its attempt times out: the packets are dropped without an answer.
 - TCP and UDP only, without extension headers or fragments. No ping.
 - `peer_ports` and `local_ports` are IPv4.
 
@@ -69,6 +77,11 @@ leaves over IPv6. If it cannot read them later, those it read last stay in force
 | `has no IPv6 address to send from` | the bound interface has no usable IPv6 address, or the agent has not read the node's networks yet or cannot write them: then `node IPv6 addresses and networks` in its log says why |
 | `until the object takes what limits it` | the node's addresses and networks, or the pods' entries, did not go into the object that was just loaded. The other traffic goes on, and the agent tries again every `--converge-interval` |
 | `has no IPv6 address` about a pod | the container is older than the pods' IPv6 addresses: make it again |
+
+The first, second and fourth are logged only for a container that declares an IPv6 address or
+range, not for one that declares only DNS names. For that one, check that the last
+`IPv6 egress snat source` in the log has an address, and that the container is not older than
+the pods' IPv6 addresses.
 
 `container diff` says `nothing is reachable over IPv6` if the node's agent is too old. If
 `out_denied` grows (`ksdk_workload_netdp_out_denied_total`), see [pod-drops.md](pod-drops.md)

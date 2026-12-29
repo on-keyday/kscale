@@ -2,7 +2,7 @@
 
 A pod-network container starts connections only to what its `egress` declares.
 A destination can be a DNS name instead of an address or CIDR, for services
-whose IPv4 addresses change:
+whose addresses change:
 
 ```
 container apply --name runner --node workload/n1 --image registry.example/runner:1 --network pod \
@@ -23,9 +23,13 @@ asks: the one in its `dns` ([container-dns.md](container-dns.md)). A server that
 ## How it works
 
 The datapath reads the UDP answers of the declared servers as they come back to
-the pod. If the question is an A question for a declared name, the pod may open
+the pod. If the question is an A or AAAA question for a declared name, the pod may open
 connections to the addresses in the answer, from before the answer reaches it.
 
+- **IPv4 and IPv6:** an entry opens both. The `dns:` server has an IPv4 address and gives
+  AAAA records as well. On a node without an [IPv6 source](egress-ipv6.md#how-it-works)
+  the AAAA records still reach the pod, but their addresses are not opened. If the node
+  gets a source later, they are from the pod's next lookup.
 - **For how long:** the lowest TTL in the answer up to that address, at least 1
   minute and at most 24 hours. After that, new connections are dropped until the
   pod looks the name up again. An open TCP connection goes on, and so does UDP
@@ -35,10 +39,11 @@ connections to the addresses in the answer, from before the answer reaches it.
   the open connections. A wildcard that also covers a removed name allows its
   addresses again from the pod's next lookup.
 - **Never opened by name:** private, loopback, link-local, multicast and reserved
-  ranges, the node, its pods and the l4lb fronts, whatever the name answers. For a
-  private destination, declare its address.
-- **At most 1024** addresses per pod, counted once for each proto and port. Beyond
-  that, new ones are not opened until old ones expire.
+  ranges, the node, its pods and the l4lb fronts (by their IPv4 addresses), whatever the
+  name answers. Over IPv6 also the [networks that the node is on](egress-ipv6.md#how-it-works).
+  For such a destination, declare its address.
+- **At most 1024** IPv4 addresses per pod, counted once for each proto and port, and as
+  many IPv6 ones. Beyond that, new ones are not opened until old ones expire.
 
 ## Limits
 
@@ -53,9 +58,11 @@ connections to the addresses in the answer, from before the answer reaches it.
   A resolver on the node's own network, behind a router that filters such packets,
   is safer than a public one.
 - Other nodes and the control plane are not special: on a public address, a name
-  can point to them.
+  can point to them. Over IPv6 the machines of a site mostly have public addresses, and
+  only the networks that the node itself is on are closed: filter the others at the
+  router ([egress-ipv6.md](egress-ipv6.md#limits)).
 - Not learned: answers over TCP ([below](#answers-over-tcp)), DNS over TLS or HTTPS,
-  AAAA records, and a name more than 32 labels below the declared one. An answer in IP
+  and a name more than 32 labels below the declared one. An answer in IP
   fragments does not reach the pod.
 - A program that keeps an address longer than its TTL and then opens a new
   connection is refused.
@@ -68,7 +75,7 @@ Counters of the node (`ksdk_workload_netdp_*`):
 |---|---|
 | `dns_learned_total` | addresses are learned; if it does not grow, the container asks another server, asks over TCP, or asks for another name |
 | `dns_refused_total` | the name answers with an address that is never opened by name |
-| `dns_full_total` | the pod's 1024 or the node's 32768 are used up |
+| `dns_full_total` | the pod's 1024 or the node's 32768 of one family are used up |
 | `out_egress_expired_total` | the program uses an address past its TTL |
 | `dns_truncated_total` | the UDP answer about a declared name was truncated: see below |
 
@@ -78,8 +85,9 @@ Most programs ask again over TCP when the server marks its UDP answer as truncat
 usually because it is too long. The addresses in the TCP answer are not opened. If the
 truncated answer had some of them, as with some servers, only those are.
 
-By default glibc and musl (Alpine) take answers up to 512 bytes, about 28 addresses.
-That is rarely too few: a public resolver was asked in December 2026 for 5000 popular
+By default glibc and musl (Alpine) take answers up to 512 bytes, about 28 IPv4 or 16 IPv6
+addresses. That is rarely too few for IPv4 (IPv6 was not measured): a public resolver was
+asked in December 2026 for the A records of 5000 popular
 domains and 59 names of registries, clouds and CDNs, each also with `www.` in front. Of
 its 8011 answers with addresses, 1 was truncated at 512 bytes and none at 1232.
 
@@ -125,3 +133,18 @@ reached the nodes, in these two cases:
   object itself. It does that when the control plane connects; without a control plane,
   or if the load fails, they stay. With both newer, the datapath stops believing them at
   the older agent's first sync.
+
+An agent or a `netdp.o` that has the names, but is from before AAAA records were read, opens
+only a name's IPv4 addresses.
+
+**The update of both opens the IPv6 addresses for the containers that declare names already**,
+without a new `container apply`. If the site has IPv6 networks that a name must not reach,
+filter them at the router first ([Limits](#limits)).
+
+Nothing has to be done before a rollback to one from before:
+
+- **The agent:** when it takes a pinned datapath over, the datapath stops believing the AAAA
+  records at the agent's first sync, and the open connections to IPv6 addresses learned from
+  them end. Neither `container diff` nor its log says that names are reachable over IPv4 only.
+- **The `netdp.o`:** the same connections end when it is loaded. The agent then logs `names
+  are reachable over IPv4 only`, if a container declares names at that time.

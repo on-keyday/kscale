@@ -131,6 +131,8 @@ var drivenMaps = map[string]mapTypes{
 	mapDNSCfg:             typesOf[uint32, dnsCfg](),
 	mapLearned:            typesOf[learnedKey, learnedVal](),
 	mapLearnedN:           typesOf[[4]byte, uint32](),
+	mapLearned6:           typesOf[learned6Key, learnedVal](),
+	mapLearned6N:          typesOf[[4]byte, uint32](),
 	"netdp_peer_ports":    typesOf[portKey, podDest](),
 	"netdp_peer_allow":    typesOf[peerAllowKey, uint8](),
 	"netdp_xpeer_ports":   typesOf[portKey, [4]byte](),

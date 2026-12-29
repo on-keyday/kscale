@@ -18,7 +18,7 @@ type SweepStats struct {
 	OverQuota  int // pods that may open no new session until the next sweep
 	Learned    int // addresses learned from DNS answers still held
 	Forgotten  int // those removed: expired, and no session uses them
-	LearnFull  int // pods that hold as many as they may
+	LearnFull  int // pods that hold as many of one family as they may
 	SNATLoaded bool
 }
 
@@ -142,9 +142,12 @@ func (d *Datapath) SweepSNAT() (SweepStats, error) {
 	if scanErr == nil {
 		// Only after a whole scan: a session it missed would lose its address. And after
 		// the second look at the sessions: one that goes on needs its address.
-		if st.Learned, st.Forgotten, st.LearnFull, err = sweepLearned(d.coll, now, d.dnsCfg.PodMax, live); err != nil {
-			errs = append(errs, fmt.Errorf("sweep netdp_egress_learned: %w", err))
+		// Before sweepRemote6: an address is found in the sessions by its ID.
+		c, err := sweepLearned(d.coll, now, d.dnsCfg.PodMax, live)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sweep the learned addresses: %w", err))
 		}
+		st.Learned, st.Forgotten, st.LearnFull = c.held, c.removed, len(c.full)
 		if err := sweepRemote6(d.coll, now, used6); err != nil {
 			errs = append(errs, fmt.Errorf("sweep %s: %w", mapRemote6, err))
 		}

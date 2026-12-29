@@ -54,6 +54,15 @@ type learnedKey struct {
 	Pad   uint8
 }
 
+// learned6Key is learnedKey for an IPv6 address.
+type learned6Key struct {
+	PodIP [4]byte
+	Dst   [16]byte
+	Port  [2]byte
+	Proto uint8
+	Pad   uint8
+}
+
 type learnedVal struct {
 	Expires  uint64
 	Owner    uint64
@@ -72,7 +81,8 @@ type dnsCfg struct {
 // How long an address in an answer is allowed: its TTL, but at least a minute,
 // because a pod dials a little after it asked and a caching server hands out
 // what is left of a TTL, down to 0; and at most a day, whatever the zone says.
-// A pod holds at most PodMax learned entries of the 32768 in the table.
+// A pod holds at most PodMax learned entries of the 32768 in the table, and as many
+// IPv6 ones in theirs.
 var defaultDNSCfg = dnsCfg{
 	MinTTLNs: uint64(time.Minute.Nanoseconds()),
 	MaxTTLNs: uint64((24 * time.Hour).Nanoseconds()),
@@ -86,6 +96,11 @@ var defaultDNSCfg = dnsCfg{
 // nor what was learned in the maps it takes over, writes the allows without it.
 const egressAllowTrusted = 0x80
 
+// egressAllowTrusted6 is EGRESS_ALLOW_TRUSTED6, the same for the server's AAAA records:
+// an agent from before those writes the allows without it. An object from before it takes
+// the value for a longer prefix, as one from before egressAllowTrusted does.
+const egressAllowTrusted6 = 0x40
+
 const (
 	egressNamesMax = 4096 // netdp_egress_names
 	egressDNSMax   = 4096 // netdp_egress_dns
@@ -97,6 +112,9 @@ const (
 	mapDNSCfg   = "netdp_dns_cfg"
 	mapLearned  = "netdp_egress_learned"
 	mapLearnedN = "netdp_egress_learned_n"
+
+	mapLearned6  = "netdp_egress_learned6"
+	mapLearned6N = "netdp_egress_learned6_n"
 )
 
 // egressOwner identifies a declared name in the learned entries. It only has to
@@ -182,6 +200,11 @@ func hasNames(coll *ebpf.Collection) bool {
 	return true
 }
 
+// hasNames6 reports whether coll also learns IPv6 addresses, from AAAA records.
+func hasNames6(coll *ebpf.Collection) bool {
+	return hasNames(coll) && hasEgress6(coll) && coll.Maps[mapLearned6] != nil && coll.Maps[mapLearned6N] != nil
+}
+
 // syncNames fills the declared names, the trusted DNS servers and the bounds on
 // what is learned. On an object that cannot learn, declared names are reported:
 // the pods reach nothing by name on it.
@@ -206,6 +229,9 @@ func (d *Datapath) fillNames(coll *ebpf.Collection) error {
 			d.logger.Warn("netdp: the object was built before egress by DNS name: nothing is reachable by name", "names", len(d.names))
 		}
 		return nil
+	}
+	if len(d.names) > 0 && !hasNames6(coll) {
+		d.logger.Info("netdp: the object was built before AAAA records were read: names are reachable over IPv4 only", "names", len(d.names))
 	}
 	return syncNames(coll, d.names, d.dns, d.dnsCfg)
 }
@@ -260,25 +286,35 @@ func (d *Datapath) pruneNamesLocked(coll *ebpf.Collection) error {
 		absent[pod] = since
 		return now.Sub(since) < keepAbsent
 	}
-	m := coll.Maps[mapLearned]
-	var gone []learnedKey
-	var k learnedKey
+	stays := func(pod [4]byte, port [2]byte, proto uint8, v learnedVal) bool {
+		return declared[rule{pod, port, proto, v.Owner}] && dns[egressDNSKey{PodIP: pod, ServerIP: v.ServerIP}] || keep(pod)
+	}
+	err := pruneLearned(coll.Maps[mapLearned], func(k learnedKey, v learnedVal) bool { return stays(k.PodIP, k.Port, k.Proto, v) })
+	if hasNames6(coll) {
+		err = errors.Join(err, pruneLearned(coll.Maps[mapLearned6], func(k learned6Key, v learnedVal) bool { return stays(k.PodIP, k.Port, k.Proto, v) }))
+	}
+	d.absent = absent
+	return notWithdrawn(err)
+}
+
+// pruneLearned deletes from m, one of the two maps of learned addresses, what does not stay.
+func pruneLearned[K comparable](m *ebpf.Map, stays func(K, learnedVal) bool) error {
+	var gone []K
+	var k K
 	var v learnedVal
 	it := m.Iterate()
 	for it.Next(&k, &v) {
-		ok := declared[rule{k.PodIP, k.Port, k.Proto, v.Owner}] && dns[egressDNSKey{PodIP: k.PodIP, ServerIP: v.ServerIP}]
-		if !ok && !keep(k.PodIP) {
+		if !stays(k, v) {
 			gone = append(gone, k)
 		}
 	}
-	d.absent = absent
 	errs := []error{it.Err()}
 	for _, k := range gone {
 		if err := m.Delete(k); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
 			errs = append(errs, err)
 		}
 	}
-	return notWithdrawn(errors.Join(errs...))
+	return errors.Join(errs...)
 }
 
 // pruneChanged is pruneMap that also writes the new rules of a name that stays:
@@ -306,7 +342,7 @@ func pruneDNS(m *ebpf.Map, want map[egressDNSKey]bool) error {
 }
 
 // sessionEnd is a remote endpoint a pod has a live egress session to, as the
-// learned entries are keyed; port 0 stands for every port.
+// learned entries are keyed; port 0 stands for every port. dst is the ID of an IPv6 address.
 type sessionEnd struct {
 	pod, dst [4]byte
 	port     [2]byte
@@ -318,29 +354,55 @@ type sessionEnd struct {
 // be recorded behind the scan that found the live ones. An expired address opens nothing.
 const learnedGrace = time.Second
 
+// learnedCount is what a sweep of the learned addresses saw and did.
+type learnedCount struct {
+	held, removed int
+	full          map[[4]byte]bool // the pods that hold podMax of a family and learn no more of it
+}
+
 // sweepLearned removes the learned addresses that have expired (learnedGrace ago) and that no live
 // session uses (an established connection outlives the TTL of the answer that
-// allowed it), and recounts what each pod holds (full: how many pods hold podMax
-// and learn nothing more). live are the ends of the
+// allowed it), and recounts what each pod holds. live are the ends of the
 // sessions seen since now, which was read before them.
-func sweepLearned(coll *ebpf.Collection, now uint64, podMax uint32, live map[sessionEnd]bool) (held, removed, full int, err error) {
+func sweepLearned(coll *ebpf.Collection, now uint64, podMax uint32, live map[sessionEnd]bool) (learnedCount, error) {
+	c := learnedCount{full: map[[4]byte]bool{}}
 	if !hasNames(coll) {
-		return 0, 0, 0, nil
+		return c, nil
 	}
-	m := coll.Maps[mapLearned]
+	err := sweepLearnedMap(coll.Maps[mapLearned], coll.Maps[mapLearnedN], now, podMax, &c,
+		func(k learnedKey) [4]byte { return k.PodIP },
+		func(k learnedKey) bool { return live[sessionEnd{k.PodIP, k.Dst, k.Port, k.Proto}] })
+	if !hasNames6(coll) {
+		return c, err
+	}
+	return c, errors.Join(err, sweepLearnedMap(coll.Maps[mapLearned6], coll.Maps[mapLearned6N], now, podMax, &c,
+		func(k learned6Key) [4]byte { return k.PodIP },
+		func(k learned6Key) bool {
+			// The sessions have the address's ID. An address without one has no session.
+			var r remote6
+			if err := coll.Maps[mapRemote6].Lookup(k.Dst, &r); err != nil {
+				return !errors.Is(err, ebpf.ErrKeyNotExist)
+			}
+			return live[sessionEnd{k.PodIP, r.ID, k.Port, k.Proto}]
+		}))
+}
+
+// sweepLearnedMap is sweepLearned for one family: m has its addresses, counts how many
+// each pod holds. used reports whether a live session has the address.
+func sweepLearnedMap[K comparable](m, counts *ebpf.Map, now uint64, podMax uint32, c *learnedCount, pod func(K) [4]byte, used func(K) bool) error {
 	expired := func(v learnedVal) bool { return int64(now-v.Expires) >= int64(learnedGrace) }
 	perPod := map[[4]byte]uint32{}
-	var stale []learnedKey
-	var k learnedKey
+	var stale []K
+	var k K
 	var v learnedVal
 	it := m.Iterate()
 	for it.Next(&k, &v) {
-		if expired(v) && !live[sessionEnd{k.PodIP, k.Dst, k.Port, k.Proto}] {
+		if expired(v) && !used(k) {
 			stale = append(stale, k)
 			continue
 		}
-		held++
-		perPod[k.PodIP]++
+		c.held++
+		perPod[pod(k)]++
 	}
 	errs := []error{it.Err()}
 	for _, k := range stale {
@@ -353,24 +415,24 @@ func sweepLearned(coll *ebpf.Collection, now uint64, podMax uint32, live map[ses
 			continue
 		}
 		if expired(v) {
-			removed++
+			c.removed++
 			continue
 		}
 		if err := m.Update(k, v, ebpf.UpdateNoExist); err != nil && !errors.Is(err, ebpf.ErrKeyExist) {
 			errs = append(errs, err)
 		}
-		held++
-		perPod[k.PodIP]++
+		c.held++
+		perPod[pod(k)]++
 	}
 	// What the datapath added since the scan is not in the count; the next sweep
 	// has it.
 	if it.Err() == nil {
-		errs = append(errs, syncMap(coll.Maps[mapLearnedN], perPod))
+		errs = append(errs, syncMap(counts, perPod))
 	}
-	for _, n := range perPod {
+	for p, n := range perPod {
 		if n >= podMax {
-			full++
+			c.full[p] = true
 		}
 	}
-	return held, removed, full, errors.Join(errs...)
+	return errors.Join(errs...)
 }
