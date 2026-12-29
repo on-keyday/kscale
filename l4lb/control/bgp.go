@@ -419,14 +419,19 @@ var _ sourcePolicySupporter = (*l4lbdrv.L4LB)(nil)
 // route. A route to the unspecified address closes its port (reconcile.closedRoute), and
 // so does a source policy that the balancer object cannot enforce.
 // Which ports that covers is not looked at: a VIP route is for all of them, and the
-// control plane sends every l4lb the same backends. Caller holds mu.
+// control plane sends every l4lb the same backends. While the declared routes are not
+// programmed, the port table itself is asked (routesToNodeLocked): a refused update must not take
+// the VIPs from every l4lb while the routes from before forward. Caller holds mu.
 func (c *Controller) hasBackendLocked() bool {
 	if len(c.dyn.Dests) > 1 {
 		return true
 	}
 	sp, ok := c.drv.(sourcePolicySupporter)
 	closes := ok && !sp.SourcePolicySupported()
-	return c.routesLive && slices.ContainsFunc(c.dyn.PortRoutes, func(r l4lbdrv.PortRoute) bool {
+	if !c.routesLive {
+		return c.routesToNodeLocked()
+	}
+	return slices.ContainsFunc(c.dyn.PortRoutes, func(r l4lbdrv.PortRoute) bool {
 		return !r.Dest.IPAddr.IsUnspecified() && !(closes && slices.ContainsFunc(c.dyn.SourcePolicies, func(p l4lbdrv.SourcePolicy) bool {
 			return p.Proto == r.Proto && p.Port == r.Port
 		}))

@@ -551,3 +551,73 @@ func TestL4LBPortRoutePool(t *testing.T) {
 		t.Fatalf("after removing the route: %v, want the backend %v", got, backend.IPAddr)
 	}
 }
+
+func TestLeadsToNode(t *testing.T) {
+	node := DestinationEntry{IPAddr: netip.MustParseAddr("198.51.100.9"), HardwareAddr: net.HardwareAddr{1, 2, 3, 4, 5, 6}}
+	for _, tc := range []struct {
+		name string
+		v    portRouteValue
+		want bool
+	}{
+		{"a node", portRouteValue{PORT_ROUTE_ACTION_FORWARD, []DestinationEntry{node}}, true},
+		{"a pool", portRouteValue{PORT_ROUTE_ACTION_FORWARD, []DestinationEntry{closedDest, node}}, true},
+		{"closed", portRouteValue{PORT_ROUTE_ACTION_FORWARD, []DestinationEntry{closedDest}}, false},
+		{"allowed", portRouteValue{action: PORT_ROUTE_ACTION_ALLOW}, false},
+	} {
+		raw, err := tc.v.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := leadsToNode(raw); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if leadsToNode(nil) {
+		t.Error("nothing leads to a node")
+	}
+}
+
+// TestL4LBRoutesAfterFailedUpdate runs the real XDP program (BPF_PROG_RUN): the routes from
+// before forward on after an update that failed at any of the writes of Sync before it
+// deletes the stale entries, and RoutesToNode says so. A map that refuses writes (frozen)
+// stands for the failure, so the port table's entries cannot be deleted for room here.
+// Gated like TestL4LB.
+func TestL4LBRoutesAfterFailedUpdate(t *testing.T) {
+	if os.Getenv("KSCALE_BPF_TEST") != "1" {
+		t.Skip("set KSCALE_BPF_TEST=1 on a BPF/XDP-capable host (needs CAP_BPF/CAP_SYS_ADMIN + `make -C l4lb/c`)")
+	}
+	const src = "203.0.113.5"
+	routesToNode := func(t *testing.T, f *policyFixture, step string, want bool) {
+		t.Helper()
+		if got, err := f.lb.RoutesToNode(); err != nil || got != want {
+			t.Fatalf("%s: RoutesToNode = %v, %v, want %v", step, got, err, want)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		freeze func(*L4LB) error
+	}{
+		{"source policy", func(lb *L4LB) error { return lb.bindings.SourcePolicyPorts.Freeze() }},
+		{"port table", func(lb *L4LB) error { return lb.bindings.PortRouteMap.Freeze() }},
+		{"config", func(lb *L4LB) error { return lb.bindings.ConfigMap.Freeze() }},
+		{"destinations", func(lb *L4LB) error { return lb.bindings.DestinationArray.Freeze() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPolicyFixture(t, "../c/lb.o")
+			routesToNode(t, f, "no route", false)
+			f.set([]PortRoute{{Proto: syscall.IPPROTO_TCP, Port: 8443, Dest: closedDest}})
+			routesToNode(t, f, "a closed port", false)
+			f.set(f.routes)
+			f.tcp("before", src, "gpu")
+			if err := tc.freeze(f.lb); err != nil {
+				t.Fatal(err)
+			}
+			next := []PortRoute{{Proto: syscall.IPPROTO_TCP, Port: 9000, Dest: f.gpu}}
+			if err := f.lb.UpdatePortRoutes(next, []SourcePolicy{tcpPolicy(9000, prefixes("203.0.113.0/24"), nil)}); err == nil {
+				t.Fatal("the update did not fail")
+			}
+			f.tcp("after the failed update", src, "gpu")
+			routesToNode(t, f, "after the failed update", true)
+		})
+	}
+}

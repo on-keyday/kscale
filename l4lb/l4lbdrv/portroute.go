@@ -232,6 +232,41 @@ func (lb *L4LB) deleteStalePortRoutes(want map[PortRouteKey]portRouteValue) erro
 	return nil
 }
 
+// RoutesToNode reports whether the port table has a route that leads to a node, for a VIP
+// of the config. It reads the map: after an UpdatePortRoutes that failed that may still be
+// so. Up to the last step of Sync a failure leaves the routes from before, beside those of
+// the new set that were written, with one exception: when the table did not take the new
+// set, the stale entries were deleted for it, and it did not take it then either.
+func (lb *L4LB) RoutesToNode() (bool, error) {
+	var key PortRouteKey
+	var raw []byte
+	it := lb.bindings.PortRouteMap.Iterate()
+	for it.Next(&key, &raw) {
+		vip := netip.AddrFrom16(key.Vip).Unmap()
+		if (vip == lb.cfg.VIP || vip == lb.cfg.VIPv6) && leadsToNode(raw) {
+			return true, nil
+		}
+	}
+	if err := it.Err(); err != nil {
+		return false, fmt.Errorf("iterate port_route_map: %w", err)
+	}
+	return false, nil
+}
+
+// leadsToNode reports whether a port_route_value (portRouteValue.MarshalBinary) forwards to
+// a node: not one that only allows the port or closes it (closedDest).
+func leadsToNode(raw []byte) bool {
+	if len(raw) != PORT_ROUTE_VALUE_SIZE || binary.NativeEndian.Uint32(raw[0:4]) != PORT_ROUTE_ACTION_FORWARD {
+		return false
+	}
+	for i := range min(int(binary.NativeEndian.Uint32(raw[4:8])), PORT_ROUTE_POOL_MAX) {
+		if ip := raw[8+i*DestinationEntrySize:]; netip.AddrFrom4([4]byte(ip[:4])) != netip.IPv4Unspecified() {
+			return true
+		}
+	}
+	return false
+}
+
 // UpdatePortRoutes replaces the port routes and the source policies of their ports
 // and programs them: no packet meets a route without its policy. With an lb.o that
 // predates source policies the set is kept, the routes without a policy are

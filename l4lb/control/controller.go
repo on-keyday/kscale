@@ -115,6 +115,14 @@ type detachReporter interface {
 
 var _ detachReporter = (*l4lbdrv.L4LB)(nil)
 
+// routeReporter says whether the port table leads to a node, whatever was declared; without
+// it, routes that failed to update do not count.
+type routeReporter interface {
+	RoutesToNode() (bool, error)
+}
+
+var _ routeReporter = (*l4lbdrv.L4LB)(nil)
+
 // fragNeededStatSource is the counts of path MTU errors (ICMPv4 Fragmentation
 // Needed, ICMPv6 Packet Too Big) to the VIPs,
 // read apart from statSource like the port filter's.
@@ -214,7 +222,8 @@ type Controller struct {
 	// carries no packet without (bgp.go). They start with the node itself, so they alone
 	// do not say that there is a backend (hasBackendLocked).
 	destsLive bool
-	// routesLive: the running driver programmed c.dyn.PortRoutes without an error.
+	// routesLive: the running driver programmed c.dyn.PortRoutes without an error. If not,
+	// the port table says what it has instead (routesToNodeLocked).
 	routesLive bool
 
 	// BGP speaker (bgp.go). bgpMu serializes starting and stopping bgpLoop and
@@ -383,8 +392,18 @@ func (c *Controller) UpdateDestinations(dests []stat.DestEntry) error {
 	if len(entries) > 0 { // the driver keeps what it has over an empty set
 		c.dyn.Dests = entries // the real driver shares c.dyn and has done it already
 		c.destsLive = true
+		c.syncedLocked()
 	}
 	return nil
+}
+
+// syncedLocked is for after an update that the driver took: each one programs the whole
+// config (l4lbdrv.L4LB.Sync), so also the port routes that failed before. Caller holds mu.
+func (c *Controller) syncedLocked() {
+	if !c.routesLive {
+		c.routesLive = true
+		c.kickBGP()
+	}
 }
 
 // SetPortRoutes stages (before start) or applies (after) the port routes: the
@@ -440,6 +459,20 @@ func (c *Controller) applyRoutesLocked(routes []l4lbdrv.PortRoute, policies []l4
 		return fmt.Errorf("l4lb: %w: %w", dataplane.ErrSourcePolicyWithheld, err)
 	}
 	return err
+}
+
+// routesToNodeLocked reports whether the running driver's port table is known to lead to a
+// node. Caller holds mu.
+func (c *Controller) routesToNodeLocked() bool {
+	r, ok := c.drv.(routeReporter)
+	if !ok {
+		return false
+	}
+	left, err := r.RoutesToNode()
+	if err != nil && c.logger != nil {
+		c.logger.Error("l4lb: cannot tell which port routes are left after the failed update", "error", err)
+	}
+	return left && err == nil
 }
 
 // tablePort is a port in the port table.
@@ -658,6 +691,7 @@ func (c *Controller) applyFilterLocked(f *l4lbdrv.PortFilter) error {
 		return fmt.Errorf("l4lb: %w", err)
 	}
 	c.portFilterLive = true
+	c.syncedLocked()
 	return nil
 }
 
@@ -1173,6 +1207,7 @@ func (c *Controller) UpdateVip(vip netip.Addr, icmpEcho bool) error {
 		c.dyn.VIPv6 = vip
 		c.servingV6 = vip
 	}
+	c.syncedLocked()
 	return nil
 }
 
@@ -1196,6 +1231,7 @@ func (c *Controller) RemoveVip(vip netip.Addr) error {
 		if err := c.drv.RemoveVIP(vip); err != nil {
 			return err
 		}
+		c.syncedLocked()
 	}
 	*cur, *echo = netip.Addr{}, false // the real driver shares c.dyn and has done it already
 	return nil
@@ -1244,7 +1280,11 @@ func (c *Controller) UpdateMtu(mtu uint16) error {
 	if c.drv == nil {
 		return nil
 	}
-	return c.drv.Sync()
+	if err := c.drv.Sync(); err != nil {
+		return err
+	}
+	c.syncedLocked()
+	return nil
 }
 
 // StubDriver logs instead of programming the kernel.

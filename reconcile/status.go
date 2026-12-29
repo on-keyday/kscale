@@ -21,6 +21,8 @@ type Status struct {
 	// withheld: per (resource, node), the items the last push left out on
 	// purpose, and why. Not push failures: the rest of the node's set went out.
 	withheld map[statusKey]withheldEntry
+	// missed: the pushes no connection of the node confirmed (RecordMissed).
+	missed map[statusKey]Entry
 }
 
 type withheldEntry struct {
@@ -87,7 +89,7 @@ func (s *Status) ItemFailed(resource, node, item string) bool {
 }
 
 func NewStatus() *Status {
-	return &Status{m: map[statusKey]Entry{}, withheld: map[statusKey]withheldEntry{}}
+	return &Status{m: map[statusKey]Entry{}, withheld: map[statusKey]withheldEntry{}, missed: map[statusKey]Entry{}}
 }
 
 // SetWithheld records the items of resource that the push of generation gen to
@@ -149,7 +151,23 @@ func (s *Status) Record(resource, node string, gen uint64, now time.Time, err er
 	if cur, ok := s.m[k]; !ok || gen >= cur.Generation {
 		s.m[k] = e
 	}
+	if gen >= s.missed[k].Generation {
+		delete(s.missed, k)
+	}
 	s.mu.Unlock()
+}
+
+// RecordMissed notes that generation gen of resource did not reach node, for the apply that
+// waits for it (ResourceErrorSince): the node may be gone by then, and what was recorded
+// with it (ClearNode). It says nothing about the node as such: it is no error of the node
+// (ErrorsForNode) and does not hold back its start. A later outcome replaces it.
+func (s *Status) RecordMissed(resource, node string, gen uint64, err error) {
+	k := statusKey{resource, node}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen >= s.missed[k].Generation {
+		s.missed[k] = Entry{Message: err.Error(), Time: time.Now(), Generation: gen}
+	}
 }
 
 // recordUnconfirmed marks (resource, node) as not confirmed at gen, unless an entry of
@@ -283,13 +301,19 @@ func (s *Status) ResourceError(resource string) error {
 // the synchronous feedback of an apply whose change got generation gen. An older
 // outcome is about a desired state the apply already replaced (or, on a node the
 // current state no longer targets, one nothing pushes any more), so it is not the
-// apply's result; an outcome of a later generation includes the apply's change.
+// apply's result; an outcome of a later generation includes the apply's change. A push
+// that was missed (RecordMissed) is one too, unless the node has an error that says more.
 func (s *Status) ResourceErrorSince(resource string, gen uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var parts []string
 	for k, e := range s.m {
 		if k.resource == resource && !e.OK && e.Generation >= gen {
+			parts = append(parts, k.node+": "+e.Message)
+		}
+	}
+	for k, e := range s.missed {
+		if cur, ok := s.m[k]; k.resource == resource && e.Generation >= gen && !(ok && !cur.OK && cur.Generation >= gen) {
 			parts = append(parts, k.node+": "+e.Message)
 		}
 	}

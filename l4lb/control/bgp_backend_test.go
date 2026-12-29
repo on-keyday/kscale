@@ -164,3 +164,70 @@ func TestBGPHealthAfterRefusedUpdate(t *testing.T) {
 	must(t, c.UpdateVip(bgpVIP, false))
 	want("VIP accepted", true, true)
 }
+
+// leftRoutes is a refusingUpdates whose port table still leads to a node, or not,
+// whatever it refused.
+type leftRoutes struct {
+	refusingUpdates
+	left    bool
+	readErr error
+}
+
+func (d *leftRoutes) RoutesToNode() (bool, error) { return d.left, d.readErr }
+
+// TestBGPBackendAfterRefusedRoutes: routes that the driver refused do not count, the ones
+// from before that are still programmed do; the next update that goes through programs
+// the declared ones.
+func TestBGPBackendAfterRefusedRoutes(t *testing.T) {
+	filter := []dataplane.PortFilterVIP{{VIP: bgpVIP}}
+	for name, update := range map[string]func(*Controller) error{
+		"destinations": func(c *Controller) error { return c.UpdateDestinations(bgpDests[:1]) },
+		"VIP":          func(c *Controller) error { return c.UpdateVip(bgpVIP, true) },
+		"port filter":  func(c *Controller) error { return c.SetPortFilter(filter) },
+		"MTU":          func(c *Controller) error { return c.UpdateMtu(1400) },
+		"routes":       func(c *Controller) error { return c.SetPortRoutes(routeTo("198.51.100.31"), nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := &leftRoutes{left: true}
+			d.logger = quietLogger()
+			d.supported.Store(true)
+			c, _ := newBGPController(t)
+			c.factory = func(*l4lbdrv.FixedConfig, *l4lbdrv.DynamicConfig, Driver) (Driver, error) { return d, nil }
+			must(t, c.BindInterface("eth-test"))
+			must(t, c.UpdateVip(bgpVIP, false))
+			must(t, c.SetPortFilter(filter))
+			must(t, c.Start(context.Background()))
+			must(t, c.UpdateDestinations(bgpDests[:1]))
+			must(t, c.SetPortRoutes(routeTo("198.51.100.30"), nil))
+			refused := func(step string, want bool) {
+				t.Helper()
+				d.fail = "routes"
+				if err := c.SetPortRoutes(routeTo("198.51.100.31"), nil); err == nil {
+					t.Fatal("the driver's error was lost")
+				}
+				d.fail = ""
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if got := c.bgpHealthLocked().Running; got != want {
+					t.Fatalf("%s: running %v, want %v", step, got, want)
+				}
+			}
+			refused("the routes from before are there", true)
+			d.readErr = errors.New("cannot read")
+			refused("not known", false)
+			d.left, d.readErr = true, nil
+			refused("known again", true)
+			d.left, d.readErr = false, nil
+			refused("no route is there", false)
+			for len(c.bgpKick) > 0 {
+				<-c.bgpKick
+			}
+			must(t, update(c))
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if !c.bgpHealthLocked().Running || len(c.bgpKick) != 1 {
+				t.Fatalf("after an update that went through: %+v, bgpLoop told %v", c.bgpHealthLocked(), len(c.bgpKick) == 1)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -43,7 +44,8 @@ type BgpVipSource interface {
 // changed. An l4lb in maintenance (drains) is pushed its session with the drain
 // flag set while others stand in for it, or with the VIPs only it announces while
 // they stand in for the rest (bgpDrain). A failed push is recorded as the node's
-// "bgp_speaker" status, which apply returns (ConfirmPush). An l4lb whose agent predates
+// "bgp_speaker" status, which apply returns (ConfirmPush), and so is a node that went
+// away before it confirmed one (RecordMissed). An l4lb whose agent predates
 // SetBgpSpeaker starts all the same (startableError): it announces nothing itself, and
 // serves what reaches it by another way. Pushes to one node run one
 // at a time (pushQueue), those to different nodes side by side: one that does not
@@ -53,9 +55,10 @@ func BgpSpeakers(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSource
 }
 
 func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSource, drain *bgpDrain, broker *dpbroker.Broker, status *Status, logger *slog.Logger, tick time.Duration) {
-	var mu sync.Mutex                 // of pushed, running and drain; not held during a push
+	var mu sync.Mutex                 // of pushed, running, reached and drain; not held during a push
 	pushed := map[*peer.Peer]string{} // fingerprint of the last successful push
 	running := map[*peer.Peer]bool{}  // a tick must not queue a second push behind one of these
+	reached := map[string]uint64{}    // CommonName -> the store generation the node confirmed, on any connection, or is not to get yet
 
 	// next is the request p is to get now and what it tells p. With wait that is not
 	// known yet. Caller holds mu.
@@ -97,10 +100,12 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 		gen := store.Generation() // before Desired(): the push includes every change up to gen
 		req, told, vipCount, wait := next(p, l4lbs)
 		if wait {
+			reached[cn] = max(reached[cn], gen)
 			return // evaluated again on the next tick or change
 		}
 		fp := bgpSpeakerFingerprint(req)
 		if last, ok := pushed[p]; ok && last == fp {
+			reached[cn] = max(reached[cn], gen)
 			drain.drains.setBgp(cn, told) // the same push, but the maintenance may be new
 			return
 		}
@@ -125,8 +130,11 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 			delete(pushed, p) // retried on the next tick
 			logger.Error("reconcile bgp_speaker: SetBgpSpeaker failed", "node", cn, "error", err)
 		}
+		if err == nil {
+			reached[cn] = max(reached[cn], gen)
+		}
 		if !slices.Contains(broker.List("l4lb"), p) {
-			return // as above: a late outcome must not replace the new connection's
+			return // as above: a late outcome must not replace the new connection's (pushAll sees to a node that is gone)
 		}
 		status.Record("bgp_speaker", cn, gen, time.Now(), err)
 		if err != nil {
@@ -139,25 +147,40 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 		}
 	})
 
-	// pushAll converges every l4lb and returns when each push has ended, also on a
-	// connection that replaced one meanwhile: an apply answers with the outcomes.
+	// pushAll converges the l4lbs that are connected now and returns when each push has
+	// ended, also on a connection that replaced one meanwhile: an apply answers with the
+	// outcomes. It follows a node over bgpSpeakerPushConns connections and no further: one
+	// that reconnects during every push (its agent dies of it) would keep the apply, or a
+	// node drain, forever. An l4lb that connects later has a push of its own, of the state
+	// as it is by then.
 	pushAll := func() {
-		done := map[*peer.Peer]bool{}
-		for again := true; again; {
-			again = false
-			var wg sync.WaitGroup
-			for _, p := range broker.List("l4lb") {
-				if done[p] {
-					continue
+		gen := store.Generation()
+		last := broker.List("l4lb") // per node, the connection last pushed on
+		var wg sync.WaitGroup
+		for i := range last {
+			wg.Add(1)
+			safe.Go(logger, "bgp_speaker-push", func() {
+				defer wg.Done()
+				for n := 1; ; n++ {
+					q.Push("l4lb", last[i])
+					peers := broker.List("l4lb")
+					now := slices.IndexFunc(peers, func(p *peer.Peer) bool { return p.CommonName() == last[i].CommonName() })
+					if now < 0 || peers[now] == last[i] || n == bgpSpeakerPushConns {
+						return
+					}
+					last[i] = peers[now]
 				}
-				done[p], again = true, true
-				wg.Add(1)
-				safe.Go(logger, "bgp_speaker-push", func() {
-					defer wg.Done()
-					q.Push("l4lb", p)
-				})
+			})
+		}
+		wg.Wait()
+		// For the apply, also where the failure is recorded: that goes with the node's status
+		// when its connection does, which may be before the apply reads it.
+		mu.Lock()
+		defer mu.Unlock()
+		for _, p := range last {
+			if cn := p.CommonName(); reached[cn] < gen {
+				status.RecordMissed("bgp_speaker", cn, gen, errBgpNodeGone)
 			}
-			wg.Wait()
 		}
 	}
 	store.OnChange(pushAll)
@@ -208,6 +231,12 @@ func bgpSpeakersLoop(ctx context.Context, store BgpSpeakerDesired, vips BgpVipSo
 // bgpSpeakerPushTimeout bounds one push, so a stuck l4lb cannot hold up an apply
 // for long.
 const bgpSpeakerPushTimeout = 15 * time.Second
+
+// bgpSpeakerPushConns is on how many connections of one node an apply pushes: the one it
+// finds and one that replaces it.
+const bgpSpeakerPushConns = 2
+
+var errBgpNodeGone = errors.New("the connection was lost before the node confirmed the push; it is pushed again when the node connects")
 
 // bgpSpeakerRequest is the push for one node: the most specific entry by
 // specificity (0 = no match), and the VIPs. Entries of equal specificity for

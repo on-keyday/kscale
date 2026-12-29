@@ -263,7 +263,8 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 
 		logger.Info("dataplane: connected; serving DataplaneService",
 			"addr", cfg.Addr, "common_name", cn, "dp_type", cfg.Hooks.DpType())
-		err = serve(ctx, p, cfg, cn, fileDir, notices, objects, cp, logger)
+		calls := &sync.WaitGroup{} // of this connection
+		err = serve(ctx, p, cfg, cn, fileDir, notices, objects, cp, calls, logger)
 		if cp != nil {
 			// serve may return before the peer's context ends; the connection is
 			// over either way, and a pending restore must not wait on it.
@@ -272,12 +273,43 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		p.Close() // serve may return before: its calls are to see that the connection is over
 		wait := backoff.next(err)
 		logger.Error("dataplane: connection lost; reconnecting", "error", err, "retry_in", wait.String())
 		if !sleepOrDone(ctx, wait) {
 			return ctx.Err()
 		}
+		if !waitCalls(ctx, calls, oldCallsWait) && ctx.Err() == nil {
+			logger.Warn("dataplane: a call of the lost connection still runs; connecting all the same: it may end after a newer one",
+				"waited", (wait + oldCallsWait).String())
+		}
 	}
+}
+
+// oldCallsWait is how long Run waits, after the reconnect delay, for the calls of a lost
+// connection to end before it connects again. A push that the control plane sends on the
+// new connection is newer than those; if one of them ended last, the node would keep the
+// older state and the control plane would believe that it has the newer one. Most calls do
+// not look at their context: they wait for a lock (checkpoint.record) or for the kernel.
+// The limit is for one that hangs, so that the node can still be reached.
+const oldCallsWait = 10 * time.Second
+
+// waitCalls waits for calls to end, at most limit; false: not all have.
+func waitCalls(ctx context.Context, calls *sync.WaitGroup, limit time.Duration) bool {
+	ended := make(chan struct{})
+	go func() {
+		calls.Wait()
+		close(ended)
+	}()
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-ended:
+		return true
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	return false
 }
 
 // serverIDFromCN derives a stable ServerID from the node's CommonName using the
@@ -299,8 +331,9 @@ func serverIDFromCN(cn string) uint32 {
 
 // serve registers the common DataplaneService (+ RegisterExtra) on a fresh RPC
 // manager, wires the magic registry (RPCS -> RPC dispatch, HTTP -> metrics when
-// the dp exposes prometheus), and runs the accept-loop until it errors.
-func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, notices *fileNotices, objects *ObjectManager, cp *checkpoint, logger *slog.Logger) error {
+// the dp exposes prometheus), and runs the accept-loop until it errors. The RPCs it still
+// works on then are counted in calls.
+func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, notices *fileNotices, objects *ObjectManager, cp *checkpoint, calls *sync.WaitGroup, logger *slog.Logger) error {
 	// Serve on the peer's per-connection context: when the connection dies
 	// (transport error, peer close, or liveness timeout) it is cancelled, so the
 	// AcceptBidirectionalStream loop below returns and Run()'s reconnect loop
@@ -360,11 +393,17 @@ func serve(ctx context.Context, p *peer.Peer, cfg Config, cn, fileDir string, no
 		if err != nil {
 			return err
 		}
+		calls.Add(1)
 		go func(stream trsf.BidirectionalStream) {
 			defer safe.Recover(logger, "rpc-stream")
+			ended := sync.OnceFunc(calls.Done)
+			defer ended()
 			magic, err := rpc.DecodeMagic(ctx, stream)
 			if err != nil {
 				return
+			}
+			if magic != rpc.StreamMagicRPCS {
+				ended() // a shell or a scrape: it changes no pushed state
 			}
 			if h, ok := handlers[magic]; ok {
 				h(stream)

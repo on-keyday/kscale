@@ -471,3 +471,138 @@ func TestBgpSpeakersApplyOverReconnect(t *testing.T) {
 	}
 	<-connected
 }
+
+// loopingBgp is an l4lb that is back on a new connection before it answers any push,
+// which it refuses, until stop.
+type loopingBgp struct {
+	pb.UnimplementedDataplaneServiceServer
+	reconnect func()
+	conns     atomic.Int32
+	stop      atomic.Bool
+}
+
+func (f *loopingBgp) SetBgpSpeaker(context.Context, *pb.DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
+	if !f.stop.Load() {
+		f.conns.Add(1)
+		f.reconnect()
+	}
+	return nil, fmt.Errorf("refused")
+}
+
+// applyBgp applies a session for every l4lb in the background, as an operator does.
+func applyBgp(t *testing.T, store *bgpspeaker.Handlers) chan error {
+	applied := make(chan error, 1)
+	go func() {
+		_, err := (&bgpspeaker.Service{Handlers: store}).Apply(t.Context(), &pbaccess.ResourceBgpSpeakerActionApplyArgsDTO{Node: "l4lb/*", Peer: "198.51.100.1", LocalAs: 64497, PeerAs: 64496})
+		applied <- err
+	}()
+	return applied
+}
+
+// TestBgpSpeakersApplyEnds: an apply comes back, with an error, while a node reconnects
+// during every push.
+func TestBgpSpeakersApplyEnds(t *testing.T) {
+	const s1 = "s1.l4lb.dp.system.kscale.local"
+	b, status, store := dpbroker.New(), NewStatus(), bgpspeaker.New()
+	store.ConfirmPush = func(gen uint64) error { return status.ResourceErrorSince("bgp_speaker", gen) }
+	node := &loopingBgp{}
+	var serving sync.WaitGroup
+	node.reconnect = func() {
+		was := b.List("l4lb")[0]
+		serving.Go(func() { serveL4lb(t, b, s1, node) })
+		for b.List("l4lb")[0] == was {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	serveL4lb(t, b, s1, node)
+	BgpSpeakers(t.Context(), store, vip.NewStore(), nil, b, status, 0, slog.New(slog.DiscardHandler), time.Hour)
+	defer serving.Wait()
+	defer node.stop.Store(true)
+	applied := applyBgp(t, store)
+	for deadline := time.Now().Add(10 * time.Second); node.conns.Load() < 30 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-applied:
+		if err == nil {
+			t.Fatal("OK, and no push was confirmed")
+		}
+		if strings.Count(err.Error(), s1) != 1 {
+			t.Fatalf("one node, one error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("no answer after %d connections", node.conns.Load())
+	}
+}
+
+// goneBgp is an l4lb whose connection is gone before it answers, or right after.
+type goneBgp struct {
+	pb.UnimplementedDataplaneServiceServer
+	gone func()
+	err  error
+}
+
+func (f *goneBgp) SetBgpSpeaker(context.Context, *pb.DataplaneServiceSetBgpSpeakerRequest) (*wkt.Empty, error) {
+	f.gone()
+	return &wkt.Empty{}, f.err
+}
+
+// TestBgpSpeakersApplyNodeGone: an apply is not OK when a node went away without having
+// confirmed the push, before or after the push ended; the next connect settles it.
+func TestBgpSpeakersApplyNodeGone(t *testing.T) {
+	const s1, s2 = "s1.l4lb.dp.system.kscale.local", "s2.l4lb.dp.system.kscale.local"
+	for _, tc := range []struct {
+		name  string
+		err   error // of the push during which the connection is lost
+		after bool  // lost once the push ended, while another node's still runs
+		ok    bool
+	}{
+		{name: "during the push", err: fmt.Errorf("connection lost")},
+		{name: "after a failed push", err: fmt.Errorf("refused"), after: true},
+		{name: "after it took the push", after: true, ok: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, status, store := dpbroker.New(), NewStatus(), bgpspeaker.New()
+			store.ConfirmPush = func(gen uint64) error {
+				status.ClearNode(s1) // the control plane does on a disconnect, at the latest now
+				return status.ResourceErrorSince("bgp_speaker", gen)
+			}
+			BgpSpeakers(t.Context(), store, vip.NewStore(), nil, b, status, 0, slog.New(slog.DiscardHandler), time.Hour)
+			node := &goneBgp{gone: func() {}}
+			serveL4lb(t, b, s1, node)
+			p := b.List("l4lb")[0]
+			var slow *stuckBgp
+			node.err = tc.err
+			if tc.after {
+				slow = &stuckBgp{entered: make(chan struct{}, 2), release: make(chan error, 2)}
+				slow.release <- nil // the push of its connect
+				serveL4lb(t, b, s2, slow)
+				<-slow.entered
+			} else {
+				node.gone = func() { b.Remove("l4lb", p) }
+			}
+			applied := applyBgp(t, store)
+			if tc.after {
+				<-slow.entered
+				for {
+					if e, _ := status.Get("bgp_speaker", s1); e.Generation == store.Generation() {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+				b.Remove("l4lb", p)
+				slow.release <- nil
+			}
+			if err := <-applied; (err == nil) != tc.ok || err != nil && !strings.Contains(err.Error(), s1) {
+				t.Fatalf("apply = %v, want OK %v", err, tc.ok)
+			}
+			if errs := status.ErrorsForNode(s1); len(errs) > 0 {
+				t.Fatalf("an error of a node that is gone: %v", errs)
+			}
+			serveL4lb(t, b, s1, &bgpL4lb{})
+			if err := status.ResourceErrorSince("bgp_speaker", 0); err != nil {
+				t.Fatalf("connected again and pushed: %v", err)
+			}
+		})
+	}
+}
