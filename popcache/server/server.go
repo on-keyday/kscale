@@ -1059,6 +1059,11 @@ func (s *Server) getConnStateLogger() func(conn net.Conn, state http.ConnState) 
 // shutdownTimeout is how long open requests may take after the server was told to stop.
 const shutdownTimeout = 5 * time.Second
 
+// stopTimeout is how long StopAndWait waits in all. After shutdownTimeout the TCP servers
+// wait for nothing more; the HTTP/3 ones cut their connections, and then http3.Server.Close
+// waits for the handlers, however long they take to heed it.
+const stopTimeout = shutdownTimeout + 2*time.Second
+
 func (s *Server) setupShutdown(ctx context.Context, shutdown interface{ Shutdown(context.Context) error }, gr *errgroup.Group) {
 	gr.Go(func() error {
 		<-ctx.Done()
@@ -1294,11 +1299,7 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		defer pkt.Close()
 		defer tr.Close()
 		defer qlis.Close()
-		err := srv.ServeListener(qlis)
-		if errors.Is(err, http.ErrServerClosed) && ctx.Err() == nil {
-			err = afterLeave.ServeListener(qlis)
-		}
-		if err != nil {
+		if err := serveInTurn(ctx, qlis, srv, afterLeave); err != nil {
 			if errors.Is(err, http.ErrServerClosed) {
 				if s.leaving.Load() {
 					// Closing the transport below cuts the connections: first their answers.
@@ -1316,6 +1317,36 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 	s.setupShutdown(ctx, srv, gr)
 	s.setupShutdown(ctx, afterLeave, gr)
 	return nil
+}
+
+// serveInTurn serves l with srv until that is shut down, then with next, until ctx ends.
+func serveInTurn(ctx context.Context, l http3.QUICListener, srv, next *http3.Server) error {
+	turns := &turnListener{QUICListener: l}
+	err := srv.ServeListener(turns)
+	if errors.Is(err, http.ErrServerClosed) && ctx.Err() == nil {
+		turns.again, turns.last = turns.last, nil
+		err = next.ServeListener(turns)
+	}
+	return err
+}
+
+// turnListener keeps the connection that a http3.Server took and did not serve:
+// ServeListener drops the one that Accept returns while Shutdown is called, and its client
+// would wait for an answer until the transport closes. One that it does serve is followed
+// by another Accept, so after ServeListener has returned, last is the dropped one, if any.
+// Not safe for concurrent use: one ServeListener at a time.
+type turnListener struct {
+	http3.QUICListener
+	last  *quic.Conn // what the latest Accept returned
+	again *quic.Conn // what the next Accept is to return
+}
+
+func (l *turnListener) Accept(ctx context.Context) (c *quic.Conn, err error) {
+	if c, l.again = l.again, nil; c == nil {
+		c, err = l.QUICListener.Accept(ctx)
+	}
+	l.last = c
+	return c, err
 }
 
 // shutdownHTTP3 tells the clients of srvs to go (GOAWAY), and closes after shutdownTimeout
@@ -1588,11 +1619,17 @@ func (s *Server) Leave() {
 }
 
 // StopAndWait is Stop, and returns when the listeners are closed and the requests are
-// answered or cut (setupShutdown bounds that), with the clients told.
+// answered or cut, with the clients told; also those of a server that Stop was called on
+// before. It gives up after stopTimeout.
 func (s *Server) StopAndWait() {
-	if s.runningInstanceCancel != nil {
-		s.Stop()
-		<-s.instanceDone
+	s.Stop()
+	if s.instanceDone == nil {
+		return // never started
+	}
+	select {
+	case <-s.instanceDone:
+	case <-time.After(stopTimeout):
+		s.logger.Error("popcache server: requests that were cut have not ended; not waiting for them", "waited", stopTimeout)
 	}
 }
 

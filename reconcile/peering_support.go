@@ -104,6 +104,8 @@ type peeringMembers struct {
 	logger *slog.Logger
 	now    func() time.Time
 	last   map[string]peeringMember // by CommonName; agentlessDatapath only
+	// leaving is since when the nodes report that they are leaving, by CommonName.
+	leaving map[string]time.Time
 
 	path       string                 // where last outlives the control plane ("": it does not)
 	saved      map[string]savedMember // what path has (nil: nothing usable)
@@ -118,7 +120,7 @@ type peeringMember struct {
 }
 
 func newPeeringMembers(cache DestStatSource, path string, logger *slog.Logger) *peeringMembers {
-	m := &peeringMembers{cache: cache, logger: logger, now: time.Now, last: map[string]peeringMember{}, path: path}
+	m := &peeringMembers{cache: cache, logger: logger, now: time.Now, last: map[string]peeringMember{}, leaving: map[string]time.Time{}, path: path}
 	m.load()
 	return m
 }
@@ -277,7 +279,9 @@ func (m *peeringMembers) lookup(dpType, cn string) (e stat.DestEntry, held bool,
 // ones and those held. A held one gives way to a node that has its address now.
 // Those that are leaving (their agent was told to stop, and serves on for a moment) are
 // left out if another one is not, so that the targets send them nothing when they close.
-// The last ones stay: they serve until they really go.
+// If all are, the one that was seen to begin last stays, as the one that likely serves the
+// longest. (Those seen in the same pass stay together, as all do after a restart of the
+// control plane. One that reconnects while it leaves counts from then.)
 func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.DestEntry {
 	cns := map[string]bool{}
 	for _, p := range connected {
@@ -289,6 +293,9 @@ func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.D
 		}
 	}
 	var out, leaving []stat.DestEntry
+	now := m.now()                  // one for the pass: see above
+	since := map[string]time.Time{} // the next m.leaving
+	var latest time.Time            // of since
 	held := map[string]stat.DestEntry{}
 	for cn := range cns {
 		e, isHeld, err := m.lookup(dpType, cn)
@@ -300,11 +307,22 @@ func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.D
 		case isHeld:
 			held[cn] = e
 		case reportsLeaving(m.cache.Get(cn)):
-			leaving = append(leaving, e)
+			at, ok := m.leaving[cn]
+			if !ok {
+				at = now
+			}
+			since[cn] = at
+			if at.After(latest) {
+				latest, leaving = at, nil
+			}
+			if at.Equal(latest) {
+				leaving = append(leaving, e)
+			}
 		default:
 			out = append(out, e)
 		}
 	}
+	m.leaving = since
 	if len(out) == 0 {
 		out = leaving
 	}

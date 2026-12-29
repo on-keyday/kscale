@@ -273,9 +273,29 @@ func TestPeeringLeavingPopcache(t *testing.T) {
 	want("it serves again", 7, 8)
 	leave(peerPop)
 	leave(peerPop2)
-	want("both leave", 7, 8)
+	want("both leave at once", 7, 8)
 	cache.forget(peerPop2)
 	want("the last one leaves", 7)
+
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	cache.report(peerPop, 7, consts.AppStatusRunning)
+	cache.report(peerPop2, 8, consts.AppStatusRunning)
+	want("both run again", 7, 8)
+	leave(peerPop2)
+	want("8 leaves", 7)
+	now = now.Add(3 * time.Second)
+	leave(peerPop)
+	want("7 leaves 3s after it, and closes after it", 7)
+	now = now.Add(3 * time.Second)
+	want("both still leave", 7)
+	cache.report(peerPop2, 8, consts.AppStatusRunning)
+	want("8 serves again", 8)
+	now = now.Add(3 * time.Second)
+	leave(peerPop2)
+	want("8 leaves again, now the later one", 8)
+	cache.forget(peerPop2)
+	want("8 is gone first all the same", 7)
 }
 
 // A target that the control plane has sent nothing yet, with no l4lb known: the empty set

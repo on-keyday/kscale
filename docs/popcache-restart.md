@@ -8,7 +8,8 @@ New connections through the VIP are then answered all the time:
 2. The control plane takes the node out of the l4lbs' destinations, within about 5s
    (stats every 2s, a pass every 3s). New connections go to the other popcache nodes.
 3. The agent closes its listeners, gives open requests up to 5s, tells the clients of what
-   is left, and exits. So a stop takes 10 to 15s; the service manager must allow that
+   is left, and exits. So a stop takes 10 to 17s (a request that has not ended 7s after the
+   listeners were told to close is not waited for); the service manager must allow that
    (systemd's default is 90s, `docker stop` kills after 10s, so give it `--time 20`).
 4. The new process is a destination again once it serves.
 
@@ -29,6 +30,9 @@ A second signal ends the process at once. `--leave-wait 0` closes at once.
   the other, so such an l4lb can delay the others beyond `--leave-wait`.
 - **The only popcache node.** It stays a destination while no other one serves, and
   answers until it closes. Requests fail from then until the next process serves.
+- **All popcache nodes at once.** While all are leaving, the one that began last (as the
+  control plane saw it) is the only destination, and is then as above. Those that it saw
+  begin in the same pass all stay destinations until they close.
 - **A crash, SIGKILL or a power loss**, `node stop`, and a control plane that is out of
   reach: the l4lbs go on sending to the node until the control plane has noticed.
 - **An older version.** The old process decides, so the update from an agent without

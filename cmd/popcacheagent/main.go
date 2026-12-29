@@ -156,7 +156,10 @@ func main() {
 			logger.Info("--auto-start: restoring the last applied config is disabled")
 			*restoreAfter = 0
 		}
-		if err := ctrl.Run(ctx); err != nil {
+		// The flags stand in for a config until the control plane sends one, with other
+		// ports and a certificate perhaps, and then sees a node that runs already.
+		ctrl.MarkRestored()
+		if err := ctrl.Start(ctx); err != nil {
 			logger.Error("auto-start", "error", err)
 			os.Exit(1)
 		}

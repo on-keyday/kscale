@@ -1,10 +1,14 @@
 package server
 
 import (
+	"context"
 	"crypto/tls"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptrace"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -73,4 +77,79 @@ func TestLeaveMovesOpenConnections(t *testing.T) {
 	}
 	h3.Close()
 	s.StopAndWait()
+}
+
+// shutdownInAccept shuts srv down between the first Accept and its return.
+type shutdownInAccept struct {
+	http3.QUICListener
+	srv  *http3.Server
+	done bool
+}
+
+func (l *shutdownInAccept) Accept(ctx context.Context) (*quic.Conn, error) {
+	c, err := l.QUICListener.Accept(ctx)
+	if err == nil && !l.done {
+		l.done = true
+		go l.srv.Shutdown(context.Background())
+		<-ctx.Done()
+	}
+	return c, err
+}
+
+// A connection that is accepted at the moment the first HTTP/3 server is shut down is
+// served by the next one.
+func TestServeInTurnKeepsTheConnectionInBetween(t *testing.T) {
+	s, _, _, _ := siteServer(t)
+	defer s.StopAndWait()
+	cert := s.storedCert.Load()
+	ql, err := quic.ListenAddr("127.0.0.1:0", http3.ConfigureTLSConfig(&tls.Config{Certificates: []tls.Certificate{*cert}}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ql.Close()
+	answer := func(by string) *http3.Server {
+		return &http3.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, by) })}
+	}
+	first, next := answer("first"), answer("next")
+	served := make(chan error, 1)
+	go func() {
+		served <- serveInTurn(t.Context(), &shutdownInAccept{QUICListener: ql, srv: first}, first, next)
+	}()
+
+	for range 2 { // the connection in between, and one after it
+		tr := &http3.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+		resp, err := (&http.Client{Transport: tr, Timeout: 3 * time.Second}).Get("https://" + ql.Addr().String() + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		tr.Close()
+		if string(b) != "next" {
+			t.Fatalf("answered by %q", b)
+		}
+	}
+	next.Close()
+	if err := <-served; err != http.ErrServerClosed {
+		t.Fatal(err)
+	}
+}
+
+// A handler that does not end does not keep the process, or a restart of the listeners.
+func TestStopAndWaitIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Server{logger: slog.New(slog.DiscardHandler), runningInstanceCancel: func() {}, instanceDone: make(chan struct{})}
+		start := time.Now()
+		done := make(chan struct{})
+		go func() { s.StopAndWait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Minute):
+			close(s.instanceDone)
+			t.Fatal("still waiting after a minute")
+		}
+		if d := time.Since(start); d <= shutdownTimeout {
+			t.Fatalf("gave up after %v, before the open requests were cut", d)
+		}
+	})
 }

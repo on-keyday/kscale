@@ -47,7 +47,7 @@ type Controller struct {
 }
 
 // New builds the popcache Server (ports/origin are then set via the setters
-// before Run). fileDir is the node-local file root — shared with the dataplane
+// before Start). fileDir is the node-local file root — shared with the dataplane
 // substrate's file plane so WasmService.Register reads the same files DpFile.send
 // writes; "" falls back to the working directory.
 // cacheLimits bounds the HTTP cache's memory; the zero value means the defaults.
@@ -77,9 +77,6 @@ func New(logger *slog.Logger, fileDir string, cacheLimits cache.Limits) (*Contro
 // Server exposes the underlying HTTP cache Server (e.g. for the agent to register
 // its WasmService on the RPC manager).
 func (c *Controller) Server() *server.Server { return c.srv }
-
-// Run starts the HTTP / HTTPS / HTTP3 listeners and the metrics goroutine.
-func (c *Controller) Run(ctx context.Context) error { return c.srv.Start(ctx) }
 
 // DpType identifies this dataplane to the common substrate (dataplane.Hooks).
 func (c *Controller) DpType() string { return "popcache" }
@@ -165,8 +162,8 @@ var (
 	_ dataplane.FileReceiver   = (*Controller)(nil)
 )
 
-// MarkRestored says that the config set so far is a restored one, so the Start
-// that follows opens the listeners before the control plane was heard.
+// MarkRestored says that the config set so far is a restored one (or the flags of
+// --auto-start), so the Start that follows opens the listeners before the control plane was heard.
 func (c *Controller) MarkRestored() {
 	c.mu.Lock()
 	c.restored, c.pushed = true, false

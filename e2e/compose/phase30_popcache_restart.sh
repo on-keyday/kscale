@@ -61,7 +61,7 @@ ex popcache "mkdir -p /data/node2"
 for app in popcache net; do
 	must --resource authority --op apply --authority_name node2.$app.dp.system
 	tok=$(cli --resource bootstrap-token --op issue --duration 5m --appName $app --domain $app.dp.system.kscale.local --expires_period 1h |
-		python3 -c 'import sys,json; t=sys.stdin.read(); print(json.loads(t[t.index("{"):])["token"])')
+		python3 -c 'import sys,json; t=sys.stdin.read(); o, end = json.JSONDecoder().raw_decode(t, t.index("{")); print(o["token"]); sys.stderr.write(t[end:].lstrip())') # what docker or the cli says may follow
 	[ -n "$tok" ] || die "no token for node2's $app"
 	ex popcache "echo $tok | base64 -d > /data/node2/bootstrap.$app.token"
 done
